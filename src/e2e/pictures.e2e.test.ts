@@ -64,8 +64,12 @@ import {
   type PictureScene,
   ROWS_SCENES,
   SCENES,
+  SIGN_FIELDS,
+  SIGN_TYPE,
   STATES,
   TERRAIN_EXAGGERATION,
+  TRANSFORM_SCENES,
+  type TransformScene,
 } from './picture-scenes.js';
 
 /** The frames the page draws at most before a picture, waiting for the drawing to finish */
@@ -850,11 +854,40 @@ async function openDragPage(map: DragMapName): Promise<Page> {
   const setup = DRAG_MAP_SETUPS[map];
   const page = await openMapPage(browser, bundle, setup.camera);
   await page.evaluate(
-    async ({ terrain, globe, exaggeration }) => {
+    async ({ terrain, globe, exaggeration, signType, fields }) => {
       const w = window as unknown as PicturesWindow;
       const { map, draw } = w;
       if (globe) map.setProjection({ type: 'globe' });
       if (terrain) await w.e2e.terrain.addTestTerrain(map, exaggeration);
+      // A type that declares its fields to the moves: a triangle about its point, turned by its
+      // rotation and as large as its size, drawn by its own renderer
+      draw.extensions.featureTypes.add({
+        type: signType,
+        geometry: 'Point',
+        transformFields: {
+          rotationDegreesKey: fields.rotation,
+          sizeKey: fields.size,
+          isScaledUniformly: true,
+        },
+        renderer: {
+          onAdd() {},
+          draw(feature, ctx) {
+            const [lng, lat] = (feature.geometry as { coordinates: number[] }).coordinates;
+            const p = feature.properties as Record<string, number>;
+            const half = p[fields.base] * p[fields.size];
+            const turn = (p[fields.rotation] * Math.PI) / 180;
+            const cos = Math.cos((lat * Math.PI) / 180);
+            const corner = (dx: number, dy: number): number[] => [
+              lng + (dx * Math.cos(turn) - dy * Math.sin(turn)) / cos,
+              lat + dx * Math.sin(turn) + dy * Math.cos(turn),
+            ];
+            const ring = [corner(-half, -half), corner(half, -half), corner(0, half)];
+            ring.push(ring[0]);
+            ctx.fill.draw([ring], { color: feature.style.fillColor ?? '#808080', opacity: 1 });
+          },
+          onRemove() {},
+        },
+      });
       const point = { fillOpacity: 0, strokeOpacity: 0 };
       const stroke = { opacity: 0 };
       draw.options.update({
@@ -869,7 +902,13 @@ async function openDragPage(map: DragMapName): Promise<Page> {
         } as never,
       });
     },
-    { terrain: setup.terrain, globe: setup.globe, exaggeration: TERRAIN_EXAGGERATION },
+    {
+      terrain: setup.terrain,
+      globe: setup.globe,
+      exaggeration: TERRAIN_EXAGGERATION,
+      signType: SIGN_TYPE,
+      fields: SIGN_FIELDS,
+    },
   );
   return page;
 }
@@ -942,6 +981,154 @@ for (const map of DRAG_MAPS) {
         expect(during).toBe(0);
         expect(after.changes).toBeGreaterThan(0);
         expect(after.geometry).not.toEqual(scene.document.features[0].geometry);
+        // It moved while it was dragged, and stays where it was drawn once written
+        expect(difference(dragged, still).pixels).toBeGreaterThan(0);
+        expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+      });
+    }
+  });
+}
+
+// ============================================================================
+// A rotation and a resize of the selection
+// ============================================================================
+
+/** The cursor of the page at a point of it */
+async function cursorAt(page: Page, [x, y]: [number, number]): Promise<string> {
+  await page.mouse.move(x, y);
+  return page.evaluate(() => (window as unknown as E2EWindow).map.getCanvas().style.cursor);
+}
+
+/**
+ * Where the handle of a scene is on the page: found from the corners of the top of its frame,
+ * along the line it is drawn on (above the middle of the top for the rotation handle, outward
+ * from the corner at the north-east for the resize), by the cursor the page shows over it
+ */
+async function handleOf(page: Page, scene: TransformScene): Promise<[number, number]> {
+  const left = await pagePointOf(page, scene.top[0]);
+  const right = await pagePointOf(page, scene.top[1]);
+  const center = await pagePointOf(page, [scene.center[0], scene.center[1]]);
+  // Outward from the center of the frame, through the middle of its top or its corner
+  const from: [number, number] =
+    scene.kind === 'rotate' ? [(left[0] + right[0]) / 2, (left[1] + right[1]) / 2] : right;
+  const cursor = scene.kind === 'rotate' ? 'grab' : 'ne-resize';
+  const length = Math.hypot(from[0] - center[0], from[1] - center[1]);
+  const step: [number, number] = [(from[0] - center[0]) / length, (from[1] - center[1]) / length];
+  // Along the line, then beside it (on the terrain the line on the page bends from that of the
+  // handle a little)
+  const side: [number, number] = [-step[1], step[0]];
+  const pointAt = (i: number, offset: number): [number, number] => [
+    from[0] + step[0] * i + side[0] * offset,
+    from[1] + step[1] * i + side[1] * offset,
+  ];
+  for (const offset of [0, -5, 5, -10, 10, -15, 15]) {
+    for (let i = 0; i <= 80; i += 2) {
+      if ((await cursorAt(page, pointAt(i, offset))) !== cursor) continue;
+      // The middle of the run of points over the handle
+      let end = i;
+      while (end < i + 12 && (await cursorAt(page, pointAt(end + 1, offset))) === cursor) end++;
+      return pointAt((i + end) / 2, offset);
+    }
+  }
+  throw new Error(`no ${cursor} handle found for ${scene.name}`);
+}
+
+/** Captures the page until two pictures in a row are the same (the image decoded) */
+async function captureSettled(page: Page): Promise<Picture> {
+  let last = await capture(page);
+  for (let i = 0; i < 10; i++) {
+    const next = await capture(page);
+    if (difference(last, next).pixels === 0) return next;
+    last = next;
+  }
+  throw new Error('the drawing did not settle');
+}
+
+for (const map of DRAG_MAPS) {
+  describe(`the pictures of a rotation and a resize of the selection on the ${map} map`, () => {
+    let page: Page;
+
+    beforeAll(async () => {
+      page = await openDragPage(map);
+      // The frames of the selection drawn with nothing too: while it turns, the frame is the one it
+      // started with turned, and once written the box of the features turned
+      await page.evaluate(() => {
+        const { draw } = window as unknown as E2EWindow;
+        draw.options.update({
+          selectionStyle: {
+            ...draw.options.get().selectionStyle,
+            boundingBox: {
+              stroke: { width: 2, color: '#ff2d55', opacity: 0, lineStyle: 'solid' },
+              margin: 10,
+            },
+          },
+        });
+      });
+    }, browserTimeout(90_000));
+
+    afterAll(async () => {
+      await page?.close();
+    });
+
+    for (const scene of TRANSFORM_SCENES.filter((s) => s.map === map)) {
+      it(`${scene.name}: the features are drawn where the write lands them, while it is dragged`, {
+        timeout: browserTimeout(60_000),
+      }, async () => {
+        await take(page, { document: scene.document, calls: [] });
+        await page.evaluate((selected) => {
+          const w = window as unknown as E2EWindow & { e2eChanges?: number };
+          w.draw.selection.set('feature', selected);
+          if (w.e2eChanges === undefined) {
+            w.draw.on('document.changed', () => {
+              w.e2eChanges = (w.e2eChanges ?? 0) + 1;
+            });
+          }
+          w.e2eChanges = 0;
+        }, scene.selected as string[]);
+        const still = await captureSettled(page);
+        const [x0, y0] = await handleOf(page, scene);
+        const [dx, dy] = scene.kind === 'rotate' ? [90, 50] : [40, -30];
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        for (let i = 1; i <= 8; i++) {
+          await page.mouse.move(x0 + (dx * i) / 8, y0 + (dy * i) / 8);
+        }
+        const dragged = await capture(page);
+        const during = await page.evaluate(
+          () => (window as unknown as { e2eChanges: number }).e2eChanges,
+        );
+        await page.mouse.up();
+        await page.evaluate(() => (window as unknown as E2EWindow).draw.waitForWrites());
+        const written = await capture(page);
+        const after = await page.evaluate(() => {
+          const { draw } = window as unknown as E2EWindow;
+          return {
+            changes: (window as unknown as { e2eChanges: number }).e2eChanges,
+            sign: draw.features.get('sign')?.properties,
+            circle: draw.features.get('cir')?.properties,
+            image: draw.features.get('img')?.properties,
+          };
+        });
+        if (OUT) {
+          await writePicture(OUT, `${scene.name}/dragged`, dragged);
+          await writePicture(OUT, `${scene.name}/written`, written);
+        }
+
+        // Nothing is written while it is dragged, and the operation once it is let go of
+        expect(during).toBe(0);
+        expect(after.changes).toBeGreaterThan(0);
+        // The fields the types declare are written: the rotations, or the sizes
+        if (scene.kind === 'rotate') {
+          expect(after.sign?.[SIGN_FIELDS.rotation]).not.toBe(20);
+          expect(after.image?.['maplibre-gl-draw:rotation']).not.toBe(15);
+        } else {
+          expect(after.sign?.[SIGN_FIELDS.size]).not.toBe(1);
+          expect(after.circle?.['maplibre-gl-draw:radiusMeters']).not.toBe(
+            (scene.document.features[2].properties as Record<string, unknown>)[
+              'maplibre-gl-draw:radiusMeters'
+            ],
+          );
+        }
         // It moved while it was dragged, and stays where it was drawn once written
         expect(difference(dragged, still).pixels).toBeGreaterThan(0);
         expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);

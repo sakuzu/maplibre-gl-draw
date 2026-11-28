@@ -1393,3 +1393,133 @@ function dragSceneOf(map: DragMapName, kind: DragKindName): DragScene {
 export const DRAG_SCENES: readonly DragScene[] = DRAG_MAPS.flatMap((map) =>
   DRAG_KINDS.map((kind) => dragSceneOf(map, kind)),
 );
+
+// ============================================================================
+// A rotation and a resize of the selection
+// ============================================================================
+
+/** The name of the type of the features of the transform scenes that declares its fields */
+export const SIGN_TYPE = 'PictureSign';
+
+/** The keys of the fields of the type of the transform scenes, and its half size in degrees */
+export const SIGN_FIELDS = { rotation: 'angle', size: 'k', base: 'base' } as const;
+
+/** The handles dragged: the rotation handle, and the corner at the north-east */
+export const TRANSFORM_KINDS = ['rotate', 'resize'] as const;
+
+export type TransformKindName = (typeof TRANSFORM_KINDS)[number];
+
+/**
+ * A scene of a rotation or a resize: an area `a` whose frame holds the other features selected
+ * with it (an image, a circle and a feature of a type that declares its fields), so that the
+ * frame of the selection is that of `a`; `b` beside it is not selected. The handle is found on
+ * the page from the corners of the top of `a`
+ */
+export interface TransformScene {
+  /** `transform/<map>/<kind>` */
+  readonly name: string;
+  readonly map: DragMapName;
+  readonly kind: TransformKindName;
+  readonly document: DrawDocument;
+  readonly selected: readonly string[];
+  /** The top-left and the top-right corners of `a`, and its center */
+  readonly top: readonly [[number, number], [number, number]];
+  readonly center: readonly [number, number];
+}
+
+/** The scene of a rotation or a resize on a map */
+function transformSceneOf(map: DragMapName, kind: TransformKindName): TransformScene {
+  const { camera } = DRAG_MAP_SETUPS[map];
+  const unit = unitOf(camera);
+  const meters = unit * 111_320 * Math.cos((camera.center[1] * Math.PI) / 180);
+  const at = (dx: number, dy: number): [number, number] => [
+    camera.center[0] + dx * unit,
+    camera.center[1] + dy * unit,
+  ];
+  const base = (id: string, type: string, geometry: Feature['geometry']): Feature => ({
+    id,
+    type,
+    geometry,
+    layerId: LAYER,
+    groupId: undefined,
+    visible: true,
+    locked: false,
+    properties: { 'maplibre-gl-draw:createdZoom': camera.zoom },
+    style: {},
+  });
+  const square = (x: number, y: number, r: number) => [
+    [at(x - r, y - r), at(x + r, y - r), at(x + r, y + r), at(x - r, y + r), at(x - r, y - r)],
+  ];
+  const features: Feature[] = [
+    {
+      ...base('a', 'Polygon', { type: 'Polygon', coordinates: square(-2, 0, 3) }),
+      style: { fillColor: COLORS.a, fillOpacity: 0.35, strokeColor: '#1b1b3a', strokeWidth: 3 },
+    },
+    {
+      ...base('img', 'Image', { type: 'Point', coordinates: at(-3.2, 1.2) }),
+      style: { imageOpacity: 1 },
+      properties: {
+        'maplibre-gl-draw:createdZoom': camera.zoom,
+        'maplibre-gl-draw:imageFileId': IMAGE_FILE,
+        'maplibre-gl-draw:imageWidth': 2 * UNIT_PX,
+        'maplibre-gl-draw:imageHeight': 1.5 * UNIT_PX,
+        'maplibre-gl-draw:rotation': 15,
+      },
+    },
+    {
+      ...base('cir', 'Circle', { type: 'Point', coordinates: at(-0.8, -1.2) }),
+      style: { fillColor: '#3c8d2f', fillOpacity: 0.6, strokeColor: '#1b1b3a', strokeWidth: 2 },
+      properties: {
+        'maplibre-gl-draw:createdZoom': camera.zoom,
+        'maplibre-gl-draw:radiusMeters': 0.9 * meters,
+      },
+    },
+    {
+      ...base('sign', SIGN_TYPE, { type: 'Point', coordinates: at(-0.8, 1.4) }),
+      style: { fillColor: '#f4a259' },
+      properties: {
+        'maplibre-gl-draw:createdZoom': camera.zoom,
+        [SIGN_FIELDS.rotation]: 20,
+        [SIGN_FIELDS.size]: 1,
+        [SIGN_FIELDS.base]: 0.8 * unit,
+      },
+    },
+    {
+      ...base('b', 'Polygon', { type: 'Polygon', coordinates: square(4.5, 0, 1.5) }),
+      style: { fillColor: COLORS.b, fillOpacity: 0.6, strokeColor: '#1b1b3a', strokeWidth: 3 },
+    },
+  ];
+  const document: DrawDocument = {
+    version: '3.0.0',
+    metadata: { title: 'pictures' },
+    layerOrder: [LAYER],
+    layers: [
+      {
+        id: LAYER,
+        name: 'Pictures',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        styleRule: undefined,
+        metadata: undefined,
+        items: features.map((f) => f.id),
+      },
+    ],
+    features,
+    files: { [IMAGE_FILE]: imageFile() },
+  };
+  return {
+    name: `transform/${map}/${kind}`,
+    map,
+    kind,
+    document,
+    selected: ['a', 'img', 'cir', 'sign'],
+    top: [at(-5, 3), at(1, 3)],
+    center: at(-2, 0),
+  };
+}
+
+/** The scenes of a rotation and a resize: each on every map of the drags */
+export const TRANSFORM_SCENES: readonly TransformScene[] = DRAG_MAPS.flatMap((map) =>
+  TRANSFORM_KINDS.map((kind) => transformSceneOf(map, kind)),
+);

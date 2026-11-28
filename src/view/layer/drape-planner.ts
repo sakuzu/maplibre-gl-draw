@@ -531,7 +531,7 @@ export class DrapePlanner {
         // slot. They are excluded from the later layer rendering, so without a drawer only the
         // images would disappear
         for (const brk of drawnQuadBreaks) {
-          const quadFeature = store.getFeature(brk.featureId);
+          const quadFeature = this.deps.drawn.over(store.getFeature(brk.featureId));
           if (!quadFeature?.visible || isLocallyHidden(quadFeature, store)) continue;
           fallbackQuads.push(quadFeature);
         }
@@ -610,7 +610,7 @@ export class DrapePlanner {
         // interleaved in between.
         const elementsTotal = this.tileStore.elementCount;
         for (const brk of drawnQuadBreaks) {
-          const quadFeature = store.getFeature(brk.featureId);
+          const quadFeature = this.deps.drawn.over(store.getFeature(brk.featureId));
           if (!quadFeature?.visible || isLocallyHidden(quadFeature, store)) continue;
           pendingQuads.push({
             at: Math.min(brk.afterElements, elementsTotal),
