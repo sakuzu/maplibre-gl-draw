@@ -462,6 +462,28 @@ export const layerOf = (store: Store, id: string) => store.getLayer(id);
     );
   });
 
+  it('fails on a folder that may write but is not one of the folders that may use the Store', () => {
+    const root = base();
+    write(root, {
+      'scripts/gates/store-write-files.json': {
+        types: { 'src/store/store.ts': ['Store', 'StoreView'] },
+        files: ['src/api/impl/document-access.ts'],
+        folders: ['src/store/', 'src/api/impl/access/'],
+        writerFolders: ['src/store/', 'src/store/spatial/'],
+        writers: ['src/api/impl/access/entry.ts'],
+        writeMembers: ['transact', 'writeRows', 'setMetadata'],
+      },
+      'src/store/spatial/index.ts': `import type { Store } from '../store.js';
+export const put = (store: Store) => store.writeRows([store.getLayer('a') ? 1 : 0]);
+`,
+    });
+    const errors = checkWrites({ root }).errors.join('\n');
+    expect(errors).toContain(
+      'src/store/spatial/index.ts:2: uses writeRows of a value of a type of the Store (src/store/store.ts:Store) outside the files and folders',
+    );
+    expect(errors).toContain('src/store/spatial/index.ts:2: uses getLayer of a value');
+  });
+
   it('fails on a list that names no members that write', () => {
     const root = base();
     write(root, {

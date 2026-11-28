@@ -232,7 +232,7 @@ export class StoreEntry {
   }
 
   /** Stops the write of the layer under way: the Store refused one of its writes */
-  refuse(): never {
+  #refuse(): never {
     this.#refusals += 1;
     throw new RefusedWrite();
   }
@@ -279,7 +279,7 @@ export class StoreEntry {
 
   /** A write of the Store: applied, or the write of the layer stops */
   #stored(applied: boolean): void {
-    if (!applied) this.refuse();
+    if (!applied) this.#refuse();
     this.#applied += 1;
   }
 
@@ -313,7 +313,7 @@ export class StoreEntry {
   refuseInDeletion(...layerIds: readonly (string | undefined)[]): void {
     if (this.#layersBeingDeleted === null || this.#deletionDepth > 0) return;
     for (const layerId of layerIds) {
-      if (layerId !== undefined && this.#layersBeingDeleted.has(layerId)) this.refuse();
+      if (layerId !== undefined && this.#layersBeingDeleted.has(layerId)) this.#refuse();
     }
   }
 

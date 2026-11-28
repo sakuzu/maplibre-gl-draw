@@ -11,7 +11,8 @@
 // The members that write (the `writeMembers` of the list) are used, besides, only in the
 // `writerFolders` of the list (those of the Store itself) and in its `writers`: in the layer over
 // the Store, every write to the Store goes through the one file of its entry, and the other files
-// of the layer only read the Store.
+// of the layer only read the Store. A file of the `writerFolders` or the `writers` keeps to the
+// first rule as well: it uses the Store only when it is in the `files` or the `folders`.
 //
 // The values are told apart by their type, as the type checker of TypeScript gives it, and not by
 // their names. A listed file that no longer uses the Store fails, and so does a file of the
@@ -53,8 +54,7 @@ function mayUse(file, list) {
 }
 
 /**
- * The uses of the members of the Store, by file: in every file but those of the folders that may
- * write to the Store (`writerFolders`), which may use every member
+ * The uses of the members of the Store, by file, in every file of the library
  *
  * @param {string} root
  * @param {{ types: Record<string, string[]>, files?: string[], folders?: string[], writerFolders?: string[] }} list
@@ -147,7 +147,6 @@ export function storeUses(root, list) {
 
   const byFile = new Map();
   for (const file of files) {
-    if (inFolders(file, list.writerFolders)) continue;
     const sf = program.getSourceFile(join(root, file));
     if (!sf) continue;
     const found = [];
@@ -200,12 +199,13 @@ export function check(ctx) {
   const writers = new Set(list.writers ?? []);
   for (const [file, found] of uses) {
     const may = mayUse(file, list);
+    const writes = writers.has(file) || inFolders(file, list.writerFolders);
     for (const u of found) {
       if (!may) {
         out.errors.push(
           `${file}:${u.line}: uses ${u.member} of a value of a type of the Store (${u.type}) outside the files and folders of scripts/gates/store-write-files.json; go through the layer over the Store`,
         );
-      } else if (writeMembers.has(u.member) && !writers.has(file)) {
+      } else if (writeMembers.has(u.member) && !writes) {
         out.errors.push(
           `${file}:${u.line}: writes to the Store with ${u.member} (${u.type}) outside the writers and the writer folders of scripts/gates/store-write-files.json; write through the entry of the layer over the Store`,
         );
