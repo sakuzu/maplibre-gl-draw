@@ -636,13 +636,77 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
     }
   }
 
-  it('tells nothing for a change of a feature that does not change its lock', () => {
+  const moves: Array<[string, () => void, () => void]> = [
+    [
+      'a locked group',
+      () => {
+        store.createFeature({ ...square('f4', 3, 3), layerId: 'l2' });
+        store.createGroupWith(
+          { id: 'g2', layerId: 'l2', name: 'g2', locked: true, visible: true },
+          ['f4'],
+        );
+      },
+      () => store.moveFeatures(['f3'], { kind: 'group', groupId: 'g2' }),
+    ],
+    [
+      'a locked layer',
+      () =>
+        store.createLayer({
+          ...(store.getLayer('l1') as Layer),
+          id: 'l3',
+          name: 'l3',
+          locked: true,
+        }),
+      () => store.moveFeatures(['f3'], { kind: 'layer', layerId: 'l3' }),
+    ],
+  ];
+  for (const [name, setUp, move] of moves) {
+    it(`is drawn where it is at once and not written, moved into ${name}`, async () => {
+      setUp();
+      const before = store.getFeature('f3')?.geometry;
+      start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
+      handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+      expect(parts.drawn.isMoving('f3')).toBe(true);
+      const told = toldFrom();
+      move();
+      expect(told).toContain('f3');
+      expect(parts.drawn.isMoving('f3')).toBe(false);
+      expect(parts.drawn.over(store.getFeature('f3'))?.geometry).toEqual(before);
+      writes.length = 0;
+      handler.endDrag(context);
+      await written();
+      expect(writes).toEqual([['f1']]);
+      expect(store.getFeature('f3')?.geometry).toEqual(before);
+    });
+  }
+
+  it('is drawn moved at once and written, moved out of a locked group', async () => {
+    store.updateGroup('g1', { locked: true });
+    const before = store.getFeature('f3')?.geometry;
+    start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
+    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+    expect(parts.drawn.isMoving('f3')).toBe(false);
+    const told = toldFrom();
+    store.moveFeatures(['f3'], { kind: 'ungroup' });
+    expect(told).toContain('f3');
+    expect(parts.drawn.isMoving('f3')).toBe(true);
+    const drawn = parts.drawn.over(store.getFeature('f3'))?.geometry;
+    expect(drawn).not.toEqual(before);
+    writes.length = 0;
+    handler.endDrag(context);
+    await written();
+    expect(writes).toEqual([['f1', 'f3']]);
+    expect(store.getFeature('f3')?.geometry).toEqual(drawn);
+  });
+
+  it('tells a feature a sketch names that a change updates, and no feature for a change of a group but its lock', () => {
     start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
     handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
     const told = toldFrom();
-    store.updateFeature('f3', { properties: { note: 'x' } });
     store.updateGroup('g1', { name: 'renamed' });
     expect(told).toEqual([]);
+    store.updateFeature('f3', { properties: { note: 'x' } });
+    expect(told).toEqual(['f3']);
   });
 });
 

@@ -21,9 +21,10 @@
  * the assembly gives them (by the reference of a row, or of a feature), and the sketches do not
  * know them. What writes reads the document.
  *
- * When a sketch changes, and when a change of the document locks or unlocks features a sketch
- * names (a feature, or a group or a layer of them, read from the changes the document tells while
- * someone listens), the features whose drawing changed are told once (`subscribe`); the
+ * When a sketch changes, and when a change of the document may lock or unlock features a sketch
+ * names (it updates one of them, which may take its own lock or move to or out of a locked group
+ * or layer, or it locks or unlocks a group or a layer of them; read from the changes the document
+ * tells while someone listens), the features whose drawing changed are told once (`subscribe`); the
  * reader of the rows as drawn tells them to the listeners of the rows written in place, as rows
  * whose positions were written, so that the drawing takes them on the path of the rows the
  * document writes in place. Nothing is told per kind of drag. The chunks of the groups of a next
@@ -316,7 +317,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const listeners = new Set<(features: Iterable<string>) => void>();
   /** Stops listening to the sketches and to the document (null while no one listens) */
   let stopListening: (() => void) | null = null;
-  /** Changes with every change of the locks of features a sketch names that was told */
+  /** Changes with every change of the document that may change the locks of what they name */
   let lockChanges = 0;
 
   /** Tells the listeners the features `features` lists (read anew by each, no copy is made) */
@@ -326,12 +327,14 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   };
 
   /**
-   * The features a sketch names whose locks a change of the document changed: the features it
-   * locked or unlocked, and the features of the groups and of the layers it locked or unlocked
+   * The features a sketch names (and its write did not write) whose locks a change of the
+   * document may have changed: every feature it updated (its own lock, or its group or its layer
+   * it was moved to or out of), and the features of the groups and of the layers it locked or
+   * unlocked
    */
   function* lockedBy(change: StoreChange): IterableIterator<string> {
-    for (const { id, feature, previous } of change.features?.updated ?? []) {
-      if (feature.locked !== previous.locked && sketches.transformOf(id)) yield id;
+    for (const { id } of change.features?.updated ?? []) {
+      if (sketches.transformOf(id)) yield id;
     }
     for (const { id, group, previous } of change.groups?.updated ?? []) {
       if (group.locked !== previous.locked) yield* namedOf('group', id);
