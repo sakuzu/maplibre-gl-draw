@@ -23,11 +23,7 @@ import { drawPropertyKey } from '../../shared/properties.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
-import type {
-  DocumentAccess,
-  FeatureMatch,
-  InstanceDocument,
-} from '../../store/document-access.js';
+import type { DocumentAccess, FeatureMatch } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type {
   Feature as StoredFeature,
@@ -119,15 +115,29 @@ export interface FeatureBulkDeps {
   readonly counts: WorkCounts | undefined;
   /** What the values before the changes keep, until the subscribers let go of them */
   readonly values?: ValuesKeeper;
+  /**
+   * What starts the moves, rotations and scalings: the one of the instance, which the drags of
+   * the select mode write with too (`createTransformStarter`)
+   */
+  readonly transforms: TransformStarter;
 }
+
+/**
+ * What the moves, rotations and scalings of the features of an instance are written with: the
+ * bulk edits (and the layer over the Store they write through), the computation set and the
+ * feature types, and the amounts of work
+ *
+ * @internal
+ */
+export type TransformStarterDeps = Pick<FeatureBulkDeps, 'edits' | 'extensions' | 'counts'>;
 
 /**
  * The deps of the moves, rotations and scalings of the features of an instance: the layer they
  * write through, and the bulk edits of `draw.features`
  */
-function transformDepsOf(store: InstanceDocument, bulk: FeatureBulkDeps): TransformDeps {
+function transformDepsOf(bulk: TransformStarterDeps): TransformDeps {
   return {
-    layer: store,
+    layer: bulk.edits.layer,
     counts: bulk.counts,
     typeOf: (type) => {
       const definition = bulk.extensions.featureTypes.get(type);
@@ -147,13 +157,10 @@ function transformDepsOf(store: InstanceDocument, bulk: FeatureBulkDeps): Transf
  *
  * @internal
  */
-export function createTransformStarter(
-  store: InstanceDocument,
-  bulk: FeatureBulkDeps,
-): TransformStarter {
+export function createTransformStarter(bulk: TransformStarterDeps): TransformStarter {
   // The computation used when none is set, made once for the starter
   const builtInTransform = createBuiltInTransform();
-  const transformDeps = transformDepsOf(store, bulk);
+  const transformDeps = transformDepsOf(bulk);
   return {
     start(target, read, options) {
       try {
@@ -225,8 +232,8 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
   const { store } = deps;
   // The computation used when none is set, made once for the instance
   const builtInTransform = createBuiltInTransform();
-  const transformDeps: TransformDeps | undefined = bulk && transformDepsOf(store, bulk);
-  const transforms = bulk && createTransformStarter(store, bulk);
+  const transformDeps: TransformDeps | undefined = bulk && transformDepsOf(bulk);
+  const transforms = bulk?.transforms;
 
   /** Starts a move, a rotation or a scaling of features (`invalidState` without the bulk edits) */
   const startTransform = (

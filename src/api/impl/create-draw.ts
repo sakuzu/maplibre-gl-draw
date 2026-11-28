@@ -77,6 +77,7 @@ export function createDrawOnEngine(
     counts: workCountsOf(exposedStore),
     // What the values before the changes keep, which features.releaseValues lets go of
     values: engine.events.values,
+    transforms: engine.transforms,
   });
   const groups = createGroups(deps);
   // Set once destroy has run to the end, so that the extensions removed by it can still read

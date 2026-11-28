@@ -19,7 +19,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBulkEdits } from '../../api/impl/bulk-edits.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
-import { createFeatures, createTransformStarter } from '../../api/impl/features.js';
+import { createFeatures } from '../../api/impl/features.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { destinationPoint, haversineDistanceMeters } from '../../geometry/distance.js';
 import { DEFAULT_TOPOLOGY_CONFIG } from '../../shared/config/topology.js';
@@ -973,7 +973,7 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
       schedule: (fn) => queued.push(fn),
     });
     context.bulkEdits = bulkEdits;
-    context.transforms = createTransformStarter(store, testFeatureBulk(bulkEdits));
+    context.transforms = testFeatureBulk(bulkEdits).transforms;
     const ids = Array.from({ length: 20 }, (_, i) => `m${i}`);
     for (const [i, id] of ids.entries()) putFeature(square(id, i * 20, 0));
     const before = new Map(ids.map((id) => [id, coordinatesOf(id)]));

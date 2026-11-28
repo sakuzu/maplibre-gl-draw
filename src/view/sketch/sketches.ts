@@ -26,7 +26,7 @@
  */
 
 import type { IdSet } from '../../api/model.js';
-import type { FeatureStyle, TransformOperation } from '../../shared/types/model.js';
+import type { TransformOperation } from '../../shared/types/model.js';
 
 /**
  * The features a sketch draws: IDs, or a set of IDs
@@ -55,8 +55,6 @@ export interface SketchEdit {
 export interface Sketch {
   readonly id: string;
   readonly edit: SketchEdit;
-  /** The keys of the look put over the look of the features it draws (none when left out) */
-  readonly style?: Readonly<Partial<FeatureStyle>>;
   /**
    * True once the moves it shows are being written: a feature whose geometry its write wrote is
    * drawn as the document holds it
@@ -72,7 +70,6 @@ export interface Sketch {
 export interface SketchInput {
   readonly id: string;
   readonly edit: SketchEdit;
-  readonly style?: Readonly<Partial<FeatureStyle>>;
 }
 
 /** The IDs of a target, read as a set */
@@ -150,12 +147,7 @@ export class Sketches {
    * marked as being written
    */
   put(input: SketchInput): Sketch {
-    const sketch: Sketch = {
-      id: input.id,
-      edit: input.edit,
-      ...(input.style !== undefined && { style: input.style }),
-      isBeingWritten: false,
-    };
+    const sketch: Sketch = { id: input.id, edit: input.edit, isBeingWritten: false };
     const entry = this.#entryOf(input.id);
     if (!entry) {
       const ids = setOf(input.edit.target);

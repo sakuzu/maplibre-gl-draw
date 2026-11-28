@@ -33,6 +33,7 @@ import {
 import type { EngineModeContext } from '../../modes/handler.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { SelectMode } from '../../modes/select/mode.js';
+import type { TransformStarter } from '../../operations/bulk-transform.js';
 import { workCountsOf } from '../../shared/work-counts.js';
 import { SnapIndicatorRenderer } from '../../snapping/indicator.js';
 import { createDisplaySnapProviders } from '../../snapping/providers/display.js';
@@ -104,6 +105,11 @@ export interface Engine {
   readonly context: Context;
   /** The bulk edits of the instance: one for the instance, made here, which the modes reach too */
   readonly edits: BulkEdits;
+  /**
+   * What starts the moves, rotations and scalings: one for the instance, made here, which
+   * `draw.features` and the drags of the selection write with
+   */
+  readonly transforms: TransformStarter;
   /** The custom layer that draws the document and the datasets */
   readonly customLayer: CustomLayerInterface;
   /** The modes */
@@ -375,18 +381,21 @@ export function createEngine(
   // The position of the click being handled, for what a click causes
   let clickPosition: [number, number] | null = null;
 
+  // What starts the moves, rotations and scalings: features.translate, rotate and scale, and the
+  // drags of the selection, which write as they do
+  const transforms = createTransformStarter({
+    edits,
+    extensions: extensions.collections,
+    counts: workCountsOf(context.exposedStore),
+  });
+
   // 7. The context of the modes of the engine (select and image)
   const modeContext: EngineModeContext = {
     map,
     anchorProjector: context.anchorProjector,
     store,
     bulkEdits: edits,
-    // The drags of the selection write as features.translate, rotate and scale do
-    transforms: createTransformStarter(store, {
-      edits,
-      extensions: extensions.collections,
-      counts: workCountsOf(context.exposedStore),
-    }),
+    transforms,
     sketches,
     spatialIndex,
     hitTestService,
@@ -512,6 +521,7 @@ export function createEngine(
     map,
     context,
     edits,
+    transforms,
     customLayer,
     modeManager,
     datasets,

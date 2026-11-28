@@ -263,7 +263,7 @@ export function createTestEdits(): { store: InstanceDocument; rows: RowStore; ed
  * computation set and no feature type registered
  */
 export function testFeatureBulk(edits: BulkEdits) {
-  return {
+  const bulk = {
     edits,
     extensions: {
       getTransformProvider: () => undefined,
@@ -271,6 +271,7 @@ export function testFeatureBulk(edits: BulkEdits) {
     } as unknown as Pick<ExtensionsCollections, 'getTransformProvider' | 'featureTypes'>,
     counts: undefined,
   };
+  return { ...bulk, transforms: createTransformStarter(bulk) };
 }
 
 /**
@@ -283,7 +284,7 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
   const bulkEdits = createBulkEdits(store, rows);
   return {
     bulkEdits,
-    transforms: createTransformStarter(store, testFeatureBulk(bulkEdits)),
+    transforms: testFeatureBulk(bulkEdits).transforms,
     sketches: new Sketches(),
   };
 }
