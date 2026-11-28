@@ -436,10 +436,7 @@ function fieldedDocument() {
   });
   const bulk = {
     edits,
-    extensions: {
-      getTransformProvider: () => undefined,
-      featureTypes: FEATURE_TYPES,
-    } as unknown as Pick<ExtensionsCollections, 'getTransformProvider' | 'featureTypes'>,
+    extensions: { getTransformProvider: () => undefined },
     counts: undefined,
     fieldsOf,
   };

@@ -18,7 +18,7 @@
  * @internal
  */
 
-import { isFeatureLocked } from '../../store/lock.js';
+import { type InteractionGateStore, isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
 import type { ManySelection } from './bulk-selection.js';
 import { getSelectedFeatureIdSet, type SelectionDocument } from './helper.js';
@@ -52,29 +52,37 @@ export interface SelectionDrag {
 const STOPPED: SelectionDrag = Object.freeze({ starts: false, moving: Object.freeze([]) });
 
 /**
+ * Where a drag of the selection is pressed: the feature of the Store the pointer is pressed on
+ * (undefined for none), and the document the selection and that feature are read from
+ *
+ * @internal
+ */
+export interface DragPress {
+  readonly featureId: () => string | undefined;
+  readonly document: SelectionDocument;
+}
+
+/**
  * Whether a drag of the selection starts, and which features it moves
  *
- * @param pressed - The feature of the Store the pointer is pressed on (undefined for none), for a
- *   drag pressed on the features rather than on a handle; asked only when a feature selected is
- *   locked
+ * @param press - Where it is pressed, for a drag pressed on the features rather than on a handle;
+ *   the feature is asked only when a feature selected is locked
  * @internal
  */
 export function selectionDragOf(
-  store: SelectionDocument & {
-    isReadOnly(): boolean;
-    isInteractionLocked(): boolean;
-  },
+  store: InteractionGateStore,
   selected: SelectedForDrag,
-  pressed?: () => string | undefined,
+  press?: DragPress,
 ): SelectionDrag {
   if (store.isReadOnly() || store.isInteractionLocked()) return STOPPED;
   if ('many' in selected) {
     const { many } = selected;
     if (many.count === 0 || many.allLocked) return STOPPED;
-    if (many.anyLocked && pressed) {
-      const id = pressed();
-      const feature = id === undefined ? undefined : store.getFeature(id);
-      if (feature && getSelectedFeatureIdSet(store).has(id as string)) {
+    if (many.anyLocked && press) {
+      const { document } = press;
+      const id = press.featureId();
+      const feature = id === undefined ? undefined : document.getFeature(id);
+      if (feature && getSelectedFeatureIdSet(document).has(feature.id)) {
         if (isFeatureLocked(feature, store)) return STOPPED;
       }
     }
@@ -83,8 +91,8 @@ export function selectionDragOf(
   const { features } = selected;
   const moving = features.filter((feature) => !isFeatureLocked(feature, store));
   if (moving.length === 0) return STOPPED;
-  if (moving.length < features.length && pressed) {
-    const id = pressed();
+  if (moving.length < features.length && press) {
+    const id = press.featureId();
     if (features.some((feature) => feature.id === id && !moving.includes(feature))) return STOPPED;
   }
   return { starts: true, moving };

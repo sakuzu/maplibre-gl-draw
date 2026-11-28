@@ -651,6 +651,9 @@ describe('a drag of a selection with a locked feature, from the pointer', () => 
     draw.selection.set('feature', ids);
     settle(instance);
     expect(instance.engine.customLayer.getManySelection()?.anyLocked).toBe(true);
+    // The cursor follows the same rule: no move over the locked feature, a move over another
+    expect(cursorAt(instance, at(first))).not.toBe('move');
+    expect(cursorAt(instance, at(second))).toBe('move');
 
     const locked = await dragged(instance, at(first), ids);
     expect(locked.some((moved) => moved)).toBe(false);

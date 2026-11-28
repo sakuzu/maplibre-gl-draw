@@ -133,7 +133,7 @@ export function createFieldsResolver(deps: FieldsDeps): FieldsResolver {
   const builtIn = (type: string): Fields =>
     type === 'Image' ? image : type === 'Circle' ? circle : none;
   // One object of fields per declaration, not per feature
-  const declared = new Map<TransformFields, Fields>();
+  const declared = new WeakMap<TransformFields, Fields>();
   const fromDeclared = (fields: TransformFields): Fields => {
     let known = declared.get(fields);
     if (!known) {

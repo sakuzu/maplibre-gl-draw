@@ -65,7 +65,9 @@ export function updateCursorForSelection(
     selectionDragOf(
       store,
       selected,
-      hit.type === 'move' ? () => pressedFeatureOf(context, event.point) : undefined,
+      hit.type === 'move'
+        ? { featureId: () => pressedFeatureOf(context, event.point), document: store }
+        : undefined,
     ).starts;
   if (many) {
     const selected = { many };

@@ -255,9 +255,6 @@ describe(WORK_SCENES.dragFrame, () => {
     settle(instance);
     const at = pointOf(instance);
     instance.input.click(at);
-    // The pointer is not snapped, so that the frame draws the drag alone (on the grid of 10,000
-    // points it lands on a point, which draws the mark of the snap)
-    instance.draw.options.update({ snapping: { enabled: false } });
     // The draw calls of a frame of the selection before the drag
     const still = frameDraws(instance);
     const drag = createSyntheticDrag(instance.engine);
@@ -281,7 +278,6 @@ describe(WORK_SCENES.dragFrame, () => {
       return rowsWritten.apply(this, args);
     });
     const inPlace = renderer.stats.rowsWrittenInPlace;
-    instance.gl.reset();
     let store = { featuresRead: 0, featuresWritten: 0, calls: 0 };
     // One frame: a move of the pointer, then the drawing of the frame
     const work = workDuring(instance.counts, () => {
@@ -294,14 +290,19 @@ describe(WORK_SCENES.dragFrame, () => {
     if (instance.engine.context.store.getDragState()?.operation !== 'move') {
       throw new Error('the drag did not move the feature');
     }
+    // The draw calls one more frame of the drag adds, measured without snapping: on the grid of
+    // 10,000 points the pointer lands on a point, which draws the mark of the snap besides
+    instance.draw.options.update({ snapping: { enabled: false } });
+    drag.move([at[0] + 0.15, at[1]]);
+    const draws = frameDraws(instance);
     const result = {
       ...work,
       rowsTold,
       rowsWrittenInPlace: renderer.stats.rowsWrittenInPlace - inPlace,
-      addedDraws: instance.gl.draws() - still,
+      addedDraws: draws - still,
       featuresWritten: store.featuresWritten,
     };
-    drag.end([at[0] + 0.1, at[1]]);
+    drag.end([at[0] + 0.15, at[1]]);
     return result;
   });
 

@@ -280,9 +280,8 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // A selection of many features is drawn from its rows: the frames of its rows on the GPU, and
   // the frame of all of them with its handles from what is read of the rows selected
   const many = f.manySelected ? manySelectionOf(deps, f, f.manySelected) : null;
-  // The selection of a group or a layer is read with the reads by position of the layer
   const selectionLocked = !selectionDragOf(
-    store as SelectionDocument,
+    store,
     many ? { many: many.selection } : { features: f.selectedFeatures },
   ).starts;
   const selectionUIDeps = {

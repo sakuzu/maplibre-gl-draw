@@ -164,7 +164,9 @@ export class SelectModeDragHandler {
       const drag = selectionDragOf(
         store,
         { features: selectedFeatures },
-        hitResult.type === 'move' ? () => pressedFeatureOf(context, point) : undefined,
+        hitResult.type === 'move'
+          ? { featureId: () => pressedFeatureOf(context, point), document: store }
+          : undefined,
       );
       if (!drag.starts || !drag.moving) return;
       moving = [...drag.moving];

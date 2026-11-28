@@ -98,14 +98,13 @@ export class SelectMode implements EngineModeHandler {
   }
 
   onStop(): void {
-    const { store, map, plugins } = this.#context;
+    const { store, plugins } = this.#context;
 
     plugins?.finishPluginInteraction();
     this.#dragHandler.cancel(this.#context);
 
     if (store.getBoxSelection()) store.setBoxSelection(null);
     if (store.getVertexSelection()) store.setSelectedVertices(null);
-    if (!map.dragPan.isEnabled()) map.dragPan.enable();
 
     // Clear the selection when switching modes (not notified as a change)
     store.transact(() => {
