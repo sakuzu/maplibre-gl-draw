@@ -1295,6 +1295,21 @@
       "path": "src/e2e/pictures.e2e.test.ts",
       "change": "the taking of the added set of scenes is added; the tests there do not change",
       "unit": "the vertex stage of the rows that finds its texels by shift and mask, and draws the parts without dashed rows by a program without the outputs of the dashes"
+    },
+    {
+      "path": "src/operations/resize.test.ts",
+      "change": "CHANGES 23 (the resize of the select mode on the plane of Web Mercator is gone; the drag writes the scale of the built-in computation)",
+      "unit": "the drags that show the edit without writing and write it once when the pointer is released"
+    },
+    {
+      "path": "src/operations/rotate.test.ts",
+      "change": "CHANGES 22 (the rotation of the select mode on the plane of Web Mercator is gone; the drag writes the rotation of the built-in computation)",
+      "unit": "the drags that show the edit without writing and write it once when the pointer is released"
+    },
+    {
+      "path": "src/view/ui/selection-ui/bounding-box.test.ts",
+      "change": "CHANGES 22 (the frame turned during a rotation is compared with the angle the drag reads from the pointer, in place of the removed computation of the plane; the resize strategies are gone)",
+      "unit": "the drags that show the edit without writing and write it once when the pointer is released"
     }
   ]
 }

@@ -392,6 +392,41 @@
       "from": "src/view/terrain/occlusion.ts",
       "to": "src/view/renderers/rows/rows-occlusion.ts",
       "note": "only the test in the vertex shader (TERRAIN_OCCLUSION_GLSL) and the writer of its uniforms (TerrainOcclusionUniforms), with the constants taken from the test on the CPU of this branch; a sample off the DEM atlas is passed over as ground that hides nothing, and the uniforms are written from the terrain state of the instance (no render context of an extension)"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "09521a18364bb37e766c43ef9fc8a2bfcc49f72d",
+      "from": "src/extension/index.ts",
+      "to": "src/extension/index.ts",
+      "note": "not brought: removing the same resize strategies and custom resize computations from main gives the content that branch had"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "09521a18364bb37e766c43ef9fc8a2bfcc49f72d",
+      "from": "src/view/ui/index.ts",
+      "to": "src/view/ui/index.ts",
+      "note": "not brought: removing the same resize strategies and custom resize computations from main gives the content that branch had"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "09521a18364bb37e766c43ef9fc8a2bfcc49f72d",
+      "from": "src/view/ui/selection-ui/extension-registry.ts",
+      "to": "src/view/ui/selection-ui/extension-registry.ts",
+      "note": "not brought: removing the same resize strategies and custom resize computations from main gives the content that branch had"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "09521a18364bb37e766c43ef9fc8a2bfcc49f72d",
+      "from": "src/view/ui/selection-ui/index.ts",
+      "to": "src/view/ui/selection-ui/index.ts",
+      "note": "not brought: removing the same resize strategies and custom resize computations from main gives the content that branch had"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "09521a18364bb37e766c43ef9fc8a2bfcc49f72d",
+      "from": "src/view/ui/selection-ui/types.ts",
+      "to": "src/view/ui/selection-ui/types.ts",
+      "note": "not brought: removing the same resize strategies and custom resize computations from main gives the content that branch had"
     }
   ]
 }
