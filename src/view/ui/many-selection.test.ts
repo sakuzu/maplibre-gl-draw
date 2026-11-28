@@ -430,7 +430,7 @@ describe('the pointer over a selection of many features', () => {
     const drag = createSyntheticDrag(instance.engine);
     drag.start([0.1, 0.1]);
     expect(start).toHaveBeenCalledTimes(1);
-    expect(start.mock.calls[0][0].type).toBe('move');
+    expect(start.mock.calls[0][0]).toEqual({ type: 'move' });
     expect(start.mock.calls[0][3]).toEqual(computeSelectionBoundingBox(selectedOf(instance)));
     expect(draw.selection.get().ids.count()).toBe(1_025);
     drag.end([0.1, 0.1]);
@@ -591,5 +591,71 @@ describe('the features of the groups and of the layers selected', () => {
       const { large } = expectNotProportional(scene, 'the objects made', { zero: true });
       expect(large).toBeLessThan(20);
     }
+  });
+});
+
+describe('a drag of a selection with a locked feature, from the pointer', () => {
+  /** A drag from one position to another, and the geometries of the features after its write */
+  async function dragged(instance: Instance, from: [number, number], ids: readonly string[]) {
+    const before = ids.map((id) => JSON.stringify(instance.draw.features.get(id)?.geometry));
+    const drag = createSyntheticDrag(instance.engine);
+    drag.start(from);
+    drag.move([from[0] + 0.05, from[1] + 0.05]);
+    drag.end([from[0] + 0.05, from[1] + 0.05]);
+    await instance.draw.waitForWrites();
+    return ids.map(
+      (id, i) => JSON.stringify(instance.draw.features.get(id)?.geometry) !== before[i],
+    );
+  }
+
+  it('moves nothing pressed on the locked feature, and the others pressed on one of them (a few selected)', async () => {
+    const instance = instanceOf();
+    const { draw } = instance;
+    const ids = idsOf(
+      draw.features.createMany(
+        [-0.5, 0, 0.5].map((x) => ({
+          type: 'Point',
+          geometry: { type: 'Point', coordinates: [x, 0] },
+        })) as never,
+      ),
+    );
+    draw.features.update(ids[1], { locked: true });
+    draw.selection.set('feature', ids);
+    settle(instance);
+
+    expect(await dragged(instance, [0, 0], ids)).toEqual([false, false, false]);
+    expect(await dragged(instance, [-0.5, 0], ids)).toEqual([true, false, true]);
+  });
+
+  it('moves nothing pressed on the locked feature, and the others pressed on one of them (many selected)', async () => {
+    const instance = instanceOf();
+    const { draw } = instance;
+    const ids = idsOf(draw.features.createMany(shapes(1_025) as never));
+    const at = (id: string) =>
+      ((draw.features.get(id) as Feature).geometry as GeoJSON.Point).coordinates as [
+        number,
+        number,
+      ];
+    // Two points (one in three is) inside the frame, away from its corners and its sides, and the
+    // feature in front at each (a click there selects it)
+    const points = ids.filter((_, i) => i % 3 === 0);
+    const [first, second] = points.filter((id) => at(id).every((v) => Math.abs(v) < 0.5));
+    settle(instance);
+    const frontAt = (place: [number, number]): string => {
+      instance.input.click(place);
+      return draw.selection.get().ids.toArray()[0];
+    };
+    const lockedId = frontAt(at(first));
+    expect(frontAt(at(second))).not.toBe(lockedId);
+    draw.features.update(lockedId, { locked: true });
+    draw.selection.set('feature', ids);
+    settle(instance);
+    expect(instance.engine.customLayer.getManySelection()?.anyLocked).toBe(true);
+
+    const locked = await dragged(instance, at(first), ids);
+    expect(locked.some((moved) => moved)).toBe(false);
+    const other = await dragged(instance, at(second), ids);
+    expect(other[ids.indexOf(lockedId)]).toBe(false);
+    expect(other.filter((moved) => moved)).toHaveLength(ids.length - 1);
   });
 });

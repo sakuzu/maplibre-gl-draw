@@ -32,10 +32,11 @@ import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import type { EngineSignals, EventEmitter } from '../../shared/utils/event-emitter.js';
-import { isFeatureLocked, isInteractionBlocked } from '../../store/lock.js';
+import { isInteractionBlocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { getSelectedFeatureIds } from '../../view/ui/helper.js';
+import { selectionDragOf } from '../../view/ui/selection-drag.js';
 import type { BoundingBoxCoords } from '../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../handler.js';
 import { type AuxiliaryDrag, resolveAuxiliaryDrag } from './drag/auxiliary.js';
@@ -45,7 +46,7 @@ import type { DragOperation, DragScope, SketchDrag } from './drag/operation.js';
 import { startRadiusDrag } from './drag/radius.js';
 import { startResizeDrag, startRotateDrag } from './drag/transform.js';
 import { startMidpointDrag, startVertexDrag } from './drag/vertex.js';
-import { pressesLockedFeature } from './hit-helpers.js';
+import { pressedFeatureOf } from './hit-helpers.js';
 
 /** What a drag grabbed: the features, a vertex or a handle of the selection */
 type DragKind = EngineSignals['drag.started']['kind'];
@@ -155,14 +156,18 @@ export class SelectModeDragHandler {
     //   - interaction lock: the all-feature operation suppression the application applies, for
     //     example in a read-only state
     //   - feature locked: the individual lock on that feature (itself / its group / its layer).
-    //     A move, a resize and a rotation start with the features of the selection that are not
-    //     locked, unless none is or the pointer was pressed on a locked one
-    if (store.isReadOnly() || store.isInteractionLocked()) return;
+    //     A move, a resize and a rotation start and move as `selectionDragOf` says (the
+    //     features of the selection that are not locked), from the feature pressed for a move
     let moving = selectedFeatures;
     if (sketchedKind) {
-      if (pressesLockedFeature(hitResult, store)) return;
-      moving = selectedFeatures.filter((f) => !isFeatureLocked(f, store));
-      if (moving.length === 0) return;
+      const point = event.dragStartPoint ?? event.point;
+      const drag = selectionDragOf(
+        store,
+        { features: selectedFeatures },
+        hitResult.type === 'move' ? () => pressedFeatureOf(context, point) : undefined,
+      );
+      if (!drag.starts || !drag.moving) return;
+      moving = [...drag.moving];
     } else if (selectedFeatures.some((f) => isInteractionBlocked(f, store))) {
       return;
     }
@@ -253,13 +258,10 @@ export class SelectModeDragHandler {
    */
   private sketch(drag: SketchDrag, context: EngineModeContext): void {
     const { store } = context;
-    // Read-only while it goes on gives it up: nothing is written, and its features are drawn as
-    // the document holds them at once
+    // Read-only while it goes on gives it up, as Escape does: nothing is written, and its
+    // features are drawn as the document holds them at once
     const unwatch = store.subscribe(() => {
-      if (!store.isReadOnly() || this.sketched?.drag !== drag) return;
-      this.giveUpSketch();
-      store.setDragState(null);
-      context.map.dragPan.enable();
+      if (store.isReadOnly() && this.sketched?.drag === drag) this.cancel(context);
     });
     this.sketched = {
       drag,
@@ -301,12 +303,13 @@ export class SelectModeDragHandler {
       // Shown, not written: the sketch takes the operation of this frame
       const operation = sketched.drag.operationAt(event);
       sketched.operation = operation;
-      sketched.drag.follow?.(event, store);
       sketched.sketches.put({
         id: sketched.sketchId,
         edit: { kind: 'transform', target: sketched.drag.featureIds, operation },
         writtenBy: sketched.operationId,
       });
+      if (operation.kind === 'rotate')
+        this.followRotation(store, operation.counterclockwiseDegrees);
       return;
     }
     // One frame of a drag is one change: the updates of every feature it moves reach the
@@ -381,6 +384,32 @@ export class SelectModeDragHandler {
       removeSketch();
       throw error;
     }
+  }
+
+  /**
+   * The frame of the selection is drawn from the box it started with, turned by the angle of the
+   * rotation shown (the drag state holds it in radians)
+   */
+  private followRotation(store: EngineModeContext['store'], degrees: number): void {
+    const state = store.getDragState();
+    if (!state?.rotateInfo) return;
+    store.setDragState({
+      ...state,
+      rotateInfo: { ...state.rotateInfo, currentAngle: (degrees * Math.PI) / 180 },
+    });
+  }
+
+  /**
+   * Gives up the running drag, whatever its kind: nothing more is written (what a drag that
+   * writes in the middle wrote is put back), drag.ended says it was cancelled, the drag state is
+   * cleared and map dragging is re-enabled. The one way a drag stops without being let go of:
+   * Escape, a change of mode, a change from outside and read-only take it
+   */
+  cancel(context: Pick<EngineModeContext, 'store' | 'map'>): void {
+    const { store, map } = context;
+    this.reset(store);
+    if (store.getDragState()) store.setDragState(null);
+    if (!map.dragPan.isEnabled()) map.dragPan.enable();
   }
 
   /**

@@ -25,7 +25,6 @@ import type {
 } from '../../dispatcher/types.js';
 import { DEFAULT_SELECTION_CONFIG, type SelectionUIConfig } from '../../shared/config/selection.js';
 import { createCoordinateTransform } from '../../shared/math/index.js';
-import { isFeatureLocked } from '../../store/lock.js';
 import type { BoxSelection, Coordinate, Mode, Selection } from '../../store/types.js';
 import { computeCombinedGeoBoundingBox, isPointInGeoBoundingBox } from '../../view/ui/bounds.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
@@ -48,7 +47,6 @@ import {
   getAdditionalResizeHandlesCallback,
   getAuxiliaryHandlesCallback,
   getGlobalAuxiliaryHandlesCallback,
-  withPressedFeature,
 } from './hit-helpers.js';
 import {
   handleDeleteShortcut,
@@ -103,7 +101,7 @@ export class SelectMode implements EngineModeHandler {
     const { store, map, plugins } = this.#context;
 
     plugins?.finishPluginInteraction();
-    this.#dragHandler.reset(store);
+    this.#dragHandler.cancel(this.#context);
 
     if (store.getBoxSelection()) store.setBoxSelection(null);
     if (store.getVertexSelection()) store.setSelectedVertices(null);
@@ -130,11 +128,10 @@ export class SelectMode implements EngineModeHandler {
    */
   onExternalStateChange(): void {
     const { store } = this.#context;
-    this.#dragHandler.reset(store);
+    this.#dragHandler.cancel(this.#context);
 
     // The selection and the vertex selection follow the change by themselves (the Store
     // drops what was deleted or hidden and the vertices whose coordinates changed)
-    if (store.getDragState()) store.setDragState(null);
     if (store.getBoxSelection()) store.setBoxSelection(null);
   }
 
@@ -326,12 +323,7 @@ export class SelectMode implements EngineModeHandler {
         map.getZoom(),
       );
       if (handleHit) {
-        this.#dragHandler.startDrag(
-          withPressedFeature(handleHit, dragStartPoint, this.#context, many.anyLocked),
-          event,
-          this.#context,
-          many.areaBbox ?? many.bbox,
-        );
+        this.#dragHandler.startDrag(handleHit, event, this.#context, many.areaBbox ?? many.bbox);
         return;
       }
     } else if (selectedIds.count() > 0) {
@@ -362,17 +354,7 @@ export class SelectMode implements EngineModeHandler {
             getAuxiliaryHandles,
           );
           if (handleHit) {
-            this.#dragHandler.startDrag(
-              withPressedFeature(
-                handleHit,
-                dragStartPoint,
-                this.#context,
-                selectedFeatures.some((f) => isFeatureLocked(f, store)),
-              ),
-              event,
-              this.#context,
-              bbox,
-            );
+            this.#dragHandler.startDrag(handleHit, event, this.#context, bbox);
             return;
           }
         }
@@ -416,8 +398,7 @@ export class SelectMode implements EngineModeHandler {
           getSelectedFeatures(store),
           this.#context.selectionScope.extensions,
         );
-    // The feature pressed: a locked one moves nothing
-    const moveHit: HandleHitResult = { type: 'move', featureId: hitFeatureId };
+    const moveHit: HandleHitResult = { type: 'move' };
     this.#dragHandler.startDrag(moveHit, event, this.#context, bbox);
   }
 
@@ -483,7 +464,7 @@ export class SelectMode implements EngineModeHandler {
    * disabled it in onMouseDown and never became a drag).
    */
   onDragCancel(): void {
-    const { store, map } = this.#context;
+    const { store } = this.#context;
 
     const boxSelection = store.getBoxSelection();
     if (boxSelection) {
@@ -495,11 +476,7 @@ export class SelectMode implements EngineModeHandler {
       store.setBoxSelection(null);
     }
 
-    if (this.#dragHandler.isActive()) {
-      this.#dragHandler.reset(store);
-    }
-    if (store.getDragState()) store.setDragState(null);
-    if (!map.dragPan.isEnabled()) map.dragPan.enable();
+    this.#dragHandler.cancel(this.#context);
   }
 
   // ============================================================================

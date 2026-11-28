@@ -66,11 +66,6 @@ export interface SketchDrag {
   /** The operation it shows at a frame of the drag, from where it started */
   operationAt(event: DragNormalizedEvent): TransformOperation;
   /**
-   * Follows a frame of the drag in the drag state the frame of the selection is drawn from (the
-   * angle of a rotation), when the kind draws its frame so
-   */
-  follow?(event: DragNormalizedEvent, store: DragStore): void;
-  /**
    * Writes the operation when the drag is let go of, as `features.translate`, `rotate` and
    * `scale` write it, to the features it moves
    *

@@ -4,11 +4,12 @@
 /**
  * Tests for the suppression of the operation cursor in updateCursorForSelection
  *
- * For a selection whose editing operations are suppressed (effective lock / read-only /
- * interaction lock), no operation cursor such as move or resize is shown and it falls through to
- * the feature hit test (pointer / default). Because it uses the same predicate,
- * isInteractionBlocked, as the drag start (startDrag), the cursor agrees with what is actually
- * possible.
+ * No operation cursor such as move or resize is shown where a drag of the selection does not
+ * start, and it falls through to the feature hit test (pointer / default): in read-only, under
+ * the interaction lock, for a selection whose features are all locked, and inside the frame over
+ * a locked feature selected. A selection with a feature that is not locked shows the cursor of
+ * its handles, since the drag moves that feature. The cursor reads the rule the drag start reads
+ * (`selectionDragOf`), so it agrees with what is actually possible.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -125,5 +126,56 @@ describe('updateCursorForSelection', () => {
     hit = store.getFeature('f1') ?? null;
     updateCursorForSelection(centerEvent, context, DEFAULT_SELECTION_CONFIG);
     expect(canvas.style.cursor).toBe('pointer');
+  });
+
+  describe('a selection with a locked feature', () => {
+    // f2 beside f1, locked: the frame of the two spans from (0, 0) to (30, 10)
+    beforeEach(() => {
+      store.createFeature({
+        ...polygon('f2', 'l1'),
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [20, 0],
+              [30, 0],
+              [30, 10],
+              [20, 10],
+              [20, 0],
+            ],
+          ],
+        },
+        locked: true,
+      });
+      store.setSelection('feature', ['f1', 'f2']);
+    });
+
+    // The resize handle at the north-east corner of the frame, 10 px (1 degree) outside it
+    const cornerEvent = { point: { x: 310, y: -110 } } as unknown as MouseNormalizedEvent;
+    // Inside the frame, over f2
+    const overLockedEvent = { point: { x: 250, y: -50 } } as unknown as MouseNormalizedEvent;
+
+    it('shows the cursor of a handle, which moves the feature that is not locked', () => {
+      updateCursorForSelection(cornerEvent, context, DEFAULT_SELECTION_CONFIG);
+      expect(canvas.style.cursor).toBe('ne-resize');
+    });
+
+    it('shows the move cursor over the feature that is not locked', () => {
+      hit = store.getFeature('f1') ?? null;
+      updateCursorForSelection(centerEvent, context, DEFAULT_SELECTION_CONFIG);
+      expect(canvas.style.cursor).toBe('move');
+    });
+
+    it('shows no move cursor over the locked feature, which a drag does not move', () => {
+      hit = store.getFeature('f2') ?? null;
+      updateCursorForSelection(overLockedEvent, context, DEFAULT_SELECTION_CONFIG);
+      expect(canvas.style.cursor).toBe('pointer');
+    });
+
+    it('shows no cursor of a handle when every feature selected is locked', () => {
+      store.updateFeature('f1', { locked: true });
+      updateCursorForSelection(cornerEvent, context, DEFAULT_SELECTION_CONFIG);
+      expect(canvas.style.cursor).toBe('default');
+    });
   });
 });

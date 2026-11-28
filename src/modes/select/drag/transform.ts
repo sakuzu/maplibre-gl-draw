@@ -235,16 +235,6 @@ export class RotateDrag implements SketchDrag {
     };
   }
 
-  /** The frame of the selection is drawn from the box it started with, turned by the angle */
-  follow(event: DragNormalizedEvent, store: DragStore): void {
-    const state = store.getDragState();
-    if (!state?.rotateInfo) return;
-    store.setDragState({
-      ...state,
-      rotateInfo: { ...state.rotateInfo, currentAngle: this.#angleAt(event) },
-    });
-  }
-
   write(
     transforms: TransformStarter,
     operation: TransformOperation,

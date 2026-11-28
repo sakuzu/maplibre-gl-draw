@@ -12,9 +12,9 @@ import { deleteSelection } from '../../operations/selection-operations.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
-import { isFeatureLocked } from '../../store/lock.js';
-import type { Coordinate, Feature, FeatureCoordinates } from '../../store/types.js';
-import { getSelectedFeatureIds } from '../../view/ui/helper.js';
+import type { Coordinate, FeatureCoordinates } from '../../store/types.js';
+import { getSelectedFeatures } from '../../view/ui/helper.js';
+import { selectionDragOf } from '../../view/ui/selection-drag.js';
 import type { EngineModeContext } from '../handler.js';
 
 /** The distance an arrow key moves the selection (pixels; with Shift, NUDGE_LARGE) */
@@ -84,17 +84,11 @@ export function handleNudgeShortcut(
   if (!direction || modifiers.ctrl || modifiers.alt || modifiers.meta) return false;
 
   const { store, map } = context;
-  if (store.isReadOnly() || store.isInteractionLocked()) return false;
+  // Whether the selection moves, and which features it moves (`selectionDragOf`, as a drag)
+  const drag = selectionDragOf(store, { features: getSelectedFeatures(store) });
+  const first = drag.moving?.[0];
+  if (!drag.starts || !first) return false;
   // The first feature selected that moves gives the position the move is read from
-  let first: Feature | undefined;
-  for (const id of getSelectedFeatureIds(store)) {
-    const feature = store.getFeature(id);
-    if (feature && !isFeatureLocked(feature, store)) {
-      first = feature;
-      break;
-    }
-  }
-  if (!first) return false;
   const reference = firstCoordinate(coordinatesOf(first));
   if (!reference) return false;
   const step = modifiers.shift ? NUDGE_LARGE : NUDGE_SMALL;

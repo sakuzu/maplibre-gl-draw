@@ -136,6 +136,8 @@ let context: EngineModeContext;
 let handler: SelectModeDragHandler;
 /** The features written through the Store, one entry per change */
 let writes: string[][];
+/** The feature of the Store the pointer is at (the hit test of the context gives it) */
+let pointed: string | undefined;
 
 beforeEach(() => {
   rows = createStore();
@@ -150,9 +152,14 @@ beforeEach(() => {
     metadata: undefined,
   });
   parts = selectDragParts(store, rows);
+  pointed = undefined;
   context = {
     store,
     map: makeMap(),
+    hitTestTopmost: () => {
+      const feature = pointed === undefined ? undefined : store.getFeature(pointed);
+      return feature ? { kind: 'store', feature } : null;
+    },
     plugins: undefined,
     selectionScope: createSelectionScope(),
     ...parts,
@@ -425,14 +432,14 @@ describe('the locks of the features a drag of the selection moves', () => {
 
   it('does not start when the pointer is pressed on the locked feature', () => {
     store.setSelection('feature', ['f1', 'f2']);
-    handler.startDrag(
-      { type: 'move', featureId: 'f2' },
-      dragEvent(3.5, 0.5),
-      context,
-      selectionBox(),
-    );
+    pointed = 'f2';
+    handler.startDrag({ type: 'move' }, dragEvent(3.5, 0.5), context, selectionBox());
     expect(handler.isActive()).toBe(false);
     expect(parts.sketches.list()).toEqual([]);
+    // Pressed on the feature that is not locked, it starts
+    pointed = 'f1';
+    handler.startDrag({ type: 'move' }, dragEvent(0.5, 0.5), context, selectionBox());
+    expect(handler.isActive()).toBe(true);
   });
 
   it('does not start when every feature selected is locked, in read-only or under the interaction lock', () => {

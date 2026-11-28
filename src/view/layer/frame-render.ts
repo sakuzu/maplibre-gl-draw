@@ -16,7 +16,6 @@ import type { FeatureTypeHandler } from '../../extension/index.js';
 import type { AnchorProjector } from '../../shared/math/index.js';
 import type { DrawnRows } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
-import { isFeatureLocked } from '../../store/lock.js';
 import type { BoundingBox, Feature } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
@@ -31,6 +30,7 @@ import {
 import { type BulkFrameRows, boxedByFeature } from '../ui/bulk-frames.js';
 import type { ManySelection } from '../ui/bulk-selection.js';
 import type { SelectionDocument } from '../ui/helper.js';
+import { selectionDragOf } from '../ui/selection-drag.js';
 import type { SelectionScope } from '../ui/selection-scope.js';
 import { computeBoundingBox, hasZeroArea } from '../ui/selection-ui/index.js';
 import {
@@ -272,20 +272,19 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   if (f.quadDrapeFrame) f.quadDrapeFrame.keepDepthTest = false;
 
   // Selection UI
-  // When the editing interaction is blocked (every feature selected locked, an interaction lock
-  // or read-only), only the selection box is drawn and no handles appear (the same look as
-  // locked): the handles are drawn when the drag of the selection starts, which moves the
-  // features of the selection that are not locked. The box is shown even in read-only or under
+  // Where a drag of the selection does not start (`selectionDragOf`: every feature selected
+  // locked, an interaction lock or read-only), only the selection box is drawn and no handles
+  // appear (the same look as locked). The box is shown even in read-only or under
   // an interaction lock (so that a viewer also gets the on-map feedback of "what is selected", in
   // the same grammar as the read-only mode of someone with edit permission).
   // A selection of many features is drawn from its rows: the frames of its rows on the GPU, and
   // the frame of all of them with its handles from what is read of the rows selected
   const many = f.manySelected ? manySelectionOf(deps, f, f.manySelected) : null;
-  const selectionLocked = many
-    ? many.selection.allLocked || store.isReadOnly() || store.isInteractionLocked()
-    : store.isReadOnly() ||
-      store.isInteractionLocked() ||
-      f.selectedFeatures.every((feature) => isFeatureLocked(feature, store));
+  // The selection of a group or a layer is read with the reads by position of the layer
+  const selectionLocked = !selectionDragOf(
+    store as SelectionDocument,
+    many ? { many: many.selection } : { features: f.selectedFeatures },
+  ).starts;
   const selectionUIDeps = {
     selectionUIRenderer: r.selectionUIRenderer,
     selectionHandlesRenderer: r.selectionHandlesRenderer,
