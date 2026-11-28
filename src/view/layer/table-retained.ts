@@ -93,7 +93,7 @@ import {
   ROW_WRITE_STYLE,
 } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
-import type { BoundingBox, Feature, Layer, SelectionType, StoreChange } from '../../store/types.js';
+import type { BoundingBox, Feature, Layer, SelectionType } from '../../store/types.js';
 import {
   type CompanionDocument,
   drawFeatureCompanionsInFrame,
@@ -133,6 +133,7 @@ import type { TerrainContext } from '../terrain/context.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
 import { rowInRanges } from '../viewport.js';
+import { AtOnceFeatures } from './table-at-once.js';
 import {
   collectRow,
   isPackedKey,
@@ -165,14 +166,6 @@ import {
  * The same as the budget of the chunks of a dataset.
  */
 const TABLE_BUILD_BUDGET_MS = 12;
-
-/**
- * The number of features made from rows that are kept for the rows drawn at once
- *
- * A feature is kept while its row does not change; above this number, the features of the rows
- * not drawn in the frame are let go. A first estimate, to be set from measured data.
- */
-export const IMMEDIATE_CACHE_LIMIT = 50_000;
 
 /** The rows packed between two looks at the clock */
 const SLICE_ROWS = 512;
@@ -586,14 +579,11 @@ export class TableLayerRenderer {
   private readonly written = new Map<string, Map<RowGroupHandle, Map<number, PendingWrite>>>();
   /** What is kept for the groups of the next versions built, until they are swapped in */
   private readonly pendingCaches = new Map<GroupVersion, GroupCache[]>();
-  /**
-   * The features of the rows drawn at once, by their ids, with the frame each was drawn in last
-   * (up to {@link IMMEDIATE_CACHE_LIMIT}): a feature goes when its row changes, and when the
-   * number is reached, the ones not drawn in the frame go
-   */
-  private readonly atOnce = new Map<string, { feature: Feature; frame: number }>();
-  /** The frame the features not drawn in it were let go in last */
-  private atOnceTrimmed = -1;
+  /** The features of the rows drawn at once, kept while their rows do not change */
+  private readonly atOnce = new AtOnceFeatures((id) => {
+    this.stats.featuresMade++;
+    return this.store.getFeature(id);
+  });
   /** The box of a row compared with the ranges of the frame */
   private readonly rowBox = new Float64Array(4);
   /**
@@ -659,7 +649,7 @@ export class TableLayerRenderer {
     this.detach.push(reader.attachReceiver(this.receiver));
     this.detach.push(reader.onPendingWork(() => options.requestRepaint()));
     this.detach.push(reader.onRowsWritten((layerId, writes) => this.rowsWritten(layerId, writes)));
-    this.detach.push(options.store.subscribe((change) => this.forgetAtOnce(change)));
+    this.detach.push(options.store.subscribe((change) => this.atOnce.forget(change)));
     this.detach.push(
       reader.onDeltaChanged((layerId, change) => {
         // A part that came in is packed once, a part that left is released; a part whose rows
@@ -1270,18 +1260,17 @@ export class TableLayerRenderer {
   ): void {
     if (this.atOnce.size === 0) return;
     const reader = this.reader;
-    for (const [id, kept] of this.atOnce) {
-      if (kept.frame !== this.frameCount) continue;
+    this.atOnce.forEachDrawnIn(this.frameCount, (id, feature) => {
       const ref = reader.refOfId(id);
       const place = ref === undefined ? undefined : reader.placeOf(ref);
-      if (!place) continue;
+      if (!place) return;
       const groupCache = this.cacheOfGroup(place.group);
       const selected =
         groupCache !== undefined &&
         groupCache.stateVersion >= 0 &&
         (groupCache.bytes[place.row] & ROW_STATE_SELECTED) !== 0;
-      fn(kept.feature, place.group, place.row, selected);
-    }
+      fn(feature, place.group, place.row, selected);
+    });
   }
 
   private releaseLayer(cache: LayerCache): void {
@@ -2125,7 +2114,7 @@ export class TableLayerRenderer {
       if (ranges && !rowInRanges(this.reader, groupCache.group, row, ranges, this.rowBox)) continue;
       const id = this.reader.idOf(this.reader.refOf(groupCache.group, row));
       if (id === undefined) continue;
-      const feature = this.atOnceFeature(id);
+      const feature = this.atOnce.featureOf(id, this.frameCount);
       if (!feature) continue;
       if (!begun) {
         batchManager.beginFrame(frame.projectionData, frame.zoom, layer);
@@ -2152,45 +2141,6 @@ export class TableLayerRenderer {
       }
     }
     if (begun) batchManager.endFrame();
-  }
-
-  /**
-   * The feature of a row drawn at once: the one kept while its row has not changed, else made
-   * (and kept while there is room)
-   */
-  private atOnceFeature(id: string): Feature | undefined {
-    const frame = this.frameCount;
-    const kept = this.atOnce.get(id);
-    if (kept) {
-      kept.frame = frame;
-      return kept.feature;
-    }
-    const feature = this.store.getFeature(id);
-    this.stats.featuresMade++;
-    if (!feature) return undefined;
-    if (this.atOnce.size >= IMMEDIATE_CACHE_LIMIT && this.atOnceTrimmed !== frame) {
-      // Full: the features not drawn in this frame go, once a frame
-      this.atOnceTrimmed = frame;
-      for (const [keptId, entry] of this.atOnce) {
-        if (entry.frame !== frame) this.atOnce.delete(keptId);
-      }
-    }
-    if (this.atOnce.size < IMMEDIATE_CACHE_LIMIT) this.atOnce.set(id, { feature, frame });
-    return feature;
-  }
-
-  /** Lets go of the features kept of the rows a change of the document changed */
-  private forgetAtOnce(change: StoreChange): void {
-    if (this.atOnce.size === 0) return;
-    if (change.reset) {
-      this.atOnce.clear();
-      return;
-    }
-    const features = change.features;
-    if (!features) return;
-    for (const feature of features.created ?? []) this.atOnce.delete(feature.id);
-    for (const { id } of features.updated ?? []) this.atOnce.delete(id);
-    for (const feature of features.deleted ?? []) this.atOnce.delete(feature.id);
   }
 
   /** Records a range drawn */
