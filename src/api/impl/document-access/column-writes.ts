@@ -23,7 +23,7 @@ export function createColumnWrites(
   writes: DocumentWrites,
 ) {
   const { layerOfGroup, isRowLocked, readPlaces } = places;
-  const { endKeysOf, keyTaken } = endKeys;
+  const { frontKeyOf, keyTaken } = endKeys;
   const { beforeWrite } = writes;
 
   /** Writes values of rows of a layer as columns (see `DocumentMoves.writeRowValues`) */
@@ -71,7 +71,7 @@ export function createColumnWrites(
       if (parent !== layerId && !store.getGroup(parent)) homeless.push(k);
     }
     if (homeless.length > 0) {
-      const keys = keysBetween(endKeysOf(layerId).front, undefined, homeless.length);
+      const keys = keysBetween(frontKeyOf(layerId), undefined, homeless.length);
       const parentColumn = Array.from(write.rows, (_, k) => parentOf(k) as unknown);
       const keyColumn = Array.from(
         write.rows,
@@ -137,6 +137,3 @@ export function createColumnWrites(
 
   return { writeRowValues };
 }
-
-/** The writes of the values of rows as columns (see `createColumnWrites`) */
-export type ColumnWrites = ReturnType<typeof createColumnWrites>;

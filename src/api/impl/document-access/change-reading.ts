@@ -40,7 +40,7 @@ import type { StoreEntry } from './store-entry.js';
 /** The changes written to the Store directly, read in the words of the features */
 
 /** The prefix of the fields of the keys of the style of a row */
-export const STYLE_FIELD = 'style:';
+const STYLE_FIELD = 'style:';
 
 /**
  * The reads of the changes of the Store in the words of the features (see the head of the file)
@@ -245,11 +245,9 @@ export function createChangeReading(
             notePlaceBefore(placedBefore, updatedRefs[i], id, String(parent), String(key ?? ''));
             continue;
           }
-          const places = storeEntry.columnPlaces;
-          const over = places?.at.get(updatedRefs[i]);
-          if (!places || over === undefined) continue;
-          const { containers, keys } = places;
-          notePlaceBefore(placedBefore, updatedRefs[i], id, containers[over], keys[over]);
+          const written = storeEntry.columnPlaceOf(updatedRefs[i]);
+          if (!written) continue;
+          notePlaceBefore(placedBefore, updatedRefs[i], id, written.container, written.key);
         }
       }
       for (const ref of updatedRefs) {

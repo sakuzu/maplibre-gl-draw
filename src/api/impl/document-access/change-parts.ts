@@ -6,8 +6,8 @@
 import type { Feature, StoreChange } from '../../../store/types.js';
 import { mergeNotes, NOTES, type Notes, notesFor } from './notes.js';
 
-export type LayerUpdate = NonNullable<NonNullable<StoreChange['layers']>['updated']>[number];
-export type GroupUpdate = NonNullable<NonNullable<StoreChange['groups']>['updated']>[number];
+type LayerUpdate = NonNullable<NonNullable<StoreChange['layers']>['updated']>[number];
+type GroupUpdate = NonNullable<NonNullable<StoreChange['groups']>['updated']>[number];
 
 /** The entries of a change that fold into one per ID */
 export interface Folds {
@@ -20,7 +20,7 @@ export function newFolds(): Folds {
 }
 
 /** Adds the items to a list, or makes one of them */
-export function appended<T>(existing: T[] | undefined, items: readonly T[]): T[] {
+function appended<T>(existing: T[] | undefined, items: readonly T[]): T[] {
   if (existing) {
     existing.push(...items);
     return existing;
@@ -29,7 +29,7 @@ export function appended<T>(existing: T[] | undefined, items: readonly T[]): T[]
 }
 
 /** Adds updates, folding those of one ID into one entry that keeps the first `previous` */
-export function foldedUpdates<T extends LayerUpdate | GroupUpdate>(
+function foldedUpdates<T extends LayerUpdate | GroupUpdate>(
   existing: T[] | undefined,
   items: readonly T[],
   index: Map<string, number>,

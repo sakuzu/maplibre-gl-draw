@@ -19,7 +19,11 @@ import type { FeatureCache } from './feature-cache.js';
 import type { OrderReads } from './order-reads.js';
 import type { PlaceReads } from './place-reads.js';
 import type { WeakReference, WeakReferences } from './row-sets.js';
-import type { IteratorState } from './shown-rows.js';
+
+/** The state of an iterator under way: the rows deleted meanwhile, which it skips */
+interface IteratorState {
+  readonly gone: Set<number>;
+}
 
 /** The reads of many features (see the head of the file) */
 export function createMatchingRows(

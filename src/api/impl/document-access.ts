@@ -71,11 +71,10 @@ import type { PendingWrites } from './document-access/pending.js';
 import { createPlaceBuffer } from './document-access/place-buffer.js';
 import { createPlaceReads } from './document-access/place-reads.js';
 import { createPointMarkers } from './document-access/point-markers.js';
-import { createRowSets, idSetWithout, isIdSet, uniqueRefs } from './document-access/row-sets.js';
+import { createRowSets, uniqueRefs } from './document-access/row-sets.js';
 import { createShownRows } from './document-access/shown-rows.js';
 import { StoreEntry } from './document-access/store-entry.js';
 import type { ChangeWatch } from './document-access/summary.js';
-import { makeIdSet } from './id-set.js';
 
 export {
   type ChangeSummary,
@@ -211,13 +210,13 @@ export function createDocumentAccess(
     listFeaturesInOrder: () => matching.listFeaturesInOrder(false),
     listFeatureNames: (type: Feature['type']) => matching.listFeatureNames(type),
     getLayer: (id: string) => handed.getLayer(id),
-    listLayers: () => store.listLayers().map((base) => handed.layerOf(base) as Layer),
-    getLayerOrder: () => [...store.getLayerOrder()],
+    listLayers: () => handed.listLayers(),
+    getLayerOrder: () => handed.getLayerOrder(),
     getGroup: (id: string) => handed.getGroup(id),
-    listGroups: () => store.listGroups().map((base) => handed.groupOf(base) as Group),
-    getFile: (id: string) => store.getFile(id),
-    listFiles: () => store.listFiles(),
-    getMetadata: () => ({ ...store.getMetadata() }) as Metadata,
+    listGroups: () => handed.listGroups(),
+    getFile: (id: string) => handed.getFile(id),
+    listFiles: () => handed.listFiles(),
+    getMetadata: () => handed.getMetadata(),
 
     // The writes of the document, the transactions and the subscription
     createFeature: (feature: Feature) => write(() => void writes.createFeatureRow(feature)),
@@ -271,14 +270,13 @@ export function createDocumentAccess(
     markWholeGeometry: (rows?: Int32Array) => storeEntry.markWholeGeometry(rows),
 
     // The reads by position
-    countItems: (layerId: string) => tables.get(layerId)?.itemCount ?? 0,
+    countItems: (layerId: string) => order.countItems(layerId),
     listItemIds: (layerId: string, start: number, end: number) =>
       order.itemIdsOf(layerId, start, end),
     countGroupFeatures: (groupId: string) => order.countMembers(groupId),
     listGroupFeatureIds: (groupId: string, start: number, end: number) =>
       order.memberIdsOf(groupId, start, end),
-    hasFeature: (id: string) =>
-      typeof id === 'string' && (features.has(id) || tables.getRowRef(id) !== undefined),
+    hasFeature: (id: string) => features.hasFeature(id),
     getFeatureProperty: (id: string, key: string) => places.getFeatureProperty(id, key),
     getFeaturePlace: (id: string) => places.getFeaturePlace(id),
     isRowLocked: (ref: number, layerId?: string) => places.isRowLocked(ref, layerId),
@@ -365,10 +363,9 @@ export function createDocumentAccess(
       getGroup: (id: string) => handed.getGroup(id),
       getLayer: (id: string) => handed.getLayer(id),
       listLayers: layer.listLayers,
-      idSetOf: (type: SelectionType, ids: Iterable<string> | IdSet) =>
-        type === 'feature' ? sets.featureSetOf(ids) : makeIdSet(isIdSet(ids) ? ids.iterate() : ids),
+      idSetOf: (type: SelectionType, ids: Iterable<string> | IdSet) => sets.idSetOf(type, ids),
       idSetWithout: (type: SelectionType, ids: IdSet, leaves: (id: string) => boolean) =>
-        type === 'feature' ? sets.featureSetWithout(ids, leaves) : idSetWithout(ids, leaves),
+        sets.idSetWithoutOf(type, ids, leaves),
       shownFeatureSetOf: (ids: IdSet) => shown.shownFeatureSetOf(ids),
     },
     merge: (change) => notify.merge(change),

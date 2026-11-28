@@ -287,6 +287,8 @@ export function createOrderReads(
   };
 
   return {
+    /** The number of the items of a layer (its rows outside a group, and its groups that hold one) */
+    countItems: (layerId: string): number => tables.get(layerId)?.itemCount ?? 0,
     itemIdsOf,
     memberRefsOf,
     memberIdsOf,

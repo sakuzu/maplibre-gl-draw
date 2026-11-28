@@ -8,13 +8,21 @@
 
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
 import type {
+  FeatureRowField,
   FeatureTables,
   StoreChange as RowChange,
   Store as RowStore,
 } from '../../../store/built-in/types.js';
 import type { PointMarkerExtent } from '../../../store/document-access.js';
 import type { PlaceReads } from './place-reads.js';
-import { MARKER_FIELDS, SCREEN_POINT_TYPES } from './shown-rows.js';
+import { SCREEN_POINT_TYPES } from './shown-rows.js';
+
+/** The fields of a row the size of the marker of a point is read from (`largestPointMarker`) */
+const MARKER_FIELDS: readonly FeatureRowField[] = [
+  'type',
+  'style:pointRadius',
+  'style:pointStrokeWidth',
+];
 
 /** The largest marker of the points (see the head of the file) */
 export function createPointMarkers(

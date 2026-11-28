@@ -59,6 +59,3 @@ export function createFeatureBoxes(tables: FeatureTables, features: FeatureCache
 
   return { setFeatureBoxes, findFeatureIdsInBox };
 }
-
-/** The boxes of the features (see `createFeatureBoxes`) */
-export type FeatureBoxReads = ReturnType<typeof createFeatureBoxes>;

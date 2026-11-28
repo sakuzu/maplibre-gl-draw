@@ -15,7 +15,7 @@ import { FEATURE_FIELDS, featuresOfValues, PROPERTY_FIELD } from '../feature-row
 import type { PendingWrites } from './pending.js';
 
 /** The number of features the layer keeps made */
-export const FEATURE_CACHE_LIMIT = FEATURES_KEPT;
+const FEATURE_CACHE_LIMIT = FEATURES_KEPT;
 
 /**
  * The features made from the rows, and up to `FEATURE_CACHE_LIMIT` of them kept made
@@ -158,8 +158,9 @@ export function createFeatureCache(
     holdFeatures,
     /** The feature of an ID kept made, without making it or keeping it longer */
     known: (id: string): Feature | undefined => featureCache.get(id),
-    /** Whether the feature of an ID is kept made */
-    has: (id: string): boolean => featureCache.has(id),
+    /** Whether a feature of an ID is there: kept made, or a row of the Store */
+    hasFeature: (id: string): boolean =>
+      typeof id === 'string' && (featureCache.has(id) || tables.getRowRef(id) !== undefined),
     /** Lets go of the feature of an ID kept made */
     forget: (id: string): void => {
       featureCache.delete(id);

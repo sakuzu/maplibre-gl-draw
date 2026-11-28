@@ -8,6 +8,12 @@
  * Store directly, told once per transaction as one change, with its summary in the words of the
  * features. The change of the Store is received here: what it did in the words of the features
  * is read by the reading of the changes, and told from here.
+ *
+ * The changes of the document are followed by the state of this client (`ClientState`, which
+ * the instance gives) here too, in the transaction that tells them, once they are in the change
+ * being told: so what the state of this client changes in following them is told in the same
+ * change. In a part of an operation, the IDs the parts deleted are kept until the operation
+ * ends, and leave the state of this client then, at once.
  */
 
 import type { WorkCounts } from '../../../shared/work-counts.js';
@@ -457,11 +463,12 @@ export function createNotify(
     if (awaitingRows) releaseAwaiting(storeEntry.lastOuterSource ?? storeEntry.source);
     // A write while a change is told: the positions of its moves are counted before it
     if (told && wanted()) fixMoves(told);
-    const opening = storeEntry.outermostStarts(change.source);
+    storeEntry.outerTransactionStarts(change.source);
     operationNow = change.operationId;
     askedNow = watch ? (watch.asksValues(change) ?? null) : null;
     // The values before of the writes of the instance only for the watcher that asks for them
-    return opening ? askedNow !== null : true;
+    if (storeEntry.openedAsOutermost()) return askedNow !== null;
+    return true;
   };
 
   /** Tells what waited for a change of the Store that did not come */

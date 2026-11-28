@@ -52,14 +52,6 @@ interface ColumnWrites {
   readonly places: RowPlaces;
 }
 
-/** Where the rows written as columns were before the first write of their places */
-export interface ColumnPlaces {
-  /** By the reference of a row, its position in the columns */
-  readonly at: ReadonlyMap<number, number>;
-  readonly containers: readonly string[];
-  readonly keys: readonly string[];
-}
-
 /** The entry of the writes of the layer over a Store of rows to it (see the head of the file) */
 export class StoreEntry {
   readonly #store: RowStore;
@@ -179,12 +171,16 @@ export class StoreEntry {
     }
   }
 
-  /**
-   * The Store starts an outermost transaction (as it asks for the values before it): true when
-   * it is the one the layer is opening
-   */
-  outermostStarts(source: UpdateSource): boolean {
+  /** The Store starts an outermost transaction (as it asks for the values before it), of a source */
+  outerTransactionStarts(source: UpdateSource): void {
     this.#lastOuterSource = source;
+  }
+
+  /**
+   * Whether the outermost transaction the Store starts is the one the layer is opening: it is
+   * then marked as opened outermost
+   */
+  openedAsOutermost(): boolean {
     if (!this.#opening) return false;
     this.#openedOutermost = true;
     return true;
@@ -465,9 +461,15 @@ export class StoreEntry {
     return (this.#columnWrites?.broughtBack.size ?? 0) > 0;
   }
 
-  /** Where the rows written as columns were before their places were written (null for none) */
-  get columnPlaces(): ColumnPlaces | null {
-    return this.#columnWrites?.places ?? null;
+  /**
+   * Where a row written as columns was before its place was first written: its container and
+   * its key (undefined for a row whose place was not written so)
+   */
+  columnPlaceOf(ref: number): { readonly container: string; readonly key: string } | undefined {
+    const places = this.#columnWrites?.places;
+    const at = places?.at.get(ref);
+    if (!places || at === undefined) return undefined;
+    return { container: places.containers[at], key: places.keys[at] };
   }
 
   /** Forgets what the layer wrote: the change of the Store it belongs to has arrived */

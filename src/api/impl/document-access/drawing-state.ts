@@ -77,6 +77,3 @@ export function createDrawingState(merge: (change: StoreChange) => void) {
     },
   };
 }
-
-/** The state only the drawing reads (see `createDrawingState`) */
-export type DrawingState = ReturnType<typeof createDrawingState>;

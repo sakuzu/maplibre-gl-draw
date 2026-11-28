@@ -129,7 +129,8 @@ export function createEndKeys(store: RowStore, order: OrderReads) {
   };
 
   return {
-    endKeysOf,
+    /** The key of the front of a container, as the keys of its ends are kept (see `endKeysOf`) */
+    frontKeyOf: (container: string): string | undefined => endKeysOf(container).front,
     frontTaken,
     keyTaken,
     placesWritten,

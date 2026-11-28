@@ -284,6 +284,3 @@ export function createMoveWrites(
 
   return { createGroupWithRows, moveFeatures, moveGroups, placeGroupNow };
 }
-
-/** The moves of the document (see `createMoveWrites`) */
-export type MoveWrites = ReturnType<typeof createMoveWrites>;

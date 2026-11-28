@@ -7,7 +7,7 @@
  */
 
 import type { Store as RowStore, StoreGroup } from '../../../store/built-in/types.js';
-import type { Group, Layer } from '../../../store/types.js';
+import type { FileData, Group, Layer, Metadata } from '../../../store/types.js';
 import type { PublicLayer } from './writes.js';
 
 /** The layers and the groups handed out (see the head of the file) */
@@ -70,6 +70,16 @@ export function createHandedObjects(store: RowStore) {
   const getGroup = (id: string): Group | undefined => groupOf(store.getGroup(id));
 
   return {
+    /** The layers of the Store, as they are handed out */
+    listLayers: (): Layer[] => store.listLayers().map((base) => layerOf(base) as Layer),
+    /** The stacking order of the layers, a copy */
+    getLayerOrder: (): string[] => [...store.getLayerOrder()],
+    /** The groups of the Store, as they are handed out */
+    listGroups: (): Group[] => store.listGroups().map((base) => groupOf(base) as Group),
+    getFile: (id: string): FileData | undefined => store.getFile(id),
+    listFiles: (): FileData[] => store.listFiles(),
+    /** The metadata of the document, a copy */
+    getMetadata: (): Metadata => ({ ...store.getMetadata() }) as Metadata,
     bumpLayer,
     bumpGroup,
     layerOf,

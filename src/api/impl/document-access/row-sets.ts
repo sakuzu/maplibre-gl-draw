@@ -5,6 +5,7 @@
 
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
 import type { FeatureTables, StoreChange as RowChange } from '../../../store/built-in/types.js';
+import type { SelectionType } from '../../../store/types.js';
 import type { IdSet } from '../../model.js';
 import { makeIdSet } from '../id-set.js';
 import { RowIdSet, type RowIds } from '../row-id-set.js';
@@ -21,12 +22,12 @@ export interface WeakReferences {
 }
 
 /** Whether a value is a set of IDs read through its methods (not an array or another iterable) */
-export function isIdSet(value: Iterable<string> | IdSet): value is IdSet {
+function isIdSet(value: Iterable<string> | IdSet): value is IdSet {
   return typeof (value as Partial<IdSet>).iterate === 'function' && !Array.isArray(value);
 }
 
 /** A set of IDs (a copy of them) without those `leaves` says leave it; the set itself for none */
-export function idSetWithout(ids: IdSet, leaves: (id: string) => boolean): IdSet {
+function idSetWithout(ids: IdSet, leaves: (id: string) => boolean): IdSet {
   const kept: string[] = [];
   for (const id of ids.iterate()) if (!leaves(id)) kept.push(id);
   return kept.length === ids.count() ? ids : makeIdSet(kept);
@@ -181,7 +182,20 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     return featureSetOfRows(kept.slice(0, count));
   };
 
+  /** A set of IDs of a kind of the selection: of the rows of features, or of the IDs given */
+  const idSetOf = (type: SelectionType, ids: Iterable<string> | IdSet): IdSet =>
+    type === 'feature' ? featureSetOf(ids) : makeIdSet(isIdSet(ids) ? ids.iterate() : ids);
+
+  /** A set of IDs of a kind of the selection without the IDs `leaves` says leave it */
+  const idSetWithoutOf = (
+    type: SelectionType,
+    ids: IdSet,
+    leaves: (id: string) => boolean,
+  ): IdSet => (type === 'feature' ? featureSetWithout(ids, leaves) : idSetWithout(ids, leaves));
+
   return {
+    idSetOf,
+    idSetWithoutOf,
     /** How the sets of rows the layer hands out read the IDs of their rows */
     rowIds,
     setOfRows,
