@@ -1,0 +1,178 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The reads of where the rows are: the parent and the layer of a row, the rows of a layer in its
+ * order, the layers in stacking order, and the places and the flags of rows read as columns. The
+ * places of rows taken by a write of many places are read as written.
+ */
+
+import { DrawError } from '../../../shared/errors.js';
+import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
+import type {
+  FeatureRowField,
+  FeatureTables,
+  LayerTableView,
+  Store as RowStore,
+} from '../../../store/built-in/types.js';
+import type { FeaturePlace, FeatureValuesRead } from '../../../store/document-access.js';
+import type { FeatureCache } from './feature-cache.js';
+import type { PendingWrites } from './pending.js';
+
+/** The reads of where the rows are (see the head of the file) */
+export function createPlaceReads(
+  store: RowStore,
+  tables: FeatureTables,
+  counts: WorkCounts | undefined,
+  features: FeatureCache,
+  pending: Pick<PendingWrites, 'flush' | 'fieldOf'>,
+) {
+  const { placeOf } = features;
+  /** Writes the places taken by a write of many places, before the order is read */
+  const writePendingPlaces = (): void => pending.flush();
+
+  /** The layer of a group, or undefined for no group */
+  const layerOfGroup = (groupId: string | undefined): string | undefined =>
+    groupId === undefined ? undefined : store.getGroup(groupId)?.layerId;
+
+  /** The references of the rows of a layer, in its order (the rows of its groups at their place) */
+  const rowsOfLayer = (layerId: string): Int32Array => {
+    writePendingPlaces();
+    const view = tables.get(layerId);
+    if (!view || view.rowCount === 0) return new Int32Array(0);
+    return view.listRowRefs(0, view.rowCount);
+  };
+
+  /** The IDs of the layers in stacking order, then the layers the order does not hold */
+  const layerIdsInOrder = (withOffOrder: boolean): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const id of store.getLayerOrder()) {
+      if (store.getLayer(id) && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    if (withOffOrder) {
+      for (const layer of store.listLayers()) {
+        if (!seen.has(layer.id)) out.push(layer.id);
+      }
+    }
+    return out;
+  };
+
+  /** The parent of a row, as written */
+  const parentOfRow = (ref: number): string =>
+    (pending.fieldOf(ref, 'parent') as string | undefined) ??
+    (tables.readValues(Int32Array.of(ref), ['parent']).fields.get('parent')?.[0] as string);
+
+  /** The layer of a row */
+  const layerOfRow = (ref: number): string => placeOf(parentOfRow(ref)).layerId;
+
+  /** Where a feature is and its flags, read from its row (see `DocumentPlaces`) */
+  const getFeaturePlace = (id: string): FeaturePlace | undefined => {
+    if (typeof id !== 'string') return undefined;
+    const ref = tables.getRowRef(id);
+    if (ref === undefined) return undefined;
+    writePendingPlaces();
+    const fields = tables.readValues(Int32Array.of(ref), ['visible', 'locked', 'parent']).fields;
+    return {
+      id,
+      ...placeOf(fields.get('parent')?.[0]),
+      visible: fields.get('visible')?.[0] !== false,
+      locked: fields.get('locked')?.[0] === true,
+    };
+  };
+
+  /** Whether the row of a reference is locked, a deleted row kept included (see `DocumentPlaces`) */
+  const isRowLocked = (ref: number, layerId?: string): boolean => {
+    if (typeof ref !== 'number' || tables.getRowId(ref) === undefined) return false;
+    writePendingPlaces();
+    const fields = tables.readValues(Int32Array.of(ref), ['locked', 'parent']).fields;
+    if (fields.get('locked')?.[0] === true) return true;
+    const parent = String(fields.get('parent')?.[0]);
+    const group = store.getLayer(parent) ? undefined : store.getGroup(parent);
+    if (group?.locked === true) return true;
+    const layerOfRow = group ? group.layerId : store.getLayer(parent) ? parent : layerId;
+    return layerOfRow !== undefined && store.getLayer(layerOfRow)?.locked === true;
+  };
+
+  /** The values of fields of the rows of features, a run of the rows of one layer (see `DocumentPlaces`) */
+  const readFeatureValues = (
+    ids: readonly string[],
+    fields: readonly FeatureRowField[],
+    start = 0,
+  ): FeatureValuesRead => {
+    writePendingPlaces();
+    const from = Math.max(0, Math.min(start, ids.length));
+    const refs = new Int32Array(ids.length - from);
+    const indices = new Int32Array(ids.length - from);
+    let count = 0;
+    let at = from;
+    // The rows of the layer of the first row read; a row of another layer ends the run
+    let view: LayerTableView | undefined;
+    for (; at < ids.length; at++) {
+      const id = ids[at];
+      const ref = typeof id === 'string' ? tables.getRowRef(id) : undefined;
+      if (ref === undefined) continue;
+      if (view === undefined) {
+        view = tables.get(layerOfRow(ref));
+        if (view === undefined) continue;
+      } else if (view.getRowType(ref) === null) {
+        break;
+      }
+      refs[count] = ref;
+      indices[count] = at;
+      count += 1;
+    }
+    const values = tables.readValues(refs.subarray(0, count), fields);
+    countWork(counts, 'objectsCreated', 3);
+    return { values, indices: indices.subarray(0, count), end: at };
+  };
+
+  /** The parents and the keys of rows, read at once, or one at a time for rows of several layers */
+  const readPlaces = (rows: Int32Array): ReadonlyMap<FeatureRowField, readonly unknown[]> => {
+    try {
+      return tables.readValues(rows, ['parent', 'orderKey']).fields;
+    } catch (error) {
+      if (!(error instanceof DrawError)) throw error;
+      const parents: unknown[] = [];
+      const keys: unknown[] = [];
+      for (let i = 0; i < rows.length; i++) {
+        const one = tables.readValues(Int32Array.of(rows[i]), ['parent', 'orderKey']).fields;
+        parents.push(one.get('parent')?.[0]);
+        keys.push(one.get('orderKey')?.[0]);
+      }
+      countWork(counts, 'objectsCreated', 2);
+      return new Map<FeatureRowField, readonly unknown[]>([
+        ['parent', parents],
+        ['orderKey', keys],
+      ]);
+    }
+  };
+
+  /** A property of a feature, read from its row unless it is kept made */
+  const getFeatureProperty = (id: string, key: string): unknown => {
+    const known = features.known(id);
+    if (known) return known.properties[key];
+    const ref = tables.getRowRef(id);
+    if (ref === undefined) return undefined;
+    return tables.get(layerOfRow(ref))?.getRowProperty(ref, key);
+  };
+
+  return {
+    layerOfGroup,
+    rowsOfLayer,
+    layerIdsInOrder,
+    parentOfRow,
+    layerOfRow,
+    getFeaturePlace,
+    isRowLocked,
+    readFeatureValues,
+    readPlaces,
+    getFeatureProperty,
+  };
+}
+
+/** The reads of where the rows are (see `createPlaceReads`) */
+export type PlaceReads = ReturnType<typeof createPlaceReads>;

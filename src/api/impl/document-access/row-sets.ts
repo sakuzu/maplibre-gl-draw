@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
 // SPDX-License-Identifier: AGPL-3.0-only
 
-/** The sets of IDs the layer over the Store hands out */
+/** The sets of IDs the layer over the Store hands out, held weakly and told the rows deleted */
 
+import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
+import type { FeatureTables, StoreChange as RowChange } from '../../../store/built-in/types.js';
 import type { IdSet } from '../../model.js';
 import { makeIdSet } from '../id-set.js';
+import { RowIdSet, type RowIds } from '../row-id-set.js';
+import type { NotedRows } from './notes.js';
 
 /** A weak reference to an object: it does not keep the object from being collected */
 export interface WeakReference<T extends object> {
@@ -49,3 +53,146 @@ export function uniqueRefs(refs: Int32Array): Int32Array {
   }
   return count === refs.length ? refs : out.slice(0, count);
 }
+
+/**
+ * The sets of the rows the layer hands out: the sets of IDs of the changes and the sets of the
+ * features this client selects, held weakly and told the rows each change deletes
+ */
+export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefined) {
+  const rowIds: RowIds = {
+    getRowId: (ref) => tables.getRowId(ref),
+    getRowRef: (id) => tables.getRowRef(id),
+  };
+
+  /**
+   * The sets of the rows handed out, held weakly: told the rows each change deletes, so that each
+   * keeps the IDs it was given
+   */
+  const liveSets = new Set<WeakReference<RowIdSet>>();
+
+  let setsMade = 0;
+
+  /** The sets handed out that are still there (the others are left out) */
+  const forgetGoneSets = (): void => {
+    for (const held of liveSets) if (!held.deref()) liveSets.delete(held);
+  };
+
+  /** A set of the rows noted, in the order they were noted */
+  const setOfRows = (rows: NotedRows): IdSet => {
+    const set = new RowIdSet(rowIds, Int32Array.from(rows.values()));
+    countWork(counts, 'objectsCreated', 2);
+    if (rows.size > 0) {
+      setsMade += 1;
+      if (setsMade % 256 === 0) forgetGoneSets();
+      liveSets.add(new (globalThis as unknown as WeakReferences).WeakRef(set));
+    }
+    return set;
+  };
+
+  /** The rows a change deleted leave the sets handed out: each copies the IDs of its own */
+  const rowsLeaveSets = (change: RowChange): void => {
+    if (liveSets.size === 0 || !change.rows) return;
+    const lists: Int32Array[] = [];
+    let count = 0;
+    for (const rows of change.rows.layers.values()) {
+      if (rows.deleted.length === 0) continue;
+      lists.push(rows.deleted);
+      count += rows.deleted.length;
+    }
+    if (count === 0) return;
+    for (const held of liveSets) {
+      const set = held.deref();
+      if (!set) {
+        liveSets.delete(held);
+        continue;
+      }
+      countWork(counts, 'objectsCreated', set.rowsDeleted(lists, count));
+    }
+  };
+
+  /**
+   * A set of the rows of features, held weakly as the sets of a change are: told the rows each
+   * change deletes, so that it keeps the IDs it was given
+   *
+   * @param refs - The references of the rows, each once (the set keeps them as they are)
+   */
+  const featureSetOfRows = (refs: Int32Array): IdSet => {
+    const set = new RowIdSet(rowIds, refs);
+    countWork(counts, 'objectsCreated');
+    if (refs.length > 0) {
+      setsMade += 1;
+      if (setsMade % 256 === 0) forgetGoneSets();
+      liveSets.add(new (globalThis as unknown as WeakReferences).WeakRef(set));
+    }
+    return set;
+  };
+
+  /** The references of the rows of the features of IDs, in the order given, each once */
+  const featureRowsOf = (ids: Iterable<string>): Int32Array => {
+    let refs = new Int32Array(16);
+    let count = 0;
+    for (const id of ids) {
+      const ref = typeof id === 'string' ? tables.getRowRef(id) : undefined;
+      if (ref === undefined) continue;
+      if (count === refs.length) {
+        const grown = new Int32Array(refs.length * 2);
+        grown.set(refs);
+        refs = grown;
+      }
+      refs[count++] = ref;
+    }
+    countWork(counts, 'objectsCreated');
+    return uniqueRefs(count === refs.length ? refs : refs.slice(0, count));
+  };
+
+  /**
+   * The references of the rows the features of a set are now, in the order of the set: those of a
+   * set of rows this layer made as it holds them, the others read by their IDs
+   */
+  const rowsOfFeatureSet = (ids: IdSet): Int32Array =>
+    ids instanceof RowIdSet && ids.readsFrom(rowIds) ? ids.rowRefs() : featureRowsOf(ids.iterate());
+
+  /**
+   * The features of IDs as a set of their rows, in the order given, each once (an ID that names no
+   * feature is left out); a set of rows this layer made whose rows are all there is given back
+   */
+  const featureSetOf = (ids: Iterable<string> | IdSet): IdSet => {
+    if (ids instanceof RowIdSet && ids.readsFrom(rowIds)) {
+      const refs = ids.rowRefs();
+      return refs.length === ids.count() ? ids : featureSetOfRows(refs.slice());
+    }
+    return featureSetOfRows(featureRowsOf(isIdSet(ids) ? ids.iterate() : ids));
+  };
+
+  /**
+   * The set of features without the IDs `leaves` says leave it, in its order, read from its rows
+   * (the set itself when none leaves it and its rows are all there)
+   */
+  const featureSetWithout = (ids: IdSet, leaves: (id: string) => boolean): IdSet => {
+    const refs = rowsOfFeatureSet(ids);
+    const kept = new Int32Array(refs.length);
+    let count = 0;
+    for (let i = 0; i < refs.length; i++) {
+      const id = tables.getRowId(refs[i]);
+      if (id !== undefined && !leaves(id)) kept[count++] = refs[i];
+    }
+    const ours = ids instanceof RowIdSet && ids.readsFrom(rowIds);
+    if (ours && count === refs.length && count === ids.count()) return ids;
+    return featureSetOfRows(kept.slice(0, count));
+  };
+
+  return {
+    /** How the sets of rows the layer hands out read the IDs of their rows */
+    rowIds,
+    setOfRows,
+    rowsLeaveSets,
+    featureSetOfRows,
+    featureRowsOf,
+    rowsOfFeatureSet,
+    featureSetOf,
+    featureSetWithout,
+  };
+}
+
+/** The sets of the rows the layer hands out (see `createRowSets`) */
+export type RowSets = ReturnType<typeof createRowSets>;

@@ -198,3 +198,34 @@ export function valuesChanged(feature: Feature, previous: Feature): boolean {
   }
   return false;
 }
+
+/**
+ * Notes the features a change of the instance wrote (`features` of the change) in the notes of
+ * the change being built, while the changes are noted in the words of the features
+ *
+ * @param rowRefOf - The reference of the row of a feature now
+ */
+export function noteFeaturesWritten(
+  change: StoreChange,
+  target: StoreChange,
+  rowRefOf: (id: string) => number | undefined,
+): void {
+  if (!change.features) return;
+  const notes = notesFor(target);
+  notes.features = true;
+  for (const feature of change.features.created ?? []) {
+    const ref = rowRefOf(feature.id);
+    if (ref !== undefined) noteCreated(notes, feature.id, ref);
+  }
+  for (const { id, feature, previous } of change.features.updated ?? []) {
+    const ref = rowRefOf(id);
+    if (ref === undefined) continue;
+    const placeChanged =
+      previous.layerId !== feature.layerId || previous.groupId !== feature.groupId;
+    if (placeChanged) noteMoved(notes, id, ref);
+    if (valuesChanged(feature, previous) || (!placeChanged && !notes.moved.has(id))) {
+      noteUpdated(notes, id, ref);
+    }
+  }
+  for (const feature of change.features.deleted ?? []) noteDeleted(notes, feature.id);
+}

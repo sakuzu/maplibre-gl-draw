@@ -1,0 +1,716 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The notification of the layer over the Store: its subscribers, the transactions of the
+ * instance (how deep they are, the parts of the operations and their ends, the transactions of
+ * the Store under them), the changes of the document the writes made and those written to the
+ * Store directly, told once per transaction as one change, with its summary in the words of the
+ * features. The change of the Store is received here: what it did in the words of the features
+ * is read by the reading of the changes, and told from here.
+ */
+
+import type { WorkCounts } from '../../../shared/work-counts.js';
+import { countWork } from '../../../shared/work-counts.js';
+import { onChangeTold } from '../../../store/built-in/changes.js';
+import type {
+  FeatureTables,
+  StoreChange as RowChange,
+  Store as RowStore,
+  StoreTransactOptions,
+} from '../../../store/built-in/types.js';
+import type { ItemPosition } from '../../../store/document-access.js';
+import type { ClientState } from '../../../store/memory/ui-state.js';
+import type { StoreChange, UpdateSource } from '../../../store/types.js';
+import type { ChangedIds } from '../../model.js';
+import { makeIdSet } from '../id-set.js';
+import {
+  appendChange,
+  changesDocument,
+  foldMadeAgain,
+  isEmptyChange,
+  newFolds,
+} from './change-parts.js';
+import type { ChangeReading } from './change-reading.js';
+import type { FeatureCache } from './feature-cache.js';
+import type { MatchingRows } from './matching-rows.js';
+import type { MovesBefore } from './moves-before.js';
+import {
+  mergeNotes,
+  type Notes,
+  newNotes,
+  noteCreated,
+  noteDeleted,
+  noteFeaturesWritten,
+  noteMoved,
+  notesFor,
+  notesOf,
+  noteTakenOut,
+  noteUpdated,
+  valuesChanged,
+} from './notes.js';
+import type { PointMarkers } from './point-markers.js';
+import type { RowSets } from './row-sets.js';
+import type { StoreEntry } from './store-entry.js';
+import { type ChangeSummary, type ChangeWatch, SUMMARY, summaryOfChange } from './summary.js';
+
+/**
+ * The notification of the layer over the Store (see the head of the file)
+ *
+ * @param dragging - Whether a drag is under way (the state of this client follows a change so)
+ */
+export function createNotify(
+  store: RowStore,
+  tables: FeatureTables,
+  counts: WorkCounts | undefined,
+  client: ClientState,
+  storeEntry: StoreEntry,
+  sets: RowSets,
+  features: FeatureCache,
+  markers: PointMarkers,
+  matching: MatchingRows,
+  movesBefore: MovesBefore,
+  reading: ChangeReading,
+  dragging: () => boolean,
+) {
+  const { setOfRows, rowsLeaveSets } = sets;
+  const { trimCache } = features;
+  const { followMarkers } = markers;
+  const { rowsLeaveIterators } = matching;
+  const { positionBefore, fixMoves } = movesBefore;
+  /** The reference of the row of a feature now */
+  const rowRefOf = (id: string): number | undefined => tables.getRowRef(id);
+
+  /**
+   * What waits for the Store to have told its change to all of its listeners: the changes written
+   * to the Store directly, told to the subscribers of the layer then (throws `invalidInput` for a
+   * Store whose tables are not those of a built-in Store)
+   */
+  let afterTold: Array<() => void> = [];
+  onChangeTold(tables, () => {
+    const waiting = afterTold;
+    afterTold = [];
+    for (const fn of waiting) fn();
+  });
+
+  const listeners = new Set<(change: StoreChange) => void>();
+
+  /** How deep the transactions of the layer are */
+  let busDepth = 0;
+
+  /** What the transaction under way changed, told when it ends */
+  let pending: StoreChange = {};
+
+  let pendingFolds = newFolds();
+
+  let busSource: UpdateSource = 'local';
+
+  /**
+   * What the writes of the instance changed in the document since it was last followed: told
+   * with the change of the Store it belongs to, as one change of the document
+   */
+  let documentPending: StoreChange = {};
+
+  let documentFolds = newFolds();
+
+  /** Whether the writes of the instance wait for the change of a transaction of the Store */
+  let awaitingRows = false;
+
+  /** The change being told to the listeners of the layer */
+  let told: StoreChange | null = null;
+
+  /** Who reads the changes in the words of the features */
+  let watch: ChangeWatch | null = null;
+
+  /** Whether the features the changes write are noted */
+  const wanted = (): boolean => watch?.wanted() === true;
+
+  /** What the watcher answered for the transaction under way, and its operation */
+  let askedNow: unknown = null;
+
+  let operationNow: number | undefined;
+
+  /** The sets of IDs of a change whose features were not noted, read from its features */
+  const notesOfFeatures = (change: StoreChange): Notes => {
+    const notes = newNotes();
+    // A replacement of the whole document: what it took out, then what it wrote
+    const reset = change.reset === true;
+    if (reset) {
+      for (const feature of change.features?.deleted ?? []) noteTakenOut(notes, feature.id);
+    }
+    for (const feature of change.features?.created ?? []) {
+      const ref = tables.getRowRef(feature.id);
+      if (ref !== undefined) noteCreated(notes, feature.id, ref);
+    }
+    for (const { id, feature, previous } of change.features?.updated ?? []) {
+      const ref = tables.getRowRef(id);
+      if (ref === undefined) continue;
+      const placeChanged =
+        previous.layerId !== feature.layerId || previous.groupId !== feature.groupId;
+      if (placeChanged) noteMoved(notes, id, ref);
+      if (!placeChanged || valuesChanged(feature, previous)) noteUpdated(notes, id, ref);
+    }
+    if (!reset) {
+      for (const feature of change.features?.deleted ?? []) noteDeleted(notes, feature.id);
+    }
+    return notes;
+  };
+
+  /** The summary of a change told (see `ChangeSummary`) */
+  const summaryOf = (notes: Notes, change: StoreChange): ChangeSummary => {
+    let ids: ChangedIds | null = null;
+    const metadataKeys = notes.metadataKeys ? Object.freeze([...notes.metadataKeys]) : undefined;
+    return {
+      operationId: notes.operationId ?? operationNow ?? 0,
+      hasMoreParts: notes.hasMoreParts,
+      stopped: notes.stopped,
+      ids() {
+        if (ids) return ids;
+        const noted = notes.features || !change.features ? notes : notesOfFeatures(change);
+        ids = Object.freeze({
+          created: setOfRows(noted.created),
+          updated: setOfRows(noted.updated),
+          deleted: makeIdSet(noted.deleted),
+          moved: setOfRows(noted.moved),
+        });
+        return ids;
+      },
+      groupsMoved: notes.groupsMoved,
+      layerOrder: notes.layerOrder,
+      metadataKeys,
+      valuesBefore: notes.valuesBefore,
+      askedBy: notes.askedBy,
+      claimDeletedRows() {
+        if (notes.claimed || notes.tokens.length === 0) return undefined;
+        notes.claimed = true;
+        const tokens = notes.tokens.splice(0);
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          for (const token of tokens) store.releaseDeletedRows(token);
+        };
+      },
+      wholeGeometry: notes.wholeGeometry,
+      wholeRows: notes.wholeRows,
+      groupsDeleted: notes.groupsDeleted,
+      positionAfter(id: string) {
+        const fixed = notes.fixedMoves;
+        if (!fixed?.after.has(id)) return undefined;
+        return fixed.after.get(id) ?? null;
+      },
+    };
+  };
+
+  /** Lets go of the rows the tokens of a change keep, unless one who read it took them */
+  const releaseTokensOf = (change: StoreChange): void => {
+    const notes = notesOf(change);
+    if (!notes) return;
+    for (const token of notes.tokens.splice(0)) store.releaseDeletedRows(token);
+  };
+
+  /** What a change of the Store did that the changes of the layer do not say, noted with it */
+  const notesOfRows = (change: RowChange): Notes => {
+    const notes = newNotes();
+    notes.operationId = change.operationId;
+    notes.hasMoreParts = change.hasMoreParts;
+    notes.stopped = change.stopped;
+    if (change.layers?.orderChanged) {
+      notes.layerOrder = {
+        order: [...change.layers.orderChanged.order],
+        previous: [...change.layers.orderChanged.previous],
+      };
+    }
+    if (change.metadata) notes.metadataKeys = new Set(change.metadata.keys);
+    const createdGroups = new Set((change.groups?.created ?? []).map((group) => group.id));
+    if (createdGroups.size > 0) notes.groupsCreated = createdGroups;
+    for (const { id, group, previous } of change.groups?.updated ?? []) {
+      if (createdGroups.has(id)) continue;
+      if (group.layerId === previous.layerId && group.orderKey === previous.orderKey) continue;
+      notes.groupsMoved.set(id, { layerId: previous.layerId, key: previous.orderKey });
+    }
+    for (const group of change.groups?.deleted ?? []) {
+      notes.groupsDeleted.set(group.id, { layerId: group.layerId, key: group.orderKey });
+    }
+    if (askedNow !== null) {
+      notes.askedBy = askedNow;
+      notes.valuesBefore = change.previousValues;
+    }
+    askedNow = null;
+    if (storeEntry.takeWholeGeometry()) notes.wholeGeometry = true;
+    for (const rows of storeEntry.takeWholeRows()) notes.wholeRows.push(rows);
+    return notes;
+  };
+
+  /** Adds what a write of the instance did to the changes of the document it made */
+  const mergeDocument = (change: StoreChange): void => {
+    if (change.features && wanted()) noteFeaturesWritten(change, documentPending, rowRefOf);
+    appendChange(documentPending, change, documentFolds);
+  };
+
+  const merge = (change: StoreChange): void => {
+    appendChange(pending, change, pendingFolds);
+    if (busDepth === 0) flush();
+  };
+
+  /**
+   * The operations a part was told of that more parts follow: their last part is told even when
+   * it changes nothing, so that the subscribers of the layer see each operation end
+   */
+  const partsTold = new Set<number>();
+
+  /**
+   * Whether a change that holds nothing is told all the same: the last change of an operation
+   * that stopped, and the last part of an operation a part of which was told
+   */
+  const toldWhenEmpty = (notes: Notes | undefined): boolean => {
+    if (notes?.operationId === undefined) return false;
+    return notes.stopped || (!notes.hasMoreParts && partsTold.has(notes.operationId));
+  };
+
+  /** Keeps or forgets the operation of a change told (a replacement forgets the others) */
+  const partTold = (notes: Notes, reset: boolean): void => {
+    const { operationId } = notes;
+    if (reset) {
+      for (const open of partsTold) if (open !== operationId) partsTold.delete(open);
+    }
+    if (operationId === undefined) return;
+    if (notes.hasMoreParts) partsTold.add(operationId);
+    else partsTold.delete(operationId);
+  };
+
+  /**
+   * The part of an operation written in parts that the outermost transaction of the instance
+   * writes now (a transaction given the number of its operation), and whether more parts follow
+   * it, as the transactions inside it say
+   */
+  let partScope: { readonly operationId: number; more: boolean } | null = null;
+
+  /**
+   * The IDs the parts of each operation written in parts deleted: they leave the selection, the
+   * editing and the items this client hides at once, when the last part of the operation is told
+   */
+  const goneInParts = new Map<number, Set<string>>();
+
+  /** Notes the IDs a change of a part deleted, for the end of its operation */
+  const noteGoneInPart = (operationId: number, change: StoreChange): void => {
+    let gone = goneInParts.get(operationId);
+    for (const list of [change.features?.deleted, change.groups?.deleted, change.layers?.deleted]) {
+      if (!list || list.length === 0) continue;
+      gone ??= new Set();
+      for (const item of list) gone.add(item.id);
+    }
+    if (gone) goneInParts.set(operationId, gone);
+  };
+
+  /** The IDs the parts of an operation deleted leave the state of this client, at once */
+  const forgetGoneInParts = (operationId: number): void => {
+    const gone = goneInParts.get(operationId);
+    goneInParts.delete(operationId);
+    if (gone && gone.size > 0) client.forgetAll(gone);
+  };
+
+  /**
+   * A change as the state of this client follows it in a part of an operation: without what it
+   * deleted, which the end of the operation forgets, and with only the updates of groups and
+   * layers that show or hide them (the others, such as an order that lost a feature, would take
+   * what no longer exists out of the selection now)
+   */
+  const withoutDeleted = (change: StoreChange): StoreChange => {
+    const followed: StoreChange = { ...change };
+    if (change.features?.deleted) followed.features = { ...change.features, deleted: undefined };
+    if (change.groups) {
+      followed.groups = {
+        ...change.groups,
+        deleted: undefined,
+        updated: change.groups.updated?.filter(
+          ({ group, previous }) => group.visible !== previous.visible,
+        ),
+      };
+    }
+    if (change.layers) {
+      followed.layers = {
+        ...change.layers,
+        deleted: undefined,
+        updated: change.layers.updated?.filter(
+          ({ layer, previous }) => layer.visible !== previous.visible,
+        ),
+      };
+    }
+    return followed;
+  };
+
+  /** Takes the changes of the document the writes made into the change, and follows them */
+  const followDocument = (): void => {
+    const part = partScope;
+    if (isEmptyChange(documentPending)) {
+      if (part && !part.more && goneInParts.has(part.operationId)) {
+        busTransact(() => forgetGoneInParts(part.operationId), busSource);
+      }
+      return;
+    }
+    const change = documentPending;
+    documentPending = {};
+    documentFolds = newFolds();
+    busTransact(() => {
+      appendChange(pending, change, pendingFolds);
+      if (!part) {
+        client.followDocument(change, dragging());
+        return;
+      }
+      // A part of an operation: what it deleted leaves the state of this client once the
+      // operation ends, in one write
+      noteGoneInPart(part.operationId, change);
+      client.followDocument(withoutDeleted(change), dragging());
+      if (!part.more) forgetGoneInParts(part.operationId);
+    }, busSource);
+  };
+
+  const flush = (): void => {
+    if (awaitingRows) return;
+    if (isEmptyChange(pending) && !toldWhenEmpty(notesOf(pending))) {
+      movesBefore.takeRowPlaces();
+      releaseTokensOf(pending);
+      return;
+    }
+    const change = pending;
+    change.source = busSource;
+    pending = {};
+    pendingFolds = newFolds();
+    // A replacement of the whole document tells what it took out and what it wrote as both
+    if (change.features && change.reset !== true) foldMadeAgain(change.features);
+    const places = movesBefore.takeRowPlaces();
+    if (changesDocument(change) || toldWhenEmpty(notesOf(change))) {
+      const notes = notesFor(change);
+      notes.places = places;
+      Object.defineProperty(change, SUMMARY, { value: summaryOf(notes, change) });
+      partTold(notes, change.reset === true);
+    }
+    if (delivering) {
+      // Written while a change is told: told once that change has reached every listener. The
+      // sets of its IDs are made now, so that they follow the rows deleted meanwhile, and the
+      // positions of its moves are counted now, before later writes change the order
+      if (wanted()) {
+        summaryOfChange(change)?.ids();
+        fixMoves(change);
+      }
+      toTell.push(change);
+      return;
+    }
+    delivering = true;
+    try {
+      tell(change);
+      // The changes the listeners wrote, in the order they were written
+      for (let next = toTell.shift(); next; next = toTell.shift()) tell(next);
+    } finally {
+      delivering = false;
+      toTell.length = 0;
+    }
+  };
+
+  /** Whether a change is being told to the listeners of the layer */
+  let delivering = false;
+
+  /** The changes written while a change is told, to tell after it */
+  const toTell: StoreChange[] = [];
+
+  /** Tells a change to every listener of the layer */
+  const tell = (change: StoreChange): void => {
+    told = change;
+    // A notification of the state of this client alone is counted as the Store counts its own
+    // (one that tells a change of the document follows the notification of the Store)
+    if (!changesDocument(change)) countWork(counts, 'notifications');
+    try {
+      for (const listener of [...listeners]) {
+        try {
+          listener(change);
+        } catch (error) {
+          console.error('Error in a store listener:', error);
+        }
+      }
+    } finally {
+      told = null;
+      trimCache();
+      // The rows the change deleted that no one took go once it has been told
+      releaseTokensOf(change);
+    }
+  };
+
+  function busTransact<T>(fn: () => T, source: UpdateSource): T {
+    if (busDepth === 0) busSource = source;
+    busDepth += 1;
+    try {
+      return fn();
+    } finally {
+      busDepth -= 1;
+      if (busDepth === 0) flush();
+    }
+  }
+
+  /** Asked by the Store at the start of each outermost transaction */
+  const asksValuesBefore = (change: {
+    readonly source: UpdateSource;
+    readonly operationId: number;
+  }): boolean => {
+    // A new outermost transaction: the one the writes of the instance waited for has ended
+    // without a change, and what waited is told now
+    if (awaitingRows) releaseAwaiting(storeEntry.lastOuterSource ?? storeEntry.source);
+    // A write while a change is told: the positions of its moves are counted before it
+    if (told && wanted()) fixMoves(told);
+    const opening = storeEntry.outermostStarts(change.source);
+    operationNow = change.operationId;
+    askedNow = watch ? (watch.asksValues(change) ?? null) : null;
+    // The values before of the writes of the instance only for the watcher that asks for them
+    return opening ? askedNow !== null : true;
+  };
+
+  /** Tells what waited for a change of the Store that did not come */
+  const releaseAwaiting = (source: UpdateSource): void => {
+    if (!awaitingRows) return;
+    awaitingRows = false;
+    busDepth -= 1;
+    busSource = source;
+    storeEntry.clearMarks();
+    followDocument();
+    if (busDepth === 0) flush();
+  };
+
+  /** Runs `fn` in a transaction of the Store, folding into one of the Store already open */
+  function rowTransact<T>(fn: () => T, source: UpdateSource, options?: StoreTransactOptions): T {
+    const nested = storeEntry.depth > 0;
+    const result = storeEntry.transact(fn, source, options);
+    if (!nested && storeEntry.wroteInOuterTransaction() && !awaitingRows) {
+      // The change of the Store comes when the transaction opened from elsewhere ends: what
+      // the writes made is held back until then (once, however many writes there are)
+      awaitingRows = true;
+      busDepth += 1;
+    }
+    return result;
+  }
+
+  /**
+   * Runs `fn` in one transaction of the instance; when it is the outermost one, the Store refused
+   * a write in it and applied none, nothing of it is told (what the writes of the layer noted
+   * before the refusal names nothing the Store holds)
+   */
+  const transactRefusable = <T>(fn: () => T, source: UpdateSource): T => {
+    const outermost = busDepth === 0 && storeEntry.depth === 0 && !awaitingRows;
+    const mark = storeEntry.refusals;
+    const writes = storeEntry.applied;
+    return transact(() => {
+      try {
+        return fn();
+      } finally {
+        if (outermost && storeEntry.refusals !== mark && storeEntry.applied === writes) {
+          documentPending = {};
+          documentFolds = newFolds();
+        }
+      }
+    }, source);
+  };
+
+  /**
+   * Runs one write of the layer: false when the Store refused one of its writes (what it applied
+   * before is kept and told), or when the transaction that stops at a refusal has stopped
+   */
+  const attempt = (fn: () => void, source: UpdateSource): boolean =>
+    storeEntry.attempt(() => {
+      transactRefusable(fn, source);
+    });
+
+  /**
+   * Runs `fn` as one transaction that stops at the first write the Store refuses: the writes of
+   * the layer after it are not written. Null once a write was refused
+   */
+  const transactUntilRefused = <T>(fn: () => T, source: UpdateSource): T | null =>
+    storeEntry.untilRefused(() => transactRefusable(fn, source));
+
+  /**
+   * Runs one transaction of the instance: the writes, then the change they make, told once. The
+   * options go to the transaction of the Store as they are
+   */
+  function transact<T>(
+    fn: () => T,
+    source: UpdateSource = 'local',
+    options?: StoreTransactOptions,
+  ): T {
+    if (partScope !== null || storeEntry.depth > 0 || options?.operationId === undefined) {
+      // Inside a part: a transaction that says more parts follow makes the part one of them
+      if (partScope !== null && options?.hasMoreParts === true) partScope.more = true;
+      return transactOnce(fn, source, options);
+    }
+    partScope = { operationId: options.operationId, more: options.hasMoreParts === true };
+    try {
+      return transactOnce(fn, source, options);
+    } finally {
+      partScope = null;
+    }
+  }
+
+  /** Runs one transaction of the instance (see `transact`) */
+  function transactOnce<T>(fn: () => T, source: UpdateSource, options?: StoreTransactOptions): T {
+    return client.hold(() =>
+      busTransact(() => {
+        try {
+          return rowTransact(fn, busDepth > 1 ? busSource : source, options);
+        } finally {
+          // What was written before a throw stays, and is told
+          if (storeEntry.depth === 0 && !awaitingRows) {
+            storeEntry.clearMarks();
+            followDocument();
+          }
+        }
+      }, source),
+    );
+  }
+
+  /** A change of the Store: what the instance wrote is told as it wrote it, the rest read here */
+  const onRowChange = (change: RowChange): void => {
+    /** Whether the token of the change goes with its notes, until the change is told */
+    let held = false;
+    try {
+      followMarkers(change);
+      rowsLeaveIterators(change);
+      rowsLeaveSets(change);
+      const own = storeEntry.wroteRows;
+      const read = reading.readChange(change);
+      const foreign = read.change;
+      let places = read.places;
+      reading.forgetEndKeys(change, foreign);
+      storeEntry.clearMarks();
+      // What the change of the Store says besides its rows, with the change it belongs to
+      const rowNotes = notesOfRows(change);
+      // Where the rows it deleted were, while they are read by their references
+      const moves =
+        rowNotes.groupsMoved.size > 0 ||
+        (notesOf(foreign)?.moved.size ?? 0) > 0 ||
+        (own && (notesOf(documentPending)?.moved.size ?? 0) > 0);
+      if (own) {
+        if (places) {
+          movesBefore.mergeIntoRowPlaces(places);
+          places = null;
+        }
+        movesBefore.noteDeletedInRowPlaces(change, moves);
+      } else {
+        places = movesBefore.notePlacesDeleted(change, places, moves);
+      }
+      // The rows deleted are kept until the change is told, for one who reads the values before
+      if (change.deletedRowsToken !== undefined && rowNotes.askedBy !== null) {
+        rowNotes.tokens.push(change.deletedRowsToken);
+        held = true;
+      }
+      mergeNotes(notesFor(own ? documentPending : foreign), rowNotes);
+      if (own && awaitingRows) {
+        // The writes of the instance in a transaction opened from elsewhere end with it: told
+        // once the Store has told its change (the layer holds its change back until then)
+        awaitingRows = false;
+        const { source } = change;
+        if (!isEmptyChange(foreign)) appendChange(documentPending, foreign, documentFolds);
+        afterTold.push(() => {
+          busDepth -= 1;
+          busSource = source;
+          followDocument();
+          if (busDepth === 0) flush();
+        });
+        return;
+      }
+      if (own) {
+        if (!isEmptyChange(foreign)) appendChange(documentPending, foreign, documentFolds);
+        return;
+      }
+      // An empty change is told when it ends an operation (see `toldWhenEmpty`)
+      if (isEmptyChange(foreign) && !toldWhenEmpty(rowNotes)) {
+        releaseTokensOf(foreign);
+        return;
+      }
+      const { source } = change;
+      const placed = places;
+      afterTold.push(() =>
+        client.hold(() =>
+          busTransact(() => {
+            if (placed) movesBefore.mergeIntoRowPlaces(placed);
+            appendChange(pending, foreign, pendingFolds);
+            client.followDocument(foreign, dragging());
+          }, source),
+        ),
+      );
+    } finally {
+      if (change.deletedRowsToken !== undefined && !held) {
+        store.releaseDeletedRows(change.deletedRowsToken);
+      }
+    }
+  };
+
+  /** Where an item was before the change being told (see `DocumentPlaces.getItemPositionBefore`) */
+  const getItemPositionBefore = (id: string): ItemPosition | undefined => {
+    if (told === null || typeof id !== 'string') return undefined;
+    const notes = notesOf(told);
+    if (!notes) return undefined;
+    if (notes.fixedMoves) return notes.fixedMoves.before.get(id);
+    return positionBefore(notes, id);
+  };
+
+  /** Whether the change being built created a feature (as its notes say) */
+  const createdNow = (id: string): boolean =>
+    notesOf(documentPending)?.created.has(id) === true ||
+    notesOf(pending)?.created.has(id) === true;
+
+  /** Whether the change being built deleted a feature (as its notes say) */
+  const deletedNow = (id: string): boolean =>
+    notesOf(documentPending)?.deleted.has(id) === true ||
+    notesOf(pending)?.deleted.has(id) === true;
+
+  return {
+    wanted,
+    /** Whether the features a replacement of the whole document takes out are made */
+    deletedFeatures: (): boolean => watch?.deletedFeatures() === true,
+    /** Sets who reads the changes in the words of the features */
+    setWatch: (given: ChangeWatch | null): void => {
+      watch = given;
+    },
+    merge,
+    mergeDocument,
+    /** Adds what the writes did while the places of many rows waited to the change being built */
+    appendDocument: (change: StoreChange): void =>
+      appendChange(documentPending, change, documentFolds),
+    /** Notes a feature a write put in another place, in the change being built */
+    noteMovedInDocument: (id: string, ref: number): void =>
+      noteMoved(notesFor(documentPending), id, ref),
+    createdNow,
+    deletedNow,
+    busTransact,
+    transact,
+    transactUntilRefused,
+    attempt,
+    /** The source of a write: that of the transaction of the instance open, or `local` */
+    writeSource: (): UpdateSource => (busDepth > 0 ? busSource : 'local'),
+    /** Whether a transaction of the instance is under way (its change not told yet) */
+    inTransaction: (): boolean => busDepth > 0,
+    /** Whether the outermost transaction of the instance writes a part of an operation */
+    inPart: (): boolean => partScope !== null,
+    currentOperationId: (): number | undefined => (storeEntry.depth > 0 ? operationNow : undefined),
+    currentSource: (): UpdateSource | undefined =>
+      storeEntry.depth > 0 ? storeEntry.source : undefined,
+    subscribe(listener: (changes: StoreChange) => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    releaseOpenOperations(): void {
+      partsTold.clear();
+      goneInParts.clear();
+    },
+    /** Calls a listener once the Store has told a replacement, after the subscribers of the layer */
+    onReset: (listener: () => void): (() => void) =>
+      store.subscribe((change) => {
+        if (change.reset) afterTold.push(listener);
+      }),
+    asksValuesBefore,
+    onRowChange,
+    getItemPositionBefore,
+  };
+}
+
+/** The notification of the layer over the Store (see `createNotify`) */
+export type Notify = ReturnType<typeof createNotify>;
