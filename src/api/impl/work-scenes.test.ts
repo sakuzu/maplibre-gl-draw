@@ -249,7 +249,9 @@ describe(WORK_SCENES.dragFrame, () => {
     drag.start(at);
     drag.move([at[0] + 0.05, at[1]]);
     const work = workDuring(instance.counts, () => drag.move([at[0] + 0.1, at[1]]));
-    if (work.notifications === 0) throw new Error('the drag did not move the feature');
+    if (instance.engine.context.store.getDragState()?.operation !== 'move') {
+      throw new Error('the drag did not move the feature');
+    }
     drag.end([at[0] + 0.1, at[1]]);
     return work;
   });
@@ -259,7 +261,10 @@ describe(WORK_SCENES.dragFrame, () => {
   });
 
   it('notifies as often', () => {
-    expectNotProportional((size) => scene(size).notifications, 'the notifications');
+    // A frame of a move writes nothing: it is drawn with a sketch until it is let go of
+    expectNotProportional((size) => scene(size).notifications, 'the notifications', {
+      zero: true,
+    });
   });
 });
 
@@ -314,15 +319,19 @@ describe(WORK_SCENES.dragFrame, () => {
     drag.start(at);
     drag.move([at[0] + 0.05, at[1]]);
     const work = storeWorkDuring(instance.storeWork, () => drag.move([at[0] + 0.1, at[1]]));
-    if (work.featuresWritten === 0) throw new Error('the drag did not write the feature');
+    if (instance.engine.context.store.getDragState()?.operation !== 'move') {
+      throw new Error('the drag did not move the feature');
+    }
     drag.end([at[0] + 0.1, at[1]]);
     return work;
   });
 
   it('writes as many features through the Store for a move of one feature', () => {
+    // A frame of a move writes nothing: it is drawn with a sketch until it is let go of
     expectNotProportional(
       (size) => scene(size).featuresWritten,
       'the features written through the Store',
+      { zero: true },
     );
   });
 });

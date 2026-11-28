@@ -57,7 +57,7 @@ export function drapeRowsOf(
         if (id === undefined || hidden.has(id)) return;
         const groupId = reader.groupIdOf(group, row);
         if (groupId !== undefined && hidden.has(groupId)) return;
-        const geometry = rowGeometryOf(group, row);
+        const geometry = rowGeometryOf(reader, group, row);
         if (!geometry) return;
         const type = reader.typeOf(group, row);
         const style = reader.styleNumberOf(group, row);

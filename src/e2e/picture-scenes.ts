@@ -1269,3 +1269,107 @@ export function imageWarmUp(map: MapName): { document: DrawDocument; at: [number
     at,
   };
 }
+
+// ============================================================================
+// A drag of a feature
+// ============================================================================
+
+/**
+ * The maps of the pictures of a drag: flat, on the terrain seen from far (below the band of the
+ * drape, the areas and the lines drawn on the plain), on the terrain in the band of the drape (the
+ * areas and the lines painted on the ground), and on the globe
+ */
+export const DRAG_MAPS = ['flat', 'terrain', 'drape', 'globe'] as const;
+
+/** The kinds of feature dragged */
+export const DRAG_KINDS = ['point', 'area'] as const;
+
+export type DragMapName = (typeof DRAG_MAPS)[number];
+export type DragKindName = (typeof DRAG_KINDS)[number];
+
+/** How each map of the pictures of a drag is set up */
+export const DRAG_MAP_SETUPS: Readonly<Record<DragMapName, MapSetup>> = {
+  flat: MAP_SETUPS.flat,
+  terrain: { ...MAP_SETUPS.terrain, camera: { ...MAP_SETUPS.terrain.camera, zoom: 10 } },
+  drape: MAP_SETUPS.terrain,
+  globe: MAP_SETUPS.globe,
+};
+
+/**
+ * A scene of a drag: the document of the feature `a` dragged and the feature `b` beside it, where
+ * the pointer is pressed on `a` and where it is let go of
+ */
+export interface DragScene {
+  /** `drag/<map>/<kind>` */
+  readonly name: string;
+  readonly map: DragMapName;
+  readonly kind: DragKindName;
+  readonly document: DrawDocument;
+  readonly from: [number, number];
+  readonly to: [number, number];
+}
+
+/** The scene of a drag of a kind of feature on a map */
+function dragSceneOf(map: DragMapName, kind: DragKindName): DragScene {
+  const { camera } = DRAG_MAP_SETUPS[map];
+  const unit = unitOf(camera);
+  const at = (dx: number, dy: number): [number, number] => [
+    camera.center[0] + dx * unit,
+    camera.center[1] + dy * unit,
+  ];
+  const featureAt = (id: Side, x: number): Feature => ({
+    id,
+    type: kind === 'point' ? 'Point' : 'Polygon',
+    geometry:
+      kind === 'point'
+        ? { type: 'Point', coordinates: at(x, 0) }
+        : {
+            type: 'Polygon',
+            coordinates: [
+              [at(x - 2, -2), at(x + 2, -2), at(x + 2, 2), at(x, 0.8), at(x - 2, 2), at(x - 2, -2)],
+            ],
+          },
+    layerId: LAYER,
+    groupId: undefined,
+    visible: true,
+    locked: false,
+    properties: { 'maplibre-gl-draw:createdZoom': camera.zoom },
+    style:
+      kind === 'point'
+        ? { pointColor: COLORS[id], pointRadius: 12, pointShape: 'circle', pointStrokeWidth: 2 }
+        : { fillColor: COLORS[id], fillOpacity: 0.6, strokeColor: '#1b1b3a', strokeWidth: 3 },
+  });
+  const features = [featureAt('a', -3), featureAt('b', 3)];
+  const from = kind === 'point' ? at(-3, 0) : at(-3, -0.8);
+  const document: DrawDocument = {
+    version: '3.0.0',
+    metadata: { title: 'pictures' },
+    layerOrder: [LAYER],
+    layers: [
+      {
+        id: LAYER,
+        name: 'Pictures',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        styleRule: undefined,
+        metadata: undefined,
+        items: features.map((f) => f.id),
+      },
+    ],
+    features,
+  };
+  return {
+    name: `drag/${map}/${kind}`,
+    map,
+    kind,
+    document,
+    from,
+    to: [from[0] + 1.5 * unit, from[1] + 1 * unit],
+  };
+}
+
+/** The scenes of a drag: every kind on every map */
+export const DRAG_SCENES: readonly DragScene[] = DRAG_MAPS.flatMap((map) =>
+  DRAG_KINDS.map((kind) => dragSceneOf(map, kind)),
+);

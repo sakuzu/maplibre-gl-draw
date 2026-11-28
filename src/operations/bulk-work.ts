@@ -186,6 +186,12 @@ export interface BulkStartOptions {
    * (`DocumentPlaces.isRowLocked`)
    */
   readonly targetRows?: Int32Array;
+  /**
+   * The number of the operation of the edit, taken before it starts
+   * ({@link BulkEditStarter.takeOperationId}); a new number when left out. An edit started in a
+   * `draw.transact` has the number of its transaction whatever is given
+   */
+  readonly operationId?: number;
 }
 
 /**
@@ -196,6 +202,12 @@ export interface BulkStartOptions {
 export interface BulkEditStarter {
   /** The layer over the Store the edits write through */
   readonly layer: InstanceDocument;
+  /**
+   * Takes a new number of an operation, for an edit started later with it
+   * ({@link BulkStartOptions.operationId}): a drag takes the number of the edit that writes it
+   * when it starts
+   */
+  takeOperationId(): number;
   /**
    * Starts a bulk edit
    *

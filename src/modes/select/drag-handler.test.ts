@@ -17,7 +17,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBulkEdits } from '../../api/impl/bulk-edits.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
+import { createFeatures, createTransformStarter } from '../../api/impl/features.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { destinationPoint, haversineDistanceMeters } from '../../geometry/distance.js';
 import { DEFAULT_TOPOLOGY_CONFIG } from '../../shared/config/topology.js';
@@ -25,9 +27,11 @@ import { coordinatesOf as featureCoordinates } from '../../shared/utils/coordina
 import type { SnapDisableKey } from '../../snapping/types.js';
 import { DEFAULT_SNAP_OPTIONS } from '../../snapping/types.js';
 import { createStore } from '../../store/built-in/create-store.js';
+import type { Store as RowStore } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { Coordinate, Feature, StoreChange, VertexRef } from '../../store/types.js';
+import { createResourceDeps, selectDragParts, testFeatureBulk } from '../../test-utils.js';
 import type {
   AuxiliaryHandleHit,
   AuxiliaryHandleProvider,
@@ -103,7 +107,9 @@ function makeMap() {
   };
 }
 
+let rows: RowStore;
 let store: InstanceDocument;
+let parts: ReturnType<typeof selectDragParts>;
 let spatialIndex: StoreSpatialIndex;
 /** The ids of the features the Store reported as updated (the index follows them) */
 let indexUpdates: string[];
@@ -162,7 +168,8 @@ function coordinatesOf(id: string): unknown {
 
 beforeEach(() => {
   // The layer an instance makes over the built-in Store
-  store = createDocumentAccess(createStore());
+  rows = createStore();
+  store = createDocumentAccess(rows);
   store.createLayer({
     id: 'l1',
     name: 'l1',
@@ -178,15 +185,45 @@ beforeEach(() => {
     for (const { id } of changes.features?.updated ?? []) indexUpdates.push(id);
   });
   map = makeMap();
+  parts = selectDragParts(store, rows);
   context = {
     store,
     spatialIndex,
     map,
     plugins: undefined,
     selectionScope: createSelectionScope(),
+    ...parts,
   } as unknown as EngineModeContext;
   handler = new SelectModeDragHandler();
 });
+
+/** Waits for the bulk edits started to be written, and for what follows their last change */
+async function written(): Promise<void> {
+  await parts.bulkEdits.waitForWrites();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * The coordinates `features.translate` writes for the features given, from one position to
+ * another: the same features in a document of their own, moved by the public implementation
+ */
+async function translated(
+  features: readonly Feature[],
+  from: Coordinate,
+  to: Coordinate,
+): Promise<Map<string, unknown>> {
+  const twinRows = createStore();
+  const twin = createDocumentAccess(twinRows);
+  for (const layer of store.listLayers()) twin.createLayer(layer);
+  for (const feature of features) twin.createFeature(feature);
+  const { bulkEdits } = selectDragParts(twin, twinRows);
+  const publicFeatures = createFeatures(createResourceDeps(twin), testFeatureBulk(bulkEdits));
+  await publicFeatures.translate(
+    features.map((f) => f.id),
+    { from, to },
+  );
+  return new Map(features.map((f) => [f.id, featureCoordinates(twin.getFeature(f.id))]));
+}
 
 describe('simultaneous movement of shared vertices: adjacent polygons', () => {
   beforeEach(() => {
@@ -769,10 +806,10 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
   }
 
   /** Start a move drag */
-  function startMoveDrag(featureIds: string[], from: Coordinate): void {
+  function startMoveDrag(featureIds: string[], from: Coordinate, ctx = context): void {
     store.setSelection('feature', featureIds);
     const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
-    handler.startDrag({ type: 'move' }, dragEvent(from[0], from[1]), context, bbox);
+    handler.startDrag({ type: 'move' }, dragEvent(from[0], from[1]), ctx, bbox);
   }
 
   /** Start a radius change drag on a Circle */
@@ -855,23 +892,143 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     expect(batches).toHaveLength(0);
   });
 
-  it('a move drag also goes intermediate -> commit, with several features in 1 transaction', () => {
+  it('a move drag writes nothing in the middle, and its move once, when it is let go of', async () => {
     putFeature(square('f2', 100, 100));
     watchFeatureBatches();
 
     startMoveDrag(['f1', 'f2'], [0, 0]);
     handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+    handler.updateDrag(dragEvent(5, 6, [0, 0]), context);
+    expect(batches).toHaveLength(0);
     handler.endDrag(context);
+    await written();
 
-    // One drag frame is one batch of intermediates for both; the commit is both in 1 batch
-    const commits = commitBatches();
-    expect(commits).toHaveLength(1);
-    expect(updatesOf(commits[0]).map((u) => u.id)).toEqual(['f1', 'f2']);
-    const intermediates = batches.filter((c) => updatesOf(c).some((u) => u.isIntermediate));
-    expect(intermediates).toHaveLength(1);
-    expect(updatesOf(intermediates[0]).map((u) => u.id)).toEqual(['f1', 'f2']);
-    expect(coordinatesOf('f1')).toEqual(featureCoordinates(square('f1', 3, 4)));
-    expect(coordinatesOf('f2')).toEqual(featureCoordinates(square('f2', 103, 104)));
+    // Both in one change, with the values features.translate writes for the same move
+    expect(batches).toHaveLength(1);
+    expect(updatesOf(batches[0]).map((u) => u.id)).toEqual(['f1', 'f2']);
+    expect(updatesOf(batches[0]).some((u) => u.isIntermediate)).toBe(false);
+    const expected = await translated([square('f1', 0, 0), square('f2', 100, 100)], [0, 0], [5, 6]);
+    expect(coordinatesOf('f1')).toEqual(expected.get('f1'));
+    expect(coordinatesOf('f2')).toEqual(expected.get('f2'));
+  });
+
+  it('a move drag shows its move with a sketch until the write has arrived', async () => {
+    startMoveDrag(['f1'], [0, 0]);
+    expect(parts.sketches.list()).toEqual([]);
+    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+
+    const [sketch] = parts.sketches.list();
+    expect(sketch.edit).toEqual({
+      kind: 'transform',
+      target: ['f1'],
+      operation: { kind: 'translate', from: [0, 0], to: [3, 4] },
+    });
+    expect(sketch.isBeingWritten).toBe(false);
+    expect(sketch.id.startsWith('maplibre-gl-draw:')).toBe(true);
+
+    handler.endDrag(context);
+    expect(parts.sketches.get(sketch.id)?.isBeingWritten).toBe(true);
+    await written();
+    expect(parts.sketches.list()).toEqual([]);
+  });
+
+  it('a move drag is written with the number of the operation taken when it started', async () => {
+    const numbers: number[] = [];
+    rows.subscribe((change) => {
+      if (change.rows) numbers.push(change.operationId);
+    });
+
+    startMoveDrag(['f1'], [0, 0]);
+    const later = parts.bulkEdits.takeOperationId();
+    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+    handler.endDrag(context);
+    await written();
+
+    expect(numbers).toEqual([later - 1]);
+  });
+
+  it('a move drag is written after the bulk edits started before it is let go of', async () => {
+    putFeature(square('f2', 100, 100));
+    watchFeatureBatches();
+
+    startMoveDrag(['f1'], [0, 0]);
+    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+    const before = parts.transforms.start(['f2'], () => ({
+      kind: 'translate',
+      from: [0, 0],
+      to: [1, 1],
+    }));
+    handler.endDrag(context);
+    await before;
+    await written();
+
+    expect(batches.map((changes) => updatesOf(changes).map((u) => u.id))).toEqual([['f2'], ['f1']]);
+  });
+
+  it('a move drag draws the features its write wrote as the document holds them, the rest as shown', async () => {
+    const queued: Array<() => void> = [];
+    const bulkEdits = createBulkEdits(store, rows, {
+      budgetMs: 0,
+      now: () => 0,
+      schedule: (fn) => queued.push(fn),
+    });
+    context.bulkEdits = bulkEdits;
+    context.transforms = createTransformStarter(store, testFeatureBulk(bulkEdits));
+    const ids = Array.from({ length: 20 }, (_, i) => `m${i}`);
+    for (const [i, id] of ids.entries()) putFeature(square(id, i * 20, 0));
+    const before = new Map(ids.map((id) => [id, coordinatesOf(id)]));
+
+    startMoveDrag(ids, [0, 0]);
+    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+    handler.endDrag(context);
+    // The first part writes some of them
+    queued.shift()?.();
+
+    const shown = ids.filter((id) => parts.sketches.transformOf(id) !== null);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.length).toBeLessThan(ids.length);
+    for (const id of ids) {
+      // Shown moved while not written; drawn as the document holds them once written
+      if (shown.includes(id)) expect(coordinatesOf(id), id).toEqual(before.get(id));
+      else expect(coordinatesOf(id), id).not.toEqual(before.get(id));
+    }
+    expect(parts.sketches.list()[0].isBeingWritten).toBe(true);
+
+    while (queued.length > 0) queued.shift()?.();
+    await bulkEdits.waitForWrites();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(parts.sketches.list()).toEqual([]);
+    expect(ids.every((id) => parts.sketches.transformOf(id) === null)).toBe(true);
+  });
+
+  it('a move drag announces drag.ended before its move is written', async () => {
+    const calls: string[] = [];
+    const withEmitter = {
+      ...context,
+      eventEmitter: { emit: (name: string) => calls.push(name), on: vi.fn(), off: vi.fn() },
+    } as unknown as EngineModeContext;
+    store.subscribe((changes) => {
+      if (changes.features?.updated) calls.push('written');
+    });
+
+    startMoveDrag(['f1'], [0, 0], withEmitter);
+    handler.updateDrag(dragEvent(3, 4, [0, 0]), withEmitter);
+    handler.endDrag(withEmitter);
+    await written();
+
+    expect(calls).toEqual(['drag.started', 'drag.ended', 'written']);
+  });
+
+  it('a move drag given up writes nothing, and its features are drawn as they are', () => {
+    watchFeatureBatches();
+
+    startMoveDrag(['f1'], [0, 0]);
+    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+    handler.reset(store);
+
+    expect(batches).toHaveLength(0);
+    expect(parts.sketches.list()).toEqual([]);
+    expect(coordinatesOf('f1')).toEqual(featureCoordinates(square('f1', 0, 0)));
   });
 
   it('a radius drag goes intermediate -> commit, the committed value is the last radius', () => {
@@ -1000,19 +1157,21 @@ describe('a feature that disappears during a drag', () => {
     expect(handler.isActive()).toBe(false);
   }
 
-  it('endDrag commits the features that remain and does not throw', () => {
+  it('endDrag commits the features that remain and does not throw', async () => {
     startMoveDrag(['f1', 'f2'], [0, 0]);
     handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
     store.deleteFeature('f2');
 
     expect(() => handler.endDrag(context)).not.toThrow();
+    await written();
 
-    expect(coordinatesOf('f1')).toEqual(featureCoordinates(square('f1', 3, 4)));
+    const expected = await translated([square('f1', 0, 0)], [0, 0], [3, 4]);
+    expect(coordinatesOf('f1')).toEqual(expected.get('f1'));
     expect(store.getFeature('f2')).toBeUndefined();
     expectDragCleanedUp();
   });
 
-  it('the commit contains only the features that remain', () => {
+  it('the commit contains only the features that remain', async () => {
     const committed: string[][] = [];
     startMoveDrag(['f1', 'f2'], [0, 0]);
     handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
@@ -1025,6 +1184,7 @@ describe('a feature that disappears during a drag', () => {
     });
 
     handler.endDrag(context);
+    await written();
 
     expect(committed).toEqual([['f1']]);
   });
@@ -1088,8 +1248,8 @@ describe('a feature that disappears during a drag', () => {
   });
 
   it('endDrag cleans up even when the commit throws', () => {
-    startMoveDrag(['f1'], [0, 0]);
-    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+    startVertexDrag('f1', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
     const transact = store.transact.bind(store);
     store.transact = () => {
       throw new Error('store failure');
@@ -1099,6 +1259,21 @@ describe('a feature that disappears during a drag', () => {
 
     store.transact = transact;
     expectDragCleanedUp();
+  });
+
+  it('endDrag cleans up, and the sketch goes, even when the write of a move throws', () => {
+    startMoveDrag(['f1'], [0, 0]);
+    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+    context.transforms = {
+      start: () => {
+        throw new Error('store failure');
+      },
+    };
+
+    expect(() => handler.endDrag(context)).toThrow('store failure');
+
+    expectDragCleanedUp();
+    expect(parts.sketches.list()).toEqual([]);
   });
 });
 
@@ -1481,8 +1656,8 @@ describe('an aborted drag (cancel, mode switch, external change)', () => {
       store as unknown as { abortIntermediateUpdates?: (ids: string[]) => void }
     ).abortIntermediateUpdates = (ids) => calls.push(`abort:${ids.join(',')}`);
 
-    startMoveDrag(['f1'], [0, 0]);
-    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
+    startVertexDrag('f1', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
     handler.reset(store);
 
     expect(calls).toEqual(['f1:intermediate', 'f1:intermediate', 'abort:f1']);
@@ -1542,7 +1717,7 @@ describe('an aborted drag (cancel, mode switch, external change)', () => {
     ]);
   });
 
-  it('endDrag reports the dragged features even when the selection was cleared', () => {
+  it('endDrag reports the dragged features even when the selection was cleared', async () => {
     const emit = vi.fn();
     const withPlugins = {
       ...context,
@@ -1559,6 +1734,8 @@ describe('an aborted drag (cancel, mode switch, external change)', () => {
       featureIds: ['f1'],
       cancelled: false,
     });
-    expect(coordinatesOf('f1')).toEqual(featureCoordinates(square('f1', 3, 4)));
+    await written();
+    const expected = await translated([square('f1', 0, 0)], [0, 0], [3, 4]);
+    expect(coordinatesOf('f1')).toEqual(expected.get('f1'));
   });
 });

@@ -44,6 +44,10 @@ import {
   CUSTOM_TYPE,
   DATELINE_CAMERA,
   DATELINE_SCENES,
+  DRAG_MAP_SETUPS,
+  DRAG_MAPS,
+  DRAG_SCENES,
+  type DragMapName,
   FRAME_COLOR,
   GHOST_CAMERA,
   GHOST_POINTS,
@@ -174,9 +178,9 @@ async function openPage(map: MapName): Promise<Page> {
 
 /** Writes the document of a scene, makes its calls, and reads the pixels once it is drawn */
 async function take(page: Page, scene: Pick<PictureScene, 'document' | 'calls'>): Promise<Picture> {
-  const { width, height, base64 } = await page.evaluate(
-    async ({ document, calls, frames }) => {
-      const { draw, map } = window as unknown as E2EWindow;
+  await page.evaluate(
+    async ({ document, calls }) => {
+      const { draw } = window as unknown as E2EWindow;
       draw.setReadOnly(false);
       draw.setMode('select');
       draw.selection.clear();
@@ -189,6 +193,17 @@ async function take(page: Page, scene: Pick<PictureScene, 'document' | 'calls'>)
         const target = (draw as unknown as Record<string, Record<string, unknown>>)[resource];
         (target[method] as (...a: unknown[]) => unknown).apply(target, args);
       }
+    },
+    { document: scene.document, calls: scene.calls as Call[] },
+  );
+  return capture(page);
+}
+
+/** Reads the pixels of the page once the drawing has finished */
+async function capture(page: Page): Promise<Picture> {
+  const { width, height, base64 } = await page.evaluate(
+    async ({ frames }) => {
+      const { draw, map } = window as unknown as E2EWindow;
       const frame = (): Promise<void> =>
         new Promise((resolve) => requestAnimationFrame(() => resolve()));
       for (let i = 0; ; i++) {
@@ -213,7 +228,7 @@ async function take(page: Page, scene: Pick<PictureScene, 'document' | 'calls'>)
         map.triggerRepaint();
       });
     },
-    { document: scene.document, calls: scene.calls as Call[], frames: SETTLE_FRAMES },
+    { frames: SETTLE_FRAMES },
   );
   return { width, height, pixels: Buffer.from(base64, 'base64') };
 }
@@ -779,5 +794,153 @@ for (const map of MAPS) {
         .map(describeComparison);
       expect(failed).toEqual([]);
     });
+  });
+}
+
+// ============================================================================
+// A drag of a feature
+// ============================================================================
+
+/**
+ * The pixels of one picture that no pixel of the other matches within one pixel of them (the
+ * same color, at the same place or at one of the eight around it): what is drawn at most one
+ * pixel apart in the two counts as the same
+ */
+function unmatchedWithinOnePixel(a: Picture, b: Picture): number {
+  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
+  const at = (x: number, y: number) => (y * a.width + x) * 4;
+  const same = (p: Uint8Array, i: number, q: Uint8Array, j: number) =>
+    p[i] === q[j] && p[i + 1] === q[j + 1] && p[i + 2] === q[j + 2] && p[i + 3] === q[j + 3];
+  let unmatched = 0;
+  for (const [p, q] of [
+    [a.pixels, b.pixels],
+    [b.pixels, a.pixels],
+  ]) {
+    for (let y = 0; y < a.height; y++) {
+      for (let x = 0; x < a.width; x++) {
+        const i = at(x, y);
+        let found = false;
+        for (let dy = -1; dy <= 1 && !found; dy++) {
+          for (let dx = -1; dx <= 1 && !found; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= a.width || ny >= a.height) continue;
+            found = same(p, i, q, at(nx, ny));
+          }
+        }
+        if (!found) unmatched++;
+      }
+    }
+  }
+  return unmatched;
+}
+
+/**
+ * Opens a page of a map of the pictures of a drag: its camera, its terrain or its globe, and the
+ * box and the handles of the selection drawn with nothing, so that a picture taken while the
+ * pointer is pressed and one taken after it is let go of show the features alone
+ */
+async function openDragPage(map: DragMapName): Promise<Page> {
+  const setup = DRAG_MAP_SETUPS[map];
+  const page = await openMapPage(browser, bundle, setup.camera);
+  await page.evaluate(
+    async ({ terrain, globe, exaggeration }) => {
+      const w = window as unknown as PicturesWindow;
+      const { map, draw } = w;
+      if (globe) map.setProjection({ type: 'globe' });
+      if (terrain) await w.e2e.terrain.addTestTerrain(map, exaggeration);
+      const point = { fillOpacity: 0, strokeOpacity: 0 };
+      const stroke = { opacity: 0 };
+      draw.options.update({
+        selectionStyle: {
+          boundingBox: { stroke },
+          resizeHandle: { point },
+          rotateHandle: { point, connector: stroke },
+          vertexHandle: { point, selected: point, followed: point },
+          midpointHandle: { point },
+          radiusHandle: { point },
+          centerMarker: { point },
+          radiusLine: { stroke },
+        } as never,
+      });
+    },
+    { terrain: setup.terrain, globe: setup.globe, exaggeration: TERRAIN_EXAGGERATION },
+  );
+  return page;
+}
+
+/** Where a position of the map is on the page (the pointer of the page is given it) */
+async function pagePointOf(page: Page, lngLat: [number, number]): Promise<[number, number]> {
+  return page.evaluate((at) => {
+    const { map } = window as unknown as E2EWindow;
+    const p = map.project(at);
+    const box = map.getCanvas().getBoundingClientRect();
+    return [box.left + p.x, box.top + p.y] as [number, number];
+  }, lngLat);
+}
+
+for (const map of DRAG_MAPS) {
+  describe(`the pictures of a drag of a feature on the ${map} map`, () => {
+    let page: Page;
+
+    beforeAll(async () => {
+      page = await openDragPage(map);
+    }, browserTimeout(90_000));
+
+    afterAll(async () => {
+      await page?.close();
+    });
+
+    for (const scene of DRAG_SCENES.filter((s) => s.map === map)) {
+      it(`${scene.name}: the feature is drawn where its write lands it, while it is dragged`, {
+        timeout: browserTimeout(60_000),
+      }, async () => {
+        const still = await take(page, { document: scene.document, calls: [] });
+        await page.evaluate(() => {
+          const w = window as unknown as E2EWindow & { e2eChanges?: number };
+          w.draw.selection.set('feature', ['a']);
+          // The changes of the document from here on (counted once per page)
+          if (w.e2eChanges === undefined) {
+            w.draw.on('document.changed', () => {
+              w.e2eChanges = (w.e2eChanges ?? 0) + 1;
+            });
+          }
+          w.e2eChanges = 0;
+        });
+        const [x0, y0] = await pagePointOf(page, scene.from);
+        const [x1, y1] = await pagePointOf(page, scene.to);
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        for (let i = 1; i <= 8; i++) {
+          await page.mouse.move(x0 + ((x1 - x0) * i) / 8, y0 + ((y1 - y0) * i) / 8);
+        }
+        const dragged = await capture(page);
+        const during = await page.evaluate(
+          () => (window as unknown as { e2eChanges: number }).e2eChanges,
+        );
+        await page.mouse.up();
+        await page.evaluate(() => (window as unknown as E2EWindow).draw.waitForWrites());
+        const written = await capture(page);
+        const after = await page.evaluate(() => {
+          const { draw } = window as unknown as E2EWindow;
+          return {
+            changes: (window as unknown as { e2eChanges: number }).e2eChanges,
+            geometry: draw.features.get('a')?.geometry,
+          };
+        });
+        if (OUT) {
+          await writePicture(OUT, `${scene.name}/dragged`, dragged);
+          await writePicture(OUT, `${scene.name}/written`, written);
+        }
+
+        // Nothing is written while it is dragged, and the move once it is let go of
+        expect(during).toBe(0);
+        expect(after.changes).toBeGreaterThan(0);
+        expect(after.geometry).not.toEqual(scene.document.features[0].geometry);
+        // It moved while it was dragged, and stays where it was drawn once written
+        expect(difference(dragged, still).pixels).toBeGreaterThan(0);
+        expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+      });
+    }
   });
 }

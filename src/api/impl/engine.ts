@@ -33,6 +33,7 @@ import {
 import type { EngineModeContext } from '../../modes/handler.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { SelectMode } from '../../modes/select/mode.js';
+import { workCountsOf } from '../../shared/work-counts.js';
 import { SnapIndicatorRenderer } from '../../snapping/indicator.js';
 import { createDisplaySnapProviders } from '../../snapping/providers/display.js';
 import type { Mode } from '../../store/types.js';
@@ -41,6 +42,8 @@ import { createFeatureCompanionRegistry } from '../../view/feature-companion.js'
 import { attachSlotLayers } from '../../view/layer/attach.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import { createCustomLayer } from '../../view/layer/index.js';
+import { createDrawnShapes } from '../../view/sketch/drawn-shapes.js';
+import { Sketches } from '../../view/sketch/sketches.js';
 import {
   DEFAULT_VIEWPORT_EXPANSION_FACTOR,
   getExpandedViewportBounds,
@@ -53,6 +56,7 @@ import type { EventHub } from './events.js';
 import { connectEngineEvents, connectStoreEvents, createEventHub } from './events.js';
 import type { ExtensionHost } from './extension-host.js';
 import { createExtensionHost } from './extension-host.js';
+import { createTransformStarter } from './features.js';
 
 /**
  * The releases of one draw instance, run in the reverse order of the acquisitions
@@ -166,6 +170,10 @@ export function createEngine(
   // The edits of any number of features, written in parts, one at a time: the resources of the
   // draw instance and the modes start them
   const edits = createBulkEdits(store, context.exposedStore);
+  // The sketches of the instance (features drawn moved without the document changing), and the
+  // shapes as they are drawn with them, which the drawing reads
+  const sketches = new Sketches();
+  const drawn = createDrawnShapes({ sketches, places: store });
 
   // Everything acquired below is released by destroy, in the reverse order
   const teardown = createTeardown();
@@ -289,6 +297,7 @@ export function createEngine(
     // The selection UI extension points, the auxiliary handles and the thinned handle sets of
     // this instance (the modes hit test against the same scope)
     selectionScope: context.selectionScope,
+    drawn,
     // The separators of the stacking order (external entries) and the frames.
     // Additions and removals of separators are announced (layerStack.changed)
     isExternalEntry: context.isExternalEntry,
@@ -372,6 +381,13 @@ export function createEngine(
     anchorProjector: context.anchorProjector,
     store,
     bulkEdits: edits,
+    // The drags of the selection write as features.translate, rotate and scale do
+    transforms: createTransformStarter(store, {
+      edits,
+      extensions: extensions.collections,
+      counts: workCountsOf(context.exposedStore),
+    }),
+    sketches,
     spatialIndex,
     hitTestService,
     hitTestTopmost,

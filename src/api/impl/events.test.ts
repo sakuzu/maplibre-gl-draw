@@ -13,7 +13,7 @@ import type { EngineModeContext } from '../../modes/handler.js';
 import { SelectModeDragHandler } from '../../modes/select/drag-handler.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store } from '../../store/built-in/types.js';
-import { createMapStub, createSyntheticInput } from '../../test-utils.js';
+import { createMapStub, createSyntheticInput, selectDragParts } from '../../test-utils.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
 import type { Draw } from '../draw.js';
@@ -575,6 +575,7 @@ describe('the signals of the engine', () => {
       map: { dragPan, getCanvas: () => ({ style: {} }), getZoom: () => 10 },
       eventEmitter,
       selectionScope: engine.context.selectionScope,
+      ...selectDragParts(engineStore, engine.context.exposedStore as Store),
     } as unknown as EngineModeContext;
     const drag = (lng: number, lat: number): DragNormalizedEvent => ({
       type: 'dragstart',

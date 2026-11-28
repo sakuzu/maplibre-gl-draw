@@ -29,7 +29,7 @@ import {
   PROPERTY_FIELD,
   updatedRowFields,
 } from './api/impl/feature-rows.js';
-import { createFeatures } from './api/impl/features.js';
+import { createFeatures, createTransformStarter } from './api/impl/features.js';
 import { createGroups } from './api/impl/groups.js';
 import { createHidden } from './api/impl/hidden.js';
 import { bridgeMode, createInputRoute } from './api/impl/input.js';
@@ -74,6 +74,7 @@ import type {
 import type { InstanceDocument } from './store/document-access.js';
 import type { ClientState } from './store/memory/ui-state.js';
 import type { FileData, Metadata } from './store/types.js';
+import { Sketches } from './view/sketch/sketches.js';
 import type { TerrainContext } from './view/terrain/context.js';
 import { createSelectionExtensionRegistry } from './view/ui/selection-ui/extension-registry.js';
 
@@ -269,6 +270,21 @@ export function testFeatureBulk(edits: BulkEdits) {
       featureTypes: { get: () => undefined },
     } as unknown as Pick<ExtensionsCollections, 'getTransformProvider' | 'featureTypes'>,
     counts: undefined,
+  };
+}
+
+/**
+ * What a drag of the selection writes with, for a context of the select mode without an engine,
+ * over the layer over a built-in Store and the Store: the bulk edits, what starts the moves as
+ * `features.translate` does (no computation set, no feature type registered), and the sketches
+ * the drag is shown with
+ */
+export function selectDragParts(store: InstanceDocument, rows: RowStore) {
+  const bulkEdits = createBulkEdits(store, rows);
+  return {
+    bulkEdits,
+    transforms: createTransformStarter(store, testFeatureBulk(bulkEdits)),
+    sketches: new Sketches(),
   };
 }
 

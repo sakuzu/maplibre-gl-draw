@@ -36,11 +36,9 @@ import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolveContentPixelRatio, resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
 import {
   type DrawnRows,
-  geometryAt,
   type RowGroup,
   rowNumber,
   rowValue,
-  type ShapeFormReader,
 } from '../../store/built-in/drawn-rows.js';
 import type { Coordinate, Feature } from '../../store/types.js';
 import { tessellateSurfaceFill } from '../globe-subdivision.js';
@@ -557,7 +555,7 @@ export function rowFillCells(
   );
   if (!slot.hasStroke && slot.fillColor[3] <= 0) return 0;
   let cells = 0;
-  for (const polygon of rowPolygonsOf(group, row, type)) {
+  for (const polygon of rowPolygonsOf(rows, group, row, type)) {
     const outer = polygon[0];
     if (outer) cells += ringBoundingCells(outer, base.grid, base.region);
   }
@@ -577,7 +575,7 @@ export function rowSurfaceKey(group: RowGroup, row: number, context: RowsPackCon
   if (!surface || !rows.hasGeometry(group, row)) return 0;
   const type = rows.typeOf(group, row);
   if (type === 'Point' || type === 'MultiPoint') {
-    const geometry = rowGeometryOf(group, row);
+    const geometry = rowGeometryOf(rows, group, row);
     if (!geometry) return 0;
     const { reader, at } = geometry;
     const first = reader.vertexStart(at);
@@ -600,7 +598,7 @@ export function rowSurfaceKey(group: RowGroup, row: number, context: RowsPackCon
   const step = surface.fill;
   if (!step) return 0;
   const signatures: string[] = [];
-  for (const polygon of rowPolygonsOf(group, row, type)) {
+  for (const polygon of rowPolygonsOf(rows, group, row, type)) {
     signatures.push(fillSignature(step, buildEarcutInput(polygon).flatCoords));
   }
   return keyOfText(signatures.join('|'));
@@ -843,17 +841,18 @@ function grown(array: Float32Array, length: number): Float32Array {
 }
 
 /**
- * The geometry of a row as it is drawn (its reader and its row there), or undefined for a row
- * without one: the one place the drawing of the rows reads the shapes it draws
+ * The geometry of a row as it is drawn (its reader and its row there, with the sketches applied
+ * when `rows` is the reader of the rows as drawn), or undefined for a row without one: the one
+ * place the drawing of the rows reads the shapes it draws
  *
  * @internal
  */
-export function rowGeometryOf(
-  group: RowGroup,
-  row: number,
-): { readonly reader: ShapeFormReader; readonly at: number } | undefined {
-  return geometryAt(group, row);
+export function rowGeometryOf(rows: RowShapes, group: RowGroup, row: number) {
+  return rows.geometryOf(group, row);
 }
+
+/** What the shapes of the rows are read from: the reader of the rows as drawn */
+type RowShapes = Pick<DrawnRows, 'geometryOf'>;
 
 /**
  * The created zoom of a row (undefined when its width is fixed on screen)
@@ -894,8 +893,8 @@ function dashSegmentLength(lng0: number, lat0: number, lng1: number, lat1: numbe
  *
  * @internal
  */
-export function rowPolygonsOf(group: RowGroup, row: number, type: string): Coordinate[][][] {
-  const geometry = rowGeometryOf(group, row);
+export function rowPolygonsOf(rows: RowShapes, group: RowGroup, row: number, type: string) {
+  const geometry = rowGeometryOf(rows, group, row);
   if (!geometry) return [];
   const { reader, at } = geometry;
   if (type === 'Circle' && reader.type === 'Point') {
@@ -1023,7 +1022,7 @@ function collectPointRow(
   origin: readonly [number, number],
   context: RowsPackContext,
 ): void {
-  const geometry = rowGeometryOf(group, row);
+  const geometry = rowGeometryOf(context.rows, group, row);
   if (!geometry || (geometry.reader.type !== 'Point' && geometry.reader.type !== 'MultiPoint')) {
     return;
   }
@@ -1060,7 +1059,7 @@ function collectLineRow(
   origin: readonly [number, number],
   context: RowsPackContext,
 ): void {
-  const geometry = rowGeometryOf(group, row);
+  const geometry = rowGeometryOf(context.rows, group, row);
   if (!geometry) return;
   const { reader, at } = geometry;
   const o = reader.offsets;
@@ -1149,7 +1148,7 @@ function collectPolygonRow(
   const ruleColor = context.slots.ruleColorOf(group, row);
   const slot = context.slots.polygon(styleNumber, type, ruleColor);
   if (!slot.hasStroke && slot.fillColor[3] <= 0) return;
-  const polygons = rowPolygonsOf(group, row, type);
+  const polygons = rowPolygonsOf(context.rows, group, row, type);
   if (polygons.length === 0) return;
   const style = context.rowsStyles.polygon(styleNumber, type, ruleColor);
   writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));

@@ -189,6 +189,8 @@ export interface DrapeStoreRows {
  *   scale included; `resolvePixelRatio`)
  * @param contentPixelRatio The rendering pixel ratio for widths that follow the zoom (the
  *   rendering scale not applied; `resolveContentPixelRatio`)
+ * @param drawn A feature of the document as it is drawn (with the sketches; `rows` gives the
+ *   rows as they are drawn)
  * @param rows The rows of the layers of the Store, read without making their features (the
  *   features shown are read when omitted)
  */
@@ -198,12 +200,14 @@ export function collectDrapeElements(
   pixelRatio: number,
   contentPixelRatio: number,
   datasets: readonly DrapeDatasetSource[],
+  drawn: (feature: Feature) => Feature,
   rows?: DrapeStoreRows,
 ): DrapeCollectResult {
   const byLayer = new Map<string, Feature[]>();
   if (!rows) {
-    for (const feature of getDisplayFeatures(store)) {
-      if (isLocallyHidden(feature, store)) continue;
+    for (const shown of getDisplayFeatures(store)) {
+      if (isLocallyHidden(shown, store)) continue;
+      const feature = drawn(shown);
       const list = byLayer.get(feature.layerId);
       if (list) list.push(feature);
       else byLayer.set(feature.layerId, [feature]);

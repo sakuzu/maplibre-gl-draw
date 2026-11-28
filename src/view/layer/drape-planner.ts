@@ -30,6 +30,7 @@ import type { Feature, Layer, StoreChange } from '../../store/types.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import { layerDrawFactors } from '../renderers/draw-factors.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
+import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { TerrainContext } from '../terrain/context.js';
 import {
   type getMapTerrain,
@@ -222,6 +223,8 @@ export interface DrapePlannerDatasets {
 export interface DrapePlannerDeps {
   map: MapLibreMap;
   store: DocumentAccess;
+  /** The features of the document as they are drawn (when the features shown are read) */
+  drawn: Pick<DrawnShapes, 'over'>;
   terrain: TerrainContext;
   datasets?: DrapePlannerDatasets;
   /**
@@ -679,6 +682,7 @@ export class DrapePlanner {
         dpr,
         contentDpr,
         datasets,
+        (feature) => this.deps.drawn.over(feature),
         this.deps.rows?.(styles) ?? undefined,
       );
       this.collectKey = key;

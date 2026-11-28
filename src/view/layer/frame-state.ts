@@ -30,6 +30,7 @@ import {
   type OffsetUniforms,
   translateMatrixByLongitude,
 } from '../shaders/helpers.js';
+import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import { anchorViewportOf, clearAnchorFrame, setAnchorFrame } from '../terrain/anchor.js';
 import type { TerrainContext, TerrainRenderState } from '../terrain/context.js';
 import {
@@ -286,6 +287,8 @@ export interface FrameBuildInput {
   contentDpr: number;
   /** The terrain state of the frame (already set on the terrain context) */
   terrainState: TerrainRenderState;
+  /** The features as they are drawn (the immediate path and the selection UI read them) */
+  drawn: Pick<DrawnShapes, 'over'>;
   /** Whether the drawing of the layers from their rows exists */
   rowsAvailable?: boolean;
   overlayRenderers: readonly EngineOverlayRenderer[];
@@ -391,7 +394,8 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
         .filter(
           (feature) =>
             excluded === null || (excluded.has(feature.id) && !interleavedQuadIds.has(feature.id)),
-        );
+        )
+        .map((feature) => input.drawn.over(feature));
 
   // When many features are selected, the selection UI is drawn from the rows selected
   // (frame-render.ts): neither their IDs nor their features are read here
@@ -416,7 +420,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   for (const id of selectedIds.iterate()) {
     const feature = store.getFeature(id);
     if (!feature?.visible || isLocallyHidden(feature, store)) continue;
-    selectedFeatures.push(feature);
+    selectedFeatures.push(input.drawn.over(feature));
   }
 
   // Compositing of translucency (alpha blending; the reason is written in blend.ts)

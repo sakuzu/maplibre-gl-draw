@@ -14,6 +14,7 @@ import {
   createTransformWork,
   rotationCenterOf,
   type TransformDeps,
+  type TransformStarter,
   type TransformWork,
 } from '../../operations/bulk-transform.js';
 import { createUpdateAllWork, type SamePatch } from '../../operations/bulk-update.js';
@@ -22,7 +23,11 @@ import { drawPropertyKey } from '../../shared/properties.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
-import type { DocumentAccess, FeatureMatch } from '../../store/document-access.js';
+import type {
+  DocumentAccess,
+  FeatureMatch,
+  InstanceDocument,
+} from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type {
   Feature as StoredFeature,
@@ -117,6 +122,99 @@ export interface FeatureBulkDeps {
 }
 
 /**
+ * The deps of the moves, rotations and scalings of the features of an instance: the layer they
+ * write through, and the bulk edits of `draw.features`
+ */
+function transformDepsOf(store: InstanceDocument, bulk: FeatureBulkDeps): TransformDeps {
+  return {
+    layer: store,
+    counts: bulk.counts,
+    typeOf: (type) => {
+      const definition = bulk.extensions.featureTypes.get(type);
+      return definition && { definition, overrides: OVERRIDABLE_TYPES.has(type) };
+    },
+  };
+}
+
+/**
+ * Makes what starts the moves, rotations and scalings of features: the implementation of
+ * `features.translate`, `rotate` and `scale`, and of the drags of the select mode that write
+ * them when they are let go of
+ *
+ * The computation is the one set when the edit starts, asked whether it computes the operation
+ * once the target is read (for a rotation of a single feature, once its center is settled); a
+ * wrong input rejects the promise, and changes nothing.
+ *
+ * @internal
+ */
+export function createTransformStarter(
+  store: InstanceDocument,
+  bulk: FeatureBulkDeps,
+): TransformStarter {
+  // The computation used when none is set, made once for the starter
+  const builtInTransform = createBuiltInTransform();
+  const transformDeps = transformDepsOf(store, bulk);
+  return {
+    start(target, read, options) {
+      try {
+        const operation = read();
+        const onWritten = options?.onWritten;
+        /** The work as it writes, told to the one that started it */
+        const told = (work: TransformWork): TransformWork =>
+          onWritten
+            ? {
+                writeFeatures(ids, changed) {
+                  work.writeFeatures(ids, changed);
+                  onWritten(ids, changed);
+                },
+              }
+            : work;
+        return bulk.edits.start(
+          target,
+          options?.edit,
+          (started) => {
+            const provider = bulk.extensions.getTransformProvider() ?? builtInTransform;
+            /** The work of the operation as it is computed, once the computation takes it */
+            const workOf = (computed: TransformOperation): TransformWork => {
+              if (!provider.accepts(computed)) {
+                throw invalidInput(
+                  `The computation ${JSON.stringify(provider.name)} does not compute it`,
+                );
+              }
+              return told(
+                createTransformWork(transformDeps, provider, computed, started.operationId),
+              );
+            };
+            const { onlyId } = started;
+            if (operation.kind !== 'rotate' || onlyId === undefined) return workOf(operation);
+            // A single feature of a Point geometry with a field of rotation turns about its
+            // position, read when the edit is about to write to it: the edits started before it
+            // have all ended then. A computation that does not take the rotation about that
+            // center rejects the edit there, and nothing of it is written
+            let work: TransformWork | undefined;
+            return {
+              prepare() {
+                const center = rotationCenterOf(transformDeps, onlyId);
+                work = workOf(center ? { ...operation, center } : operation);
+              },
+              writeFeatures(ids, changed) {
+                work?.writeFeatures(ids, changed);
+              },
+            };
+          },
+          options?.operationId === undefined ? undefined : { operationId: options.operationId },
+        );
+      } catch (error) {
+        if (error instanceof DrawError && error.code === 'invalidInput') {
+          return Promise.reject(error);
+        }
+        throw error;
+      }
+    },
+  };
+}
+
+/**
  * Creates `draw.features`
  *
  * @param bulk - What the bulk edits are written with; `translate`, `rotate` and `scale` throw
@@ -127,63 +225,19 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
   const { store } = deps;
   // The computation used when none is set, made once for the instance
   const builtInTransform = createBuiltInTransform();
-  const transformDeps: TransformDeps | undefined = bulk && {
-    layer: store,
-    counts: bulk.counts,
-    typeOf: (type) => {
-      const definition = bulk.extensions.featureTypes.get(type);
-      return definition && { definition, overrides: OVERRIDABLE_TYPES.has(type) };
-    },
-  };
+  const transformDeps: TransformDeps | undefined = bulk && transformDepsOf(store, bulk);
+  const transforms = bulk && createTransformStarter(store, bulk);
 
-  /**
-   * Starts a move, a rotation or a scaling of features: the computation is the one set when it
-   * starts, asked whether it computes the operation once the target is read (for a rotation of a
-   * single feature, once its center is settled); a wrong input rejects the promise, and changes
-   * nothing
-   */
+  /** Starts a move, a rotation or a scaling of features (`invalidState` without the bulk edits) */
   const startTransform = (
     target: FeatureTarget,
     options: EditOptions | undefined,
     read: () => TransformOperation,
   ): Promise<EditCounts | null> => {
-    if (!bulk || !transformDeps) {
+    if (!transforms) {
       throw new DrawError('invalidState', 'The bulk edits are not available on these features');
     }
-    try {
-      const operation = read();
-      return bulk.edits.start(target, options, (started) => {
-        const provider = bulk.extensions.getTransformProvider() ?? builtInTransform;
-        /** The work of the operation as it is computed, once the computation takes it */
-        const workOf = (computed: TransformOperation): TransformWork => {
-          if (!provider.accepts(computed)) {
-            throw invalidInput(
-              `The computation ${JSON.stringify(provider.name)} does not compute it`,
-            );
-          }
-          return createTransformWork(transformDeps, provider, computed, started.operationId);
-        };
-        const { onlyId } = started;
-        if (operation.kind !== 'rotate' || onlyId === undefined) return workOf(operation);
-        // A single feature of a Point geometry with a field of rotation turns about its position,
-        // read when the edit is about to write to it: the edits started before it have all ended
-        // then. A computation that does not take the rotation about that center rejects the
-        // edit there, and nothing of it is written
-        let work: TransformWork | undefined;
-        return {
-          prepare() {
-            const center = rotationCenterOf(transformDeps, onlyId);
-            work = workOf(center ? { ...operation, center } : operation);
-          },
-          writeFeatures(ids, changed) {
-            work?.writeFeatures(ids, changed);
-          },
-        };
-      });
-    } catch (error) {
-      if (error instanceof DrawError && error.code === 'invalidInput') return Promise.reject(error);
-      throw error;
-    }
+    return transforms.start(target, read, { edit: options });
   };
   /** The bulk edits, or `invalidState` when the features were made without them */
   const requireBulk = (): FeatureBulkDeps => {

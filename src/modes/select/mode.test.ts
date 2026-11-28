@@ -13,6 +13,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDocumentAccess } from '../../api/impl/document-access.js';
 import type { HitTestResult } from '../../dispatcher/hit-test/strategies/base.js';
 import type {
   DragNormalizedEvent,
@@ -20,9 +21,10 @@ import type {
   MouseNormalizedEvent,
 } from '../../dispatcher/types.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
+import { createStore } from '../../store/built-in/create-store.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
-import { createTestDocument } from '../../test-utils.js';
+import { selectDragParts } from '../../test-utils.js';
 import type { AuxiliaryHandleProvider } from '../../view/ui/auxiliary-handles.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import type { EngineModeContext } from '../handler.js';
@@ -110,13 +112,16 @@ function dragEvent(): DragNormalizedEvent {
 }
 
 let store: InstanceDocument;
+let parts: ReturnType<typeof selectDragParts>;
 let map: ReturnType<typeof makeMap>;
 let hit: HitTestResult | null;
 let context: EngineModeContext;
 let mode: SelectMode;
 
 beforeEach(() => {
-  store = createTestDocument();
+  const rows = createStore();
+  store = createDocumentAccess(rows);
+  parts = selectDragParts(store, rows);
   store.createLayer({
     id: 'l1',
     name: 'l1',
@@ -138,6 +143,7 @@ beforeEach(() => {
     hitTestTopmost: () => (hit ? { kind: 'store', feature: hit.feature } : null),
     plugins: undefined,
     selectionScope: createSelectionScope(),
+    ...parts,
   } as unknown as EngineModeContext;
   mode = new SelectMode();
   mode.onStart(context);
@@ -318,7 +324,9 @@ describe('SelectMode.onDragCancel (a second finger ends the press)', () => {
     mode.onMouseDown(mouseEvent());
     mode.onDragStart(dragAt('dragstart', 5, 5));
     mode.onDragMove(dragAt('dragmove', 6, 5));
-    expect(firstVertex()).not.toEqual([0, 0]);
+    // Shown moved, not written
+    expect(parts.sketches.transformOf('f1')).not.toBeNull();
+    expect(firstVertex()).toEqual([0, 0]);
     expect(store.getDragState()).not.toBeNull();
     expect(map.dragPan.isEnabled()).toBe(false);
 
@@ -327,10 +335,12 @@ describe('SelectMode.onDragCancel (a second finger ends the press)', () => {
     expect(store.getDragState()).toBeNull();
     expect(map.dragPan.isEnabled()).toBe(true);
     // The drag does not hang: the moves that follow no longer move the feature
+    expect(parts.sketches.list()).toEqual([]);
     const afterCancel = firstVertex();
     mode.onDragMove(dragAt('dragmove', 9, 5));
     mode.onDragEnd(dragAt('dragend', 9, 5));
     expect(firstVertex()).toEqual(afterCancel);
+    expect(parts.sketches.list()).toEqual([]);
   });
 
   it('gives dragPan back after a press that disabled it and never became a drag', () => {

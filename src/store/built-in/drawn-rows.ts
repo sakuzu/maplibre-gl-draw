@@ -43,13 +43,14 @@ import {
   ROW_WRITE_STATE,
   ROW_WRITE_STYLE,
   ROW_WRITE_VALUES,
+  type RowGeometryAt,
   type RowGroup,
   type RowGroupHandle,
   type RowTable,
   rowColumnLayoutOf,
   rowNumber,
   rowValue,
-  type ShapeFormReader,
+  ShapeFormReader,
   STATE_DELETED,
   STATE_DELTA,
   STATE_WAIT,
@@ -66,6 +67,7 @@ export type {
   GroupVersion,
   GroupVersionReceiver,
   InPlaceRowWrite,
+  RowGeometryAt,
   RowGroup,
   RowGroupHandle,
   RowTable,
@@ -143,6 +145,17 @@ export interface DrawnRows {
   styleEpochOf(number: number): number;
   /** Whether a row has a geometry */
   hasGeometry(group: RowGroup, row: number): boolean;
+  /**
+   * The geometry of a row as it is drawn: the reader of its form and its row there (undefined for
+   * a row without one). The tables give the geometry of the document; the drawing reads the rows
+   * through a reader that gives the shapes the sketches draw (`view/sketch/drawn-shapes.ts`)
+   */
+  geometryOf(group: RowGroup, row: number): RowGeometryAt | undefined;
+  /**
+   * The box of the positions of a row as it is drawn, written to `out` as
+   * `[minX, minY, maxX, maxY]` (false for a row without one), as `geometryOf` gives them
+   */
+  boxOf(group: RowGroup, row: number, out: Float64Array): boolean;
   /** Whether a row is locked by its own flag (not by its group or its layer) */
   lockedOf(group: RowGroup, row: number): boolean;
   /** The reference of a row of a group */
@@ -322,6 +335,8 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
       if (shapes && shapes.types[row] >= 0) return true;
       return group.geometries?.geometry(row) !== undefined;
     },
+    geometryOf: (group, row) => geometryAt(group, row),
+    boxOf: (group, row, out) => pageRowBox(group.data, row, out),
     lockedOf: (group, row) => (group.data.flags[row] & LOCKED_BIT) !== 0,
     refOf: (group, row) => group.data.rows[row],
     idOf: (ref) => pages.ids.idOf(ref),
@@ -430,6 +445,36 @@ function deltaInsertsOf(table: RowTable): DeltaInsert[] {
     at[next]++;
     pass(next);
   }
+}
+
+/**
+ * The geometry of a row of a form with its positions moved: a form of one row whose points are a
+ * copy of those of the row, moved by `move` in place (as many points as the row has, with the
+ * values of the dimensions of the form, `stride` values each), read at its row 0
+ *
+ * @internal
+ */
+export function movedRowGeometry(
+  { reader, at }: RowGeometryAt,
+  move: (coords: Float64Array, stride: number) => void,
+): RowGeometryAt {
+  // The offsets of the row level by level, from 0, and the run of its points
+  const offsets: Int32Array[] = [];
+  let from = at;
+  let to = at + 1;
+  for (const level of reader.offsets) {
+    const first = level[from];
+    const out = new Int32Array(to - from + 1);
+    for (let k = from; k <= to; k++) out[k - from] = level[k] - first;
+    offsets.push(out);
+    from = first;
+    to = level[to];
+  }
+  const { stride } = reader;
+  const coords = reader.coords.slice(from * stride, to * stride);
+  move(coords, stride);
+  const form = { type: reader.type, coords, dimensions: reader.dimensions, offsets };
+  return { reader: new ShapeFormReader(form, 1), at: 0 };
 }
 
 /**

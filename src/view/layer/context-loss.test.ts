@@ -23,6 +23,8 @@ import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import { RBushSpatialIndex } from '../../store/spatial/spatial-index.js';
 import { createTestDocument } from '../../test-utils.js';
 import { createFeatureCompanionRegistry } from '../feature-companion.js';
+import { createDrawnShapes } from '../sketch/drawn-shapes.js';
+import { Sketches } from '../sketch/sketches.js';
 import { createSelectionScope } from '../ui/selection-scope.js';
 import { createCustomLayer } from './custom-layer.js';
 
@@ -204,6 +206,7 @@ function setup() {
     renderingConfig: DEFAULT_RENDERING_CONFIG,
     featureCompanions: createFeatureCompanionRegistry(),
     selectionScope: createSelectionScope(),
+    drawn: createDrawnShapes({ sketches: new Sketches(), places: store }),
   });
   return { gl, stats, map, canvas, layer };
 }

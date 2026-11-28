@@ -55,6 +55,7 @@ import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-com
 import { updateGlobeSubdivision } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import { beginRenderFrame } from '../shaders/frame.js';
+import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import { createAnchorProjector } from '../terrain/anchor.js';
 import {
   releaseTerrainContext,
@@ -133,6 +134,11 @@ export interface CustomLayerDeps {
    * that is drawn and the handles that can be grabbed come from one source.
    */
   selectionScope: SelectionScope;
+  /**
+   * The shapes as they are drawn: the document with the sketches of this draw instance. What is
+   * drawn reads its shapes there, so that a feature a sketch moves is drawn moved
+   */
+  drawn: DrawnShapes;
   /**
    * Predicate that identifies the "external entries" of the stacking order (always false when
    * omitted = a single slot)
@@ -284,6 +290,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     customFeatureHandlers,
     datasets,
     pixelRatio,
+    drawn,
   } = deps;
 
   // The providers of companion drawing are dedicated to this instance
@@ -343,6 +350,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
   const drape = new DrapePlanner({
     map,
     store,
+    drawn,
     terrain: terrainContext,
     datasets,
     gpu: renderScope.gpu,
@@ -354,7 +362,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     rows: (styles) => {
       if (renderingConfig.storeRetained === false) return null;
       const reader = drawnRowsOf(store.getTables?.());
-      return reader ? drapeRowsOf(reader, store, styles) : null;
+      return reader ? drapeRowsOf(drawn.rows(reader), store, styles) : null;
     },
     rowsRevision: () =>
       renderingConfig.storeRetained === false
@@ -385,7 +393,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     // caches
     // Changes made while the layer was off the map were not seen
     displayList.invalidate();
-    engine.unsubscribeStore = store.subscribe((changes) => {
+    const stopStore = store.subscribe((changes) => {
       // A replacement of the whole document drops every cache of the features, whatever the
       // notification lists (the new document can reuse an ID with another shape)
       if (changes.reset === true) {
@@ -439,6 +447,20 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       // and arrives here)
       if (changes.layers !== undefined) slots.sync();
     });
+    // The features a sketch draws otherwise are drawn again as those the document changed are:
+    // what is kept of their shapes goes, and the drape collects them again
+    const stopDrawn = drawn.subscribe((features) => {
+      for (const id of features) {
+        renderScope.earcut.delete(id);
+        terrainContext.fillCache.delete(id);
+      }
+      drape.invalidate();
+      mapInstance.triggerRepaint();
+    });
+    engine.unsubscribeStore = () => {
+      stopStore();
+      stopDrawn();
+    };
 
     watchContextLoss(mapInstance);
 
@@ -518,8 +540,9 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       if (reader) {
         engine.tableRetained = new TableLayerRenderer({
           gl,
-          reader,
+          reader: drawn.rows(reader),
           store,
+          drawn,
           ledger: renderScope.gpu,
           terrain: terrainContext,
           pixelRatio,
@@ -703,6 +726,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       dpr,
       contentDpr: resolveContentPixelRatio(pixelRatio),
       terrainState,
+      drawn,
       rowsAvailable: engine.tableRetained !== null,
       overlayRenderers: dynamicOverlayRenderers,
       segments: slots.segments,

@@ -31,6 +31,7 @@
 
 import type { Geometry, Position } from 'geojson';
 import type { FeatureTypeDefinition, TransformFields } from '../api/extension/feature-type.js';
+import type { EditCounts, EditOptions, FeatureTarget } from '../api/features.js';
 import { drawPropertyKey } from '../shared/properties.js';
 import type {
   TransformInput,
@@ -82,6 +83,46 @@ export interface TransformWork {
    * @param changed - One entry per ID: set to 1 for each feature written
    */
   writeFeatures(ids: readonly string[], changed: Uint8Array): void;
+}
+
+/**
+ * What a move, a rotation or a scaling started besides by `features.translate`, `rotate` and
+ * `scale` is given besides its target and its operation
+ *
+ * @internal
+ */
+export interface TransformStartOptions {
+  /** The options of the edit, as `features.translate` takes them */
+  readonly edit?: EditOptions;
+  /** The number of the operation of the edit, taken before it starts (a new one when left out) */
+  readonly operationId?: number;
+  /**
+   * Told the features each part writes, as it writes them, in the transaction of the part
+   *
+   * @param changed - One entry per ID: 1 for each feature written
+   */
+  readonly onWritten?: (ids: readonly string[], changed: Uint8Array) => void;
+}
+
+/**
+ * Starts the moves, rotations and scalings of features through the implementation of
+ * `features.translate`, `rotate` and `scale`: the computation set (or the built-in one), the
+ * fields the types declare, the center of the rotation of a single point, and the bulk edits
+ *
+ * @internal
+ */
+export interface TransformStarter {
+  /**
+   * Starts a move, a rotation or a scaling
+   *
+   * @param read - Gives the operation (a wrong input it throws rejects the promise)
+   * @returns What `features.translate` returns
+   */
+  start(
+    target: FeatureTarget,
+    read: () => TransformOperation,
+    options?: TransformStartOptions,
+  ): Promise<EditCounts | null>;
 }
 
 /**

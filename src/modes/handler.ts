@@ -83,6 +83,16 @@ export interface EngineModeContext {
    */
   bulkEdits: import('../operations/bulk-work.js').BulkEditStarter;
   /**
+   * What starts the moves, rotations and scalings of features as `features.translate`, `rotate`
+   * and `scale` do: a drag of the selection writes so when it is let go of
+   */
+  transforms: import('../operations/bulk-transform.js').TransformStarter;
+  /**
+   * The sketches of the instance: a drag of the selection draws the features it moves with one,
+   * without writing them, until it is let go of
+   */
+  sketches: import('../view/sketch/sketches.js').Sketches;
+  /**
    * The queries of the spatial index (it is derived from the Store, so a mode only reads it)
    */
   spatialIndex: import('../store/spatial/spatial-index.js').SpatialQuery;

@@ -20,7 +20,7 @@
 import type { FeatureTypeRenderer } from '../../extension/renderers.js';
 import { circleBoundingBox } from '../../geometry/circle.js';
 import type { BBox } from '../../geometry/types.js';
-import { type DrawnRows, pageRowBox, type RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Feature, Layer } from '../../store/types.js';
 import { CHUNK_TARGET_VERTICES } from '../../table/partition.js';
 import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-companion.js';
@@ -159,7 +159,7 @@ export interface OrderedChunkRange {
  * @internal
  */
 export function drawnRowBox(rows: DrawnRows, group: RowGroup, row: number, out: Float64Array) {
-  if (!pageRowBox(group.data, row, out)) return false;
+  if (!rows.boxOf(group, row, out)) return false;
   if (rows.typeOf(group, row) !== 'Circle') return true;
   const radius = rowRadius(group, row);
   if (!radius || radius <= 0) return true;
@@ -231,7 +231,7 @@ export function partitionRowGroup(
 
 /** The number of coordinates a row draws (the estimate of its work) */
 function rowVertexCount(rows: DrawnRows, group: RowGroup, row: number): number {
-  const geometry = rowGeometryOf(group, row);
+  const geometry = rowGeometryOf(rows, group, row);
   if (!geometry) return 0;
   const { reader, at } = geometry;
   if (rows.typeOf(group, row) === 'Circle' && reader.type === 'Point') return CIRCLE_VERTICES;

@@ -143,6 +143,7 @@ function createPlanner(options: { timeSlicing?: boolean } = {}) {
       getLayerOrder: () => ['layer-1'],
       getLayer: (id: string) => (id === 'layer-1' ? layer : undefined),
     } as unknown as Store,
+    drawn: { over: (feature) => feature },
     terrain,
     datasets: datasets,
   });

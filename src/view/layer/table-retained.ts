@@ -128,6 +128,7 @@ import {
   type RetainedChunkJob,
   type RetainedChunkState,
 } from '../retained/chunk-scheduler.js';
+import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import { getAnchorElevationGeneration } from '../terrain/anchor.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
@@ -278,10 +279,12 @@ export interface TableDrawDeps {
  */
 export interface TableLayerRendererOptions {
   readonly gl: WebGL2RenderingContext;
-  /** What the drawing reads of the rows of the built-in Store */
+  /** What the drawing reads of the rows of the built-in Store, as they are drawn */
   readonly reader: DrawnRows;
   /** The layer over the Store: the features of the rows drawn at once, and this client */
   readonly store: DocumentAccess & CompanionDocument;
+  /** The features of the rows drawn at once as they are drawn, from those of the document */
+  readonly drawn: Pick<DrawnShapes, 'over'>;
   /** Where the textures of the state of the rows are recorded */
   readonly ledger: GpuLedger;
   /** The rendering pixel ratio (read from window when omitted) */
@@ -582,7 +585,7 @@ export class TableLayerRenderer {
   /** The features of the rows drawn at once, kept while their rows do not change */
   private readonly atOnce = new AtOnceFeatures((id) => {
     this.stats.featuresMade++;
-    return this.store.getFeature(id);
+    return this.options.drawn.over(this.store.getFeature(id));
   });
   /** The box of a row compared with the ranges of the frame */
   private readonly rowBox = new Float64Array(4);
@@ -1269,7 +1272,7 @@ export class TableLayerRenderer {
         groupCache !== undefined &&
         groupCache.stateVersion >= 0 &&
         (groupCache.bytes[place.row] & ROW_STATE_SELECTED) !== 0;
-      fn(feature, place.group, place.row, selected);
+      fn(this.options.drawn.over(feature), place.group, place.row, selected);
     });
   }
 
@@ -2114,7 +2117,7 @@ export class TableLayerRenderer {
       if (ranges && !rowInRanges(this.reader, groupCache.group, row, ranges, this.rowBox)) continue;
       const id = this.reader.idOf(this.reader.refOf(groupCache.group, row));
       if (id === undefined) continue;
-      const feature = this.atOnce.featureOf(id, this.frameCount);
+      const feature = this.options.drawn.over(this.atOnce.featureOf(id, this.frameCount));
       if (!feature) continue;
       if (!begun) {
         batchManager.beginFrame(frame.projectionData, frame.zoom, layer);

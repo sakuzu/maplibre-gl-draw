@@ -6,7 +6,8 @@
  * parts (see `FeaturesCollection`)
  *
  * - An edit takes the number of its operation from the Store, or the number of the transaction of
- *   `draw.transact` it is started in, whose change is then its first part. Each other part is one
+ *   `draw.transact` it is started in, whose change is then its first part, or a number taken from
+ *   the Store before (`takeOperationId`: a drag takes it when it starts). Each other part is one
  *   transaction of the layer over the Store with that number, written in a task of its own, so
  *   that the map draws between two parts. Every part but the last has `hasMoreParts: true`
  *   (turned on from inside the part, once it is known that rows are left); the last part is
@@ -940,7 +941,10 @@ export function createBulkEdits(
       (editOptions.ignoreLocks ?? open?.ignoreLocks ?? locksIgnored(layer));
     if (startOptions.refuses?.(ignoreLocks)) return Promise.resolve(null);
     if (!ignoreLocks && everyLocked(order, byRows)) return Promise.resolve(null);
-    const operationId = (open ? layer.currentOperationId() : undefined) ?? store.newOperationId();
+    const operationId =
+      (open ? layer.currentOperationId() : undefined) ??
+      startOptions.operationId ??
+      store.newOperationId();
     const work =
       typeof makeWork === 'function'
         ? makeWork(
@@ -1111,7 +1115,9 @@ export function createBulkEdits(
     follow();
   };
 
-  return { layer, start, inTransaction, waitForWrites, stopAll, destroy };
+  const takeOperationId = (): number => store.newOperationId();
+
+  return { layer, takeOperationId, start, inTransaction, waitForWrites, stopAll, destroy };
 }
 
 /** The field of a draw instance that holds its bulk edits */

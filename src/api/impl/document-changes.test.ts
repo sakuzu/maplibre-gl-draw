@@ -261,7 +261,17 @@ describe('the events that come with a change', () => {
     const engine = createEngine(createMapStub().map, { store: createStore() });
     const local = createDrawOnEngine(engine);
     try {
-      const a = local.features.create(point(0.2, 0.2)) as Feature;
+      // A drag of a vertex (a drag of the features writes nothing until it is let go of)
+      const a = local.features.create({
+        type: 'LineString',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [0.2, 0.2],
+            [0.6, 0.6],
+          ],
+        },
+      }) as Feature;
       local.selection.set('feature', [a.id]);
       const updates: DrawEvents['feature.updated'][] = [];
       local.on('feature.updated', (payload) => updates.push(payload));

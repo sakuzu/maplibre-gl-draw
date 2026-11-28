@@ -377,7 +377,7 @@ describe('the pointer over a selection of many features', () => {
     expect(moved).toBeGreaterThanOrEqual(ids.length - 1);
   });
 
-  it('drags the inside of the frame, and all of them are moved', () => {
+  it('drags the inside of the frame, and all of them are moved', async () => {
     const instance = instanceOf();
     const { draw } = instance;
     const ids = idsOf(draw.features.createMany(shapes(1_025) as never));
@@ -395,6 +395,7 @@ describe('the pointer over a selection of many features', () => {
     drag.start([3, 0]);
     drag.move([3.5, 0.5]);
     drag.end([3.5, 0.5]);
+    await draw.waitForWrites();
     const after = [...ids, ...far].map((id) => JSON.stringify(draw.features.get(id)?.geometry));
     expect(after.every((each, i) => each !== before[i])).toBe(true);
   });
