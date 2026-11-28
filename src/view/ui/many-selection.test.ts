@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SelectModeDragHandler } from '../../modes/select/drag-handler.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import { applyMarginToBoundingBox, createCoordinateTransform } from '../../shared/math/index.js';
-import { FEATURES_KEPT } from '../../store/document-access.js';
+import { FEATURES_KEPT, type InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
 import {
@@ -501,7 +501,9 @@ describe('the handles of a selection of points alone', () => {
 
 describe('the features of the groups and of the layers selected', () => {
   /** The features as they were listed into an array, each time they were asked for */
-  function listed(store: SelectionDocument): string[] {
+  function listed(
+    store: SelectionDocument & Pick<InstanceDocument, 'listGroupFeatureIds' | 'iterateFeatures'>,
+  ): string[] {
     const selection = store.getSelection();
     const ids = [...selection.ids.iterate()];
     if (selection.type === 'group') {
@@ -537,7 +539,7 @@ describe('the features of the groups and of the layers selected', () => {
     it(`are counted, told and listed as before (document ${seed})`, () => {
       const { instance, layers, made, groups, random } = documentOf(seed, 60);
       const { draw } = instance;
-      const store = instance.engine.context.store as unknown as SelectionDocument;
+      const store = instance.engine.context.store;
       const everyId = [...made.flat(), 'no such feature'];
       const expectSame = (): void => {
         const set = getSelectedFeatureIdSet(store);

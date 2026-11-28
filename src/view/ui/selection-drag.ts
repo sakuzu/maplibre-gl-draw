@@ -108,8 +108,7 @@ export function selectionDragOf(
 
 /**
  * The IDs of the features of a selection that are not locked (by themselves, by their groups or
- * by their layers), read from the rows without a feature made (those of a selection of features
- * in its order, the members of groups or layers in the order of the rows):
+ * by their layers), in the order of the selection, read from the rows without a feature made:
  * the features a drag of a selection of many moves, as drag.started names them
  *
  * @internal
@@ -120,11 +119,10 @@ export function movingIdsOf(
 ): string[] {
   const ids: string[] = [];
   if (selection.type === null) return ids;
-  // In the order of the selection for a selection of features, of the rows otherwise
   const listed =
     selection.type === 'feature'
       ? selection.ids.iterate()
-      : membersOf(document, selection.type, selection.ids).iterateRows();
+      : membersOf(document, selection.type, selection.ids).iterate();
   const tables = document.getTables();
   for (const id of listed) {
     const ref = tables.getRowRef(id);

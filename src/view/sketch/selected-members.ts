@@ -5,16 +5,18 @@
  * The features of groups or of layers (those of a selection), read from the document: the one
  * place this is decided, which the reading of the selection of this client
  * (`getSelectedFeatureIdSet`), the sketches and the shapes as they are drawn read. No array of
- * the IDs of all of them is made.
+ * the IDs of all of them is made, and no feature.
  *
  * - A feature is one of them by its place now (its group, or its layer when that layer is
  *   there), read from its row.
  * - They are counted by the reads that count.
- * - They are listed in two orders: in stacking order (`iterate`: the members of each group in
- *   the order of the group, the features of each layer in stacking order, the members of its
- *   groups at their place), and in the order of the rows of the tables (`iterateRows`: no feature
- *   is made, for a reader the order does not matter to), a group or a layer at a time, as the
- *   document holds them when they are read.
+ * - They are listed in stacking order (the members of each group in the order of the group, the
+ *   features of each layer in its order, the members of its groups at their place), a group or a
+ *   layer at a time, from the references of the rows of the tables as they are when they are
+ *   read: the order the reads of the layer by position give. A reference whose row has no ID is
+ *   passed over. The places a write of many places takes are written to the Store before that
+ *   write ends, and nothing reads the members in the middle of it, so the tables are read as
+ *   they are (see the test of this file)
  *
  * @internal
  */
@@ -31,14 +33,7 @@ import type { SketchMembers, TargetSet } from './sketches.js';
  */
 export type MembersDocument = Pick<
   InstanceDocument,
-  | 'getFeaturePlace'
-  | 'getGroup'
-  | 'getLayer'
-  | 'getTables'
-  | 'countGroupFeatures'
-  | 'listGroupFeatureIds'
-  | 'countFeatures'
-  | 'iterateFeatures'
+  'getFeaturePlace' | 'getGroup' | 'getLayer' | 'getTables' | 'countGroupFeatures' | 'countFeatures'
 >;
 
 /**
@@ -51,10 +46,8 @@ export interface SelectedMembers {
   count(): number;
   /** Whether a feature is one of them */
   has(id: string): boolean;
-  /** Their IDs in stacking order */
+  /** Their IDs in stacking order, without a feature made */
   iterate(): IterableIterator<string>;
-  /** Their IDs in the order of the rows of the tables, without a feature made */
-  iterateRows(): IterableIterator<string>;
 }
 
 /** The IDs of the rows of references that are there, in order */
@@ -82,11 +75,6 @@ function membersOfGroups(
       return groupId !== undefined && groupIds.has(groupId);
     },
     *iterate() {
-      for (const id of groupIds.iterate()) {
-        yield* document.listGroupFeatureIds(id, 0, document.countGroupFeatures(id));
-      }
-    },
-    *iterateRows() {
       const tables = document.getTables();
       for (const groupId of groupIds.iterate()) {
         const group = document.getGroup(groupId);
@@ -122,12 +110,6 @@ function featuresOfLayers(
       );
     },
     *iterate() {
-      for (const layerId of layerIds.iterate()) {
-        if (!document.getLayer(layerId)) continue;
-        for (const feature of document.iterateFeatures({ layerId })) yield feature.id;
-      }
-    },
-    *iterateRows() {
       const tables = document.getTables();
       for (const layerId of layerIds.iterate()) {
         if (!document.getLayer(layerId)) continue;
@@ -155,13 +137,10 @@ export function membersOf(
 
 /**
  * Makes what the sketches and the shapes as they are drawn read the features of groups or of
- * layers with: listed in the order of the rows, without a feature made
+ * layers with
  *
  * @internal
  */
 export function selectedMembersOf(document: MembersDocument): SketchMembers {
-  return (type, ids): TargetSet => {
-    const members = membersOf(document, type, ids);
-    return { has: members.has, iterate: members.iterateRows };
-  };
+  return (type, ids): TargetSet => membersOf(document, type, ids);
 }
