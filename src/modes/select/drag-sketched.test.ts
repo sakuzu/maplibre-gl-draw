@@ -25,7 +25,7 @@ import { toPlane } from '../../shared/math/mercator-plane.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store as RowStore } from '../../store/built-in/types.js';
-import type { InstanceDocument } from '../../store/document-access.js';
+import { FEATURES_KEPT, type InstanceDocument } from '../../store/document-access.js';
 import type { Coordinate, Feature, Layer } from '../../store/types.js';
 import { createResourceDeps, selectDragParts, testFeatureBulk } from '../../test-utils.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
@@ -493,6 +493,84 @@ describe('the locks of the features a drag of the selection moves', () => {
     expect(store.getFeature('f3')?.geometry).toEqual(square('f3', 0, 3).geometry);
     expect(store.getFeature('f1')?.geometry).not.toEqual(square('f1', 0, 0).geometry);
   });
+});
+
+describe('a selection with locked features, of a few and of many', () => {
+  /** More features than the layer keeps, so that the selection is read from its rows */
+  const MANY = FEATURES_KEPT + 6;
+
+  for (const [count, name] of [
+    [3, 'a few'],
+    [MANY, 'many'],
+  ] as const) {
+    for (const [kind, hit, from] of [
+      ['move', { type: 'move' }, [0.5, 0.5]],
+      ['rotation', { type: 'rotate' }, [2, 5]],
+      ['resize', { type: 'resize', handle: 'resize-ne' }, [4, 4]],
+    ] as const) {
+      it(`draws the locked ones as they are, writes the others and counts the locked ones (${kind}, ${name})`, async () => {
+        // Squares in rows; every third one is locked, and the one pressed (f0) is not
+        const ids: string[] = [];
+        const before = new Map<string, Feature['geometry']>();
+        for (let i = 0; i < count; i++) {
+          const feature = {
+            ...square(`f${i}`, (i % 30) * 0.1, Math.floor(i / 30) * 0.1, 0.05),
+            locked: i % 3 === 1,
+          };
+          store.createFeature(feature);
+          ids.push(feature.id);
+          before.set(feature.id, feature.geometry);
+        }
+        const locked = ids.filter((_, i) => i % 3 === 1);
+        store.setSelection('feature', ids);
+        const box = selectionBox();
+        // The reading of the rows of a selection of many, as the drawing gives it
+        if (count > FEATURES_KEPT) {
+          context.getManySelection = () => ({
+            bbox: box,
+            areaBbox: box,
+            hasArea: true,
+            allLocked: false,
+            anyLocked: true,
+            count,
+            groups: new Set(),
+          });
+        }
+        const made = vi.spyOn(store, 'getFeature');
+        const started = vi.spyOn(context.transforms, 'start');
+        const emit = vi.fn();
+        context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
+        handler.startDrag(hit, dragEvent(from[0], from[1]), context, box);
+        handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate), context);
+        // No feature of the selection is made to start it when many are selected
+        if (count > FEATURES_KEPT) expect(made).not.toHaveBeenCalled();
+        made.mockRestore();
+        expect(emit).toHaveBeenCalledWith('drag.started', {
+          kind: hit.type === 'move' ? 'feature' : 'handle',
+          featureIds: ids.filter((id) => !locked.includes(id)),
+        });
+        for (const id of locked) {
+          const feature = store.getFeature(id);
+          expect(parts.drawn.isMoving(id), id).toBe(false);
+          expect(parts.drawn.over(feature), id).toBe(feature);
+        }
+        expect(parts.drawn.isMoving('f0')).toBe(true);
+        writes.length = 0;
+        handler.endDrag(context);
+        const counts = await started.mock.results[0]?.value;
+        await written();
+
+        expect(counts?.lockedCount).toBe(locked.length);
+        expect(counts?.changedCount).toBe(count - locked.length);
+        const writtenIds = new Set(writes.flat());
+        for (const id of locked) {
+          expect(writtenIds.has(id), id).toBe(false);
+          expect(store.getFeature(id)?.geometry, id).toEqual(before.get(id));
+        }
+        expect(writtenIds.has('f0')).toBe(true);
+      });
+    }
+  }
 });
 
 describe('a feature locked or unlocked while a drag of the selection goes on', () => {

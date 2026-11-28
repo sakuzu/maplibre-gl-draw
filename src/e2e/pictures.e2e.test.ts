@@ -55,6 +55,7 @@ import {
   ghostPointId,
   imageWarmUp,
   KINDS,
+  LOCK_SCENES,
   MANY_COUNTS,
   MANY_PARTS,
   MANY_SCENES,
@@ -1004,7 +1005,10 @@ async function cursorAt(page: Page, [x, y]: [number, number]): Promise<string> {
  * along the line it is drawn on (above the middle of the top for the rotation handle, outward
  * from the corner at the north-east for the resize), by the cursor the page shows over it
  */
-async function handleOf(page: Page, scene: TransformScene): Promise<[number, number]> {
+async function handleOf(
+  page: Page,
+  scene: Pick<TransformScene, 'name' | 'top' | 'center'> & { kind: 'rotate' | 'resize' },
+): Promise<[number, number]> {
   const left = await pagePointOf(page, scene.top[0]);
   const right = await pagePointOf(page, scene.top[1]);
   const center = await pagePointOf(page, [scene.center[0], scene.center[1]]);
@@ -1042,6 +1046,73 @@ async function captureSettled(page: Page): Promise<Picture> {
     last = next;
   }
   throw new Error('the drawing did not settle');
+}
+
+/**
+ * The corners on the drawing buffer of a box of the map (south-west and north-east corners), in
+ * order around it: pixels of the buffer, from its top
+ */
+async function bufferCornersOf(
+  page: Page,
+  [sw, ne]: readonly [[number, number], [number, number]],
+): Promise<[number, number][]> {
+  return page.evaluate(
+    (corners) => {
+      const { map } = window as unknown as E2EWindow;
+      const canvas = map.getCanvas();
+      const gl = canvas.getContext('webgl2') as WebGL2RenderingContext;
+      const ratio = gl.drawingBufferWidth / canvas.clientWidth;
+      return corners.map((corner) => {
+        const p = map.project(corner);
+        return [p.x * ratio, p.y * ratio] as [number, number];
+      });
+    },
+    [sw, [sw[0], ne[1]], ne, [ne[0], sw[1]]] as [number, number][],
+  );
+}
+
+/**
+ * The pixels of two pictures that differ inside a quadrilateral of the buffer (its corners in
+ * order around it, from the top of the buffer), widened by `margin` pixels
+ */
+function differingIn(
+  a: Picture,
+  b: Picture,
+  corners: readonly [number, number][],
+  margin: number,
+): number {
+  // Whether a pixel is at most `margin` outside each side of the quadrilateral
+  const sides = corners.map(([x0, y0], i) => {
+    const [x1, y1] = corners[(i + 1) % corners.length];
+    const length = Math.hypot(x1 - x0, y1 - y0);
+    return { x0, y0, nx: (y1 - y0) / length, ny: -(x1 - x0) / length };
+  });
+  const center = corners.reduce(([sx, sy], [x, y]) => [sx + x / 4, sy + y / 4], [0, 0]);
+  const sign = Math.sign(
+    sides[0].nx * (center[0] - sides[0].x0) + sides[0].ny * (center[1] - sides[0].y0),
+  );
+  const inside = (x: number, y: number) =>
+    sides.every(({ x0, y0, nx, ny }) => sign * (nx * (x - x0) + ny * (y - y0)) >= -margin);
+  const xs = corners.map(([x]) => x);
+  const ys = corners.map(([, y]) => y);
+  let differing = 0;
+  for (let y = Math.max(0, Math.floor(Math.min(...ys) - margin)); y < a.height; y++) {
+    if (y > Math.max(...ys) + margin) break;
+    // The rows of the pictures are read from the bottom of the buffer
+    const row = a.height - 1 - y;
+    for (let x = Math.max(0, Math.floor(Math.min(...xs) - margin)); x < a.width; x++) {
+      if (x > Math.max(...xs) + margin) break;
+      if (!inside(x + 0.5, y + 0.5)) continue;
+      const i = (row * a.width + x) * 4;
+      for (let c = 0; c < 4; c++) {
+        if (a.pixels[i + c] !== b.pixels[i + c]) {
+          differing += 1;
+          break;
+        }
+      }
+    }
+  }
+  return differing;
 }
 
 for (const map of DRAG_MAPS) {
@@ -1136,6 +1207,107 @@ for (const map of DRAG_MAPS) {
         // It moved while it was dragged, and stays where it was drawn once written
         expect(difference(dragged, still).pixels).toBeGreaterThan(0);
         expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+      });
+    }
+
+    for (const scene of LOCK_SCENES.filter((s) => s.map === map)) {
+      it(`${scene.name}: the locked feature stays where it is, and the others are drawn where the write lands them`, {
+        timeout: browserTimeout(60_000),
+      }, async () => {
+        // The frame and the handles are drawn with nothing: the frame holds the locked feature,
+        // and only the features are compared
+        const style = await page.evaluate(() => {
+          const { draw } = window as unknown as E2EWindow;
+          const before = draw.options.get().selectionStyle;
+          const color = '#ff2d55';
+          const none = { size: 10, fillColor: color, fillOpacity: 0, strokeColor: color } as const;
+          draw.options.update({
+            selectionStyle: {
+              ...before,
+              boundingBox: {
+                stroke: { width: 2, color, opacity: 0, lineStyle: 'solid' },
+                margin: 10,
+              },
+              resizeHandle: {
+                point: { ...none, shape: 'square', strokeWidth: 0, strokeOpacity: 0 },
+              },
+              rotateHandle: {
+                point: { ...none, shape: 'circle', strokeWidth: 0, strokeOpacity: 0 },
+                distance: 10,
+                connector: { width: 2, color, opacity: 0, lineStyle: 'solid' },
+              },
+            },
+          });
+          return before;
+        });
+        try {
+          await take(page, { document: scene.document, calls: [] });
+          await page.evaluate((selected) => {
+            const w = window as unknown as E2EWindow & { e2eChanges?: number };
+            w.draw.selection.set('feature', selected);
+            if (w.e2eChanges === undefined) {
+              w.draw.on('document.changed', () => {
+                w.e2eChanges = (w.e2eChanges ?? 0) + 1;
+              });
+            }
+            w.e2eChanges = 0;
+          }, scene.selected as string[]);
+          const still = await captureSettled(page);
+          // The locked feature
+          const box = await bufferCornersOf(page, scene.lockedBox);
+          const [x0, y0] =
+            scene.kind === 'rotate'
+              ? await handleOf(page, { ...scene, kind: 'rotate' })
+              : await pagePointOf(page, [scene.from[0], scene.from[1]]);
+          const [x1, y1] =
+            scene.kind === 'rotate'
+              ? [x0 + 40, y0 + 10]
+              : await pagePointOf(page, [scene.to[0], scene.to[1]]);
+          await page.mouse.move(x0, y0);
+          await page.mouse.down();
+          for (let i = 1; i <= 8; i++) {
+            await page.mouse.move(x0 + ((x1 - x0) * i) / 8, y0 + ((y1 - y0) * i) / 8);
+          }
+          const dragged = await capture(page);
+          const during = await page.evaluate(
+            () => (window as unknown as { e2eChanges: number }).e2eChanges,
+          );
+          await page.mouse.up();
+          await page.evaluate(() => (window as unknown as E2EWindow).draw.waitForWrites());
+          const written = await capture(page);
+          const after = await page.evaluate((locked) => {
+            const { draw } = window as unknown as E2EWindow;
+            return {
+              changes: (window as unknown as { e2eChanges: number }).e2eChanges,
+              a: draw.features.get('a')?.geometry,
+              locked: draw.features.get(locked)?.geometry,
+            };
+          }, scene.locked);
+          if (OUT) {
+            await writePicture(OUT, `${scene.name}/dragged`, dragged);
+            await writePicture(OUT, `${scene.name}/written`, written);
+          }
+
+          // Nothing is written while it is dragged; once let go of, the others are written and
+          // the locked feature is not
+          expect(during).toBe(0);
+          expect(after.changes).toBeGreaterThan(0);
+          expect(after.a).not.toEqual(scene.document.features[0].geometry);
+          expect(after.locked).toEqual(
+            scene.document.features.find((f) => f.id === scene.locked)?.geometry,
+          );
+          // The others moved while it was dragged, and stay where they were drawn once written
+          expect(difference(dragged, still).pixels).toBeGreaterThan(0);
+          expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+          // The pixels of the locked feature do not change from the start to the end
+          // (with its outline, 3 pixels wide)
+          expect(differingIn(still, dragged, box, 3)).toBe(0);
+          expect(differingIn(still, written, box, 3)).toBe(0);
+        } finally {
+          await page.evaluate((before) => {
+            (window as unknown as E2EWindow).draw.options.update({ selectionStyle: before });
+          }, style);
+        }
       });
     }
   });

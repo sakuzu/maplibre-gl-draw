@@ -38,9 +38,10 @@ import type { EngineSignals, EventEmitter } from '../../shared/utils/event-emitt
 import { isInteractionBlocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
 import type { SelectedTarget } from '../../view/sketch/sketches.js';
+import type { ManySelection } from '../../view/ui/bulk-selection.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
-import { getSelectedFeatureIds } from '../../view/ui/helper.js';
-import { selectionDragOf } from '../../view/ui/selection-drag.js';
+import { getSelectedFeatureIds, getSelectedFeatures } from '../../view/ui/helper.js';
+import { movingIdsOf, selectionDragOf } from '../../view/ui/selection-drag.js';
 import type { BoundingBoxCoords } from '../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../handler.js';
 import { type AuxiliaryDrag, resolveAuxiliaryDrag } from './drag/auxiliary.js';
@@ -95,7 +96,8 @@ export class SelectModeDragHandler {
    * The features announced by drag.started, while drag.ended has not been sent for them
    *
    * drag.ended always follows, with the same IDs, whether the drag is committed or aborted, so
-   * a listener that opens a scope on drag.started always closes it.
+   * a listener that opens a scope on drag.started always closes it. The same array is given to
+   * both, and no copy of it is made (it is the one array of the IDs of a selection of many)
    */
   private announcedFeatureIds: string[] | null = null;
   /** What the announced drag grabbed, and the emitter its end is announced on */
@@ -137,19 +139,18 @@ export class SelectModeDragHandler {
       return;
     }
 
-    // The selection it moves, as it is now: the target of a move, a resize and a rotation
-    const selection = store.getSelection();
-    // Group / layer selections are also resolved to their member features (so that a group is
-    // moved / resized / rotated as one).
-    const selectedIds = getSelectedFeatureIds(store);
-    const sketchedKind = SKETCHED_KINDS.has(hitResult.type);
-    // A drag that writes in the middle reads the features it writes when it starts: the edit
-    // being written in parts is applied to them first. A move, a resize and a rotation are
-    // written when they are let go of, as a bulk edit after those started before it
-    if (!sketchedKind) {
-      for (const id of selectedIds) store.applyEditFirst?.(id);
-      if (hitResult.featureId !== undefined) store.applyEditFirst?.(hitResult.featureId);
+    if (SKETCHED_KINDS.has(hitResult.type)) {
+      this.startSketched(hitResult, event, context, bbox);
+      return;
     }
+
+    // Group / layer selections are also resolved to their member features (so that a group is
+    // edited as one).
+    const selectedIds = getSelectedFeatureIds(store);
+    // A drag that writes in the middle reads the features it writes when it starts: the edit
+    // being written in parts is applied to them first
+    for (const id of selectedIds) store.applyEditFirst?.(id);
+    if (hitResult.featureId !== undefined) store.applyEditFirst?.(hitResult.featureId);
     const selectedFeatures = selectedIds
       .map((id) => store.getFeature(id))
       .filter((f): f is Feature => f !== undefined);
@@ -160,28 +161,11 @@ export class SelectModeDragHandler {
 
     // Do not start a drag operation while editing interaction is suppressed
     // (selection is allowed, only operations are forbidden). There are 3 suppression conditions:
-    //   - readOnly: writes are no-ops, so move/resize/rotate/vertex are not started
+    //   - readOnly: writes are no-ops, so a vertex drag is not started
     //   - interaction lock: the all-feature operation suppression the application applies, for
     //     example in a read-only state
-    //   - feature locked: the individual lock on that feature (itself / its group / its layer).
-    //     A move, a resize and a rotation start as `selectionDragOf` says, from the feature
-    //     pressed for a move; the features it says move are those drag.started names
-    let moving = selectedFeatures;
-    if (sketchedKind) {
-      const point = event.dragStartPoint ?? event.point;
-      const drag = selectionDragOf(
-        store,
-        { features: selectedFeatures },
-        hitResult.type === 'move'
-          ? { featureId: () => pressedFeatureOf(context, point), document: store }
-          : undefined,
-      );
-      if (!drag.starts || !drag.moving) return;
-      moving = [...drag.moving];
-    } else if (selectedFeatures.some((f) => isInteractionBlocked(f, store))) {
-      return;
-    }
-    const movingIds = sketchedKind ? moving.map((f) => f.id) : selectedIds;
+    //   - feature locked: the individual lock on that feature (itself / its group / its layer)
+    if (selectedFeatures.some((f) => isInteractionBlocked(f, store))) return;
 
     // Core attaches no meaning to auxiliary handles, so first ask the provider whether it
     // accepts the delegation. If it refuses, core starts nothing (dragPan is not stopped either
@@ -198,7 +182,7 @@ export class SelectModeDragHandler {
     // putting them on the editing scope of drag.started / drag.ended would
     // have the record of the commit transaction swallowed by that scope.
     if (hitResult.type !== 'auxiliary') {
-      this.announce(hitResult.type, [...movingIds], context.eventEmitter);
+      this.announce(hitResult.type, [...selectedIds], context.eventEmitter);
     }
 
     // Disable MapLibre's map dragging
@@ -209,35 +193,6 @@ export class SelectModeDragHandler {
     this.writes.discard(store);
 
     switch (hitResult.type) {
-      case 'move':
-        this.sketch(startMoveDrag(event, selection), context);
-        store.setDragState({ operation: 'move' });
-        break;
-
-      case 'resize':
-        this.sketch(
-          startResizeDrag(event, hitResult.handle!, bbox, selection, context.map, this.scope),
-          context,
-        );
-        store.setDragState({ operation: 'resize' });
-        break;
-
-      case 'rotate':
-        this.sketch(
-          startRotateDrag(
-            event,
-            bbox,
-            selection,
-            selectedFeatures.length === 1 ? selectedFeatures[0].id : undefined,
-            moving,
-            store,
-            context.transforms,
-            this.scope,
-          ),
-          context,
-        );
-        break;
-
       case 'vertex':
         this.begin(startVertexDrag(event, hitResult.featureId!, hitResult.vertexRef!, context));
         break;
@@ -264,6 +219,76 @@ export class SelectModeDragHandler {
         // Delegation is already done above (we only get here when it was accepted)
         this.begin(auxiliaryDrag);
         store.setDragState({ operation: 'auxiliary' });
+        break;
+    }
+  }
+
+  /**
+   * Starts a move, a resize or a rotation of the selection, shown with a sketch: of the
+   * selection as it is now (its features, groups or layers), the target of its sketch and of its
+   * write. Whether it starts is `selectionDragOf`'s (read from the features selected when a few
+   * are, from the reading of the rows selected when many are, without a feature of them made);
+   * the features it says move are those drag.started names (when many are selected, an array of
+   * their IDs read from the rows, the one array made of the selection)
+   */
+  private startSketched(
+    hitResult: HandleHitResult,
+    event: DragNormalizedEvent,
+    context: EngineModeContext,
+    bbox: BoundingBoxCoords | null,
+  ): void {
+    const { store } = context;
+    if (!bbox) return;
+    const selection = store.getSelection();
+    const many = context.getManySelection?.() ?? null;
+    const features = many ? null : getSelectedFeatures(store);
+    if (features?.length === 0) return;
+    const point = event.dragStartPoint ?? event.point;
+    const drag = selectionDragOf(
+      store,
+      features ? { features } : { many: many as ManySelection },
+      hitResult.type === 'move'
+        ? { featureId: () => pressedFeatureOf(context, point), document: store }
+        : undefined,
+    );
+    if (!drag.starts) return;
+    const moving = drag.moving ?? [];
+    this.announce(
+      hitResult.type,
+      drag.moving ? moving.map((f) => f.id) : movingIdsOf(store, selection),
+      context.eventEmitter,
+    );
+    context.map.dragPan.disable();
+    this.writes.discard(store);
+
+    switch (hitResult.type) {
+      case 'move':
+        this.sketch(startMoveDrag(event, selection), context);
+        store.setDragState({ operation: 'move' });
+        break;
+
+      case 'resize':
+        this.sketch(
+          startResizeDrag(event, hitResult.handle!, bbox, selection, context.map, this.scope),
+          context,
+        );
+        store.setDragState({ operation: 'resize' });
+        break;
+
+      default:
+        this.sketch(
+          startRotateDrag(
+            event,
+            bbox,
+            selection,
+            features?.length === 1 ? features[0].id : undefined,
+            moving,
+            store,
+            context.transforms,
+            this.scope,
+          ),
+          context,
+        );
         break;
     }
   }
@@ -462,7 +487,7 @@ export class SelectModeDragHandler {
     this.announcedKind = null;
     this.announcer = null;
     if (!featureIds || !kind) return;
-    announcer?.emit('drag.ended', { kind, featureIds: [...featureIds], cancelled });
+    announcer?.emit('drag.ended', { kind, featureIds, cancelled });
   }
 
   /**
@@ -476,10 +501,10 @@ export class SelectModeDragHandler {
   ): void {
     const kind: DragKind =
       type === 'move' ? 'feature' : type === 'vertex' || type === 'midpoint' ? 'vertex' : 'handle';
-    this.announcedFeatureIds = [...featureIds];
+    this.announcedFeatureIds = featureIds;
     this.announcedKind = kind;
     this.announcer = emitter ?? null;
-    emitter?.emit('drag.started', { kind, featureIds: [...featureIds] });
+    emitter?.emit('drag.started', { kind, featureIds });
   }
 
   /**

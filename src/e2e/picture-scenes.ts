@@ -1523,3 +1523,69 @@ function transformSceneOf(map: DragMapName, kind: TransformKindName): TransformS
 export const TRANSFORM_SCENES: readonly TransformScene[] = DRAG_MAPS.flatMap((map) =>
   TRANSFORM_KINDS.map((kind) => transformSceneOf(map, kind)),
 );
+
+// ============================================================================
+// A drag of a selection with a locked feature
+// ============================================================================
+
+/** The drags of a selection with a locked feature: a move, and a rotation by its handle */
+export const LOCK_KINDS = ['move', 'rotate'] as const;
+
+export type LockKindName = (typeof LOCK_KINDS)[number];
+
+/**
+ * A scene of a drag of a selection with a locked feature: the area `a` and the image on it, and
+ * the area `b` beside them, locked, are selected, so that the frame of the selection holds `b`
+ * too. The move takes `a` away from `b`, and the rotation turns it by a small angle about the
+ * center of the frame, so that what moves is never drawn over `b`
+ */
+export interface LockScene {
+  /** `lock/<map>/<kind>` */
+  readonly name: string;
+  readonly map: DragMapName;
+  readonly kind: LockKindName;
+  readonly document: DrawDocument;
+  readonly selected: readonly string[];
+  /** The locked feature */
+  readonly locked: string;
+  /** The corners of the box of the locked feature (south-west, north-east) */
+  readonly lockedBox: readonly [[number, number], [number, number]];
+  /** The top-left and the top-right corners of the frame, and its center */
+  readonly top: readonly [[number, number], [number, number]];
+  readonly center: readonly [number, number];
+  /** Where a move is pressed, and where it goes */
+  readonly from: readonly [number, number];
+  readonly to: readonly [number, number];
+}
+
+/** The scene of a drag of a selection with a locked feature on a map */
+function lockSceneOf(map: DragMapName, kind: LockKindName): LockScene {
+  const { camera } = DRAG_MAP_SETUPS[map];
+  const unit = unitOf(camera);
+  const at = (dx: number, dy: number): [number, number] => [
+    camera.center[0] + dx * unit,
+    camera.center[1] + dy * unit,
+  ];
+  const transform = transformSceneOf(map, 'rotate');
+  const features = transform.document.features.map((feature) =>
+    feature.id === 'b' ? { ...feature, locked: true } : feature,
+  );
+  return {
+    name: `lock/${map}/${kind}`,
+    map,
+    kind,
+    document: { ...transform.document, features },
+    selected: ['a', 'img', 'b'],
+    locked: 'b',
+    lockedBox: [at(3, -1.5), at(6, 1.5)],
+    top: [at(-5, 3), at(6, 3)],
+    center: at(0.5, 0),
+    from: at(-3.5, -2),
+    to: at(-4.5, -2.5),
+  };
+}
+
+/** The scenes of a drag of a selection with a locked feature: each on every map of the drags */
+export const LOCK_SCENES: readonly LockScene[] = DRAG_MAPS.flatMap((map) =>
+  LOCK_KINDS.map((kind) => lockSceneOf(map, kind)),
+);

@@ -10,7 +10,7 @@
  * them gets its test with the work that makes it not grow.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineModeContext } from '../../modes/handler.js';
 import { selectFeaturesInBox } from '../../modes/select/box-selection.js';
 import type { WorkCounts } from '../../shared/work-counts.js';
@@ -20,14 +20,18 @@ import {
   createCountedInstance,
   createSyntheticDrag,
   expectNotProportional,
+  expectPartsWithin,
   gridPoints,
+  runInParts,
   storeWorkDuring,
   WORK_SCENES,
   WORK_SIZES,
   workDuring,
 } from '../../test-utils.js';
 import { TableLayerRenderer } from '../../view/layer/table-retained.js';
+import { movingIdsOf } from '../../view/ui/selection-drag.js';
 import type { IdSet } from '../model.js';
+import { BULK_BATCH_MAX } from './bulk-edits.js';
 
 const instances: ReturnType<typeof createCountedInstance>[] = [];
 
@@ -330,6 +334,179 @@ describe(WORK_SCENES.dragFrame, () => {
       expect(scene(size).addedDraws, `the draw calls added at ${size}`).toBe(0);
     }
   });
+});
+
+describe(WORK_SCENES.dragFrame, () => {
+  /** What a drag of a layer selected made when it started, at a move of the pointer, and let go */
+  interface LayerDragWork {
+    start: number;
+    move: number;
+    release: number;
+    /** The rows the drawing was told at the move of the pointer (one object made for each) */
+    rowsTold: number;
+    /** The features the drag moves, as drag.started names them */
+    announced: number;
+  }
+
+  /**
+   * A drag of the inside of the frame of a layer selected, every tenth feature of the half of it
+   * away from where it is pressed locked when `locked` is true: the objects made when it starts, at one move of the pointer and when it is
+   * let go of (not the frames drawn between), without snapping (which reads the features near the
+   * pointer, as many as the grid puts there). Two things are left out and counted apart: the
+   * objects the drawing is told the rows with at the move of the pointer (one per row: the
+   * drawing writes the rows one at a time), and the reading of the IDs drag.started names when
+   * many are selected (the one array of the IDs of the selection, until the event takes a set)
+   */
+  const layerDrag = (locked: boolean) =>
+    measured((size): LayerDragWork => {
+      const instance = instanceOf(size);
+      const { draw } = instance;
+      const ids = draw.features.list().map((feature) => feature.id);
+      if (locked) {
+        draw.transact(() => {
+          for (let i = ids.length / 2; i < ids.length; i += 10) {
+            draw.features.update(ids[i], { locked: true });
+          }
+        });
+      }
+      draw.selection.set('layer', [draw.layers.list()[0].id]);
+      draw.options.update({ snapping: { enabled: false } });
+      settle(instance);
+      // A feature that is not locked
+      const pressed = draw.features.get(ids[5]);
+      if (!pressed) throw new Error('no feature to press');
+      const at = (pressed.geometry as GeoJSON.Point).coordinates as [number, number];
+      // The pointer comes to the place before it presses there (the first event after a change
+      // of the document tests what is under the pointer from every feature: its own scene)
+      instance.input.move(at);
+      // What reading the IDs drag.started names makes, when many are selected
+      const document = instance.engine.context.store;
+      const idsRead = instance.engine.customLayer.getManySelection()
+        ? workDuring(instance.counts, () => movingIdsOf(document, document.getSelection()))
+            .objectsCreated
+        : 0;
+      let announced = 0;
+      draw.on('drag.started', ({ featureIds }) => {
+        announced = featureIds.length;
+      });
+      const drag = createSyntheticDrag(instance.engine);
+      let rowsTold = 0;
+      const proto = TableLayerRenderer.prototype as unknown as Record<
+        string,
+        (...args: unknown[]) => unknown
+      >;
+      const rowsWritten = proto.rowsWritten;
+      const told = vi.spyOn(proto, 'rowsWritten').mockImplementation(function (
+        this: unknown,
+        ...args: unknown[]
+      ) {
+        rowsTold += (args[1] as readonly unknown[]).length;
+        return rowsWritten.apply(this, args);
+      });
+      const start = workDuring(instance.counts, () => drag.start(at));
+      const move = workDuring(instance.counts, () => drag.move([at[0] + 0.1, at[1]]));
+      told.mockRestore();
+      if (instance.engine.context.store.getDragState()?.operation !== 'move') {
+        throw new Error('the drag did not move the layer');
+      }
+      const release = workDuring(instance.counts, () => drag.end([at[0] + 0.1, at[1]]));
+      return {
+        start: start.objectsCreated - idsRead,
+        move: move.objectsCreated - rowsTold,
+        release: release.objectsCreated,
+        rowsTold,
+        announced,
+      };
+    });
+  const plain = layerDrag(false);
+  const withLocked = layerDrag(true);
+
+  for (const [name, scene] of [
+    ['a layer selected', plain],
+    ['a layer selected with locked features', withLocked],
+  ] as const) {
+    it(`makes as many objects to start a drag of ${name}`, () => {
+      expectNotProportional((size) => scene(size).start, 'the objects made', { zero: true });
+    });
+
+    it(`makes as many objects at a move of the pointer of a drag of ${name}`, () => {
+      expectNotProportional((size) => scene(size).move, 'the objects made');
+      // Every row of the layer is told to the drawing, which writes it in place
+      expect(scene(WORK_SIZES.large).rowsTold).toBe(WORK_SIZES.large);
+    });
+
+    it(`makes as many objects to let go of a drag of ${name}`, () => {
+      expectNotProportional((size) => scene(size).release, 'the objects made');
+    });
+  }
+
+  it('names the features that are not locked in drag.started', () => {
+    expect(plain(WORK_SIZES.large).announced).toBe(WORK_SIZES.large);
+    expect(withLocked(WORK_SIZES.large).announced).toBe(WORK_SIZES.large * 0.95);
+  });
+});
+
+describe(WORK_SCENES.releasePart, () => {
+  /** The time the rows of a part take (ms per row written, on the clock of the test) */
+  const ROW_TIME = 1;
+  let clock = 0;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * A drag of a layer selected let go of: the rows each part of its write wrote, and the
+   * notifications of the Store per part. The rows written take their time once they are told
+   */
+  const release = async (size: number) => {
+    const instance = instanceOf(size);
+    const { draw, counts } = instance;
+    draw.selection.set('layer', [draw.layers.list()[0].id]);
+    settle(instance);
+    const at = pointOf(instance);
+    const drag = createSyntheticDrag(instance.engine);
+    drag.start(at);
+    drag.move([at[0] + 0.1, at[1]]);
+    let written = counts.rowsWritten;
+    let parts = 0;
+    const stop = draw.document.subscribe(() => {
+      parts += 1;
+      clock += (counts.rowsWritten - written) * ROW_TIME;
+      written = counts.rowsWritten;
+    });
+    const before = counts.notifications;
+    const run = await runInParts({
+      counts,
+      run: () => {
+        drag.end([at[0] + 0.1, at[1]]);
+        return draw.waitForWrites();
+      },
+      frame: () => instance.map.render(),
+    });
+    stop();
+    const moved = draw.features.list()[5].geometry as GeoJSON.Point;
+    if (moved.coordinates[0] === at[0]) throw new Error('the layer was not written');
+    return { run, perPart: (counts.notifications - before) / Math.max(parts, 1) };
+  };
+
+  it('writes at most a batch of rows in a part, and notifies as often in a part, for a layer of 10,000 features as for one of 1,000', async () => {
+    const perPart = new Map<number, number>();
+    for (const size of [WORK_SIZES.small, WORK_SIZES.large]) {
+      const { run, perPart: notified } = await release(size);
+      expectPartsWithin(run, BULK_BATCH_MAX);
+      expect(run.parts.reduce((sum, part) => sum + part, 0)).toBe(size);
+      perPart.set(size, notified);
+    }
+    expectNotProportional((size) => perPart.get(size) ?? 0, 'the notifications of a part');
+  }, 60_000);
 });
 
 describe(WORK_SCENES.receiveChange, () => {

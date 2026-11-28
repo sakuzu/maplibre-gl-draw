@@ -22,12 +22,13 @@ import type { FeatureCoordinates } from '../shared/types/model.js';
 import { geometryFromCoordinates } from '../shared/utils/coordinates.js';
 import { createSnapService } from '../snapping/service.js';
 import type { SnapContext, SnapService } from '../snapping/types.js';
-import type { InstanceDocument } from '../store/document-access.js';
+import { FEATURES_KEPT, type InstanceDocument } from '../store/document-access.js';
 import { isFeatureLocked } from '../store/lock.js';
 import { RBushSpatialIndex } from '../store/spatial/spatial-index.js';
 import type { Feature, Layer } from '../store/types.js';
 import { builtInFields, createTestDocument } from '../test-utils.js';
 import { createDrawnShapes } from '../view/sketch/drawn-shapes.js';
+import { selectedMembersOf } from '../view/sketch/selected-members.js';
 import { Sketches } from '../view/sketch/sketches.js';
 import { createInputRouter } from './input-router.js';
 import type {
@@ -207,7 +208,7 @@ function startRouter(
       isFeatureLocked: (feature) => isFeatureLocked(feature, store),
       rowOf: (id) => store.getTables().getRowRef(id),
       onDocumentChange: (listener) => store.subscribe(listener),
-      membersOf: () => ({ has: () => false, iterate: () => [][Symbol.iterator]() }),
+      membersOf: selectedMembersOf(store),
     }),
     displayInteractions,
     notifyMapClick,
@@ -250,7 +251,7 @@ function emit<K extends keyof NormalizedEventMap>(event: NormalizedEventMap[K]):
 
 beforeEach(() => {
   store = createTestDocument();
-  sketches = new Sketches();
+  sketches = new Sketches(selectedMembersOf(store));
   spatialIndex = new RBushSpatialIndex();
   const layer: Layer = {
     id: 'l1',
@@ -319,6 +320,43 @@ describe('Snapping of InputRouter', () => {
     startRouter();
     store.setDragState({ operation: 'move' });
     sketchMove(['p2']);
+
+    const cursor = nearTarget(3);
+    normalizer.emit(makeDragMoveEvent(cursor.lng, cursor.lat));
+
+    expect(mode.dragMoves[0].lngLat).toEqual({ lng: TARGET[0], lat: TARGET[1] });
+  });
+
+  it('snaps to a locked feature of the selection a sketch draws, and not to the ones it moves (a few)', () => {
+    putFeature('p1', 'Point', TARGET);
+    putFeature('p2', 'Point', [nearTarget(2).lng, TARGET[1]]);
+    store.updateFeature('p1', { locked: true });
+    startRouter();
+    store.setDragState({ operation: 'move' });
+    sketchMove(['p1', 'p2']);
+
+    const cursor = nearTarget(3);
+    normalizer.emit(makeDragMoveEvent(cursor.lng, cursor.lat));
+
+    expect(mode.dragMoves[0].lngLat).toEqual({ lng: TARGET[0], lat: TARGET[1] });
+  });
+
+  it('snaps to a locked feature of the selection a sketch draws, and not to the ones it moves (many)', () => {
+    putFeature('p1', 'Point', TARGET);
+    putFeature('p2', 'Point', [nearTarget(2).lng, TARGET[1]]);
+    for (let i = 0; i < FEATURES_KEPT; i++) putFeature(`far${i}`, 'Point', [i * 0.001, 0]);
+    store.updateFeature('p1', { locked: true });
+    store.setSelection('layer', ['l1']);
+    startRouter();
+    store.setDragState({ operation: 'move' });
+    sketches.put({
+      id: 'drag',
+      edit: {
+        kind: 'transform',
+        target: { selected: store.getSelection() },
+        operation: { kind: 'translate', from: [0, 0], to: [0, 0] },
+      },
+    });
 
     const cursor = nearTarget(3);
     normalizer.emit(makeDragMoveEvent(cursor.lng, cursor.lat));

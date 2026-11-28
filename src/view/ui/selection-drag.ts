@@ -13,13 +13,21 @@
  *
  * The features selected are given as they are read: the features themselves when a few are
  * selected, the reading of the rows selected (`ManySelection`) when many are. The feature the
- * pointer is pressed on is asked only when a feature selected is locked.
+ * pointer is pressed on is asked only when a feature selected is locked. The features it moves are
+ * given when a few are selected; when many are, `movingIdsOf` reads their IDs from the rows.
+ *
+ * What it moves is for the frames of the features while a rotation goes on, the IDs drag.started
+ * names and the position the arrow keys move from: what a drag draws moved and writes is the
+ * selection itself, whose locked features the shapes as they are drawn and the write leave as
+ * they are.
  *
  * @internal
  */
 
+import type { InstanceDocument } from '../../store/document-access.js';
 import { type InteractionGateStore, isFeatureLocked } from '../../store/lock.js';
-import type { Feature } from '../../store/types.js';
+import type { Feature, Selection } from '../../store/types.js';
+import { type MembersDocument, selectedMembersOf } from '../sketch/selected-members.js';
 import type { ManySelection } from './bulk-selection.js';
 import { getSelectedFeatureIdSet, type SelectionDocument } from './helper.js';
 
@@ -96,4 +104,29 @@ export function selectionDragOf(
     if (features.some((feature) => feature.id === id && !moving.includes(feature))) return STOPPED;
   }
   return { starts: true, moving };
+}
+
+/**
+ * The IDs of the features of a selection that are not locked (by themselves, by their groups or
+ * by their layers), in the order of the selection, read from the rows without a feature made:
+ * the features a drag of a selection of many moves, as drag.started names them
+ *
+ * @internal
+ */
+export function movingIdsOf(
+  document: MembersDocument & Pick<InstanceDocument, 'isRowLocked'>,
+  selection: Selection,
+): string[] {
+  const ids: string[] = [];
+  if (selection.type === null) return ids;
+  const selected =
+    selection.type === 'feature'
+      ? selection.ids
+      : selectedMembersOf(document)(selection.type, selection.ids);
+  const tables = document.getTables();
+  for (const id of selected.iterate()) {
+    const ref = tables.getRowRef(id);
+    if (ref !== undefined && !document.isRowLocked(ref)) ids.push(id);
+  }
+  return ids;
 }
