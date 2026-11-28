@@ -6,9 +6,16 @@
 // type that extends or implements one of them) is read, written, called or subscribed to only in
 // the `files` and the `folders` of that list (a folder holds the files directly in it). Every other part of the
 // library goes through the layer over the Store, whose type is not a type of the Store, so the
-// reads, the writes and the subscriptions keep to one rule. The values are told apart by their
-// type, as the type checker of TypeScript gives it, and not by their names. A listed file that no
-// longer uses the Store fails, so the list only holds what is there.
+// reads, the writes and the subscriptions keep to one rule.
+//
+// The members that write (the `writeMembers` of the list) are used, besides, only in the
+// `writerFolders` of the list (those of the Store itself) and in its `writers`: in the layer over
+// the Store, every write to the Store goes through the one file of its entry, and the other files
+// of the layer only read the Store.
+//
+// The values are told apart by their type, as the type checker of TypeScript gives it, and not by
+// their names. A listed file that no longer uses the Store fails, and so does a file of the
+// `writers` that no longer uses a member that writes, so the list only holds what is there.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
@@ -34,19 +41,23 @@ function compilerOptions(ts, root) {
   return { ...parsed.options, noEmit: true, composite: false, declaration: false };
 }
 
+/** Whether a file is directly in one of the folders */
+function inFolders(file, folders) {
+  const folder = file.slice(0, file.lastIndexOf('/') + 1);
+  return (folders ?? []).some((f) => (f.endsWith('/') ? f : `${f}/`) === folder);
+}
+
 /** Whether a file may use the Store: one of the files, or a file directly in one of the folders */
 function mayUse(file, list) {
-  if ((list.files ?? []).includes(file)) return true;
-  const folder = file.slice(0, file.lastIndexOf('/') + 1);
-  return (list.folders ?? []).some((f) => (f.endsWith('/') ? f : `${f}/`) === folder);
+  return (list.files ?? []).includes(file) || inFolders(file, list.folders);
 }
 
 /**
- * The uses of the members of the Store outside the files and folders that may use it, and the
- * uses in the listed files, by file
+ * The uses of the members of the Store, by file: in every file but those of the folders that may
+ * write to the Store (`writerFolders`), which may use every member
  *
  * @param {string} root
- * @param {{ types: Record<string, string[]>, files?: string[], folders?: string[] }} list
+ * @param {{ types: Record<string, string[]>, files?: string[], folders?: string[], writerFolders?: string[] }} list
  * @returns {Map<string, { member: string, type: string, line: number }[]>}
  */
 export function storeUses(root, list) {
@@ -136,8 +147,7 @@ export function storeUses(root, list) {
 
   const byFile = new Map();
   for (const file of files) {
-    const listed = (list.files ?? []).includes(file);
-    if (!listed && mayUse(file, list)) continue;
+    if (inFolders(file, list.writerFolders)) continue;
     const sf = program.getSourceFile(join(root, file));
     if (!sf) continue;
     const found = [];
@@ -178,20 +188,40 @@ export function check(ctx) {
   const { root } = ctx;
   const out = result(name);
   const list = readList(root, 'store-write-files.json');
+  const writeMembers = new Set(list.writeMembers ?? []);
+  if (writeMembers.size === 0) {
+    out.errors.push(
+      'scripts/gates/store-write-files.json names no members that write (writeMembers)',
+    );
+    return out;
+  }
   const uses = storeUses(root, list);
   const files = new Set(list.files ?? []);
+  const writers = new Set(list.writers ?? []);
   for (const [file, found] of uses) {
-    if (files.has(file)) continue;
+    const may = mayUse(file, list);
     for (const u of found) {
-      out.errors.push(
-        `${file}:${u.line}: uses ${u.member} of a value of a type of the Store (${u.type}) outside the files and folders of scripts/gates/store-write-files.json; go through the layer over the Store`,
-      );
+      if (!may) {
+        out.errors.push(
+          `${file}:${u.line}: uses ${u.member} of a value of a type of the Store (${u.type}) outside the files and folders of scripts/gates/store-write-files.json; go through the layer over the Store`,
+        );
+      } else if (writeMembers.has(u.member) && !writers.has(file)) {
+        out.errors.push(
+          `${file}:${u.line}: writes to the Store with ${u.member} (${u.type}) outside the writers and the writer folders of scripts/gates/store-write-files.json; write through the entry of the layer over the Store`,
+        );
+      }
     }
   }
   for (const f of files) {
     if (!uses.has(f))
       out.errors.push(
         `${f} no longer uses the Store; remove it from scripts/gates/store-write-files.json`,
+      );
+  }
+  for (const f of writers) {
+    if (!(uses.get(f) ?? []).some((u) => writeMembers.has(u.member)))
+      out.errors.push(
+        `${f} no longer writes to the Store; remove it from the writers of scripts/gates/store-write-files.json`,
       );
   }
   return out;

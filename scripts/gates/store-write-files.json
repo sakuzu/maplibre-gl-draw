@@ -1,9 +1,33 @@
 {
-  "description": "The places that may use a member of a value whose type is a type of the Store (read, write, call or subscribe): the files, and the folders whose files directly in them may. The types of the Store are named with the files that declare them; a type that extends or implements one of them is one too. Every other part of the library goes through the layer over the Store. A listed file that no longer uses the Store fails.",
+  "description": "The places that may use a member of a value whose type is a type of the Store (read, write, call or subscribe): the files, and the folders whose files directly in them may. The types of the Store are named with the files that declare them; a type that extends or implements one of them is one too. Every other part of the library goes through the layer over the Store. The members that write (writeMembers) are used only in the writer folders (those of the Store itself) and in the writers: the layer over the Store writes to it from the one file of its entry. A listed file that no longer uses the Store fails, and so does a writer that no longer writes to it.",
   "types": {
     "src/store/built-in/types.ts": ["Store", "StoreView"],
     "src/api/extension/store.ts": ["Store", "StoreView"]
   },
   "files": ["src/api/impl/bulk-edits.ts", "src/api/impl/document-access.ts"],
-  "folders": ["src/store/", "src/store/memory/", "src/store/built-in/"]
+  "folders": [
+    "src/store/",
+    "src/store/memory/",
+    "src/store/built-in/",
+    "src/api/impl/document-access/"
+  ],
+  "writerFolders": ["src/store/", "src/store/memory/", "src/store/built-in/"],
+  "writers": ["src/api/impl/document-access/store-entry.ts"],
+  "writeMembers": [
+    "transact",
+    "createRows",
+    "createRowsFromPages",
+    "writeRows",
+    "clear",
+    "createLayer",
+    "updateLayer",
+    "deleteLayer",
+    "setLayerOrder",
+    "createGroup",
+    "updateGroup",
+    "deleteGroup",
+    "createFile",
+    "deleteFile",
+    "setMetadata"
+  ]
 }

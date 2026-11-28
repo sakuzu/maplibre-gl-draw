@@ -220,6 +220,9 @@ export interface Store extends StoreView {
         types: { 'src/store/store.ts': ['Store', 'StoreView'] },
         files: ['src/api/impl/document-access.ts'],
         folders: ['src/store/', 'src/store/memory/'],
+        writerFolders: ['src/store/', 'src/store/memory/'],
+        writers: ['src/api/impl/document-access.ts'],
+        writeMembers: ['updateFeature', 'transact'],
       },
       'src/store/store.ts': STORE,
       'src/store/document-access.ts': ACCESS,
@@ -338,5 +341,138 @@ export const read = (store: Store) => store.getFeature('a');
     const root = base();
     write(root, { 'src/api/impl/document-access.ts': 'export const access = () => 1;\n' });
     expect(checkWrites({ root }).errors.join('\n')).toContain('no longer uses the Store');
+  });
+});
+
+describe('the gate of the writes to the Store', () => {
+  /** A Store with members that read and members that write */
+  const STORE = `export interface StoreView {
+  getLayer(id: string): string | undefined;
+  subscribe(listener: () => void): () => void;
+  transact<T>(fn: () => T): T;
+}
+export interface Store extends StoreView {
+  writeRows(rows: number[]): boolean;
+  setMetadata(metadata: object): boolean;
+}
+`;
+  const base = () =>
+    tree({
+      'scripts/gates/store-write-files.json': {
+        types: { 'src/store/store.ts': ['Store', 'StoreView'] },
+        files: ['src/api/impl/document-access.ts'],
+        folders: ['src/store/', 'src/api/impl/access/'],
+        writerFolders: ['src/store/'],
+        writers: ['src/api/impl/access/entry.ts'],
+        writeMembers: ['transact', 'writeRows', 'setMetadata'],
+      },
+      'src/store/store.ts': STORE,
+      // The Store writes to itself
+      'src/store/memory.ts': `import type { Store } from './store.js';
+export const self = (store: Store) => store.transact(() => store.writeRows([1]));
+`,
+      // The entry of the layer over the Store, the one file of the layer that writes to it
+      'src/api/impl/access/entry.ts': `import type { Store } from '../../../store/store.js';
+export class Entry {
+  readonly #store: Store;
+  constructor(store: Store) {
+    this.#store = store;
+  }
+  transact<T>(fn: () => T): T {
+    return this.#store.transact(fn);
+  }
+  writeRows(rows: number[]): boolean {
+    return this.#store.writeRows(rows);
+  }
+}
+`,
+      // A part of the layer that reads the Store
+      'src/api/impl/access/reads.ts': `import type { Store } from '../../../store/store.js';
+export const layerOf = (store: Store, id: string) => store.getLayer(id);
+`,
+      // The file that makes the layer: it reads the Store and subscribes to it
+      'src/api/impl/document-access.ts': `import type { Store } from '../../store/store.js';
+import { Entry } from './access/entry.js';
+export function createDocumentAccess(store: Store) {
+  const entry = new Entry(store);
+  store.subscribe(() => {});
+  return { entry, read: (id: string) => store.getLayer(id) };
+}
+`,
+    });
+
+  it('passes on the entry, the Store itself and the files of the layer that only read the Store', () => {
+    expect(checkWrites({ root: base() }).errors).toEqual([]);
+  });
+
+  it('fails when a file of the layer that is not its entry calls writeRows of the Store', () => {
+    const root = base();
+    write(root, {
+      'src/api/impl/access/rules.ts': `import type { Store } from '../../../store/store.js';
+export const put = (store: Store) => store.writeRows([1]);
+`,
+    });
+    expect(checkWrites({ root }).errors.join('\n')).toContain(
+      'src/api/impl/access/rules.ts:2: writes to the Store with writeRows (src/store/store.ts:Store)',
+    );
+  });
+
+  it('fails when the file that makes the layer writes to the Store', () => {
+    const root = base();
+    write(root, {
+      'src/api/impl/document-access.ts': `import type { Store } from '../../store/store.js';
+export function createDocumentAccess(store: Store) {
+  return { put: () => store.transact(() => store.setMetadata({})) };
+}
+`,
+    });
+    const errors = checkWrites({ root }).errors.join('\n');
+    expect(errors).toContain(
+      'src/api/impl/document-access.ts:3: writes to the Store with transact',
+    );
+    expect(errors).toContain(
+      'src/api/impl/document-access.ts:3: writes to the Store with setMetadata',
+    );
+  });
+
+  it('fails on a member that writes taken apart, picked, or read under a string', () => {
+    const root = base();
+    write(root, {
+      'src/api/impl/access/rules.ts': `import type { Store } from '../../../store/store.js';
+export const a = (store: Store) => { const { writeRows } = store; return writeRows; };
+export const b = (store: Pick<Store, 'writeRows'>) => store.writeRows([1]);
+export const c = (store: Store) => store['writeRows']([1]);
+`,
+    });
+    const errors = checkWrites({ root }).errors.join('\n');
+    expect(errors).toContain('src/api/impl/access/rules.ts:2: writes to the Store with writeRows');
+    expect(errors).toContain('src/api/impl/access/rules.ts:3: writes to the Store with writeRows');
+    expect(errors).toContain('src/api/impl/access/rules.ts:4: writes to the Store with writeRows');
+  });
+
+  it('fails on a listed entry that no longer writes to the Store', () => {
+    const root = base();
+    write(root, {
+      'src/api/impl/access/entry.ts': `import type { Store } from '../../../store/store.js';
+export const layerOf = (store: Store, id: string) => store.getLayer(id);
+`,
+    });
+    expect(checkWrites({ root }).errors.join('\n')).toContain(
+      'src/api/impl/access/entry.ts no longer writes to the Store',
+    );
+  });
+
+  it('fails on a list that names no members that write', () => {
+    const root = base();
+    write(root, {
+      'scripts/gates/store-write-files.json': {
+        types: { 'src/store/store.ts': ['Store', 'StoreView'] },
+        files: ['src/api/impl/document-access.ts'],
+        folders: ['src/store/', 'src/api/impl/access/'],
+        writerFolders: ['src/store/'],
+        writers: ['src/api/impl/access/entry.ts'],
+      },
+    });
+    expect(checkWrites({ root }).errors.join('\n')).toContain('names no members that write');
   });
 });

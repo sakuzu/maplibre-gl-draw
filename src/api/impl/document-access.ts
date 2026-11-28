@@ -120,7 +120,7 @@ import {
   MARKER_FIELDS,
   SCREEN_POINT_TYPES,
 } from './document-access/shown-rows.js';
-import { RefusedWrite } from './document-access/store-entry.js';
+import { RefusedWrite, StoreEntry } from './document-access/store-entry.js';
 import {
   type ChangeSummary,
   type ChangeWatch,
@@ -184,6 +184,8 @@ export function createDocumentAccess(
 ): InstanceDocument {
   const { tables } = store;
   const counts: WorkCounts | undefined = workCountsOf(store);
+  /** The one place the layer writes to the Store from */
+  const storeEntry = new StoreEntry(store);
 
   /**
    * What waits for the Store to have told its change to all of its listeners: the changes written
@@ -913,11 +915,8 @@ export function createDocumentAccess(
       notes.valuesBefore = change.previousValues;
     }
     askedNow = null;
-    if (wholeGeometryNow) {
-      notes.wholeGeometry = true;
-      wholeGeometryNow = false;
-    }
-    for (const rows of wholeRowsNow.splice(0)) notes.wholeRows.push(rows);
+    if (storeEntry.takeWholeGeometry()) notes.wholeGeometry = true;
+    for (const rows of storeEntry.takeWholeRows()) notes.wholeRows.push(rows);
     return notes;
   };
 
@@ -1130,51 +1129,8 @@ export function createDocumentAccess(
   // The transactions of the Store
   // ==========================================================================
 
-  /** How deep the transactions of the instance on the Store are */
-  let rowDepth = 0;
-  /**
-   * Whether the transaction of the instance open writes whole geometries (see
-   * `DocumentOperations.markWholeGeometry`): noted with its change
-   */
-  let wholeGeometryNow = false;
-  /** The rows the transaction open wrote whole geometries of (see `markWholeGeometry`) */
-  const wholeRowsNow: Int32Array[] = [];
-  let rowSource: UpdateSource = 'local';
-  /** Whether a transaction of the instance on the Store is being opened */
-  let opening = false;
-  /** Whether the transaction opened is the outermost one of the Store */
-  let openedOutermost = false;
-  /** The source of the last outermost transaction of the Store */
-  let lastOuterSource: UpdateSource | null = null;
-  /** Whether the instance wrote to the Store since its last change arrived */
-  let wroteRows = false;
-  /** A write of the instance to the Store */
-  const wrote = (): void => {
-    wroteRows = true;
-  };
-  /** What the writes of the instance touched since the last change of the Store arrived */
-  let ownRows = new Set<number>();
-  /**
-   * What the layer wrote to rows as columns since the last change of the Store arrived (null for
-   * none): those rows are read from the change, whatever the layer wrote to them in the words of
-   * the features before or after
-   */
-  let columnWrites: {
-    /** The rows written */
-    readonly rows: Set<number>;
-    /** Those brought back (a deletion written 0), read as created */
-    readonly broughtBack: Set<number>;
-    /** Where those whose place was written were before the first write of it */
-    readonly places: RowPlaces;
-  } | null = null;
-  let ownLayers = new Set<string>();
-  let ownGroups = new Set<string>();
-  let ownFiles = new Set<string>();
-  let ownMetadata = false;
-  let ownOrder = false;
   /** Whether a row of a change is read from it: not told by the layer as it wrote it */
-  const readFromChange = (ref: number): boolean =>
-    !ownRows.has(ref) || columnWrites?.rows.has(ref) === true;
+  const readFromChange = (ref: number): boolean => storeEntry.readFromChange(ref);
 
   /** Asked by the Store at the start of each outermost transaction */
   const asksValuesBefore = (change: {
@@ -1183,18 +1139,14 @@ export function createDocumentAccess(
   }): boolean => {
     // A new outermost transaction: the one the writes of the instance waited for has ended
     // without a change, and what waited is told now
-    if (awaitingRows) releaseAwaiting(lastOuterSource ?? rowSource);
+    if (awaitingRows) releaseAwaiting(storeEntry.lastOuterSource ?? storeEntry.source);
     // A write while a change is told: the positions of its moves are counted before it
     if (told && wanted()) fixMoves(told);
-    lastOuterSource = change.source;
+    const opening = storeEntry.outermostStarts(change.source);
     operationNow = change.operationId;
     askedNow = watch ? (watch.asksValues(change) ?? null) : null;
-    if (opening) {
-      openedOutermost = true;
-      // The values before of the writes of the instance only for the watcher that asks for them
-      return askedNow !== null;
-    }
-    return true;
+    // The values before of the writes of the instance only for the watcher that asks for them
+    return opening ? askedNow !== null : true;
   };
 
   /** Tells what waited for a change of the Store that did not come */
@@ -1203,64 +1155,16 @@ export function createDocumentAccess(
     awaitingRows = false;
     busDepth -= 1;
     busSource = source;
-    clearOwn();
+    storeEntry.clearMarks();
     followDocument();
     if (busDepth === 0) flush();
   };
 
-  const clearOwn = (): void => {
-    wroteRows = false;
-    ownRows = new Set();
-    columnWrites = null;
-    ownLayers = new Set();
-    ownGroups = new Set();
-    ownFiles = new Set();
-    ownMetadata = false;
-    ownOrder = false;
-  };
-
   /** Runs `fn` in a transaction of the Store, folding into one of the Store already open */
   function rowTransact<T>(fn: () => T, source: UpdateSource, options?: StoreTransactOptions): T {
-    if (rowDepth > 0) return store.transact(fn, rowSource, options);
-    const run = (): T => {
-      opening = false;
-      rowDepth += 1;
-      try {
-        return fn();
-      } finally {
-        rowDepth -= 1;
-      }
-    };
-    opening = true;
-    openedOutermost = false;
-    rowSource = source;
-    let result: T;
-    try {
-      result = store.transact(run, source, options);
-    } catch (error) {
-      const nested =
-        opening &&
-        error instanceof DrawError &&
-        error.code === 'invalidState' &&
-        lastOuterSource !== null &&
-        lastOuterSource !== source;
-      if (!nested) {
-        opening = false;
-        throw error;
-      }
-      // Inside a transaction of the Store opened from elsewhere: the writes fold into it
-      opening = false;
-      rowSource = lastOuterSource as UpdateSource;
-      result = store.transact(run, rowSource, options);
-    } finally {
-      opening = false;
-      // The change of an outermost transaction has been told: its mark goes with it
-      if (openedOutermost) {
-        wholeGeometryNow = false;
-        wholeRowsNow.length = 0;
-      }
-    }
-    if (!openedOutermost && wroteRows && !awaitingRows) {
+    const nested = storeEntry.depth > 0;
+    const result = storeEntry.transact(fn, source, options);
+    if (!nested && storeEntry.wroteInOuterTransaction() && !awaitingRows) {
       // The change of the Store comes when the transaction opened from elsewhere ends: what
       // the writes made is held back until then (once, however many writes there are)
       awaitingRows = true;
@@ -1273,53 +1177,9 @@ export function createDocumentAccess(
   // The writes the Store refuses
   // ==========================================================================
 
-  /** How many writes of the Store were refused */
-  let refusals = 0;
-  /** How many writes of the Store applied */
-  let storeWrites = 0;
-  /**
-   * The transaction that stops at the first write the Store refuses (see
-   * `transactUntilRefused`): the number of the refusals when it started
-   */
-  let stopScope: { readonly mark: number } | null = null;
-
-  /** Stops the write of the layer under way: the Store refused one of its writes */
-  const refuse = (): never => {
-    refusals += 1;
-    throw new RefusedWrite();
-  };
-
-  /**
-   * The layers being deleted (see `setLayersBeingDeleted`), and how deep the writes of their
-   * deletion are, which the mark does not refuse
-   */
-  let layersBeingDeleted: ReadonlySet<string> | null = null;
-  let deletionDepth = 0;
-
-  /**
-   * Stops the write of the layer under way, as a refusal of the Store, when it touches a layer
-   * being deleted (outside the writes of the deletion)
-   */
-  const refuseInDeletion = (...layerIds: readonly (string | undefined)[]): void => {
-    if (layersBeingDeleted === null || deletionDepth > 0) return;
-    for (const layerId of layerIds) {
-      if (layerId !== undefined && layersBeingDeleted.has(layerId)) refuse();
-    }
-  };
-
   /** The layer of a group, or undefined for no group */
   const layerOfGroup = (groupId: string | undefined): string | undefined =>
     groupId === undefined ? undefined : store.getGroup(groupId)?.layerId;
-
-  /** A write of the Store: applied, or the write of the layer stops */
-  const stored = (applied: boolean): void => {
-    if (!applied) refuse();
-    storeWrites += 1;
-    if (placeScope) placeScope.wrote = true;
-  };
-
-  /** Whether the transaction that stops at a refusal has stopped */
-  const stopped = (): boolean => stopScope !== null && refusals !== stopScope.mark;
 
   /**
    * Runs `fn` in one transaction of the instance; when it is the outermost one, the Store refused
@@ -1327,14 +1187,14 @@ export function createDocumentAccess(
    * before the refusal names nothing the Store holds)
    */
   const transactRefusable = <T>(fn: () => T, source: UpdateSource): T => {
-    const outermost = busDepth === 0 && rowDepth === 0 && !awaitingRows;
-    const mark = refusals;
-    const writes = storeWrites;
+    const outermost = busDepth === 0 && storeEntry.depth === 0 && !awaitingRows;
+    const mark = storeEntry.refusals;
+    const writes = storeEntry.applied;
     return transact(() => {
       try {
         return fn();
       } finally {
-        if (outermost && refusals !== mark && storeWrites === writes) {
+        if (outermost && storeEntry.refusals !== mark && storeEntry.applied === writes) {
           documentPending = {};
           documentFolds = newFolds();
         }
@@ -1346,36 +1206,17 @@ export function createDocumentAccess(
    * Runs one write of the layer: false when the Store refused one of its writes (what it applied
    * before is kept and told), or when the transaction that stops at a refusal has stopped
    */
-  const attempt = (fn: () => void, source: UpdateSource): boolean => {
-    if (stopped()) return false;
-    const mark = refusals;
-    try {
+  const attempt = (fn: () => void, source: UpdateSource): boolean =>
+    storeEntry.attempt(() => {
       transactRefusable(fn, source);
-    } catch (error) {
-      if (!(error instanceof RefusedWrite)) throw error;
-    }
-    return refusals === mark;
-  };
+    });
 
   /**
    * Runs `fn` as one transaction that stops at the first write the Store refuses: the writes of
    * the layer after it are not written. Null once a write was refused
    */
-  const transactUntilRefused = <T>(fn: () => T, source: UpdateSource): T | null => {
-    if (stopped()) return null;
-    const outer = stopScope;
-    const scope = { mark: refusals };
-    stopScope = scope;
-    try {
-      const value = transactRefusable(fn, source);
-      return refusals === scope.mark ? value : null;
-    } catch (error) {
-      if (error instanceof RefusedWrite) return null;
-      throw error;
-    } finally {
-      stopScope = outer;
-    }
-  };
+  const transactUntilRefused = <T>(fn: () => T, source: UpdateSource): T | null =>
+    storeEntry.untilRefused(() => transactRefusable(fn, source));
 
   /**
    * Runs one transaction of the instance: the writes, then the change they make, told once. The
@@ -1386,7 +1227,7 @@ export function createDocumentAccess(
     source: UpdateSource = 'local',
     options?: StoreTransactOptions,
   ): T {
-    if (partScope !== null || rowDepth > 0 || options?.operationId === undefined) {
+    if (partScope !== null || storeEntry.depth > 0 || options?.operationId === undefined) {
       // Inside a part: a transaction that says more parts follow makes the part one of them
       if (partScope !== null && options?.hasMoreParts === true) partScope.more = true;
       return transactOnce(fn, source, options);
@@ -1407,8 +1248,8 @@ export function createDocumentAccess(
           return rowTransact(fn, busDepth > 1 ? busSource : source, options);
         } finally {
           // What was written before a throw stays, and is told
-          if (rowDepth === 0 && !awaitingRows) {
-            clearOwn();
+          if (storeEntry.depth === 0 && !awaitingRows) {
+            storeEntry.clearMarks();
             followDocument();
           }
         }
@@ -2367,17 +2208,19 @@ export function createDocumentAccess(
     for (let i = 0; i < batches.length; i++) {
       const rows = Int32Array.from(batches[i].refs);
       const before = placesBeforeWrite(rows);
-      if (!store.writeRows({ rows, fields: batches[i].fields })) {
+      try {
+        storeEntry.writeRows({ rows, fields: batches[i].fields });
+      } catch (error) {
         // The rows of this write and of the writes after it are not written
-        for (let k = i; k < batches.length; k++) {
-          for (const ref of batches[k].refs) placeScope?.refused.add(ref);
+        if (error instanceof RefusedWrite) {
+          for (let k = i; k < batches.length; k++) {
+            for (const ref of batches[k].refs) placeScope?.refused.add(ref);
+          }
         }
-        refuse();
+        throw error;
       }
-      storeWrites += 1;
       notePlacesWritten(before);
       if (placeScope) {
-        placeScope.wrote = true;
         for (const ref of rows) placeScope.applied.add(ref);
       }
     }
@@ -2395,8 +2238,8 @@ export function createDocumentAccess(
     readonly applied: Set<number>;
     /** The rows whose places the Store refused, or that were not written after a refusal */
     readonly refused: Set<number>;
-    /** Whether a write of the Store applied */
-    wrote: boolean;
+    /** How many writes of the Store had applied when it started (a write applied after it) */
+    readonly writesBefore: number;
   }
   let placeScope: PlaceScope | null = null;
 
@@ -2416,7 +2259,7 @@ export function createDocumentAccess(
         if (id !== undefined) gone.add(id);
       }
       for (const id of gone) featureCache.delete(id);
-      if (!scope.wrote) return;
+      if (storeEntry.applied === scope.writesBefore) return;
       const features = change.features;
       if (features && gone.size > 0) {
         if (features.created) features.created = features.created.filter((f) => !gone.has(f.id));
@@ -2457,7 +2300,7 @@ export function createDocumentAccess(
       folds: newFolds(),
       applied: new Set(),
       refused: new Set(),
-      wrote: false,
+      writesBefore: storeEntry.applied,
     };
     placeScope = scope;
     let left: string[] = [];
@@ -2507,8 +2350,8 @@ export function createDocumentAccess(
     };
     if (pendingPlaces && geometry === undefined && isPlace(fields)) {
       placeWritten();
-      ownRows.add(ref);
-      wrote();
+      storeEntry.markRow(ref);
+      storeEntry.markWrote();
       const known = pendingPlaces.get(ref);
       if (known) {
         for (const [name, values] of fields) known.fields.set(name, values[0]);
@@ -2522,19 +2365,17 @@ export function createDocumentAccess(
     // A write of other values comes after the places taken
     writePendingPlaces();
     const before = fields.has('parent') || fields.has('orderKey') ? placesBeforeWrite([ref]) : null;
-    stored(
-      store.writeRows({
-        rows: Int32Array.of(ref),
-        fields,
-        ...(geometry !== undefined && {
-          geometry: geometryColumnOf([geometry], tables.getValuesPerPosition(layerOfRow(ref)) ?? 2),
-        }),
+    storeEntry.writeRows({
+      rows: Int32Array.of(ref),
+      fields,
+      ...(geometry !== undefined && {
+        geometry: geometryColumnOf([geometry], tables.getValuesPerPosition(layerOfRow(ref)) ?? 2),
       }),
-    );
+    });
     notePlacesWritten(before);
     placeWritten();
-    ownRows.add(ref);
-    wrote();
+    storeEntry.markRow(ref);
+    storeEntry.markWrote();
   };
 
   /** The layer of a row */
@@ -2632,32 +2473,32 @@ export function createDocumentAccess(
       }
       /** The layers whose rows the Store created; it refused those of the next, if any */
       const written = new Set<string>();
-      let refused = false;
+      let refused: RefusedWrite | null = null;
       for (const [layerId, inLayer] of byLayer) {
         // A feature deleted before in the change and created again with its ID takes the row it
         // had: where that row was is read before it is written again
         const again = placesBeforeWrite(rowsDeletedNow(inLayer.map((row) => row.stored.id)));
         // The IDs were found free: a Store that does not create the rows refuses them
-        const created = store.createRows({
-          ids: inLayer.map((row) => row.stored.id),
-          fields: newRowFields(
-            inLayer.map((row) => row.stored),
-            inLayer.map((row) => ({ parent: row.container, orderKey: row.key })),
-          ),
-          geometry: geometryColumnOf(
-            inLayer.map((row) => row.stored.geometry),
-            tables.getValuesPerPosition(layerId) ?? 2,
-          ),
-        });
-        if (!created) {
-          refused = true;
+        try {
+          storeEntry.createRows({
+            ids: inLayer.map((row) => row.stored.id),
+            fields: newRowFields(
+              inLayer.map((row) => row.stored),
+              inLayer.map((row) => ({ parent: row.container, orderKey: row.key })),
+            ),
+            geometry: geometryColumnOf(
+              inLayer.map((row) => row.stored.geometry),
+              tables.getValuesPerPosition(layerId) ?? 2,
+            ),
+          });
+        } catch (error) {
+          if (!(error instanceof RefusedWrite)) throw error;
+          refused = error;
           break;
         }
-        storeWrites += 1;
         notePlacesWritten(again);
-        if (placeScope) placeScope.wrote = true;
         written.add(layerId);
-        wrote();
+        storeEntry.markWrote();
       }
       for (const { stored, container, before } of rows) {
         if (!written.has(stored.layerId)) {
@@ -2666,7 +2507,7 @@ export function createDocumentAccess(
           continue;
         }
         const ref = tables.getRowRef(stored.id);
-        if (ref !== undefined) ownRows.add(ref);
+        if (ref !== undefined) storeEntry.markRow(ref);
         remember(stored);
         mergeDocument({ features: { created: [stored] } });
         if (stored.groupId !== undefined) {
@@ -2680,10 +2521,10 @@ export function createDocumentAccess(
         }
         made.push(stored);
       }
-      if (refused) refuse();
+      if (refused) throw refused;
     };
     for (const feature of features)
-      refuseInDeletion(feature.layerId, layerOfGroup(feature.groupId));
+      storeEntry.refuseInDeletion(feature.layerId, layerOfGroup(feature.groupId));
     try {
       for (const [at, feature] of features.entries()) {
         if (pendingRows?.has(feature.id) || getFeature(feature.id)) {
@@ -2749,7 +2590,7 @@ export function createDocumentAccess(
     beforeFeatureWrite?.(id);
     const previous = getFeature(id);
     if (!previous) throw new Error(`Feature with id "${id}" not found`);
-    refuseInDeletion(previous.layerId, updates.layerId, layerOfGroup(updates.groupId));
+    storeEntry.refuseInDeletion(previous.layerId, updates.layerId, layerOfGroup(updates.groupId));
     if ('layerId' in updates && updates.layerId !== previous.layerId) {
       requireLayer(updates.layerId);
     }
@@ -2835,18 +2676,20 @@ export function createDocumentAccess(
     beforeFeatureWrite?.(id);
     const feature = getFeature(id);
     if (!feature) throw new Error(`Feature with id "${id}" not found`);
-    refuseInDeletion(feature.layerId);
+    storeEntry.refuseInDeletion(feature.layerId);
     const ref = tables.getRowRef(id) as number;
     const container = feature.groupId ?? feature.layerId;
     const layerBefore = getLayer(feature.layerId);
     const groupBefore = feature.groupId !== undefined ? getGroup(feature.groupId) : undefined;
     // The ends of its container move only when it is one of them
     const atEnd = isEndKey(container, endKeys.has(container) ? rowKeyOf(ref) : undefined);
-    stored(
-      store.writeRows({ rows: Int32Array.of(ref), fields: new Map(), deleted: Uint8Array.of(1) }),
-    );
-    ownRows.add(ref);
-    wrote();
+    storeEntry.writeRows({
+      rows: Int32Array.of(ref),
+      fields: new Map(),
+      deleted: Uint8Array.of(1),
+    });
+    storeEntry.markRow(ref);
+    storeEntry.markWrote();
     if (atEnd) endKeys.delete(container);
     featureCache.delete(id);
     if (feature.groupId === undefined) layerOrderChanged(feature.layerId, layerBefore);
@@ -2864,7 +2707,7 @@ export function createDocumentAccess(
   const deleteGroupRow = (id: string): void => {
     const base = store.getGroup(id);
     if (!base) throw new Error(`Group with id "${id}" not found`);
-    refuseInDeletion(base.layerId);
+    storeEntry.refuseInDeletion(base.layerId);
     const group = getGroup(id) as Group;
     const layerId = base.layerId;
     const layerBefore = getLayer(layerId);
@@ -2892,9 +2735,9 @@ export function createDocumentAccess(
     }
     // The places taken by a write of many places under way, before the group goes
     writePendingPlaces();
-    stored(store.deleteGroup(id));
-    ownGroups.add(id);
-    wrote();
+    storeEntry.deleteGroup(id);
+    storeEntry.markGroup(id);
+    storeEntry.markWrote();
     placesWritten();
     bumpLayer(layerId);
     groupWrappers.delete(id);
@@ -2907,36 +2750,36 @@ export function createDocumentAccess(
       throw new Error(`Layer with id "${layer.id}" already exists`);
     }
     // The ID was found free: a Store that does not create the layer refuses it
-    stored(store.createLayer(storedLayerOf(layer)));
-    ownLayers.add(layer.id);
-    wrote();
+    storeEntry.createLayer(storedLayerOf(layer));
+    storeEntry.markLayer(layer.id);
+    storeEntry.markWrote();
     placesWritten();
     // The stacking order of the Store gets the layer at the front; it says so in its change
-    ownOrder = true;
+    storeEntry.markOrder();
     mergeDocument({ layers: { created: [layerOf(store.getLayer(layer.id)) as Layer] } });
   };
 
   const updateLayerRow = (id: string, updates: Partial<Layer>): void => {
     const base = store.getLayer(id);
     if (!base) throw new Error(`Layer with id "${id}" not found`);
-    refuseInDeletion(id);
+    storeEntry.refuseInDeletion(id);
     const previous = getLayer(id) as Layer;
     const fields = storedLayerOf({ ...updates, id } as Layer) as unknown as Record<string, unknown>;
     delete fields.id;
-    const mark = storeWrites;
+    const mark = storeEntry.applied;
     const told = (): void => {
-      ownLayers.add(id);
-      wrote();
+      storeEntry.markLayer(id);
+      storeEntry.markWrote();
       const layer = getLayer(id) as Layer;
       mergeDocument({ layers: { updated: [{ id, layer, previous }] } });
     };
     try {
-      stored(store.updateLayer(id, fields as Partial<PublicLayer>));
-      ownLayers.add(id);
-      wrote();
+      storeEntry.updateLayer(id, fields as Partial<PublicLayer>);
+      storeEntry.markLayer(id);
+      storeEntry.markWrote();
     } catch (error) {
       // What the Store applied before it refused a write is told
-      if (error instanceof RefusedWrite && storeWrites !== mark) told();
+      if (error instanceof RefusedWrite && storeEntry.applied !== mark) told();
       throw error;
     }
     told();
@@ -2945,7 +2788,7 @@ export function createDocumentAccess(
   const deleteLayerRow = (id: string): void => {
     const base = store.getLayer(id);
     if (!base) throw new Error(`Layer with id "${id}" not found`);
-    refuseInDeletion(id);
+    storeEntry.refuseInDeletion(id);
     const layerBefore = getLayer(id) as Layer;
     // What goes, in the order of the items: the features, and the groups their going empties
     const features = featuresOfRows(rowsOfLayer(id));
@@ -2991,17 +2834,17 @@ export function createDocumentAccess(
       const ref = tables.getRowRef(feature.id);
       if (ref !== undefined) refs.push(ref);
     }
-    stored(store.deleteLayer(id));
+    storeEntry.deleteLayer(id);
     for (const goneId of gone) featureCache.delete(goneId);
     for (const change of told) mergeDocument(change);
-    for (const ref of refs) ownRows.add(ref);
+    for (const ref of refs) storeEntry.markRow(ref);
     for (const group of goneGroups) {
-      ownGroups.add(group.id);
+      storeEntry.markGroup(group.id);
       groupWrappers.delete(group.id);
     }
-    ownLayers.add(id);
-    ownOrder = true;
-    wrote();
+    storeEntry.markLayer(id);
+    storeEntry.markOrder();
+    storeEntry.markWrote();
     placesWritten();
     bumpLayer(id);
     layerWrappers.delete(id);
@@ -3018,13 +2861,13 @@ export function createDocumentAccess(
     }
     const { layerId } = group;
     requireLayer(layerId);
-    refuseInDeletion(layerId);
+    storeEntry.refuseInDeletion(layerId);
     const layerBefore = inFrontOf === undefined ? undefined : getLayer(layerId);
     const key = inFrontOf !== undefined ? keyOfPlace(layerId, { inFrontOf }) : tailKeyOf(layerId);
     // The ID was found free: a Store that does not create the group refuses it
-    stored(store.createGroup(storedGroupOf(group, key)));
-    ownGroups.add(group.id);
-    wrote();
+    storeEntry.createGroup(storedGroupOf(group, key));
+    storeEntry.markGroup(group.id);
+    storeEntry.markWrote();
     // A new item of its layer once it holds a feature: the ends of the layer follow it
     if (inFrontOf !== undefined) keyTaken(layerId, key);
     else frontTaken(layerId, key);
@@ -3061,27 +2904,27 @@ export function createDocumentAccess(
   const updateGroupRow = (id: string, updates: Partial<Group>): void => {
     const base = store.getGroup(id);
     if (!base) throw new Error(`Group with id "${id}" not found`);
-    refuseInDeletion(base.layerId, updates.layerId);
+    storeEntry.refuseInDeletion(base.layerId, updates.layerId);
     const previous = getGroup(id) as Group;
     const fields: Record<string, unknown> = {};
     for (const key of Object.keys(updates)) {
       if (key === 'id' || key === 'layerId') continue;
       fields[key] = frozenValue((updates as Record<string, unknown>)[key]);
     }
-    const mark = storeWrites;
+    const mark = storeEntry.applied;
     const told = (): void => {
-      ownGroups.add(id);
-      wrote();
+      storeEntry.markGroup(id);
+      storeEntry.markWrote();
       const group = getGroup(id) as Group;
       mergeDocument({ groups: { updated: [{ id, group, previous }] } });
     };
     try {
       if (Object.keys(fields).length > 0) {
-        stored(store.updateGroup(id, fields as Partial<StoreGroup>));
+        storeEntry.updateGroup(id, fields as Partial<StoreGroup>);
       }
     } catch (error) {
       // What the Store applied before it refused a write is told
-      if (error instanceof RefusedWrite && storeWrites !== mark) told();
+      if (error instanceof RefusedWrite && storeEntry.applied !== mark) told();
       throw error;
     }
     told();
@@ -3100,11 +2943,11 @@ export function createDocumentAccess(
 
   /** Moves features (see `moveFeatures`), in the transaction of the caller */
   const moveFeaturesTo = (ids: readonly string[], to: MoveDestination): void => {
-    refuseInDeletion(to.kind === 'layer' ? to.layerId : undefined);
-    if (to.kind === 'group') refuseInDeletion(layerOfGroup(to.groupId));
+    storeEntry.refuseInDeletion(to.kind === 'layer' ? to.layerId : undefined);
+    if (to.kind === 'group') storeEntry.refuseInDeletion(layerOfGroup(to.groupId));
     for (const id of ids) {
       const ref = tables.getRowRef(id);
-      if (ref !== undefined) refuseInDeletion(layerOfRow(ref));
+      if (ref !== undefined) storeEntry.refuseInDeletion(layerOfRow(ref));
     }
     if (to.kind === 'layer') {
       const { layerId } = to;
@@ -3210,10 +3053,10 @@ export function createDocumentAccess(
   const moveGroups = (ids: readonly string[], layerId: string, index: number | undefined) =>
     attempt(
       () => {
-        refuseInDeletion(layerId, ...ids.map(layerOfGroup));
+        storeEntry.refuseInDeletion(layerId, ...ids.map(layerOfGroup));
         const before = getLayer(layerId);
         const keys = keysAt(layerId, ids, index);
-        const mark = storeWrites;
+        const mark = storeEntry.applied;
         /** The order of the layer, then the groups that moved */
         const told = (): void => {
           layerOrderChanged(layerId, before);
@@ -3228,7 +3071,7 @@ export function createDocumentAccess(
           });
         } catch (error) {
           // The moves the Store applied before it refused one are told
-          if (error instanceof RefusedWrite && storeWrites !== mark) told();
+          if (error instanceof RefusedWrite && storeEntry.applied !== mark) told();
           throw error;
         }
         told();
@@ -3242,9 +3085,9 @@ export function createDocumentAccess(
     if (!group) return;
     const previous = getGroup(id) as Group;
     if (group.layerId === layerId) {
-      stored(store.updateGroup(id, { orderKey: key }));
-      ownGroups.add(id);
-      wrote();
+      storeEntry.updateGroup(id, { orderKey: key });
+      storeEntry.markGroup(id);
+      storeEntry.markWrote();
       placesWritten();
       return;
     }
@@ -3253,13 +3096,13 @@ export function createDocumentAccess(
     // Its features move with it, each told
     const memberIds = memberIdsOf(id);
     const members = memberIds.map((memberId) => getFeature(memberId) as Feature);
-    stored(store.updateGroup(id, { layerId, orderKey: key }));
-    ownGroups.add(id);
-    wrote();
+    storeEntry.updateGroup(id, { layerId, orderKey: key });
+    storeEntry.markGroup(id);
+    storeEntry.markWrote();
     placesWritten();
     for (const memberId of memberIds) {
       const ref = tables.getRowRef(memberId);
-      if (ref !== undefined) ownRows.add(ref);
+      if (ref !== undefined) storeEntry.markRow(ref);
     }
     layerOrderChanged(source, sourceBefore);
     for (const member of members) {
@@ -3308,7 +3151,7 @@ export function createDocumentAccess(
   ): Int32Array => {
     const { rows } = values;
     if (rows.length === 0) return new Int32Array(0);
-    refuseInDeletion(layerId);
+    storeEntry.refuseInDeletion(layerId);
     // The edit being written in parts is applied first to the rows written
     for (let i = 0; i < rows.length; i++) {
       const id = tables.getRowId(rows[i]);
@@ -3325,7 +3168,7 @@ export function createDocumentAccess(
       if (i > 0 && parent === lastParent) continue;
       lastParent = parent;
       if (typeof parent !== 'string' || parent === layerId) continue;
-      refuseInDeletion(store.getLayer(parent) ? parent : layerOfGroup(parent));
+      storeEntry.refuseInDeletion(store.getLayer(parent) ? parent : layerOfGroup(parent));
     }
     const keep: number[] = [];
     for (let i = 0; i < rows.length; i++) {
@@ -3375,24 +3218,22 @@ export function createDocumentAccess(
       for (const key of keys) keyTaken(layerId, key);
     }
     // Read from the change of the Store, as a change written to it directly
-    stored(store.writeRows(write));
-    columnWrites ??= { rows: new Set(), broughtBack: new Set(), places: newRowPlaces() };
-    const { broughtBack, places } = columnWrites;
-    for (const ref of write.rows) columnWrites.rows.add(ref);
+    storeEntry.writeRows(write);
+    storeEntry.markColumnRows(write.rows);
     if (write.fields.has('parent') || write.fields.has('orderKey')) {
       const keysNow = now.get('orderKey') ?? [];
       for (let k = 0; k < write.rows.length; k++) {
         const ref = write.rows[k];
         const parent = String(parentsNow[keep[k]]);
         const key = String(keysNow[keep[k]] ?? '');
-        notePlaceBefore(places, ref, tables.getRowId(ref) ?? '', parent, key);
+        storeEntry.markColumnPlace(ref, tables.getRowId(ref) ?? '', parent, key);
       }
     }
     const deleted = write.deleted;
     if (deleted) {
       const marks = write.written?.get('deleted');
       for (let k = 0; k < write.rows.length; k++) {
-        if (deleted[k] === 0 && marks?.[k] !== 0) broughtBack.add(write.rows[k]);
+        if (deleted[k] === 0 && marks?.[k] !== 0) storeEntry.markBroughtBack(write.rows[k]);
       }
     }
     return write.rows;
@@ -3400,7 +3241,7 @@ export function createDocumentAccess(
 
   /** Puts a group in a layer under a key (see `DocumentMoves.placeGroup`) */
   const placeGroupNow = (group: Group, layerId: string, key: string): void => {
-    refuseInDeletion(layerId, layerOfGroup(group.id));
+    storeEntry.refuseInDeletion(layerId, layerOfGroup(group.id));
     if (!store.getLayer(layerId)) throw new Error(`Layer with id "${layerId}" not found`);
     const layerBefore = getLayer(layerId);
     if (store.getGroup(group.id)) {
@@ -3412,9 +3253,9 @@ export function createDocumentAccess(
       }
       return;
     }
-    stored(store.createGroup(storedGroupOf({ ...group, layerId }, key)));
-    ownGroups.add(group.id);
-    wrote();
+    storeEntry.createGroup(storedGroupOf({ ...group, layerId }, key));
+    storeEntry.markGroup(group.id);
+    storeEntry.markWrote();
     keyTaken(layerId, key);
     bumpLayer(layerId);
     mergeDocument({ groups: { created: [groupOf(store.getGroup(group.id)) as Group] } });
@@ -3535,9 +3376,10 @@ export function createDocumentAccess(
           if (backFrom.deleted[i] !== 0) wasDeleted.add(backFrom.rows[i]);
         }
       }
-      const broughtBack = columnWrites?.broughtBack;
-      if ((broughtBack && broughtBack.size > 0) || wasDeleted.size > 0) {
-        const back = updatedRefs.filter((ref) => broughtBack?.has(ref) || wasDeleted.has(ref));
+      if (storeEntry.anyBroughtBack || wasDeleted.size > 0) {
+        const back = updatedRefs.filter(
+          (ref) => storeEntry.isBroughtBack(ref) || wasDeleted.has(ref),
+        );
         if (back.length > 0) {
           const backSet = new Set(back);
           updatedRefs = updatedRefs.filter((ref) => !backSet.has(ref));
@@ -3638,7 +3480,7 @@ export function createDocumentAccess(
             notePlaceBefore(placedBefore, updatedRefs[i], id, String(parent), String(key ?? ''));
             continue;
           }
-          const places = columnWrites?.places;
+          const places = storeEntry.columnPlaces;
           const over = places?.at.get(updatedRefs[i]);
           if (!places || over === undefined) continue;
           const { containers, keys } = places;
@@ -3725,13 +3567,13 @@ export function createDocumentAccess(
     const layers: NonNullable<StoreChange['layers']> = {};
     const groups: NonNullable<StoreChange['groups']> = {};
     for (const layer of change.layers?.created ?? []) {
-      if (ownLayers.has(layer.id)) continue;
+      if (storeEntry.ownsLayer(layer.id)) continue;
       bumpLayer(layer.id);
       if (!layers.created) layers.created = [];
       layers.created.push(layerOf(layer) as Layer);
     }
     for (const entry of change.layers?.updated ?? []) {
-      if (ownLayers.has(entry.id)) continue;
+      if (storeEntry.ownsLayer(entry.id)) continue;
       touchedLayers.delete(entry.id);
       const previous = layerWrappers.get(entry.id)?.layer ?? (layerOf(entry.previous) as Layer);
       bumpLayer(entry.id);
@@ -3743,7 +3585,7 @@ export function createDocumentAccess(
       });
     }
     for (const layer of change.layers?.deleted ?? []) {
-      if (ownLayers.has(layer.id)) continue;
+      if (storeEntry.ownsLayer(layer.id)) continue;
       const gone = layerWrappers.get(layer.id)?.layer ?? (layerOf(layer) as Layer);
       // A layer deleted with its items loses them first, as the instance tells its own deletion
       if (touchedLayers.delete(layer.id)) {
@@ -3757,7 +3599,7 @@ export function createDocumentAccess(
     }
     if (
       change.layers?.orderChanged &&
-      !ownOrder &&
+      !storeEntry.ownsOrder &&
       !(change.layers.created?.length || change.layers.deleted?.length)
     ) {
       layers.orderChanged = {
@@ -3766,7 +3608,7 @@ export function createDocumentAccess(
       };
     }
     for (const layerId of touchedLayers) {
-      if (ownLayers.has(layerId)) continue;
+      if (storeEntry.ownsLayer(layerId)) continue;
       const previous = layerWrappers.get(layerId)?.layer;
       bumpLayer(layerId);
       const layer = getLayer(layerId);
@@ -3776,7 +3618,7 @@ export function createDocumentAccess(
       }
     }
     for (const group of change.groups?.created ?? []) {
-      if (ownGroups.has(group.id)) continue;
+      if (storeEntry.ownsGroup(group.id)) continue;
       // The features it was created with are told with its creation
       touchedGroups.delete(group.id);
       bumpGroup(group.id);
@@ -3785,7 +3627,7 @@ export function createDocumentAccess(
       groups.created.push(groupOf(group) as Group);
     }
     for (const entry of change.groups?.updated ?? []) {
-      if (ownGroups.has(entry.id)) continue;
+      if (storeEntry.ownsGroup(entry.id)) continue;
       if (onlyKeyOfGroup(entry.group, entry.previous)) {
         // A group that took another place among the items of its layer
         reordered.add(entry.group.layerId);
@@ -3804,7 +3646,7 @@ export function createDocumentAccess(
       });
     }
     for (const group of change.groups?.deleted ?? []) {
-      if (ownGroups.has(group.id)) continue;
+      if (storeEntry.ownsGroup(group.id)) continue;
       const gone = groupWrappers.get(group.id)?.group ?? (groupOf(group) as Group);
       // A group deleted with its features loses them first
       if (touchedGroups.delete(group.id) && emptiedGroups.has(group.id)) {
@@ -3817,7 +3659,7 @@ export function createDocumentAccess(
       groups.deleted.push(gone);
     }
     for (const groupId of touchedGroups) {
-      if (ownGroups.has(groupId)) continue;
+      if (storeEntry.ownsGroup(groupId)) continue;
       const previous = groupWrappers.get(groupId)?.group;
       bumpGroup(groupId);
       const group = getGroup(groupId);
@@ -3840,7 +3682,7 @@ export function createDocumentAccess(
       }
     }
     foreignPlaces = noted;
-    if (change.metadata && !ownMetadata) {
+    if (change.metadata && !storeEntry.ownsMetadata) {
       out.metadata = {
         metadata: { ...change.metadata.metadata },
         previous: { ...change.metadata.previous },
@@ -3849,13 +3691,13 @@ export function createDocumentAccess(
     if (change.files) {
       const files: NonNullable<StoreChange['files']> = {};
       for (const file of change.files.created ?? []) {
-        if (!ownFiles.has(file.id)) {
+        if (!storeEntry.ownsFile(file.id)) {
           if (!files.created) files.created = [];
           files.created.push(file);
         }
       }
       for (const file of change.files.deleted ?? []) {
-        if (!ownFiles.has(file.id)) {
+        if (!storeEntry.ownsFile(file.id)) {
           if (!files.deleted) files.deleted = [];
           files.deleted.push(file);
         }
@@ -3978,12 +3820,12 @@ export function createDocumentAccess(
       followMarkers(change);
       rowsLeaveIterators(change);
       rowsLeaveSets(change);
-      const own = wroteRows;
+      const own = storeEntry.wroteRows;
       const foreign = changeFromRows(change);
       let places = foreignPlaces;
       foreignPlaces = null;
       forgetEndKeys(change, foreign);
-      clearOwn();
+      storeEntry.clearMarks();
       // What the change of the Store says besides its rows, with the change it belongs to
       const rowNotes = notesOfRows(change);
       // Where the rows it deleted were, while they are read by their references
@@ -4221,9 +4063,9 @@ export function createDocumentAccess(
     setLayerOrder: (order: string[]) =>
       write(() => {
         const previous = [...store.getLayerOrder()];
-        stored(store.setLayerOrder(order));
-        ownOrder = true;
-        wrote();
+        storeEntry.setLayerOrder(order);
+        storeEntry.markOrder();
+        storeEntry.markWrote();
         mergeDocument({
           layers: { orderChanged: { order: [...store.getLayerOrder()], previous } },
         });
@@ -4234,26 +4076,26 @@ export function createDocumentAccess(
     createFile: (file: FileData) =>
       write(() => {
         if (store.getFile(file.id)) throw new Error(`File with id "${file.id}" already exists`);
-        stored(store.createFile(frozenValue({ ...file })));
-        ownFiles.add(file.id);
-        wrote();
+        storeEntry.createFile(frozenValue({ ...file }));
+        storeEntry.markFile(file.id);
+        storeEntry.markWrote();
         mergeDocument({ files: { created: [store.getFile(file.id) as FileData] } });
       }),
     deleteFile: (id: string) =>
       write(() => {
         const file = store.getFile(id);
         if (!file) throw new Error(`File with id "${id}" not found`);
-        stored(store.deleteFile(id));
-        ownFiles.add(id);
-        wrote();
+        storeEntry.deleteFile(id);
+        storeEntry.markFile(id);
+        storeEntry.markWrote();
         mergeDocument({ files: { deleted: [file] } });
       }),
     setMetadata: (metadata: Partial<Metadata>) =>
       write(() => {
         const previous = { ...store.getMetadata() } as Metadata;
-        stored(store.setMetadata(frozenValue({ ...metadata })));
-        ownMetadata = true;
-        wrote();
+        storeEntry.setMetadata(frozenValue({ ...metadata }));
+        storeEntry.markMetadata();
+        storeEntry.markWrote();
         mergeDocument({
           metadata: { metadata: { ...store.getMetadata() } as Metadata, previous },
         });
@@ -4270,8 +4112,8 @@ export function createDocumentAccess(
       transactUntilRefused(fn, source ?? (busDepth > 0 ? busSource : 'local')),
 
     // What the operations written in parts read, and the call before a write
-    currentOperationId: () => (rowDepth > 0 ? operationNow : undefined),
-    currentSource: () => (rowDepth > 0 ? rowSource : undefined),
+    currentOperationId: () => (storeEntry.depth > 0 ? operationNow : undefined),
+    currentSource: () => (storeEntry.depth > 0 ? storeEntry.source : undefined),
     setBeforeFeatureWrite(before: ((id: string) => void) | null) {
       beforeFeatureWrite = before;
     },
@@ -4279,23 +4121,11 @@ export function createDocumentAccess(
       partsTold.clear();
       goneInParts.clear();
     },
-    setLayersBeingDeleted(ids: ReadonlySet<string> | null) {
-      layersBeingDeleted = ids;
-    },
-    asLayerDeletion<T>(fn: () => T): T {
-      deletionDepth += 1;
-      try {
-        return fn();
-      } finally {
-        deletionDepth -= 1;
-      }
-    },
-    isLayerBeingDeleted: (id: string) => layersBeingDeleted?.has(id) === true,
-    markWholeGeometry(rows?: Int32Array) {
-      if (rowDepth === 0) return;
-      if (rows === undefined) wholeGeometryNow = true;
-      else if (rows.length > 0) wholeRowsNow.push(rows.slice());
-    },
+    setLayersBeingDeleted: (ids: ReadonlySet<string> | null) =>
+      storeEntry.setLayersBeingDeleted(ids),
+    asLayerDeletion: <T>(fn: () => T): T => storeEntry.asLayerDeletion(fn),
+    isLayerBeingDeleted: (id: string) => storeEntry.isLayerBeingDeleted(id),
+    markWholeGeometry: (rows?: Int32Array) => storeEntry.markWholeGeometry(rows),
 
     // The reads by position
     countItems: (layerId: string) => tables.get(layerId)?.itemCount ?? 0,
