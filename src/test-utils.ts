@@ -327,7 +327,7 @@ export const NO_LOCKS = Object.freeze({
  * The shapes as they are drawn with the sketches given, for the features of the built-in types
  * (no feature type registered), none of them locked
  */
-export function testDrawnShapes(sketches = new Sketches()) {
+export function testDrawnShapes(sketches = new Sketches(NO_LOCKS.membersOf)) {
   return createDrawnShapes({ sketches, fieldsOf: builtInFields, ...NO_LOCKS });
 }
 

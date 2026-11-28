@@ -27,7 +27,7 @@
 import type { InstanceDocument } from '../../store/document-access.js';
 import { type InteractionGateStore, isFeatureLocked } from '../../store/lock.js';
 import type { Feature, Selection } from '../../store/types.js';
-import { type MembersDocument, selectedMembersOf } from '../sketch/selected-members.js';
+import { type MembersDocument, membersOf } from '../sketch/selected-members.js';
 import type { ManySelection } from './bulk-selection.js';
 import { getSelectedFeatureIdSet, type SelectionDocument } from './helper.js';
 
@@ -108,7 +108,8 @@ export function selectionDragOf(
 
 /**
  * The IDs of the features of a selection that are not locked (by themselves, by their groups or
- * by their layers), in the order of the selection, read from the rows without a feature made:
+ * by their layers), read from the rows without a feature made (those of a selection of features
+ * in its order, the members of groups or layers in the order of the rows):
  * the features a drag of a selection of many moves, as drag.started names them
  *
  * @internal
@@ -119,12 +120,13 @@ export function movingIdsOf(
 ): string[] {
   const ids: string[] = [];
   if (selection.type === null) return ids;
-  const selected =
+  // In the order of the selection for a selection of features, of the rows otherwise
+  const listed =
     selection.type === 'feature'
-      ? selection.ids
-      : selectedMembersOf(document)(selection.type, selection.ids);
+      ? selection.ids.iterate()
+      : membersOf(document, selection.type, selection.ids).iterateRows();
   const tables = document.getTables();
-  for (const id of selected.iterate()) {
+  for (const id of listed) {
     const ref = tables.getRowRef(id);
     if (ref !== undefined && !document.isRowLocked(ref)) ids.push(id);
   }

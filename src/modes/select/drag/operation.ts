@@ -31,8 +31,8 @@ import type { IntermediateWrites } from './intermediate-writes.js';
 export type DragStore = EngineModeContext['store'];
 
 /**
- * The selection scope of the draw instance the drag belongs to (the resize and rotate
- * strategies of custom types, and the auxiliary handle providers). Null before a drag starts
+ * The selection scope of the draw instance the drag belongs to (the tile size and the boxes of
+ * the custom types, and the auxiliary handle providers). Null before a drag starts
  */
 export type DragScope = EngineModeContext['selectionScope'] | null;
 

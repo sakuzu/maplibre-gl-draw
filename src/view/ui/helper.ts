@@ -8,8 +8,9 @@
  */
 
 import type { IdSet } from '../../api/model.js';
-import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
+import type { DocumentAccess } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
+import { type MembersDocument, membersOf } from '../sketch/selected-members.js';
 import type { BoundingBoxCoords, SelectionExtensionRegistry } from './selection-ui/index.js';
 import {
   computeBoundingBox,
@@ -19,17 +20,9 @@ import {
 
 /**
  * What the selection is read from: the layer over the Store, with its reads of the features of a
- * group and of a layer, and of the place of a feature
+ * group and of a layer (`MembersDocument`)
  */
-export type SelectionDocument = DocumentAccess &
-  Pick<
-    InstanceDocument,
-    | 'countGroupFeatures'
-    | 'listGroupFeatureIds'
-    | 'countFeatures'
-    | 'iterateFeatures'
-    | 'getFeaturePlace'
-  >;
+export type SelectionDocument = DocumentAccess & MembersDocument;
 
 /**
  * The features the current selection covers, read without an array of their IDs: the selection
@@ -56,9 +49,8 @@ export function getSelectedFeatureIds(store: SelectionDocument): readonly string
 /**
  * The features the current selection covers, as `getSelectedFeatureIds` resolves them, read
  * without an array of their IDs: the set of the selection itself for a feature selection, and the
- * members of the groups or the layers selected otherwise. The members are counted by the reads
- * that count, a feature is one of them by its place (its group or its layer), and they are listed
- * only when they are iterated, as the document is then.
+ * members of the groups or the layers selected otherwise, read as `membersOf` reads them (in
+ * stacking order, as the document is when they are iterated).
  *
  * @internal
  */
@@ -68,9 +60,8 @@ export function getSelectedFeatureIdSet(store: SelectionDocument): SelectedFeatu
     case 'feature':
       return selection.ids;
     case 'group':
-      return membersOfGroups(store, selection.ids);
     case 'layer':
-      return featuresOfLayers(store, selection.ids);
+      return membersOf(store, selection.type, selection.ids);
     default:
       return NO_FEATURES;
   }
@@ -82,54 +73,6 @@ const NO_FEATURES: SelectedFeatureIds = Object.freeze({
   has: () => false,
   iterate: () => [][Symbol.iterator](),
 });
-
-/** The members of the groups selected */
-function membersOfGroups(store: SelectionDocument, groupIds: IdSet): SelectedFeatureIds {
-  return {
-    count: () => {
-      let count = 0;
-      for (const id of groupIds.iterate()) count += store.countGroupFeatures(id);
-      return count;
-    },
-    has: (id) => {
-      const groupId = store.getFeaturePlace(id)?.groupId;
-      return groupId !== undefined && groupIds.has(groupId);
-    },
-    *iterate() {
-      for (const id of groupIds.iterate()) {
-        yield* store.listGroupFeatureIds(id, 0, store.countGroupFeatures(id));
-      }
-    },
-  };
-}
-
-/**
- * The features of the layers selected, each layer in stacking order (the members of its groups at
- * their place)
- */
-function featuresOfLayers(store: SelectionDocument, layerIds: IdSet): SelectedFeatureIds {
-  return {
-    count: () => {
-      let count = 0;
-      for (const layerId of layerIds.iterate()) {
-        if (store.getLayer(layerId)) count += store.countFeatures({ layerId });
-      }
-      return count;
-    },
-    has: (id) => {
-      const layerId = store.getFeaturePlace(id)?.layerId;
-      return (
-        layerId !== undefined && layerIds.has(layerId) && store.getLayer(layerId) !== undefined
-      );
-    },
-    *iterate() {
-      for (const layerId of layerIds.iterate()) {
-        if (!store.getLayer(layerId)) continue;
-        for (const feature of store.iterateFeatures({ layerId })) yield feature.id;
-      }
-    },
-  };
-}
 
 /**
  * Obtain the selected features (a group / layer selection is resolved to its members)

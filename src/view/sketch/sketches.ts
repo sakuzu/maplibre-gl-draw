@@ -141,7 +141,7 @@ const NO_FEATURES: TargetSet = Object.freeze({
  * The IDs of a target as a set: the set given, a set of the IDs of an array, the set of the
  * features of a selection of features, or the members `members` reads of its groups or its layers
  */
-function setOf(target: SketchTarget, members: SketchMembers | undefined): TargetSet {
+function setOf(target: SketchTarget, members: SketchMembers): TargetSet {
   if (Array.isArray(target)) {
     const ids = new Set(target as readonly string[]);
     return { has: (id) => ids.has(id), iterate: () => ids.values() };
@@ -150,7 +150,6 @@ function setOf(target: SketchTarget, members: SketchMembers | undefined): Target
   const { selected } = target as SelectedTarget;
   if (selected.type === 'feature') return selected.ids;
   if (selected.type === null) return NO_FEATURES;
-  if (!members) throw new Error('The sketches read no member of a group or a layer');
   return members(selected.type, selected.ids);
 }
 
@@ -175,14 +174,11 @@ export class Sketches {
   readonly #entries: Entry[] = [];
   readonly #listeners = new Set<SketchesListener>();
   /** What reads the members of the groups and the layers a target selects */
-  readonly #members: SketchMembers | undefined;
+  readonly #members: SketchMembers;
   #revision = 0;
 
-  /**
-   * @param members - What reads the features of the groups and the layers of a selection; a
-   *   target of a selection of groups or layers throws without it
-   */
-  constructor(members?: SketchMembers) {
+  /** @param members - What reads the features of the groups and the layers of a selection */
+  constructor(members: SketchMembers) {
     this.#members = members;
   }
 

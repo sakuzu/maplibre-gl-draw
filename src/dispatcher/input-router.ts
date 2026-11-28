@@ -288,7 +288,7 @@ export function createInputRouter(deps: InputRouterDeps): InputRouter {
         ? { featureId: dragState.activeFeatureId, vertex: dragState.activeVertex }
         : undefined;
 
-    const excludeFeatureIds = drawn && !context.sketches.empty ? drawn.moving : undefined;
+    const excludeFeatureIds = drawn?.moving;
 
     const preferFeature = modeManager.getHandler()?.getSnapPreference?.() ?? undefined;
 
