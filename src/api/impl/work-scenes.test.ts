@@ -255,6 +255,9 @@ describe(WORK_SCENES.dragFrame, () => {
     settle(instance);
     const at = pointOf(instance);
     instance.input.click(at);
+    // The pointer is not snapped, so that the frame draws the drag alone (on the grid of 10,000
+    // points it lands on a point, which draws the mark of the snap)
+    instance.draw.options.update({ snapping: { enabled: false } });
     // The draw calls of a frame of the selection before the drag
     const still = frameDraws(instance);
     const drag = createSyntheticDrag(instance.engine);
@@ -321,10 +324,10 @@ describe(WORK_SCENES.dragFrame, () => {
     expectNotProportional((size) => scene(size).objectsCreated, 'the objects made');
   });
 
-  it('adds as many draw calls to the frame for a move of one feature', () => {
-    expectNotProportional((size) => scene(size).addedDraws, 'the draw calls added', {
-      zero: true,
-    });
+  it('adds no draw call to the frame for a move of one feature', () => {
+    for (const size of [WORK_SIZES.small, WORK_SIZES.large]) {
+      expect(scene(size).addedDraws, `the draw calls added at ${size}`).toBe(0);
+    }
   });
 });
 

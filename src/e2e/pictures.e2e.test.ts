@@ -1050,20 +1050,6 @@ for (const map of DRAG_MAPS) {
 
     beforeAll(async () => {
       page = await openDragPage(map);
-      // The frames of the selection drawn with nothing too: while it turns, the frame is the one it
-      // started with turned, and once written the box of the features turned
-      await page.evaluate(() => {
-        const { draw } = window as unknown as E2EWindow;
-        draw.options.update({
-          selectionStyle: {
-            ...draw.options.get().selectionStyle,
-            boundingBox: {
-              stroke: { width: 2, color: '#ff2d55', opacity: 0, lineStyle: 'solid' },
-              margin: 10,
-            },
-          },
-        });
-      });
     }, browserTimeout(90_000));
 
     afterAll(async () => {
@@ -1074,6 +1060,24 @@ for (const map of DRAG_MAPS) {
       it(`${scene.name}: the features are drawn where the write lands them, while it is dragged`, {
         timeout: browserTimeout(60_000),
       }, async () => {
+        // While it turns, the frame of the selection is the one it started with turned, and once
+        // written the box of the features turned: the frames are drawn with nothing for a
+        // rotation. Those of a resize are drawn from the shapes as drawn, and compared
+        await page.evaluate(
+          (opacity) => {
+            const { draw } = window as unknown as E2EWindow;
+            draw.options.update({
+              selectionStyle: {
+                ...draw.options.get().selectionStyle,
+                boundingBox: {
+                  stroke: { width: 2, color: '#ff2d55', opacity, lineStyle: 'solid' },
+                  margin: 10,
+                },
+              },
+            });
+          },
+          scene.kind === 'rotate' ? 0 : 1,
+        );
         await take(page, { document: scene.document, calls: [] });
         await page.evaluate((selected) => {
           const w = window as unknown as E2EWindow & { e2eChanges?: number };
