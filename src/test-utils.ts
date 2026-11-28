@@ -73,9 +73,11 @@ import type {
   StoreGroup,
 } from './store/built-in/types.js';
 import type { InstanceDocument } from './store/document-access.js';
+import { isFeatureLocked } from './store/lock.js';
 import type { ClientState } from './store/memory/ui-state.js';
 import type { FileData, Metadata } from './store/types.js';
 import { createDrawnShapes } from './view/sketch/drawn-shapes.js';
+import { selectedMembersOf } from './view/sketch/selected-members.js';
 import { Sketches } from './view/sketch/sketches.js';
 import type { TerrainContext } from './view/terrain/context.js';
 import { createSelectionExtensionRegistry } from './view/ui/selection-ui/extension-registry.js';
@@ -284,9 +286,17 @@ export function testFeatureBulk(edits: BulkEdits) {
  */
 export function selectDragParts(store: InstanceDocument, rows: RowStore) {
   const bulkEdits = createBulkEdits(store, rows);
-  const sketches = new Sketches();
+  const sketches = new Sketches(selectedMembersOf(store));
   connectSketchWrites(store, sketches);
-  return { bulkEdits, transforms: testFeatureBulk(bulkEdits).transforms, sketches };
+  // The shapes as they are drawn, with the locks of the document
+  const drawn = createDrawnShapes({
+    sketches,
+    fieldsOf: builtInFields,
+    isRowLocked: (ref) => store.isRowLocked(ref),
+    isFeatureLocked: (feature) => isFeatureLocked(feature, store),
+    rowOf: (id) => store.getTables().getRowRef(id),
+  });
+  return { bulkEdits, transforms: testFeatureBulk(bulkEdits).transforms, sketches, drawn };
 }
 
 /**
@@ -298,12 +308,19 @@ export const builtInFields: FieldsResolver = createFieldsResolver({
   featureOf: () => undefined,
 });
 
+/** The locks the shapes as they are drawn read, for features none of which is locked */
+export const NO_LOCKS = Object.freeze({
+  isRowLocked: (): boolean => false,
+  isFeatureLocked: (): boolean => false,
+  rowOf: (): number | undefined => undefined,
+});
+
 /**
  * The shapes as they are drawn with the sketches given, for the features of the built-in types
- * (no feature type registered)
+ * (no feature type registered), none of them locked
  */
 export function testDrawnShapes(sketches = new Sketches()) {
-  return createDrawnShapes({ sketches, fieldsOf: builtInFields });
+  return createDrawnShapes({ sketches, fieldsOf: builtInFields, ...NO_LOCKS });
 }
 
 /**

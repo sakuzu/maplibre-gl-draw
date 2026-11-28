@@ -23,9 +23,12 @@ import { geometryFromCoordinates } from '../shared/utils/coordinates.js';
 import { createSnapService } from '../snapping/service.js';
 import type { SnapContext, SnapService } from '../snapping/types.js';
 import type { InstanceDocument } from '../store/document-access.js';
+import { isFeatureLocked } from '../store/lock.js';
 import { RBushSpatialIndex } from '../store/spatial/spatial-index.js';
 import type { Feature, Layer } from '../store/types.js';
-import { createTestDocument } from '../test-utils.js';
+import { builtInFields, createTestDocument } from '../test-utils.js';
+import { createDrawnShapes } from '../view/sketch/drawn-shapes.js';
+import { Sketches } from '../view/sketch/sketches.js';
 import { createInputRouter } from './input-router.js';
 import type {
   DragNormalizedEvent,
@@ -107,6 +110,20 @@ let spatialIndex: RBushSpatialIndex;
 let normalizer: FakeNormalizer;
 let mode: RecordingMode;
 let snapService: SnapService;
+/** The sketches of the instance: a drag of the selection draws its features moved with one */
+let sketches: Sketches;
+
+/** Draws features moved by a sketch, as a drag of the selection does while it goes on */
+function sketchMove(ids: string[]): void {
+  sketches.put({
+    id: 'drag',
+    edit: {
+      kind: 'transform',
+      target: ids,
+      operation: { kind: 'translate', from: [0, 0], to: [0, 0] },
+    },
+  });
+}
 
 function makeMouseEvent(
   type: MouseNormalizedEvent['type'],
@@ -175,7 +192,7 @@ function startRouter(
   const modeManager = {
     getHandler: () => mode,
   } as unknown as ModeManager;
-  const context = { store, map } as unknown as EngineModeContext;
+  const context = { store, map, sketches } as unknown as EngineModeContext;
 
   const router = createInputRouter({
     normalizer: normalizer as unknown as Parameters<typeof createInputRouter>[0]['normalizer'],
@@ -183,6 +200,13 @@ function startRouter(
     context,
     map,
     snapService,
+    drawn: createDrawnShapes({
+      sketches,
+      fieldsOf: builtInFields,
+      isRowLocked: (ref) => store.isRowLocked(ref),
+      isFeatureLocked: (feature) => isFeatureLocked(feature, store),
+      rowOf: (id) => store.getTables().getRowRef(id),
+    }),
     displayInteractions,
     notifyMapClick,
   });
@@ -224,6 +248,7 @@ function emit<K extends keyof NormalizedEventMap>(event: NormalizedEventMap[K]):
 
 beforeEach(() => {
   store = createTestDocument();
+  sketches = new Sketches();
   spatialIndex = new RBushSpatialIndex();
   const layer: Layer = {
     id: 'l1',
@@ -277,7 +302,8 @@ describe('Snapping of InputRouter', () => {
   it('does not snap to the feature being moved during a move drag (no pull-back)', () => {
     putFeature('p1', 'Point', TARGET);
     startRouter();
-    store.setDragState({ operation: 'move', movingFeatureIds: ['p1'] });
+    store.setDragState({ operation: 'move' });
+    sketchMove(['p1']);
 
     const cursor = nearTarget(3);
     normalizer.emit(makeDragMoveEvent(cursor.lng, cursor.lat));
@@ -289,7 +315,8 @@ describe('Snapping of InputRouter', () => {
     putFeature('p1', 'Point', TARGET);
     putFeature('p2', 'Point', [TARGET[0] + 0.05, TARGET[1]]);
     startRouter();
-    store.setDragState({ operation: 'move', movingFeatureIds: ['p2'] });
+    store.setDragState({ operation: 'move' });
+    sketchMove(['p2']);
 
     const cursor = nearTarget(3);
     normalizer.emit(makeDragMoveEvent(cursor.lng, cursor.lat));

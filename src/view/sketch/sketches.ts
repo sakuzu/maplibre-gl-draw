@@ -17,8 +17,11 @@
  *   operation that writes it updated is drawn as the document holds it, so that it neither moves
  *   twice nor goes back while the parts of the write arrive. What was written is read from the
  *   changes of the document (`noteChange`), and nothing else.
- * - The features are named by a set of IDs: no copy per feature is made of them, and a sketch
- *   added again with the same set reads nothing of it.
+ * - The features are named by a set of IDs, or by a selection of this client (its features, the
+ *   members of its groups or the features of its layers, as the document holds them when they are
+ *   read): no copy per feature is made of them, and a sketch added again with the same target
+ *   reads nothing of it. Which features a group or a layer holds is read from the document
+ *   (`SketchMembers`); nothing else of the document is read here.
  *
  * The listeners are told the features whose drawing changed, each time a sketch is added,
  * replaced or removed.
@@ -27,14 +30,39 @@
  */
 
 import type { IdSet } from '../../api/model.js';
-import type { TransformOperation } from '../../shared/types/model.js';
+import type { Selection, TransformOperation } from '../../shared/types/model.js';
 
 /**
- * The features a sketch draws: IDs, or a set of IDs
+ * The features a selection of this client names, as the drag of the select mode moves them: the
+ * selection read when the drag started (the same value its write is given)
  *
  * @internal
  */
-export type SketchTarget = readonly string[] | IdSet;
+export interface SelectedTarget {
+  readonly selected: Selection;
+}
+
+/**
+ * The features a sketch draws: IDs, a set of IDs, or those of a selection
+ *
+ * @internal
+ */
+export type SketchTarget = readonly string[] | IdSet | SelectedTarget;
+
+/**
+ * The IDs of a target, read as a set: whether one is there, and the IDs one at a time
+ *
+ * @internal
+ */
+export type TargetSet = Pick<IdSet, 'has' | 'iterate'>;
+
+/**
+ * What reads the features of the groups or of the layers of a selection from the document, as a
+ * set: a feature is one of them by its place now, and they are listed when they are iterated
+ *
+ * @internal
+ */
+export type SketchMembers = (selection: Selection) => TargetSet;
 
 /**
  * How a sketch draws its features: moved, turned or scaled as the operation says, as
@@ -79,9 +107,6 @@ export interface SketchInput {
   readonly writtenBy?: number;
 }
 
-/** The IDs of a target, read as a set */
-type TargetSet = Pick<IdSet, 'has' | 'iterate'>;
-
 /** A sketch with what is read of it */
 interface Entry {
   sketch: Sketch;
@@ -102,11 +127,27 @@ interface Entry {
  */
 export type SketchesListener = (features: Iterable<string>) => void;
 
-/** The IDs of a target as a set: the set given, or a set of the IDs of an array */
-function setOf(target: SketchTarget): TargetSet {
-  if (!Array.isArray(target)) return target as IdSet;
-  const ids = new Set(target as readonly string[]);
-  return { has: (id) => ids.has(id), iterate: () => ids.values() };
+/** No feature */
+const NO_FEATURES: TargetSet = Object.freeze({
+  has: () => false,
+  iterate: () => [][Symbol.iterator](),
+});
+
+/**
+ * The IDs of a target as a set: the set given, a set of the IDs of an array, the set of the
+ * features of a selection of features, or the members `members` reads of its groups or its layers
+ */
+function setOf(target: SketchTarget, members: SketchMembers | undefined): TargetSet {
+  if (Array.isArray(target)) {
+    const ids = new Set(target as readonly string[]);
+    return { has: (id) => ids.has(id), iterate: () => ids.values() };
+  }
+  if (!('selected' in target)) return target as IdSet;
+  const { selected } = target as SelectedTarget;
+  if (selected.type === 'feature') return selected.ids;
+  if (selected.type === null) return NO_FEATURES;
+  if (!members) throw new Error('The sketches read no member of a group or a layer');
+  return members(selected);
 }
 
 /** The IDs of two sets, each once */
@@ -129,7 +170,17 @@ export class Sketches {
   /** The sketches, in the order they were added */
   readonly #entries: Entry[] = [];
   readonly #listeners = new Set<SketchesListener>();
+  /** What reads the members of the groups and the layers a target selects */
+  readonly #members: SketchMembers | undefined;
   #revision = 0;
+
+  /**
+   * @param members - What reads the features of the groups and the layers of a selection; a
+   *   target of a selection of groups or layers throws without it
+   */
+  constructor(members?: SketchMembers) {
+    this.#members = members;
+  }
 
   /** Changes with every change of what the sketches draw */
   get revision(): number {
@@ -159,7 +210,7 @@ export class Sketches {
     const sketch: Sketch = { id: input.id, edit: input.edit, isBeingWritten: false };
     const entry = this.#entryOf(input.id);
     if (!entry) {
-      const ids = setOf(input.edit.target);
+      const ids = setOf(input.edit.target, this.#members);
       this.#entries.push({
         sketch,
         given: input.edit.target,
@@ -173,7 +224,7 @@ export class Sketches {
     const before = entry.ids;
     if (entry.given !== input.edit.target) {
       entry.given = input.edit.target;
-      entry.ids = setOf(input.edit.target);
+      entry.ids = setOf(input.edit.target, this.#members);
     }
     entry.sketch = sketch;
     entry.writtenBy = input.writtenBy;
@@ -236,11 +287,18 @@ export class Sketches {
   }
 
   /**
-   * The features the sketches name, those of each sketch in turn (a feature two name comes twice),
-   * read from their sets as they are iterated
+   * The features the sketches name, each once (with the last sketch that names it), read from
+   * their sets as they are iterated
    */
   *targets(): IterableIterator<string> {
-    for (const entry of this.#entries) yield* entry.ids.iterate();
+    const entries = this.#entries;
+    for (let i = 0; i < entries.length; i++) {
+      for (const id of entries[i].ids.iterate()) {
+        let later = false;
+        for (let j = i + 1; j < entries.length && !later; j++) later = entries[j].ids.has(id);
+        if (!later) yield id;
+      }
+    }
   }
 
   /** Tells `listener` the features whose drawing changed */

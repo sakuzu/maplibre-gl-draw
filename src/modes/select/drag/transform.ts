@@ -26,13 +26,13 @@ import type {
 } from '../../../operations/bulk-transform.js';
 import type { HandleType } from '../../../shared/config/constants.js';
 import { toPlane } from '../../../shared/math/mercator-plane.js';
-import type { Coordinate, TransformOperation } from '../../../shared/types/model.js';
+import type { Coordinate, Selection, TransformOperation } from '../../../shared/types/model.js';
 import type { Feature } from '../../../store/types.js';
 import type { BoundingBoxCoords } from '../../../view/ui/selection-ui/index.js';
 import { computeBoundingBox } from '../../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../../handler.js';
 import type { DragScope, DragStore, SketchDrag } from './operation.js';
-import { dragStartLngLat } from './operation.js';
+import { dragStartLngLat, writeToSelection } from './operation.js';
 
 /** The smallest factor a drag scales by */
 const MIN_FACTOR = 0.1;
@@ -112,14 +112,14 @@ export class ResizeDrag implements SketchDrag {
   /**
    * @param minAxisExtent - The extent of the box on the plane (1 = the width of the world) below
    *   which it is not stretched along that axis
-   * @param featureIds - The features it scales
+   * @param selection - The selection it scales
    */
   constructor(
     handle: HandleType,
     start: LngLat,
     bbox: BoundingBoxCoords,
     private readonly minAxisExtent: number,
-    readonly featureIds: readonly string[],
+    readonly selection: Selection,
   ) {
     const { anchor, east, north } = anchorOf(handle, bbox);
     this.#anchor = [anchor[0], anchor[1]];
@@ -170,18 +170,18 @@ export class ResizeDrag implements SketchDrag {
     operation: TransformOperation,
     options: TransformStartOptions,
   ): Promise<EditCounts | null> {
-    return transforms.start(this.featureIds, () => operation, options);
+    return writeToSelection(transforms, this.selection, operation, options);
   }
 }
 
 /**
- * Start a resize drag of the given features from a handle of the box of the selection
+ * Start a resize drag of the selection given from a handle of its box
  */
 export function startResizeDrag(
   event: DragNormalizedEvent,
   handle: HandleType,
   bbox: BoundingBoxCoords,
-  featureIds: readonly string[],
+  selection: Selection,
   map: EngineModeContext['map'],
   scope: DragScope,
 ): ResizeDrag {
@@ -190,7 +190,7 @@ export function startResizeDrag(
   const zoom = map.getZoom?.();
   const tileSize = scope?.extensions.getTileSize() ?? 512;
   const minAxisExtent = Number.isFinite(zoom) ? 1 / (tileSize * 2 ** (zoom as number)) : 0;
-  return new ResizeDrag(handle, dragStartLngLat(event), bbox, minAxisExtent, [...featureIds]);
+  return new ResizeDrag(handle, dragStartLngLat(event), bbox, minAxisExtent, selection);
 }
 
 // === Rotate ===
@@ -211,12 +211,12 @@ export class RotateDrag implements SketchDrag {
 
   /**
    * @param center - The center it turns about
-   * @param featureIds - The features it turns
+   * @param selection - The selection it turns
    */
   constructor(
     private readonly center: Coordinate,
     start: LngLat,
-    readonly featureIds: readonly string[],
+    readonly selection: Selection,
   ) {
     this.#plane = toPlane(center);
     this.#startAngle = angleOf(this.#plane, start);
@@ -240,19 +240,21 @@ export class RotateDrag implements SketchDrag {
     operation: TransformOperation,
     options: TransformStartOptions,
   ): Promise<EditCounts | null> {
-    return transforms.start(this.featureIds, () => operation, options);
+    return writeToSelection(transforms, this.selection, operation, options);
   }
 }
 
 /**
- * Start a rotate drag of the given features from the rotation handle, and set the drag state its
+ * Start a rotate drag of the selection given from the rotation handle, and set the drag state its
  * frame is drawn from
  *
+ * @param features - The features of the selection it moves (their frames turn while it goes on)
  * @param transforms - What tells the center a single feature turns about
  */
 export function startRotateDrag(
   event: DragNormalizedEvent,
   bbox: BoundingBoxCoords,
+  selection: Selection,
   features: readonly Feature[],
   store: DragStore,
   transforms: TransformStarter,
@@ -260,11 +262,7 @@ export function startRotateDrag(
 ): RotateDrag {
   const only = features.length === 1 ? features[0].id : undefined;
   const center = (only !== undefined && transforms.rotationCenterOf(only)) || bbox.center;
-  const drag = new RotateDrag(
-    [center[0], center[1]],
-    dragStartLngLat(event),
-    features.map((f) => f.id),
-  );
+  const drag = new RotateDrag([center[0], center[1]], dragStartLngLat(event), selection);
 
   // On a multiple selection, also save the initialBbox of each feature
   let initialFeatureBboxes: Map<string, BoundingBoxCoords> | undefined;

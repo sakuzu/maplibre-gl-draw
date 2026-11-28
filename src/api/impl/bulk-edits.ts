@@ -67,7 +67,7 @@ import type {
 import { countWork, type WorkCounts, workCountsOf } from '../../shared/work-counts.js';
 import type { StoreChange as RowChange, Store as RowStore } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
-import type { UpdateSource } from '../../store/types.js';
+import type { Selection, UpdateSource } from '../../store/types.js';
 import { DrawError } from '../errors.js';
 import type { EditCounts, EditOptions, FeatureTarget } from '../features.js';
 import type { IdSet } from '../model.js';
@@ -411,17 +411,27 @@ export function createBulkEdits(
     return types;
   };
 
-  /** The references of the rows of the features selected in this client */
-  const refsOfSelection = (): { refs: Int32Array; missing: number } => {
-    const selection = layer.getSelection();
+  /**
+   * The references of the rows of the features of a selection of this client: those of its
+   * features, of the members of its groups or of the rows of its layers, as they are now
+   */
+  const refsOfSelection = (selection: Selection): { refs: Int32Array; missing: number } => {
     if (selection.type === 'layer') return refsOfLayers([...selection.ids.iterate()]);
     if (selection.type === 'group') return refsOfGroups([...selection.ids.iterate()]);
     // The rows of the features selected, read from the set without their IDs
     return { refs: layer.rowsOfFeatureSet(selection.ids).slice(), missing: 0 };
   };
 
-  /** Reads a target once (throws `invalidInput` for one of the wrong shape) */
-  const readTarget = (target: FeatureTarget): { refs: Int32Array; missing: number } => {
+  /**
+   * Reads a target once (throws `invalidInput` for one of the wrong shape)
+   *
+   * @param selection - The selection `{ selection: true }` names (that of this client now when
+   *   left out)
+   */
+  const readTarget = (
+    target: FeatureTarget,
+    selection: Selection | undefined,
+  ): { refs: Int32Array; missing: number } => {
     if (Array.isArray(target)) {
       const ids = requireStrings(target, 'The target');
       return refsOfIds(ids, ids.length);
@@ -431,7 +441,7 @@ export function createBulkEdits(
       const record: Record<string, unknown> = target;
       const keys = Object.keys(record);
       if (keys.length === 1 && keys[0] === 'selection' && record.selection === true) {
-        return refsOfSelection();
+        return refsOfSelection(selection ?? layer.getSelection());
       }
       if (keys.length === 1 && keys[0] === 'layerIds') {
         return refsOfLayers(requireStrings(record.layerIds, 'layerIds'));
@@ -933,7 +943,7 @@ export function createBulkEdits(
     const byRows = startOptions.targetRows !== undefined;
     const { refs, missing } = startOptions.targetRows
       ? { refs: startOptions.targetRows, missing: 0 }
-      : readTarget(target);
+      : readTarget(target, startOptions.selection);
     if (layer.isReadOnly()) return Promise.resolve(null);
     const { order, sorted, places } = indexTarget(refs);
     const ignoreLocks =

@@ -30,6 +30,7 @@ import {
   PolygonHitTestStrategy,
 } from '../../dispatcher/hit-test/strategies/index.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
+import { setView } from '../../shared/utils/set-view.js';
 import type { SnapTargetsRegistry } from '../../snapping/custom-targets.js';
 import type {
   SnapCandidate as EngineSnapCandidate,
@@ -512,15 +513,31 @@ const ENGINE_KINDS: ReadonlySet<string> = new Set<SnapTargetKind>([
 
 /** What a provider of snapping candidates of the contract receives */
 function toSnapContext(ctx: SnapProviderContext, screen: ScreenContext): SnapContext {
-  const excludeIds = new Set<string>(ctx.excludeFeatureIds ?? []);
-  if (ctx.excludeFeatureId !== undefined) excludeIds.add(ctx.excludeFeatureId);
   return {
     point: toScreenPoint(ctx.point),
     lngLat: toPosition(ctx.lngLat),
     tolerancePx: ctx.tolerancePx,
     screen,
-    excludeIds,
+    excludeIds: excludedOf(ctx),
   };
+}
+
+/**
+ * The features a provider of the contract leaves out: the one feature and the set of features of
+ * the context, read as they are asked (the set is not copied; it may be read from what a drag
+ * moves)
+ */
+function excludedOf(ctx: SnapProviderContext): ReadonlySet<string> {
+  const { excludeFeatureId: one, excludeFeatureIds: set } = ctx;
+  if (one === undefined) return set ?? new Set<string>();
+  if (set === undefined) return new Set([one]);
+  return setView(
+    (id) => id === one || set.has(id),
+    function* () {
+      yield* set;
+      if (!set.has(one)) yield one;
+    },
+  );
 }
 
 /** A snapping candidate of the contract as a candidate of the engine (a point) */

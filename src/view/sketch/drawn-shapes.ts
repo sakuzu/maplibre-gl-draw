@@ -14,8 +14,12 @@
  * of a move gives it when none is set (its positions, the values of its fields, whether it keeps
  * its shape), so that the shape drawn while a drag goes on is the shape written when it is let go
  * of: a field is drawn with its value after when the write would write it, and a feature the
- * write would leave as it is (a value after that is not a finite number) is drawn as the document
- * holds it. What writes reads the document.
+ * write would leave as it is (a value after that is not a finite number, or a feature locked by
+ * itself, by its group or by its layer) is drawn as the document holds it. Whether a feature a
+ * sketch names is drawn moved (`isMoving`: not written yet, nor locked) is answered here and
+ * nowhere else: snapping leaves those features out by it. The locks are read from the document as
+ * the assembly gives them (by the reference of a row, or of a feature), and the sketches do not
+ * know them. What writes reads the document.
  *
  * When a sketch changes, the features whose drawing changed are told once (`subscribe`); the
  * reader of the rows as drawn tells them to the listeners of the rows written in place, as rows
@@ -38,6 +42,7 @@ import {
   transformOne,
   withField,
 } from '../../shared/transform-fields.js';
+import { setView } from '../../shared/utils/set-view.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import {
   type DrawnRows,
@@ -66,6 +71,13 @@ export interface DrawnShapes {
   rows(reader: DrawnRows): DrawnRows;
   /** A feature as it is drawn (the same object when no sketch moves it) */
   over<F extends Feature | undefined>(feature: F): F;
+  /**
+   * Whether a sketch draws a feature moved: a sketch names it, its write did not write it, and it
+   * is not locked
+   */
+  isMoving(id: string): boolean;
+  /** The features a sketch draws moved (`isMoving`), read as a set when it is asked */
+  readonly moving: ReadonlySet<string>;
   /** Tells `listener` the features whose drawing a sketch changed */
   subscribe(listener: (features: Iterable<string>) => void): () => void;
 }
@@ -79,6 +91,15 @@ export interface DrawnShapesDeps {
   readonly sketches: Sketches;
   /** The fields of the features, by their types */
   readonly fieldsOf: FieldsResolver;
+  /**
+   * Whether the row of a reference is locked: by itself, by its group or by its layer (read
+   * without the feature being made)
+   */
+  readonly isRowLocked: (ref: number) => boolean;
+  /** Whether a feature is locked: by itself, by its group or by its layer */
+  readonly isFeatureLocked: (feature: Feature) => boolean;
+  /** The reference of the row of a feature (undefined for none) */
+  readonly rowOf: (id: string) => number | undefined;
   /** The amounts of work of the Store of the instance, to which the objects made are added */
   readonly counts?: WorkCounts;
 }
@@ -282,21 +303,36 @@ function boxOfGeometry({ reader, at }: RowGeometryAt, out: Float64Array): boolea
  * @internal
  */
 export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
-  const { sketches, fieldsOf, counts } = deps;
+  const { sketches, fieldsOf, counts, isRowLocked, isFeatureLocked, rowOf } = deps;
   /** The features as drawn, kept while the sketches draw as they did */
   const drawnFeatures = new WeakMap<Feature, { revision: number; feature: Feature }>();
   /** The readers of the rows as drawn, one per reader of the rows */
   const readers = new WeakMap<DrawnRows, DrawnRows>();
 
-  /** The operation a row is drawn with (null for none) */
+  /** The operation a row is drawn with (null for none, and for a locked row) */
   const operationOfRow = (
     reader: DrawnRows,
     group: RowGroup,
     row: number,
   ): TransformOperation | null => {
     if (sketches.empty) return null;
-    const id = reader.idOf(reader.refOf(group, row));
-    return id === undefined ? null : sketches.transformOf(id);
+    const ref = reader.refOf(group, row);
+    const id = reader.idOf(ref);
+    const operation = id === undefined ? null : sketches.transformOf(id);
+    return operation && !isRowLocked(ref) ? operation : null;
+  };
+
+  /** The operation a feature is drawn with (null for none, and for a locked feature) */
+  const operationOfFeature = (feature: Feature): TransformOperation | null => {
+    const operation = sketches.transformOf(feature.id);
+    return operation && !isFeatureLocked(feature) ? operation : null;
+  };
+
+  /** Whether a sketch draws a feature moved */
+  const isMoving = (id: string): boolean => {
+    if (sketches.empty || !sketches.transformOf(id)) return false;
+    const ref = rowOf(id);
+    return ref === undefined || !isRowLocked(ref);
   };
 
   /** The fields of the feature of a row */
@@ -393,9 +429,9 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const sketchedRowsOf = (reader: DrawnRows, version: GroupVersion) =>
     rowWritesOf(reader, drawnTargets(), new Set(version.groups ?? []));
 
-  /** The features the sketches name that are drawn moved */
+  /** The features the sketches name that are drawn moved, each once */
   function* drawnTargets(): IterableIterator<string> {
-    for (const id of sketches.targets()) if (sketches.transformOf(id)) yield id;
+    for (const id of sketches.targets()) if (isMoving(id)) yield id;
   }
 
   const rowsAsDrawn = (reader: DrawnRows): DrawnRows => {
@@ -488,7 +524,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     },
     over<F extends Feature | undefined>(feature: F): F {
       if (!feature || sketches.empty) return feature;
-      const operation = sketches.transformOf(feature.id);
+      const operation = operationOfFeature(feature);
       if (!operation) return feature;
       const kept = drawnFeatures.get(feature);
       if (kept?.revision === sketches.revision) return kept.feature as F;
@@ -497,5 +533,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       return moved as F;
     },
     subscribe: (listener) => sketches.subscribe(listener),
+    isMoving,
+    moving: setView(isMoving, drawnTargets),
   };
 }

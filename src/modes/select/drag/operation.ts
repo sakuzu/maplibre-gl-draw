@@ -22,7 +22,7 @@ import type {
   TransformStarter,
   TransformStartOptions,
 } from '../../../operations/bulk-transform.js';
-import type { TransformOperation } from '../../../shared/types/model.js';
+import type { Selection, TransformOperation } from '../../../shared/types/model.js';
 import type { DragOperationType } from '../../../store/types.js';
 import type { EngineModeContext } from '../../handler.js';
 import type { IntermediateWrites } from './intermediate-writes.js';
@@ -61,13 +61,17 @@ export interface DragOperation {
 export interface SketchDrag {
   /** The kind of the operation (the value of DragState.operation) */
   readonly type: 'move' | 'resize' | 'rotate';
-  /** The features it moves */
-  readonly featureIds: readonly string[];
+  /**
+   * The selection it moves, read when it started (its features, groups or layers): the target of
+   * its sketch and of its write, whatever is selected afterwards. Its locked features are neither
+   * drawn moved nor written
+   */
+  readonly selection: Selection;
   /** The operation it shows at a frame of the drag, from where it started */
   operationAt(event: DragNormalizedEvent): TransformOperation;
   /**
    * Writes the operation when the drag is let go of, as `features.translate`, `rotate` and
-   * `scale` write it, to the features it moves
+   * `scale` write it, to the features of the selection it moves
    *
    * @returns What the bulk edit that writes it returns
    */
@@ -76,6 +80,21 @@ export interface SketchDrag {
     operation: TransformOperation,
     options: TransformStartOptions,
   ): Promise<EditCounts | null>;
+}
+
+/**
+ * Writes the operation of a drag of the selection it moves, as `features.translate`, `rotate`
+ * and `scale` write it to `{ selection: true }`, with that selection
+ *
+ * @internal
+ */
+export function writeToSelection(
+  transforms: TransformStarter,
+  selection: Selection,
+  operation: TransformOperation,
+  options: TransformStartOptions,
+): Promise<EditCounts | null> {
+  return transforms.start({ selection: true }, () => operation, { ...options, selection });
 }
 
 /**

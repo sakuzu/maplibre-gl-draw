@@ -17,12 +17,15 @@
  * drag.ended, marks the sketch as being written and writes the operation as `features.translate`,
  * `scale` and `rotate` do, after the bulk edits started before it; the sketch goes once the last
  * change of that operation has arrived (at once when nothing is written). Given up, the sketch
- * goes and nothing is written.
+ * goes and nothing is written. What the sketch draws and what the write writes is the selection
+ * read when the drag started (its features, groups or layers), the same value for both: the
+ * selection is not read again when it is let go of, and the locks do not narrow it here.
  *
  * They do not start in read-only, under the interaction lock, when every feature selected is
- * locked, nor when the pointer is pressed on a locked feature. A locked feature of the selection
- * otherwise stays where it is: it is neither drawn moved nor written (nor is a feature locked or
- * deleted meanwhile written by the write).
+ * locked, nor when the pointer is pressed on a locked feature (`selectionDragOf`). A locked
+ * feature of the selection otherwise stays where it is: the shapes as they are drawn draw it as
+ * the document holds it, and the write leaves it as it is (as it does a feature locked or
+ * deleted meanwhile).
  *
  * The other kinds write in the middle: the record of the intermediate writes, for the commit or
  * the abort, is drag/intermediate-writes.ts.
@@ -34,6 +37,7 @@ import type { TransformOperation } from '../../shared/types/model.js';
 import type { EngineSignals, EventEmitter } from '../../shared/utils/event-emitter.js';
 import { isInteractionBlocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
+import type { SelectedTarget } from '../../view/sketch/sketches.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { getSelectedFeatureIds } from '../../view/ui/helper.js';
 import { selectionDragOf } from '../../view/ui/selection-drag.js';
@@ -57,6 +61,8 @@ const SKETCHED_KINDS: ReadonlySet<HandleHitResult['type']> = new Set(['move', 'r
 /** A drag shown with a sketch while it goes on */
 interface SketchedDrag {
   readonly drag: SketchDrag;
+  /** What its sketch draws: the selection it moves (the same target every frame) */
+  readonly target: SelectedTarget;
   /** The sketches of the instance the drag is shown with */
   readonly sketches: EngineModeContext['sketches'];
   /** The ID of its sketch */
@@ -131,6 +137,8 @@ export class SelectModeDragHandler {
       return;
     }
 
+    // The selection it moves, as it is now: the target of a move, a resize and a rotation
+    const selection = store.getSelection();
     // Group / layer selections are also resolved to their member features (so that a group is
     // moved / resized / rotated as one).
     const selectedIds = getSelectedFeatureIds(store);
@@ -156,8 +164,8 @@ export class SelectModeDragHandler {
     //   - interaction lock: the all-feature operation suppression the application applies, for
     //     example in a read-only state
     //   - feature locked: the individual lock on that feature (itself / its group / its layer).
-    //     A move, a resize and a rotation start and move as `selectionDragOf` says (the
-    //     features of the selection that are not locked), from the feature pressed for a move
+    //     A move, a resize and a rotation start as `selectionDragOf` says, from the feature
+    //     pressed for a move; the features it says move are those drag.started names
     let moving = selectedFeatures;
     if (sketchedKind) {
       const point = event.dragStartPoint ?? event.point;
@@ -202,16 +210,13 @@ export class SelectModeDragHandler {
 
     switch (hitResult.type) {
       case 'move':
-        this.sketch(startMoveDrag(event, movingIds), context);
-        // Record the features being moved. Snapping excludes them from its candidates (snapping
-        // to itself pulls the cursor back, shifting by the grab offset and making it look like
-        // it vibrates)
-        store.setDragState({ operation: 'move', movingFeatureIds: [...movingIds] });
+        this.sketch(startMoveDrag(event, selection), context);
+        store.setDragState({ operation: 'move' });
         break;
 
       case 'resize':
         this.sketch(
-          startResizeDrag(event, hitResult.handle!, bbox, movingIds, context.map, this.scope),
+          startResizeDrag(event, hitResult.handle!, bbox, selection, context.map, this.scope),
           context,
         );
         store.setDragState({ operation: 'resize' });
@@ -219,7 +224,7 @@ export class SelectModeDragHandler {
 
       case 'rotate':
         this.sketch(
-          startRotateDrag(event, bbox, moving, store, context.transforms, this.scope),
+          startRotateDrag(event, bbox, selection, moving, store, context.transforms, this.scope),
           context,
         );
         break;
@@ -267,6 +272,7 @@ export class SelectModeDragHandler {
     });
     this.sketched = {
       drag,
+      target: { selected: drag.selection },
       sketches: context.sketches,
       sketchId: `${DRAW_PROPERTY_PREFIX}drag-${++this.started}`,
       operationId: context.bulkEdits.takeOperationId(),
@@ -307,7 +313,7 @@ export class SelectModeDragHandler {
       sketched.operation = operation;
       sketched.sketches.put({
         id: sketched.sketchId,
-        edit: { kind: 'transform', target: sketched.drag.featureIds, operation },
+        edit: { kind: 'transform', target: sketched.target, operation },
         writtenBy: sketched.operationId,
       });
       if (operation.kind === 'rotate')

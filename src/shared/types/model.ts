@@ -927,14 +927,6 @@ export interface DragState {
    * Set only when operation is 'rotate'
    */
   rotateInfo?: RotateInfo;
-  /**
-   * The IDs of the features being moved (a group/layer selection is already resolved into
-   * its members)
-   * Set only when operation is 'move'
-   *
-   * Used so that snapping can exclude "the very feature being moved" from the candidates.
-   */
-  movingFeatureIds?: string[];
 }
 
 // ============================================================================

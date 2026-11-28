@@ -39,6 +39,7 @@ import { workCountsOf } from '../../shared/work-counts.js';
 import { SnapIndicatorRenderer } from '../../snapping/indicator.js';
 import { createDisplaySnapProviders } from '../../snapping/providers/display.js';
 import type { InstanceDocument } from '../../store/document-access.js';
+import { isFeatureLocked } from '../../store/lock.js';
 import type { Mode } from '../../store/types.js';
 import { createRenderCoordinator } from '../../view/coordinator.js';
 import { createFeatureCompanionRegistry } from '../../view/feature-companion.js';
@@ -46,6 +47,7 @@ import { attachSlotLayers } from '../../view/layer/attach.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import { createCustomLayer } from '../../view/layer/index.js';
 import { createDrawnShapes } from '../../view/sketch/drawn-shapes.js';
+import { selectedMembersOf } from '../../view/sketch/selected-members.js';
 import { Sketches } from '../../view/sketch/sketches.js';
 import {
   DEFAULT_VIEWPORT_EXPANSION_FACTOR,
@@ -200,7 +202,7 @@ export function createEngine(
   const edits = createBulkEdits(store, context.exposedStore);
   // The sketches of the instance (features drawn moved without the document changing), and the
   // shapes as they are drawn with them, which the drawing reads
-  const sketches = new Sketches();
+  const sketches = new Sketches(selectedMembersOf(store));
   // The feature types of the instance, read once a feature is moved or drawn moved (after the
   // extensions are made)
   let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
@@ -216,6 +218,10 @@ export function createEngine(
   const drawn = createDrawnShapes({
     sketches,
     fieldsOf,
+    // The locks of the document: a locked feature a sketch names is drawn as the document holds it
+    isRowLocked: (ref) => store.isRowLocked(ref),
+    isFeatureLocked: (feature) => isFeatureLocked(feature, store),
+    rowOf: (id) => store.getTables().getRowRef(id),
     counts: workCountsOf(context.exposedStore),
   });
 
@@ -494,6 +500,7 @@ export function createEngine(
       clickPosition = lngLat;
     },
     snapService,
+    drawn,
     extensionInput: extensions.input,
   });
 

@@ -29,6 +29,7 @@ import type { Feature } from '../../store/types.js';
 import {
   createResourceDeps,
   createTestEdits,
+  NO_LOCKS,
   testDrawnShapes,
   testFeatureBulk,
 } from '../../test-utils.js';
@@ -466,7 +467,7 @@ describe('the fields of the shapes as they are drawn', () => {
     it(`give the features a sketch draws the fields features.${operation.kind} writes`, async () => {
       const { store, fieldsOf } = fieldedDocument();
       const sketches = new Sketches();
-      const shapes = createDrawnShapes({ sketches, fieldsOf });
+      const shapes = createDrawnShapes({ sketches, fieldsOf, ...NO_LOCKS });
       sketches.put({
         id: 's',
         edit: { kind: 'transform', target: FIELDED.map((f) => f.id), operation },
@@ -486,7 +487,7 @@ describe('the fields of the shapes as they are drawn', () => {
     it(`give the rows a sketch draws the positions and the radius features.${operation.kind} writes`, async () => {
       const { reader, fieldsOf } = fieldedDocument();
       const sketches = new Sketches();
-      const drawn = createDrawnShapes({ sketches, fieldsOf }).rows(reader);
+      const drawn = createDrawnShapes({ sketches, fieldsOf, ...NO_LOCKS }).rows(reader);
       sketches.put({
         id: 's',
         edit: { kind: 'transform', target: FIELDED.map((f) => f.id), operation },
@@ -524,7 +525,7 @@ describe('the fields of the shapes as they are drawn', () => {
       ...fieldsOf(type, id),
       uniform: false,
     });
-    const drawn = createDrawnShapes({ sketches, fieldsOf: loose }).rows(reader);
+    const drawn = createDrawnShapes({ sketches, fieldsOf: loose, ...NO_LOCKS }).rows(reader);
     const operation: TransformOperation = {
       kind: 'scale',
       center: [139.72, 35.6],

@@ -416,8 +416,8 @@ describe('the locks of the features a drag of the selection moves', () => {
       context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
       start(hit, ['f1', 'f2', 'f3'], from as Coordinate);
       handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate), context);
-      expect(parts.sketches.transformOf('f2')).toBeNull();
-      expect(parts.sketches.transformOf('f1')).not.toBeNull();
+      expect(parts.drawn.isMoving('f2')).toBe(false);
+      expect(parts.drawn.isMoving('f1')).toBe(true);
       expect(emit).toHaveBeenCalledWith('drag.started', {
         kind: hit.type === 'move' ? 'feature' : 'handle',
         featureIds: ['f1', 'f3'],

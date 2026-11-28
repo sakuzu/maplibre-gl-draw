@@ -30,6 +30,7 @@ import type { ModeManager } from '../modes/manager.js';
 import { nearestLongitude, wrapLongitude } from '../shared/math/longitude.js';
 import type { SnapContext, SnapResult, SnapService } from '../snapping/types.js';
 import type { Coordinate, TentativeState } from '../store/types.js';
+import type { DrawnShapes } from '../view/sketch/drawn-shapes.js';
 import type { InputNormalizer } from './normalizer.js';
 import type {
   DragNormalizedEvent,
@@ -113,6 +114,11 @@ export interface InputRouterDeps {
    * mousemove / dragstart / dragmove / dragend just before delivery to the mode.
    */
   snapService?: SnapService;
+  /**
+   * The shapes as they are drawn: the features a sketch draws moved are left out of the
+   * snapping candidates. When omitted, none is left out for that
+   */
+  drawn?: Pick<DrawnShapes, 'moving'>;
   /**
    * The input of the extensions: the receivers of the plugins, called before everything else,
    * and the modes written to the extension contract. When omitted, only the modes of the
@@ -236,6 +242,7 @@ export function createInputRouter(deps: InputRouterDeps): InputRouter {
     notifyMapClick,
     trackClick,
     snapService,
+    drawn,
     extensionInput,
   } = deps;
 
@@ -260,13 +267,15 @@ export function createInputRouter(deps: InputRouterDeps): InputRouter {
    * ring can be closed). The exclusion can be derived from the drag state of the
    * Store, so no modification is needed on the select mode side.
    *
-   * While a move drag is in progress, the features being moved are excluded whole.
-   * A feature being moved travels with the cursor, so if it stayed a candidate it
-   * would always sit inside the tolerance, the cursor would be pulled back to its
-   * own position, and it would repeat "drift every frame by the offset from when it
-   * was grabbed, then leave the tolerance and catch up all at once" (which looks
-   * like a vibration). It is the same reasoning as excludeVertex for a vertex drag,
-   * except that the unit that is removed is the whole feature.
+   * While a sketch draws features moved (a drag of the selection), those features are
+   * excluded whole, as the shapes as they are drawn answer it (a locked feature of the
+   * selection does not move, and stays a candidate). A feature being moved travels with the
+   * cursor, so if it stayed a candidate it would always sit inside the tolerance, the cursor
+   * would be pulled back to its own position, and it would repeat "drift every frame by the
+   * offset from when it was grabbed, then leave the tolerance and catch up all at once" (which
+   * looks like a vibration). It is the same reasoning as excludeVertex for a vertex drag,
+   * except that the unit that is removed is the whole feature. No set of their IDs is made:
+   * the set given is read as it is asked.
    *
    * The feature to prefer when candidates tie is read from the current mode (a
    * drawing mode returns the boundary it started tracing).
@@ -279,8 +288,7 @@ export function createInputRouter(deps: InputRouterDeps): InputRouter {
         ? { featureId: dragState.activeFeatureId, vertex: dragState.activeVertex }
         : undefined;
 
-    const moving = dragState?.operation === 'move' ? dragState.movingFeatureIds : undefined;
-    const excludeFeatureIds = moving && moving.length > 0 ? new Set(moving) : undefined;
+    const excludeFeatureIds = drawn && !context.sketches.empty ? drawn.moving : undefined;
 
     const preferFeature = modeManager.getHandler()?.getSnapPreference?.() ?? undefined;
 

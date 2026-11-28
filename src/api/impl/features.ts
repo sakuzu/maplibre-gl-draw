@@ -218,7 +218,10 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
               },
             };
           },
-          options?.operationId === undefined ? undefined : { operationId: options.operationId },
+          {
+            ...(options?.operationId !== undefined && { operationId: options.operationId }),
+            ...(options?.selection !== undefined && { selection: options.selection }),
+          },
         );
       } catch (error) {
         if (error instanceof DrawError && error.code === 'invalidInput') {

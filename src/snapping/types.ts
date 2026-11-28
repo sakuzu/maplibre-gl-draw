@@ -80,7 +80,8 @@ export interface SnapContext {
    * The set of feature IDs to exclude (each of them is removed from the candidates
    * entirely)
    *
-   * The features being moved in a move drag (operation === 'move') go in here.
+   * The features a sketch draws moved (a drag of the selection) go in here, as a set read
+   * when it is asked (no copy of their IDs is made).
    * A feature being moved travels with the cursor, so snapping to itself would repeat
    * "pull the cursor back to its own position -> shift again by the grab offset on
    * the next frame" and the view would oscillate. The reason for excluding them is

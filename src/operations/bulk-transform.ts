@@ -43,7 +43,7 @@ import { countWork, type WorkCounts } from '../shared/work-counts.js';
 import type { FeatureRowField, GeometryColumn } from '../store/built-in/types.js';
 import { GEOMETRY_TYPES } from '../store/built-in/types.js';
 import type { FeatureValuesRead, InstanceDocument } from '../store/document-access.js';
-import type { Feature } from '../store/types.js';
+import type { Feature, Selection } from '../store/types.js';
 
 /**
  * What the moves, rotations and scalings read and write
@@ -85,6 +85,11 @@ export interface TransformStartOptions {
   readonly edit?: EditOptions;
   /** The number of the operation of the edit, taken before it starts (a new one when left out) */
   readonly operationId?: number;
+  /**
+   * The selection a target `{ selection: true }` names: the one a drag read when it started
+   * (that of this client when the edit starts, when left out)
+   */
+  readonly selection?: Selection;
 }
 
 /**

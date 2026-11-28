@@ -823,15 +823,14 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     putFeature(square('f1', 0, 0));
   });
 
-  it('a move drag DragState carries the moving features (used for snap self-exclusion)', () => {
+  it('a move drag draws the moving features moved (used for snap self-exclusion)', () => {
     putFeature(square('f2', 20, 0));
 
     startMoveDrag(['f1', 'f2'], [0, 0]);
+    handler.updateDrag(dragEvent(3, 4, [0, 0]), context);
 
-    expect(store.getDragState()).toEqual({
-      operation: 'move',
-      movingFeatureIds: ['f1', 'f2'],
-    });
+    expect(store.getDragState()).toEqual({ operation: 'move' });
+    expect([...parts.drawn.moving].sort()).toEqual(['f1', 'f2']);
 
     handler.endDrag(context);
     expect(store.getDragState()).toBeNull();
@@ -920,7 +919,7 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     const [sketch] = parts.sketches.list();
     expect(sketch.edit).toEqual({
       kind: 'transform',
-      target: ['f1'],
+      target: { selected: store.getSelection() },
       operation: { kind: 'translate', from: [0, 0], to: [3, 4] },
     });
     expect(sketch.isBeingWritten).toBe(false);

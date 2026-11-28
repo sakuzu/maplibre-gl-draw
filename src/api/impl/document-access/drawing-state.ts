@@ -55,7 +55,6 @@ export function createDrawingState(merge: (change: StoreChange) => void) {
             activeVertex: state.activeVertex ? { ...state.activeVertex } : undefined,
             activeFeatureId: state.activeFeatureId,
             rotateInfo: state.rotateInfo,
-            movingFeatureIds: state.movingFeatureIds ? [...state.movingFeatureIds] : undefined,
           }
         : null;
       merge({ uiStateChanged: true });

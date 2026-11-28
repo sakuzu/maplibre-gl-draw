@@ -11,6 +11,7 @@
 
 import type { EditCounts, EditOptions, FeatureTarget } from '../api/features.js';
 import type { InstanceDocument } from '../store/document-access.js';
+import type { Selection } from '../store/types.js';
 
 /**
  * What every work may do besides writing its features
@@ -186,6 +187,13 @@ export interface BulkStartOptions {
    * (`DocumentPlaces.isRowLocked`)
    */
   readonly targetRows?: Int32Array;
+  /**
+   * The selection a target `{ selection: true }` names: one read before (a drag reads the
+   * selection it moves when it starts, and its edit writes the features, the groups or the layers
+   * it held then), read as the selection of this client is when the edit starts, which it is when
+   * left out
+   */
+  readonly selection?: Selection;
   /**
    * The number of the operation of the edit, taken before it starts
    * ({@link BulkEditStarter.takeOperationId}); a new number when left out. An edit started in a
