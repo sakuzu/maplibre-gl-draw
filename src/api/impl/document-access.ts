@@ -27,10 +27,9 @@ import type { Geometry } from 'geojson';
 import { DrawError } from '../../shared/errors.js';
 import { countWork, type WorkCounts, workCountsOf } from '../../shared/work-counts.js';
 import { onChangeTold } from '../../store/built-in/changes.js';
-import { compareKeys, createOrderKeyBetween } from '../../store/built-in/order-keys.js';
+import { compareKeys } from '../../store/built-in/order-keys.js';
 import { setRowBoxes } from '../../store/built-in/row-boxes.js';
 import type {
-  DeletedRowsToken,
   FeatureRowField,
   GeometryColumn,
   LayerTableView,
@@ -40,20 +39,19 @@ import type {
   StoreGroup,
   StoreTransactOptions,
 } from '../../store/built-in/types.js';
-import {
-  type CreatedPlace,
-  FEATURES_KEPT,
-  type FeatureBoxes,
-  type FeatureMatch,
-  type FeaturePlace,
-  type FeatureValuesRead,
-  type InstanceDocument,
-  type ItemPosition,
-  type MoveDestination,
-  type PointMarkerExtent,
-  type SelectableRows,
-  type ShownInOrder,
-  type ShownPoints,
+import type {
+  CreatedPlace,
+  FeatureBoxes,
+  FeatureMatch,
+  FeaturePlace,
+  FeatureValuesRead,
+  InstanceDocument,
+  ItemPosition,
+  MoveDestination,
+  PointMarkerExtent,
+  SelectableRows,
+  ShownInOrder,
+  ShownPoints,
 } from '../../store/document-access.js';
 import { ClientState } from '../../store/memory/ui-state.js';
 import type {
@@ -74,6 +72,69 @@ import type {
 } from '../../store/types.js';
 import type { ChangedIds, IdSet } from '../model.js';
 import {
+  appendChange,
+  changesDocument,
+  type Folds,
+  foldMadeAgain,
+  isEmptyChange,
+  newFolds,
+} from './document-access/change-parts.js';
+import { STYLE_FIELD } from './document-access/change-reading.js';
+import { FEATURE_CACHE_LIMIT } from './document-access/feature-cache.js';
+import {
+  mergeNotes,
+  NOTES,
+  type NotedRows,
+  type Notes,
+  newNotes,
+  noteCreated,
+  noteDeleted,
+  noteMoved,
+  notesFor,
+  notesOf,
+  noteTakenOut,
+  noteUpdated,
+  valuesChanged,
+} from './document-access/notes.js';
+import { comparePlaced, keysBetween, type Placed, ROW_ITEM } from './document-access/order.js';
+import {
+  addPlaced,
+  countBehind,
+  type MoveIndex,
+  mergeRowPlaces,
+  newRowPlaces,
+  notePlaceBefore,
+  type PlacedColumns,
+  type RowPlaces,
+} from './document-access/row-places.js';
+import {
+  idSetWithout,
+  isIdSet,
+  uniqueRefs,
+  type WeakReference,
+  type WeakReferences,
+} from './document-access/row-sets.js';
+import {
+  type IteratorState,
+  insideOne,
+  MARKER_FIELDS,
+  SCREEN_POINT_TYPES,
+} from './document-access/shown-rows.js';
+import { RefusedWrite } from './document-access/store-entry.js';
+import {
+  type ChangeSummary,
+  type ChangeWatch,
+  SUMMARY,
+  summaryOfChange,
+} from './document-access/summary.js';
+import {
+  isPlace,
+  type PublicLayer,
+  selectRows,
+  storedGroupOf,
+  storedLayerOf,
+} from './document-access/writes.js';
+import {
   FEATURE_FIELDS,
   featuresOfValues,
   frozenFeature,
@@ -86,298 +147,14 @@ import {
 import { makeIdSet } from './id-set.js';
 import { RowIdSet, type RowIds } from './row-id-set.js';
 
-/**
- * What a write of the layer throws inside itself when the Store refuses one of its writes (a
- * write of the Store that returns false): the write of the layer stops there, keeps and tells
- * what the Store applied before it, and returns false
- */
-class RefusedWrite extends Error {
-  constructor() {
-    super('The Store refused a write');
-  }
-}
-
-/**
- * What a change told to the subscribers of the layer did, in the words of the features: kept
- * with the change, in a field that is not enumerable, so that the change reads, copies and
- * compares as before
- */
-const NOTES = Symbol('the notes of a change');
-
-/** A feature a change wrote, by its ID: the reference of its row */
-type NotedRows = Map<string, number>;
-
-/** What the layer notes of a change (see `ChangeSummary`) */
-interface Notes {
-  operationId: number | undefined;
-  hasMoreParts: boolean;
-  stopped: boolean;
-  /** Whether the features were noted (only while the changes are read in their words) */
-  features: boolean;
-  /**
-   * Whether the change replaces the whole document: what it took out and what it wrote are
-   * noted apart, so that a feature written again with its ID is in both
-   */
-  reset: boolean;
-  readonly created: NotedRows;
-  readonly updated: NotedRows;
-  readonly moved: NotedRows;
-  readonly deleted: Set<string>;
-  /** The groups that moved, with the place each had before */
-  readonly groupsMoved: Map<string, { layerId: string; key: string }>;
-  layerOrder: { order: string[]; previous: string[] } | undefined;
-  metadataKeys: Set<string> | undefined;
-  valuesBefore: ReadonlyMap<string, RowValues> | undefined;
-  askedBy: unknown;
-  /**
-   * The tokens that keep the rows the change deleted, held until the change is told (for a
-   * change whose values before a watcher asked for), and whether one who reads the change took
-   * them (see `ChangeSummary.claimDeletedRows`)
-   */
-  tokens: DeletedRowsToken[];
-  claimed: boolean;
-  /** Whether the change wrote whole geometries (see `DocumentOperations.markWholeGeometry`) */
-  wholeGeometry: boolean;
-  /** The rows the change wrote whole geometries of, when not every geometry it wrote */
-  wholeRows: Int32Array[];
-  /** The groups deleted, with the layer and the key of the place each had */
-  readonly groupsDeleted: Map<string, { layerId: string; key: string }>;
-  /** The groups created (null for none) */
-  groupsCreated: Set<string> | null;
-  /**
-   * Where the rows the change placed or deleted were before it, given to the change when it is
-   * told (null for none): what the positions before of its moves are counted from
-   */
-  places: RowPlaces | null;
-  /** The items that entered and left each container, made when a position before is first asked */
-  moveIndex: MoveIndex | null;
-  /**
-   * The positions before and after of the items the change moved, counted before a later write
-   * changed the order (null while they are counted from the order now)
-   */
-  fixedMoves: FixedMoves | null;
-}
-
-function newNotes(): Notes {
-  return {
-    operationId: undefined,
-    hasMoreParts: false,
-    stopped: false,
-    features: false,
-    reset: false,
-    created: new Map(),
-    updated: new Map(),
-    moved: new Map(),
-    deleted: new Set(),
-    groupsMoved: new Map(),
-    layerOrder: undefined,
-    metadataKeys: undefined,
-    valuesBefore: undefined,
-    askedBy: null,
-    tokens: [],
-    claimed: false,
-    wholeGeometry: false,
-    wholeRows: [],
-    groupsDeleted: new Map(),
-    groupsCreated: null,
-    places: null,
-    moveIndex: null,
-    fixedMoves: null,
-  };
-}
-
-/** The notes of a change, or undefined when it has none */
-function notesOf(change: StoreChange): Notes | undefined {
-  return (change as { [NOTES]?: Notes })[NOTES];
-}
-
-/** The notes of a change, made for it when it has none */
-function notesFor(change: StoreChange): Notes {
-  const known = (change as { [NOTES]?: Notes })[NOTES];
-  if (known) return known;
-  const notes = newNotes();
-  Object.defineProperty(change, NOTES, { value: notes, enumerable: false });
-  return notes;
-}
-
-/**
- * A feature created: one deleted before it in the change and created again is updated, but in a
- * change that replaces the whole document, where it stays deleted and is created too
- */
-function noteCreated(notes: Notes, id: string, ref: number): void {
-  if (!notes.reset && notes.deleted.delete(id)) notes.updated.set(id, ref);
-  else notes.created.set(id, ref);
-}
-
-/** A feature whose values changed (not one the change created) */
-function noteUpdated(notes: Notes, id: string, ref: number): void {
-  if (!notes.created.has(id)) notes.updated.set(id, ref);
-}
-
-/** A feature put in another place (not one the change created) */
-function noteMoved(notes: Notes, id: string, ref: number): void {
-  if (!notes.created.has(id)) notes.moved.set(id, ref);
-}
-
-/** A feature deleted: one the change created is in none of the sets */
-function noteDeleted(notes: Notes, id: string): void {
-  notes.updated.delete(id);
-  notes.moved.delete(id);
-  if (!notes.created.delete(id)) notes.deleted.add(id);
-}
-
-/**
- * A feature a change that replaces the whole document took out: deleted, whatever the change
- * writes with its ID
- */
-function noteTakenOut(notes: Notes, id: string): void {
-  notes.reset = true;
-  notes.updated.delete(id);
-  notes.moved.delete(id);
-  notes.deleted.add(id);
-}
-
-/** Adds the notes of a change to those of the change being built */
-function mergeNotes(target: Notes, from: Notes): void {
-  if (from.operationId !== undefined) {
-    target.operationId = from.operationId;
-    target.hasMoreParts = from.hasMoreParts;
-    target.stopped = from.stopped;
-  }
-  if (from.features) target.features = true;
-  for (const id of from.deleted) noteDeleted(target, id);
-  // What a replacement of the whole document writes is created, besides what it took out
-  if (from.reset) target.reset = true;
-  for (const [id, ref] of from.created) noteCreated(target, id, ref);
-  for (const [id, ref] of from.updated) noteUpdated(target, id, ref);
-  for (const [id, ref] of from.moved) noteMoved(target, id, ref);
-  for (const [id, place] of from.groupsMoved) {
-    if (!target.groupsMoved.has(id)) target.groupsMoved.set(id, place);
-  }
-  if (from.layerOrder) {
-    target.layerOrder = target.layerOrder
-      ? { order: from.layerOrder.order, previous: target.layerOrder.previous }
-      : from.layerOrder;
-  }
-  if (from.metadataKeys) {
-    target.metadataKeys ??= new Set();
-    for (const key of from.metadataKeys) target.metadataKeys.add(key);
-  }
-  if (from.valuesBefore) target.valuesBefore = from.valuesBefore;
-  if (from.askedBy !== null) target.askedBy = from.askedBy;
-  // The tokens go with the notes they are merged into, once
-  for (const token of from.tokens.splice(0)) target.tokens.push(token);
-  if (from.wholeGeometry) target.wholeGeometry = true;
-  for (const rows of from.wholeRows.splice(0)) target.wholeRows.push(rows);
-  for (const [id, place] of from.groupsDeleted) {
-    if (!target.groupsDeleted.has(id)) target.groupsDeleted.set(id, place);
-  }
-  if (from.groupsCreated) {
-    target.groupsCreated ??= new Set();
-    for (const id of from.groupsCreated) target.groupsCreated.add(id);
-  }
-}
-
-/** Whether a feature changed in a value other than its place */
-function valuesChanged(feature: Feature, previous: Feature): boolean {
-  const a = feature as unknown as Record<string, unknown>;
-  const b = previous as unknown as Record<string, unknown>;
-  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (key === 'layerId' || key === 'groupId') continue;
-    if (a[key] !== b[key]) return true;
-  }
-  return false;
-}
-
-/**
- * What a change told to the subscribers of the layer did, in the words of the features
- *
- * @internal
- */
-export interface ChangeSummary {
-  /** The operation the change is a part of, as the Store told it */
-  readonly operationId: number;
-  /** Whether more changes of the same operation follow */
-  readonly hasMoreParts: boolean;
-  /** Whether it is the last change of an operation that stopped */
-  readonly stopped: boolean;
-  /**
-   * The sets of the IDs of the features created, updated, deleted and moved, made at the first
-   * call (the same sets afterwards): empty sets when the features were not noted
-   */
-  ids(): ChangedIds;
-  /** The groups that moved, with the layer and the key of the place each had before */
-  readonly groupsMoved: ReadonlyMap<string, { readonly layerId: string; readonly key: string }>;
-  /** The stacking order of the layers after and before the change, when the Store changed it */
-  readonly layerOrder: { readonly order: string[]; readonly previous: string[] } | undefined;
-  /** The keys of the metadata the change wrote */
-  readonly metadataKeys: readonly string[] | undefined;
-  /** The values the rows had before the change, when a watcher asked for them */
-  readonly valuesBefore: ReadonlyMap<string, RowValues> | undefined;
-  /** What the watcher answered when it was asked for the values before the change */
-  readonly askedBy: unknown;
-  /**
-   * Takes the rows the change deleted, which the layer keeps until the change has been told
-   * (only for a change whose values before a watcher asked for): the layer then lets go of them
-   * only when the function returned is called. Undefined when the change deleted no row, or
-   * when it is called once the change has been told
-   */
-  claimDeletedRows(): (() => void) | undefined;
-  /**
-   * Whether the change wrote whole geometries (a move, a rotation, a scaling): every geometry it
-   * wrote is taken back whole
-   */
-  readonly wholeGeometry: boolean;
-  /**
-   * The rows whose geometries the change wrote whole, when it did not write every geometry so
-   * (empty otherwise): those are taken back whole, the others vertex by vertex
-   */
-  readonly wholeRows: readonly Int32Array[];
-  /** The groups the change deleted, with the layer and the key of the place each had */
-  readonly groupsDeleted: ReadonlyMap<string, { readonly layerId: string; readonly key: string }>;
-  /**
-   * Where an item the change moved was just after it, when its positions were counted before a
-   * later write changed the order (a change written while another was told): null when it was
-   * in no container then, undefined when the position is to be read from the order now
-   */
-  positionAfter(id: string): ItemPosition | null | undefined;
-}
-
-/**
- * Who reads the changes of the layer in the words of the features (the events of the instance)
- *
- * @internal
- */
-export interface ChangeWatch {
-  /** Whether the features a change wrote are noted (the sets of IDs are made of them) */
-  wanted(): boolean;
-  /**
-   * Whether the features a change that replaces the whole document takes out are made (from
-   * the values the rows had before it): only while they are told one by one
-   */
-  deletedFeatures(): boolean;
-  /**
-   * Asked before a transaction writes, once: anything but null makes the change carry the values
-   * the rows had before it, and is carried with it (`ChangeSummary.askedBy`)
-   */
-  asksValues(change: { readonly source: UpdateSource; readonly operationId: number }): unknown;
-}
+export {
+  type ChangeSummary,
+  type ChangeWatch,
+  summaryOfChange,
+} from './document-access/summary.js';
 
 /** The field of the layer that takes the watch of its changes */
 const WATCH = Symbol('the watch of the changes');
-
-/** The field of a change told that holds its summary */
-const SUMMARY = Symbol('the summary of a change');
-
-/**
- * What a change told by the layer did, in the words of the features (undefined for a change that
- * was not told by a layer, or that told the state of this client alone)
- *
- * @internal
- */
-export function summaryOfChange(change: StoreChange): ChangeSummary | undefined {
-  return (change as { [SUMMARY]?: ChangeSummary })[SUMMARY];
-}
 
 /**
  * Sets who reads the changes of a layer in the words of the features; nothing happens for a
@@ -393,510 +170,6 @@ export function watchChanges(
   return (layer as { [WATCH]?: (watch: ChangeWatch | null) => WorkCounts | undefined })[WATCH]?.(
     watch,
   );
-}
-
-/** The number of features the layer keeps made */
-const FEATURE_CACHE_LIMIT = FEATURES_KEPT;
-
-/** The prefix of the fields of the keys of the style of a row */
-const STYLE_FIELD = 'style:';
-
-/** The types of the features whose marker is drawn at their positions (`listShownPoints`) */
-const SCREEN_POINT_TYPES: ReadonlySet<string> = new Set(['Point', 'MultiPoint']);
-
-/** The fields of a row the size of the marker of a point is read from (`largestPointMarker`) */
-const MARKER_FIELDS: readonly FeatureRowField[] = [
-  'type',
-  'style:pointRadius',
-  'style:pointStrokeWidth',
-];
-
-/** The kind of an item of a layer: a row, or a group */
-const ROW_ITEM = 0;
-
-/** A layer of the Store as the instance reads it: the layer with the order of its items */
-type PublicLayer = Parameters<RowStore['createLayer']>[0];
-
-type LayerUpdate = NonNullable<NonNullable<StoreChange['layers']>['updated']>[number];
-type GroupUpdate = NonNullable<NonNullable<StoreChange['groups']>['updated']>[number];
-
-/** The entries of a change that fold into one per ID */
-interface Folds {
-  readonly layers: Map<string, number>;
-  readonly groups: Map<string, number>;
-}
-
-function newFolds(): Folds {
-  return { layers: new Map(), groups: new Map() };
-}
-
-/** Adds the items to a list, or makes one of them */
-function appended<T>(existing: T[] | undefined, items: readonly T[]): T[] {
-  if (existing) {
-    existing.push(...items);
-    return existing;
-  }
-  return [...items];
-}
-
-/** Adds updates, folding those of one ID into one entry that keeps the first `previous` */
-function foldedUpdates<T extends LayerUpdate | GroupUpdate>(
-  existing: T[] | undefined,
-  items: readonly T[],
-  index: Map<string, number>,
-  make: (item: T, previous: T) => T,
-): T[] {
-  const list = existing ?? [];
-  for (const item of items) {
-    const at = index.get(item.id);
-    if (at === undefined) {
-      index.set(item.id, list.length);
-      list.push(item);
-    } else {
-      list[at] = make(item, list[at]);
-    }
-  }
-  return list;
-}
-
-/** Adds a change to the change being built, as one notification of the Store gathers them */
-function appendChange(target: StoreChange, change: StoreChange, folds: Folds): void {
-  if (change.features) {
-    if (!target.features) target.features = {};
-    const t = target.features;
-    if (change.features.created) t.created = appended(t.created, change.features.created);
-    if (change.features.updated) t.updated = appended(t.updated, change.features.updated);
-    if (change.features.deleted) t.deleted = appended(t.deleted, change.features.deleted);
-  }
-  if (change.layers) {
-    if (!target.layers) target.layers = {};
-    const t = target.layers;
-    if (change.layers.created) t.created = appended(t.created, change.layers.created);
-    if (change.layers.updated) {
-      t.updated = foldedUpdates(t.updated, change.layers.updated, folds.layers, (item, at) => ({
-        id: item.id,
-        layer: item.layer,
-        previous: at.previous,
-      }));
-    }
-    if (change.layers.deleted) t.deleted = appended(t.deleted, change.layers.deleted);
-    if (change.layers.orderChanged) t.orderChanged = change.layers.orderChanged;
-  }
-  if (change.groups) {
-    if (!target.groups) target.groups = {};
-    const t = target.groups;
-    if (change.groups.created) t.created = appended(t.created, change.groups.created);
-    if (change.groups.updated) {
-      t.updated = foldedUpdates(t.updated, change.groups.updated, folds.groups, (item, at) => ({
-        id: item.id,
-        group: item.group,
-        previous: at.previous,
-      }));
-    }
-    if (change.groups.deleted) t.deleted = appended(t.deleted, change.groups.deleted);
-  }
-  if (change.layerReorder) target.layerReorder = change.layerReorder;
-  if (change.groupReorder) target.groupReorder = change.groupReorder;
-  if (change.selection) target.selection = change.selection;
-  if (change.editing) {
-    if (!target.editing) target.editing = {};
-    const t = target.editing;
-    if (change.editing.started) t.started = appended(t.started, change.editing.started);
-    if (change.editing.ended) t.ended = appended(t.ended, change.editing.ended);
-  }
-  if (change.tentative) target.tentative = change.tentative;
-  if (change.mode) target.mode = change.mode;
-  if (change.uiStateChanged) target.uiStateChanged = true;
-  if (change.reset === true) target.reset = true;
-  if (change.metadata) target.metadata = change.metadata;
-  if (change.files) {
-    if (!target.files) target.files = {};
-    const t = target.files;
-    if (change.files.created) t.created = appended(t.created, change.files.created);
-    if (change.files.deleted) t.deleted = appended(t.deleted, change.files.deleted);
-  }
-  const notes = (change as { [NOTES]?: Notes })[NOTES];
-  if (notes) mergeNotes(notesFor(target), notes);
-}
-
-/**
- * Folds the features a change deleted and created again with their IDs into updates (see
- * `feature.updated`): one each, from what it was before the change to what it is now. The
- * updates of such a feature before its deletion and after its creation fold into it. A feature
- * created by the change before it was deleted is left as it is
- */
-function foldMadeAgain(features: NonNullable<StoreChange['features']>): void {
-  const { created, deleted } = features;
-  if (!created?.length || !deleted?.length) return;
-  const gone = new Map<string, Feature>();
-  for (const feature of deleted) if (!gone.has(feature.id)) gone.set(feature.id, feature);
-  const madeBefore = new Set(created);
-  const again = created.filter((feature) => {
-    const before = gone.get(feature.id);
-    return before !== undefined && !madeBefore.has(before);
-  });
-  if (again.length === 0) return;
-  const ids = new Set(again.map((feature) => feature.id));
-  type Update = NonNullable<typeof features.updated>[number];
-  const updates = new Map<string, Update[]>();
-  const kept: Update[] = [];
-  for (const update of features.updated ?? []) {
-    if (!ids.has(update.id)) {
-      kept.push(update);
-      continue;
-    }
-    const list = updates.get(update.id) ?? [];
-    list.push(update);
-    updates.set(update.id, list);
-  }
-  for (const feature of again) {
-    const before = gone.get(feature.id) as Feature;
-    const list = updates.get(feature.id) ?? [];
-    // The updates up to the value deleted came before the deletion, the others after the creation
-    const last = list.findIndex((update) => update.feature === before);
-    const after = list.slice(last + 1);
-    kept.push({
-      id: feature.id,
-      feature: after.length > 0 ? after[after.length - 1].feature : feature,
-      previous: last >= 0 ? list[0].previous : before,
-    });
-  }
-  features.created = created.filter((feature) => !ids.has(feature.id));
-  features.deleted = deleted.filter((feature) => !ids.has(feature.id));
-  features.updated = kept;
-  if (features.created.length === 0) delete features.created;
-  if (features.deleted.length === 0) delete features.deleted;
-}
-
-/** Whether a change tells a change of the document (not of the state of this client alone) */
-function changesDocument(change: StoreChange): boolean {
-  return (
-    change.features !== undefined ||
-    change.layers !== undefined ||
-    change.groups !== undefined ||
-    change.layerReorder !== undefined ||
-    change.groupReorder !== undefined ||
-    change.metadata !== undefined ||
-    change.files !== undefined ||
-    change.reset === true
-  );
-}
-
-/** Whether a change holds nothing */
-function isEmptyChange(change: StoreChange): boolean {
-  return Object.keys(change).length === 0;
-}
-
-/** The fields of a layer the Store holds, in the order of a layer of the library */
-function storedLayerOf(layer: Partial<Layer> & { id: string }): PublicLayer {
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(layer)) {
-    out[key] = frozenValue((layer as Record<string, unknown>)[key]);
-  }
-  return out as unknown as PublicLayer;
-}
-
-/** The fields of a group the Store holds, with the key of its place */
-function storedGroupOf(group: Group, orderKey: string): StoreGroup {
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(group)) {
-    out[key] = frozenValue((group as unknown as Record<string, unknown>)[key]);
-  }
-  out.orderKey = orderKey;
-  return out as unknown as StoreGroup;
-}
-
-/** The values of some of the rows of values (by their positions, in order) */
-function selectRows(values: RowValues, at: readonly number[]): RowValues {
-  const rows = Int32Array.from(at, (i) => values.rows[i]);
-  const fields = new Map<FeatureRowField, unknown[]>();
-  for (const [field, column] of values.fields)
-    fields.set(
-      field,
-      at.map((i) => column[i]),
-    );
-  const out: {
-    rows: Int32Array;
-    fields: typeof fields;
-    geometry?: GeometryColumn;
-    deleted?: Uint8Array;
-    written?: Map<FeatureRowField | 'deleted', Uint8Array>;
-  } = { rows, fields };
-  if (values.deleted) out.deleted = Uint8Array.from(at, (i) => values.deleted?.[i] ?? 0);
-  if (values.written) {
-    out.written = new Map();
-    for (const [field, marks] of values.written) {
-      out.written.set(
-        field,
-        Uint8Array.from(at, (i) => marks[i]),
-      );
-    }
-  }
-  const g = values.geometry;
-  if (g) {
-    const types = new Uint8Array(at.length);
-    const partStarts = new Int32Array(at.length + 1);
-    const ringStarts: number[] = [0];
-    const positionStarts: number[] = [0];
-    const coordinates: number[] = [];
-    const n = g.valuesPerPosition;
-    at.forEach((row, k) => {
-      types[k] = g.types[row];
-      for (let p = g.partStarts[row]; p < g.partStarts[row + 1]; p++) {
-        for (let r = g.ringStarts[p]; r < g.ringStarts[p + 1]; r++) {
-          for (let v = g.positionStarts[r]; v < g.positionStarts[r + 1]; v++) {
-            for (let c = 0; c < n; c++) coordinates.push(g.coordinates[v * n + c]);
-          }
-          positionStarts.push(coordinates.length / n);
-        }
-        ringStarts.push(positionStarts.length - 1);
-      }
-      partStarts[k + 1] = ringStarts.length - 1;
-    });
-    out.geometry = {
-      types,
-      coordinates: Float64Array.from(coordinates),
-      valuesPerPosition: n,
-      partStarts,
-      ringStarts: Int32Array.from(ringStarts),
-      positionStarts: Int32Array.from(positionStarts),
-    };
-  }
-  return out;
-}
-
-/**
- * The keys of `count` items between two keys (undefined for no bound), in order: halved from
- * the middle, so that many keys between two stay short
- */
-function keysBetween(
-  below: string | undefined,
-  above: string | undefined,
-  count: number,
-): string[] {
-  const out = new Array<string>(count);
-  const between = (lo: string | undefined, hi: string | undefined): string => {
-    try {
-      return createOrderKeyBetween(lo, hi);
-    } catch {
-      // Two items with the same key around the place (written so from elsewhere): after the one
-      // behind
-      return createOrderKeyBetween(lo, undefined);
-    }
-  };
-  if (above === undefined) {
-    let last = below;
-    for (let i = 0; i < count; i++) {
-      last = between(last, undefined);
-      out[i] = last;
-    }
-    return out;
-  }
-  const fill = (from: number, to: number, lo: string | undefined, hi: string | undefined): void => {
-    if (from >= to) return;
-    const middle = (from + to) >> 1;
-    const key = between(lo, hi);
-    out[middle] = key;
-    fill(from, middle, lo, key);
-    fill(middle + 1, to, key, hi);
-  };
-  fill(0, count, below, above);
-  return out;
-}
-
-/** An item of an order: its key, and its ID, which orders the items of the same key */
-interface Placed {
-  readonly id: string;
-  readonly key: string;
-}
-
-/** The order of two placed items */
-/** Whether the fields of a write of a row are those of its place alone */
-function isPlace(fields: ReadonlyMap<FeatureRowField, unknown>): boolean {
-  for (const name of fields.keys()) {
-    if (name !== 'parent' && name !== 'orderKey') return false;
-  }
-  return true;
-}
-
-function comparePlaced(a: Placed, b: Placed): number {
-  return compareKeys(a.key, b.key) || compareKeys(a.id, b.id);
-}
-
-/**
- * Where the rows a change placed or deleted were before it, as columns (no object per row): each
- * row once, with the container and the key it had before the first write of the change that
- * placed it, and whether the change deleted it
- */
-interface RowPlaces {
-  /** By the reference of a row, its position in the columns */
-  readonly at: Map<number, number>;
-  readonly refs: number[];
-  /** The IDs of the rows, read while they are there */
-  readonly ids: string[];
-  readonly containers: string[];
-  readonly keys: string[];
-  /** 1 for a row the change deleted */
-  readonly gone: number[];
-}
-
-function newRowPlaces(): RowPlaces {
-  return { at: new Map(), refs: [], ids: [], containers: [], keys: [], gone: [] };
-}
-
-/** Notes where a row was before a change, unless an earlier write of the change noted it */
-function notePlaceBefore(
-  places: RowPlaces,
-  ref: number,
-  id: string,
-  container: string,
-  key: string,
-  gone = false,
-): void {
-  const known = places.at.get(ref);
-  if (known !== undefined) {
-    if (gone) places.gone[known] = 1;
-    return;
-  }
-  places.at.set(ref, places.refs.length);
-  places.refs.push(ref);
-  places.ids.push(id);
-  places.containers.push(container);
-  places.keys.push(key);
-  places.gone.push(gone ? 1 : 0);
-}
-
-/** Adds the places of a later part of a change to those of the earlier parts */
-function mergeRowPlaces(target: RowPlaces, from: RowPlaces): void {
-  for (let i = 0; i < from.refs.length; i++) {
-    const gone = from.gone[i] === 1;
-    notePlaceBefore(target, from.refs[i], from.ids[i], from.containers[i], from.keys[i], gone);
-  }
-}
-
-/**
- * The items a change put in each container and took out of it, by container: those that came in
- * with their keys now, those that went out with their keys before (an item that took another key
- * in its container is in both). Each list is a pair of columns, sorted when it is first read
- */
-interface MoveIndex {
-  readonly entered: Map<string, PlacedColumns>;
-  readonly left: Map<string, PlacedColumns>;
-}
-
-/** Placed items as two columns, sorted by `comparePlaced` once `sorted` is true */
-interface PlacedColumns {
-  ids: string[];
-  keys: string[];
-  sorted: boolean;
-}
-
-/** Adds an item to the columns of a container */
-function addPlaced(lists: Map<string, PlacedColumns>, container: string, id: string, key: string) {
-  const list = lists.get(container);
-  if (list) {
-    list.ids.push(id);
-    list.keys.push(key);
-  } else {
-    lists.set(container, { ids: [id], keys: [key], sorted: false });
-  }
-}
-
-/** The number of the items of the columns behind an item (sorting the columns first) */
-function countBehind(list: PlacedColumns | undefined, item: Placed): number {
-  if (!list) return 0;
-  if (!list.sorted) {
-    const order = Array.from(list.ids, (_, i) => i);
-    order.sort(
-      (a, b) => compareKeys(list.keys[a], list.keys[b]) || compareKeys(list.ids[a], list.ids[b]),
-    );
-    list.ids = order.map((i) => list.ids[i]);
-    list.keys = order.map((i) => list.keys[i]);
-    list.sorted = true;
-  }
-  let lo = 0;
-  let hi = list.ids.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    const order = compareKeys(list.keys[mid], item.key) || compareKeys(list.ids[mid], item.id);
-    if (order < 0) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/** The positions before and after of the items a change moved, by ID */
-interface FixedMoves {
-  readonly before: Map<string, ItemPosition | undefined>;
-  readonly after: Map<string, ItemPosition | undefined>;
-}
-
-/** A feature made, and when it was made: the layer keeps the latest it made */
-interface IteratorState {
-  readonly gone: Set<number>;
-}
-
-/** A weak reference to an object: it does not keep the object from being collected */
-interface WeakReference<T extends object> {
-  deref(): T | undefined;
-}
-
-/** The global `WeakRef` of the engines the library runs on (its types come after ES2020) */
-interface WeakReferences {
-  readonly WeakRef: new <T extends object>(target: T) => WeakReference<T>;
-}
-
-/** Whether a value is a set of IDs read through its methods (not an array or another iterable) */
-function isIdSet(value: Iterable<string> | IdSet): value is IdSet {
-  return typeof (value as Partial<IdSet>).iterate === 'function' && !Array.isArray(value);
-}
-
-/** A set of IDs (a copy of them) without those `leaves` says leave it; the set itself for none */
-function idSetWithout(ids: IdSet, leaves: (id: string) => boolean): IdSet {
-  const kept: string[] = [];
-  for (const id of ids.iterate()) if (!leaves(id)) kept.push(id);
-  return kept.length === ids.count() ? ids : makeIdSet(kept);
-}
-
-/** References, each once, in the order they come first (the array itself when none repeats) */
-function uniqueRefs(refs: Int32Array): Int32Array {
-  if (refs.length < 2) return refs;
-  let least = refs[0];
-  let most = refs[0];
-  for (let i = 1; i < refs.length; i++) {
-    if (refs[i] < least) least = refs[i];
-    else if (refs[i] > most) most = refs[i];
-  }
-  const seen = new Uint32Array(((most - least) >>> 5) + 1);
-  const out = new Int32Array(refs.length);
-  let count = 0;
-  for (let i = 0; i < refs.length; i++) {
-    const at = refs[i] - least;
-    const bit = 1 << (at & 31);
-    if ((seen[at >>> 5] & bit) !== 0) continue;
-    seen[at >>> 5] |= bit;
-    out[count++] = refs[i];
-  }
-  return count === refs.length ? refs : out.slice(0, count);
-}
-
-/** Whether a box `[west, south, east, north]` lies wholly inside one of the boxes */
-function insideOne(
-  box: readonly [number, number, number, number] | null,
-  boxes: readonly BoundingBox[],
-): boolean {
-  if (!box) return false;
-  for (const outer of boxes) {
-    if (
-      box[0] >= outer.minX &&
-      box[1] >= outer.minY &&
-      box[2] <= outer.maxX &&
-      box[3] <= outer.maxY
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
