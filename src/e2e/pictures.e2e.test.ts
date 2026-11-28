@@ -837,8 +837,9 @@ function unmatchedWithinOnePixel(a: Picture, b: Picture): number {
 
 /**
  * Opens a page of a map of the pictures of a drag: its camera, its terrain or its globe, and the
- * box and the handles of the selection drawn with nothing, so that a picture taken while the
- * pointer is pressed and one taken after it is let go of show the features alone
+ * handles of the selection drawn with nothing (they are hidden while the pointer is pressed), so
+ * that a picture taken while it is pressed and one taken after it is let go of show the features
+ * and the frames of the selection alone
  */
 async function openDragPage(map: DragMapName): Promise<Page> {
   const setup = DRAG_MAP_SETUPS[map];
@@ -853,7 +854,6 @@ async function openDragPage(map: DragMapName): Promise<Page> {
       const stroke = { opacity: 0 };
       draw.options.update({
         selectionStyle: {
-          boundingBox: { stroke },
           resizeHandle: { point },
           rotateHandle: { point, connector: stroke },
           vertexHandle: { point, selected: point, followed: point },
@@ -896,9 +896,9 @@ for (const map of DRAG_MAPS) {
         timeout: browserTimeout(60_000),
       }, async () => {
         const still = await take(page, { document: scene.document, calls: [] });
-        await page.evaluate(() => {
+        await page.evaluate((selected) => {
           const w = window as unknown as E2EWindow & { e2eChanges?: number };
-          w.draw.selection.set('feature', ['a']);
+          w.draw.selection.set('feature', selected);
           // The changes of the document from here on (counted once per page)
           if (w.e2eChanges === undefined) {
             w.draw.on('document.changed', () => {
@@ -906,7 +906,7 @@ for (const map of DRAG_MAPS) {
             });
           }
           w.e2eChanges = 0;
-        });
+        }, scene.selected as string[]);
         const [x0, y0] = await pagePointOf(page, scene.from);
         const [x1, y1] = await pagePointOf(page, scene.to);
         await page.mouse.move(x0, y0);

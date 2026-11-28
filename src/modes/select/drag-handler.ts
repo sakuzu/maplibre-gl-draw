@@ -56,11 +56,6 @@ interface SketchedDrag {
   operation: TransformOperation | null;
 }
 
-/** The IDs of the features a part of a bulk edit wrote */
-function* writtenIds(ids: readonly string[], changed: Uint8Array): IterableIterator<string> {
-  for (let i = 0; i < ids.length; i++) if (changed[i] === 1) yield ids[i];
-}
-
 /**
  * SelectModeDragHandler
  *
@@ -262,6 +257,7 @@ export class SelectModeDragHandler {
       sketched.sketches.put({
         id: sketched.sketchId,
         edit: { kind: 'transform', target: sketched.drag.featureIds, operation },
+        writtenBy: sketched.operationId,
       });
       return;
     }
@@ -314,9 +310,9 @@ export class SelectModeDragHandler {
 
   /**
    * Writes the move of a drag shown with a sketch, once it is let go of: the sketch is marked as
-   * being written, each feature the write writes is drawn as the document holds it from then on,
-   * and the sketch goes once the last change of the write has arrived (at once when the write is
-   * refused, writes nothing or fails)
+   * being written (each feature a change of its operation writes is drawn as the document holds
+   * it from then on), and goes once the last change of the write has arrived (at once when the
+   * write is refused, writes nothing or fails)
    */
   private writeSketched(sketched: SketchedDrag, context: EngineModeContext): void {
     const { sketches, sketchId, operation } = sketched;
@@ -330,10 +326,7 @@ export class SelectModeDragHandler {
     };
     try {
       sketched.drag
-        .write(context.transforms, operation, {
-          operationId: sketched.operationId,
-          onWritten: (ids, changed) => sketches.noteWritten(sketchId, writtenIds(ids, changed)),
-        })
+        .write(context.transforms, operation, { operationId: sketched.operationId })
         .then(removeSketch, removeSketch);
     } catch (error) {
       removeSketch();

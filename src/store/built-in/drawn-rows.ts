@@ -168,8 +168,13 @@ export interface DrawnRows {
   groupIdOf(group: RowGroup, row: number): string | undefined;
   /** The references of the rows of a group of features in a layer */
   membersOf(layerId: string, groupId: string): readonly number[];
-  /** The row group and the row a reference is read from (undefined for none) */
-  placeOf(ref: number): { readonly group: RowGroup; readonly row: number } | undefined;
+  /**
+   * The row group and the row a reference is read from, and the layer of its table (undefined for
+   * none)
+   */
+  placeOf(
+    ref: number,
+  ): { readonly group: RowGroup; readonly row: number; readonly layerId: string } | undefined;
   /**
    * The box the spatial index of the Store has of a row, written to `out` as
    * `[minX, minY, maxX, maxY]`: the box given for its type (`row-boxes.ts`), or the box of its
@@ -351,7 +356,9 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
     },
     placeOf: (ref) => {
       const place = pages.placeOf(ref);
-      return place ? { group: place.group, row: place.row } : undefined;
+      return place
+        ? { group: place.group, row: place.row, layerId: place.table.tableId }
+        : undefined;
     },
     indexedBox: (group, row, out) =>
       document.rowBoxes.given?.gives(typeOf(group, row)) === true

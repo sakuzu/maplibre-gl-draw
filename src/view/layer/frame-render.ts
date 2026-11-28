@@ -19,6 +19,7 @@ import type { DocumentAccess } from '../../store/document-access.js';
 import { isInteractionBlocked } from '../../store/lock.js';
 import type { BoundingBox, Feature } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';
+import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { TerrainContext } from '../terrain/context.js';
 import {
   setDrapePaintedDatasets,
@@ -76,6 +77,8 @@ export interface FrameRenderDeps {
   selectionScope: SelectionScope;
   /** The anchor projection of this draw instance, which the selection UI projects through */
   anchorProjector: AnchorProjector;
+  /** The features as they are drawn (with the sketches) */
+  drawn: Pick<DrawnShapes, 'over'>;
 }
 
 /** Makes the renderers draw on one copy of the world */
@@ -451,6 +454,7 @@ export function readManySelection(
     | 'customRenderers'
     | 'featureCompanions'
     | 'selectionScope'
+    | 'drawn'
   >,
   reader: DrawnRows,
 ): ManySelectionRead | null {
@@ -496,6 +500,7 @@ export function readManySelection(
   // The selection of a group or a layer is read with the reads by position of the layer
   const selection = deps.renderers.bulkFramesRenderer.selection.read(store as SelectionDocument, {
     reader,
+    featureOf: (id) => deps.drawn.over(store.getFeature(id)),
     boxedByFeature: (type) => boxedByFeature(rows, type),
     classification,
     extensions,
@@ -579,7 +584,7 @@ function selectedInView(
     const type = reader.typeOf(group, row);
     if (boxedByFeature(many.rows, type)) {
       const id = reader.idOf(ref);
-      const feature = id === undefined ? undefined : deps.store.getFeature(id);
+      const feature = id === undefined ? undefined : deps.drawn.over(deps.store.getFeature(id));
       const bbox = feature ? computeBoundingBox(feature, extensions) : null;
       if (!bbox) return;
       for (const [x, y] of [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]) {

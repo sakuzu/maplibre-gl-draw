@@ -13,9 +13,10 @@
  * - The sketches are kept in the order they were added. A sketch added again with its own ID
  *   takes the place of the one before, and keeps its place in that order. When two name the same
  *   feature, the one added last is applied to it.
- * - Once a sketch is marked as being written, a feature whose geometry its write has written is
- *   drawn as the document holds it, so that it neither moves twice nor goes back while the parts
- *   of the write arrive.
+ * - Once a sketch is marked as being written, a feature a change of the document of the
+ *   operation that writes it updated is drawn as the document holds it, so that it neither moves
+ *   twice nor goes back while the parts of the write arrive. What was written is read from the
+ *   changes of the document (`noteChange`), and nothing else.
  * - The features are named by a set of IDs: no copy per feature is made of them, and a sketch
  *   added again with the same set reads nothing of it.
  *
@@ -70,6 +71,12 @@ export interface Sketch {
 export interface SketchInput {
   readonly id: string;
   readonly edit: SketchEdit;
+  /**
+   * The number of the operation whose changes write the moves it shows, once it is marked as
+   * being written (the drag of the select mode counts the changes of its own operation only);
+   * no change writes it when it is left out
+   */
+  readonly writtenBy?: number;
 }
 
 /** The IDs of a target, read as a set */
@@ -82,7 +89,9 @@ interface Entry {
   given: SketchTarget;
   /** The IDs of the target */
   ids: TargetSet;
-  /** The features whose geometry was written since the sketch was marked (none before) */
+  /** The number of the operation whose changes write it (none for none) */
+  writtenBy: number | undefined;
+  /** The features the changes of that operation updated since the sketch was marked */
   readonly written: Set<string>;
 }
 
@@ -151,7 +160,13 @@ export class Sketches {
     const entry = this.#entryOf(input.id);
     if (!entry) {
       const ids = setOf(input.edit.target);
-      this.#entries.push({ sketch, given: input.edit.target, ids, written: new Set() });
+      this.#entries.push({
+        sketch,
+        given: input.edit.target,
+        ids,
+        writtenBy: input.writtenBy,
+        written: new Set(),
+      });
       this.#changed(() => ids.iterate());
       return sketch;
     }
@@ -161,6 +176,7 @@ export class Sketches {
       entry.ids = setOf(input.edit.target);
     }
     entry.sketch = sketch;
+    entry.writtenBy = input.writtenBy;
     entry.written.clear();
     const after = entry.ids;
     this.#changed(() => (before === after ? before.iterate() : bothOf(before, after)));
@@ -189,15 +205,21 @@ export class Sketches {
   }
 
   /**
-   * Takes the features whose geometry the write of a sketch marked as being written wrote: they
-   * are drawn as the document holds them from then on. The write itself tells what it changed in
-   * the document, so the listeners are not told
+   * Reads a change of the document: the features it updated are drawn as the document holds
+   * them from then on, for each sketch marked as being written that the operation of the change
+   * writes. The change itself tells what it changed in the document, so the listeners are not
+   * told
+   *
+   * @param updated - The features the change updated (read only when a sketch is written by it)
    */
-  noteWritten(id: string, featureIds: Iterable<string>): void {
-    const entry = this.#entryOf(id);
-    if (!entry?.sketch.isBeingWritten) return;
-    for (const featureId of featureIds) entry.written.add(featureId);
-    this.#revision++;
+  noteChange(operationId: number, updated: () => Iterable<string>): void {
+    let read = false;
+    for (const entry of this.#entries) {
+      if (!entry.sketch.isBeingWritten || entry.writtenBy !== operationId) continue;
+      read = true;
+      for (const id of updated()) if (entry.ids.has(id)) entry.written.add(id);
+    }
+    if (read) this.#revision++;
   }
 
   /**
@@ -211,6 +233,14 @@ export class Sketches {
       return entry.written.has(featureId) ? null : entry.sketch.edit.operation;
     }
     return null;
+  }
+
+  /**
+   * The features the sketches name, those of each sketch in turn (a feature two name comes twice),
+   * read from their sets as they are iterated
+   */
+  *targets(): IterableIterator<string> {
+    for (const entry of this.#entries) yield* entry.ids.iterate();
   }
 
   /** Tells `listener` the features whose drawing changed */

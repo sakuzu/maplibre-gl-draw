@@ -165,17 +165,6 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
     start(target, read, options) {
       try {
         const operation = read();
-        const onWritten = options?.onWritten;
-        /** The work as it writes, told to the one that started it */
-        const told = (work: TransformWork): TransformWork =>
-          onWritten
-            ? {
-                writeFeatures(ids, changed) {
-                  work.writeFeatures(ids, changed);
-                  onWritten(ids, changed);
-                },
-              }
-            : work;
         return bulk.edits.start(
           target,
           options?.edit,
@@ -188,9 +177,7 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
                   `The computation ${JSON.stringify(provider.name)} does not compute it`,
                 );
               }
-              return told(
-                createTransformWork(transformDeps, provider, computed, started.operationId),
-              );
+              return createTransformWork(transformDeps, provider, computed, started.operationId);
             };
             const { onlyId } = started;
             if (operation.kind !== 'rotate' || onlyId === undefined) return workOf(operation);

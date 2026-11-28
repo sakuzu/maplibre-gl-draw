@@ -259,7 +259,7 @@ function setup(center: number, halfWidth: number, lngs: Record<string, number>) 
     customFeatureHandlers: [handler],
     featureCompanions: createFeatureCompanionRegistry(),
     selectionScope: createSelectionScope(),
-    drawn: createDrawnShapes({ sketches: new Sketches(), places: store }),
+    drawn: createDrawnShapes({ sketches: new Sketches() }),
   });
   layer.onAdd?.(map, gl);
   return { gl, layer, draws, store };

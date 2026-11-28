@@ -31,7 +31,6 @@ import {
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
-import type { DocumentPlaces } from '../../store/document-access.js';
 import type { Feature, TransformOperation } from '../../store/types.js';
 import type { Sketches } from './sketches.js';
 
@@ -60,8 +59,6 @@ export interface DrawnShapes {
  */
 export interface DrawnShapesDeps {
   readonly sketches: Sketches;
-  /** Where a feature is (the layer of the rows whose drawing a sketch changed) */
-  readonly places: Pick<DocumentPlaces, 'getFeaturePlace'>;
 }
 
 /** The keys of the attributes of a row whose positions a sketch moved: none */
@@ -168,7 +165,7 @@ function boxOfGeometry({ reader, at }: RowGeometryAt, out: Float64Array): boolea
  * @internal
  */
 export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
-  const { sketches, places } = deps;
+  const { sketches } = deps;
   /** The features as drawn, kept while the sketches draw as they did */
   const drawnFeatures = new WeakMap<Feature, { revision: number; feature: Feature }>();
   /** The readers of the rows as drawn, one per reader of the rows */
@@ -201,22 +198,26 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     };
   };
 
-  /** The rows of features whose drawing changed, by layer, as rows whose positions were written */
+  /**
+   * The rows of features as rows whose positions were written, by the layer of their tables: the
+   * rows of those read in `groups` only, when it is given
+   */
   const rowWritesOf = (
     reader: DrawnRows,
     features: Iterable<string>,
+    groups?: ReadonlySet<RowGroup>,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
     for (const id of features) {
       const ref = reader.refOfId(id);
       const place = ref === undefined ? undefined : reader.placeOf(ref);
-      const layerId = place && places.getFeaturePlace(id)?.layerId;
-      const write = place && rowWriteOf(reader, place.group, place.row);
-      if (!write || layerId === undefined) continue;
-      let writes = out.get(layerId);
+      if (!place || (groups && !groups.has(place.group))) continue;
+      const write = rowWriteOf(reader, place.group, place.row);
+      if (!write) continue;
+      let writes = out.get(place.layerId);
       if (!writes) {
         writes = [];
-        out.set(layerId, writes);
+        out.set(place.layerId, writes);
       }
       writes.push(write);
     }
@@ -224,21 +225,17 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   };
 
   /**
-   * The rows of the groups a next version put in that a sketch draws, as rows whose positions
-   * were written: the drawing built their chunks before it was swapped in, with the sketches as
-   * they were then
+   * The rows a sketch draws of the groups a next version put in, as rows whose positions were
+   * written: the drawing built their chunks before it was swapped in, with the sketches as they
+   * were then. Read from the features the sketches name, not from the rows of the groups
    */
-  const sketchedRowsOf = (reader: DrawnRows, version: GroupVersion) => {
-    const writes: InPlaceRowWrite[] = [];
-    for (const group of version.groups ?? []) {
-      for (let row = 0; row < group.data.length; row++) {
-        if (!operationOfRow(reader, group, row)) continue;
-        const write = rowWriteOf(reader, group, row);
-        if (write) writes.push(write);
-      }
-    }
-    return new Map([[version.table.tableId, writes]]);
-  };
+  const sketchedRowsOf = (reader: DrawnRows, version: GroupVersion) =>
+    rowWritesOf(reader, drawnTargets(), new Set(version.groups ?? []));
+
+  /** The features the sketches name that are drawn moved */
+  function* drawnTargets(): IterableIterator<string> {
+    for (const id of sketches.targets()) if (sketches.transformOf(id)) yield id;
+  }
 
   const rowsAsDrawn = (reader: DrawnRows): DrawnRows => {
     const drawn = Object.create(reader) as DrawnRows;
@@ -251,47 +248,76 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         for (const listener of listeners) listener(layerId, rows);
       }
     };
-    const overrides: Pick<DrawnRows, 'geometryOf' | 'boxOf' | 'onRowsWritten' | 'attachReceiver'> =
-      {
-        geometryOf(group, row) {
-          const geometry = reader.geometryOf(group, row);
-          const operation = geometry ? operationOfRow(reader, group, row) : null;
-          if (!geometry || !operation) return geometry;
-          return movedRowGeometry(geometry, (coords, stride) =>
-            movePositions(operation, coords, stride),
-          );
-        },
-        boxOf(group, row, out) {
-          if (!operationOfRow(reader, group, row)) return reader.boxOf(group, row, out);
-          const geometry = drawn.geometryOf(group, row);
-          return geometry !== undefined && boxOfGeometry(geometry, out);
-        },
-        onRowsWritten(listener) {
-          const stopWrites = reader.onRowsWritten(listener);
-          listeners.add(listener);
-          stopSketches ??= sketches.subscribe((features) => tell(rowWritesOf(reader, features)));
-          return () => {
-            stopWrites();
-            listeners.delete(listener);
-            if (listeners.size > 0) return;
-            stopSketches?.();
-            stopSketches = null;
-          };
-        },
-        // The groups of a next version are drawn from chunks built before it is swapped in: the
-        // rows of them a sketch draws are told again once it is, as the tables tell again the rows
-        // written in place of its groups since it started
-        attachReceiver(receiver) {
-          return reader.attachReceiver({
-            uploaded: (version) => receiver.uploaded(version),
-            swapped: (version) => {
-              receiver.swapped(version);
-              if (!sketches.empty) tell(sketchedRowsOf(reader, version));
-            },
-            dropped: (version) => receiver.dropped(version),
-          });
-        },
-      };
+    const overrides: Pick<
+      DrawnRows,
+      'geometryOf' | 'boxOf' | 'indexedBox' | 'onRowsWritten' | 'attachReceiver'
+    > = {
+      geometryOf(group, row) {
+        const geometry = reader.geometryOf(group, row);
+        const operation = geometry ? operationOfRow(reader, group, row) : null;
+        if (!geometry || !operation) return geometry;
+        return movedRowGeometry(geometry, (coords, stride) =>
+          movePositions(operation, coords, stride),
+        );
+      },
+      boxOf(group, row, out) {
+        if (!operationOfRow(reader, group, row)) return reader.boxOf(group, row, out);
+        const geometry = drawn.geometryOf(group, row);
+        return geometry !== undefined && boxOfGeometry(geometry, out);
+      },
+      // The box of the index moved as the row is: the box of its four corners moved, so that a
+      // row compared with a view by its box is compared where it is drawn
+      indexedBox(group, row, out) {
+        if (!reader.indexedBox(group, row, out)) return false;
+        const operation = operationOfRow(reader, group, row);
+        if (!operation) return true;
+        const corners = Float64Array.of(
+          out[0],
+          out[1],
+          out[2],
+          out[1],
+          out[2],
+          out[3],
+          out[0],
+          out[3],
+        );
+        movePositions(operation, corners, 2);
+        out[0] = Math.min(corners[0], corners[2], corners[4], corners[6]);
+        out[1] = Math.min(corners[1], corners[3], corners[5], corners[7]);
+        out[2] = Math.max(corners[0], corners[2], corners[4], corners[6]);
+        out[3] = Math.max(corners[1], corners[3], corners[5], corners[7]);
+        return true;
+      },
+      onRowsWritten(listener) {
+        const stopWrites = reader.onRowsWritten(listener);
+        listeners.add(listener);
+        stopSketches ??= sketches.subscribe((features) => tell(rowWritesOf(reader, features)));
+        return () => {
+          stopWrites();
+          listeners.delete(listener);
+          if (listeners.size > 0) return;
+          stopSketches?.();
+          stopSketches = null;
+        };
+      },
+      // The groups of a next version are drawn from chunks built before it is swapped in: the
+      // rows of them a sketch draws are told again once it is, as the tables tell again the rows
+      // written in place of its groups since it started
+      attachReceiver(receiver) {
+        return reader.attachReceiver({
+          uploaded: (version) => receiver.uploaded(version),
+          swapped: (version) => {
+            receiver.swapped(version);
+            if (!sketches.empty) tell(sketchedRowsOf(reader, version));
+          },
+          dropped: (version) => receiver.dropped(version),
+        });
+      },
+    };
+    // Changes with every change of the rows drawn: of the document, or of what the sketches draw
+    Object.defineProperty(drawn, 'revision', {
+      get: () => reader.revision + sketches.revision,
+    });
     return Object.assign(drawn, overrides);
   };
 

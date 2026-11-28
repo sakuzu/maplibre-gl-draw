@@ -20,7 +20,7 @@ import { createModeContext, createScreenContext } from './api/impl/contexts.js';
 import { createDrawOnEngine } from './api/impl/create-draw.js';
 import { createDocumentAccess } from './api/impl/document-access.js';
 import type { Engine } from './api/impl/engine.js';
-import { createEngine } from './api/impl/engine.js';
+import { connectSketchWrites, createEngine } from './api/impl/engine.js';
 import {
   FEATURE_FIELDS,
   featuresOfValues,
@@ -282,11 +282,9 @@ export function testFeatureBulk(edits: BulkEdits) {
  */
 export function selectDragParts(store: InstanceDocument, rows: RowStore) {
   const bulkEdits = createBulkEdits(store, rows);
-  return {
-    bulkEdits,
-    transforms: testFeatureBulk(bulkEdits).transforms,
-    sketches: new Sketches(),
-  };
+  const sketches = new Sketches();
+  connectSketchWrites(store, sketches);
+  return { bulkEdits, transforms: testFeatureBulk(bulkEdits).transforms, sketches };
 }
 
 /**

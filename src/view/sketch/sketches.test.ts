@@ -69,17 +69,24 @@ describe('the sketches', () => {
     expect(sketches.remove('s')).toBe(false);
   });
 
-  it('draw a feature its write wrote as the document holds it, once marked as being written', () => {
+  it('draw a feature a change of the operation that writes them updated as the document holds it, once marked', () => {
     const sketches = new Sketches();
-    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a', 'b'], operation: move(1) } });
-    // Before the mark, a write is not the write of the sketch
-    sketches.noteWritten('s', ['a']);
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: ['a', 'b'], operation: move(1) },
+      writtenBy: 7,
+    });
+    // Before the mark, a change is not the write of the sketch
+    sketches.noteChange(7, () => ['a']);
     expect(sketches.transformOf('a')).toEqual(move(1));
 
     sketches.markBeingWritten('s');
     expect(sketches.get('s')?.isBeingWritten).toBe(true);
     const changes = told(sketches);
-    sketches.noteWritten('s', ['a']);
+    // A change of another operation is not its write
+    sketches.noteChange(8, () => ['a', 'b']);
+    expect(sketches.transformOf('a')).toEqual(move(1));
+    sketches.noteChange(7, () => ['a', 'c']);
 
     expect(sketches.transformOf('a')).toBeNull();
     expect(sketches.transformOf('b')).toEqual(move(1));
@@ -92,10 +99,14 @@ describe('the sketches', () => {
   it('change their revision with every change of what they draw', () => {
     const sketches = new Sketches();
     const before = sketches.revision;
-    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: ['a'], operation: move(1) },
+      writtenBy: 3,
+    });
     const put = sketches.revision;
     sketches.markBeingWritten('s');
-    sketches.noteWritten('s', ['a']);
+    sketches.noteChange(3, () => ['a']);
     const written = sketches.revision;
 
     expect(put).toBeGreaterThan(before);

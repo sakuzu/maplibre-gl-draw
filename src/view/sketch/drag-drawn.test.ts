@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Feature } from '../../index.js';
-import { createCountedInstance, createSyntheticDrag } from '../../test-utils.js';
+import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
 import type { TableLayerRenderer } from '../layer/table-retained.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
@@ -166,6 +166,91 @@ describe('a drag of the selection drawn from the rows', () => {
       expect(instance.draw.features.get(feature.id)?.geometry).not.toEqual(feature.geometry);
     });
   }
+
+  it('moves a feature drawn at once once, also when it is read again in the middle', () => {
+    const { instance } = instanceWithShapes();
+    const drawn: unknown[] = [];
+    instance.draw.extensions.featureTypes.add({
+      type: 'Mark',
+      geometry: 'Polygon',
+      renderer: {
+        onAdd() {},
+        draw(feature: Feature) {
+          drawn.push(feature.geometry);
+        },
+        onRemove() {},
+      },
+    } as never);
+    const mark = instance.draw.features.create({
+      type: 'Mark',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0.5, 0.1],
+            [0.7, 0.1],
+            [0.7, 0.3],
+            [0.5, 0.3],
+            [0.5, 0.1],
+          ],
+        ],
+      },
+    } as never) as Feature;
+    settle(instance);
+    instance.draw.selection.set('feature', [mark.id]);
+    settle(instance);
+
+    const drag = createSyntheticDrag(instance.engine);
+    drag.start([0.6, 0.2]);
+    drag.move([0.65, 0.25]);
+    settle(instance);
+    drawn.length = 0;
+    instance.map.render();
+    const moved = drawn[drawn.length - 1];
+    expect(moved).not.toEqual(mark.geometry);
+    // A change of the document in the middle makes the drawing read the feature again
+    instance.draw.features.update(mark.id, { properties: { name: 'read again' } });
+    settle(instance);
+    drawn.length = 0;
+    instance.map.render();
+
+    expect(drawn[drawn.length - 1]).toEqual(moved);
+    instance.input.key('Escape');
+    drag.end([0.65, 0.25]);
+  });
+
+  it('draws the frame of a selection of many features where the drag draws them', async () => {
+    const instance = createCountedInstance({ defaultMode: 'select' });
+    instances.push(instance);
+    const ids = (instance.draw.features.createMany(gridPoints(1_025) as never) ?? []).map(
+      (f) => (f as Feature).id,
+    );
+    settle(instance);
+    instance.draw.selection.set('feature', ids);
+    settle(instance);
+    const frameOf = () => {
+      const box = instance.engine.customLayer.getManySelection()?.bbox;
+      if (!box) throw new Error('no frame of many features');
+      return [...box.topLeft, ...box.bottomRight];
+    };
+    const before = frameOf();
+    const at = gridPoints(1_025)[0].geometry.coordinates;
+
+    const drag = createSyntheticDrag(instance.engine);
+    drag.start(at);
+    drag.move([at[0] + 0.3, at[1] + 0.2]);
+    settle(instance);
+    const during = frameOf();
+    expect(during[0]).toBeGreaterThan(before[0] + 0.2);
+    expect(during[1]).toBeGreaterThan(before[1] + 0.1);
+    drag.end([at[0] + 0.3, at[1] + 0.2]);
+    await instance.draw.waitForWrites();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    settle(instance);
+
+    const after = frameOf();
+    for (let k = 0; k < 4; k++) expect(after[k]).toBeCloseTo(during[k], 9);
+  });
 
   it('draws the features as the document holds them again when it is given up', () => {
     const mirrors = watchCoords();

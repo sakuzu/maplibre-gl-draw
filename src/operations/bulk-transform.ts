@@ -96,12 +96,6 @@ export interface TransformStartOptions {
   readonly edit?: EditOptions;
   /** The number of the operation of the edit, taken before it starts (a new one when left out) */
   readonly operationId?: number;
-  /**
-   * Told the features each part writes, as it writes them, in the transaction of the part
-   *
-   * @param changed - One entry per ID: 1 for each feature written
-   */
-  readonly onWritten?: (ids: readonly string[], changed: Uint8Array) => void;
 }
 
 /**

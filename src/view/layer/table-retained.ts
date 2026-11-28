@@ -585,7 +585,7 @@ export class TableLayerRenderer {
   /** The features of the rows drawn at once, kept while their rows do not change */
   private readonly atOnce = new AtOnceFeatures((id) => {
     this.stats.featuresMade++;
-    return this.options.drawn.over(this.store.getFeature(id));
+    return this.store.getFeature(id);
   });
   /** The box of a row compared with the ranges of the frame */
   private readonly rowBox = new Float64Array(4);
@@ -1699,7 +1699,7 @@ export class TableLayerRenderer {
     const id = this.reader.idOf(this.reader.refOf(group, row));
     if (id === undefined) return undefined;
     this.stats.featuresMade++;
-    return this.store.getFeature(id);
+    return this.options.drawn.over(this.store.getFeature(id));
   }
 
   /**

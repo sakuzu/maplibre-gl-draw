@@ -287,8 +287,11 @@ export interface FrameBuildInput {
   contentDpr: number;
   /** The terrain state of the frame (already set on the terrain context) */
   terrainState: TerrainRenderState;
-  /** The features as they are drawn (the immediate path and the selection UI read them) */
-  drawn: Pick<DrawnShapes, 'over'>;
+  /**
+   * The shapes as they are drawn: the immediate path, the selection UI and the rows of a
+   * selection of many features read them
+   */
+  drawn: DrawnShapes;
   /** Whether the drawing of the layers from their rows exists */
   rowsAvailable?: boolean;
   overlayRenderers: readonly EngineOverlayRenderer[];
@@ -399,7 +402,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
 
   // When many features are selected, the selection UI is drawn from the rows selected
   // (frame-render.ts): neither their IDs nor their features are read here
-  const manySelected = manySelectedRows(r, store, input.rowsAvailable);
+  const manySelected = manySelectedRows(r, store, input.rowsAvailable, input.drawn);
   // The selection of a group or a layer is read with the reads by position of the layer
   const selectionStore = store as SelectionDocument;
 
@@ -502,9 +505,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     displayList: input.displayList,
     center: centerLngLat,
     mainMatrixArray,
-    rows: useRows
-      ? drawnRowsOf((store as DocumentAccess & Partial<DocumentTables>).getTables?.())
-      : undefined,
+    rows: useRows ? drawnRowsIn(store, input.drawn) : undefined,
     excluded,
     interleavedQuadIds,
     transition: defaultProjectionData.projectionTransition ?? 0,
@@ -573,12 +574,27 @@ export function manySelectedRows(
   r: Renderers,
   store: DocumentAccess & Partial<DocumentTables>,
   rowsAvailable: boolean | undefined,
+  drawn: Pick<DrawnShapes, 'rows'>,
 ): DrawnRows | undefined {
   if (!drawsFromRows(r, rowsAvailable)) return undefined;
-  const rows = drawnRowsOf(store.getTables?.());
+  const rows = drawnRowsIn(store, drawn);
   if (!rows) return undefined;
   const count = r.bulkFramesRenderer.selection.countOf(store as SelectionDocument, rows);
   return count > FEATURES_KEPT ? rows : undefined;
+}
+
+/**
+ * The rows of the Store of the layer as they are drawn: with the sketches (undefined for a Store
+ * that does not hand out its rows)
+ *
+ * @internal
+ */
+export function drawnRowsIn(
+  store: DocumentAccess & Partial<DocumentTables>,
+  drawn: Pick<DrawnShapes, 'rows'>,
+): DrawnRows | undefined {
+  const reader = drawnRowsOf(store.getTables?.());
+  return reader && drawn.rows(reader);
 }
 
 /**

@@ -1281,8 +1281,12 @@ export function imageWarmUp(map: MapName): { document: DrawDocument; at: [number
  */
 export const DRAG_MAPS = ['flat', 'terrain', 'drape', 'globe'] as const;
 
-/** The kinds of feature dragged */
-export const DRAG_KINDS = ['point', 'area'] as const;
+/**
+ * The kinds of feature dragged: a point, an area, and a point with the points around it, more
+ * of them selected than the selection frames one by one (the frame of all of them and the frames
+ * of their rows are drawn from the rows)
+ */
+export const DRAG_KINDS = ['point', 'area', 'many'] as const;
 
 export type DragMapName = (typeof DRAG_MAPS)[number];
 export type DragKindName = (typeof DRAG_KINDS)[number];
@@ -1296,8 +1300,9 @@ export const DRAG_MAP_SETUPS: Readonly<Record<DragMapName, MapSetup>> = {
 };
 
 /**
- * A scene of a drag: the document of the feature `a` dragged and the feature `b` beside it, where
- * the pointer is pressed on `a` and where it is let go of
+ * A scene of a drag: the document of the feature `a` dragged (with the features selected with it)
+ * and the feature `b` beside it, the features selected, where the pointer is pressed on `a` and
+ * where it is let go of
  */
 export interface DragScene {
   /** `drag/<map>/<kind>` */
@@ -1305,6 +1310,7 @@ export interface DragScene {
   readonly map: DragMapName;
   readonly kind: DragKindName;
   readonly document: DrawDocument;
+  readonly selected: readonly string[];
   readonly from: [number, number];
   readonly to: [number, number];
 }
@@ -1317,30 +1323,43 @@ function dragSceneOf(map: DragMapName, kind: DragKindName): DragScene {
     camera.center[0] + dx * unit,
     camera.center[1] + dy * unit,
   ];
-  const featureAt = (id: Side, x: number): Feature => ({
+  const point = kind !== 'area';
+  const featureAt = (id: string, color: string, x: number, y = 0): Feature => ({
     id,
-    type: kind === 'point' ? 'Point' : 'Polygon',
-    geometry:
-      kind === 'point'
-        ? { type: 'Point', coordinates: at(x, 0) }
-        : {
-            type: 'Polygon',
-            coordinates: [
-              [at(x - 2, -2), at(x + 2, -2), at(x + 2, 2), at(x, 0.8), at(x - 2, 2), at(x - 2, -2)],
-            ],
-          },
+    type: point ? 'Point' : 'Polygon',
+    geometry: point
+      ? { type: 'Point', coordinates: at(x, y) }
+      : {
+          type: 'Polygon',
+          coordinates: [
+            [at(x - 2, -2), at(x + 2, -2), at(x + 2, 2), at(x, 0.8), at(x - 2, 2), at(x - 2, -2)],
+          ],
+        },
     layerId: LAYER,
     groupId: undefined,
     visible: true,
     locked: false,
     properties: { 'maplibre-gl-draw:createdZoom': camera.zoom },
-    style:
-      kind === 'point'
-        ? { pointColor: COLORS[id], pointRadius: 12, pointShape: 'circle', pointStrokeWidth: 2 }
-        : { fillColor: COLORS[id], fillOpacity: 0.6, strokeColor: '#1b1b3a', strokeWidth: 3 },
+    style: point
+      ? {
+          pointColor: color,
+          pointRadius: kind === 'many' && id !== 'a' ? 3 : 12,
+          pointShape: 'circle',
+          pointStrokeWidth: 2,
+        }
+      : { fillColor: color, fillOpacity: 0.6, strokeColor: '#1b1b3a', strokeWidth: 3 },
   });
-  const features = [featureAt('a', -3), featureAt('b', 3)];
-  const from = kind === 'point' ? at(-3, 0) : at(-3, -0.8);
+  const features = [featureAt('a', COLORS.a, -3), featureAt('b', COLORS.b, 3)];
+  const selected = ['a'];
+  if (kind === 'many') {
+    // The points around `a`, a grid of 32 by 32 in the box of four units around it
+    for (let i = 0; i < FEW_SELECTED; i++) {
+      const id = `m${i}`;
+      features.push(featureAt(id, COLORS.a, -7 + (i % 32) / 4, -4 + Math.floor(i / 32) / 4));
+      selected.push(id);
+    }
+  }
+  const from = kind === 'area' ? at(-3, -0.8) : at(-3, 0);
   const document: DrawDocument = {
     version: '3.0.0',
     metadata: { title: 'pictures' },
@@ -1364,6 +1383,7 @@ function dragSceneOf(map: DragMapName, kind: DragKindName): DragScene {
     map,
     kind,
     document,
+    selected,
     from,
     to: [from[0] + 1.5 * unit, from[1] + 1 * unit],
   };

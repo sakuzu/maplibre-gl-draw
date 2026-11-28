@@ -37,6 +37,7 @@ import type { TransformStarter } from '../../operations/bulk-transform.js';
 import { workCountsOf } from '../../shared/work-counts.js';
 import { SnapIndicatorRenderer } from '../../snapping/indicator.js';
 import { createDisplaySnapProviders } from '../../snapping/providers/display.js';
+import type { InstanceDocument } from '../../store/document-access.js';
 import type { Mode } from '../../store/types.js';
 import { createRenderCoordinator } from '../../view/coordinator.js';
 import { createFeatureCompanionRegistry } from '../../view/feature-companion.js';
@@ -51,6 +52,7 @@ import {
 } from '../../view/viewport.js';
 import type { BulkEdits } from './bulk-edits.js';
 import { createBulkEdits } from './bulk-edits.js';
+import { summaryOfChange } from './document-access.js';
 import type { Context, EngineOptions } from './engine-context.js';
 import { createContext } from './engine-context.js';
 import type { EventHub } from './events.js';
@@ -144,6 +146,20 @@ export interface Engine {
 }
 
 /**
+ * Has the sketches of an instance read the changes of its document: what the write of a sketch
+ * wrote is read from them, with the number of their operation
+ *
+ * @returns The function that stops
+ * @internal
+ */
+export function connectSketchWrites(store: InstanceDocument, sketches: Sketches): () => void {
+  return store.subscribe((changes) => {
+    const summary = summaryOfChange(changes);
+    if (summary) sketches.noteChange(summary.operationId, () => summary.ids().updated.iterate());
+  });
+}
+
+/**
  * Builds the engine of a draw instance on a map
  *
  * @internal
@@ -179,10 +195,11 @@ export function createEngine(
   // The sketches of the instance (features drawn moved without the document changing), and the
   // shapes as they are drawn with them, which the drawing reads
   const sketches = new Sketches();
-  const drawn = createDrawnShapes({ sketches, places: store });
+  const drawn = createDrawnShapes({ sketches });
 
   // Everything acquired below is released by destroy, in the reverse order
   const teardown = createTeardown();
+  teardown.add(connectSketchWrites(store, sketches));
   // The registrations of the extension points belong to this instance and end with it
   teardown.add(() => {
     context.selectionScope.clear();

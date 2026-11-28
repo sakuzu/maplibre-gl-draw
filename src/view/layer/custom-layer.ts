@@ -48,7 +48,6 @@ import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import type { AnchorProjector } from '../../shared/math/index.js';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolveContentPixelRatio, resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
-import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess, DocumentTables } from '../../store/document-access.js';
 import type { SpatialIndex } from '../../store/spatial/spatial-index.js';
 import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-companion.js';
@@ -78,7 +77,13 @@ import {
   renderForeground,
   renderSegment,
 } from './frame-render.js';
-import { buildFrameState, type FrameState, manySelectedRows, StyleZoom } from './frame-state.js';
+import {
+  buildFrameState,
+  drawnRowsIn,
+  type FrameState,
+  manySelectedRows,
+  StyleZoom,
+} from './frame-state.js';
 import { createRenderScope } from './render-scope.js';
 import { disposeRenderers, initRenderers, type Renderers } from './renderers.js';
 import { SlotManager } from './slot-manager.js';
@@ -361,13 +366,11 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     // The layers drawn from their rows put their rows on the drape, without their features
     rows: (styles) => {
       if (renderingConfig.storeRetained === false) return null;
-      const reader = drawnRowsOf(store.getTables?.());
-      return reader ? drapeRowsOf(drawn.rows(reader), store, styles) : null;
+      const reader = drawnRowsIn(store, drawn);
+      return reader ? drapeRowsOf(reader, store, styles) : null;
     },
     rowsRevision: () =>
-      renderingConfig.storeRetained === false
-        ? 0
-        : (drawnRowsOf(store.getTables?.())?.revision ?? 0),
+      renderingConfig.storeRetained === false ? 0 : (drawnRowsIn(store, drawn)?.revision ?? 0),
   });
   const styleZoom = new StyleZoom();
   const slots = new SlotManager({
@@ -393,6 +396,17 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     // caches
     // Changes made while the layer was off the map were not seen
     displayList.invalidate();
+    /**
+     * The features whose drawn shape changed (the document changed them, or a sketch draws them
+     * otherwise): what is kept of their shapes goes, and the drape collects again
+     */
+    const shapesChanged = (ids: Iterable<string>): void => {
+      for (const id of ids) {
+        renderScope.earcut.delete(id);
+        terrainContext.fillCache.delete(id);
+      }
+      drape.invalidate();
+    };
     const stopStore = store.subscribe((changes) => {
       // A replacement of the whole document drops every cache of the features, whatever the
       // notification lists (the new document can reuse an ID with another shape)
@@ -417,19 +431,11 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
         changes.groupReorder !== undefined;
       if (affectsDrape) drape.invalidate();
 
-      if (changes.features?.updated) {
-        for (const { id } of changes.features.updated) {
-          renderScope.earcut.delete(id);
-          renderScope.styleRules.delete(id);
-          terrainContext.fillCache.delete(id);
-        }
-      }
-      if (changes.features?.deleted) {
-        for (const feature of changes.features.deleted) {
-          renderScope.earcut.delete(feature.id);
-          renderScope.styleRules.delete(feature.id);
-          terrainContext.fillCache.delete(feature.id);
-        }
+      const { updated, deleted } = changes.features ?? {};
+      if (updated || deleted) {
+        const ids = [...(updated ?? []).map((u) => u.id), ...(deleted ?? []).map((f) => f.id)];
+        for (const id of ids) renderScope.styleRules.delete(id);
+        shapesChanged(ids);
       }
       // When the style rule of a layer changes, the evaluation results of every feature that
       // belongs to that layer go stale. There is no reverse lookup of the membership, so the
@@ -447,14 +453,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       // and arrives here)
       if (changes.layers !== undefined) slots.sync();
     });
-    // The features a sketch draws otherwise are drawn again as those the document changed are:
-    // what is kept of their shapes goes, and the drape collects them again
     const stopDrawn = drawn.subscribe((features) => {
-      for (const id of features) {
-        renderScope.earcut.delete(id);
-        terrainContext.fillCache.delete(id);
-      }
-      drape.invalidate();
+      shapesChanged(features);
       mapInstance.triggerRepaint();
     });
     engine.unsubscribeStore = () => {
@@ -536,11 +536,11 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
 
     if (renderingConfig.storeRetained !== false) {
       // The layers are drawn from the rows of the built-in Store
-      const reader = drawnRowsOf(store.getTables?.());
+      const reader = drawnRowsIn(store, drawn);
       if (reader) {
         engine.tableRetained = new TableLayerRenderer({
           gl,
-          reader: drawn.rows(reader),
+          reader,
           store,
           drawn,
           ledger: renderScope.gpu,
@@ -766,6 +766,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       tableRetained: engine.tableRetained,
       selectionScope: renderScope.selection,
       anchorProjector,
+      drawn,
     };
     renderSegment(renderDeps, frame, index);
     frame.lastIndex = index;
@@ -908,11 +909,12 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     getManySelection(): ManySelection | null {
       const { renderers, tableRetained } = engine;
       if (!renderers) return null;
-      const reader = manySelectedRows(renderers, store, tableRetained !== null);
+      const reader = manySelectedRows(renderers, store, tableRetained !== null, drawn);
       if (!reader) return null;
       const deps = {
         renderers,
         store,
+        drawn,
         tableRetained,
         customRenderers,
         featureCompanions,

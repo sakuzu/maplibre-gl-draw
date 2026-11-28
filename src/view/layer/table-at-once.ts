@@ -4,7 +4,9 @@
 /**
  * The features of the rows the drawing of the layers from their rows draws at once
  * (`table-retained.ts`), kept by their IDs with the frame each was drawn in last, so that a row
- * drawn at once in every frame does not make its feature again in every frame
+ * drawn at once in every frame does not make its feature again in every frame. They are the
+ * features as the document holds them: the drawing puts the sketches over them where it draws
+ * them, once
  *
  * A feature goes when a change of the document creates, updates or deletes it, and every feature
  * goes when the document is replaced. Up to {@link IMMEDIATE_CACHE_LIMIT} are kept: once the

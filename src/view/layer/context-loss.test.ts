@@ -206,7 +206,7 @@ function setup() {
     renderingConfig: DEFAULT_RENDERING_CONFIG,
     featureCompanions: createFeatureCompanionRegistry(),
     selectionScope: createSelectionScope(),
-    drawn: createDrawnShapes({ sketches: new Sketches(), places: store }),
+    drawn: createDrawnShapes({ sketches: new Sketches() }),
   });
   return { gl, stats, map, canvas, layer };
 }

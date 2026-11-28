@@ -24,7 +24,7 @@
  * @internal
  */
 
-import { type DrawnRows, pageRowBox, type RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
 import type { Feature, Group, Layer, Selection } from '../../store/types.js';
 import { drawnRowBox } from '../layer/table-partition.js';
@@ -61,7 +61,10 @@ export interface ManySelection {
  * @internal
  */
 export interface ManySelectionRows {
+  /** The rows as they are drawn (with the sketches) */
   readonly reader: DrawnRows;
+  /** A feature as it is drawn (for a row whose box is that of its feature) */
+  featureOf(id: string): Feature | undefined;
   /** Whether the box of a row of a type is that of its feature (not that of its row) */
   boxedByFeature(type: string): boolean;
   /** Changes whenever the rows are classified again (which rows are framed from their features) */
@@ -214,7 +217,7 @@ function readSelectedRows(
       readsStyles = true;
       readsValues = true;
       const id = reader.idOf(reader.refOf(group, row));
-      const feature: Feature | undefined = id === undefined ? undefined : store.getFeature(id);
+      const feature = id === undefined ? undefined : rows.featureOf(id);
       const bbox = feature ? computeBoundingBox(feature, rows.extensions) : null;
       if (!bbox) return;
       const area = !hasZeroArea(bbox);
@@ -234,7 +237,7 @@ function readSelectedRows(
     if (areaCount++ > 0) return;
     firstArea = boxOfExtent({ minX: box[0], minY: box[1], maxX: box[2], maxY: box[3] });
     // The box of a Circle is around its position
-    if (type === 'Circle' && pageRowBox(group.data, row, box)) {
+    if (type === 'Circle' && reader.boxOf(group, row, box)) {
       firstArea = { ...firstArea, center: [box[0], box[1]] };
     }
   };
