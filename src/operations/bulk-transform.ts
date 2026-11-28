@@ -27,15 +27,10 @@
 import type { Geometry, Position } from 'geojson';
 import type { EditCounts, EditOptions, FeatureTarget } from '../api/features.js';
 import {
-  BEARING_START,
   changesAt,
-  createFieldsResolver as createFieldsResolverOf,
   type Fields,
   type FieldsResolver,
-  fieldValueOf,
-  type RegisteredType,
-  ROTATION_START,
-  SIZE_START,
+  transformArraysOf,
   withField,
 } from '../shared/transform-fields.js';
 import type {
@@ -61,8 +56,8 @@ export interface TransformDeps {
     Partial<Pick<InstanceDocument, 'markWholeGeometry'>>;
   /** The amounts of work of the Store of the instance, to which the arrays made are added */
   readonly counts: WorkCounts | undefined;
-  /** The definition registered under the name of a type, or undefined for none */
-  readonly typeOf: (type: string) => RegisteredType | undefined;
+  /** The fields of the features, by their types (the one resolver of the instance) */
+  readonly fieldsOf: FieldsResolver;
 }
 
 /**
@@ -120,19 +115,6 @@ export interface TransformStarter {
 }
 
 /**
- * The fields of the features of the layer over the Store, read by their types with the rules of
- * `shared/transform-fields.ts`
- *
- * @internal
- */
-export function createFieldsResolver(deps: TransformDeps): FieldsResolver {
-  return createFieldsResolverOf({
-    typeOf: deps.typeOf,
-    featureOf: (id) => deps.layer.getFeature(id),
-  });
-}
-
-/**
  * The center a rotation of a single feature turns about: the position of that feature when it
  * has a `Point` geometry and a field of rotation, or undefined
  *
@@ -146,7 +128,7 @@ export function rotationCenterOf(
   if (id === undefined) return undefined;
   const feature = deps.layer.getFeature(id);
   if (feature?.geometry?.type !== 'Point') return undefined;
-  if (createFieldsResolver(deps)(feature.type, id).rotation === undefined) return undefined;
+  if (deps.fieldsOf(feature.type, id).rotation === undefined) return undefined;
   const [lon, lat] = feature.geometry.coordinates;
   if (typeof lon !== 'number' || typeof lat !== 'number') return undefined;
   return [lon, lat];
@@ -241,7 +223,6 @@ export function readTransformRun(
   deps: TransformDeps,
   ids: readonly string[],
   start: number,
-  fieldsOf: FieldsResolver,
   operationId: number,
 ): TransformRun {
   const { counts } = deps;
@@ -251,26 +232,10 @@ export function readTransformRun(
   const n = indices.length;
   const fields: Fields[] = new Array(n);
   const keys = new Set<string>();
-  let rotations = false;
-  let bearings = false;
-  let sizes = false;
-  let uniform = false;
   for (let i = 0; i < n; i++) {
-    const own = fieldsOf(String(types[i] ?? ''), ids[indices[i]]);
+    const own = deps.fieldsOf(String(types[i] ?? ''), ids[indices[i]]);
     fields[i] = own;
-    if (own.rotation !== undefined) {
-      rotations = true;
-      keys.add(own.rotation);
-    }
-    if (own.bearing !== undefined) {
-      bearings = true;
-      keys.add(own.bearing);
-    }
-    if (own.size !== undefined) {
-      sizes = true;
-      keys.add(own.size);
-    }
-    if (own.uniform) uniform = true;
+    for (const key of own.keys) keys.add(key);
   }
   const geometry = read.values.geometry as GeometryColumn;
   // The fields the types declare, read for the same IDs
@@ -286,44 +251,20 @@ export function readTransformRun(
   for (const key of keys) {
     if (declared) valuesOf.set(key, alignedValues(read, declared, `properties:${key}`));
   }
-  /** The column of one field: its value per row, the value it starts from, NaN without it */
-  const column = (keyOf: (own: Fields) => string | undefined, otherwise: number): Float64Array => {
-    const out = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      const key = keyOf(fields[i]);
-      out[i] = key === undefined ? Number.NaN : fieldValueOf(valuesOf.get(key)?.(i), otherwise);
-    }
-    return out;
-  };
-  const rotationDegrees = rotations ? column((own) => own.rotation, ROTATION_START) : null;
-  const bearingDegrees = bearings ? column((own) => own.bearing, BEARING_START) : null;
-  const size = sizes ? column((own) => own.size, SIZE_START) : null;
-  let isScaledUniformly: Uint8Array | null = null;
-  if (uniform) {
-    isScaledUniformly = new Uint8Array(n);
-    for (let i = 0; i < n; i++) isScaledUniformly[i] = fields[i].uniform ? 1 : 0;
-  }
-  const input: TransformInput = {
-    operationId,
-    featureCount: n,
-    coordinates: geometry.coordinates,
-    valuesPerPosition: geometry.valuesPerPosition,
-    positionStarts,
-    rotationDegrees,
-    bearingDegrees,
-    size,
-    isScaledUniformly,
-  };
-  const like = (array: Float64Array | null): Float64Array | null =>
-    array ? new Float64Array(array.length) : null;
-  const output: TransformOutput = {
-    coordinates: new Float64Array(geometry.coordinates.length),
-    rotationDegrees: like(rotationDegrees),
-    bearingDegrees: like(bearingDegrees),
-    size: like(size),
-  };
-  // The arrays of the run, its input and its output: as many whatever the number of rows
-  countWork(counts, 'objectsCreated', 14 + keys.size);
+  const { input, output } = transformArraysOf(
+    {
+      operationId,
+      coordinates: geometry.coordinates,
+      valuesPerPosition: geometry.valuesPerPosition,
+      positionStarts,
+      fields,
+      fieldOf: (i, key) => valuesOf.get(key)?.(i),
+    },
+    counts,
+  );
+  // The reads, the starts, the fields of the rows, the keys and the readers of their values: as
+  // many whatever the number of rows
+  countWork(counts, 'objectsCreated', 9 + keys.size);
   return { input, output, geometry, fields, indices, end: read.end };
 }
 
@@ -373,7 +314,6 @@ export function createTransformWork(
   operation: TransformOperation,
   operationId: number,
 ): TransformWork {
-  const fieldsOf = createFieldsResolver(deps);
   return {
     writeFeatures(ids, changed) {
       // The change of the part writes whole geometries: what it wrote is taken back whole
@@ -381,7 +321,7 @@ export function createTransformWork(
       // A run of the rows of one layer at a time (a row deleted meanwhile is passed over)
       let at = 0;
       while (at < ids.length) {
-        const run = readTransformRun(deps, ids, at, fieldsOf, operationId);
+        const run = readTransformRun(deps, ids, at, operationId);
         at = run.end;
         if (run.input.featureCount === 0) continue;
         provider.apply(operation, run.input, run.output);

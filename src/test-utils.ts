@@ -269,9 +269,9 @@ export function testFeatureBulk(edits: BulkEdits) {
     edits,
     extensions: {
       getTransformProvider: () => undefined,
-      featureTypes: { get: () => undefined },
-    } as unknown as Pick<ExtensionsCollections, 'getTransformProvider' | 'featureTypes'>,
+    } as unknown as Pick<ExtensionsCollections, 'getTransformProvider'>,
     counts: undefined,
+    fieldsOf: builtInFields,
   };
   return { ...bulk, transforms: createTransformStarter(bulk) };
 }

@@ -40,6 +40,7 @@ import { toEngineOptions } from '../api/impl/options.js';
 import { haversineDistanceMeters } from '../geometry/distance.js';
 import { applyBuiltInTransform, createBuiltInTransform } from '../shared/math/enu-transform.js';
 import { fromPlane, toPlane } from '../shared/math/mercator-plane.js';
+import { createFieldsResolver } from '../shared/transform-fields.js';
 import type {
   TransformInput,
   TransformOperation,
@@ -55,7 +56,7 @@ import {
   expectPartsWithin,
   runInParts,
 } from '../test-utils.js';
-import { createFieldsResolver, readTransformRun, type TransformDeps } from './bulk-transform.js';
+import { readTransformRun, type TransformDeps } from './bulk-transform.js';
 
 let clock = 0;
 let store: Store;
@@ -1245,11 +1246,11 @@ describe('one call of the computation', () => {
           updateFeature: () => false,
         },
         counts: countsOf(store),
-        typeOf: () => undefined,
+        fieldsOf: createFieldsResolver({ typeOf: () => undefined, featureOf: () => undefined }),
       };
       const counts = countsOf(store);
       const before = counts.objectsCreated;
-      const run = readTransformRun(deps, ids, 0, createFieldsResolver(deps), 1);
+      const run = readTransformRun(deps, ids, 0, 1);
       createBuiltInTransform().apply(
         { kind: 'rotate', center: [139.1, 35.1], counterclockwiseDegrees: 17 },
         run.input,

@@ -57,6 +57,7 @@ import {
   type TableWorkBudget,
 } from '@sakuzu/kasane/render';
 import type { FeatureStyle } from '../../shared/types/model.js';
+import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { BoundingBox } from '../types.js';
 import type { StoreDocument } from './document.js';
 import { ROW_COLUMNS } from './row-columns.js';
@@ -464,13 +465,15 @@ function deltaInsertsOf(table: RowTable): DeltaInsert[] {
 /**
  * The geometry of a row of a form with its positions moved: a form of one row whose points are a
  * copy of those of the row, moved by `move` in place (as many points as the row has, with the
- * values of the dimensions of the form, `stride` values each), read at its row 0
+ * values of the dimensions of the form, `stride` values each), read at its row 0. The objects made
+ * are added to `counts`
  *
  * @internal
  */
 export function movedRowGeometry(
   { reader, at }: RowGeometryAt,
   move: (coords: Float64Array, stride: number) => void,
+  counts?: WorkCounts,
 ): RowGeometryAt {
   // The offsets of the row level by level, from 0, and the run of its points
   const offsets: Int32Array[] = [];
@@ -488,6 +491,8 @@ export function movedRowGeometry(
   const coords = reader.coords.slice(from * stride, to * stride);
   move(coords, stride);
   const form = { type: reader.type, coords, dimensions: reader.dimensions, offsets };
+  // Its offsets level by level and their list, its positions, the form, its reader and the row
+  countWork(counts, 'objectsCreated', reader.offsets.length + 5);
   return { reader: new ShapeFormReader(form, 1), at: 0 };
 }
 

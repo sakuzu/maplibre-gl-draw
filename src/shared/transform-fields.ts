@@ -29,6 +29,7 @@ import type {
   TransformOutput,
   TransformProvider,
 } from './types/model.js';
+import { countWork, type WorkCounts } from './work-counts.js';
 
 /**
  * The definition registered under the name of a type, and whether it overrides a built-in type
@@ -51,7 +52,41 @@ export interface Fields {
   readonly bearing: string | undefined;
   readonly size: string | undefined;
   readonly uniform: boolean;
+  /** The keys of the fields declared (rotation, direction, size, those it has), in that order */
+  readonly keys: readonly string[];
 }
+
+/** The fields of keys, with the list of their keys made once */
+function fieldsOfKeys(
+  rotation: string | undefined,
+  bearing: string | undefined,
+  size: string | undefined,
+  uniform: boolean,
+): Fields {
+  const keys: string[] = [];
+  for (const key of [rotation, bearing, size]) if (key !== undefined) keys.push(key);
+  return Object.freeze({ rotation, bearing, size, uniform, keys: Object.freeze(keys) });
+}
+
+/**
+ * The fields of a feature that declares none, whose positions do not keep its shape
+ *
+ * @internal
+ */
+export const NO_FIELDS: Fields = Object.freeze({
+  rotation: undefined,
+  bearing: undefined,
+  size: undefined,
+  uniform: false,
+  keys: Object.freeze([]),
+});
+
+/**
+ * The fields of a feature that declares none, whose positions keep its shape
+ *
+ * @internal
+ */
+export const NO_FIELDS_UNIFORM: Fields = Object.freeze({ ...NO_FIELDS, uniform: true });
 
 /**
  * Gives the fields of a feature by its type (and, for some, by the feature itself)
@@ -87,19 +122,14 @@ export const SIZE_START = 1;
  * @internal
  */
 export function createFieldsResolver(deps: FieldsDeps): FieldsResolver {
-  const none: Fields = { rotation: undefined, bearing: undefined, size: undefined, uniform: false };
-  const image: Fields = {
-    rotation: drawPropertyKey('rotation'),
-    bearing: undefined,
-    size: drawPropertyKey('scale'),
-    uniform: true,
-  };
-  const circle: Fields = {
-    rotation: undefined,
-    bearing: undefined,
-    size: drawPropertyKey('radiusMeters'),
-    uniform: true,
-  };
+  const none = NO_FIELDS;
+  const image = fieldsOfKeys(
+    drawPropertyKey('rotation'),
+    undefined,
+    drawPropertyKey('scale'),
+    true,
+  );
+  const circle = fieldsOfKeys(undefined, undefined, drawPropertyKey('radiusMeters'), true);
   const builtIn = (type: string): Fields =>
     type === 'Image' ? image : type === 'Circle' ? circle : none;
   // One object of fields per declaration, not per feature
@@ -107,12 +137,12 @@ export function createFieldsResolver(deps: FieldsDeps): FieldsResolver {
   const fromDeclared = (fields: TransformFields): Fields => {
     let known = declared.get(fields);
     if (!known) {
-      known = {
-        rotation: fields.rotationDegreesKey,
-        bearing: fields.bearingDegreesKey,
-        size: fields.sizeKey,
-        uniform: fields.isScaledUniformly === true,
-      };
+      known = fieldsOfKeys(
+        fields.rotationDegreesKey,
+        fields.bearingDegreesKey,
+        fields.sizeKey,
+        fields.isScaledUniformly === true,
+      );
       declared.set(fields, known);
     }
     return known;
@@ -223,23 +253,103 @@ export function withField(
 }
 
 /**
- * The input and the output of a computation of one feature
+ * The input and the output of a computation
  *
  * @internal
  */
-export interface OneTransform {
+export interface TransformArrays {
   readonly input: TransformInput;
   readonly output: TransformOutput;
 }
 
 /**
- * Computes an operation for one feature with the input the write gives it: its positions, the
- * values of its fields (as the computation is given them, from the values they start from) and
- * whether it keeps its shape. Its positions after are written to `coordinates`; what changed is
- * read with `changesAt(fields, 0, …)`
+ * Features as a computation is given them: their positions and the fields of each, with the
+ * values of their fields read by `fieldOf`
+ *
+ * @internal
+ */
+export interface TransformFeatures {
+  readonly operationId: number;
+  /** The positions of every feature, one after the other (given to the computation as they are) */
+  readonly coordinates: Float64Array;
+  readonly valuesPerPosition: number;
+  /** Where the positions of each feature start, in positions (one more entry than features) */
+  readonly positionStarts: Int32Array;
+  /** The fields of each feature */
+  readonly fields: readonly Fields[];
+  /** The value of a field of a feature, by its place and the key of the field */
+  readonly fieldOf: (feature: number, key: string) => unknown;
+}
+
+/**
+ * The input and the output of a computation of features: the input the write of a move gives
+ * them (their positions, the values of their fields from the values they start from, NaN for a
+ * field a feature does not declare, a column only when a feature declares the field, and whether
+ * each keeps its shape), and the output arrays of the same lengths. What writes calls it with the
+ * features of a run of rows, what draws with a feature, and a box with its corners
+ *
+ * @param counts - The amounts of work, to which the arrays and objects made are added
+ * @internal
+ */
+export function transformArraysOf(
+  features: TransformFeatures,
+  counts: WorkCounts | undefined,
+): TransformArrays {
+  const { fields, fieldOf } = features;
+  const n = fields.length;
+  let made = 3;
+  /** The column of one field: its value per feature, the value it starts from, NaN without it */
+  const column = (keyOf: (own: Fields) => string | undefined, start: number) => {
+    let declared = false;
+    for (let i = 0; i < n && !declared; i++) declared = keyOf(fields[i]) !== undefined;
+    if (!declared) return null;
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const key = keyOf(fields[i]);
+      out[i] = key === undefined ? Number.NaN : fieldValueOf(fieldOf(i, key), start);
+    }
+    made += 2;
+    return out;
+  };
+  const rotationDegrees = column((own) => own.rotation, ROTATION_START);
+  const bearingDegrees = column((own) => own.bearing, BEARING_START);
+  const size = column((own) => own.size, SIZE_START);
+  let isScaledUniformly: Uint8Array | null = null;
+  if (fields.some((own) => own.uniform)) {
+    isScaledUniformly = new Uint8Array(n);
+    for (let i = 0; i < n; i++) isScaledUniformly[i] = fields[i].uniform ? 1 : 0;
+    made += 1;
+  }
+  const input: TransformInput = {
+    operationId: features.operationId,
+    featureCount: n,
+    coordinates: features.coordinates,
+    valuesPerPosition: features.valuesPerPosition,
+    positionStarts: features.positionStarts,
+    rotationDegrees,
+    bearingDegrees,
+    size,
+    isScaledUniformly,
+  };
+  const like = (values: Float64Array | null) => (values ? new Float64Array(values.length) : null);
+  const output: TransformOutput = {
+    coordinates: new Float64Array(features.coordinates.length),
+    rotationDegrees: like(rotationDegrees),
+    bearingDegrees: like(bearingDegrees),
+    size: like(size),
+  };
+  // The input, the output and its positions, two arrays per column, whether each keeps its shape:
+  // as many whatever the number of features
+  countWork(counts, 'objectsCreated', made);
+  return { input, output };
+}
+
+/**
+ * Computes an operation for one feature with the input the write gives it: its positions
+ * (`stride` values each, read and not changed), the values of its fields and whether it keeps
+ * its shape; what changed is read with `changesAt(fields, 0, …)`
  *
  * @param apply - The computation
- * @param coordinates - The positions of the feature, `stride` values each (written in place)
  * @param fieldOf - The value of a field of the feature, by its key
  * @internal
  */
@@ -250,30 +360,21 @@ export function transformOne(
   coordinates: Float64Array,
   stride: number,
   fieldOf: (key: string) => unknown,
-): OneTransform {
-  const valuesOf = (key: string | undefined, start: number): Float64Array | null =>
-    key === undefined ? null : Float64Array.of(fieldValueOf(fieldOf(key), start));
-  const rotationDegrees = valuesOf(fields.rotation, ROTATION_START);
-  const bearingDegrees = valuesOf(fields.bearing, BEARING_START);
-  const size = valuesOf(fields.size, SIZE_START);
-  const input: TransformInput = {
-    operationId: 0,
-    featureCount: 1,
-    coordinates: coordinates.slice(),
-    valuesPerPosition: stride,
-    positionStarts: Int32Array.of(0, coordinates.length / stride),
-    rotationDegrees,
-    bearingDegrees,
-    size,
-    isScaledUniformly: fields.uniform ? Uint8Array.of(1) : null,
-  };
-  const like = (values: Float64Array | null) => (values ? new Float64Array(1) : null);
-  const output: TransformOutput = {
-    coordinates,
-    rotationDegrees: like(rotationDegrees),
-    bearingDegrees: like(bearingDegrees),
-    size: like(size),
-  };
-  apply(operation, input, output);
-  return { input, output };
+  counts: WorkCounts | undefined,
+): TransformArrays {
+  const arrays = transformArraysOf(
+    {
+      operationId: 0,
+      coordinates,
+      valuesPerPosition: stride,
+      positionStarts: Int32Array.of(0, coordinates.length / stride),
+      fields: [fields],
+      fieldOf: (_, key) => fieldOf(key),
+    },
+    counts,
+  );
+  // The starts and the list of the fields of the feature
+  countWork(counts, 'objectsCreated', 2);
+  apply(operation, arrays.input, arrays.output);
+  return arrays;
 }

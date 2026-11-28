@@ -32,6 +32,9 @@ import {
   changesAt,
   type Fields,
   type FieldsResolver,
+  NO_FIELDS,
+  NO_FIELDS_UNIFORM,
+  transformArraysOf,
   transformOne,
   withField,
 } from '../../shared/transform-fields.js';
@@ -80,15 +83,6 @@ export interface DrawnShapesDeps {
   readonly counts?: WorkCounts;
 }
 
-/** The number of the fields declared */
-function declaredCount(fields: Fields): number {
-  return (
-    (fields.rotation === undefined ? 0 : 1) +
-    (fields.bearing === undefined ? 0 : 1) +
-    (fields.size === undefined ? 0 : 1)
-  );
-}
-
 /**
  * A shape moved by an operation with the built-in computation: the positions moved, and the
  * fields the write would write with their values after
@@ -121,61 +115,55 @@ function moveShape(
     coords,
     stride,
     fieldOf,
+    counts,
   );
   const keys: string[] = [];
   const values: number[] = [];
-  // The input and the output (their positions, the starts, a value of each field before and
-  // after, whether it keeps its shape), and what changed
-  countWork(counts, 'objectsCreated', 8 + 2 * declaredCount(fields) + (fields.uniform ? 1 : 0));
   const moved = changesAt(fields, 0, input, output, keys, values);
-  if (moved === null) {
-    coords.set(input.coordinates);
-    return null;
-  }
+  // What changed (its keys and values) and the result
+  countWork(counts, 'objectsCreated', 3);
+  if (moved === null) return null;
+  coords.set(output.coordinates);
   return { moved, keys, values };
 }
 
-/** Whether a field is one of the fields declared */
-function declares(fields: Fields, key: string): boolean {
-  return key === fields.rotation || key === fields.bearing || key === fields.size;
-}
-
 /**
- * Writes to `out` the box of the four corners of a box moved by an operation, as the positions of
- * a feature of these fields are: when the size of the feature changes by `sizeFactor` while its
- * positions do not keep its shape, the box of the corners moved both ways, so that it holds what
- * is drawn whichever way the type draws its size
+ * Writes to `out` the box of the four corners of a box moved by an operation: moved as the
+ * positions of a feature of these fields are, and as those of a feature that keeps its shape, so
+ * that it holds what is drawn whichever way the type draws a size that changes by `sizeFactor`
  */
-function moveBox(operation: TransformOperation, fields: Fields, out: Float64Array): void {
-  const corners = Float64Array.of(out[0], out[1], out[2], out[1], out[2], out[3], out[0], out[3]);
-  const both = fields.size !== undefined && !fields.uniform && operation.kind === 'scale';
-  const coords = new Float64Array(both ? 16 : 8);
-  coords.set(corners);
-  if (both) coords.set(corners, 8);
-  applyBuiltInTransform(
-    operation,
+function moveBox(
+  operation: TransformOperation,
+  fields: Fields,
+  out: Float64Array,
+  counts: WorkCounts | undefined,
+): void {
+  const corners = [out[0], out[1], out[2], out[1], out[2], out[3], out[0], out[3]];
+  const coords = Float64Array.from([...corners, ...corners]);
+  const { input, output } = transformArraysOf(
     {
       operationId: 0,
-      featureCount: both ? 2 : 1,
-      coordinates: coords.slice(),
+      coordinates: coords,
       valuesPerPosition: 2,
-      positionStarts: both ? Int32Array.of(0, 4, 8) : Int32Array.of(0, 4),
-      rotationDegrees: null,
-      bearingDegrees: null,
-      size: null,
-      isScaledUniformly: both ? Uint8Array.of(0, 1) : fields.uniform ? Uint8Array.of(1) : null,
+      positionStarts: Int32Array.of(0, 4, 8),
+      fields: [fields.uniform ? NO_FIELDS_UNIFORM : NO_FIELDS, NO_FIELDS_UNIFORM],
+      fieldOf: () => undefined,
     },
-    { coordinates: coords, rotationDegrees: null, bearingDegrees: null, size: null },
+    counts,
   );
+  // The corners, their starts and the fields of the two
+  countWork(counts, 'objectsCreated', 4);
+  applyBuiltInTransform(operation, input, output);
+  const moved = output.coordinates;
   out[0] = Number.POSITIVE_INFINITY;
   out[1] = Number.POSITIVE_INFINITY;
   out[2] = Number.NEGATIVE_INFINITY;
   out[3] = Number.NEGATIVE_INFINITY;
-  for (let k = 0; k < coords.length; k += 2) {
-    if (coords[k] < out[0]) out[0] = coords[k];
-    if (coords[k + 1] < out[1]) out[1] = coords[k + 1];
-    if (coords[k] > out[2]) out[2] = coords[k];
-    if (coords[k + 1] > out[3]) out[3] = coords[k + 1];
+  for (let k = 0; k < moved.length; k += 2) {
+    if (moved[k] < out[0]) out[0] = moved[k];
+    if (moved[k + 1] < out[1]) out[1] = moved[k + 1];
+    if (moved[k] > out[2]) out[2] = moved[k];
+    if (moved[k + 1] > out[3]) out[3] = moved[k + 1];
   }
 }
 
@@ -311,23 +299,6 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return id === undefined ? null : sketches.transformOf(id);
   };
 
-  /** The keys of the fields of a kind of row, kept once per object of fields */
-  const fieldKeys = new WeakMap<Fields, readonly string[]>();
-
-  /** The keys of the fields declared, which a sketch may draw with other values */
-  const fieldKeysOf = (fields: Fields): readonly string[] => {
-    let keys = fieldKeys.get(fields);
-    if (!keys) {
-      const declared: string[] = [];
-      for (const key of [fields.rotation, fields.bearing, fields.size]) {
-        if (key !== undefined) declared.push(key);
-      }
-      keys = Object.freeze(declared);
-      fieldKeys.set(fields, keys);
-    }
-    return keys;
-  };
-
   /** The fields of the feature of a row */
   const fieldsOfRow = (reader: DrawnRows, group: RowGroup, row: number): Fields =>
     fieldsOf(reader.typeOf(group, row), reader.idOf(reader.refOf(group, row)) ?? '');
@@ -345,18 +316,22 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   ): { geometry: RowGeometryAt; moved: Moved } | null => {
     const fields = fieldsOfRow(reader, group, row);
     let moved: Moved | null = null;
-    const drawn = movedRowGeometry(geometry, (coords, stride) => {
-      moved = moveShape(
-        operation,
-        fields,
-        coords,
-        stride,
-        (key) => reader.numberOf(group, row, key),
-        counts,
-      );
-    });
-    // The form of the row (its offsets level by level, its positions, its reader) and the result
-    countWork(counts, 'objectsCreated', geometry.reader.offsets.length + 5);
+    const drawn = movedRowGeometry(
+      geometry,
+      (coords, stride) => {
+        moved = moveShape(
+          operation,
+          fields,
+          coords,
+          stride,
+          (key) => reader.numberOf(group, row, key),
+          counts,
+        );
+      },
+      counts,
+    );
+    // The result
+    countWork(counts, 'objectsCreated', 1);
     return moved ? { geometry: drawn, moved } : null;
   };
 
@@ -368,7 +343,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     const geometry = reader.geometryOf(group, row);
     if (!geometry) return null;
     const fields = fieldsOfRow(reader, group, row);
-    const keys = fieldKeysOf(fields);
+    const { keys } = fields;
     return {
       group: group.handle,
       row,
@@ -447,7 +422,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       // A field the type of the row declares, with its value after when the write would write it
       numberOf(group, row, key) {
         const operation = operationOfRow(reader, group, row);
-        if (!operation || !declares(fieldsOfRow(reader, group, row), key)) {
+        if (!operation || !fieldsOfRow(reader, group, row).keys.includes(key)) {
           return reader.numberOf(group, row, key);
         }
         const geometry = reader.geometryOf(group, row);
@@ -466,7 +441,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         if (!reader.indexedBox(group, row, out)) return false;
         const operation = operationOfRow(reader, group, row);
         if (!operation) return true;
-        moveBox(operation, fieldsOfRow(reader, group, row), out);
+        moveBox(operation, fieldsOfRow(reader, group, row), out, counts);
         return true;
       },
       onRowsWritten(listener) {

@@ -34,7 +34,7 @@ import type { EngineModeContext } from '../../modes/handler.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { SelectMode } from '../../modes/select/mode.js';
 import type { TransformStarter } from '../../operations/bulk-transform.js';
-import { createFieldsResolver } from '../../shared/transform-fields.js';
+import { createFieldsResolver, type FieldsResolver } from '../../shared/transform-fields.js';
 import { workCountsOf } from '../../shared/work-counts.js';
 import { SnapIndicatorRenderer } from '../../snapping/indicator.js';
 import { createDisplaySnapProviders } from '../../snapping/providers/display.js';
@@ -113,6 +113,11 @@ export interface Engine {
    * `draw.features` and the drags of the selection write with
    */
   readonly transforms: TransformStarter;
+  /**
+   * The fields of the features, by their types: one for the instance, made here, which the moves
+   * written and the shapes as they are drawn read
+   */
+  readonly fieldsOf: FieldsResolver;
   /** The custom layer that draws the document and the datasets */
   readonly customLayer: CustomLayerInterface;
   /** The modes */
@@ -196,18 +201,21 @@ export function createEngine(
   // The sketches of the instance (features drawn moved without the document changing), and the
   // shapes as they are drawn with them, which the drawing reads
   const sketches = new Sketches();
-  // The feature types of the instance, read once a sketch is drawn (after the extensions are made)
+  // The feature types of the instance, read once a feature is moved or drawn moved (after the
+  // extensions are made)
   let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
+  // The fields of the features, by their types: one resolver, which the moves written and the
+  // shapes as they are drawn read
+  const fieldsOf = createFieldsResolver({
+    typeOf: (type) => {
+      typeOf ??= registeredTypeOf(extensions.collections.featureTypes);
+      return typeOf(type);
+    },
+    featureOf: (id) => store.getFeature(id),
+  });
   const drawn = createDrawnShapes({
     sketches,
-    // The fields of the features as the moves written read them
-    fieldsOf: createFieldsResolver({
-      typeOf: (type) => {
-        typeOf ??= registeredTypeOf(extensions.collections.featureTypes);
-        return typeOf(type);
-      },
-      featureOf: (id) => store.getFeature(id),
-    }),
+    fieldsOf,
     counts: workCountsOf(context.exposedStore),
   });
 
@@ -418,6 +426,7 @@ export function createEngine(
     edits,
     extensions: extensions.collections,
     counts: workCountsOf(context.exposedStore),
+    fieldsOf,
   });
 
   // 7. The context of the modes of the engine (select and image)
@@ -553,6 +562,7 @@ export function createEngine(
     context,
     edits,
     transforms,
+    fieldsOf,
     customLayer,
     modeManager,
     datasets,

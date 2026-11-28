@@ -441,6 +441,7 @@ function fieldedDocument() {
       featureTypes: FEATURE_TYPES,
     } as unknown as Pick<ExtensionsCollections, 'getTransformProvider' | 'featureTypes'>,
     counts: undefined,
+    fieldsOf,
   };
   const features = createFeatures(createResourceDeps(store), {
     ...bulk,

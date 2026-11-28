@@ -69,12 +69,13 @@ export function createDrawOnEngine(
   };
   // The edits of any number of features, written in parts, one at a time (made by the engine)
   const { edits } = engine;
-  // The bulk edits of the features read the computation set and the feature types, and add to
-  // the amounts of work of the Store
+  // The bulk edits of the features read the computation set and the fields of the features, and
+  // add to the amounts of work of the Store
   const features = createFeatures(deps, {
     edits,
     extensions: engine.extensions.collections,
     counts: workCountsOf(exposedStore),
+    fieldsOf: engine.fieldsOf,
     // What the values before the changes keep, which features.releaseValues lets go of
     values: engine.events.values,
     transforms: engine.transforms,

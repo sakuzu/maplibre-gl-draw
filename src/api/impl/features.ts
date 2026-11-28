@@ -20,7 +20,7 @@ import {
 import { createUpdateAllWork, type SamePatch } from '../../operations/bulk-update.js';
 import { createBuiltInTransform } from '../../shared/math/enu-transform.js';
 import { drawPropertyKey } from '../../shared/properties.js';
-import type { RegisteredType } from '../../shared/transform-fields.js';
+import type { FieldsResolver, RegisteredType } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
@@ -110,8 +110,13 @@ const LIST_LIMIT = 10_000;
 export interface FeatureBulkDeps {
   /** The bulk edits of the instance */
   readonly edits: BulkEdits;
-  /** The computation set and the feature types, read only */
-  readonly extensions: Pick<ExtensionsCollections, 'getTransformProvider' | 'featureTypes'>;
+  /** The computation set, read only */
+  readonly extensions: Pick<ExtensionsCollections, 'getTransformProvider'>;
+  /**
+   * The fields of the features, by their types: the one resolver of the instance, which the
+   * shapes as they are drawn read too
+   */
+  readonly fieldsOf: FieldsResolver;
   /** The amounts of work of the Store of the instance, to which the moves, rotations and scalings add */
   readonly counts: WorkCounts | undefined;
   /** What the values before the changes keep, until the subscribers let go of them */
@@ -125,12 +130,15 @@ export interface FeatureBulkDeps {
 
 /**
  * What the moves, rotations and scalings of the features of an instance are written with: the
- * bulk edits (and the layer over the Store they write through), the computation set and the
- * feature types, and the amounts of work
+ * bulk edits (and the layer over the Store they write through), the computation set, the fields
+ * of the features, and the amounts of work
  *
  * @internal
  */
-export type TransformStarterDeps = Pick<FeatureBulkDeps, 'edits' | 'extensions' | 'counts'>;
+export type TransformStarterDeps = Pick<
+  FeatureBulkDeps,
+  'edits' | 'extensions' | 'counts' | 'fieldsOf'
+>;
 
 /**
  * The deps of the moves, rotations and scalings of the features of an instance: the layer they
@@ -140,7 +148,7 @@ function transformDepsOf(bulk: TransformStarterDeps): TransformDeps {
   return {
     layer: bulk.edits.layer,
     counts: bulk.counts,
-    typeOf: registeredTypeOf(bulk.extensions.featureTypes),
+    fieldsOf: bulk.fieldsOf,
   };
 }
 
