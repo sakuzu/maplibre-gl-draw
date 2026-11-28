@@ -5,14 +5,17 @@
  * Tests for the selection frame computation
  *
  * The frame has to follow the feature it surrounds: a circle's frame contains the circle as
- * it is drawn (a geodesic circle), and the frame rotated during a rotation drag lands where
- * the rotate operation puts the feature's coordinates (both in Web Mercator).
+ * it is drawn (a geodesic circle), and the frame rotated during a rotation drag is the frame it
+ * started with turned about its center on the plane of Web Mercator, by the angle the drag reads
+ * from the pointer (on the same plane), so that its rotate handle follows the pointer.
  */
 
 import { describe, expect, it } from 'vitest';
+import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import { generateCirclePolygon } from '../../../geometry/circle.js';
-import { computeRotation, getRotationDelta, startRotation } from '../../../operations/rotate.js';
-import type { Coordinate, Feature } from '../../../store/types.js';
+import { RotateDrag } from '../../../modes/select/drag/transform.js';
+import { fromPlane, toPlane } from '../../../shared/math/mercator-plane.js';
+import type { Coordinate, Feature, Selection } from '../../../store/types.js';
 import { computeBoundingBox, rotateBoundingBox } from './bounding-box.js';
 
 function makeCircle(center: Coordinate, radiusMeters: number): Feature {
@@ -59,7 +62,7 @@ describe('computeBoundingBox of a Circle', () => {
 });
 
 describe('rotateBoundingBox', () => {
-  it('rotates the frame the way the rotate operation moves the feature', () => {
+  it('turns the frame about its center on the plane of the map, by the angle a rotation drag reads from the pointer', () => {
     const corners: Coordinate[] = [
       [0, 60],
       [20, 60],
@@ -81,12 +84,21 @@ describe('rotateBoundingBox', () => {
     expect(bbox).not.toBeNull();
     if (!bbox) return;
 
-    const state = startRotation({ lng: 25, lat: 50 }, bbox, [polygon]);
-    const pointer = { lng: 18, lat: 62 };
-    const rotated = computeRotation(state, pointer, [polygon]).get('polygon-1');
-    if (!rotated) throw new Error('no rotation result');
-    const ring = (rotated.coordinates as Coordinate[][])[0];
-    const frame = rotateBoundingBox(bbox, getRotationDelta(state, pointer));
+    // The angle a rotation drag about the center reads from the pointer, from where it started
+    const drag = new RotateDrag(bbox.center, { lng: 25, lat: 50 }, {} as Selection);
+    const operation = drag.operationAt({ lngLat: { lng: 18, lat: 62 } } as DragNormalizedEvent);
+    if (operation.kind !== 'rotate') throw new Error('not a rotation');
+    const angle = (operation.counterclockwiseDegrees * Math.PI) / 180;
+    // The corners turned by that angle on the plane, about the center
+    const [cx, cy] = toPlane(bbox.center);
+    const ring = corners.map((corner) => {
+      const [x, y] = toPlane(corner);
+      return fromPlane(
+        cx + (x - cx) * Math.cos(angle) - (y - cy) * Math.sin(angle),
+        cy + (x - cx) * Math.sin(angle) + (y - cy) * Math.cos(angle),
+      );
+    });
+    const frame = rotateBoundingBox(bbox, angle);
 
     const frameCorners = [frame.topLeft, frame.topRight, frame.bottomRight, frame.bottomLeft];
     for (let i = 0; i < 4; i++) {

@@ -246,9 +246,9 @@ export function computeCombinedBoundingBox(
 /**
  * Rotate a BoundingBox around its center
  *
- * Rotates in Web Mercator, the same plane and angle convention as the rotate operation
- * (operations/rotate.ts), so the frame drawn during a rotation drag stays on the corners of
- * the rotated feature at any latitude and size.
+ * Rotates in Web Mercator, the same plane and angle convention as the rotation drag of the select
+ * mode reads its angle from the pointer (modes/select/drag/transform.ts), so the frame drawn
+ * during a rotation drag turns with its rotate handle under the pointer.
  *
  * @param angle Rotation (radians, counterclockwise in the transform plane)
  * @param rotationCenter The center of the rotation. The frame's own center when omitted

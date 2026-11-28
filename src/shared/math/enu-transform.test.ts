@@ -14,15 +14,11 @@
  * - The features give the same results in any parts and in any order
  * - Every finite operation whose factors are above 0 is computed, near the poles and across the
  *   ±180 degree meridian too, and from 0.000001 to 1,000,000 alike
- * - Over a few hundred meters it gives nearly what the plane computations of the select mode
- *   give, and over a few hundred kilometers it does not
+ * - Over a few hundred meters it gives nearly what the computations on the plane of Web Mercator
+ *   give (those the select mode made), and over a few hundred kilometers it does not
  */
 
 import { describe, expect, it } from 'vitest';
-import { computeResize, startResize } from '../../operations/resize.js';
-import { computeRotation, startRotation } from '../../operations/rotate.js';
-import type { Feature } from '../../store/types.js';
-import type { BoundingBoxCoords } from '../../view/ui/selection-ui/index.js';
 import type { TransformInput, TransformOperation, TransformOutput } from '../types/model.js';
 import {
   acceptsBuiltInTransform,
@@ -752,73 +748,39 @@ describe('near the poles and across the ±180 degree meridian', () => {
 // Against the plane computations of the select mode
 // ----------------------------------------------------------------------------
 
-/** A feature of the select mode for its computations */
-function lineFeature(positions: readonly (readonly number[])[]): Feature {
-  return {
-    id: 'f',
-    type: 'LineString',
-    layerId: 'layer-1',
-    geometry: { type: 'LineString', coordinates: positions.map((p) => [p[0], p[1]]) },
-    properties: {},
-    locked: false,
-    visible: true,
-    style: {},
-  } as unknown as Feature;
-}
-
-/** The box of the select mode around positions */
-function boxOf(positions: readonly (readonly number[])[]): BoundingBoxCoords {
-  const lons = positions.map((p) => p[0] as number);
-  const lats = positions.map((p) => p[1] as number);
-  const west = Math.min(...lons);
-  const east = Math.max(...lons);
-  const south = Math.min(...lats);
-  const north = Math.max(...lats);
-  return {
-    topLeft: [west, north],
-    topRight: [east, north],
-    bottomRight: [east, south],
-    bottomLeft: [west, south],
-    center: [(west + east) / 2, (south + north) / 2],
-  };
-}
-
-/** The positions as the rotation handle of the select mode turns them about the box center */
+/**
+ * The positions turned on the plane of Web Mercator about a center by `degrees`, the way the
+ * rotation handle of the select mode turned them: each position turned about the center on the
+ * plane, as the pointer turned about it
+ */
 function mainRotation(
   center: readonly number[],
   degrees: number,
   positions: readonly (readonly number[])[],
 ): number[][] {
-  const box = { ...boxOf(positions), center: [center[0], center[1]] as [number, number] };
-  const [cx, cy] = toPlane(box.center);
-  const r = 0.001;
-  const [startLng, startLat] = fromPlane(cx + r, cy);
-  const theta = degrees * RAD;
-  const [lng, lat] = fromPlane(cx + r * Math.cos(theta), cy + r * Math.sin(theta));
-  const feature = lineFeature(positions);
-  const state = startRotation({ lng: startLng, lat: startLat }, box, [feature]);
-  const result = computeRotation(state, { lng, lat }, [feature]);
-  return result.get('f')?.coordinates as number[][];
+  const [cx, cy] = toPlane([center[0] as number, center[1] as number]);
+  const cos = Math.cos(degrees * RAD);
+  const sin = Math.sin(degrees * RAD);
+  return positions.map((position) => {
+    const [x, y] = toPlane([position[0] as number, position[1] as number]);
+    const dx = x - cx;
+    const dy = y - cy;
+    return [...fromPlane(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)];
+  });
 }
 
-/** The positions as the south-east handle of the select mode scales them by k about the north-west */
+/**
+ * The positions scaled on the plane of Web Mercator by k about the north-west corner of their
+ * box, the way the south-east handle of the select mode scaled them
+ */
 function mainScaling(k: number, positions: readonly (readonly number[])[]): number[][] {
-  const box = boxOf(positions);
-  const anchor = toPlane(box.topLeft);
-  const start = toPlane(box.bottomRight);
-  const [lng, lat] = fromPlane(
-    anchor[0] + k * (start[0] - anchor[0]),
-    anchor[1] + k * (start[1] - anchor[1]),
-  );
-  const feature = lineFeature(positions);
-  const state = startResize(
-    'resize-se',
-    { lng: box.bottomRight[0], lat: box.bottomRight[1] },
-    box,
-    [feature],
-  );
-  const result = computeResize(state, { lng, lat }, [feature]);
-  return result.get('f')?.coordinates as number[][];
+  const west = Math.min(...positions.map((p) => p[0] as number));
+  const north = Math.max(...positions.map((p) => p[1] as number));
+  const [ax, ay] = toPlane([west, north]);
+  return positions.map((position) => {
+    const [x, y] = toPlane([position[0] as number, position[1] as number]);
+    return [...fromPlane(ax + k * (x - ax), ay + k * (y - ay))];
+  });
 }
 
 /** A grid of 5 × 5 positions about a point, `half` degrees each side */
