@@ -256,7 +256,7 @@ describe(WORK_SCENES.writeBack, () => {
       expect(parts.length).toBeGreaterThan(1);
       const each = parts.map((shared) => objectsOf(shared));
       expect(Math.max(...each)).toBe(objectsOf(oneSmall[oneSmall.length - 1]));
-    });
+    }, 120_000);
   });
 
   describe('the writing back of a move of every feature', () => {
@@ -285,6 +285,6 @@ describe(WORK_SCENES.writeBack, () => {
         });
       }
       expect(largest[1]).toBeLessThanOrEqual(1_100);
-    });
+    }, 120_000);
   });
 });

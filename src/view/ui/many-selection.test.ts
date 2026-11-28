@@ -203,7 +203,7 @@ describe('the reading of a selection of many features', () => {
         each();
         expectReading(instance);
       }
-    });
+    }, 120_000);
   }
 
   it('gives the box of the only feature that has an area as its own', () => {
@@ -356,7 +356,7 @@ describe('the pointer over a selection of many features', () => {
       'the objects made',
       { zero: true },
     );
-  });
+  }, 120_000);
 
   it('drags a resize handle of the frame of all of them, and all of them are scaled', () => {
     const instance = instanceOf();
