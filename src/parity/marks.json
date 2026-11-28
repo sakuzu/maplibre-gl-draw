@@ -1799,8 +1799,8 @@
         "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing."
       },
       "a corner of the frame of two selected features | events": {
-        "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "changes": [23, 49, 62, 70, 72],
+        "after": "23: The resize is written when it is let go of, as features.scale about the point the handle leaves where it is, with the factors the handle gives (sizeFactor the distance to that point over the one it started at), with the built-in computation: the positions land where that computation scales them on the ground, not where the scaling on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a corner of the frame of two selected features | order": {
         "changes": [49, 62, 72],
@@ -2083,8 +2083,8 @@
         "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing."
       },
       "the rotate handle above the frame of two selected features | events": {
-        "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "changes": [22, 49, 62, 70, 72],
+        "after": "22: The rotation is written when it is let go of, as features.rotate about the center of the frame by the angle the pointer turned about it, with the built-in computation: the positions land where that computation turns them on the ground, not where the turn on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "the rotate handle above the frame of two selected features | order": {
         "changes": [49, 62, 72],
@@ -2109,6 +2109,30 @@
       "two selected features | order": {
         "changes": [49, 62, 72],
         "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+      },
+      "a corner of the frame of two selected features | document": {
+        "changes": [23],
+        "after": "23: The resize is written when it is let go of, as features.scale about the point the handle leaves where it is, with the factors the handle gives (sizeFactor the distance to that point over the one it started at), with the built-in computation: the positions land where that computation scales them on the ground, not where the scaling on the plane of the map put them."
+      },
+      "the rotate handle above the frame of two selected features | document": {
+        "changes": [22],
+        "after": "22: The rotation is written when it is let go of, as features.rotate about the center of the frame by the angle the pointer turned about it, with the built-in computation: the positions land where that computation turns them on the ground, not where the turn on the plane of the map put them."
+      },
+      "a selected feature with a locked one | document": {
+        "changes": [21],
+        "after": "21: A drag of a selection with a locked feature starts: the locked feature stays where it is, and the other one moves, written when it is let go of as features.translate to the features it moves (the locked one is not written)."
+      },
+      "a selected feature with a locked one | events": {
+        "changes": [21],
+        "after": "21: A drag of a selection with a locked feature starts: the locked feature stays where it is, and the other one moves, written when it is let go of as features.translate to the features it moves (the locked one is not written)."
+      },
+      "a selected feature with a locked one | changes": {
+        "changes": [21],
+        "after": "21: A drag of a selection with a locked feature starts: the locked feature stays where it is, and the other one moves, written when it is let go of as features.translate to the features it moves (the locked one is not written)."
+      },
+      "a selected feature with a locked one | order": {
+        "changes": [21],
+        "after": "21: A drag of a selection with a locked feature starts: the locked feature stays where it is, and the other one moves, written when it is let go of as features.translate to the features it moves (the locked one is not written)."
       }
     },
     "events": {

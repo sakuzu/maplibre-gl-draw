@@ -18,7 +18,7 @@ import { SelectModeDragHandler } from '../../modes/select/drag-handler.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import { applyMarginToBoundingBox, createCoordinateTransform } from '../../shared/math/index.js';
 import { FEATURES_KEPT } from '../../store/document-access.js';
-import { isInteractionBlocked } from '../../store/lock.js';
+import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
 import {
   createCountedInstance,
@@ -133,7 +133,7 @@ function expectReading(instance: Instance): void {
   const { extensions } = selectionScope;
   expect(many.bbox).toEqual(computeCombinedBoundingBox(features, extensions));
   expect(many.areaBbox ?? many.bbox).toEqual(computeSelectionBoundingBox(features, extensions));
-  expect(many.locked).toBe(features.some((feature) => isInteractionBlocked(feature, store)));
+  expect(many.allLocked).toBe(features.every((feature) => isFeatureLocked(feature, store)));
   expect(many.count).toBe(features.length);
 }
 
@@ -358,7 +358,7 @@ describe('the pointer over a selection of many features', () => {
     );
   }, 120_000);
 
-  it('drags a resize handle of the frame of all of them, and all of them are scaled', () => {
+  it('drags a resize handle of the frame of all of them, and all of them are scaled', async () => {
     const instance = instanceOf();
     const { draw } = instance;
     const ids = idsOf(draw.features.createMany(shapes(1_025) as never));
@@ -371,6 +371,8 @@ describe('the pointer over a selection of many features', () => {
     drag.start(at);
     drag.move([at[0] + 0.5, at[1] + 0.5]);
     drag.end([at[0] + 0.5, at[1] + 0.5]);
+    // Written once it is let go of
+    await draw.waitForWrites();
     const after = ids.map((id) => JSON.stringify(draw.features.get(id)?.geometry));
     // The corner the others are scaled from stays
     const moved = after.filter((each, i) => each !== before[i]).length;
@@ -400,16 +402,21 @@ describe('the pointer over a selection of many features', () => {
     expect(after.every((each, i) => each !== before[i])).toBe(true);
   });
 
-  it('starts no drag and shows no cursor of one when a feature selected is locked', () => {
+  it('starts no drag and shows no cursor of one when every feature selected is locked', () => {
     const instance = instanceOf();
     const { draw } = instance;
     const ids = idsOf(draw.features.createMany(shapes(1_025) as never));
-    draw.features.update(ids[0], { locked: true });
+    const layerId = draw.features.get(ids[0])?.layerId as string;
     draw.selection.set('feature', ids);
     settle(instance);
     const frame = frameOf(instance, selectedOf(instance));
+    draw.layers.update(layerId, { locked: true });
+    expect(instance.engine.customLayer.getManySelection()?.allLocked).toBe(true);
     expect(cursorAt(instance, resizeHandleOf(frame, 'resize-ne'))).not.toBe('ne-resize');
-    draw.features.update(ids[0], { locked: false });
+    // One of them locked: the others are moved, so the handles are grabbed
+    draw.layers.update(layerId, { locked: false });
+    draw.features.update(ids[0], { locked: true });
+    expect(instance.engine.customLayer.getManySelection()?.allLocked).toBe(false);
     expect(cursorAt(instance, resizeHandleOf(frame, 'resize-ne'))).toBe('ne-resize');
   });
 
@@ -423,7 +430,7 @@ describe('the pointer over a selection of many features', () => {
     const drag = createSyntheticDrag(instance.engine);
     drag.start([0.1, 0.1]);
     expect(start).toHaveBeenCalledTimes(1);
-    expect(start.mock.calls[0][0]).toEqual({ type: 'move' });
+    expect(start.mock.calls[0][0].type).toBe('move');
     expect(start.mock.calls[0][3]).toEqual(computeSelectionBoundingBox(selectedOf(instance)));
     expect(draw.selection.get().ids.count()).toBe(1_025);
     drag.end([0.1, 0.1]);

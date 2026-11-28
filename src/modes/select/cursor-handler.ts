@@ -5,7 +5,8 @@
  * cursor control for SelectMode (onMouseMove)
  *
  * 1. There is a selected feature and a handle was hit -> the cursor that matches the handle kind
- *    (move / resize / vertex, etc.)
+ *    (move / resize / vertex, etc.), unless the inside of the frame is over a locked feature
+ *    selected, which a drag does not move
  * 1.5. A selection-independent auxiliary handle (provided by an extension implementation) was
  *    hit -> that handle's cursor
  * 2. Otherwise, a Store feature or an interactive dataset is in the very
@@ -16,7 +17,7 @@
 import type { MouseNormalizedEvent } from '../../dispatcher/types.js';
 import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import { createCoordinateTransform } from '../../shared/math/index.js';
-import { isInteractionBlocked } from '../../store/lock.js';
+import { isFeatureLocked } from '../../store/lock.js';
 import {
   getCursorForHandle,
   hitTestGlobalAuxiliaryHandles,
@@ -33,6 +34,8 @@ import {
   getAdditionalResizeHandlesCallback,
   getAuxiliaryHandlesCallback,
   getGlobalAuxiliaryHandlesCallback,
+  pressesLockedFeature,
+  withPressedFeature,
 } from './hit-helpers.js';
 
 export function updateCursorForSelection(
@@ -49,24 +52,33 @@ export function updateCursorForSelection(
 
   // Handle hit test on the selected features
   // No operation cursor (move / resize, etc.) is shown for a selection whose editing operations
-  // are suppressed (effective lock / read-only / interaction lock). Dragging is rejected by
-  // startDrag with the same predicate, so the cursor alone would be a lie suggesting it is
-  // possible. It falls through to the feature hit test below (pointer), matching the operation
-  // that is actually possible: "it can be selected by clicking".
+  // are suppressed (every feature selected locked / read-only / interaction lock). Dragging is
+  // rejected by startDrag with the same predicate, so the cursor alone would be a lie suggesting
+  // it is possible. It falls through to the feature hit test below (pointer), matching the
+  // operation that is actually possible: "it can be selected by clicking".
   // When many features are selected, both are decided from the reading their frame is drawn with.
   const many = context.getManySelection?.() ?? null;
+  const suppressed = store.isReadOnly() || store.isInteractionLocked();
   if (many) {
-    const blocked = many.locked || store.isReadOnly() || store.isInteractionLocked();
+    const blocked = many.allLocked || suppressed;
     const handleHit = blocked
       ? null
       : hitTestManyHandles(event.point, many, transform, config, map.getZoom());
-    if (handleHit) {
+    if (
+      handleHit &&
+      !pressesLockedFeature(
+        withPressedFeature(handleHit, event.point, context, many.anyLocked),
+        store,
+      )
+    ) {
       canvas.style.cursor = getCursorForHandle(handleHit);
       return;
     }
   } else if (selectedIds.count() > 0) {
     const selectedFeatures = getSelectedFeatures(store);
-    const blocked = selectedFeatures.some((f) => isInteractionBlocked(f, store));
+    const anyLocked = selectedFeatures.some((f) => isFeatureLocked(f, store));
+    const blocked =
+      suppressed || (anyLocked && selectedFeatures.every((f) => isFeatureLocked(f, store)));
     const bbox = blocked
       ? null
       : computeSelectionBoundingBox(selectedFeatures, context.selectionScope.extensions);
@@ -92,7 +104,10 @@ export function updateCursorForSelection(
         getAuxiliaryHandles,
       );
 
-      if (handleHit) {
+      if (
+        handleHit &&
+        !pressesLockedFeature(withPressedFeature(handleHit, event.point, context, anyLocked), store)
+      ) {
         canvas.style.cursor = getCursorForHandle(handleHit);
         return;
       }

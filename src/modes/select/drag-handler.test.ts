@@ -1268,6 +1268,7 @@ describe('a feature that disappears during a drag', () => {
       start: () => {
         throw new Error('store failure');
       },
+      rotationCenterOf: () => undefined,
     };
 
     expect(() => handler.endDrag(context)).toThrow('store failure');

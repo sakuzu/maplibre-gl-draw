@@ -363,7 +363,7 @@ describe('many features selected', () => {
     expect(ui.resize.mock.calls[0][0]).toEqual(bbox);
   });
 
-  it('span the locked features too, and draw no handle when one is locked', () => {
+  it('span the locked features too, and draw no handle when every one is locked', () => {
     const instance = instanceOf();
     const ids = idsOf(instance.draw.features.createMany(shapes(2_000) as never));
     const far = idsOf(
@@ -378,6 +378,14 @@ describe('many features selected', () => {
     instance.map.render();
     const bbox = ui.many.mock.calls[0][1];
     expect(bbox?.topRight).toEqual([5, 5]);
+    // The features that are not locked are moved by the handles
+    expect(ui.resize).toHaveBeenCalledTimes(1);
+    expect(ui.rotate).toHaveBeenCalledTimes(1);
+    ui.resize.mockClear();
+    ui.rotate.mockClear();
+    const layerId = instance.draw.features.get(ids[0])?.layerId as string;
+    instance.draw.layers.update(layerId, { locked: true });
+    instance.map.render();
     expect(ui.resize).not.toHaveBeenCalled();
     expect(ui.rotate).not.toHaveBeenCalled();
   });

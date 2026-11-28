@@ -35,6 +35,7 @@ import {
   transformOne,
   withField,
 } from '../../shared/transform-fields.js';
+import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import {
   type DrawnRows,
   type GroupVersion,
@@ -75,23 +76,17 @@ export interface DrawnShapesDeps {
   readonly sketches: Sketches;
   /** The fields of the features, by their types */
   readonly fieldsOf: FieldsResolver;
+  /** The amounts of work of the Store of the instance, to which the objects made are added */
+  readonly counts?: WorkCounts;
 }
 
-/** The keys of the fields of a kind of row, kept once per object of fields */
-const FIELD_KEYS = new WeakMap<Fields, readonly string[]>();
-
-/** The keys of the fields declared, which a sketch may draw with other values */
-function fieldKeysOf(fields: Fields): readonly string[] {
-  let keys = FIELD_KEYS.get(fields);
-  if (!keys) {
-    const declared: string[] = [];
-    for (const key of [fields.rotation, fields.bearing, fields.size]) {
-      if (key !== undefined) declared.push(key);
-    }
-    keys = Object.freeze(declared);
-    FIELD_KEYS.set(fields, keys);
-  }
-  return keys;
+/** The number of the fields declared */
+function declaredCount(fields: Fields): number {
+  return (
+    (fields.rotation === undefined ? 0 : 1) +
+    (fields.bearing === undefined ? 0 : 1) +
+    (fields.size === undefined ? 0 : 1)
+  );
 }
 
 /**
@@ -117,6 +112,7 @@ function moveShape(
   coords: Float64Array,
   stride: number,
   fieldOf: (key: string) => unknown,
+  counts: WorkCounts | undefined,
 ): Moved | null {
   const { input, output } = transformOne(
     applyBuiltInTransform,
@@ -128,6 +124,9 @@ function moveShape(
   );
   const keys: string[] = [];
   const values: number[] = [];
+  // The input and the output (their positions, the starts, a value of each field before and
+  // after, whether it keeps its shape), and what changed
+  countWork(counts, 'objectsCreated', 8 + 2 * declaredCount(fields) + (fields.uniform ? 1 : 0));
   const moved = changesAt(fields, 0, input, output, keys, values);
   if (moved === null) {
     coords.set(input.coordinates);
@@ -189,13 +188,15 @@ function forEachPosition(positions: Positions, visit: (position: readonly number
   else for (const child of positions as readonly Positions[]) forEachPosition(child, visit);
 }
 
-/** Nested positions with each position given by `map`, in order */
+/** Nested positions with each position given by `map`, in order (`made` counts the arrays) */
 function mapPositions(
   positions: Positions,
   map: (position: readonly number[]) => number[],
+  made: { count: number },
 ): Positions {
+  made.count++;
   if (typeof positions[0] === 'number') return map(positions as readonly number[]);
-  return (positions as readonly Positions[]).map((child) => mapPositions(child, map));
+  return (positions as readonly Positions[]).map((child) => mapPositions(child, map, made));
 }
 
 /**
@@ -204,7 +205,12 @@ function mapPositions(
  * of `fields` whose values change set to their values after (the feature itself when the write
  * would leave it as it is)
  */
-function movedFeature(feature: Feature, operation: TransformOperation, fields: Fields): Feature {
+function movedFeature(
+  feature: Feature,
+  operation: TransformOperation,
+  fields: Fields,
+  counts: WorkCounts | undefined,
+): Feature {
   const positions = (feature.geometry as { coordinates?: Positions }).coordinates;
   if (!Array.isArray(positions)) return feature;
   let count = 0;
@@ -224,19 +230,30 @@ function movedFeature(feature: Feature, operation: TransformOperation, fields: F
     coords,
     2,
     (key) => Object.getOwnPropertyDescriptor(properties, key)?.value,
+    counts,
   );
+  // The positions read
+  countWork(counts, 'objectsCreated', 1);
   if (!moved || (!moved.moved && moved.keys.length === 0)) return feature;
   let geometry = feature.geometry;
   if (moved.moved) {
     at = 0;
-    const coordinates = mapPositions(positions, (position) => {
-      const out = position.slice();
-      out[0] = coords[at++];
-      out[1] = coords[at++];
-      return out;
-    });
+    const made = { count: 0 };
+    const coordinates = mapPositions(
+      positions,
+      (position) => {
+        const out = position.slice();
+        out[0] = coords[at++];
+        out[1] = coords[at++];
+        return out;
+      },
+      made,
+    );
     geometry = { ...feature.geometry, coordinates } as Feature['geometry'];
+    countWork(counts, 'objectsCreated', made.count + 1);
   }
+  // The feature, and its properties when a field changed
+  countWork(counts, 'objectsCreated', moved.keys.length === 0 ? 1 : 2);
   if (moved.keys.length === 0) return { ...feature, geometry };
   let changed: Record<string, unknown> = { ...properties };
   for (let k = 0; k < moved.keys.length; k++) {
@@ -277,7 +294,7 @@ function boxOfGeometry({ reader, at }: RowGeometryAt, out: Float64Array): boolea
  * @internal
  */
 export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
-  const { sketches, fieldsOf } = deps;
+  const { sketches, fieldsOf, counts } = deps;
   /** The features as drawn, kept while the sketches draw as they did */
   const drawnFeatures = new WeakMap<Feature, { revision: number; feature: Feature }>();
   /** The readers of the rows as drawn, one per reader of the rows */
@@ -292,6 +309,23 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     if (sketches.empty) return null;
     const id = reader.idOf(reader.refOf(group, row));
     return id === undefined ? null : sketches.transformOf(id);
+  };
+
+  /** The keys of the fields of a kind of row, kept once per object of fields */
+  const fieldKeys = new WeakMap<Fields, readonly string[]>();
+
+  /** The keys of the fields declared, which a sketch may draw with other values */
+  const fieldKeysOf = (fields: Fields): readonly string[] => {
+    let keys = fieldKeys.get(fields);
+    if (!keys) {
+      const declared: string[] = [];
+      for (const key of [fields.rotation, fields.bearing, fields.size]) {
+        if (key !== undefined) declared.push(key);
+      }
+      keys = Object.freeze(declared);
+      fieldKeys.set(fields, keys);
+    }
+    return keys;
   };
 
   /** The fields of the feature of a row */
@@ -312,10 +346,17 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     const fields = fieldsOfRow(reader, group, row);
     let moved: Moved | null = null;
     const drawn = movedRowGeometry(geometry, (coords, stride) => {
-      moved = moveShape(operation, fields, coords, stride, (key) =>
-        reader.numberOf(group, row, key),
+      moved = moveShape(
+        operation,
+        fields,
+        coords,
+        stride,
+        (key) => reader.numberOf(group, row, key),
+        counts,
       );
     });
+    // The form of the row (its offsets level by level, its positions, its reader) and the result
+    countWork(counts, 'objectsCreated', geometry.reader.offsets.length + 5);
     return moved ? { geometry: drawn, moved } : null;
   };
 
@@ -350,6 +391,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     groups?: ReadonlySet<RowGroup>,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
+    countWork(counts, 'objectsCreated', 1);
     for (const id of features) {
       const ref = reader.refOfId(id);
       const place = ref === undefined ? undefined : reader.placeOf(ref);
@@ -360,8 +402,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       if (!writes) {
         writes = [];
         out.set(place.layerId, writes);
+        countWork(counts, 'objectsCreated', 1);
       }
       writes.push(write);
+      countWork(counts, 'objectsCreated', 1);
     }
     return out;
   };
@@ -473,7 +517,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       if (!operation) return feature;
       const kept = drawnFeatures.get(feature);
       if (kept?.revision === sketches.revision) return kept.feature as F;
-      const moved = movedFeature(feature, operation, fieldsOf(feature.type, feature.id));
+      const moved = movedFeature(feature, operation, fieldsOf(feature.type, feature.id), counts);
       drawnFeatures.set(feature, { revision: sketches.revision, feature: moved });
       return moved as F;
     },

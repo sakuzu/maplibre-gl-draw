@@ -9,13 +9,10 @@
 
 import { groupSelection, ungroupSelection } from '../../operations/layer-operations.js';
 import { deleteSelection } from '../../operations/selection-operations.js';
-import {
-  coordinatesOf,
-  geometryFromCoordinates,
-  mapCoordinatesDeep,
-} from '../../shared/utils/coordinates.js';
+import type { TransformOperation } from '../../shared/types/model.js';
+import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
-import { isInteractionBlocked } from '../../store/lock.js';
+import { isFeatureLocked } from '../../store/lock.js';
 import type { Coordinate, Feature, FeatureCoordinates } from '../../store/types.js';
 import { getSelectedFeatureIds } from '../../view/ui/helper.js';
 import type { EngineModeContext } from '../handler.js';
@@ -69,8 +66,11 @@ export function handleDeleteShortcut(context: EngineModeContext): void {
 /**
  * Handling of the arrow keys: moves the selected features by a few pixels on the screen
  *
- * One key press is one committed change (one notification). Like a drag, nothing moves while
- * any selected feature is blocked (read-only, the interaction lock or a lock of its own).
+ * One key press is one move of the selection as `features.translate` writes it, to
+ * `{ selection: true }`: from a position of a feature that moves to the position a few pixels from
+ * it on the screen, so the features keep their relative placement (the same translation as a move
+ * drag). Like a drag, nothing moves in read-only, under the interaction lock, or when every
+ * feature selected is locked; a locked feature of the selection otherwise stays where it is.
  *
  * @returns whether the key was used (a selection was moved); otherwise the key is left to
  *   the map (MapLibre pans with it)
@@ -84,34 +84,29 @@ export function handleNudgeShortcut(
   if (!direction || modifiers.ctrl || modifiers.alt || modifiers.meta) return false;
 
   const { store, map } = context;
-  const ids = getSelectedFeatureIds(store);
-  // Before the transaction opens, the edit being written in parts is applied first to the
-  // features read to be moved
-  for (const id of ids) store.applyEditFirst?.(id);
-  const features = ids
-    .map((id) => store.getFeature(id))
-    .filter((f): f is Feature => f !== undefined);
-  if (features.length === 0) return false;
-  if (features.some((f) => isInteractionBlocked(f, store))) return false;
-
-  // One offset in degrees for every feature, taken at a point of the selection, so the
-  // features keep their relative placement (the same translation as a move drag)
-  const reference = firstCoordinate(coordinatesOf(features[0]));
+  if (store.isReadOnly() || store.isInteractionLocked()) return false;
+  // The first feature selected that moves gives the position the move is read from
+  let first: Feature | undefined;
+  for (const id of getSelectedFeatureIds(store)) {
+    const feature = store.getFeature(id);
+    if (feature && !isFeatureLocked(feature, store)) {
+      first = feature;
+      break;
+    }
+  }
+  if (!first) return false;
+  const reference = firstCoordinate(coordinatesOf(first));
   if (!reference) return false;
   const step = modifiers.shift ? NUDGE_LARGE : NUDGE_SMALL;
   const from = map.project(reference);
   const to = map.unproject([from.x + direction[0] * step, from.y + direction[1] * step]);
-  const dx = to.lng - reference[0];
-  const dy = to.lat - reference[1];
-
-  store.transact(() => {
-    for (const feature of features) {
-      const coordinates = mapCoordinatesDeep(coordinatesOf(feature), (c) => [c[0] + dx, c[1] + dy]);
-      store.updateFeature(feature.id, {
-        geometry: geometryFromCoordinates(feature.type, coordinates),
-      });
-    }
-  });
+  const operation: TransformOperation = {
+    kind: 'translate',
+    from: [reference[0], reference[1]],
+    to: [to.lng, to.lat],
+  };
+  // Written after the bulk edits started before it; a computation that refuses it writes nothing
+  context.transforms.start({ selection: true }, () => operation).catch(() => {});
   return true;
 }
 

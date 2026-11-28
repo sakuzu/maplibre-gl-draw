@@ -10,7 +10,7 @@
  * them gets its test with the work that makes it not grow.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EngineModeContext } from '../../modes/handler.js';
 import { selectFeaturesInBox } from '../../modes/select/box-selection.js';
 import type { WorkCounts } from '../../shared/work-counts.js';
@@ -26,6 +26,7 @@ import {
   WORK_SIZES,
   workDuring,
 } from '../../test-utils.js';
+import { TableLayerRenderer } from '../../view/layer/table-retained.js';
 import type { IdSet } from '../model.js';
 
 const instances: ReturnType<typeof createCountedInstance>[] = [];
@@ -241,28 +242,87 @@ describe(WORK_SCENES.selectAll, () => {
 });
 
 describe(WORK_SCENES.dragFrame, () => {
-  const scene = measured((size): WorkCounts => {
+  /** The rows the drawing is told were written in place, and those it wrote into its chunks */
+  type DragFrameWork = WorkCounts & {
+    rowsTold: number;
+    rowsWrittenInPlace: number;
+    /** The draw calls the frame of the drag adds to a frame of the selection before it */
+    addedDraws: number;
+    featuresWritten: number;
+  };
+  const scene = measured((size): DragFrameWork => {
     const instance = instanceOf(size);
+    settle(instance);
     const at = pointOf(instance);
     instance.input.click(at);
+    // The draw calls of a frame of the selection before the drag
+    const still = frameDraws(instance);
     const drag = createSyntheticDrag(instance.engine);
     drag.start(at);
     drag.move([at[0] + 0.05, at[1]]);
-    const work = workDuring(instance.counts, () => drag.move([at[0] + 0.1, at[1]]));
+    instance.map.render();
+    const renderer = instance.engine.customLayer.getTableRenderer();
+    if (!renderer) throw new Error('the instance draws no rows');
+    // The rows the drawing is told were written in place (by the sketch that moves the feature)
+    let rowsTold = 0;
+    const proto = TableLayerRenderer.prototype as unknown as Record<
+      string,
+      (...args: unknown[]) => unknown
+    >;
+    const rowsWritten = proto.rowsWritten;
+    const told = vi.spyOn(proto, 'rowsWritten').mockImplementation(function (
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      rowsTold += (args[1] as readonly unknown[]).length;
+      return rowsWritten.apply(this, args);
+    });
+    const inPlace = renderer.stats.rowsWrittenInPlace;
+    instance.gl.reset();
+    let store = { featuresRead: 0, featuresWritten: 0, calls: 0 };
+    // One frame: a move of the pointer, then the drawing of the frame
+    const work = workDuring(instance.counts, () => {
+      store = storeWorkDuring(instance.storeWork, () => {
+        drag.move([at[0] + 0.1, at[1]]);
+        instance.map.render();
+      });
+    });
+    told.mockRestore();
     if (instance.engine.context.store.getDragState()?.operation !== 'move') {
       throw new Error('the drag did not move the feature');
     }
+    const result = {
+      ...work,
+      rowsTold,
+      rowsWrittenInPlace: renderer.stats.rowsWrittenInPlace - inPlace,
+      addedDraws: instance.gl.draws() - still,
+      featuresWritten: store.featuresWritten,
+    };
     drag.end([at[0] + 0.1, at[1]]);
-    return work;
+    return result;
   });
 
-  it('makes as many features for a move of one feature', () => {
-    expectNotProportional((size) => scene(size).objectsCreated, 'the features made');
+  it('writes nothing in the middle: no notification and no feature written through the Store', () => {
+    for (const size of [WORK_SIZES.small, WORK_SIZES.large]) {
+      expect(scene(size).notifications, `the notifications at ${size}`).toBe(0);
+      expect(scene(size).featuresWritten, `the features written at ${size}`).toBe(0);
+    }
   });
 
-  it('notifies as often', () => {
-    // A frame of a move writes nothing: it is drawn with a sketch until it is let go of
-    expectNotProportional((size) => scene(size).notifications, 'the notifications', {
+  it('tells the drawing as many rows for a move of one feature', () => {
+    expectNotProportional((size) => scene(size).rowsTold, 'the rows told');
+  });
+
+  it('writes as many rows in place for a move of one feature', () => {
+    expectNotProportional((size) => scene(size).rowsWrittenInPlace, 'the rows written in place');
+  });
+
+  it('makes as many objects for a move of one feature', () => {
+    expectNotProportional((size) => scene(size).objectsCreated, 'the objects made');
+  });
+
+  it('adds as many draw calls to the frame for a move of one feature', () => {
+    expectNotProportional((size) => scene(size).addedDraws, 'the draw calls added', {
       zero: true,
     });
   });
@@ -309,32 +369,6 @@ describe(WORK_SCENES.deleteLayer, () => {
 // The features the instance reads and writes through its Store, counted by the Store it is given
 // (`createCountingStore`) whatever the marks of the library count. Only the amounts that do not
 // grow with the number of features today are here.
-
-describe(WORK_SCENES.dragFrame, () => {
-  const scene = measured((size) => {
-    const instance = instanceOf(size);
-    const at = pointOf(instance);
-    instance.input.click(at);
-    const drag = createSyntheticDrag(instance.engine);
-    drag.start(at);
-    drag.move([at[0] + 0.05, at[1]]);
-    const work = storeWorkDuring(instance.storeWork, () => drag.move([at[0] + 0.1, at[1]]));
-    if (instance.engine.context.store.getDragState()?.operation !== 'move') {
-      throw new Error('the drag did not move the feature');
-    }
-    drag.end([at[0] + 0.1, at[1]]);
-    return work;
-  });
-
-  it('writes as many features through the Store for a move of one feature', () => {
-    // A frame of a move writes nothing: it is drawn with a sketch until it is let go of
-    expectNotProportional(
-      (size) => scene(size).featuresWritten,
-      'the features written through the Store',
-      { zero: true },
-    );
-  });
-});
 
 describe(WORK_SCENES.receiveChange, () => {
   const scene = measured((size) => {

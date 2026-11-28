@@ -219,6 +219,7 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
         throw error;
       }
     },
+    rotationCenterOf: (featureId) => rotationCenterOf(transformDeps, featureId),
   };
 }
 

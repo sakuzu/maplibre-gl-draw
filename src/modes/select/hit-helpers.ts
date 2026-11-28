@@ -8,14 +8,18 @@
  * feature" and "building the callback that enumerates the auxiliary handles provided by an
  * extension implementation", both used in common by onMouseDown / onMouseMove / onDragStart.
  * There are 2 kinds of auxiliary handles: those bound to the selected feature (getHandles) and
- * those independent of the selection (getGlobalHandles).
+ * those independent of the selection (getGlobalHandles). It also tells the feature a drag of the
+ * selection is pressed on, which the drag, the cursor and the mouse down read alike.
  */
 
+import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
-import type { AuxiliaryHandlesCallback } from '../../view/ui/handle-test.js';
+import type { AuxiliaryHandlesCallback, HandleHitResult } from '../../view/ui/handle-test.js';
 import type { HandleInfo } from '../../view/ui/handles.js';
+import { getSelectedFeatureIdSet } from '../../view/ui/helper.js';
 import type { SelectionScope } from '../../view/ui/selection-scope.js';
 import type { BoundingBoxCoords } from '../../view/ui/selection-ui/index.js';
+import type { EngineModeContext } from '../handler.js';
 
 /**
  * Obtain the callback that computes the additional resize handles of a custom feature.
@@ -83,4 +87,38 @@ export function getGlobalAuxiliaryHandlesCallback(
           .getGlobalHandles?.(context)
           .map((handle) => ({ providerId: provider.id, handle })) ?? [],
     );
+}
+
+/**
+ * A drag of the inside of the frame of the selection with the feature of the Store the pointer
+ * is pressed on, when it is one of the features selected: a locked one moves nothing. Other hits
+ * are given as they are, and so is every hit of a selection without a locked feature (the
+ * features under the pointer are not read then)
+ *
+ * @param anyLocked - Whether a feature selected is locked
+ */
+export function withPressedFeature(
+  hit: HandleHitResult,
+  point: { x: number; y: number },
+  context: Pick<EngineModeContext, 'hitTestTopmost' | 'store'>,
+  anyLocked: boolean,
+): HandleHitResult {
+  if (!anyLocked || hit.type !== 'move' || hit.featureId !== undefined) return hit;
+  const top = context.hitTestTopmost(point);
+  if (top?.kind !== 'store') return hit;
+  if (!getSelectedFeatureIdSet(context.store).has(top.feature.id)) return hit;
+  return { ...hit, featureId: top.feature.id };
+}
+
+/**
+ * Whether a drag of the selection pressed on a feature leaves it where it is: the feature
+ * selected the pointer is pressed on is locked (by itself, by its group or by its layer)
+ */
+export function pressesLockedFeature(
+  hit: HandleHitResult,
+  store: EngineModeContext['store'],
+): boolean {
+  if (hit.featureId === undefined) return false;
+  const feature = store.getFeature(hit.featureId);
+  return feature !== undefined && isFeatureLocked(feature, store);
 }

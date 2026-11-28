@@ -111,6 +111,12 @@ export interface TransformStarter {
     read: () => TransformOperation,
     options?: TransformStartOptions,
   ): Promise<EditCounts | null>;
+  /**
+   * The center a rotation of a single feature turns about, as `start` reads it when the target
+   * has that feature only: its position when it has a `Point` geometry and a field of rotation,
+   * undefined otherwise (the rotation turns about the center it is given)
+   */
+  rotationCenterOf(featureId: string): Position | undefined;
 }
 
 /**

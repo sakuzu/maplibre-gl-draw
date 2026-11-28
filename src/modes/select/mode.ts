@@ -25,6 +25,7 @@ import type {
 } from '../../dispatcher/types.js';
 import { DEFAULT_SELECTION_CONFIG, type SelectionUIConfig } from '../../shared/config/selection.js';
 import { createCoordinateTransform } from '../../shared/math/index.js';
+import { isFeatureLocked } from '../../store/lock.js';
 import type { BoxSelection, Coordinate, Mode, Selection } from '../../store/types.js';
 import { computeCombinedGeoBoundingBox, isPointInGeoBoundingBox } from '../../view/ui/bounds.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
@@ -47,6 +48,7 @@ import {
   getAdditionalResizeHandlesCallback,
   getAuxiliaryHandlesCallback,
   getGlobalAuxiliaryHandlesCallback,
+  withPressedFeature,
 } from './hit-helpers.js';
 import {
   handleDeleteShortcut,
@@ -324,7 +326,12 @@ export class SelectMode implements EngineModeHandler {
         map.getZoom(),
       );
       if (handleHit) {
-        this.#dragHandler.startDrag(handleHit, event, this.#context, many.areaBbox ?? many.bbox);
+        this.#dragHandler.startDrag(
+          withPressedFeature(handleHit, dragStartPoint, this.#context, many.anyLocked),
+          event,
+          this.#context,
+          many.areaBbox ?? many.bbox,
+        );
         return;
       }
     } else if (selectedIds.count() > 0) {
@@ -355,7 +362,17 @@ export class SelectMode implements EngineModeHandler {
             getAuxiliaryHandles,
           );
           if (handleHit) {
-            this.#dragHandler.startDrag(handleHit, event, this.#context, bbox);
+            this.#dragHandler.startDrag(
+              withPressedFeature(
+                handleHit,
+                dragStartPoint,
+                this.#context,
+                selectedFeatures.some((f) => isFeatureLocked(f, store)),
+              ),
+              event,
+              this.#context,
+              bbox,
+            );
             return;
           }
         }
@@ -399,7 +416,8 @@ export class SelectMode implements EngineModeHandler {
           getSelectedFeatures(store),
           this.#context.selectionScope.extensions,
         );
-    const moveHit: HandleHitResult = { type: 'move' };
+    // The feature pressed: a locked one moves nothing
+    const moveHit: HandleHitResult = { type: 'move', featureId: hitFeatureId };
     this.#dragHandler.startDrag(moveHit, event, this.#context, bbox);
   }
 

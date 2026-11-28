@@ -212,12 +212,12 @@ function expectMadeAnew(instance: Instance, frame: ReturnType<typeof drawFrame>)
     bbox: used.bbox,
     areaBbox: used.areaBbox,
     hasArea: used.hasArea,
-    locked: used.locked,
+    allLocked: used.allLocked,
   }).toEqual({
     bbox: anew.bbox,
     areaBbox: anew.areaBbox,
     hasArea: anew.hasArea,
-    locked: anew.locked,
+    allLocked: anew.allLocked,
   });
 }
 

@@ -208,6 +208,7 @@ export function createEngine(
       },
       featureOf: (id) => store.getFeature(id),
     }),
+    counts: workCountsOf(context.exposedStore),
   });
 
   // Everything acquired below is released by destroy, in the reverse order

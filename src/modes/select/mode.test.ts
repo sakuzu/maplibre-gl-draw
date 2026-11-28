@@ -474,15 +474,18 @@ describe('SelectMode: arrow keys and double clicks', () => {
     return (coordinatesOf(store.getFeature('f1')!) as number[][][])[0][0];
   }
 
-  it('moves the selection by one pixel (ten with Shift) and uses the key', () => {
+  it('moves the selection by one pixel (ten with Shift) and uses the key', async () => {
     store.setSelection('feature', ['f1']);
     const right = arrow('ArrowRight');
     mode.onKeyDown(right.event);
-    // The mock map draws 1 degree as 10 pixels
-    expect(firstVertex()).toEqual([0.1, 0]);
+    // Written as features.translate: the mock map draws 1 degree as 10 pixels
+    await parts.bulkEdits.waitForWrites();
+    expect(firstVertex()[0]).toBeCloseTo(0.1, 12);
+    expect(firstVertex()[1]).toBeCloseTo(0, 12);
     expect(right.preventDefault).toHaveBeenCalled();
 
     mode.onKeyDown(arrow('ArrowUp', true).event);
+    await parts.bulkEdits.waitForWrites();
     expect(firstVertex()[1]).toBeCloseTo(1);
   });
 

@@ -2,91 +2,186 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Transform drags: resize and rotate the selection with its bounding box handles
+ * Transform drags: resize and rotate the selection with the handles of its box
+ *
+ * Each makes, from the pointer, the operation `features.scale` or `features.rotate` takes: the
+ * factors and the angle are read on the plane the map is drawn in (Web Mercator, see
+ * mercator-plane.ts), so that a handle follows the pointer on the screen.
+ *
+ * - A resize scales about the point the handle leaves where it is (the opposite corner, or the
+ *   middle of the opposite side). The factor of the size (`sizeFactor`) is the distance from that
+ *   point to the pointer over the distance it started at, whether the handle is a corner or a side;
+ *   the factors along the east and the north are those of the box along its axes, and an axis of
+ *   the box thinner than one pixel on the screen is not stretched. No factor is below 0.1.
+ * - A rotation turns about the center of the box by the angle the pointer turned about it; a
+ *   single feature of a `Point` geometry with a field of rotation turns about its position. The
+ *   frame of the selection is drawn from the box it started with, turned by that angle.
  */
 
+import type { EditCounts } from '../../../api/features.js';
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
-import type { ResizeState } from '../../../operations/resize.js';
-import { computeResize, startResize } from '../../../operations/resize.js';
-import type { RotateState } from '../../../operations/rotate.js';
-import { computeRotation, getRotationDelta, startRotation } from '../../../operations/rotate.js';
+import type {
+  TransformStarter,
+  TransformStartOptions,
+} from '../../../operations/bulk-transform.js';
 import type { HandleType } from '../../../shared/config/constants.js';
-import { drawProperties } from '../../../shared/properties.js';
-import { geometryFromCoordinates } from '../../../shared/utils/coordinates.js';
+import { toPlane } from '../../../shared/math/mercator-plane.js';
+import type { Coordinate, TransformOperation } from '../../../shared/types/model.js';
 import type { Feature } from '../../../store/types.js';
 import type { BoundingBoxCoords } from '../../../view/ui/selection-ui/index.js';
 import { computeBoundingBox } from '../../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../../handler.js';
-import type { IntermediateWrites } from './intermediate-writes.js';
-import type { DragOperation, DragScope, DragStore } from './operation.js';
-import { dragStartLngLat, selectedFeaturesOf } from './operation.js';
+import type { DragScope, DragStore, SketchDrag } from './operation.js';
+import { dragStartLngLat } from './operation.js';
 
-// === Resize operation ===
+/** The smallest factor a drag scales by */
+const MIN_FACTOR = 0.1;
+
+/** A position given by the pointer */
+type LngLat = { readonly lng: number; readonly lat: number };
+
+// === Resize ===
+
+/**
+ * The point a handle leaves where it is, and the directions the box grows along when the handle
+ * moves (0: the box does not grow along that axis)
+ */
+function anchorOf(
+  handle: HandleType,
+  bbox: BoundingBoxCoords,
+): { anchor: Coordinate; east: number; north: number } {
+  switch (handle) {
+    case 'resize-nw':
+      return { anchor: bbox.bottomRight, east: -1, north: 1 };
+    case 'resize-n':
+      return {
+        anchor: [(bbox.bottomLeft[0] + bbox.bottomRight[0]) / 2, bbox.bottomLeft[1]],
+        east: 0,
+        north: 1,
+      };
+    case 'resize-ne':
+      return { anchor: bbox.bottomLeft, east: 1, north: 1 };
+    case 'resize-e':
+      return {
+        anchor: [
+          (bbox.topLeft[0] + bbox.bottomLeft[0]) / 2,
+          (bbox.topLeft[1] + bbox.bottomLeft[1]) / 2,
+        ],
+        east: 1,
+        north: 0,
+      };
+    case 'resize-se':
+      return { anchor: bbox.topLeft, east: 1, north: -1 };
+    case 'resize-s':
+      return {
+        anchor: [(bbox.topLeft[0] + bbox.topRight[0]) / 2, bbox.topLeft[1]],
+        east: 0,
+        north: -1,
+      };
+    case 'resize-sw':
+      return { anchor: bbox.topRight, east: -1, north: -1 };
+    case 'resize-w':
+      return {
+        anchor: [
+          (bbox.topRight[0] + bbox.bottomRight[0]) / 2,
+          (bbox.topRight[1] + bbox.bottomRight[1]) / 2,
+        ],
+        east: -1,
+        north: 0,
+      };
+    default:
+      return { anchor: bbox.center, east: 1, north: 1 };
+  }
+}
 
 /** @internal */
-export class ResizeDrag implements DragOperation {
+export class ResizeDrag implements SketchDrag {
   readonly type = 'resize' as const;
+  /** The point the handle leaves where it is, in degrees and on the plane */
+  readonly #anchor: Coordinate;
+  readonly #anchorPlane: [number, number];
+  /** The directions the box grows along */
+  readonly #east: number;
+  readonly #north: number;
+  /** Where the pointer started, on the plane */
+  readonly #start: [number, number];
+  /** The width and the height of the box on the plane */
+  readonly #width: number;
+  readonly #height: number;
 
+  /**
+   * @param minAxisExtent - The extent of the box on the plane (1 = the width of the world) below
+   *   which it is not stretched along that axis
+   * @param featureIds - The features it scales
+   */
   constructor(
-    private readonly state: ResizeState,
-    private readonly scope: DragScope,
-  ) {}
+    handle: HandleType,
+    start: LngLat,
+    bbox: BoundingBoxCoords,
+    private readonly minAxisExtent: number,
+    readonly featureIds: readonly string[],
+  ) {
+    const { anchor, east, north } = anchorOf(handle, bbox);
+    this.#anchor = [anchor[0], anchor[1]];
+    this.#anchorPlane = toPlane(anchor);
+    this.#east = east;
+    this.#north = north;
+    this.#start = toPlane([start.lng, start.lat]);
+    const topLeft = toPlane(bbox.topLeft);
+    this.#width = Math.abs(toPlane(bbox.topRight)[0] - topLeft[0]);
+    this.#height = Math.abs(topLeft[1] - toPlane(bbox.bottomLeft)[1]);
+  }
 
-  update(event: DragNormalizedEvent, store: DragStore, writes: IntermediateWrites): void {
-    // Compute the resize for each feature
-    for (const feature of selectedFeaturesOf(store)) {
-      const resizeResults = computeResize(
-        this.state,
-        event.lngLat,
-        [feature],
-        this.scope?.extensions,
-      );
-      const result = resizeResults.get(feature.id);
-
-      if (result) {
-        const updates: Partial<Feature> = {
-          geometry: geometryFromCoordinates(feature.type, result.coordinates),
-        };
-
-        // Update the scale property when there is one (Text, Image, etc.)
-        if (result.scale !== undefined) {
-          updates.properties = {
-            ...feature.properties,
-            ...drawProperties({ scale: result.scale }),
-          };
-        }
-
-        // For a Circle, also update the radiusMeters property
-        if (result.radiusMeters !== undefined && feature.type === 'Circle') {
-          updates.properties = {
-            ...feature.properties,
-            ...drawProperties({ radiusMeters: result.radiusMeters }),
-          };
-        }
-
-        // For a custom resize, also update the width / height properties (Note, etc.)
-        if (result.width !== undefined || result.height !== undefined) {
-          updates.properties = {
-            ...feature.properties,
-            ...(result.width !== undefined && { width: result.width }),
-            ...(result.height !== undefined && { height: result.height }),
-          };
-        }
-
-        writes.write(store, feature.id, updates);
-      }
+  operationAt(event: DragNormalizedEvent): TransformOperation {
+    const anchor = this.#anchorPlane;
+    const start = this.#start;
+    const current = toPlane([event.lngLat.lng, event.lngLat.lat]);
+    // The factor of the size: the distance to the point left where it is, over the one it started
+    // at (a distance of exactly zero is left alone, a small feature has a very small one)
+    const startDistance = Math.hypot(start[0] - anchor[0], start[1] - anchor[1]);
+    const currentDistance = Math.hypot(current[0] - anchor[0], current[1] - anchor[1]);
+    const sizeFactor = Math.max(
+      startDistance > 0 ? currentDistance / startDistance : 1,
+      MIN_FACTOR,
+    );
+    // The factors along the axes of the box: a box thinner than the minimum extent is not
+    // stretched along that axis, because the division would turn a pixel of pointer movement into
+    // a huge factor
+    const minExtent = Math.max(0, this.minAxisExtent);
+    let east = 1;
+    let north = 1;
+    if (this.#east !== 0 && this.#width > minExtent) {
+      east = 1 + (this.#east * (current[0] - start[0])) / this.#width;
     }
+    if (this.#north !== 0 && this.#height > minExtent) {
+      north = 1 + (this.#north * (current[1] - start[1])) / this.#height;
+    }
+    return {
+      kind: 'scale',
+      center: [...this.#anchor],
+      eastFactor: Math.max(east, MIN_FACTOR),
+      northFactor: Math.max(north, MIN_FACTOR),
+      sizeFactor,
+    };
+  }
+
+  write(
+    transforms: TransformStarter,
+    operation: TransformOperation,
+    options: TransformStartOptions,
+  ): Promise<EditCounts | null> {
+    return transforms.start(this.featureIds, () => operation, options);
   }
 }
 
 /**
- * Start a resize drag from a bounding box handle
+ * Start a resize drag of the given features from a handle of the box of the selection
  */
 export function startResizeDrag(
   event: DragNormalizedEvent,
   handle: HandleType,
   bbox: BoundingBoxCoords,
-  features: Feature[],
+  featureIds: readonly string[],
   map: EngineModeContext['map'],
   scope: DragScope,
 ): ResizeDrag {
@@ -95,75 +190,90 @@ export function startResizeDrag(
   const zoom = map.getZoom?.();
   const tileSize = scope?.extensions.getTileSize() ?? 512;
   const minAxisExtent = Number.isFinite(zoom) ? 1 / (tileSize * 2 ** (zoom as number)) : 0;
-
-  const state = startResize(
-    handle,
-    dragStartLngLat(event),
-    bbox,
-    features,
-    scope?.extensions,
-    minAxisExtent,
-  );
-  return new ResizeDrag(state, scope);
+  return new ResizeDrag(handle, dragStartLngLat(event), bbox, minAxisExtent, [...featureIds]);
 }
 
-// === Rotate operation ===
+// === Rotate ===
+
+/** The angle of a point about a center on the plane, in radians counterclockwise from the east */
+function angleOf(center: [number, number], point: LngLat): number {
+  const [px, py] = toPlane([point.lng, point.lat]);
+  return Math.atan2(py - center[1], px - center[0]);
+}
 
 /** @internal */
-export class RotateDrag implements DragOperation {
+export class RotateDrag implements SketchDrag {
   readonly type = 'rotate' as const;
+  /** The center on the plane */
+  readonly #plane: [number, number];
+  /** The angle the pointer started at about the center */
+  readonly #startAngle: number;
 
-  constructor(private readonly state: RotateState) {}
+  /**
+   * @param center - The center it turns about
+   * @param featureIds - The features it turns
+   */
+  constructor(
+    private readonly center: Coordinate,
+    start: LngLat,
+    readonly featureIds: readonly string[],
+  ) {
+    this.#plane = toPlane(center);
+    this.#startAngle = angleOf(this.#plane, start);
+  }
 
-  update(event: DragNormalizedEvent, store: DragStore, writes: IntermediateWrites): void {
-    const rotateResults = computeRotation(this.state, event.lngLat, selectedFeaturesOf(store));
+  /** The angle the pointer turned about the center, in radians counterclockwise */
+  #angleAt(event: DragNormalizedEvent): number {
+    return angleOf(this.#plane, event.lngLat) - this.#startAngle;
+  }
 
-    for (const [id, result] of rotateResults) {
-      const feature = store.getFeature(id);
-      if (feature) {
-        const updates: Partial<Feature> = {
-          geometry: geometryFromCoordinates(feature.type, result.coordinates),
-        };
+  operationAt(event: DragNormalizedEvent): TransformOperation {
+    return {
+      kind: 'rotate',
+      center: [this.center[0], this.center[1]],
+      counterclockwiseDegrees: (this.#angleAt(event) * 180) / Math.PI,
+    };
+  }
 
-        // Update the rotation property when there is one (Text, Image, Note, etc.)
-        if (result.rotation !== undefined) {
-          updates.properties = {
-            ...feature.properties,
-            ...drawProperties({ rotation: result.rotation }),
-          };
-        }
+  /** The frame of the selection is drawn from the box it started with, turned by the angle */
+  follow(event: DragNormalizedEvent, store: DragStore): void {
+    const state = store.getDragState();
+    if (!state?.rotateInfo) return;
+    store.setDragState({
+      ...state,
+      rotateInfo: { ...state.rotateInfo, currentAngle: this.#angleAt(event) },
+    });
+  }
 
-        writes.write(store, id, updates);
-      }
-    }
-
-    // Update the rotation angle (for drawing the bbox during the rotation)
-    const currentAngle = getRotationDelta(this.state, event.lngLat);
-    const currentDragState = store.getDragState();
-    if (currentDragState?.rotateInfo) {
-      store.setDragState({
-        ...currentDragState,
-        rotateInfo: {
-          ...currentDragState.rotateInfo,
-          currentAngle,
-        },
-      });
-    }
+  write(
+    transforms: TransformStarter,
+    operation: TransformOperation,
+    options: TransformStartOptions,
+  ): Promise<EditCounts | null> {
+    return transforms.start(this.featureIds, () => operation, options);
   }
 }
 
 /**
- * Start a rotate drag from the rotation handle, and set the DragState it draws from
+ * Start a rotate drag of the given features from the rotation handle, and set the drag state its
+ * frame is drawn from
+ *
+ * @param transforms - What tells the center a single feature turns about
  */
 export function startRotateDrag(
   event: DragNormalizedEvent,
   bbox: BoundingBoxCoords,
-  features: Feature[],
+  features: readonly Feature[],
   store: DragStore,
+  transforms: TransformStarter,
   scope: DragScope,
 ): RotateDrag {
+  const only = features.length === 1 ? features[0].id : undefined;
+  const center = (only !== undefined && transforms.rotationCenterOf(only)) || bbox.center;
   const drag = new RotateDrag(
-    startRotation(dragStartLngLat(event), bbox, features, scope?.extensions),
+    [center[0], center[1]],
+    dragStartLngLat(event),
+    features.map((f) => f.id),
   );
 
   // On a multiple selection, also save the initialBbox of each feature

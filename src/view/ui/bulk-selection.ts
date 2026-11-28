@@ -10,8 +10,9 @@
  * needs from the rows selected, without making a feature of a row drawn by the drawing of the
  * rows: the box of all of them and that of the ones that have an area (the boxes of the rows as
  * they are drawn, and the boxes of the features of the rows whose box is that of their features),
- * whether one of them has an area (the handles are drawn only then), whether one of them is locked
- * (no handle is drawn then), the number of them, and the row groups that hold them.
+ * whether one of them has an area (the handles are drawn only then), whether every one of them is
+ * locked (no handle is drawn then, and nothing is moved) and whether one of them is, the number of
+ * them, and the row groups that hold them.
  *
  * The select mode answers the pointer from the same reading, so that what can be grabbed is what is
  * drawn. It is read again only when the selection changes, when the rows of the Store change, when the
@@ -47,8 +48,16 @@ export interface ManySelection {
   readonly areaBbox: BoundingBoxCoords | null;
   /** Whether a feature selected has a box with an area (the handles are drawn only then) */
   readonly hasArea: boolean;
-  /** Whether a feature selected is locked, by itself, by its group or by its layer */
-  readonly locked: boolean;
+  /**
+   * Whether every feature selected is locked, by itself, by its group or by its layer (a
+   * selection with a feature that is not locked moves that one)
+   */
+  readonly allLocked: boolean;
+  /**
+   * Whether a feature selected is locked (a drag pressed on it moves nothing, which is asked of
+   * the feature under the pointer only then)
+   */
+  readonly anyLocked: boolean;
   /** The number of features selected */
   readonly count: number;
   /** The row groups (and the parts of the deltas) that hold a row selected */
@@ -183,6 +192,8 @@ function readSelectedRows(
   /** The number of features that have an area, and the box of the first of them */
   let areaCount = 0;
   let firstArea: BoundingBoxCoords | null = null;
+  /** Whether a feature read is not locked, and whether one is */
+  let unlocked = false;
   let locked = false;
   /** Whether a box was made from a style, and from an attribute, of its row */
   let readsStyles = false;
@@ -206,11 +217,13 @@ function readSelectedRows(
   const visit = (group: RowGroup, row: number, layerId: string | undefined): void => {
     if (reader.notDrawn(group, row) || !reader.hasGeometry(group, row)) return;
     groups.add(group);
-    if (!locked) {
-      locked =
+    if (!unlocked || !locked) {
+      const lockedRow =
         reader.lockedOf(group, row) ||
         groupLocked(reader.groupIdOf(group, row)) ||
         layerLocked(layerId ?? layerOf(group));
+      if (lockedRow) locked = true;
+      else unlocked = true;
     }
     const type = reader.typeOf(group, row);
     if (rows.boxedByFeature(type)) {
@@ -298,7 +311,8 @@ function readSelectedRows(
       // The box of one feature is that of the feature itself (that of a turned image is turned)
       areaBbox: areaCount > 1 ? boxOfExtent(areas) : firstArea,
       hasArea: areaCount > 0,
-      locked,
+      allLocked: locked && !unlocked,
+      anyLocked: locked,
       count: getSelectedFeatureIdSet(store).count(),
       groups,
     },

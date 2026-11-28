@@ -11,12 +11,18 @@
  *   - radius (Circle)          -> drag/radius.ts
  *   - auxiliary handle         -> drag/auxiliary.ts
  *
- * A move writes nothing while it goes on: the handler shows it with a sketch of the instance (the
- * features are drawn moved, in their place), takes the number of the operation that writes it
- * when it starts, and, when it is let go of, announces drag.ended, marks the sketch as being
- * written and writes the move as `features.translate` does, after the bulk edits started before
- * it; the sketch goes once the last change of that operation has arrived (at once when nothing is
- * written). Given up, the sketch goes and nothing is written.
+ * A move, a resize and a rotation write nothing while they go on: the handler shows them with a
+ * sketch of the instance (the features are drawn moved, in their place), takes the number of the
+ * operation that writes them when they start, and, when they are let go of, announces
+ * drag.ended, marks the sketch as being written and writes the operation as `features.translate`,
+ * `scale` and `rotate` do, after the bulk edits started before it; the sketch goes once the last
+ * change of that operation has arrived (at once when nothing is written). Given up, the sketch
+ * goes and nothing is written.
+ *
+ * They do not start in read-only, under the interaction lock, when every feature selected is
+ * locked, nor when the pointer is pressed on a locked feature. A locked feature of the selection
+ * otherwise stays where it is: it is neither drawn moved nor written (nor is a feature locked or
+ * deleted meanwhile written by the write).
  *
  * The other kinds write in the middle: the record of the intermediate writes, for the commit or
  * the abort, is drag/intermediate-writes.ts.
@@ -26,7 +32,7 @@ import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import type { EngineSignals, EventEmitter } from '../../shared/utils/event-emitter.js';
-import { isInteractionBlocked } from '../../store/lock.js';
+import { isFeatureLocked, isInteractionBlocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { getSelectedFeatureIds } from '../../view/ui/helper.js';
@@ -39,9 +45,13 @@ import type { DragOperation, DragScope, SketchDrag } from './drag/operation.js';
 import { startRadiusDrag } from './drag/radius.js';
 import { startResizeDrag, startRotateDrag } from './drag/transform.js';
 import { startMidpointDrag, startVertexDrag } from './drag/vertex.js';
+import { pressesLockedFeature } from './hit-helpers.js';
 
 /** What a drag grabbed: the features, a vertex or a handle of the selection */
 type DragKind = EngineSignals['drag.started']['kind'];
+
+/** The kinds of drag shown with a sketch and written when they are let go of */
+const SKETCHED_KINDS: ReadonlySet<HandleHitResult['type']> = new Set(['move', 'resize', 'rotate']);
 
 /** A drag shown with a sketch while it goes on */
 interface SketchedDrag {
@@ -52,8 +62,10 @@ interface SketchedDrag {
   readonly sketchId: string;
   /** The number of the operation that writes it, taken when it started */
   readonly operationId: number;
-  /** The move it shows now (null before the pointer moved) */
+  /** The operation it shows now (null before the pointer moved) */
   operation: TransformOperation | null;
+  /** Stops watching the document for read-only */
+  readonly unwatch: () => void;
 }
 
 /**
@@ -121,10 +133,11 @@ export class SelectModeDragHandler {
     // Group / layer selections are also resolved to their member features (so that a group is
     // moved / resized / rotated as one).
     const selectedIds = getSelectedFeatureIds(store);
+    const sketchedKind = SKETCHED_KINDS.has(hitResult.type);
     // A drag that writes in the middle reads the features it writes when it starts: the edit
-    // being written in parts is applied to them first. A move is written when it is let go of,
-    // as a bulk edit after those started before it
-    if (hitResult.type !== 'move') {
+    // being written in parts is applied to them first. A move, a resize and a rotation are
+    // written when they are let go of, as a bulk edit after those started before it
+    if (!sketchedKind) {
       for (const id of selectedIds) store.applyEditFirst?.(id);
       if (hitResult.featureId !== undefined) store.applyEditFirst?.(hitResult.featureId);
     }
@@ -141,10 +154,19 @@ export class SelectModeDragHandler {
     //   - readOnly: writes are no-ops, so move/resize/rotate/vertex are not started
     //   - interaction lock: the all-feature operation suppression the application applies, for
     //     example in a read-only state
-    //   - feature locked: the individual lock on that feature (itself / its group / its layer)
-    if (selectedFeatures.some((f) => isInteractionBlocked(f, store))) {
+    //   - feature locked: the individual lock on that feature (itself / its group / its layer).
+    //     A move, a resize and a rotation start with the features of the selection that are not
+    //     locked, unless none is or the pointer was pressed on a locked one
+    if (store.isReadOnly() || store.isInteractionLocked()) return;
+    let moving = selectedFeatures;
+    if (sketchedKind) {
+      if (pressesLockedFeature(hitResult, store)) return;
+      moving = selectedFeatures.filter((f) => !isFeatureLocked(f, store));
+      if (moving.length === 0) return;
+    } else if (selectedFeatures.some((f) => isInteractionBlocked(f, store))) {
       return;
     }
+    const movingIds = sketchedKind ? moving.map((f) => f.id) : selectedIds;
 
     // Core attaches no meaning to auxiliary handles, so first ask the provider whether it
     // accepts the delegation. If it refuses, core starts nothing (dragPan is not stopped either
@@ -161,7 +183,7 @@ export class SelectModeDragHandler {
     // putting them on the editing scope of drag.started / drag.ended would
     // have the record of the commit transaction swallowed by that scope.
     if (hitResult.type !== 'auxiliary') {
-      this.announce(hitResult.type, [...selectedIds], context.eventEmitter);
+      this.announce(hitResult.type, [...movingIds], context.eventEmitter);
     }
 
     // Disable MapLibre's map dragging
@@ -173,35 +195,26 @@ export class SelectModeDragHandler {
 
     switch (hitResult.type) {
       case 'move':
-        this.sketched = {
-          drag: startMoveDrag(event, selectedIds),
-          sketches: context.sketches,
-          sketchId: `${DRAW_PROPERTY_PREFIX}drag-${++this.started}`,
-          operationId: context.bulkEdits.takeOperationId(),
-          operation: null,
-        };
+        this.sketch(startMoveDrag(event, movingIds), context);
         // Record the features being moved. Snapping excludes them from its candidates (snapping
         // to itself pulls the cursor back, shifting by the grab offset and making it look like
         // it vibrates)
-        store.setDragState({ operation: 'move', movingFeatureIds: [...selectedIds] });
+        store.setDragState({ operation: 'move', movingFeatureIds: [...movingIds] });
         break;
 
       case 'resize':
-        this.begin(
-          startResizeDrag(
-            event,
-            hitResult.handle!,
-            bbox,
-            selectedFeatures,
-            context.map,
-            this.scope,
-          ),
+        this.sketch(
+          startResizeDrag(event, hitResult.handle!, bbox, movingIds, context.map, this.scope),
+          context,
         );
         store.setDragState({ operation: 'resize' });
         break;
 
       case 'rotate':
-        this.begin(startRotateDrag(event, bbox, selectedFeatures, store, this.scope));
+        this.sketch(
+          startRotateDrag(event, bbox, moving, store, context.transforms, this.scope),
+          context,
+        );
         break;
 
       case 'vertex':
@@ -235,6 +248,40 @@ export class SelectModeDragHandler {
   }
 
   /**
+   * Make a drag shown with a sketch the running one, with the number of the operation that will
+   * write it, taken now
+   */
+  private sketch(drag: SketchDrag, context: EngineModeContext): void {
+    const { store } = context;
+    // Read-only while it goes on gives it up: nothing is written, and its features are drawn as
+    // the document holds them at once
+    const unwatch = store.subscribe(() => {
+      if (!store.isReadOnly() || this.sketched?.drag !== drag) return;
+      this.giveUpSketch();
+      store.setDragState(null);
+      context.map.dragPan.enable();
+    });
+    this.sketched = {
+      drag,
+      sketches: context.sketches,
+      sketchId: `${DRAW_PROPERTY_PREFIX}drag-${++this.started}`,
+      operationId: context.bulkEdits.takeOperationId(),
+      operation: null,
+      unwatch,
+    };
+  }
+
+  /** Gives up the drag shown with a sketch: it is not written, and drag.ended says so */
+  private giveUpSketch(): void {
+    const sketched = this.sketched;
+    if (!sketched) return;
+    this.sketched = null;
+    sketched.unwatch();
+    sketched.sketches.remove(sketched.sketchId);
+    this.announceEnd(true);
+  }
+
+  /**
    * Make a started operation the running one. An operation that could not start (its feature
    * or vertex is gone) leaves the handler as it was
    */
@@ -251,9 +298,10 @@ export class SelectModeDragHandler {
     const { store } = context;
     const sketched = this.sketched;
     if (sketched) {
-      // Shown, not written: the sketch takes the move of this frame
+      // Shown, not written: the sketch takes the operation of this frame
       const operation = sketched.drag.operationAt(event);
       sketched.operation = operation;
+      sketched.drag.follow?.(event, store);
       sketched.sketches.put({
         id: sketched.sketchId,
         edit: { kind: 'transform', target: sketched.drag.featureIds, operation },
@@ -283,6 +331,7 @@ export class SelectModeDragHandler {
       if (sketched) {
         // Announced before the move is written; the sketch is the write's from then on
         this.sketched = null;
+        sketched.unwatch();
         this.announceEnd(false);
         this.writeSketched(sketched, context);
         return;
@@ -309,10 +358,10 @@ export class SelectModeDragHandler {
   }
 
   /**
-   * Writes the move of a drag shown with a sketch, once it is let go of: the sketch is marked as
-   * being written (each feature a change of its operation writes is drawn as the document holds
-   * it from then on), and goes once the last change of the write has arrived (at once when the
-   * write is refused, writes nothing or fails)
+   * Writes the operation of a drag shown with a sketch, once it is let go of: the sketch is
+   * marked as being written (each feature a change of its operation writes is drawn as the
+   * document holds it from then on), and goes once the last change of the write has arrived (at
+   * once when the write is refused, writes nothing or fails)
    */
   private writeSketched(sketched: SketchedDrag, context: EngineModeContext): void {
     const { sketches, sketchId, operation } = sketched;
@@ -349,10 +398,7 @@ export class SelectModeDragHandler {
     this.operation = null;
     // A drag shown with a sketch and given up writes nothing: its features are drawn as the
     // document holds them again
-    if (this.sketched) {
-      this.sketched.sketches.remove(this.sketched.sketchId);
-      this.sketched = null;
-    }
+    this.giveUpSketch();
     this.writes.discard(store);
     store?.setFollowedVertices?.(null);
     // An aborted drag still closes what drag.started opened (after the features are restored)

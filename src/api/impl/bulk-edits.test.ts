@@ -379,6 +379,8 @@ describe('the order of the edits', () => {
     const probe = createIn(keyed, 1)[0];
     keyed.selection.set('feature', [probe]);
     input.key('ArrowRight');
+    // The key is written as features.translate, a bulk edit of its own
+    await allTasks();
     const step = xyOf(probe, keyed)[0];
     expect(step).toBeGreaterThan(0);
     const start = xyOf(ids[11], keyed)[0];
@@ -387,7 +389,6 @@ describe('the order of the edits', () => {
     // The edit has not reached the last feature: the key moves it from where the edit put it
     keyed.selection.set('feature', [ids[11]]);
     input.key('ArrowRight');
-    expect(xyOf(ids[11], keyed)[0]).toBeCloseTo(start + 1 + step, 9);
     await allTasks();
     expect(xyOf(ids[11], keyed)[0]).toBeCloseTo(start + 1 + step, 9);
     expect(xyOf(ids[10], keyed)[0]).toBeCloseTo(0.1 + 1, 9);

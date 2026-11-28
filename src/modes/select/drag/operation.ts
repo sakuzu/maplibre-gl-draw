@@ -7,12 +7,13 @@
  * SelectModeDragHandler decides which kind a drag is, starts it, and forwards every frame to it.
  * A kind is one of two:
  *
- * - A drag that moves the selection (move) is a SketchDrag: it gives the move it shows at each
- *   frame, which the handler draws with a sketch without writing anything, and writes that move
- *   once, when it is let go of, as the bulk edits `features.translate`, `rotate` and `scale` do.
- * - The other kinds (resize, rotate, vertex, midpoint, radius, auxiliary handle) are each one
- *   DragOperation: it computes the new values and writes them through IntermediateWrites, which
- *   keeps what a commit or an abort needs.
+ * - A drag that moves, turns or scales the selection (move, rotate, resize) is a SketchDrag: it
+ *   gives the operation it shows at each frame, made from the pointer, which the handler draws
+ *   with a sketch without writing anything, and writes that operation once, when it is let go of,
+ *   as the bulk edits `features.translate`, `rotate` and `scale` do.
+ * - The other kinds (vertex, midpoint, radius, auxiliary handle) are each one DragOperation: it
+ *   computes the new values and writes them through IntermediateWrites, which keeps what a commit
+ *   or an abort needs.
  */
 
 import type { EditCounts } from '../../../api/features.js';
@@ -22,8 +23,7 @@ import type {
   TransformStartOptions,
 } from '../../../operations/bulk-transform.js';
 import type { TransformOperation } from '../../../shared/types/model.js';
-import type { DragOperationType, Feature } from '../../../store/types.js';
-import { getSelectedFeatureIds } from '../../../view/ui/helper.js';
+import type { DragOperationType } from '../../../store/types.js';
 import type { EngineModeContext } from '../../handler.js';
 import type { IntermediateWrites } from './intermediate-writes.js';
 
@@ -60,13 +60,19 @@ export interface DragOperation {
  */
 export interface SketchDrag {
   /** The kind of the operation (the value of DragState.operation) */
-  readonly type: 'move';
+  readonly type: 'move' | 'resize' | 'rotate';
   /** The features it moves */
   readonly featureIds: readonly string[];
-  /** The move it shows at a frame of the drag, from where it started */
+  /** The operation it shows at a frame of the drag, from where it started */
   operationAt(event: DragNormalizedEvent): TransformOperation;
   /**
-   * Writes a move when the drag is let go of
+   * Follows a frame of the drag in the drag state the frame of the selection is drawn from (the
+   * angle of a rotation), when the kind draws its frame so
+   */
+  follow?(event: DragNormalizedEvent, store: DragStore): void;
+  /**
+   * Writes the operation when the drag is let go of, as `features.translate`, `rotate` and
+   * `scale` write it, to the features it moves
    *
    * @returns What the bulk edit that writes it returns
    */
@@ -82,14 +88,4 @@ export interface SketchDrag {
  */
 export function dragStartLngLat(event: DragNormalizedEvent): { lng: number; lat: number } {
   return event.dragStartLngLat ?? event.lngLat;
-}
-
-/**
- * The selected features, with group / layer selections resolved to their member features
- * (so that a group is moved / resized / rotated as one)
- */
-export function selectedFeaturesOf(store: DragStore): Feature[] {
-  return getSelectedFeatureIds(store)
-    .map((id) => store.getFeature(id))
-    .filter((f): f is Feature => f !== undefined);
 }
