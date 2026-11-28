@@ -804,13 +804,18 @@ for (const map of MAPS) {
 /**
  * The pixels of one picture that no pixel of the other matches within one pixel of them (the
  * same color, at the same place or at one of the eight around it): what is drawn at most one
- * pixel apart in the two counts as the same
+ * pixel apart in the two counts as the same. A channel may differ by one level: a row drawn from
+ * a chunk of another origin is drawn from offsets rounded otherwise, which moves the coverage of
+ * the pixels of an edge by a part of a level
  */
 function unmatchedWithinOnePixel(a: Picture, b: Picture): number {
   if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
   const at = (x: number, y: number) => (y * a.width + x) * 4;
   const same = (p: Uint8Array, i: number, q: Uint8Array, j: number) =>
-    p[i] === q[j] && p[i + 1] === q[j + 1] && p[i + 2] === q[j + 2] && p[i + 3] === q[j + 3];
+    Math.abs(p[i] - q[j]) <= 1 &&
+    Math.abs(p[i + 1] - q[j + 1]) <= 1 &&
+    Math.abs(p[i + 2] - q[j + 2]) <= 1 &&
+    Math.abs(p[i + 3] - q[j + 3]) <= 1;
   let unmatched = 0;
   for (const [p, q] of [
     [a.pixels, b.pixels],
