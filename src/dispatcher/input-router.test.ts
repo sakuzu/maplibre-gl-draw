@@ -206,6 +206,8 @@ function startRouter(
       isRowLocked: (ref) => store.isRowLocked(ref),
       isFeatureLocked: (feature) => isFeatureLocked(feature, store),
       rowOf: (id) => store.getTables().getRowRef(id),
+      onDocumentChange: (listener) => store.subscribe(listener),
+      membersOf: () => ({ has: () => false, iterate: () => [][Symbol.iterator]() }),
     }),
     displayInteractions,
     notifyMapClick,

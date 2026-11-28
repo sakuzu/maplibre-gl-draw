@@ -224,7 +224,16 @@ export class SelectModeDragHandler {
 
       case 'rotate':
         this.sketch(
-          startRotateDrag(event, bbox, selection, moving, store, context.transforms, this.scope),
+          startRotateDrag(
+            event,
+            bbox,
+            selection,
+            selectedFeatures.length === 1 ? selectedFeatures[0].id : undefined,
+            moving,
+            store,
+            context.transforms,
+            this.scope,
+          ),
           context,
         );
         break;

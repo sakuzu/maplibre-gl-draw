@@ -25,8 +25,10 @@ import {
   type InPlaceRowWrite,
 } from '../../store/built-in/drawn-rows.js';
 import type { InstanceDocument } from '../../store/document-access.js';
+import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
 import {
+  builtInFields,
   createResourceDeps,
   createTestEdits,
   NO_LOCKS,
@@ -34,6 +36,7 @@ import {
   testFeatureBulk,
 } from '../../test-utils.js';
 import { createDrawnShapes } from './drawn-shapes.js';
+import { selectedMembersOf } from './selected-members.js';
 import { Sketches } from './sketches.js';
 
 const LAYER = 'l1';
@@ -305,6 +308,41 @@ describe('the shapes as they are drawn', () => {
     stop();
     sketches.remove('s');
     expect(told).toHaveLength(1);
+  });
+
+  it('draw the rows a sketch names that a lock takes as the document holds them, and tell them at once', () => {
+    const { store, reader } = documentOf();
+    const members = selectedMembersOf(store);
+    const sketches = new Sketches(members);
+    const drawn = createDrawnShapes({
+      sketches,
+      fieldsOf: builtInFields,
+      isRowLocked: (ref) => store.isRowLocked(ref),
+      isFeatureLocked: (feature) => isFeatureLocked(feature, store),
+      rowOf: (id) => store.getTables().getRowRef(id),
+      onDocumentChange: (listener) => store.subscribe(listener),
+      membersOf: members,
+    }).rows(reader);
+    const told: number[] = [];
+    drawn.onRowsWritten((_layerId, writes) => told.push(...writes.map((w) => w.handle)));
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['pt', 'ln'], operation: MOVE } });
+    const before = positionsOf(reader, 'ln');
+    expect(positionsOf(drawn, 'ln')).not.toEqual(before);
+    const rowsOf = (...ids: string[]) =>
+      ids.map((id) => reader.refOfId(id) as number).sort((a, b) => a - b);
+
+    told.length = 0;
+    store.updateLayer(LAYER, { locked: true });
+    expect(told.sort((a, b) => a - b)).toEqual(rowsOf('pt', 'ln'));
+    expect(positionsOf(drawn, 'ln')).toEqual(before);
+
+    told.length = 0;
+    store.updateLayer(LAYER, { locked: false });
+    store.updateFeature('ln', { locked: true });
+    // The row of the feature is also told by the document, which wrote its lock
+    expect(new Set(told)).toEqual(new Set(rowsOf('pt', 'ln')));
+    expect(positionsOf(drawn, 'ln')).toEqual(before);
+    expect(positionsOf(drawn, 'pt')).not.toEqual(positionsOf(reader, 'pt'));
   });
 
   it('tell again the rows a sketch draws of the groups a next version puts in', () => {

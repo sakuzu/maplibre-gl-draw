@@ -14,8 +14,10 @@
  *   the factors along the east and the north are those of the box along its axes, and an axis of
  *   the box thinner than one pixel on the screen is not stretched. No factor is below 0.1.
  * - A rotation turns about the center of the box by the angle the pointer turned about it; a
- *   single feature of a `Point` geometry with a field of rotation turns about its position. The
- *   frame of the selection is drawn from the box it started with, turned by that angle.
+ *   selection of a single feature of a `Point` geometry with a field of rotation turns about its
+ *   position (a selection with a locked feature has more than one, and turns about the center of
+ *   the box, which holds the locked ones too). The frame of the selection is drawn from the box it
+ *   started with, turned by that angle.
  */
 
 import type { EditCounts } from '../../../api/features.js';
@@ -248,6 +250,7 @@ export class RotateDrag implements SketchDrag {
  * Start a rotate drag of the selection given from the rotation handle, and set the drag state its
  * frame is drawn from
  *
+ * @param onlyId - The feature of the selection, when it has one feature only
  * @param features - The features of the selection it moves (their frames turn while it goes on)
  * @param transforms - What tells the center a single feature turns about
  */
@@ -255,13 +258,13 @@ export function startRotateDrag(
   event: DragNormalizedEvent,
   bbox: BoundingBoxCoords,
   selection: Selection,
+  onlyId: string | undefined,
   features: readonly Feature[],
   store: DragStore,
   transforms: TransformStarter,
   scope: DragScope,
 ): RotateDrag {
-  const only = features.length === 1 ? features[0].id : undefined;
-  const center = (only !== undefined && transforms.rotationCenterOf(only)) || bbox.center;
+  const center = (onlyId !== undefined && transforms.rotationCenterOf(onlyId)) || bbox.center;
   const drag = new RotateDrag([center[0], center[1]], dragStartLngLat(event), selection);
 
   // On a multiple selection, also save the initialBbox of each feature

@@ -202,7 +202,8 @@ export function createEngine(
   const edits = createBulkEdits(store, context.exposedStore);
   // The sketches of the instance (features drawn moved without the document changing), and the
   // shapes as they are drawn with them, which the drawing reads
-  const sketches = new Sketches(selectedMembersOf(store));
+  const members = selectedMembersOf(store);
+  const sketches = new Sketches(members);
   // The feature types of the instance, read once a feature is moved or drawn moved (after the
   // extensions are made)
   let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
@@ -222,6 +223,8 @@ export function createEngine(
     isRowLocked: (ref) => store.isRowLocked(ref),
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
+    onDocumentChange: (listener) => store.subscribe(listener),
+    membersOf: members,
     counts: workCountsOf(context.exposedStore),
   });
 

@@ -57,12 +57,16 @@ export type SketchTarget = readonly string[] | IdSet | SelectedTarget;
 export type TargetSet = Pick<IdSet, 'has' | 'iterate'>;
 
 /**
- * What reads the features of the groups or of the layers of a selection from the document, as a
- * set: a feature is one of them by its place now, and they are listed when they are iterated
+ * What reads the features of groups or of layers from the document, as a set: a feature is one
+ * of them by its place now, and they are listed when they are iterated
  *
+ * @param type - Whether `ids` are those of groups or of layers
  * @internal
  */
-export type SketchMembers = (selection: Selection) => TargetSet;
+export type SketchMembers = (
+  type: 'group' | 'layer',
+  ids: Pick<IdSet, 'has' | 'iterate'>,
+) => TargetSet;
 
 /**
  * How a sketch draws its features: moved, turned or scaled as the operation says, as
@@ -147,7 +151,7 @@ function setOf(target: SketchTarget, members: SketchMembers | undefined): Target
   if (selected.type === 'feature') return selected.ids;
   if (selected.type === null) return NO_FEATURES;
   if (!members) throw new Error('The sketches read no member of a group or a layer');
-  return members(selected);
+  return members(selected.type, selected.ids);
 }
 
 /** The IDs of two sets, each once */

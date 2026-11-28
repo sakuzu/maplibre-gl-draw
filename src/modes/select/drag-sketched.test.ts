@@ -26,7 +26,7 @@ import type { TransformOperation } from '../../shared/types/model.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store as RowStore } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
-import type { Coordinate, Feature } from '../../store/types.js';
+import type { Coordinate, Feature, Layer } from '../../store/types.js';
 import { createResourceDeps, selectDragParts, testFeatureBulk } from '../../test-utils.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
@@ -335,6 +335,24 @@ describe('a rotation and a resize of the selection', () => {
     );
   });
 
+  it('turns a point with a field of rotation and a locked feature about the center of their box', async () => {
+    store.updateFeature('f1', { locked: true });
+    const features = [store.getFeature('f1') as Feature, store.getFeature('img') as Feature];
+    start({ type: 'rotate' }, ['f1', 'img'], [3, 2]);
+    handler.updateDrag(dragEvent(2, 1, [3, 2]), context);
+    const operation = shown();
+    if (operation.kind !== 'rotate') throw new Error('not a rotation');
+    expect(operation.center).toEqual(selectionBox().center);
+    // The image is drawn turned about that center, and the locked feature where it is
+    expect(parts.drawn.isMoving('img')).toBe(true);
+    expect(parts.drawn.isMoving('f1')).toBe(false);
+    handler.endDrag(context);
+    await written();
+    expect(store.getFeature('img')?.geometry).not.toEqual(features[1].geometry);
+    expect(store.getFeature('f1')?.geometry).toEqual(features[0].geometry);
+    await expectPublicWrite(features, operation);
+  });
+
   const resizeOf = (handle: HandleType, from: Coordinate, to: Coordinate) => {
     start({ type: 'resize', handle }, ['f1', 'img', 'cir'], from);
     handler.updateDrag(dragEvent(to[0], to[1], from), context);
@@ -474,6 +492,79 @@ describe('the locks of the features a drag of the selection moves', () => {
     expect(writes).toEqual([['f1']]);
     expect(store.getFeature('f3')?.geometry).toEqual(square('f3', 0, 3).geometry);
     expect(store.getFeature('f1')?.geometry).not.toEqual(square('f1', 0, 0).geometry);
+  });
+});
+
+describe('a feature locked or unlocked while a drag of the selection goes on', () => {
+  beforeEach(() => {
+    store.createLayer({ ...(store.getLayer('l1') as Layer), id: 'l2', name: 'l2' });
+    store.createFeature(square('f1', 0, 0));
+    store.createFeature({ ...square('f3', 0, 3), layerId: 'l2' });
+    store.createGroupWith({ id: 'g1', layerId: 'l2', name: 'g1', locked: false, visible: true }, [
+      'f3',
+    ]);
+  });
+
+  /** The features the shapes as they are drawn tell, from now on */
+  const toldFrom = (): string[] => {
+    const told: string[] = [];
+    parts.drawn.subscribe((features) => told.push(...features));
+    return told;
+  };
+
+  const locks: Array<[string, (locked: boolean) => void]> = [
+    ['itself', (locked) => store.updateFeature('f3', { locked })],
+    ['its group', (locked) => store.updateGroup('g1', { locked })],
+    ['its layer', (locked) => store.updateLayer('l2', { locked })],
+  ];
+  for (const [name, lock] of locks) {
+    for (const hit of [{ type: 'move' }, { type: 'rotate' }] as const) {
+      it(`is drawn where it is at once and not written, locked by ${name} (${hit.type})`, async () => {
+        const before = store.getFeature('f3')?.geometry;
+        start(hit, ['f1', 'f3'], [0.5, 0.5]);
+        handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+        expect(parts.drawn.over(store.getFeature('f3'))?.geometry).not.toEqual(before);
+        const told = toldFrom();
+        lock(true);
+        // Told without a move of the pointer, and drawn as the document holds it
+        expect(told).toEqual(['f3']);
+        expect(parts.drawn.isMoving('f3')).toBe(false);
+        expect(parts.drawn.over(store.getFeature('f3'))?.geometry).toEqual(before);
+        writes.length = 0;
+        handler.endDrag(context);
+        await written();
+        expect(writes).toEqual([['f1']]);
+        expect(store.getFeature('f3')?.geometry).toEqual(before);
+      });
+
+      it(`is drawn moved at once and written, unlocked by ${name} (${hit.type})`, async () => {
+        const before = store.getFeature('f3')?.geometry;
+        lock(true);
+        start(hit, ['f1', 'f3'], [0.5, 0.5]);
+        handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+        expect(parts.drawn.isMoving('f3')).toBe(false);
+        const told = toldFrom();
+        lock(false);
+        expect(told).toEqual(['f3']);
+        expect(parts.drawn.isMoving('f3')).toBe(true);
+        const drawn = parts.drawn.over(store.getFeature('f3'))?.geometry;
+        expect(drawn).not.toEqual(before);
+        writes.length = 0;
+        handler.endDrag(context);
+        await written();
+        expect(writes).toEqual([['f1', 'f3']]);
+        expect(store.getFeature('f3')?.geometry).toEqual(drawn);
+      });
+    }
+  }
+
+  it('tells nothing for a change of a feature that does not change its lock', () => {
+    start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
+    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+    const told = toldFrom();
+    store.updateFeature('f3', { properties: { note: 'x' } });
+    store.updateGroup('g1', { name: 'renamed' });
+    expect(told).toEqual([]);
   });
 });
 
