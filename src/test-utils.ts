@@ -288,7 +288,6 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
   const bulkEdits = createBulkEdits(store, rows);
   const members = selectedMembersOf(store);
   const sketches = new Sketches(members);
-  connectSketchWrites(store, sketches);
   // The shapes as they are drawn, with the locks of the document
   const drawn = createDrawnShapes({
     sketches,
@@ -296,9 +295,9 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
     isRowLocked: (ref) => store.isRowLocked(ref),
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
-    onDocumentChange: (listener) => store.subscribe(listener),
     membersOf: members,
   });
+  connectSketchWrites(store, sketches, drawn);
   return { bulkEdits, transforms: testFeatureBulk(bulkEdits).transforms, sketches, drawn };
 }
 
@@ -313,13 +312,12 @@ export const builtInFields: FieldsResolver = createFieldsResolver({
 
 /**
  * The locks the shapes as they are drawn read, for features none of which is locked, and a
- * document that tells no change and has no group or layer of features
+ * document that has no group or layer of features
  */
 export const NO_LOCKS = Object.freeze({
   isRowLocked: (): boolean => false,
   isFeatureLocked: (): boolean => false,
   rowOf: (): number | undefined => undefined,
-  onDocumentChange: (): (() => void) => () => {},
   membersOf: () => ({ has: () => false, iterate: () => [][Symbol.iterator]() }),
 });
 

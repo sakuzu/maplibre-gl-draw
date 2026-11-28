@@ -23,8 +23,9 @@
  *
  * When a sketch changes, and when a change of the document may lock or unlock features a sketch
  * names (it updates one of them, which may take its own lock or move to or out of a locked group
- * or layer, or it locks or unlocks a group or a layer of them; read from the changes the document
- * tells while someone listens), the features whose drawing changed are told once (`subscribe`); the
+ * or layer, or it locks or unlocks a group or a layer of them; read from the changes of the
+ * document given to `readChange` after the sketches read them), the features whose drawing
+ * changed are told once (`subscribe`); the
  * reader of the rows as drawn tells them to the listeners of the rows written in place, as rows
  * whose positions were written, so that the drawing takes them on the path of the rows the
  * document writes in place. Nothing is told per kind of drag. The chunks of the groups of a next
@@ -83,6 +84,13 @@ export interface DrawnShapes {
   readonly moving: ReadonlySet<string>;
   /** Tells `listener` the features whose drawing a sketch changed */
   subscribe(listener: (features: Iterable<string>) => void): () => void;
+  /**
+   * Reads a change of the document, once the sketches have read what their writes wrote in it
+   * (`connectSketchWrites` calls both, in this order): the features a sketch names whose locks it
+   * may have changed are told, but those the write of a sketch wrote, which the change itself
+   * tells
+   */
+  readChange(change: StoreChange): void;
 }
 
 /**
@@ -103,8 +111,6 @@ export interface DrawnShapesDeps {
   readonly isFeatureLocked: (feature: Feature) => boolean;
   /** The reference of the row of a feature (undefined for none) */
   readonly rowOf: (id: string) => number | undefined;
-  /** Tells `listener` the changes of the document (the function returned stops) */
-  readonly onDocumentChange: (listener: (change: StoreChange) => void) => () => void;
   /** The features of groups or of layers, read from the document */
   readonly membersOf: SketchMembers;
   /** The amounts of work of the Store of the instance, to which the objects made are added */
@@ -315,7 +321,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const drawnFeatures = new WeakMap<Feature, { revision: number; feature: Feature }>();
   /** Who is told the features whose drawing changed */
   const listeners = new Set<(features: Iterable<string>) => void>();
-  /** Stops listening to the sketches and to the document (null while no one listens) */
+  /** Stops listening to the sketches (null while no one listens) */
   let stopListening: (() => void) | null = null;
   /** Changes with every change of the document that may change the locks of what they name */
   let lockChanges = 0;
@@ -353,7 +359,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     for (const feature of members.iterate()) if (sketches.transformOf(feature)) yield feature;
   }
 
-  /** Reads a change of the document: the features a sketch names whose locks it changed are told */
+  /**
+   * Reads a change of the document: the features a sketch names whose locks it may have changed
+   * are told. The sketches have read the change first (`connectSketchWrites`), so that the
+   * features the write of a sketch wrote in it are drawn as the document holds them, and are not
+   * told again
+   */
   const readChange = (change: StoreChange): void => {
     if (sketches.empty) return;
     const first = lockedBy(change).next();
@@ -363,21 +374,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   };
 
   /**
-   * Tells `listener` the features whose drawing changed: listens to the sketches and to the
-   * changes of the document while someone listens
+   * Tells `listener` the features whose drawing changed: listens to the sketches while someone
+   * listens (the changes of the document are given to `readChange`)
    */
   const subscribe = (listener: (features: Iterable<string>) => void): (() => void) => {
     listeners.add(listener);
-    if (!stopListening) {
-      const stopSketches = sketches.subscribe((features) =>
-        told(() => features[Symbol.iterator]()),
-      );
-      const stopDocument = deps.onDocumentChange(readChange);
-      stopListening = () => {
-        stopSketches();
-        stopDocument();
-      };
-    }
+    stopListening ??= sketches.subscribe((features) => told(() => features[Symbol.iterator]()));
     return () => {
       listeners.delete(listener);
       if (listeners.size > 0 || !stopListening) return;
@@ -615,6 +617,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       return moved as F;
     },
     subscribe,
+    readChange,
     isMoving,
     moving: setView(isMoving, drawnTargets),
   };

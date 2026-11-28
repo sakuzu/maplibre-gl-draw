@@ -17,6 +17,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBulkEdits } from '../../api/impl/bulk-edits.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
 import { createFeatures } from '../../api/impl/features.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
@@ -707,6 +708,36 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
     expect(told).toEqual([]);
     store.updateFeature('f3', { properties: { note: 'x' } });
     expect(told).toEqual(['f3']);
+  });
+});
+
+describe('the parts of the write of a drag let go of', () => {
+  it('tell the drawing none of the features they write: the document tells them', async () => {
+    // A write in many parts, each run when the test says
+    const queued: Array<() => void> = [];
+    const bulkEdits = createBulkEdits(store, rows, {
+      budgetMs: 0,
+      now: () => 0,
+      schedule: (fn) => queued.push(fn),
+    });
+    context.bulkEdits = bulkEdits;
+    context.transforms = testFeatureBulk(bulkEdits).transforms;
+    const ids = Array.from({ length: 40 }, (_, i) => `m${i}`);
+    for (const [i, id] of ids.entries()) store.createFeature(square(id, i * 2, 0));
+    start({ type: 'move' }, ids, [0.5, 0.5]);
+    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+    const told: string[] = [];
+    parts.drawn.subscribe((features) => told.push(...features));
+    writes.length = 0;
+    handler.endDrag(context);
+    while (queued.length > 0) queued.shift()?.();
+    await bulkEdits.waitForWrites();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(writes.length).toBeGreaterThan(1);
+    expect(new Set(writes.flat())).toEqual(new Set(ids));
+    expect(told).toEqual([]);
+    expect(parts.sketches.list()).toEqual([]);
   });
 });
 

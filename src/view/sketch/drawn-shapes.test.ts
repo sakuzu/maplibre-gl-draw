@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FeatureTypeDefinition } from '../../api/extension/feature-type.js';
 import type { ExtensionsCollections } from '../../api/extensions.js';
+import { connectSketchWrites } from '../../api/impl/engine.js';
 import {
   createFeatures,
   createTransformStarter,
@@ -314,15 +315,16 @@ describe('the shapes as they are drawn', () => {
     const { store, reader } = documentOf();
     const members = selectedMembersOf(store);
     const sketches = new Sketches(members);
-    const drawn = createDrawnShapes({
+    const shapes = createDrawnShapes({
       sketches,
       fieldsOf: builtInFields,
       isRowLocked: (ref) => store.isRowLocked(ref),
       isFeatureLocked: (feature) => isFeatureLocked(feature, store),
       rowOf: (id) => store.getTables().getRowRef(id),
-      onDocumentChange: (listener) => store.subscribe(listener),
       membersOf: members,
-    }).rows(reader);
+    });
+    connectSketchWrites(store, sketches, shapes);
+    const drawn = shapes.rows(reader);
     const told: number[] = [];
     drawn.onRowsWritten((_layerId, writes) => told.push(...writes.map((w) => w.handle)));
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['pt', 'ln'], operation: MOVE } });

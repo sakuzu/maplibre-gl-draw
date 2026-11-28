@@ -46,7 +46,7 @@ import { createFeatureCompanionRegistry } from '../../view/feature-companion.js'
 import { attachSlotLayers } from '../../view/layer/attach.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import { createCustomLayer } from '../../view/layer/index.js';
-import { createDrawnShapes } from '../../view/sketch/drawn-shapes.js';
+import { createDrawnShapes, type DrawnShapes } from '../../view/sketch/drawn-shapes.js';
 import { selectedMembersOf } from '../../view/sketch/selected-members.js';
 import { Sketches } from '../../view/sketch/sketches.js';
 import {
@@ -154,16 +154,24 @@ export interface Engine {
 }
 
 /**
- * Has the sketches of an instance read the changes of its document: what the write of a sketch
- * wrote is read from them, with the number of their operation
+ * Has the sketches and the shapes as they are drawn of an instance read the changes of its
+ * document, in this order, from one listener: the sketches read what the write of a sketch wrote
+ * (with the number of its operation) first, so that the shapes as they are drawn, which then read
+ * the locks the change may have changed, draw the features written as the document holds them
+ * and do not tell them again
  *
  * @returns The function that stops
  * @internal
  */
-export function connectSketchWrites(store: InstanceDocument, sketches: Sketches): () => void {
+export function connectSketchWrites(
+  store: InstanceDocument,
+  sketches: Sketches,
+  drawn: Pick<DrawnShapes, 'readChange'>,
+): () => void {
   return store.subscribe((changes) => {
     const summary = summaryOfChange(changes);
     if (summary) sketches.noteChange(summary.operationId, () => summary.ids().updated.iterate());
+    drawn.readChange(changes);
   });
 }
 
@@ -223,14 +231,13 @@ export function createEngine(
     isRowLocked: (ref) => store.isRowLocked(ref),
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
-    onDocumentChange: (listener) => store.subscribe(listener),
     membersOf: members,
     counts: workCountsOf(context.exposedStore),
   });
 
   // Everything acquired below is released by destroy, in the reverse order
   const teardown = createTeardown();
-  teardown.add(connectSketchWrites(store, sketches));
+  teardown.add(connectSketchWrites(store, sketches, drawn));
   // The registrations of the extension points belong to this instance and end with it
   teardown.add(() => {
     context.selectionScope.clear();
