@@ -20,6 +20,7 @@ import {
 import { createUpdateAllWork, type SamePatch } from '../../operations/bulk-update.js';
 import { createBuiltInTransform } from '../../shared/math/enu-transform.js';
 import { drawPropertyKey } from '../../shared/properties.js';
+import type { RegisteredType } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
@@ -139,10 +140,23 @@ function transformDepsOf(bulk: TransformStarterDeps): TransformDeps {
   return {
     layer: bulk.edits.layer,
     counts: bulk.counts,
-    typeOf: (type) => {
-      const definition = bulk.extensions.featureTypes.get(type);
-      return definition && { definition, overrides: OVERRIDABLE_TYPES.has(type) };
-    },
+    typeOf: registeredTypeOf(bulk.extensions.featureTypes),
+  };
+}
+
+/**
+ * The definition registered under the name of a type in the feature types of an instance, and
+ * whether it overrides a built-in type: what the fields of the features are read with, for the
+ * moves written and for the moves drawn before they are written
+ *
+ * @internal
+ */
+export function registeredTypeOf(
+  featureTypes: ExtensionsCollections['featureTypes'],
+): (type: string) => RegisteredType | undefined {
+  return (type) => {
+    const definition = featureTypes.get(type);
+    return definition && { definition, overrides: OVERRIDABLE_TYPES.has(type) };
   };
 }
 

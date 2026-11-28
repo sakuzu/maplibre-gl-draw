@@ -34,6 +34,7 @@ import type { EngineModeContext } from '../../modes/handler.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { SelectMode } from '../../modes/select/mode.js';
 import type { TransformStarter } from '../../operations/bulk-transform.js';
+import { createFieldsResolver } from '../../shared/transform-fields.js';
 import { workCountsOf } from '../../shared/work-counts.js';
 import { SnapIndicatorRenderer } from '../../snapping/indicator.js';
 import { createDisplaySnapProviders } from '../../snapping/providers/display.js';
@@ -59,7 +60,7 @@ import type { EventHub } from './events.js';
 import { connectEngineEvents, connectStoreEvents, createEventHub } from './events.js';
 import type { ExtensionHost } from './extension-host.js';
 import { createExtensionHost } from './extension-host.js';
-import { createTransformStarter } from './features.js';
+import { createTransformStarter, registeredTypeOf } from './features.js';
 
 /**
  * The releases of one draw instance, run in the reverse order of the acquisitions
@@ -195,7 +196,19 @@ export function createEngine(
   // The sketches of the instance (features drawn moved without the document changing), and the
   // shapes as they are drawn with them, which the drawing reads
   const sketches = new Sketches();
-  const drawn = createDrawnShapes({ sketches });
+  // The feature types of the instance, read once a sketch is drawn (after the extensions are made)
+  let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
+  const drawn = createDrawnShapes({
+    sketches,
+    // The fields of the features as the moves written read them
+    fieldsOf: createFieldsResolver({
+      typeOf: (type) => {
+        typeOf ??= registeredTypeOf(extensions.collections.featureTypes);
+        return typeOf(type);
+      },
+      featureOf: (id) => store.getFeature(id),
+    }),
+  });
 
   // Everything acquired below is released by destroy, in the reverse order
   const teardown = createTeardown();

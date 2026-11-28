@@ -161,7 +161,7 @@ export interface OrderedChunkRange {
 export function drawnRowBox(rows: DrawnRows, group: RowGroup, row: number, out: Float64Array) {
   if (!rows.boxOf(group, row, out)) return false;
   if (rows.typeOf(group, row) !== 'Circle') return true;
-  const radius = rowRadius(group, row);
+  const radius = rowRadius(rows, group, row);
   if (!radius || radius <= 0) return true;
   const box = circleBoundingBox([out[0], out[1]], radius);
   if (!box) return true;

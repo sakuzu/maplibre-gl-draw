@@ -6,10 +6,16 @@
  *
  * What is drawn reads the shapes here, and nowhere else: the rows drawn from the tables through
  * the reader of the rows as drawn (`rows`), the features drawn one at a time and the box and the
- * handles of the selection through the features as drawn (`over`). A feature a sketch names is
- * drawn moved by the operation of the sketch with the built-in computation, the same function the
- * write of a move calls when none is set, so that the shape drawn while a drag goes on is the
- * shape written when it is let go of. What writes reads the document.
+ * handles of the selection through the features as drawn (`over`). The shape of a feature is its
+ * geometry and the values of the fields its type declares to the computation of moves (its
+ * rotation, its direction and its size, read with the rules of `shared/transform-fields.ts`); its
+ * style and its other attributes are those of the document. A feature a sketch names is drawn
+ * with the operation of the sketch computed by the built-in computation, with the input the write
+ * of a move gives it when none is set (its positions, the values of its fields, whether it keeps
+ * its shape), so that the shape drawn while a drag goes on is the shape written when it is let go
+ * of: a field is drawn with its value after when the write would write it, and a feature the
+ * write would leave as it is (a value after that is not a finite number) is drawn as the document
+ * holds it. What writes reads the document.
  *
  * When a sketch changes, the features whose drawing changed are told once (`subscribe`); the
  * reader of the rows as drawn tells them to the listeners of the rows written in place, as rows
@@ -23,11 +29,19 @@
 
 import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
 import {
+  changesAt,
+  type Fields,
+  type FieldsResolver,
+  transformOne,
+  withField,
+} from '../../shared/transform-fields.js';
+import {
   type DrawnRows,
   type GroupVersion,
   type InPlaceRowWrite,
   movedRowGeometry,
   ROW_WRITE_GEOMETRY,
+  ROW_WRITE_VALUES,
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
@@ -59,29 +73,111 @@ export interface DrawnShapes {
  */
 export interface DrawnShapesDeps {
   readonly sketches: Sketches;
+  /** The fields of the features, by their types */
+  readonly fieldsOf: FieldsResolver;
 }
 
-/** The keys of the attributes of a row whose positions a sketch moved: none */
-const NO_KEYS: readonly string[] = Object.freeze([]);
+/** The keys of the fields of a kind of row, kept once per object of fields */
+const FIELD_KEYS = new WeakMap<Fields, readonly string[]>();
 
-/** Moves the positions of `coords` (`stride` values each) by an operation, in place */
-function movePositions(operation: TransformOperation, coords: Float64Array, stride: number): void {
-  const count = coords.length / stride;
+/** The keys of the fields declared, which a sketch may draw with other values */
+function fieldKeysOf(fields: Fields): readonly string[] {
+  let keys = FIELD_KEYS.get(fields);
+  if (!keys) {
+    const declared: string[] = [];
+    for (const key of [fields.rotation, fields.bearing, fields.size]) {
+      if (key !== undefined) declared.push(key);
+    }
+    keys = Object.freeze(declared);
+    FIELD_KEYS.set(fields, keys);
+  }
+  return keys;
+}
+
+/**
+ * A shape moved by an operation with the built-in computation: the positions moved, and the
+ * fields the write would write with their values after
+ */
+interface Moved {
+  /** Whether the positions moved */
+  readonly moved: boolean;
+  /** The keys of the fields whose values change, and their values after */
+  readonly keys: readonly string[];
+  readonly values: readonly number[];
+}
+
+/**
+ * Moves the positions of `coords` (`stride` values each) of a feature by an operation, in place,
+ * with the values of its fields read by `fieldOf`: what the write would write of it, or null for
+ * a feature the write would leave as it is (`coords` is left as it was then)
+ */
+function moveShape(
+  operation: TransformOperation,
+  fields: Fields,
+  coords: Float64Array,
+  stride: number,
+  fieldOf: (key: string) => unknown,
+): Moved | null {
+  const { input, output } = transformOne(
+    applyBuiltInTransform,
+    operation,
+    fields,
+    coords,
+    stride,
+    fieldOf,
+  );
+  const keys: string[] = [];
+  const values: number[] = [];
+  const moved = changesAt(fields, 0, input, output, keys, values);
+  if (moved === null) {
+    coords.set(input.coordinates);
+    return null;
+  }
+  return { moved, keys, values };
+}
+
+/** Whether a field is one of the fields declared */
+function declares(fields: Fields, key: string): boolean {
+  return key === fields.rotation || key === fields.bearing || key === fields.size;
+}
+
+/**
+ * Writes to `out` the box of the four corners of a box moved by an operation, as the positions of
+ * a feature of these fields are: when the size of the feature changes by `sizeFactor` while its
+ * positions do not keep its shape, the box of the corners moved both ways, so that it holds what
+ * is drawn whichever way the type draws its size
+ */
+function moveBox(operation: TransformOperation, fields: Fields, out: Float64Array): void {
+  const corners = Float64Array.of(out[0], out[1], out[2], out[1], out[2], out[3], out[0], out[3]);
+  const both = fields.size !== undefined && !fields.uniform && operation.kind === 'scale';
+  const coords = new Float64Array(both ? 16 : 8);
+  coords.set(corners);
+  if (both) coords.set(corners, 8);
   applyBuiltInTransform(
     operation,
     {
       operationId: 0,
-      featureCount: 1,
+      featureCount: both ? 2 : 1,
       coordinates: coords.slice(),
-      valuesPerPosition: stride,
-      positionStarts: Int32Array.of(0, count),
+      valuesPerPosition: 2,
+      positionStarts: both ? Int32Array.of(0, 4, 8) : Int32Array.of(0, 4),
       rotationDegrees: null,
       bearingDegrees: null,
       size: null,
-      isScaledUniformly: null,
+      isScaledUniformly: both ? Uint8Array.of(0, 1) : fields.uniform ? Uint8Array.of(1) : null,
     },
     { coordinates: coords, rotationDegrees: null, bearingDegrees: null, size: null },
   );
+  out[0] = Number.POSITIVE_INFINITY;
+  out[1] = Number.POSITIVE_INFINITY;
+  out[2] = Number.NEGATIVE_INFINITY;
+  out[3] = Number.NEGATIVE_INFINITY;
+  for (let k = 0; k < coords.length; k += 2) {
+    if (coords[k] < out[0]) out[0] = coords[k];
+    if (coords[k + 1] < out[1]) out[1] = coords[k + 1];
+    if (coords[k] > out[2]) out[2] = coords[k];
+    if (coords[k + 1] > out[3]) out[3] = coords[k + 1];
+  }
 }
 
 /** The nested arrays of the positions of a geometry (a position: an array of numbers) */
@@ -103,10 +199,12 @@ function mapPositions(
 }
 
 /**
- * A feature moved by an operation: its geometry, each position moved as a row of it is (its
- * longitude and its latitude; the values past them kept)
+ * A feature moved by an operation as the write would write it: its geometry, each position moved
+ * as a row of it is (its longitude and its latitude; the values past them kept), and the fields
+ * of `fields` whose values change set to their values after (the feature itself when the write
+ * would leave it as it is)
  */
-function movedFeature(feature: Feature, operation: TransformOperation): Feature {
+function movedFeature(feature: Feature, operation: TransformOperation, fields: Fields): Feature {
   const positions = (feature.geometry as { coordinates?: Positions }).coordinates;
   if (!Array.isArray(positions)) return feature;
   let count = 0;
@@ -119,18 +217,32 @@ function movedFeature(feature: Feature, operation: TransformOperation): Feature 
     coords[at++] = position[0];
     coords[at++] = position[1];
   });
-  movePositions(operation, coords, 2);
-  at = 0;
-  const moved = mapPositions(positions, (position) => {
-    const out = position.slice();
-    out[0] = coords[at++];
-    out[1] = coords[at++];
-    return out;
-  });
-  return {
-    ...feature,
-    geometry: { ...feature.geometry, coordinates: moved } as Feature['geometry'],
-  };
+  const properties = (feature.properties ?? {}) as Record<string, unknown>;
+  const moved = moveShape(
+    operation,
+    fields,
+    coords,
+    2,
+    (key) => Object.getOwnPropertyDescriptor(properties, key)?.value,
+  );
+  if (!moved || (!moved.moved && moved.keys.length === 0)) return feature;
+  let geometry = feature.geometry;
+  if (moved.moved) {
+    at = 0;
+    const coordinates = mapPositions(positions, (position) => {
+      const out = position.slice();
+      out[0] = coords[at++];
+      out[1] = coords[at++];
+      return out;
+    });
+    geometry = { ...feature.geometry, coordinates } as Feature['geometry'];
+  }
+  if (moved.keys.length === 0) return { ...feature, geometry };
+  let changed: Record<string, unknown> = { ...properties };
+  for (let k = 0; k < moved.keys.length; k++) {
+    changed = withField(changed, moved.keys[k], moved.values[k]);
+  }
+  return { ...feature, geometry, properties: changed };
 }
 
 /** The number of positions of a row */
@@ -165,7 +277,7 @@ function boxOfGeometry({ reader, at }: RowGeometryAt, out: Float64Array): boolea
  * @internal
  */
 export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
-  const { sketches } = deps;
+  const { sketches, fieldsOf } = deps;
   /** The features as drawn, kept while the sketches draw as they did */
   const drawnFeatures = new WeakMap<Feature, { revision: number; feature: Feature }>();
   /** The readers of the rows as drawn, one per reader of the rows */
@@ -182,19 +294,49 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return id === undefined ? null : sketches.transformOf(id);
   };
 
-  /** A row as one whose positions were written (null for a row without a geometry) */
+  /** The fields of the feature of a row */
+  const fieldsOfRow = (reader: DrawnRows, group: RowGroup, row: number): Fields =>
+    fieldsOf(reader.typeOf(group, row), reader.idOf(reader.refOf(group, row)) ?? '');
+
+  /**
+   * A row moved by an operation as the write would write it: its geometry moved (a form of its
+   * own) and its fields, or null for a row the write would leave as it is
+   */
+  const movedRow = (
+    reader: DrawnRows,
+    group: RowGroup,
+    row: number,
+    geometry: RowGeometryAt,
+    operation: TransformOperation,
+  ): { geometry: RowGeometryAt; moved: Moved } | null => {
+    const fields = fieldsOfRow(reader, group, row);
+    let moved: Moved | null = null;
+    const drawn = movedRowGeometry(geometry, (coords, stride) => {
+      moved = moveShape(operation, fields, coords, stride, (key) =>
+        reader.numberOf(group, row, key),
+      );
+    });
+    return moved ? { geometry: drawn, moved } : null;
+  };
+
+  /**
+   * A row as one whose positions were written, with the fields its type declares (null for a row
+   * without a geometry)
+   */
   const rowWriteOf = (reader: DrawnRows, group: RowGroup, row: number): InPlaceRowWrite | null => {
     const geometry = reader.geometryOf(group, row);
     if (!geometry) return null;
+    const fields = fieldsOfRow(reader, group, row);
+    const keys = fieldKeysOf(fields);
     return {
       group: group.handle,
       row,
       handle: reader.refOf(group, row),
-      what: ROW_WRITE_GEOMETRY,
+      what: keys.length > 0 ? ROW_WRITE_GEOMETRY | ROW_WRITE_VALUES : ROW_WRITE_GEOMETRY,
       sameShape: true,
       from: 0,
       to: positionCount(geometry),
-      keys: NO_KEYS,
+      keys,
     };
   };
 
@@ -250,15 +392,24 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     };
     const overrides: Pick<
       DrawnRows,
-      'geometryOf' | 'boxOf' | 'indexedBox' | 'onRowsWritten' | 'attachReceiver'
+      'geometryOf' | 'numberOf' | 'boxOf' | 'indexedBox' | 'onRowsWritten' | 'attachReceiver'
     > = {
       geometryOf(group, row) {
         const geometry = reader.geometryOf(group, row);
         const operation = geometry ? operationOfRow(reader, group, row) : null;
         if (!geometry || !operation) return geometry;
-        return movedRowGeometry(geometry, (coords, stride) =>
-          movePositions(operation, coords, stride),
-        );
+        return movedRow(reader, group, row, geometry, operation)?.geometry ?? geometry;
+      },
+      // A field the type of the row declares, with its value after when the write would write it
+      numberOf(group, row, key) {
+        const operation = operationOfRow(reader, group, row);
+        if (!operation || !declares(fieldsOfRow(reader, group, row), key)) {
+          return reader.numberOf(group, row, key);
+        }
+        const geometry = reader.geometryOf(group, row);
+        const moved = geometry && movedRow(reader, group, row, geometry, operation)?.moved;
+        const at = moved ? moved.keys.indexOf(key) : -1;
+        return moved && at >= 0 ? moved.values[at] : reader.numberOf(group, row, key);
       },
       boxOf(group, row, out) {
         if (!operationOfRow(reader, group, row)) return reader.boxOf(group, row, out);
@@ -271,21 +422,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         if (!reader.indexedBox(group, row, out)) return false;
         const operation = operationOfRow(reader, group, row);
         if (!operation) return true;
-        const corners = Float64Array.of(
-          out[0],
-          out[1],
-          out[2],
-          out[1],
-          out[2],
-          out[3],
-          out[0],
-          out[3],
-        );
-        movePositions(operation, corners, 2);
-        out[0] = Math.min(corners[0], corners[2], corners[4], corners[6]);
-        out[1] = Math.min(corners[1], corners[3], corners[5], corners[7]);
-        out[2] = Math.max(corners[0], corners[2], corners[4], corners[6]);
-        out[3] = Math.max(corners[1], corners[3], corners[5], corners[7]);
+        moveBox(operation, fieldsOfRow(reader, group, row), out);
         return true;
       },
       onRowsWritten(listener) {
@@ -336,7 +473,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       if (!operation) return feature;
       const kept = drawnFeatures.get(feature);
       if (kept?.revision === sketches.revision) return kept.feature as F;
-      const moved = movedFeature(feature, operation);
+      const moved = movedFeature(feature, operation, fieldsOf(feature.type, feature.id));
       drawnFeatures.set(feature, { revision: sketches.revision, feature: moved });
       return moved as F;
     },

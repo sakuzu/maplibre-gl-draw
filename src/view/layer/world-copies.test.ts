@@ -27,9 +27,8 @@ import { coordinatesOf, geometryFromCoordinates } from '../../shared/utils/coord
 import { createStore } from '../../store/built-in/create-store.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { Feature } from '../../store/types.js';
+import { testDrawnShapes } from '../../test-utils.js';
 import { createFeatureCompanionRegistry } from '../feature-companion.js';
-import { createDrawnShapes } from '../sketch/drawn-shapes.js';
-import { Sketches } from '../sketch/sketches.js';
 import { createSelectionScope } from '../ui/selection-scope.js';
 import { createCustomLayer } from './custom-layer.js';
 
@@ -259,7 +258,7 @@ function setup(center: number, halfWidth: number, lngs: Record<string, number>) 
     customFeatureHandlers: [handler],
     featureCompanions: createFeatureCompanionRegistry(),
     selectionScope: createSelectionScope(),
-    drawn: createDrawnShapes({ sketches: new Sketches() }),
+    drawn: testDrawnShapes(),
   });
   layer.onAdd?.(map, gl);
   return { gl, layer, draws, store };

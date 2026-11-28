@@ -852,7 +852,7 @@ export function rowGeometryOf(rows: RowShapes, group: RowGroup, row: number) {
 }
 
 /** What the shapes of the rows are read from: the reader of the rows as drawn */
-type RowShapes = Pick<DrawnRows, 'geometryOf'>;
+type RowShapes = Pick<DrawnRows, 'geometryOf' | 'numberOf'>;
 
 /**
  * The created zoom of a row (undefined when its width is fixed on screen)
@@ -864,12 +864,12 @@ export function rowCreatedZoom(group: RowGroup, row: number): number | undefined
 }
 
 /**
- * The radius of the row of a Circle, in meters (undefined for none)
+ * The radius of the row of a Circle as it is drawn, in meters (undefined for none)
  *
  * @internal
  */
-export function rowRadius(group: RowGroup, row: number): number | undefined {
-  return rowNumber(group, row, RADIUS_KEY);
+export function rowRadius(rows: RowShapes, group: RowGroup, row: number): number | undefined {
+  return rows.numberOf(group, row, RADIUS_KEY);
 }
 
 /** Whether a type of feature is drawn as a line */
@@ -898,7 +898,7 @@ export function rowPolygonsOf(rows: RowShapes, group: RowGroup, row: number, typ
   if (!geometry) return [];
   const { reader, at } = geometry;
   if (type === 'Circle' && reader.type === 'Point') {
-    const radius = rowRadius(group, row);
+    const radius = rowRadius(rows, group, row);
     if (!radius || radius <= 0) return [];
     const center = reader.position(reader.vertexStart(at));
     return [[generateCirclePolygon([center[0], center[1]], radius)]];

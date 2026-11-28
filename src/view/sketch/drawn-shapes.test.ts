@@ -8,7 +8,14 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { createFeatures } from '../../api/impl/features.js';
+import type { FeatureTypeDefinition } from '../../api/extension/feature-type.js';
+import type { ExtensionsCollections } from '../../api/extensions.js';
+import {
+  createFeatures,
+  createTransformStarter,
+  registeredTypeOf,
+} from '../../api/impl/features.js';
+import { createFieldsResolver } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import {
   type DrawnRows,
@@ -19,7 +26,12 @@ import {
 } from '../../store/built-in/drawn-rows.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
-import { createResourceDeps, createTestEdits, testFeatureBulk } from '../../test-utils.js';
+import {
+  createResourceDeps,
+  createTestEdits,
+  testDrawnShapes,
+  testFeatureBulk,
+} from '../../test-utils.js';
 import { createDrawnShapes } from './drawn-shapes.js';
 import { Sketches } from './sketches.js';
 
@@ -153,7 +165,7 @@ describe('the shapes as they are drawn', () => {
   it('give the rows a sketch moves with the positions features.translate writes', async () => {
     const { reader } = documentOf();
     const sketches = new Sketches();
-    const drawn = createDrawnShapes({ sketches }).rows(reader);
+    const drawn = testDrawnShapes(sketches).rows(reader);
     sketches.put({
       id: 's',
       edit: { kind: 'transform', target: FEATURES.map((f) => f.id), operation: MOVE },
@@ -170,7 +182,7 @@ describe('the shapes as they are drawn', () => {
   it('give the features a sketch moves with the geometry features.translate writes', async () => {
     const { store } = documentOf();
     const sketches = new Sketches();
-    const shapes = createDrawnShapes({ sketches });
+    const shapes = testDrawnShapes(sketches);
     sketches.put({
       id: 's',
       edit: { kind: 'transform', target: FEATURES.map((f) => f.id), operation: MOVE },
@@ -190,7 +202,7 @@ describe('the shapes as they are drawn', () => {
   it('keep the values of a position of a feature past its longitude and its latitude', () => {
     const { store } = documentOf();
     const sketches = new Sketches();
-    const shapes = createDrawnShapes({ sketches });
+    const shapes = testDrawnShapes(sketches);
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['pt'], operation: MOVE } });
     const flat = shapes.over(store.getFeature('pt'))?.geometry as { coordinates: number[] };
     const raised = shapes.over({
@@ -204,7 +216,7 @@ describe('the shapes as they are drawn', () => {
   it('give the rows and the features no sketch moves as the document holds them', () => {
     const { store, reader } = documentOf();
     const sketches = new Sketches();
-    const shapes = createDrawnShapes({ sketches });
+    const shapes = testDrawnShapes(sketches);
     const drawn = shapes.rows(reader);
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['pt'], operation: MOVE } });
 
@@ -222,7 +234,7 @@ describe('the shapes as they are drawn', () => {
   it('give the box of the positions of a row a sketch moves', async () => {
     const { reader } = documentOf();
     const sketches = new Sketches();
-    const drawn = createDrawnShapes({ sketches }).rows(reader);
+    const drawn = testDrawnShapes(sketches).rows(reader);
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['pg'], operation: MOVE } });
     const after = await written();
 
@@ -239,7 +251,7 @@ describe('the shapes as they are drawn', () => {
   it('draw a feature the write of a sketch wrote as the document holds it', () => {
     const { reader } = documentOf();
     const sketches = new Sketches();
-    const drawn = createDrawnShapes({ sketches }).rows(reader);
+    const drawn = testDrawnShapes(sketches).rows(reader);
     sketches.put({
       id: 's',
       edit: { kind: 'transform', target: ['pt', 'ln'], operation: MOVE },
@@ -255,7 +267,7 @@ describe('the shapes as they are drawn', () => {
   it('tell the rows whose drawing a sketch changed as rows whose positions were written', () => {
     const { reader } = documentOf();
     const sketches = new Sketches();
-    const drawn = createDrawnShapes({ sketches }).rows(reader);
+    const drawn = testDrawnShapes(sketches).rows(reader);
     const told: Array<[string, InPlaceRowWrite[]]> = [];
     const stop = drawn.onRowsWritten((layerId, writes) => told.push([layerId, [...writes]]));
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['pt', 'pg'], operation: MOVE } });
@@ -304,7 +316,7 @@ describe('the shapes as they are drawn', () => {
         return () => {};
       },
     });
-    const drawn = createDrawnShapes({ sketches }).rows(base);
+    const drawn = testDrawnShapes(sketches).rows(base);
     const swapped: GroupVersion[] = [];
     drawn.attachReceiver({ uploaded: () => true, swapped: (v) => swapped.push(v), dropped() {} });
     const told: Array<[string, number[]]> = [];
@@ -325,5 +337,215 @@ describe('the shapes as they are drawn', () => {
     expect(swapped).toEqual([version, version]);
     const rowsOf = (id: string) => reader.refOfId(id) as number;
     expect(told).toEqual([[LAYER, [rowsOf('ln'), rowsOf('pg')].sort((a, b) => a - b)]]);
+  });
+});
+
+// ----------------------------------------------------------------------------
+// The fields the types declare
+// ----------------------------------------------------------------------------
+
+/** A custom type with every field, and an override of the built-in Image for some of its features */
+const TYPES = new Map<string, FeatureTypeDefinition>([
+  [
+    'sign',
+    {
+      type: 'sign',
+      geometry: 'Point',
+      transformFields: {
+        rotationDegreesKey: 'angle',
+        bearingDegreesKey: 'facing',
+        sizeKey: 'k',
+        isScaledUniformly: true,
+      },
+    } as unknown as FeatureTypeDefinition,
+  ],
+  [
+    'Image',
+    {
+      type: 'Image',
+      geometry: 'Point',
+      appliesTo: (feature: { properties: Record<string, unknown> }) =>
+        feature.properties.kind === 'arrow',
+      transformFields: { bearingDegreesKey: 'facing' },
+    } as unknown as FeatureTypeDefinition,
+  ],
+]);
+
+const FEATURE_TYPES = {
+  get: (type: string) => TYPES.get(type),
+} as unknown as ExtensionsCollections['featureTypes'];
+
+/** The features of the fields: of each type, with their fields and without them */
+const FIELDED: readonly Feature[] = (
+  [
+    [
+      'img',
+      'Image',
+      [139.7, 35.6],
+      { 'maplibre-gl-draw:rotation': 10, 'maplibre-gl-draw:scale': 1.5 },
+    ],
+    ['img0', 'Image', [139.71, 35.6], {}],
+    ['cir', 'Circle', [139.72, 35.6], { 'maplibre-gl-draw:radiusMeters': 100 }],
+    ['sign', 'sign', [139.73, 35.61], { angle: 350, facing: 10, k: 2 }],
+    ['bare', 'sign', [139.74, 35.61], {}],
+    [
+      'arrow',
+      'Image',
+      [139.75, 35.62],
+      { kind: 'arrow', facing: 90, 'maplibre-gl-draw:rotation': 10 },
+    ],
+    ['pt', 'Point', [139.76, 35.62], { 'maplibre-gl-draw:rotation': 5, angle: 7 }],
+  ] as const
+).map(([id, type, coordinates, properties]) => ({
+  id,
+  type,
+  geometry: { type: 'Point', coordinates: [...coordinates] },
+  layerId: LAYER,
+  groupId: undefined,
+  properties: { ...properties },
+  style: {},
+  visible: true,
+  locked: false,
+})) as Feature[];
+
+/** The operations whose fields are compared: a rotation, a scaling and a move */
+const FIELD_OPERATIONS: readonly TransformOperation[] = [
+  { kind: 'rotate', center: [139.73, 35.6], counterclockwiseDegrees: 30 },
+  { kind: 'scale', center: [139.73, 35.6], eastFactor: 3, northFactor: 1, sizeFactor: 2 },
+  { kind: 'translate', from: FROM, to: TO },
+];
+
+/** A document of the features of the fields, with what draws and writes them */
+function fieldedDocument() {
+  const { store, edits } = createTestEdits();
+  store.createLayer({
+    id: LAYER,
+    name: LAYER,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+  });
+  for (const feature of FIELDED) store.createFeature(feature);
+  const reader = drawnRowsOf(store.getTables());
+  if (!reader) throw new Error('the document has no rows');
+  const fieldsOf = createFieldsResolver({
+    typeOf: registeredTypeOf(FEATURE_TYPES),
+    featureOf: (id) => store.getFeature(id),
+  });
+  const bulk = {
+    edits,
+    extensions: {
+      getTransformProvider: () => undefined,
+      featureTypes: FEATURE_TYPES,
+    } as unknown as Pick<ExtensionsCollections, 'getTransformProvider' | 'featureTypes'>,
+    counts: undefined,
+  };
+  const features = createFeatures(createResourceDeps(store), {
+    ...bulk,
+    transforms: createTransformStarter(bulk),
+  });
+  return { store, reader, fieldsOf, features };
+}
+
+/** The document of the features of the fields after an operation was written */
+async function writtenWith(operation: TransformOperation) {
+  const twin = fieldedDocument();
+  const ids = FIELDED.map((f) => f.id);
+  if (operation.kind === 'translate') {
+    await twin.features.translate(ids, { from: operation.from, to: operation.to });
+  } else if (operation.kind === 'rotate') {
+    await twin.features.rotate(ids, operation);
+  } else {
+    await twin.features.scale(ids, operation);
+  }
+  return twin;
+}
+
+describe('the fields of the shapes as they are drawn', () => {
+  for (const operation of FIELD_OPERATIONS) {
+    it(`give the features a sketch draws the fields features.${operation.kind} writes`, async () => {
+      const { store, fieldsOf } = fieldedDocument();
+      const sketches = new Sketches();
+      const shapes = createDrawnShapes({ sketches, fieldsOf });
+      sketches.put({
+        id: 's',
+        edit: { kind: 'transform', target: FIELDED.map((f) => f.id), operation },
+      });
+      const after = await writtenWith(operation);
+
+      for (const { id } of FIELDED) {
+        const feature = store.getFeature(id);
+        const written = after.store.getFeature(id);
+        expect(shapes.over(feature)?.properties, id).toEqual(written?.properties);
+        expect(shapes.over(feature)?.geometry, id).toEqual(written?.geometry);
+        // The rest of the feature is that of the document
+        expect(shapes.over(feature)?.style, id).toBe(feature?.style);
+      }
+    });
+
+    it(`give the rows a sketch draws the positions and the radius features.${operation.kind} writes`, async () => {
+      const { reader, fieldsOf } = fieldedDocument();
+      const sketches = new Sketches();
+      const drawn = createDrawnShapes({ sketches, fieldsOf }).rows(reader);
+      sketches.put({
+        id: 's',
+        edit: { kind: 'transform', target: FIELDED.map((f) => f.id), operation },
+      });
+      const after = await writtenWith(operation);
+      const numberOf = (rows: DrawnRows, id: string, key: string) => {
+        const place = rows.placeOf(rows.refOfId(id) as number);
+        if (!place) throw new Error(`no row of ${id}`);
+        return rows.numberOf(place.group, place.row, key);
+      };
+
+      for (const { id } of FIELDED) {
+        expect(positionsOf(drawn, id), id).toEqual(positionsOf(after.reader, id));
+      }
+      for (const [id, key] of [
+        ['cir', 'maplibre-gl-draw:radiusMeters'],
+        ['img', 'maplibre-gl-draw:scale'],
+        ['img0', 'maplibre-gl-draw:rotation'],
+        ['sign', 'facing'],
+        ['bare', 'k'],
+        ['arrow', 'maplibre-gl-draw:rotation'],
+        ['pt', 'maplibre-gl-draw:rotation'],
+        ['pt', 'angle'],
+      ] as const) {
+        expect(numberOf(drawn, id, key), `${id} ${key}`).toBe(numberOf(after.reader, id, key));
+      }
+    });
+  }
+
+  it('give a row of a field that changes a box that holds it moved both ways', () => {
+    const { reader, fieldsOf } = fieldedDocument();
+    const sketches = new Sketches();
+    // A size of a type whose positions do not keep its shape
+    const loose = (type: string, id: string) => ({
+      ...fieldsOf(type, id),
+      uniform: false,
+    });
+    const drawn = createDrawnShapes({ sketches, fieldsOf: loose }).rows(reader);
+    const operation: TransformOperation = {
+      kind: 'scale',
+      center: [139.72, 35.6],
+      eastFactor: 1,
+      northFactor: 1,
+      sizeFactor: 3,
+    };
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['sign'], operation } });
+    const place = reader.placeOf(reader.refOfId('sign') as number);
+    if (!place) throw new Error('no row');
+    const before = new Float64Array(4);
+    reader.indexedBox(place.group, place.row, before);
+    const box = new Float64Array(4);
+    expect(drawn.indexedBox(place.group, place.row, box)).toBe(true);
+    // The position does not move (factors of 1) while the size triples: the box holds the
+    // position as it is and as it is moved by 3 about the center
+    expect(box[0]).toBeLessThanOrEqual(before[0]);
+    expect(box[1]).toBeLessThanOrEqual(before[1]);
+    expect(box[2]).toBeGreaterThan(before[2] + 0.015);
+    expect(box[3]).toBeGreaterThan(before[3] + 0.015);
   });
 });

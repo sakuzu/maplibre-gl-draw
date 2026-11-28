@@ -23,7 +23,12 @@
 
 import type { FeatureTypeDefinition, TransformFields } from '../api/extension/feature-type.js';
 import { drawPropertyKey } from './properties.js';
-import type { TransformInput, TransformOutput } from './types/model.js';
+import type {
+  TransformInput,
+  TransformOperation,
+  TransformOutput,
+  TransformProvider,
+} from './types/model.js';
 
 /**
  * The definition registered under the name of a type, and whether it overrides a built-in type
@@ -215,4 +220,60 @@ export function withField(
     configurable: true,
   });
   return properties;
+}
+
+/**
+ * The input and the output of a computation of one feature
+ *
+ * @internal
+ */
+export interface OneTransform {
+  readonly input: TransformInput;
+  readonly output: TransformOutput;
+}
+
+/**
+ * Computes an operation for one feature with the input the write gives it: its positions, the
+ * values of its fields (as the computation is given them, from the values they start from) and
+ * whether it keeps its shape. Its positions after are written to `coordinates`; what changed is
+ * read with `changesAt(fields, 0, …)`
+ *
+ * @param apply - The computation
+ * @param coordinates - The positions of the feature, `stride` values each (written in place)
+ * @param fieldOf - The value of a field of the feature, by its key
+ * @internal
+ */
+export function transformOne(
+  apply: TransformProvider['apply'],
+  operation: TransformOperation,
+  fields: Fields,
+  coordinates: Float64Array,
+  stride: number,
+  fieldOf: (key: string) => unknown,
+): OneTransform {
+  const valuesOf = (key: string | undefined, start: number): Float64Array | null =>
+    key === undefined ? null : Float64Array.of(fieldValueOf(fieldOf(key), start));
+  const rotationDegrees = valuesOf(fields.rotation, ROTATION_START);
+  const bearingDegrees = valuesOf(fields.bearing, BEARING_START);
+  const size = valuesOf(fields.size, SIZE_START);
+  const input: TransformInput = {
+    operationId: 0,
+    featureCount: 1,
+    coordinates: coordinates.slice(),
+    valuesPerPosition: stride,
+    positionStarts: Int32Array.of(0, coordinates.length / stride),
+    rotationDegrees,
+    bearingDegrees,
+    size,
+    isScaledUniformly: fields.uniform ? Uint8Array.of(1) : null,
+  };
+  const like = (values: Float64Array | null) => (values ? new Float64Array(1) : null);
+  const output: TransformOutput = {
+    coordinates,
+    rotationDegrees: like(rotationDegrees),
+    bearingDegrees: like(bearingDegrees),
+    size: like(size),
+  };
+  apply(operation, input, output);
+  return { input, output };
 }

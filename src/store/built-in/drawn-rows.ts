@@ -156,6 +156,12 @@ export interface DrawnRows {
    * `[minX, minY, maxX, maxY]` (false for a row without one), as `geometryOf` gives them
    */
   boxOf(group: RowGroup, row: number, out: Float64Array): boolean;
+  /**
+   * The number an attribute of a row holds as it is drawn (undefined for none, or for a value
+   * that is not a number): the attribute of the document, or of the shape a sketch draws for a
+   * field its type declares (`view/sketch/drawn-shapes.ts`)
+   */
+  numberOf(group: RowGroup, row: number, key: string): number | undefined;
   /** Whether a row is locked by its own flag (not by its group or its layer) */
   lockedOf(group: RowGroup, row: number): boolean;
   /** The reference of a row of a group */
@@ -342,6 +348,7 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
     },
     geometryOf: (group, row) => geometryAt(group, row),
     boxOf: (group, row, out) => pageRowBox(group.data, row, out),
+    numberOf: (group, row, key) => rowNumber(group, row, key),
     lockedOf: (group, row) => (group.data.flags[row] & LOCKED_BIT) !== 0,
     refOf: (group, row) => group.data.rows[row],
     idOf: (ref) => pages.ids.idOf(ref),

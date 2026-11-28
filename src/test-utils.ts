@@ -58,6 +58,7 @@ import type { KeyNormalizedEvent, ModifierKeys, MouseNormalizedEvent } from './d
 import type { ModeManager } from './modes/manager.js';
 import { DEFAULT_BOX_SELECTION_STYLE_CONFIG } from './shared/config/rendering.js';
 import { DEFAULT_SELECTION_CONFIG } from './shared/config/selection.js';
+import { createFieldsResolver, type FieldsResolver } from './shared/transform-fields.js';
 import type { Feature } from './shared/types/model.js';
 import { EventEmitterImpl } from './shared/utils/event-emitter.js';
 import { AutoNameGenerator } from './shared/utils/name-generator.js';
@@ -74,6 +75,7 @@ import type {
 import type { InstanceDocument } from './store/document-access.js';
 import type { ClientState } from './store/memory/ui-state.js';
 import type { FileData, Metadata } from './store/types.js';
+import { createDrawnShapes } from './view/sketch/drawn-shapes.js';
 import { Sketches } from './view/sketch/sketches.js';
 import type { TerrainContext } from './view/terrain/context.js';
 import { createSelectionExtensionRegistry } from './view/ui/selection-ui/extension-registry.js';
@@ -285,6 +287,23 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
   const sketches = new Sketches();
   connectSketchWrites(store, sketches);
   return { bulkEdits, transforms: testFeatureBulk(bulkEdits).transforms, sketches };
+}
+
+/**
+ * The fields of the features of the built-in types alone (no feature type registered), as the
+ * moves read them
+ */
+export const builtInFields: FieldsResolver = createFieldsResolver({
+  typeOf: () => undefined,
+  featureOf: () => undefined,
+});
+
+/**
+ * The shapes as they are drawn with the sketches given, for the features of the built-in types
+ * (no feature type registered)
+ */
+export function testDrawnShapes(sketches = new Sketches()) {
+  return createDrawnShapes({ sketches, fieldsOf: builtInFields });
 }
 
 /**
