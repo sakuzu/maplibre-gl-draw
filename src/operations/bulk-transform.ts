@@ -7,14 +7,9 @@
  *
  * - A batch is read from the rows through the layer as arrays, a run of the rows of one layer at a
  *   time: the positions as the Store gives them, and the fields of rotation, direction and size
- *   that the type of each feature declares (`FeatureTypeDefinition.transformFields`), or those
- *   of the built-in types (the rotation and the scale of an image, the radius of a circle). A
- *   definition that overrides a built-in type and declares fields gives them to the features it
- *   takes (`appliesTo`) in place of all those of the built-in type; one that declares none leaves
- *   those of the built-in type.
- * - A field a type declares and a feature does not hold (or holds as anything but a finite
- *   number) starts from 0 for a rotation and a direction, and from 1 for a size. A feature whose
- *   type declares no such field is given NaN there, and the field is not written.
+ *   of each feature, read with the rules of `shared/transform-fields.ts` (the fields its type
+ *   declares, the values they start from, NaN for a field its type does not declare, which is not
+ *   written).
  * - The computation (the provider set, or the built-in one) is called once per run with those
  *   arrays, so that it makes no object per feature, with the number of the operation of the edit
  *   in every call.
@@ -30,9 +25,19 @@
  */
 
 import type { Geometry, Position } from 'geojson';
-import type { FeatureTypeDefinition, TransformFields } from '../api/extension/feature-type.js';
 import type { EditCounts, EditOptions, FeatureTarget } from '../api/features.js';
-import { drawPropertyKey } from '../shared/properties.js';
+import {
+  BEARING_START,
+  changesAt,
+  createFieldsResolver as createFieldsResolverOf,
+  type Fields,
+  type FieldsResolver,
+  fieldValueOf,
+  type RegisteredType,
+  ROTATION_START,
+  SIZE_START,
+  withField,
+} from '../shared/transform-fields.js';
 import type {
   TransformInput,
   TransformOperation,
@@ -44,17 +49,6 @@ import type { FeatureRowField, GeometryColumn } from '../store/built-in/types.js
 import { GEOMETRY_TYPES } from '../store/built-in/types.js';
 import type { FeatureValuesRead, InstanceDocument } from '../store/document-access.js';
 import type { Feature } from '../store/types.js';
-
-/**
- * The definition registered under the name of a type, and whether it overrides a built-in type
- *
- * @internal
- */
-export interface RegisteredType {
-  readonly definition: FeatureTypeDefinition;
-  /** True for a definition that overrides a built-in type (`featureTypes.override`) */
-  readonly overrides: boolean;
-}
 
 /**
  * What the moves, rotations and scalings read and write
@@ -120,77 +114,16 @@ export interface TransformStarter {
 }
 
 /**
- * The keys of the fields of a feature that an operation changes with its geometry
- *
- * @internal
- */
-export interface Fields {
-  readonly rotation: string | undefined;
-  readonly bearing: string | undefined;
-  readonly size: string | undefined;
-  readonly uniform: boolean;
-}
-
-/**
- * Gives the fields of a feature by its type (and, for some, by the feature itself)
- *
- * @internal
- */
-export type FieldsResolver = (type: string, id: string) => Fields;
-
-/**
- * Makes the function that reads the fields of the features from their types. The definitions
- * are read again at every call, so that a type added, overridden or removed while the edit
- * writes counts from the next batch on
+ * The fields of the features of the layer over the Store, read by their types with the rules of
+ * `shared/transform-fields.ts`
  *
  * @internal
  */
 export function createFieldsResolver(deps: TransformDeps): FieldsResolver {
-  const none: Fields = { rotation: undefined, bearing: undefined, size: undefined, uniform: false };
-  const image: Fields = {
-    rotation: drawPropertyKey('rotation'),
-    bearing: undefined,
-    size: drawPropertyKey('scale'),
-    uniform: true,
-  };
-  const circle: Fields = {
-    rotation: undefined,
-    bearing: undefined,
-    size: drawPropertyKey('radiusMeters'),
-    uniform: true,
-  };
-  const builtIn = (type: string): Fields =>
-    type === 'Image' ? image : type === 'Circle' ? circle : none;
-  // One object of fields per declaration, not per feature
-  const declared = new Map<TransformFields, Fields>();
-  const fromDeclared = (fields: TransformFields): Fields => {
-    let known = declared.get(fields);
-    if (!known) {
-      known = {
-        rotation: fields.rotationDegreesKey,
-        bearing: fields.bearingDegreesKey,
-        size: fields.sizeKey,
-        uniform: fields.isScaledUniformly === true,
-      };
-      declared.set(fields, known);
-    }
-    return known;
-  };
-  return (type, id) => {
-    const registered = deps.typeOf(type);
-    if (!registered) return builtIn(type);
-    const { definition, overrides } = registered;
-    const own = definition.transformFields;
-    // A custom type has its own fields or none
-    if (!overrides) return own ? fromDeclared(own) : none;
-    // A definition that overrides a built-in type without fields leaves those of the built-in type
-    if (!own) return builtIn(type);
-    if (definition.appliesTo) {
-      const feature = deps.layer.getFeature(id);
-      if (!feature || definition.appliesTo(feature as never) === false) return builtIn(type);
-    }
-    return fromDeclared(own);
-  };
+  return createFieldsResolverOf({
+    typeOf: deps.typeOf,
+    featureOf: (id) => deps.layer.getFeature(id),
+  });
 }
 
 /**
@@ -211,23 +144,6 @@ export function rotationCenterOf(
   const [lon, lat] = feature.geometry.coordinates;
   if (typeof lon !== 'number' || typeof lat !== 'number') return undefined;
   return [lon, lat];
-}
-
-/** The value of a field of a row, or the value it starts from when it holds none */
-function startOf(value: unknown, otherwise: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : otherwise;
-}
-
-/** Whether the numbers of a range of two arrays differ */
-function differs(a: Float64Array, b: Float64Array, from: number, to: number): boolean {
-  for (let k = from; k < to; k++) if (a[k] !== b[k]) return true;
-  return false;
-}
-
-/** Whether every number of a range of an array is finite */
-function allFinite(values: Float64Array, from: number, to: number): boolean {
-  for (let k = from; k < to; k++) if (!Number.isFinite(values[k])) return false;
-  return true;
 }
 
 /** The GeoJSON geometry of one row of a column, with the positions of `coordinates` */
@@ -264,21 +180,6 @@ function geometryAt(column: GeometryColumn, coordinates: Float64Array, row: numb
     default:
       return { type: 'MultiPolygon', coordinates: parts };
   }
-}
-
-/** `properties` with one key set, as an own key whatever its name */
-function withValue(
-  properties: Record<string, unknown>,
-  key: string,
-  value: number,
-): Record<string, unknown> {
-  Object.defineProperty(properties, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-  return properties;
 }
 
 /**
@@ -384,13 +285,13 @@ export function readTransformRun(
     const out = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const key = keyOf(fields[i]);
-      out[i] = key === undefined ? Number.NaN : startOf(valuesOf.get(key)?.(i), otherwise);
+      out[i] = key === undefined ? Number.NaN : fieldValueOf(valuesOf.get(key)?.(i), otherwise);
     }
     return out;
   };
-  const rotationDegrees = rotations ? column((own) => own.rotation, 0) : null;
-  const bearingDegrees = bearings ? column((own) => own.bearing, 0) : null;
-  const size = sizes ? column((own) => own.size, 1) : null;
+  const rotationDegrees = rotations ? column((own) => own.rotation, ROTATION_START) : null;
+  const bearingDegrees = bearings ? column((own) => own.bearing, BEARING_START) : null;
+  const size = sizes ? column((own) => own.size, SIZE_START) : null;
   let isScaledUniformly: Uint8Array | null = null;
   if (uniform) {
     isScaledUniformly = new Uint8Array(n);
@@ -430,37 +331,11 @@ function writeRun(
   changed: Uint8Array,
 ): void {
   const { input, output, geometry, fields, indices } = run;
-  const stride = input.valuesPerPosition;
   for (let i = 0; i < input.featureCount; i++) {
-    const from = input.positionStarts[i] * stride;
-    const to = input.positionStarts[i + 1] * stride;
-    if (!allFinite(output.coordinates, from, to)) continue;
-    const moved = differs(input.coordinates, output.coordinates, from, to);
-    const own = fields[i];
     const keys: string[] = [];
     const after: number[] = [];
-    const field = (
-      key: string | undefined,
-      before: Float64Array | null,
-      written: Float64Array | null,
-    ): boolean => {
-      if (key === undefined || !before || !written) return true;
-      const value = written[i];
-      if (!Number.isFinite(value)) return false;
-      if (value !== before[i]) {
-        keys.push(key);
-        after.push(value);
-      }
-      return true;
-    };
-    if (
-      !field(own.rotation, input.rotationDegrees, output.rotationDegrees) ||
-      !field(own.bearing, input.bearingDegrees, output.bearingDegrees) ||
-      !field(own.size, input.size, output.size)
-    ) {
-      continue;
-    }
-    if (!moved && keys.length === 0) continue;
+    const moved = changesAt(fields[i], i, input, output, keys, after);
+    if (moved === null || (!moved && keys.length === 0)) continue;
     const id = ids[indices[i]];
     const updates: Partial<Feature> = {};
     if (moved) updates.geometry = geometryAt(geometry, output.coordinates, i);
@@ -468,7 +343,7 @@ function writeRun(
       const feature = deps.layer.getFeature(id);
       if (!feature) continue;
       let properties: Record<string, unknown> = { ...feature.properties };
-      for (let k = 0; k < keys.length; k++) properties = withValue(properties, keys[k], after[k]);
+      for (let k = 0; k < keys.length; k++) properties = withField(properties, keys[k], after[k]);
       updates.properties = properties;
     }
     if (deps.layer.updateFeature(id, updates)) changed[indices[i]] = 1;
