@@ -4,10 +4,42 @@
 import { describe, expect, it } from 'vitest';
 import type { FeatureCoordinates } from '../shared/types/model.js';
 import { coordinatesOf, geometryFromCoordinates } from '../shared/utils/coordinates.js';
-import type { Coordinate, Feature } from '../store/types.js';
-import { addVertex, computeVertexMove, deleteVertex, startVertexMove } from './vertex.js';
+import { placeVertices, vertexPositionOf } from '../shared/utils/vertex-placements.js';
+import type { Coordinate, Feature, VertexRef } from '../store/types.js';
+import { deleteVertex, startVertexMove, type VertexState } from './vertex.js';
 
 // --- Helpers ---
+
+/**
+ * The coordinates a drag of the vertices of `state` writes when the pointer moved from its start
+ * to `lngLat`: each vertex at its position at the start (`initialCoordinates`) moved as the
+ * pointer moved, placed on the geometry `feature` has (`placeVertices`)
+ */
+function movedVertices(
+  state: VertexState,
+  lngLat: { lng: number; lat: number },
+  feature: Feature,
+): FeatureCoordinates {
+  const dx = lngLat.lng - state.startLngLat.lng;
+  const dy = lngLat.lat - state.startLngLat.lat;
+  const start = geometryFromCoordinates(feature.type, state.initialCoordinates);
+  const places = state.vertices.flatMap((vertex) => {
+    const at = vertexPositionOf(start, vertex);
+    return at ? [{ vertex, position: [at[0] + dx, at[1] + dy] }] : [];
+  });
+  return coordinatesOf({ geometry: placeVertices(feature.geometry, places) });
+}
+
+/**
+ * The coordinates a drag of the midpoint after `after` writes when it is let go of at `at`: a
+ * vertex added just before the vertex after the segment (`placeVertices`)
+ */
+function addedVertex(feature: Feature, after: VertexRef, at: Coordinate): FeatureCoordinates {
+  const vertex = { ...after, index: after.index + 1 };
+  return coordinatesOf({
+    geometry: placeVertices(feature.geometry, [{ vertex, position: at, added: true }]),
+  });
+}
 
 function makePoint(coord: Coordinate): Feature {
   return {
@@ -71,9 +103,9 @@ function makePolygonWithHole(): Feature {
   );
 }
 
-// --- computeVertexMove ---
+// --- The vertices of a drag placed ---
 
-describe('computeVertexMove', () => {
+describe('the vertices of a drag placed', () => {
   describe('LineString', () => {
     it('moves a single vertex', () => {
       const feature = makeLineString([
@@ -92,7 +124,7 @@ describe('computeVertexMove', () => {
         ] as Coordinate[],
       };
 
-      const result = computeVertexMove(state, { lng: 5, lat: 3 }, feature);
+      const result = movedVertices(state, { lng: 5, lat: 3 }, feature);
       expect(result).toEqual([
         [0, 0],
         [15, 13],
@@ -120,7 +152,7 @@ describe('computeVertexMove', () => {
         ] as Coordinate[],
       };
 
-      const result = computeVertexMove(state, { lng: 1, lat: 2 }, feature);
+      const result = movedVertices(state, { lng: 1, lat: 2 }, feature);
       expect(result).toEqual([
         [1, 2],
         [10, 10],
@@ -146,7 +178,7 @@ describe('computeVertexMove', () => {
         ] as Coordinate[],
       };
 
-      const result = computeVertexMove(state, { lng: 3, lat: 3 }, feature);
+      const result = movedVertices(state, { lng: 3, lat: 3 }, feature);
       expect(result).toEqual([
         [0, 0],
         [10, 10],
@@ -168,7 +200,7 @@ describe('computeVertexMove', () => {
         ] as Coordinate[],
       };
 
-      const result = computeVertexMove(state, { lng: 3, lat: 3 }, feature);
+      const result = movedVertices(state, { lng: 3, lat: 3 }, feature);
       expect(result).toEqual([
         [0, 0],
         [10, 10],
@@ -200,7 +232,7 @@ describe('computeVertexMove', () => {
         ] as Coordinate[][],
       };
 
-      const result = computeVertexMove(state, { lng: 2, lat: 3 }, feature) as Coordinate[][];
+      const result = movedVertices(state, { lng: 2, lat: 3 }, feature) as Coordinate[][];
       expect(result[0][1]).toEqual([12, 3]);
       // The other vertices do not change
       expect(result[0][0]).toEqual([0, 0]);
@@ -230,7 +262,7 @@ describe('computeVertexMove', () => {
         ] as Coordinate[][],
       };
 
-      const result = computeVertexMove(state, { lng: 5, lat: 5 }, feature) as Coordinate[][];
+      const result = movedVertices(state, { lng: 5, lat: 5 }, feature) as Coordinate[][];
       expect(result[0][0]).toEqual([5, 5]);
       expect(result[0][4]).toEqual([5, 5]);
     });
@@ -258,7 +290,7 @@ describe('computeVertexMove', () => {
         ] as Coordinate[][],
       };
 
-      const result = computeVertexMove(state, { lng: 7, lat: 3 }, feature) as Coordinate[][];
+      const result = movedVertices(state, { lng: 7, lat: 3 }, feature) as Coordinate[][];
       expect(result[0][4]).toEqual([7, 3]);
       expect(result[0][0]).toEqual([7, 3]);
     });
@@ -274,7 +306,7 @@ describe('computeVertexMove', () => {
         initialCoordinates: JSON.parse(JSON.stringify(coordinatesOf(feature))) as Coordinate[][],
       };
 
-      const result = computeVertexMove(state, { lng: 1, lat: 2 }, feature) as Coordinate[][];
+      const result = movedVertices(state, { lng: 1, lat: 2 }, feature) as Coordinate[][];
       expect(result[1][1]).toEqual([16, 7]);
       // The other vertices of the inner ring and the outer ring do not change
       expect(result[1][0]).toEqual([5, 5]);
@@ -296,7 +328,7 @@ describe('computeVertexMove', () => {
         initialCoordinates: JSON.parse(JSON.stringify(coordinatesOf(feature))) as Coordinate[][],
       };
 
-      const result = computeVertexMove(state, { lng: 1, lat: 1 }, feature) as Coordinate[][];
+      const result = movedVertices(state, { lng: 1, lat: 1 }, feature) as Coordinate[][];
       expect(result[1][0]).toEqual([6, 6]);
       expect(result[1][4]).toEqual([6, 6]);
       // The closed outer ring is unaffected
@@ -313,7 +345,7 @@ describe('computeVertexMove', () => {
         initialCoordinates: JSON.parse(JSON.stringify(coordinatesOf(feature))) as Coordinate[][],
       };
 
-      const result = computeVertexMove(state, { lng: -1, lat: -1 }, feature) as Coordinate[][];
+      const result = movedVertices(state, { lng: -1, lat: -1 }, feature) as Coordinate[][];
       expect(result[1][4]).toEqual([4, 4]);
       expect(result[1][0]).toEqual([4, 4]);
     });
@@ -330,7 +362,7 @@ describe('computeVertexMove', () => {
         initialCoordinates: JSON.parse(JSON.stringify(coordinatesOf(feature))) as Coordinate[][],
       };
 
-      const result = computeVertexMove(state, { lng: 2, lat: 2 }, feature) as Coordinate[][];
+      const result = movedVertices(state, { lng: 2, lat: 2 }, feature) as Coordinate[][];
       // The first vertex of the outer ring moves and the closing point is synchronized
       expect(result[0][0]).toEqual([2, 2]);
       expect(result[0][4]).toEqual([2, 2]);
@@ -349,7 +381,7 @@ describe('computeVertexMove', () => {
         initialCoordinates: initial,
       };
 
-      const result = computeVertexMove(state, { lng: 3, lat: 3 }, feature) as Coordinate[][];
+      const result = movedVertices(state, { lng: 3, lat: 3 }, feature) as Coordinate[][];
       expect(result).toEqual(initial);
     });
   });
@@ -364,21 +396,21 @@ describe('computeVertexMove', () => {
         initialCoordinates: [100, 50] as Coordinate,
       };
 
-      const result = computeVertexMove(state, { lng: 3, lat: -2 }, feature);
+      const result = movedVertices(state, { lng: 3, lat: -2 }, feature);
       expect(result).toEqual([103, 48]);
     });
   });
 });
 
-// --- The copy-on-write of computeVertexMove ---
+// --- The copy-on-write of the vertices placed ---
 
 /**
- * computeVertexMove does not copy the coordinates as a whole; it replaces only the
+ * placeVertices does not copy the coordinates as a whole; it replaces only the
  * levels the moving vertices belong to with new arrays. These tests verify that
  * "the elements that were not moved keep sharing references with
  * initialCoordinates" and that "initialCoordinates is not mutated".
  */
-describe('the copy-on-write of computeVertexMove', () => {
+describe('the copy-on-write of the vertices placed', () => {
   const START = { lng: 0, lat: 0 };
 
   function makeFeature(type: Feature['type'], coordinates: FeatureCoordinates): Feature {
@@ -441,7 +473,7 @@ describe('the copy-on-write of computeVertexMove', () => {
       initialCoordinates: initial,
     };
 
-    const result = computeVertexMove(state, { lng: 3, lat: -1 }, feature) as Coordinate[];
+    const result = movedVertices(state, { lng: 3, lat: -1 }, feature) as Coordinate[];
 
     // The top-level array is always new
     expect(result).not.toBe(initial);
@@ -467,7 +499,7 @@ describe('the copy-on-write of computeVertexMove', () => {
       initialCoordinates: initial,
     };
 
-    const result = computeVertexMove(state, { lng: 2, lat: 3 }, feature) as Coordinate[][];
+    const result = movedVertices(state, { lng: 2, lat: 3 }, feature) as Coordinate[][];
 
     // Moving the first vertex makes the closing point follow (the current semantics)
     expect(result[0][0]).toEqual([2, 3]);
@@ -502,7 +534,7 @@ describe('the copy-on-write of computeVertexMove', () => {
       initialCoordinates: initial,
     };
 
-    const result = computeVertexMove(state, { lng: 5, lat: 5 }, feature) as Coordinate[][];
+    const result = movedVertices(state, { lng: 5, lat: 5 }, feature) as Coordinate[][];
 
     expect(result).not.toBe(initial);
     expect(result[0]).toBe(initial[0]);
@@ -523,7 +555,7 @@ describe('the copy-on-write of computeVertexMove', () => {
       initialCoordinates: initial,
     };
 
-    const result = computeVertexMove(state, { lng: 1, lat: 2 }, feature) as Coordinate[][][];
+    const result = movedVertices(state, { lng: 1, lat: 2 }, feature) as Coordinate[][][];
 
     expect(result).not.toBe(initial);
     // The untouched part shares its reference
@@ -553,7 +585,7 @@ describe('the copy-on-write of computeVertexMove', () => {
       initialCoordinates: initial,
     };
 
-    const result = computeVertexMove(state, { lng: 1, lat: -1 }, feature) as Coordinate[];
+    const result = movedVertices(state, { lng: 1, lat: -1 }, feature) as Coordinate[];
 
     expect(result).not.toBe(initial);
     expect(result[0]).toBe(initial[0]);
@@ -576,12 +608,12 @@ describe('the copy-on-write of computeVertexMove', () => {
       initialCoordinates: initial,
     };
 
-    const first = computeVertexMove(state, { lng: 1, lat: 1 }, feature) as Coordinate[];
+    const first = movedVertices(state, { lng: 1, lat: 1 }, feature) as Coordinate[];
     expect(first[1]).toEqual([11, 11]);
 
     // Even when the second movement arrives after the first result was written back to
     // the Store, it does not accumulate
-    const second = computeVertexMove(
+    const second = movedVertices(
       state,
       { lng: 3, lat: -2 },
       { ...feature, geometry: geometryFromCoordinates(feature.type, first) },
@@ -608,11 +640,11 @@ describe('the copy-on-write of computeVertexMove', () => {
       initialCoordinates: initial,
     };
 
-    const first = computeVertexMove(state, { lng: -1, lat: -1 }, feature) as Coordinate[][];
+    const first = movedVertices(state, { lng: -1, lat: -1 }, feature) as Coordinate[][];
     expect(first[1][4]).toEqual([4, 4]);
     expect(first[1][0]).toEqual([4, 4]);
 
-    const second = computeVertexMove(
+    const second = movedVertices(
       state,
       { lng: 2, lat: 2 },
       { ...feature, geometry: geometryFromCoordinates(feature.type, first) },
@@ -624,9 +656,9 @@ describe('the copy-on-write of computeVertexMove', () => {
   });
 });
 
-// --- addVertex ---
+// --- A vertex added ---
 
-describe('addVertex', () => {
+describe('a vertex added', () => {
   describe('LineString', () => {
     it('inserts at the beginning (at index 0, as the equivalent of afterIndex = -1)', () => {
       const feature = makeLineString([
@@ -635,7 +667,7 @@ describe('addVertex', () => {
       ]);
       // afterIndex=-1 -> splice(0, 0, newCoord) -> inserted at the beginning
       // Implementation: splice(afterIndex + 1, 0, newCoord)
-      const result = addVertex(feature, { ring: 0, index: -1 }, [5, 5]) as Coordinate[];
+      const result = addedVertex(feature, { ring: 0, index: -1 }, [5, 5]) as Coordinate[];
       expect(result).toEqual([
         [5, 5],
         [0, 0],
@@ -649,7 +681,7 @@ describe('addVertex', () => {
         [10, 10],
         [20, 20],
       ]);
-      const result = addVertex(feature, { ring: 0, index: 0 }, [5, 5]) as Coordinate[];
+      const result = addedVertex(feature, { ring: 0, index: 0 }, [5, 5]) as Coordinate[];
       expect(result).toEqual([
         [0, 0],
         [5, 5],
@@ -663,7 +695,7 @@ describe('addVertex', () => {
         [0, 0],
         [10, 10],
       ]);
-      const result = addVertex(feature, { ring: 0, index: 1 }, [20, 20]) as Coordinate[];
+      const result = addedVertex(feature, { ring: 0, index: 1 }, [20, 20]) as Coordinate[];
       expect(result).toEqual([
         [0, 0],
         [10, 10],
@@ -676,7 +708,7 @@ describe('addVertex', () => {
         [0, 0],
         [10, 10],
       ]);
-      const result = addVertex(feature, { ring: 1, index: 0 }, [5, 5]) as Coordinate[];
+      const result = addedVertex(feature, { ring: 1, index: 0 }, [5, 5]) as Coordinate[];
       expect(result).toEqual([
         [0, 0],
         [10, 10],
@@ -692,7 +724,7 @@ describe('addVertex', () => {
         [10, 10],
         [0, 0],
       ]);
-      const result = addVertex(feature, { ring: 0, index: 1 }, [10, 5]) as Coordinate[][];
+      const result = addedVertex(feature, { ring: 0, index: 1 }, [10, 5]) as Coordinate[][];
       expect(result[0]).toEqual([
         [0, 0],
         [10, 0],
@@ -704,7 +736,7 @@ describe('addVertex', () => {
 
     it('inserts into an inner ring (the outer ring does not change)', () => {
       const feature = makePolygonWithHole();
-      const result = addVertex(feature, { ring: 1, index: 1 }, [15, 10]) as Coordinate[][];
+      const result = addedVertex(feature, { ring: 1, index: 1 }, [15, 10]) as Coordinate[][];
       expect(result[1]).toEqual([
         [5, 5],
         [15, 5],
@@ -726,7 +758,7 @@ describe('addVertex', () => {
 
     it('does not add for an out-of-range ring number', () => {
       const feature = makePolygonWithHole();
-      const result = addVertex(feature, { ring: 3, index: 0 }, [1, 1]) as Coordinate[][];
+      const result = addedVertex(feature, { ring: 3, index: 0 }, [1, 1]) as Coordinate[][];
       expect(result).toEqual(coordinatesOf(feature));
     });
   });
@@ -744,7 +776,7 @@ describe('addVertex', () => {
         visible: true,
         style: {},
       };
-      const result = addVertex(feature, { ring: 0, index: 0 }, [10, 10]);
+      const result = addedVertex(feature, { ring: 0, index: 0 }, [10, 10]);
       expect(result).toEqual([5, 5]);
     });
   });
@@ -959,9 +991,9 @@ describe('deleteVertex', () => {
   });
 });
 
-// --- The copy-on-write of addVertex / deleteVertex ---
+// --- The copy-on-write of a vertex added and deleteVertex ---
 
-describe('the copy-on-write of addVertex / deleteVertex', () => {
+describe('the copy-on-write of a vertex added and deleteVertex', () => {
   function makeFeature(type: Feature['type'], coordinates: FeatureCoordinates): Feature {
     return {
       id: `${type}-cow`,
@@ -1011,13 +1043,13 @@ describe('the copy-on-write of addVertex / deleteVertex', () => {
     ];
   }
 
-  describe('addVertex', () => {
+  describe('a vertex added', () => {
     it('LineString: the other vertices share references after an insertion, and the input is not mutated', () => {
       const initial = makeLongLine(100);
       const feature = makeLineString(initial);
       const snapshot = structuredClone(initial);
 
-      const result = addVertex(feature, { ring: 0, index: 49 }, [1.5, 1.5]) as Coordinate[];
+      const result = addedVertex(feature, { ring: 0, index: 49 }, [1.5, 1.5]) as Coordinate[];
 
       expect(result).not.toBe(initial);
       expect(result).toHaveLength(101);
@@ -1037,7 +1069,7 @@ describe('the copy-on-write of addVertex / deleteVertex', () => {
       const initial = coordinatesOf(feature) as Coordinate[][];
       const snapshot = structuredClone(initial);
 
-      const result = addVertex(feature, { ring: 0, index: 0 }, [10, 0]) as Coordinate[][];
+      const result = addedVertex(feature, { ring: 0, index: 0 }, [10, 0]) as Coordinate[][];
 
       expect(result).not.toBe(initial);
       expect(result[0]).not.toBe(initial[0]);
@@ -1062,7 +1094,11 @@ describe('the copy-on-write of addVertex / deleteVertex', () => {
       const feature = makeFeature('MultiLineString', initial);
       const snapshot = structuredClone(initial);
 
-      const result = addVertex(feature, { part: 1, ring: 0, index: 0 }, [5, 10]) as Coordinate[][];
+      const result = addedVertex(
+        feature,
+        { part: 1, ring: 0, index: 0 },
+        [5, 10],
+      ) as Coordinate[][];
 
       expect(result).not.toBe(initial);
       expect(result[0]).toBe(initial[0]);
@@ -1078,7 +1114,7 @@ describe('the copy-on-write of addVertex / deleteVertex', () => {
       const feature = makeFeature('MultiPolygon', initial);
       const snapshot = structuredClone(initial);
 
-      const result = addVertex(
+      const result = addedVertex(
         feature,
         { part: 0, ring: 1, index: 0 },
         [10, 5],
@@ -1092,32 +1128,6 @@ describe('the copy-on-write of addVertex / deleteVertex', () => {
       expect(result[0][1][1]).toEqual([10, 5]);
       expect(result[0][1][0]).toBe(initial[0][1][0]);
       expect(initial).toEqual(snapshot);
-    });
-
-    it('returns a new top-level array even on a branch that does not change the coordinates', () => {
-      const initial = [
-        [0, 0],
-        [10, 10],
-      ] as Coordinate[];
-      const feature = makeLineString(initial);
-
-      // The branch that adds nothing for a ring other than 0
-      const result = addVertex(feature, { ring: 1, index: 0 }, [5, 5]) as Coordinate[];
-
-      expect(result).not.toBe(initial);
-      expect(result).toEqual(initial);
-      expect(result[0]).toBe(initial[0]);
-    });
-
-    it('MultiPolygon: returns a new top-level array even for an out-of-range ring', () => {
-      const initial = makeMultiPolygonCoords();
-      const feature = makeFeature('MultiPolygon', initial);
-
-      const result = addVertex(feature, { part: 1, ring: 5, index: 0 }, [5, 5]) as Coordinate[][][];
-
-      expect(result).not.toBe(initial);
-      expect(result[0]).toBe(initial[0]);
-      expect(result[1]).toBe(initial[1]);
     });
   });
 

@@ -68,6 +68,21 @@ function square(id: string, minX: number, minY: number, size = 10): Feature {
   };
 }
 
+/** A circle of 1 km about a position (its radius drag still writes in the middle) */
+function circle(id: string, at: Coordinate = [0, 0]): Feature {
+  return {
+    id,
+    type: 'Circle',
+    geometry: { type: 'Point', coordinates: at },
+    layerId: 'l1',
+    groupId: undefined,
+    properties: { 'maplibre-gl-draw:radiusMeters': 1000 },
+    locked: false,
+    visible: true,
+    style: {},
+  };
+}
+
 const NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
 
 function dragEvent(lng: number, lat: number, start?: Coordinate): DragNormalizedEvent {
@@ -603,7 +618,7 @@ describe('simultaneous movement of shared vertices: commit transaction granulari
     expect(batches[batches.length - 1]).toBe(combined[0]);
   });
 
-  it('even with the option disabled, one commit batch follows the intermediate updates', () => {
+  it('even with the option disabled, one commit batch is written, when it is let go of', () => {
     enableSharedVertexDrag(false);
     const batches: StoreChange[] = [];
     store.subscribe((changes) => {
@@ -612,12 +627,10 @@ describe('simultaneous movement of shared vertices: commit transaction granulari
 
     dragVertex('f1', { ring: 0, index: 1 }, [10, 0], [11, 2]);
 
-    // One during the drag (intermediate) and one commit in endDrag
-    expect(batches).toHaveLength(2);
+    // Nothing during the drag, and one commit in endDrag
+    expect(batches).toHaveLength(1);
     expect(batches[0].features?.updated?.map((u) => u.id)).toEqual(['f1']);
-    expect(batches[0].features?.updated?.[0].isIntermediate).toBe(true);
-    expect(batches[1].features?.updated?.map((u) => u.id)).toEqual(['f1']);
-    expect(batches[1].features?.updated?.[0].isIntermediate).toBeUndefined();
+    expect(batches[0].features?.updated?.[0].isIntermediate).toBeUndefined();
   });
 });
 
@@ -836,14 +849,13 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     expect(store.getDragState()).toBeNull();
   });
 
-  it('updates partway through a vertex drag carry isIntermediate', () => {
+  it('a vertex drag writes nothing partway through', () => {
     watchFeatureBatches();
 
     startVertexDrag('f1', { ring: 0, index: 1 }, [10, 0]);
     handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
 
-    expect(batches).toHaveLength(1);
-    expect(updatesOf(batches[0])[0].isIntermediate).toBe(true);
+    expect(batches).toHaveLength(0);
   });
 
   it('endDrag issues the commit update (without the flag) exactly once', () => {
@@ -1113,13 +1125,14 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     });
 
     it('a reset that does not go through endDrag notifies the discard', () => {
-      startVertexDrag('f1', { ring: 0, index: 1 }, [10, 0]);
-      handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+      putFeature(circle('c1'));
+      startRadiusDrag('c1', [0, 0]);
+      handler.updateDrag(dragEvent(1, 0, [0, 0]), context);
 
       handler.reset(store);
 
       expect(abortSpy).toHaveBeenCalledTimes(1);
-      expect(abortSpy).toHaveBeenCalledWith(['f1']);
+      expect(abortSpy).toHaveBeenCalledWith(['c1']);
     });
 
     it('after committing in endDrag it does not notify a discard', () => {
@@ -1194,14 +1207,17 @@ describe('a feature that disappears during a drag', () => {
       store as unknown as { abortIntermediateUpdates?: (ids: string[]) => void }
     ).abortIntermediateUpdates = abortSpy;
 
-    startVertexDrag('f1', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
-    store.deleteFeature('f1');
+    putFeature(circle('c1'));
+    store.setSelection('feature', ['c1']);
+    const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
+    handler.startDrag({ type: 'radius', featureId: 'c1' }, dragEvent(0, 0), context, bbox);
+    handler.updateDrag(dragEvent(1, 0, [0, 0]), context);
+    store.deleteFeature('c1');
 
     expect(() => handler.endDrag(context)).not.toThrow();
 
     expect(abortSpy).toHaveBeenCalledTimes(1);
-    expect(abortSpy).toHaveBeenCalledWith(['f1']);
+    expect(abortSpy).toHaveBeenCalledWith(['c1']);
     expectDragCleanedUp();
   });
 
@@ -1656,11 +1672,14 @@ describe('an aborted drag (cancel, mode switch, external change)', () => {
       store as unknown as { abortIntermediateUpdates?: (ids: string[]) => void }
     ).abortIntermediateUpdates = (ids) => calls.push(`abort:${ids.join(',')}`);
 
-    startVertexDrag('f1', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    putFeature(circle('c1'));
+    store.setSelection('feature', ['c1']);
+    const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
+    handler.startDrag({ type: 'radius', featureId: 'c1' }, dragEvent(0, 0), context, bbox);
+    handler.updateDrag(dragEvent(1, 0, [0, 0]), context);
     handler.reset(store);
 
-    expect(calls).toEqual(['f1:intermediate', 'f1:intermediate', 'abort:f1']);
+    expect(calls).toEqual(['c1:intermediate', 'c1:intermediate', 'abort:c1']);
   });
 
   it('restores the properties a resize or radius drag changed', () => {

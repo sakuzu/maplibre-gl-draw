@@ -92,6 +92,13 @@ export interface SnapContext {
   /** The vertex to exclude (the vertex being dragged itself) */
   excludeVertex?: SnapExcludeVertex;
   /**
+   * The shapes as they are drawn: the candidates of the features of the Store are read from the
+   * features as they are drawn (`over`: a sketch of vertices places some vertices elsewhere), and
+   * the features drawn with vertices placed (`placed`) are read wherever the spatial index of the
+   * document has them. When omitted, the features are read as the Store holds them
+   */
+  drawn?: SnapDrawnShapes;
+  /**
    * The feature to prefer when both the priority and the distance are tied
    *
    * The source is the anchor of the tracing (the boundary that was first traced).
@@ -109,6 +116,18 @@ export interface SnapContext {
   };
   /** The state of the modifier keys (used to decide on a temporary disabling) */
   modifiers: ModifierKeys;
+}
+
+/**
+ * What snapping reads of the shapes as they are drawn (`view/sketch/drawn-shapes.ts`)
+ *
+ * @internal
+ */
+export interface SnapDrawnShapes {
+  /** A feature as it is drawn (the same object when no sketch draws it otherwise) */
+  over(feature: Feature): Feature;
+  /** The features drawn with vertices placed, which the spatial index may not find there */
+  placed(): Iterable<string>;
 }
 
 /**

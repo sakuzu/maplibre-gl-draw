@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { FeatureRowField, Store } from '../../store/built-in/types.js';
 import { createMapStub, createSyntheticDrag } from '../../test-utils.js';
+import { computeCircleRadiusHandle } from '../../view/ui/handles.js';
 import type { Draw } from '../draw.js';
 import { createDraw } from '../draw.js';
 import { DrawError } from '../errors.js';
@@ -261,25 +262,22 @@ describe('the events that come with a change', () => {
     const engine = createEngine(createMapStub().map, { store: createStore() });
     const local = createDrawOnEngine(engine);
     try {
-      // A drag of a vertex (a drag of the features writes nothing until it is let go of)
+      // A drag of the radius of a circle (a drag of the features or of vertices writes nothing
+      // until it is let go of)
       const a = local.features.create({
-        type: 'LineString',
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [0.2, 0.2],
-            [0.6, 0.6],
-          ],
-        },
+        type: 'Circle',
+        geometry: { type: 'Point', coordinates: [0.4, 0.4] },
+        properties: { 'maplibre-gl-draw:radiusMeters': 20_000 },
       }) as Feature;
+      const handle = computeCircleRadiusHandle(a)?.position as [number, number];
       local.selection.set('feature', [a.id]);
       const updates: DrawEvents['feature.updated'][] = [];
       local.on('feature.updated', (payload) => updates.push(payload));
       const drag = createSyntheticDrag(engine);
-      drag.start([0.2, 0.2]);
-      drag.move([0.3, 0.2]);
-      drag.move([0.4, 0.2]);
-      drag.end([0.4, 0.2]);
+      drag.start(handle);
+      drag.move([handle[0] + 0.1, handle[1]]);
+      drag.move([handle[0] + 0.2, handle[1]]);
+      drag.end([handle[0] + 0.2, handle[1]]);
       expect(updates.length).toBeGreaterThan(1);
       expect(updates.some((update) => update.intermediate)).toBe(true);
       expect(updates[updates.length - 1].intermediate).toBe(false);

@@ -3,18 +3,40 @@
 
 /**
  * Vertex drags: move vertices, and insert a vertex by dragging a midpoint
+ *
+ * Neither writes while it goes on. It shows the vertices it moves with a sketch that places them
+ * (`placeVertices`): each vertex dragged at the position it had when the drag started, moved as
+ * the pointer moved; for a midpoint, a vertex added just before the vertex after the segment, at
+ * the position the pointer was pressed at, moved as the pointer moved. The vertices are placed on
+ * the geometry the document holds, so a vertex another edit moves meanwhile is drawn where it
+ * goes. When it is let go of, it writes once, as the operation of the drag: the vertices placed
+ * on the geometry each feature has then, by the same rules (`shared/utils/vertex-placements.ts`),
+ * after the bulk edit being written in parts is applied first to the feature; the features that
+ * follow a shared vertex are written in the same transaction. Nothing else of a feature is
+ * written.
+ *
+ * The vertices are held by their indices, and followed every time the geometry of their feature
+ * changes, by the rule of `VertexRef` (`vertexFollower`). A vertex that cannot be followed leaves
+ * the drag, as do the vertices of a feature that is deleted or locked (by itself, its group or its
+ * layer); the drag goes on with the others, and is given up when none is left. Which features
+ * follow a shared vertex is decided when the drag starts and is not searched again.
  */
 
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import { collectSharedVertexMoves } from '../../../operations/shared-vertex.js';
-import type { VertexState } from '../../../operations/vertex.js';
-import { addVertex, computeVertexMove, startVertexMove } from '../../../operations/vertex.js';
-import { geometryFromCoordinates } from '../../../shared/utils/coordinates.js';
-import { hasVertexRef } from '../../../shared/utils/vertex-ref.js';
-import type { Coordinate, VertexRef } from '../../../store/types.js';
+import { startVertexMove, type VertexState } from '../../../operations/vertex.js';
+import {
+  placeVertices,
+  type VertexPlacement,
+  vertexFollower,
+  vertexPositionOf,
+} from '../../../shared/utils/vertex-placements.js';
+import { hasVertexRef, isSameVertexRef } from '../../../shared/utils/vertex-ref.js';
+import { isFeatureLocked } from '../../../store/lock.js';
+import type { Feature, StoreChange, VertexRef } from '../../../store/types.js';
+import type { SketchEdit } from '../../../view/sketch/sketches.js';
 import type { EngineModeContext } from '../../handler.js';
-import type { IntermediateWrites } from './intermediate-writes.js';
-import type { DragOperation, DragStore } from './operation.js';
+import type { DragFollow, DragStore, DragWriter, SketchDrag } from './operation.js';
 import { dragStartLngLat } from './operation.js';
 
 /**
@@ -36,61 +58,227 @@ function isSharedVertexDragSuppressed(
   return event.modifiers?.[disableKey] === true;
 }
 
-/**
- * Reflect a vertex move state into the Store (an intermediate update during the drag; the
- * spatial index follows the Store)
- */
-function applyVertexMove(
-  state: VertexState,
-  lngLat: { lng: number; lat: number },
-  store: DragStore,
-  writes: IntermediateWrites,
-): void {
-  const feature = store.getFeature(state.featureId);
-  if (!feature) return;
+/** A vertex a drag moves: where it is now, and where it was when the drag started */
+interface DraggedVertex {
+  readonly vertex: VertexRef;
+  readonly start: readonly [number, number];
+  /** Whether it is the vertex the pointer grabbed (the drag state names it) */
+  readonly grabbed?: boolean;
+}
 
-  const newCoords = computeVertexMove(state, lngLat, feature);
-  writes.write(store, state.featureId, {
-    geometry: geometryFromCoordinates(feature.type, newCoords),
-  });
+/** The vertices a drag moves of one feature, and the geometry they were last followed on */
+interface DraggedFeature {
+  readonly featureId: string;
+  /** The geometry of the feature the vertices were last followed on */
+  geometry: Feature['geometry'];
+  /** The vertices moved; for a midpoint, the vertex after the segment the vertex is added in */
+  vertices: DraggedVertex[];
+  /** Whether the vertex is added just before the vertex it holds (a midpoint) */
+  readonly added: boolean;
+}
+
+/** The vertices of a feature dragged, each once (a vertex followed onto another is one) */
+function distinctVertices(vertices: DraggedVertex[]): DraggedVertex[] {
+  const out: DraggedVertex[] = [];
+  for (const entry of vertices) {
+    const at = out.findIndex((other) => isSameVertexRef(other.vertex, entry.vertex));
+    if (at < 0) out.push(entry);
+    else if (entry.grabbed) out[at] = { ...out[at], grabbed: true };
+  }
+  return out;
+}
+
+/** Whether two lists of vertices name the same vertices in the same order */
+function sameVertices(a: readonly DraggedVertex[], b: readonly DraggedVertex[]): boolean {
+  return a.length === b.length && a.every((v, i) => isSameVertexRef(v.vertex, b[i].vertex));
 }
 
 /**
- * A vertex move. A midpoint drag continues as a vertex move of the vertex it added, and is
- * handled the same way
+ * A drag of vertices, or of a midpoint (the vertex it adds)
  *
  * @internal
  */
-export class VertexDrag implements DragOperation {
+export class VertexDrag implements SketchDrag {
+  /** The features whose vertices it moves */
+  #features: DraggedFeature[];
+  /** The move of the pointer shown last, from where the drag started (null before any) */
+  #delta: readonly [number, number] | null;
+
+  /**
+   * @param type - A drag of vertices, or of a midpoint (it shows its vertex from the start)
+   * @param grabbed - The feature whose vertex the pointer grabbed (the others follow it)
+   * @param features - The vertices it moves, feature by feature
+   * @param from - The position the drag started at
+   * @param store - What the features and the locks are read from, and the state of the drag is
+   *   written to
+   */
   constructor(
     readonly type: 'vertex' | 'midpoint',
-    private readonly state: VertexState,
-    /**
-     * Vertex move states of the other features that follow along during a shared-vertex move
-     *
-     * Determined at the start of a vertex drag, only when options.topology.sharedVertexDrag is
-     * enabled. It is not re-searched during the drag (to avoid interfering with other features
-     * such as snapping).
-     */
-    private readonly followers: VertexState[] = [],
-  ) {}
-
-  update(event: DragNormalizedEvent, store: DragStore, writes: IntermediateWrites): void {
-    const feature = store.getFeature(this.state.featureId);
-    if (!feature) return;
-
-    const newCoords = computeVertexMove(this.state, event.lngLat, feature);
-    writes.write(store, this.state.featureId, {
-      geometry: geometryFromCoordinates(feature.type, newCoords),
-    });
-
-    // Preview update for the features following along through a shared vertex. They are written
-    // one at a time in the same manner as the main one (an intermediate updateFeature).
-    // The commit is the single transaction at the end of the drag.
-    for (const state of this.followers) {
-      applyVertexMove(state, event.lngLat, store, writes);
-    }
+    private readonly grabbed: string,
+    features: DraggedFeature[],
+    private readonly from: readonly [number, number],
+    private readonly store: DragStore,
+  ) {
+    this.#features = features;
+    this.#delta = type === 'midpoint' ? [0, 0] : null;
   }
+
+  showAt(event: DragNormalizedEvent): SketchEdit {
+    this.#delta = [event.lngLat.lng - this.from[0], event.lngLat.lat - this.from[1]];
+    return this.#edit(this.#delta);
+  }
+
+  shown(): SketchEdit | null {
+    return this.#delta ? this.#edit(this.#delta) : null;
+  }
+
+  /**
+   * Follows a change of the document: when it changed a feature of the drag, or a group or a
+   * layer (whose lock may lock one), the features of the drag are read again
+   */
+  follow(change: StoreChange): DragFollow {
+    if (change.groups?.updated || change.layers?.updated) return this.#readAgain();
+    const ids = new Set(this.#features.map((entry) => entry.featureId));
+    const named = (entries: readonly { id: string }[] | undefined): boolean =>
+      entries?.some((entry) => ids.has(entry.id)) ?? false;
+    if (named(change.features?.updated) || named(change.features?.deleted)) {
+      return this.#readAgain();
+    }
+    return 'same';
+  }
+
+  /**
+   * Writes the vertices it shows, once, as the operation of the number given: on the geometry each
+   * feature has then, after the bulk edit being written is applied first to it, followed to it
+   */
+  write(writer: DragWriter, options: { operationId?: number }): Promise<unknown> {
+    const delta = this.#delta;
+    if (!delta) return Promise.resolve();
+    const { store } = writer;
+    for (const entry of this.#features) store.applyEditFirst?.(entry.featureId);
+    this.#readAgain();
+    const writes: { id: string; geometry: Feature['geometry'] }[] = [];
+    for (const { featureId, places } of this.#featuresPlaced(delta)) {
+      const feature = store.getFeature(featureId);
+      if (!feature) continue;
+      const geometry = placeVertices(feature.geometry, places);
+      if (geometry !== feature.geometry) writes.push({ id: featureId, geometry });
+    }
+    if (writes.length > 0) {
+      store.transact(
+        () => {
+          for (const { id, geometry } of writes) store.updateFeature(id, { geometry });
+        },
+        undefined,
+        { operationId: options.operationId },
+      );
+    }
+    return Promise.resolve();
+  }
+
+  /** The followed vertices are no longer drawn once the drag ends */
+  finish(): void {
+    this.store.setFollowedVertices?.(null);
+  }
+
+  /**
+   * Reads the features of the drag again: the vertices of a feature whose geometry changed are
+   * followed, and a feature deleted or locked, or left without a vertex it can follow, leaves the
+   * drag
+   */
+  #readAgain(): DragFollow {
+    let followed = false;
+    const kept: DraggedFeature[] = [];
+    for (const entry of this.#features) {
+      const feature = this.store.getFeature(entry.featureId);
+      if (!feature || isFeatureLocked(feature, this.store)) {
+        followed = true;
+        continue;
+      }
+      if (feature.geometry !== entry.geometry) {
+        const follow = vertexFollower(entry.geometry, feature.geometry);
+        const vertices: DraggedVertex[] = [];
+        for (const dragged of entry.vertices) {
+          const vertex = follow(dragged.vertex, entry.added);
+          if (vertex) vertices.push({ ...dragged, vertex });
+        }
+        entry.geometry = feature.geometry;
+        if (!sameVertices(vertices, entry.vertices)) {
+          entry.vertices = distinctVertices(vertices);
+          followed = true;
+        }
+      }
+      if (entry.vertices.length > 0) kept.push(entry);
+      else followed = true;
+    }
+    if (!followed) return 'same';
+    this.#features = kept;
+    if (kept.length === 0) return 'empty';
+    this.#showState();
+    return 'followed';
+  }
+
+  /** What its sketch shows for a move of the pointer */
+  #edit(delta: readonly [number, number]): SketchEdit {
+    const vertices: VertexPlacement[] = [];
+    for (const { featureId, places } of this.#featuresPlaced(delta)) {
+      for (const place of places) vertices.push({ featureId, ...place });
+    }
+    return { kind: 'placeVertices', vertices };
+  }
+
+  /** The vertices placed of each feature for a move of the pointer */
+  #featuresPlaced(
+    delta: readonly [number, number],
+  ): { featureId: string; places: Omit<VertexPlacement, 'featureId'>[] }[] {
+    return this.#features.map(({ featureId, vertices, added }) => ({
+      featureId,
+      places: vertices.map(({ vertex, start }) =>
+        added
+          ? { vertex, position: [start[0] + delta[0], start[1] + delta[1]], added: true }
+          : { vertex, position: [start[0] + delta[0], start[1] + delta[1]] },
+      ),
+    }));
+  }
+
+  /**
+   * The state of this client the drag is drawn with, as its vertices are followed: the vertex
+   * grabbed (none once it left the drag), and the vertices of the features that follow a shared
+   * vertex
+   */
+  #showState(): void {
+    const main = this.#features.find((entry) => entry.featureId === this.grabbed);
+    const grabbed = main?.vertices.find((dragged) => dragged.grabbed);
+    this.store.setDragState({
+      operation: this.type,
+      activeVertex: grabbed?.vertex,
+      activeFeatureId: grabbed ? this.grabbed : undefined,
+    });
+    if (this.type === 'midpoint') return;
+    this.store.setFollowedVertices?.(
+      this.#features
+        .filter((entry) => entry.featureId !== this.grabbed)
+        .map((entry) => ({
+          featureId: entry.featureId,
+          vertices: entry.vertices.map((dragged) => dragged.vertex),
+        })),
+    );
+  }
+}
+
+/** The vertices of a feature a drag moves, with their positions when it started */
+function draggedOf(feature: Feature, state: VertexState, grabbed?: VertexRef): DraggedFeature {
+  const vertices: DraggedVertex[] = [];
+  for (const vertex of state.vertices) {
+    const start = vertexPositionOf(feature.geometry, vertex);
+    if (!start) continue;
+    vertices.push(
+      grabbed && isSameVertexRef(vertex, grabbed)
+        ? { vertex, start, grabbed: true }
+        : { vertex, start },
+    );
+  }
+  return { featureId: feature.id, geometry: feature.geometry, vertices, added: false };
 }
 
 /**
@@ -147,7 +335,7 @@ export function startVertexDrag(
   if (!state) return null;
 
   // Write the following vertices into the UI state so they are drawn in a style distinct from
-  // the selected vertices. They are set back to null when the drag ends (endDrag / reset).
+  // the selected vertices. They are set back to null when the drag ends.
   store.setFollowedVertices?.(
     sharedVertexStates.map((followerState) => ({
       featureId: followerState.featureId,
@@ -162,12 +350,23 @@ export function startVertexDrag(
     activeFeatureId: featureId,
   });
 
-  return new VertexDrag('vertex', state, sharedVertexStates);
+  const followers = sharedVertexStates.flatMap((followerState) => {
+    const follower = store.getFeature(followerState.featureId);
+    return follower ? [draggedOf(follower, followerState)] : [];
+  });
+  return new VertexDrag(
+    'vertex',
+    featureId,
+    [draggedOf(feature, state, vertexRef), ...followers],
+    [startLngLat.lng, startLngLat.lat],
+    store,
+  );
 }
 
 /**
- * Start a midpoint drag: insert a vertex at the midpoint and continue as a move of that
- * vertex. Returns null when the feature is gone, or the Store refused the vertex added
+ * Start a midpoint drag: a vertex added in the segment after `after`, at the position the pointer
+ * was pressed at, shown from the start and moved with the pointer. Returns null when the feature
+ * is gone, or the segment is not there
  */
 export function startMidpointDrag(
   event: DragNormalizedEvent,
@@ -179,27 +378,30 @@ export function startMidpointDrag(
   if (!feature) return null;
 
   const startLngLat = dragStartLngLat(event);
-
-  // Add the position of the midpoint as a new vertex
-  const newCoord: Coordinate = [startLngLat.lng, startLngLat.lat];
-  const newCoords = addVertex(feature, after, newCoord);
-
-  // A vertex the Store refused to add starts no drag
-  if (
-    !store.updateFeature(featureId, { geometry: geometryFromCoordinates(feature.type, newCoords) })
-  ) {
+  const start: [number, number] = [startLngLat.lng, startLngLat.lat];
+  // The vertex is added just before the vertex after the segment
+  const before: VertexRef = { ...after, index: after.index + 1 };
+  if (!vertexPositionOf(feature.geometry, after) || !vertexPositionOf(feature.geometry, before)) {
     return null;
   }
+  const added = placeVertices(feature.geometry, [{ vertex: before, position: start, added: true }]);
+  if (added === feature.geometry) return null;
+  // The vertices selected of the feature are not followed across the vertex added: the selection
+  // ends when the drag starts, as it ended when the vertex was written then
+  if (store.getVertexSelection()?.featureId === featureId) store.setSelectedVertices(null);
 
-  // The added vertex is afterIndex + 1 in the same part and same ring
-  const newVertexRef: VertexRef = { ...after, index: after.index + 1 };
-
-  // Continue as a move operation on the added vertex
-  const updatedFeature = store.getFeature(featureId);
-  if (!updatedFeature) return null;
-
-  const state = startVertexMove(updatedFeature, [newVertexRef], startLngLat);
-  if (!state) return null;
-
-  return new VertexDrag('midpoint', state);
+  return new VertexDrag(
+    'midpoint',
+    featureId,
+    [
+      {
+        featureId,
+        geometry: feature.geometry,
+        vertices: [{ vertex: before, start, grabbed: true }],
+        added: true,
+      },
+    ],
+    start,
+    store,
+  );
 }

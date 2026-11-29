@@ -116,9 +116,10 @@ export interface InputRouterDeps {
   snapService?: SnapService;
   /**
    * The shapes as they are drawn: the features a sketch draws moved are left out of the
-   * snapping candidates. When omitted, none is left out for that
+   * snapping candidates, and the others are candidates as they are drawn (with the vertices a
+   * sketch places where it places them). When omitted, the candidates are read from the Store
    */
-  drawn?: Pick<DrawnShapes, 'moving'>;
+  drawn?: Pick<DrawnShapes, 'moving' | 'over' | 'placed'>;
   /**
    * The input of the extensions: the receivers of the plugins, called before everything else,
    * and the modes written to the extension contract. When omitted, only the modes of the
@@ -267,6 +268,10 @@ export function createInputRouter(deps: InputRouterDeps): InputRouter {
    * ring can be closed). The exclusion can be derived from the drag state of the
    * Store, so no modification is needed on the select mode side.
    *
+   * The candidates are read from the shapes as they are drawn: a feature whose vertices a sketch
+   * places (a drag of vertices) is a candidate with its vertices and its edges where they are
+   * drawn, so that a vertex snaps to the edges of its own feature as they are moved.
+   *
    * While a sketch draws features moved (a drag of the selection), those features are
    * excluded whole, as the shapes as they are drawn answer it (a locked feature of the
    * selection does not move, and stays a candidate). A feature being moved travels with the
@@ -296,6 +301,7 @@ export function createInputRouter(deps: InputRouterDeps): InputRouter {
       zoom: map.getZoom(),
       excludeVertex,
       excludeFeatureIds,
+      drawn,
       preferFeature,
       modifiers,
     };

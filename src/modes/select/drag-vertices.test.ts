@@ -1,0 +1,552 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The drags of vertices and of midpoints shown with a sketch and written when they are let go of
+ *
+ * - Nothing is written to the Store from the press to the release, nor when the drag is given up:
+ *   a midpoint writes nothing when it is grabbed either
+ * - What is drawn meanwhile is the document as it is, with the vertices dragged placed (for a
+ *   midpoint, a vertex added before the vertex after the segment), and follows the document
+ * - The write when it is let go of is one transaction, as the operation whose number the drag took
+ *   when it started, of the vertices placed on the geometry each feature has then, the features
+ *   that follow a shared vertex with it; nothing else is written, and the geometry is not marked
+ *   as written whole
+ * - The vertices are followed as their features change; the vertices of a feature deleted or
+ *   locked, or that cannot be followed, leave the drag, which goes on with the others, and is given
+ *   up when none is left, or when the document turns read-only
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { summaryOfChange } from '../../api/impl/document-access/summary.js';
+import { createDocumentAccess } from '../../api/impl/document-access.js';
+import type { DragNormalizedEvent } from '../../dispatcher/types.js';
+import { DEFAULT_TOPOLOGY_CONFIG } from '../../shared/config/topology.js';
+import { EventEmitterImpl } from '../../shared/utils/event-emitter.js';
+import { createStore } from '../../store/built-in/create-store.js';
+import type { InstanceDocument } from '../../store/document-access.js';
+import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
+import type { Coordinate, Feature, StoreChange, VertexRef } from '../../store/types.js';
+import { selectDragParts } from '../../test-utils.js';
+import type { HandleHitResult } from '../../view/ui/handle-test.js';
+import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
+import { createSelectionScope } from '../../view/ui/selection-scope.js';
+import type { EngineModeContext } from '../handler.js';
+import { SelectModeDragHandler } from './drag-handler.js';
+
+const NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
+
+/** A feature of the layer */
+function feature(id: string, geometry: Feature['geometry']): Feature {
+  return {
+    id,
+    type: geometry.type as Feature['type'],
+    geometry,
+    layerId: 'l1',
+    groupId: undefined,
+    properties: {},
+    locked: false,
+    visible: true,
+    style: {},
+  };
+}
+
+/** A square of `size` degrees from a corner */
+function square(id: string, minX: number, minY: number, size = 10): Feature {
+  return feature(id, {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [minX, minY],
+        [minX + size, minY],
+        [minX + size, minY + size],
+        [minX, minY + size],
+        [minX, minY],
+      ],
+    ],
+  });
+}
+
+/** A line of three vertices */
+const LINE = feature('ln', {
+  type: 'LineString',
+  coordinates: [
+    [0, 0],
+    [10, 0],
+    [20, 0],
+  ],
+});
+
+function dragEvent(lng: number, lat: number, start?: Coordinate): DragNormalizedEvent {
+  return {
+    type: 'dragstart',
+    point: { x: lng * 10, y: -lat * 10 },
+    lngLat: { lng, lat },
+    originalEvent: {} as MouseEvent,
+    modifiers: { ...NO_MODIFIERS },
+    dragStartPoint: { x: lng * 10, y: -lat * 10 },
+    dragStartLngLat: start ? { lng: start[0], lat: start[1] } : { lng, lat },
+  };
+}
+
+/** A map that draws 1 degree as 10 pixels, with dragPan */
+function makeMap() {
+  const dragPan = {
+    enabled: true,
+    disable: vi.fn(() => {
+      dragPan.enabled = false;
+    }),
+    enable: vi.fn(() => {
+      dragPan.enabled = true;
+    }),
+    isEnabled: () => dragPan.enabled,
+  };
+  return {
+    dragPan,
+    getCanvas: () => ({ style: { cursor: '' } }),
+    getZoom: () => 10,
+    triggerRepaint: vi.fn(),
+    project: (lngLat: { lng: number; lat: number }) => ({
+      x: lngLat.lng * 10,
+      y: -lngLat.lat * 10,
+    }),
+    unproject: (p: { x: number; y: number }) => ({ lng: p.x / 10, lat: -p.y / 10 }),
+  };
+}
+
+let store: InstanceDocument;
+let parts: ReturnType<typeof selectDragParts>;
+let context: EngineModeContext;
+let handler: SelectModeDragHandler;
+let emitter: EventEmitterImpl;
+/** The changes of the features written to the Store, in order */
+let changes: StoreChange[];
+/** What happened, in order: the drag events and the writes */
+let log: string[];
+
+beforeEach(() => {
+  const rows = createStore();
+  store = createDocumentAccess(rows);
+  store.createLayer({
+    id: 'l1',
+    name: 'l1',
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+  });
+  parts = selectDragParts(store, rows);
+  emitter = new EventEmitterImpl();
+  context = {
+    store,
+    spatialIndex: new StoreSpatialIndex(store),
+    map: makeMap(),
+    plugins: undefined,
+    selectionScope: createSelectionScope(),
+    eventEmitter: emitter,
+    ...parts,
+  } as unknown as EngineModeContext;
+  handler = new SelectModeDragHandler();
+  changes = [];
+  log = [];
+  emitter.on('drag.started', () => log.push('drag.started'));
+  emitter.on('drag.ended', ({ cancelled }) => log.push(cancelled ? 'cancelled' : 'drag.ended'));
+  store.subscribe((change) => {
+    if (!change.features?.updated?.length) return;
+    changes.push(change);
+    log.push(`write:${change.features.updated.map((u) => u.id).join(',')}`);
+  });
+});
+
+/** Starts a drag of a vertex of a feature, selected */
+function grab(featureId: string, vertexRef: VertexRef, from: Coordinate): void {
+  store.setSelection('feature', [featureId]);
+  const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
+  const hit: HandleHitResult = { type: 'vertex', featureId, vertexRef };
+  handler.startDrag(hit, dragEvent(from[0], from[1]), context, bbox);
+  changes = [];
+  log = log.filter((entry) => entry === 'drag.started');
+}
+
+/** Starts a drag of the midpoint of a segment, after the vertex given */
+function grabMidpoint(featureId: string, after: VertexRef, from: Coordinate): void {
+  store.setSelection('feature', [featureId]);
+  const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
+  const hit: HandleHitResult = { type: 'midpoint', featureId, vertexRef: after };
+  handler.startDrag(hit, dragEvent(from[0], from[1]), context, bbox);
+  changes = [];
+  log = log.filter((entry) => entry === 'drag.started');
+}
+
+/** The geometry of a feature as it is drawn */
+function drawnOf(id: string): unknown {
+  return parts.drawn.over(store.getFeature(id))?.geometry;
+}
+
+/** The coordinates of a feature in the document */
+function documentOf(id: string): unknown {
+  return store.getFeature(id)?.geometry;
+}
+
+/** Writes a geometry of a feature from outside the drag */
+function writeOutside(id: string, coordinates: unknown): void {
+  const type = store.getFeature(id)?.geometry.type;
+  store.updateFeature(id, { geometry: { type, coordinates } as Feature['geometry'] });
+  changes = [];
+  log = log.filter((entry) => !entry.startsWith('write:'));
+}
+
+describe('a drag of a vertex', () => {
+  beforeEach(() => {
+    store.createFeature(LINE);
+  });
+
+  it('writes nothing until it is let go of, and draws the vertex where the pointer moved it', () => {
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.updateDrag(dragEvent(12, 3, [10, 0]), context);
+
+    expect(changes).toEqual([]);
+    expect(documentOf('ln')).toEqual(LINE.geometry);
+    expect(drawnOf('ln')).toEqual({
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [12, 3],
+        [20, 0],
+      ],
+    });
+
+    handler.endDrag(context);
+    expect(changes).toHaveLength(1);
+    expect(documentOf('ln')).toEqual({
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [12, 3],
+        [20, 0],
+      ],
+    });
+  });
+
+  it('writes nothing when it is given up, and draws the feature as the document holds it', () => {
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.cancel(context);
+
+    expect(changes).toEqual([]);
+    expect(drawnOf('ln')).toEqual(LINE.geometry);
+    expect(log).toEqual(['drag.started', 'cancelled']);
+  });
+
+  it('writes once, after drag.ended, as the operation whose number it took when it started', () => {
+    const next = parts.bulkEdits.takeOperationId() + 1;
+    const markWhole = vi.spyOn(store, 'markWholeGeometry');
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.endDrag(context);
+
+    expect(log).toEqual(['drag.started', 'drag.ended', 'write:ln']);
+    expect(summaryOfChange(changes[0])?.operationId).toBe(next);
+    expect(changes[0].features?.updated?.[0].isIntermediate).toBeUndefined();
+    expect(markWhole).not.toHaveBeenCalled();
+  });
+
+  it('draws and writes a vertex another edit moved meanwhile where that edit put it', () => {
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    writeOutside('ln', [
+      [0, 5],
+      [10, 0],
+      [20, 0],
+    ]);
+    const expected = {
+      type: 'LineString',
+      coordinates: [
+        [0, 5],
+        [11, 2],
+        [20, 0],
+      ],
+    };
+    expect(drawnOf('ln')).toEqual(expected);
+
+    handler.endDrag(context);
+    expect(documentOf('ln')).toEqual(expected);
+  });
+
+  it('follows the vertex across a vertex added before it', () => {
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    writeOutside('ln', [
+      [0, 0],
+      [5, -5],
+      [10, 0],
+      [20, 0],
+    ]);
+    const expected = {
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [5, -5],
+        [11, 2],
+        [20, 0],
+      ],
+    };
+    expect(drawnOf('ln')).toEqual(expected);
+    expect(store.getDragState()?.activeVertex).toEqual({ ring: 0, index: 2 });
+
+    handler.endDrag(context);
+    expect(documentOf('ln')).toEqual(expected);
+  });
+
+  it('is given up when the vertex it moves is deleted', () => {
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    writeOutside('ln', [
+      [0, 0],
+      [20, 0],
+    ]);
+
+    expect(handler.isActive()).toBe(false);
+    expect(log).toEqual(['drag.started', 'cancelled']);
+    handler.endDrag(context);
+    expect(changes).toEqual([]);
+    expect(drawnOf('ln')).toEqual(documentOf('ln'));
+  });
+
+  it('goes on with the selected vertices it can follow, and leaves out the one it cannot', () => {
+    store.setSelection('feature', ['ln']);
+    store.setSelectedVertices({
+      featureId: 'ln',
+      vertices: [
+        { ring: 0, index: 1 },
+        { ring: 0, index: 2 },
+      ],
+    });
+    const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
+    handler.startDrag(
+      { type: 'vertex', featureId: 'ln', vertexRef: { ring: 0, index: 2 } },
+      dragEvent(20, 0),
+      context,
+      bbox,
+    );
+    handler.updateDrag(dragEvent(21, 1, [20, 0]), context);
+    // The first vertex selected is deleted, with the vertex before it moved
+    writeOutside('ln', [
+      [0, 1],
+      [20, 0],
+    ]);
+
+    expect(handler.isActive()).toBe(true);
+    const expected = {
+      type: 'LineString',
+      coordinates: [
+        [0, 1],
+        [21, 1],
+      ],
+    };
+    expect(drawnOf('ln')).toEqual(expected);
+    handler.endDrag(context);
+    expect(documentOf('ln')).toEqual(expected);
+  });
+
+  it('is given up when its feature is deleted, locked, or the document turns read-only', () => {
+    for (const end of [
+      () => store.deleteFeature('ln'),
+      () => store.updateFeature('ln', { locked: true }),
+      () => store.setReadOnly(true),
+    ]) {
+      store.setReadOnly(false);
+      if (!store.getFeature('ln')) store.createFeature(LINE);
+      store.updateFeature('ln', { locked: false });
+      grab('ln', { ring: 0, index: 1 }, [10, 0]);
+      handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+      end();
+      changes = [];
+
+      expect(handler.isActive()).toBe(false);
+      handler.endDrag(context);
+      expect(changes).toEqual([]);
+      expect(store.getDragState()).toBeNull();
+    }
+  });
+
+  it('applies the bulk edit being written to the feature first, when it is let go of', () => {
+    const order: string[] = [];
+    const first = store.applyEditFirst?.bind(store);
+    store.applyEditFirst = (id: string) => {
+      order.push(`first:${id}`);
+      first?.(id);
+    };
+    store.subscribe((change) => {
+      if (change.features?.updated?.length) order.push('write');
+    });
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    expect(order).toEqual([]);
+    handler.endDrag(context);
+    expect(order).toEqual(['first:ln', 'write']);
+  });
+});
+
+describe('a drag of a midpoint', () => {
+  beforeEach(() => {
+    store.createFeature(LINE);
+  });
+
+  it('writes nothing when it is grabbed, and draws the vertex it adds from the start', () => {
+    grabMidpoint('ln', { ring: 0, index: 0 }, [5, 0]);
+
+    expect(changes).toEqual([]);
+    expect(documentOf('ln')).toEqual(LINE.geometry);
+    expect(drawnOf('ln')).toEqual({
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [5, 0],
+        [10, 0],
+        [20, 0],
+      ],
+    });
+    expect(store.getDragState()?.activeVertex).toEqual({ ring: 0, index: 1 });
+  });
+
+  it('adds the vertex once, where it is let go of', () => {
+    grabMidpoint('ln', { ring: 0, index: 0 }, [5, 0]);
+    handler.updateDrag(dragEvent(6, 3, [5, 0]), context);
+    expect(changes).toEqual([]);
+    handler.endDrag(context);
+
+    expect(changes).toHaveLength(1);
+    expect(documentOf('ln')).toEqual({
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [6, 3],
+        [10, 0],
+        [20, 0],
+      ],
+    });
+  });
+
+  it('adds nothing when it is given up', () => {
+    grabMidpoint('ln', { ring: 0, index: 0 }, [5, 0]);
+    handler.updateDrag(dragEvent(6, 3, [5, 0]), context);
+    handler.cancel(context);
+
+    expect(changes).toEqual([]);
+    expect(documentOf('ln')).toEqual(LINE.geometry);
+    expect(drawnOf('ln')).toEqual(LINE.geometry);
+  });
+
+  it('adds the vertex before the vertex after the segment, as it is followed then', () => {
+    grabMidpoint('ln', { ring: 0, index: 0 }, [5, 0]);
+    handler.updateDrag(dragEvent(6, 3, [5, 0]), context);
+    // A vertex added at the start of the line from outside
+    writeOutside('ln', [
+      [-10, 0],
+      [0, 0],
+      [10, 0],
+      [20, 0],
+    ]);
+    const expected = {
+      type: 'LineString',
+      coordinates: [
+        [-10, 0],
+        [0, 0],
+        [6, 3],
+        [10, 0],
+        [20, 0],
+      ],
+    };
+    expect(drawnOf('ln')).toEqual(expected);
+    handler.endDrag(context);
+    expect(documentOf('ln')).toEqual(expected);
+  });
+
+  it('adds the vertex of the last segment of a ring before its closing position', () => {
+    store.createFeature(square('sq', 0, 0));
+    grabMidpoint('sq', { ring: 0, index: 3 }, [0, 5]);
+    handler.updateDrag(dragEvent(-2, 5, [0, 5]), context);
+    handler.endDrag(context);
+
+    expect(documentOf('sq')).toEqual({
+      type: 'Polygon',
+      coordinates: [
+        [
+          [0, 0],
+          [10, 0],
+          [10, 10],
+          [0, 10],
+          [-2, 5],
+          [0, 0],
+        ],
+      ],
+    });
+  });
+});
+
+describe('a drag of a shared vertex', () => {
+  beforeEach(() => {
+    store.createFeature(square('a', 0, 0));
+    store.createFeature(square('b', 10, 0));
+    store.createFeature(square('c', 10, -10));
+    context.topology = { ...DEFAULT_TOPOLOGY_CONFIG, sharedVertexDrag: true };
+  });
+
+  /** The position of the vertex at (10, 0) of each square, by the feature */
+  function sharedAt(id: string, index: number): unknown {
+    const geometry = store.getFeature(id)?.geometry as { coordinates: number[][][] };
+    return geometry.coordinates[0][index];
+  }
+
+  it('writes the features that follow it in the same transaction, when it is let go of', () => {
+    grab('a', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]), context);
+    expect(changes).toEqual([]);
+    handler.endDrag(context);
+
+    expect(changes).toHaveLength(1);
+    expect(new Set(changes[0].features?.updated?.map((u) => u.id))).toEqual(
+      new Set(['a', 'b', 'c']),
+    );
+    expect(sharedAt('a', 1)).toEqual([11, 1]);
+    expect(sharedAt('b', 0)).toEqual([11, 1]);
+    expect(sharedAt('c', 3)).toEqual([11, 1]);
+  });
+
+  it('leaves out a feature that follows when it is deleted or locked, and goes on with the rest', () => {
+    grab('a', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]), context);
+    store.deleteFeature('b');
+    store.updateFeature('c', { locked: true });
+    changes = [];
+
+    expect(handler.isActive()).toBe(true);
+    // No vertex that follows is drawn any more
+    expect(store.getFollowedVertices()).toBeNull();
+    expect(drawnOf('c')).toEqual(documentOf('c'));
+    handler.endDrag(context);
+
+    expect(changes).toHaveLength(1);
+    expect(changes[0].features?.updated?.map((u) => u.id)).toEqual(['a']);
+    expect(sharedAt('a', 1)).toEqual([11, 1]);
+    expect(sharedAt('c', 3)).toEqual([10, 0]);
+    expect(store.getFollowedVertices()).toBeNull();
+  });
+
+  it('goes on with the features that follow when the feature grabbed is locked', () => {
+    grab('a', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]), context);
+    store.updateFeature('a', { locked: true });
+    changes = [];
+
+    expect(handler.isActive()).toBe(true);
+    expect(store.getDragState()?.activeVertex).toBeUndefined();
+    handler.endDrag(context);
+    expect(changes[0].features?.updated?.map((u) => u.id).sort()).toEqual(['b', 'c']);
+    expect(sharedAt('a', 1)).toEqual([10, 0]);
+    expect(sharedAt('b', 0)).toEqual([11, 1]);
+  });
+});

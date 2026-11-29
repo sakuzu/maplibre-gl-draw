@@ -43,7 +43,7 @@ export interface SharedVertexStore extends FeatureLockStore, LocalHiddenStore {
 /**
  * Geometry types eligible for the simultaneous movement of shared vertices
  *
- * They are kept identical to the types whose coordinates computeVertexMove can
+ * They are kept identical to the types whose vertices a drag of vertices can
  * move.
  */
 const VERTEX_MOVABLE_TYPES: ReadonlySet<string> = new Set<FeatureType>([

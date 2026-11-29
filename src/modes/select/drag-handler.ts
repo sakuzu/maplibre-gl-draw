@@ -27,8 +27,13 @@
  * the document holds it, and the write leaves it as it is (as it does a feature locked or
  * deleted meanwhile).
  *
- * The other kinds write in the middle: the record of the intermediate writes, for the commit or
- * the abort, is drag/intermediate-writes.ts.
+ * A drag of vertices and of a midpoint writes nothing while it goes on either: it is shown with a
+ * sketch that places the vertices it moves (drag/vertex.ts), which follows the document as it
+ * changes and is given up when nothing of it is left, and it writes once, when it is let go of,
+ * as the operation whose number it took when it started, announced by drag.ended before.
+ *
+ * The other kinds (the radius of a circle, an auxiliary handle) write in the middle: the record of
+ * the intermediate writes, for the commit or the abort, is drag/intermediate-writes.ts.
  */
 
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
@@ -148,9 +153,13 @@ export class SelectModeDragHandler {
     // edited as one).
     const selectedIds = getSelectedFeatureIds(store);
     // A drag that writes in the middle reads the features it writes when it starts: the edit
-    // being written in parts is applied to them first
-    for (const id of selectedIds) store.applyEditFirst?.(id);
-    if (hitResult.featureId !== undefined) store.applyEditFirst?.(hitResult.featureId);
+    // being written in parts is applied to them first. A drag of vertices writes nothing until
+    // it is let go of, and applies it then
+    const ofVertices = hitResult.type === 'vertex' || hitResult.type === 'midpoint';
+    if (!ofVertices) {
+      for (const id of selectedIds) store.applyEditFirst?.(id);
+      if (hitResult.featureId !== undefined) store.applyEditFirst?.(hitResult.featureId);
+    }
     const selectedFeatures = selectedIds
       .map((id) => store.getFeature(id))
       .filter((f): f is Feature => f !== undefined);
@@ -193,13 +202,16 @@ export class SelectModeDragHandler {
     this.writes.discard(store);
 
     switch (hitResult.type) {
-      case 'vertex':
-        this.begin(startVertexDrag(event, hitResult.featureId!, hitResult.vertexRef!, context));
+      case 'vertex': {
+        const drag = startVertexDrag(event, hitResult.featureId!, hitResult.vertexRef!, context);
+        if (drag) this.sketch(drag, context);
         break;
+      }
 
-      case 'midpoint':
-        this.begin(startMidpointDrag(event, hitResult.featureId!, hitResult.vertexRef!, store));
-        // For midpoint, the newly added vertex is afterIndex + 1 in the same part and same ring
+      case 'midpoint': {
+        const drag = startMidpointDrag(event, hitResult.featureId!, hitResult.vertexRef!, store);
+        if (!drag) break;
+        // For midpoint, the vertex added is drawn at afterIndex + 1 in the same part and ring
         store.setDragState({
           operation: 'midpoint',
           activeVertex: {
@@ -208,7 +220,9 @@ export class SelectModeDragHandler {
           },
           activeFeatureId: hitResult.featureId!,
         });
+        this.sketch(drag, context);
         break;
+      }
 
       case 'radius':
         this.begin(startRadiusDrag(hitResult.featureId!, store));

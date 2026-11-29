@@ -14,15 +14,10 @@
 import { describe, expect, it } from 'vitest';
 import type { FeatureCoordinates } from '../shared/types/model.js';
 import { coordinatesOf, geometryFromCoordinates } from '../shared/utils/coordinates.js';
+import { placeVertices, vertexPositionOf } from '../shared/utils/vertex-placements.js';
 import type { Coordinate, Feature, FeatureType, VertexRef } from '../store/types.js';
 import type { VertexState } from './vertex.js';
-import {
-  addVertex,
-  computeVertexMove,
-  deleteVertex,
-  sortVertexRefsForDeletion,
-  startVertexMove,
-} from './vertex.js';
+import { deleteVertex, sortVertexRefsForDeletion, startVertexMove } from './vertex.js';
 
 // --- Helpers ---
 
@@ -106,7 +101,38 @@ function moveVertices(
 ): FeatureCoordinates {
   const state = startVertexMove(feature, refs, START);
   expect(state).not.toBeNull();
-  return computeVertexMove(state as VertexState, delta, feature);
+  return movedVertices(state as VertexState, delta, feature);
+}
+
+/**
+ * The coordinates a drag of the vertices of `state` writes when the pointer moved from its start
+ * to `lngLat`: each vertex at its position at the start (`initialCoordinates`) moved as the
+ * pointer moved, placed on the geometry `feature` has
+ */
+function movedVertices(
+  state: VertexState,
+  lngLat: { lng: number; lat: number },
+  feature: Feature,
+): FeatureCoordinates {
+  const dx = lngLat.lng - state.startLngLat.lng;
+  const dy = lngLat.lat - state.startLngLat.lat;
+  const start = geometryFromCoordinates(feature.type, state.initialCoordinates);
+  const places = state.vertices.flatMap((vertex) => {
+    const at = vertexPositionOf(start, vertex);
+    return at ? [{ vertex, position: [at[0] + dx, at[1] + dy] }] : [];
+  });
+  return coordinatesOf({ geometry: placeVertices(feature.geometry, places) });
+}
+
+/**
+ * The coordinates a drag of the midpoint after `after` writes when it is let go of at `at`: a
+ * vertex added just before the vertex after the segment
+ */
+function addVertex(feature: Feature, after: VertexRef, at: Coordinate): FeatureCoordinates {
+  const vertex = { ...after, index: after.index + 1 };
+  return coordinatesOf({
+    geometry: placeVertices(feature.geometry, [{ vertex, position: at, added: true }]),
+  });
 }
 
 /**
@@ -528,7 +554,7 @@ describe('only part 0 is valid for a single geometry', () => {
       initialCoordinates: coordinatesOf(feature),
     };
 
-    expect(computeVertexMove(state, { lng: 5, lat: 5 }, feature)).toEqual([
+    expect(movedVertices(state, { lng: 5, lat: 5 }, feature)).toEqual([
       [0, 0],
       [10, 10],
     ]);
@@ -550,7 +576,7 @@ describe('only part 0 is valid for a single geometry', () => {
       initialCoordinates: coordinatesOf(feature),
     };
 
-    expect(computeVertexMove(state, { lng: 5, lat: 5 }, feature)).toEqual(coordinatesOf(feature));
+    expect(movedVertices(state, { lng: 5, lat: 5 }, feature)).toEqual(coordinatesOf(feature));
   });
 
   it('returns null for a deletion with part > 0', () => {

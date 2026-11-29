@@ -359,11 +359,14 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
     }
 
     // The vertices that follow along when a shared vertex is moved (raised only during a
-    // drag). The features that follow are not selected, so they are drawn separately from the
-    // selection UI.
+    // drag), on the features as they are drawn (the drag places those vertices). The features
+    // that follow are not selected, so they are drawn separately from the selection UI.
     renderFollowedVertices(
       store.getFollowedVertices?.() ?? null,
-      store,
+      {
+        getFeature: (id) => deps.drawn.over(store.getFeature(id)),
+        isHidden: (id) => store.isHidden(id),
+      },
       f.zoom,
       copy.projectionData,
       selectionUIDeps,
