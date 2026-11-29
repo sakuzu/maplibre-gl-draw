@@ -29,6 +29,7 @@ import {
   workDuring,
 } from '../../test-utils.js';
 import { TableLayerRenderer } from '../../view/layer/table-retained.js';
+import { Sketches } from '../../view/sketch/sketches.js';
 import { movingIdsOf } from '../../view/ui/selection-drag.js';
 import type { IdSet } from '../model.js';
 import { BULK_BATCH_MAX } from './bulk-edits.js';
@@ -507,6 +508,83 @@ describe(WORK_SCENES.releasePart, () => {
     }
     expectNotProportional((size) => perPart.get(size) ?? 0, 'the notifications of a part');
   }, 60_000);
+
+  /** The reads of the reader of the rows as drawn that a frame counts */
+  const ROW_READS = ['geometryOf', 'boxOf', 'indexedBox', 'numberOf'] as const;
+
+  /**
+   * A drag of a layer selected let go of, and the selection cleared at once: each part of its
+   * write, then one frame. What the frames after the parts do, per part: the rows the reader of
+   * the rows as drawn read, the objects made, and the features the sketches were asked about.
+   * Each feature written takes its time, so that the parts are as large at both sizes
+   */
+  const releaseWithoutSelection = measured(async (size: number) => {
+    const instance = instanceOf(size);
+    const { draw, counts } = instance;
+    draw.selection.set('layer', [draw.layers.list()[0].id]);
+    draw.options.update({ snapping: { enabled: false } });
+    settle(instance);
+    const at = pointOf(instance);
+    const drag = createSyntheticDrag(instance.engine);
+    drag.start(at);
+    drag.move([at[0] + 0.1, at[1]]);
+    instance.map.render();
+    const document = instance.engine.context.store;
+    const update = document.updateFeature.bind(document);
+    vi.spyOn(document, 'updateFeature').mockImplementation((...args) => {
+      clock += ROW_TIME;
+      return update(...args);
+    });
+    const renderer = instance.engine.customLayer.getTableRenderer();
+    if (!renderer) throw new Error('the instance draws no rows');
+    const rows = renderer.rowsRead;
+    let read = 0;
+    for (const name of ROW_READS) {
+      const own = rows[name] as (...args: unknown[]) => unknown;
+      vi.spyOn(rows, name).mockImplementation(function (this: unknown, ...args: unknown[]) {
+        read += 1;
+        return own.apply(this, args);
+      } as never);
+    }
+    const asked = vi.spyOn(Sketches.prototype, 'transformOf');
+    let done = false;
+    drag.end([at[0] + 0.1, at[1]]);
+    draw.selection.clear();
+    void draw.waitForWrites().then(() => {
+      done = true;
+    });
+    let parts = 0;
+    const frames = { read: 0, objects: 0, asked: 0 };
+    while (!done) {
+      if (parts > 1_000) throw new Error('the write did not end');
+      await vi.advanceTimersByTimeAsync(1);
+      parts += 1;
+      const before = { read, asked: asked.mock.calls.length };
+      frames.objects += workDuring(counts, () => instance.map.render()).objectsCreated;
+      frames.read += read - before.read;
+      frames.asked += asked.mock.calls.length - before.asked;
+    }
+    asked.mockRestore();
+    const moved = draw.features.list()[5].geometry as GeoJSON.Point;
+    if (moved.coordinates[0] === at[0]) throw new Error('the layer was not written');
+    return {
+      parts,
+      read: frames.read / parts,
+      objects: frames.objects / parts,
+      asked: frames.asked / parts,
+    };
+  });
+
+  it('reads as many rows as drawn, makes as many objects and asks the sketches as often in the frame after a part, with the selection cleared, for a layer of 10,000 features as for one of 1,000', async () => {
+    const small = await releaseWithoutSelection(WORK_SIZES.small);
+    const large = await releaseWithoutSelection(WORK_SIZES.large);
+    expect(large.parts).toBeGreaterThan(small.parts);
+    const of = (key: 'read' | 'objects' | 'asked') => (size: number) =>
+      (size === WORK_SIZES.small ? small : large)[key];
+    expectNotProportional(of('read'), 'the rows read through the reader of the rows as drawn');
+    expectNotProportional(of('objects'), 'the objects made');
+    expectNotProportional(of('asked'), 'the features the sketches were asked about');
+  }, 120_000);
 });
 
 describe(WORK_SCENES.receiveChange, () => {
