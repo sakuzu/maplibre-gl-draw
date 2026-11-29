@@ -1395,6 +1395,61 @@ export const DRAG_SCENES: readonly DragScene[] = DRAG_MAPS.flatMap((map) =>
 );
 
 // ============================================================================
+// A drag of a vertex and of a midpoint
+// ============================================================================
+
+/** The maps of the pictures of a drag of vertices: flat, on the terrain, and on the globe */
+export const VERTEX_DRAG_MAPS = ['flat', 'terrain', 'globe'] as const;
+
+/** What is dragged: a vertex of an area, and the midpoint of one of its edges */
+export const VERTEX_DRAG_KINDS = ['vertex', 'midpoint'] as const;
+
+export type VertexDragKindName = (typeof VERTEX_DRAG_KINDS)[number];
+
+/**
+ * A scene of a drag of vertices: the area `a`, selected, whose vertex or midpoint is dragged, and
+ * the area `b` beside it; where the pointer is pressed (on the vertex, or on the midpoint of the
+ * edge) and where it is let go of
+ */
+export interface VertexDragScene {
+  /** `vertex-drag/<map>/<kind>` */
+  readonly name: string;
+  readonly map: DragMapName;
+  readonly kind: VertexDragKindName;
+  readonly document: DrawDocument;
+  readonly selected: readonly string[];
+  readonly from: [number, number];
+  readonly to: [number, number];
+}
+
+/** The scene of a drag of a vertex or of a midpoint on a map */
+function vertexDragSceneOf(map: DragMapName, kind: VertexDragKindName): VertexDragScene {
+  const drag = dragSceneOf(map, 'area');
+  const { camera } = DRAG_MAP_SETUPS[map];
+  const unit = unitOf(camera);
+  const at = (dx: number, dy: number): [number, number] => [
+    camera.center[0] + dx * unit,
+    camera.center[1] + dy * unit,
+  ];
+  // The corner at the north-east of `a`, or the middle of its edge at the south
+  const from = kind === 'vertex' ? at(-1, 2) : at(-3, -2);
+  return {
+    name: `vertex-drag/${map}/${kind}`,
+    map,
+    kind,
+    document: drag.document,
+    selected: ['a'],
+    from,
+    to: [from[0] + 1.2 * unit, from[1] + (kind === 'vertex' ? 1 : -1.2) * unit],
+  };
+}
+
+/** The scenes of a drag of vertices: each kind on each map */
+export const VERTEX_DRAG_SCENES: readonly VertexDragScene[] = VERTEX_DRAG_MAPS.flatMap((map) =>
+  VERTEX_DRAG_KINDS.map((kind) => vertexDragSceneOf(map, kind)),
+);
+
+// ============================================================================
 // A rotation and a resize of the selection
 // ============================================================================
 

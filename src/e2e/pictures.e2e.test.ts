@@ -71,6 +71,8 @@ import {
   TERRAIN_EXAGGERATION,
   TRANSFORM_SCENES,
   type TransformScene,
+  VERTEX_DRAG_MAPS,
+  VERTEX_DRAG_SCENES,
 } from './picture-scenes.js';
 
 /** The frames the page draws at most before a picture, waiting for the drawing to finish */
@@ -982,6 +984,89 @@ for (const map of DRAG_MAPS) {
         expect(during).toBe(0);
         expect(after.changes).toBeGreaterThan(0);
         expect(after.geometry).not.toEqual(scene.document.features[0].geometry);
+        // It moved while it was dragged, and stays where it was drawn once written
+        expect(difference(dragged, still).pixels).toBeGreaterThan(0);
+        expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+      });
+    }
+  });
+}
+
+// ============================================================================
+// A drag of a vertex and of a midpoint
+// ============================================================================
+
+for (const map of VERTEX_DRAG_MAPS) {
+  describe(`the pictures of a drag of vertices on the ${map} map`, () => {
+    let page: Page;
+
+    beforeAll(async () => {
+      page = await openDragPage(map);
+    }, browserTimeout(90_000));
+
+    afterAll(async () => {
+      await page?.close();
+    });
+
+    for (const scene of VERTEX_DRAG_SCENES.filter((s) => s.map === map)) {
+      it(`${scene.name}: the vertices are drawn where their write lands them, while dragged`, {
+        timeout: browserTimeout(60_000),
+      }, async () => {
+        const still = await take(page, { document: scene.document, calls: [] });
+        await page.evaluate((selected) => {
+          const w = window as unknown as E2EWindow & { e2eChanges?: number };
+          w.draw.selection.set('feature', selected);
+          // The changes of the document from here on (counted once per page)
+          if (w.e2eChanges === undefined) {
+            w.draw.on('document.changed', () => {
+              w.e2eChanges = (w.e2eChanges ?? 0) + 1;
+            });
+          }
+          w.e2eChanges = 0;
+        }, scene.selected as string[]);
+        const [x0, y0] = await pagePointOf(page, scene.from);
+        const [x1, y1] = await pagePointOf(page, scene.to);
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        for (let i = 1; i <= 8; i++) {
+          await page.mouse.move(x0 + ((x1 - x0) * i) / 8, y0 + ((y1 - y0) * i) / 8);
+        }
+        const dragged = await capture(page);
+        const during = await page.evaluate(
+          () => (window as unknown as { e2eChanges: number }).e2eChanges,
+        );
+        await page.mouse.up();
+        await page.evaluate(() => (window as unknown as E2EWindow).draw.waitForWrites());
+        const written = await capture(page);
+        const after = await page.evaluate(() => {
+          const { draw } = window as unknown as E2EWindow;
+          return {
+            changes: (window as unknown as { e2eChanges: number }).e2eChanges,
+            geometry: draw.features.get('a')?.geometry as { coordinates: number[][][] },
+          };
+        });
+        if (OUT) {
+          await writePicture(OUT, `${scene.name}/dragged`, dragged);
+          await writePicture(OUT, `${scene.name}/written`, written);
+        }
+
+        const before = scene.document.features[0].geometry as { coordinates: number[][][] };
+        // Nothing is written while it is dragged, and the vertices once it is let go of: a vertex
+        // moved, or one vertex added
+        expect(during).toBe(0);
+        expect(after.changes).toBe(1);
+        expect(after.geometry.coordinates[0].length).toBe(
+          before.coordinates[0].length + (scene.kind === 'midpoint' ? 1 : 0),
+        );
+        if (scene.kind === 'vertex') {
+          // Only the vertex grabbed moved (not the whole area)
+          const moved = before.coordinates[0].filter(
+            (position, i) =>
+              JSON.stringify(position) !== JSON.stringify(after.geometry.coordinates[0][i]),
+          );
+          expect(moved).toHaveLength(1);
+        }
+        expect(after.geometry).not.toEqual(before);
         // It moved while it was dragged, and stays where it was drawn once written
         expect(difference(dragged, still).pixels).toBeGreaterThan(0);
         expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
