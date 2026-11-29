@@ -21,7 +21,7 @@
  * - Read-only in the middle gives the drag up
  */
 
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { summaryOfChange } from '../../api/impl/document-access/summary.js';
@@ -629,21 +629,23 @@ describe('the events of every kind of drag', () => {
 
 describe('what is left of the writes in the middle of a drag', () => {
   /** The files of the source, but the tests */
-  function sources(dir: string): string[] {
+  async function sources(dir: string): Promise<string[]> {
     const out: string[] = [];
-    for (const name of readdirSync(dir)) {
+    for (const name of await readdir(dir)) {
       const path = join(dir, name);
-      if (statSync(path).isDirectory()) out.push(...sources(path));
+      if ((await stat(path)).isDirectory()) out.push(...(await sources(path)));
       else if (name.endsWith('.ts') && !name.endsWith('.test.ts')) out.push(path);
     }
     return out;
   }
 
-  it('is nothing: no mark of an update in the middle, no discard of one, no record of them', () => {
+  it('is nothing: no mark of an update in the middle, no discard of one, no record of them', async () => {
     const root = join(import.meta.dirname, '..', '..');
-    const found = sources(root).filter((file) =>
-      /isIntermediate|abortIntermediateUpdates|IntermediateWrites/.test(readFileSync(file, 'utf8')),
-    );
+    const found: string[] = [];
+    for (const file of await sources(root)) {
+      const text = await readFile(file, 'utf8');
+      if (/isIntermediate|abortIntermediateUpdates|IntermediateWrites/.test(text)) found.push(file);
+    }
     expect(found).toEqual([]);
   });
 });

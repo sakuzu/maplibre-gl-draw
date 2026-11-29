@@ -141,7 +141,7 @@ describe('the shapes as they are drawn with a sketch of a patch', () => {
     expect(over?.style).toEqual({ strokeColor: '#ff0000' });
     // The row has the positions the patch gives, the number of them included
     expect(positionsOf(drawn, 'ln')).toEqual(
-      (twin.getFeature('ln')?.geometry as { coordinates: unknown }).coordinates,
+      ((twin.getFeature('ln') as Feature).geometry as { coordinates: unknown }).coordinates,
     );
     // The document is as it was
     expect(store.getFeature('ln')?.geometry).toEqual(LINE.geometry);
