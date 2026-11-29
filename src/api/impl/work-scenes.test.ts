@@ -546,7 +546,7 @@ describe(WORK_SCENES.releasePart, () => {
         return own.apply(this, args);
       } as never);
     }
-    const asked = vi.spyOn(Sketches.prototype, 'transformOf');
+    const asked = vi.spyOn(Sketches.prototype, 'drawnEditOf');
     let done = false;
     drag.end([at[0] + 0.1, at[1]]);
     draw.selection.clear();

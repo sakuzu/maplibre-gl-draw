@@ -386,7 +386,7 @@ describe('the shapes as they are drawn', () => {
       },
     });
     told.length = 0;
-    const read = vi.spyOn(sketches, 'transformOf');
+    const read = vi.spyOn(sketches, 'drawnEditOf');
     attached.swapped(version);
 
     // The rows of the group put in, each read once; those of the other layer are not read

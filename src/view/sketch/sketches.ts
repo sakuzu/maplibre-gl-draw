@@ -96,6 +96,16 @@ export type SketchEdit =
     };
 
 /**
+ * How a feature is drawn: moved by the operation of a sketch, or with vertices placed by the
+ * sketches of vertices
+ *
+ * @internal
+ */
+export type DrawnEdit =
+  | { readonly kind: 'transform'; readonly operation: TransformOperation }
+  | { readonly kind: 'placeVertices'; readonly places: readonly VertexPlace[] };
+
+/**
  * A sketch shown
  *
  * @internal
@@ -348,7 +358,23 @@ export class Sketches {
    */
   placesOf(featureId: string): readonly VertexPlace[] | null {
     const edit = this.#editOf(featureId);
-    if (edit?.kind !== 'placeVertices') return null;
+    return edit?.kind === 'placeVertices' ? this.#placesOf(featureId) : null;
+  }
+
+  /**
+   * How a feature is drawn: the operation of the sketch added last that names it (`transformOf`),
+   * or the vertices placed (`placesOf`); null when none names it, or when the write of that
+   * sketch wrote its geometry
+   */
+  drawnEditOf(featureId: string): DrawnEdit | null {
+    const edit = this.#editOf(featureId);
+    if (!edit) return null;
+    if (edit.kind === 'transform') return { kind: 'transform', operation: edit.operation };
+    return { kind: 'placeVertices', places: this.#placesOf(featureId) };
+  }
+
+  /** The vertices of a feature placed by every sketch of vertices that names it */
+  #placesOf(featureId: string): readonly VertexPlace[] {
     let out: VertexPlace[] | null = null;
     let only: readonly VertexPlace[] | null = null;
     for (const entry of this.#entries) {
@@ -365,7 +391,7 @@ export class Sketches {
         out.push(place);
       }
     }
-    return out ?? only;
+    return out ?? only ?? [];
   }
 
   /**

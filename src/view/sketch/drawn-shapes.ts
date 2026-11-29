@@ -66,7 +66,7 @@ import {
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
 import type { Feature, StoreChange, TransformOperation } from '../../store/types.js';
-import type { Sketches, SketchMembers } from './sketches.js';
+import type { DrawnEdit, Sketches, SketchMembers } from './sketches.js';
 
 /**
  * The shapes as they are drawn, for one instance
@@ -430,35 +430,27 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   /** The readers of the rows as drawn, one per reader of the rows */
   const readers = new WeakMap<DrawnRows, DrawnRows>();
 
-  /** The operation a row is drawn with (null for none, and for a locked row) */
+  /**
+   * How a row is drawn: moved by the operation of a sketch, or with vertices placed (null for
+   * none, and for a locked row)
+   */
+  const editOfRow = (reader: DrawnRows, group: RowGroup, row: number): DrawnEdit | null => {
+    if (sketches.empty) return null;
+    const ref = reader.refOf(group, row);
+    const id = reader.idOf(ref);
+    const edit = id === undefined ? null : sketches.drawnEditOf(id);
+    return edit && !isRowLocked(ref) ? edit : null;
+  };
+
+  /** The operation a row is drawn with (null for none, for a locked row, and for vertices placed) */
   const operationOfRow = (
     reader: DrawnRows,
     group: RowGroup,
     row: number,
   ): TransformOperation | null => {
-    if (sketches.empty) return null;
-    const ref = reader.refOf(group, row);
-    const id = reader.idOf(ref);
-    const operation = id === undefined ? null : sketches.transformOf(id);
-    return operation && !isRowLocked(ref) ? operation : null;
+    const edit = editOfRow(reader, group, row);
+    return edit?.kind === 'transform' ? edit.operation : null;
   };
-
-  /** The vertices a row is drawn with placed (null for none, and for a locked row) */
-  const placesOfRow = (
-    reader: DrawnRows,
-    group: RowGroup,
-    row: number,
-  ): readonly VertexPlace[] | null => {
-    if (sketches.empty) return null;
-    const ref = reader.refOf(group, row);
-    const id = reader.idOf(ref);
-    const places = id === undefined ? null : sketches.placesOf(id);
-    return places && !isRowLocked(ref) ? places : null;
-  };
-
-  /** Whether a sketch draws a row otherwise than the document holds it */
-  const isSketchedRow = (reader: DrawnRows, group: RowGroup, row: number): boolean =>
-    operationOfRow(reader, group, row) !== null || placesOfRow(reader, group, row) !== null;
 
   /** The operation a feature is drawn with (null for none, and for a locked feature) */
   const operationOfFeature = (feature: Feature): TransformOperation | null => {
@@ -596,7 +588,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     countWork(counts, 'objectsCreated', 1);
     for (const group of version.groups ?? []) {
       for (let row = 0; row < group.data.length; row++) {
-        if (!isSketchedRow(reader, group, row)) continue;
+        if (!editOfRow(reader, group, row)) continue;
         const place = reader.placeOf(reader.refOf(group, row));
         const write = place && rowWriteOf(reader, group, row, sketches.addsVertices);
         if (write) addWrite(out, place.layerId, write);
@@ -632,12 +624,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     > = {
       geometryOf(group, row) {
         const geometry = reader.geometryOf(group, row);
-        if (!geometry || sketches.empty) return geometry;
-        const operation = operationOfRow(reader, group, row);
-        if (operation)
-          return movedRow(reader, group, row, geometry, operation)?.geometry ?? geometry;
-        const places = placesOfRow(reader, group, row);
-        return places ? placedRowGeometry(geometry, places, counts) : geometry;
+        const edit = geometry ? editOfRow(reader, group, row) : null;
+        if (!geometry || !edit) return geometry;
+        if (edit.kind === 'placeVertices') return placedRowGeometry(geometry, edit.places, counts);
+        return movedRow(reader, group, row, geometry, edit.operation)?.geometry ?? geometry;
       },
       // A field the type of the row declares, with its value after when the write would write it
       numberOf(group, row, key) {
@@ -651,7 +641,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         return moved && at >= 0 ? moved.values[at] : reader.numberOf(group, row, key);
       },
       boxOf(group, row, out) {
-        if (!isSketchedRow(reader, group, row)) return reader.boxOf(group, row, out);
+        if (!editOfRow(reader, group, row)) return reader.boxOf(group, row, out);
         const geometry = drawn.geometryOf(group, row);
         return geometry !== undefined && boxOfGeometry(geometry, out);
       },
@@ -659,13 +649,13 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       // row compared with a view by its box is compared where it is drawn
       indexedBox(group, row, out) {
         if (!reader.indexedBox(group, row, out)) return false;
-        const operation = operationOfRow(reader, group, row);
-        if (operation) {
-          moveBox(operation, fieldsOfRow(reader, group, row), out, counts);
+        const edit = editOfRow(reader, group, row);
+        if (edit?.kind === 'transform') {
+          moveBox(edit.operation, fieldsOfRow(reader, group, row), out, counts);
           return true;
         }
         // The box of the index with the positions the vertices are placed at
-        for (const { position } of placesOfRow(reader, group, row) ?? []) {
+        for (const { position } of edit?.places ?? []) {
           if (position[0] < out[0]) out[0] = position[0];
           if (position[1] < out[1]) out[1] = position[1];
           if (position[0] > out[2]) out[2] = position[0];
