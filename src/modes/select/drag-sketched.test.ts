@@ -195,7 +195,7 @@ function start(hit: HandleHitResult, ids: string[], from: Coordinate): void {
 /** The operation the sketch of the drag shows */
 function shown(): TransformOperation {
   const [sketch] = parts.sketches.list();
-  if (!sketch) throw new Error('no sketch');
+  if (sketch?.edit.kind !== 'transform') throw new Error('no sketch of a move');
   return sketch.edit.operation;
 }
 

@@ -17,9 +17,14 @@
  * write would leave as it is (a value after that is not a finite number, or a feature locked by
  * itself, by its group or by its layer) is drawn as the document holds it. Whether a feature a
  * sketch names is drawn moved (`isMoving`: not written yet, nor locked) is answered here and
- * nowhere else: snapping leaves those features out by it. The locks are read from the document as
- * the assembly gives them (by the reference of a row, or of a feature), and the sketches do not
- * know them. What writes reads the document.
+ * nowhere else: snapping leaves those features out by it. A feature a sketch of vertices names is
+ * drawn with the geometry the document holds, its vertices placed as the placements say
+ * (`shared/utils/vertex-placements.ts`, the rules the drag of the vertices writes them with), and
+ * as the document holds it when it is locked; it is not drawn moved (`isMoving`), so snapping
+ * keeps it, its vertices and its edges read where they are drawn (`placed` names those features,
+ * which the spatial index of the document may not find where they are drawn). The locks are read
+ * from the document as the assembly gives them (by the reference of a row, or of a feature), and
+ * the sketches do not know them. What writes reads the document.
  *
  * When a sketch changes, and when a change of the document may lock or unlock features a sketch
  * names (it updates one of them, which may take its own lock or move to or out of a locked group
@@ -47,12 +52,14 @@ import {
   withField,
 } from '../../shared/transform-fields.js';
 import { setView } from '../../shared/utils/set-view.js';
+import { placeVertices, type VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import {
   type DrawnRows,
   type GroupVersion,
   type InPlaceRowWrite,
   movedRowGeometry,
+  placedRowGeometry,
   ROW_WRITE_GEOMETRY,
   ROW_WRITE_VALUES,
   type RowGeometryAt,
@@ -82,8 +89,17 @@ export interface DrawnShapes {
   isMoving(id: string): boolean;
   /** The features a sketch draws moved (`isMoving`), read as a set when it is asked */
   readonly moving: ReadonlySet<string>;
-  /** Tells `listener` the features whose drawing a sketch changed */
-  subscribe(listener: (features: Iterable<string>) => void): () => void;
+  /**
+   * The features a sketch of vertices draws with vertices placed (not written, not locked), each
+   * once, read when they are iterated: where they are drawn, the spatial index of the document
+   * may not find them
+   */
+  placed(): Iterable<string>;
+  /**
+   * Tells `listener` the features whose drawing a sketch changed, and whether their shapes may
+   * have changed (the number of their positions)
+   */
+  subscribe(listener: (features: Iterable<string>, reshaped: boolean) => void): () => void;
   /**
    * Reads a change of the document, once the sketches have read what their writes wrote in it
    * (`connectSketchWrites` calls both, in this order): the features a sketch names whose locks it
@@ -284,6 +300,22 @@ function movedFeature(
   return { ...feature, geometry, properties: changed };
 }
 
+/**
+ * A feature with vertices placed (`shared/utils/vertex-placements.ts`): its geometry with the
+ * vertices placed, or the feature itself when no placement is there
+ */
+function placedFeature(
+  feature: Feature,
+  places: readonly VertexPlace[],
+  counts: WorkCounts | undefined,
+): Feature {
+  const geometry = placeVertices(feature.geometry, places);
+  if (geometry === feature.geometry) return feature;
+  // The feature and its geometry
+  countWork(counts, 'objectsCreated', 2);
+  return { ...feature, geometry };
+}
+
 /** The number of positions of a row */
 function positionCount({ reader, at }: RowGeometryAt): number {
   return reader.depth === 0 ? 1 : reader.vertexStart(at + 1) - reader.vertexStart(at);
@@ -320,16 +352,16 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   /** The features as drawn, kept while the sketches draw as they did */
   const drawnFeatures = new WeakMap<Feature, { revision: number; feature: Feature }>();
   /** Who is told the features whose drawing changed */
-  const listeners = new Set<(features: Iterable<string>) => void>();
+  const listeners = new Set<(features: Iterable<string>, reshaped: boolean) => void>();
   /** Stops listening to the sketches (null while no one listens) */
   let stopListening: (() => void) | null = null;
   /** Changes with every change of the document that may change the locks of what they name */
   let lockChanges = 0;
 
   /** Tells the listeners the features `features` lists (read anew by each, no copy is made) */
-  const told = (features: () => Iterator<string>): void => {
+  const told = (features: () => Iterator<string>, reshaped: boolean): void => {
     const ids: Iterable<string> = { [Symbol.iterator]: features };
-    for (const listener of listeners) listener(ids);
+    for (const listener of listeners) listener(ids, reshaped);
   };
 
   /**
@@ -340,7 +372,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
    */
   function* lockedBy(change: StoreChange): IterableIterator<string> {
     for (const { id } of change.features?.updated ?? []) {
-      if (sketches.transformOf(id)) yield id;
+      if (sketches.draws(id)) yield id;
     }
     for (const { id, group, previous } of change.groups?.updated ?? []) {
       if (group.locked !== previous.locked) yield* namedOf('group', id);
@@ -356,7 +388,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       has: (other) => other === id,
       iterate: () => [id][Symbol.iterator](),
     });
-    for (const feature of members.iterate()) if (sketches.transformOf(feature)) yield feature;
+    for (const feature of members.iterate()) if (sketches.draws(feature)) yield feature;
   }
 
   /**
@@ -370,16 +402,21 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     const first = lockedBy(change).next();
     if (first.done) return;
     lockChanges++;
-    told(() => lockedBy(change));
+    // A feature drawn with a vertex added has another number of positions locked
+    told(() => lockedBy(change), sketches.addsVertices);
   };
 
   /**
    * Tells `listener` the features whose drawing changed: listens to the sketches while someone
    * listens (the changes of the document are given to `readChange`)
    */
-  const subscribe = (listener: (features: Iterable<string>) => void): (() => void) => {
+  const subscribe = (
+    listener: (features: Iterable<string>, reshaped: boolean) => void,
+  ): (() => void) => {
     listeners.add(listener);
-    stopListening ??= sketches.subscribe((features) => told(() => features[Symbol.iterator]()));
+    stopListening ??= sketches.subscribe((features, reshaped) =>
+      told(() => features[Symbol.iterator](), reshaped),
+    );
     return () => {
       listeners.delete(listener);
       if (listeners.size > 0 || !stopListening) return;
@@ -406,10 +443,40 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return operation && !isRowLocked(ref) ? operation : null;
   };
 
+  /** The vertices a row is drawn with placed (null for none, and for a locked row) */
+  const placesOfRow = (
+    reader: DrawnRows,
+    group: RowGroup,
+    row: number,
+  ): readonly VertexPlace[] | null => {
+    if (sketches.empty) return null;
+    const ref = reader.refOf(group, row);
+    const id = reader.idOf(ref);
+    const places = id === undefined ? null : sketches.placesOf(id);
+    return places && !isRowLocked(ref) ? places : null;
+  };
+
+  /** Whether a sketch draws a row otherwise than the document holds it */
+  const isSketchedRow = (reader: DrawnRows, group: RowGroup, row: number): boolean =>
+    operationOfRow(reader, group, row) !== null || placesOfRow(reader, group, row) !== null;
+
   /** The operation a feature is drawn with (null for none, and for a locked feature) */
   const operationOfFeature = (feature: Feature): TransformOperation | null => {
     const operation = sketches.transformOf(feature.id);
     return operation && !isFeatureLocked(feature) ? operation : null;
+  };
+
+  /** The vertices a feature is drawn with placed (null for none, and for a locked feature) */
+  const placesOfFeature = (feature: Feature): readonly VertexPlace[] | null => {
+    const places = sketches.placesOf(feature.id);
+    return places && !isFeatureLocked(feature) ? places : null;
+  };
+
+  /** Whether a sketch draws a feature with vertices placed */
+  const isPlaced = (id: string): boolean => {
+    if (sketches.empty || !sketches.placesOf(id)) return false;
+    const ref = rowOf(id);
+    return ref === undefined || !isRowLocked(ref);
   };
 
   /** Whether a sketch draws a feature moved */
@@ -459,7 +526,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
    * A row as one whose positions were written, with the fields its type declares (null for a row
    * without a geometry)
    */
-  const rowWriteOf = (reader: DrawnRows, group: RowGroup, row: number): InPlaceRowWrite | null => {
+  const rowWriteOf = (
+    reader: DrawnRows,
+    group: RowGroup,
+    row: number,
+    reshaped: boolean,
+  ): InPlaceRowWrite | null => {
     const geometry = reader.geometryOf(group, row);
     if (!geometry) return null;
     const fields = fieldsOfRow(reader, group, row);
@@ -469,7 +541,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       row,
       handle: reader.refOf(group, row),
       what: keys.length > 0 ? ROW_WRITE_GEOMETRY | ROW_WRITE_VALUES : ROW_WRITE_GEOMETRY,
-      sameShape: true,
+      sameShape: !reshaped,
       from: 0,
       to: positionCount(geometry),
       keys,
@@ -496,6 +568,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const rowWritesOf = (
     reader: DrawnRows,
     features: Iterable<string>,
+    reshaped: boolean,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
     countWork(counts, 'objectsCreated', 1);
@@ -503,7 +576,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       const ref = reader.refOfId(id);
       const place = ref === undefined ? undefined : reader.placeOf(ref);
       if (!place) continue;
-      const write = rowWriteOf(reader, place.group, place.row);
+      const write = rowWriteOf(reader, place.group, place.row, reshaped);
       if (write) addWrite(out, place.layerId, write);
     }
     return out;
@@ -523,9 +596,9 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     countWork(counts, 'objectsCreated', 1);
     for (const group of version.groups ?? []) {
       for (let row = 0; row < group.data.length; row++) {
-        if (!operationOfRow(reader, group, row)) continue;
+        if (!isSketchedRow(reader, group, row)) continue;
         const place = reader.placeOf(reader.refOf(group, row));
-        const write = place && rowWriteOf(reader, group, row);
+        const write = place && rowWriteOf(reader, group, row, sketches.addsVertices);
         if (write) addWrite(out, place.layerId, write);
       }
     }
@@ -535,6 +608,11 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   /** The features the sketches name that are drawn moved, each once */
   function* drawnTargets(): IterableIterator<string> {
     for (const id of sketches.targets()) if (isMoving(id)) yield id;
+  }
+
+  /** The features the sketches of vertices name that are drawn with vertices placed, each once */
+  function* placedTargets(): IterableIterator<string> {
+    for (const id of sketches.placedTargets()) if (isPlaced(id)) yield id;
   }
 
   const rowsAsDrawn = (reader: DrawnRows): DrawnRows => {
@@ -554,9 +632,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     > = {
       geometryOf(group, row) {
         const geometry = reader.geometryOf(group, row);
-        const operation = geometry ? operationOfRow(reader, group, row) : null;
-        if (!geometry || !operation) return geometry;
-        return movedRow(reader, group, row, geometry, operation)?.geometry ?? geometry;
+        if (!geometry || sketches.empty) return geometry;
+        const operation = operationOfRow(reader, group, row);
+        if (operation)
+          return movedRow(reader, group, row, geometry, operation)?.geometry ?? geometry;
+        const places = placesOfRow(reader, group, row);
+        return places ? placedRowGeometry(geometry, places, counts) : geometry;
       },
       // A field the type of the row declares, with its value after when the write would write it
       numberOf(group, row, key) {
@@ -570,7 +651,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         return moved && at >= 0 ? moved.values[at] : reader.numberOf(group, row, key);
       },
       boxOf(group, row, out) {
-        if (!operationOfRow(reader, group, row)) return reader.boxOf(group, row, out);
+        if (!isSketchedRow(reader, group, row)) return reader.boxOf(group, row, out);
         const geometry = drawn.geometryOf(group, row);
         return geometry !== undefined && boxOfGeometry(geometry, out);
       },
@@ -579,14 +660,25 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       indexedBox(group, row, out) {
         if (!reader.indexedBox(group, row, out)) return false;
         const operation = operationOfRow(reader, group, row);
-        if (!operation) return true;
-        moveBox(operation, fieldsOfRow(reader, group, row), out, counts);
+        if (operation) {
+          moveBox(operation, fieldsOfRow(reader, group, row), out, counts);
+          return true;
+        }
+        // The box of the index with the positions the vertices are placed at
+        for (const { position } of placesOfRow(reader, group, row) ?? []) {
+          if (position[0] < out[0]) out[0] = position[0];
+          if (position[1] < out[1]) out[1] = position[1];
+          if (position[0] > out[2]) out[2] = position[0];
+          if (position[1] > out[3]) out[3] = position[1];
+        }
         return true;
       },
       onRowsWritten(listener) {
         const stopWrites = reader.onRowsWritten(listener);
         rowListeners.add(listener);
-        stopShapes ??= subscribe((features) => tell(rowWritesOf(reader, features)));
+        stopShapes ??= subscribe((features, reshaped) =>
+          tell(rowWritesOf(reader, features, reshaped)),
+        );
         return () => {
           stopWrites();
           rowListeners.delete(listener);
@@ -628,16 +720,20 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     over<F extends Feature | undefined>(feature: F): F {
       if (!feature || sketches.empty) return feature;
       const operation = operationOfFeature(feature);
-      if (!operation) return feature;
+      const places = operation ? null : placesOfFeature(feature);
+      if (!operation && !places) return feature;
       const kept = drawnFeatures.get(feature);
       if (kept?.revision === revision()) return kept.feature as F;
-      const moved = movedFeature(feature, operation, fieldsOf(feature.type, feature.id), counts);
-      drawnFeatures.set(feature, { revision: revision(), feature: moved });
-      return moved as F;
+      const drawn = operation
+        ? movedFeature(feature, operation, fieldsOf(feature.type, feature.id), counts)
+        : placedFeature(feature, places as readonly VertexPlace[], counts);
+      drawnFeatures.set(feature, { revision: revision(), feature: drawn });
+      return drawn as F;
     },
     subscribe,
     readChange,
     isMoving,
     moving: setView(isMoving, drawnTargets),
+    placed: () => ({ [Symbol.iterator]: placedTargets }),
   };
 }

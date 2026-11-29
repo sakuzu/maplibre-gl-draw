@@ -48,7 +48,8 @@ describe('the sketches', () => {
     sketches.put({ id: 's', edit: { kind: 'transform', target, operation: move(1) } });
 
     expect(sketches.transformOf('b')).toEqual(move(1));
-    expect(sketches.get('s')?.edit.target).toBe(target);
+    const edit = sketches.get('s')?.edit;
+    expect(edit?.kind === 'transform' ? edit.target : null).toBe(target);
   });
 
   it('tell the features whose drawing changed, those of the target before included', () => {

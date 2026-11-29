@@ -57,6 +57,8 @@ import {
   type TableWorkBudget,
 } from '@sakuzu/kasane/render';
 import type { FeatureStyle } from '../../shared/types/model.js';
+import type { VertexPlace } from '../../shared/utils/vertex-placements.js';
+import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { BoundingBox } from '../types.js';
 import type { StoreDocument } from './document.js';
@@ -462,20 +464,12 @@ function deltaInsertsOf(table: RowTable): DeltaInsert[] {
   }
 }
 
-/**
- * The geometry of a row of a form with its positions moved: a form of one row whose points are a
- * copy of those of the row, moved by `move` in place (as many points as the row has, with the
- * values of the dimensions of the form, `stride` values each), read at its row 0. The objects made
- * are added to `counts`
- *
- * @internal
- */
-export function movedRowGeometry(
-  { reader, at }: RowGeometryAt,
-  move: (coords: Float64Array, stride: number) => void,
-  counts?: WorkCounts,
-): RowGeometryAt {
-  // The offsets of the row level by level, from 0, and the run of its points
+/** The offsets of a row level by level, from 0, and the run of its points */
+function ownOffsetsOf({ reader, at }: RowGeometryAt): {
+  offsets: Int32Array[];
+  from: number;
+  to: number;
+} {
   const offsets: Int32Array[] = [];
   let from = at;
   let to = at + 1;
@@ -487,12 +481,152 @@ export function movedRowGeometry(
     from = first;
     to = level[to];
   }
+  return { offsets, from, to };
+}
+
+/**
+ * The geometry of a row of a form with its positions moved: a form of one row whose points are a
+ * copy of those of the row, moved by `move` in place (as many points as the row has, with the
+ * values of the dimensions of the form, `stride` values each), read at its row 0. The objects made
+ * are added to `counts`
+ *
+ * @internal
+ */
+export function movedRowGeometry(
+  geometry: RowGeometryAt,
+  move: (coords: Float64Array, stride: number) => void,
+  counts?: WorkCounts,
+): RowGeometryAt {
+  const { reader } = geometry;
+  const { offsets, from, to } = ownOffsetsOf(geometry);
   const { stride } = reader;
   const coords = reader.coords.slice(from * stride, to * stride);
   move(coords, stride);
   const form = { type: reader.type, coords, dimensions: reader.dimensions, offsets };
   // Its offsets level by level and their list, its positions, the form, its reader and the row
   countWork(counts, 'objectsCreated', reader.offsets.length + 5);
+  return { reader: new ShapeFormReader(form, 1), at: 0 };
+}
+
+/** The types of geometry whose members are parts of their own (one ring each) */
+const PART_PER_LIST: ReadonlySet<string> = new Set(['MultiPoint', 'MultiLineString']);
+/** The types of geometry whose rings are closed */
+const CLOSED_RING_TYPES: ReadonlySet<string> = new Set(['Polygon', 'MultiPolygon']);
+
+/**
+ * Where the positions of a ring of a row of its own form (`ownOffsetsOf`) are: `[from, to)`, and
+ * the place of the ring in the offsets of its positions (the last level; -1 for a form without
+ * one), or null for a ring that is not there. The part and the ring are those of a `VertexRef`
+ */
+function ringRunOf(
+  type: string,
+  offsets: readonly Int32Array[],
+  part: number,
+  ring: number,
+): [number, number, number] | null {
+  if (part < 0 || ring < 0) return null;
+  switch (offsets.length) {
+    case 0:
+      return part === 0 && ring === 0 ? [0, 1, -1] : null;
+    case 1: {
+      const n = offsets[0][1];
+      if (PART_PER_LIST.has(type)) return ring === 0 && part < n ? [part, part + 1, -1] : null;
+      return part === 0 && ring === 0 ? [0, n, 0] : null;
+    }
+    case 2: {
+      const lists = offsets[0][1];
+      const list = PART_PER_LIST.has(type) ? (ring === 0 ? part : -1) : part === 0 ? ring : -1;
+      if (list < 0 || list >= lists) return null;
+      return [offsets[1][list], offsets[1][list + 1], list];
+    }
+    default: {
+      const parts = offsets[0][1];
+      if (part >= parts) return null;
+      const r = offsets[1][part] + ring;
+      if (r >= offsets[1][part + 1]) return null;
+      return [offsets[2][r], offsets[2][r + 1], r];
+    }
+  }
+}
+
+/**
+ * The geometry of a row with vertices placed, by the rules of `shared/utils/vertex-placements.ts`
+ * (the same as `placeVertices` puts them on a GeoJSON geometry): each vertex named put at its
+ * position (the values past the longitude and the latitude kept; the first and the last positions
+ * of a closed ring of a polygon are one vertex), and each vertex added put just before the vertex
+ * it names (its values past the longitude and the latitude NaN). A form of one row read at its row
+ * 0, or the geometry itself when no placement is there. The objects made are added to `counts`
+ *
+ * @internal
+ */
+export function placedRowGeometry(
+  geometry: RowGeometryAt,
+  places: readonly VertexPlace[],
+  counts?: WorkCounts,
+): RowGeometryAt {
+  const { reader } = geometry;
+  const { type, stride } = reader;
+  const { offsets, from, to } = ownOffsetsOf(geometry);
+  const source = reader.coords;
+  const moved: { at: number; place: VertexPlace }[] = [];
+  const added: { ring: number; at: number; place: VertexPlace }[] = [];
+  const closed = CLOSED_RING_TYPES.has(type);
+  for (const place of places) {
+    const run = ringRunOf(type, offsets, getVertexPart(place.vertex), place.vertex.ring);
+    if (!run) continue;
+    const length = run[1] - run[0];
+    const { index } = place.vertex;
+    if (place.added) {
+      // A point and the points of a MultiPoint have no segment
+      if (run[2] < 0) continue;
+      if (index < 0 || index > length) continue;
+      added.push({ ring: run[2], at: run[0] + index, place });
+      continue;
+    }
+    if (index < 0 || index >= length) continue;
+    moved.push({ at: run[0] + index, place });
+    const first = (from + run[0]) * stride;
+    const last = (from + run[1] - 1) * stride;
+    const isClosed =
+      closed &&
+      length >= 2 &&
+      source[first] === source[last] &&
+      source[first + 1] === source[last + 1];
+    if (isClosed && (index === 0 || index === length - 1)) {
+      moved.push({ at: index === 0 ? run[1] - 1 : run[0], place });
+    }
+  }
+  // Its offsets level by level and their list, the placements read
+  countWork(counts, 'objectsCreated', reader.offsets.length + 3);
+  if (moved.length === 0 && added.length === 0) return geometry;
+  const count = to - from;
+  const coords = new Float64Array((count + added.length) * stride);
+  coords.set(source.subarray(from * stride, to * stride));
+  for (const { at, place } of moved) {
+    coords[at * stride] = place.position[0];
+    coords[at * stride + 1] = place.position[1];
+  }
+  if (added.length > 0) {
+    // The vertices added from the last to the first, so that the places named stay those of the
+    // row before
+    added.sort((a, b) => b.at - a.at);
+    let end = count;
+    for (const { at, place } of added) {
+      coords.copyWithin((at + 1) * stride, at * stride, end * stride);
+      coords.fill(Number.NaN, at * stride, (at + 1) * stride);
+      coords[at * stride] = place.position[0];
+      coords[at * stride + 1] = place.position[1];
+      end++;
+    }
+    // The positions of the rings past each vertex added start later by one
+    const positions = offsets[offsets.length - 1];
+    for (const { ring } of added) {
+      for (let k = ring + 1; k < positions.length; k++) positions[k]++;
+    }
+  }
+  const form = { type, coords, dimensions: reader.dimensions, offsets };
+  // Its positions, the form, its reader and the row
+  countWork(counts, 'objectsCreated', 4);
   return { reader: new ShapeFormReader(form, 1), at: 0 };
 }
 

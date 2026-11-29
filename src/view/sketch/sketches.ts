@@ -23,14 +23,22 @@
  *   reads nothing of it. Which features a group or a layer holds is read from the document
  *   (`SketchMembers`); nothing else of the document is read here.
  *
+ * - A sketch of vertices places vertices of features (`placeVertices`): its features are those
+ *   its placements name. When the sketch added last that names a feature places vertices, every
+ *   placement of the sketches of vertices that name it is applied (for one vertex, the one added
+ *   last), whatever sketches they come from.
+ *
  * The listeners are told the features whose drawing changed, each time a sketch is added,
- * replaced or removed.
+ * replaced or removed, and whether their shapes may have changed (a vertex added drawn, or no
+ * longer drawn).
  *
  * @internal
  */
 
 import type { IdSet } from '../../api/model.js';
 import type { Selection, TransformOperation } from '../../shared/types/model.js';
+import type { VertexPlace, VertexPlacement } from '../../shared/utils/vertex-placements.js';
+import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 
 /**
  * The features a selection of this client names, as the drag of the select mode moves them: the
@@ -71,14 +79,21 @@ export type SketchMembers = (
 /**
  * How a sketch draws its features: moved, turned or scaled as the operation says, as
  * `features.translate`, `rotate` and `scale` would write them, with the built-in computation
+ * (`transform`); or with vertices put at other positions, or added (`placeVertices`), on the
+ * geometry the document holds at every draw (`shared/utils/vertex-placements.ts`)
  *
  * @internal
  */
-export interface SketchEdit {
-  readonly kind: 'transform';
-  readonly target: SketchTarget;
-  readonly operation: TransformOperation;
-}
+export type SketchEdit =
+  | {
+      readonly kind: 'transform';
+      readonly target: SketchTarget;
+      readonly operation: TransformOperation;
+    }
+  | {
+      readonly kind: 'placeVertices';
+      readonly vertices: readonly VertexPlacement[];
+    };
 
 /**
  * A sketch shown
@@ -115,7 +130,9 @@ export interface SketchInput {
 interface Entry {
   sketch: Sketch;
   /** The target as given (the same target given again is not read again) */
-  given: SketchTarget;
+  given: SketchTarget | readonly VertexPlacement[];
+  /** The placements of a sketch of vertices, by their features (null for another sketch) */
+  places: ReadonlyMap<string, readonly VertexPlace[]> | null;
   /** The IDs of the target */
   ids: TargetSet;
   /** The number of the operation whose changes write it (none for none) */
@@ -125,11 +142,12 @@ interface Entry {
 }
 
 /**
- * Who is told the features whose drawing changed
+ * Who is told the features whose drawing changed, and whether their shapes may have changed (the
+ * number of their positions: a vertex added drawn, or no longer drawn)
  *
  * @internal
  */
-export type SketchesListener = (features: Iterable<string>) => void;
+export type SketchesListener = (features: Iterable<string>, reshaped: boolean) => void;
 
 /** No feature */
 const NO_FEATURES: TargetSet = Object.freeze({
@@ -151,6 +169,37 @@ function setOf(target: SketchTarget, members: SketchMembers): TargetSet {
   if (selected.type === 'feature') return selected.ids;
   if (selected.type === null) return NO_FEATURES;
   return members(selected.type, selected.ids);
+}
+
+/** The placements of a sketch of vertices by their features */
+function placesOf(vertices: readonly VertexPlacement[]): Map<string, VertexPlace[]> {
+  const out = new Map<string, VertexPlace[]>();
+  for (const placement of vertices) {
+    const list = out.get(placement.featureId);
+    if (list) list.push(placement);
+    else out.set(placement.featureId, [placement]);
+  }
+  return out;
+}
+
+/** What a sketch draws: its target, or the features of its placements */
+function givenOf(edit: SketchEdit): SketchTarget | readonly VertexPlacement[] {
+  return edit.kind === 'transform' ? edit.target : edit.vertices;
+}
+
+/** Whether a sketch draws a vertex added (the shapes it draws have more positions) */
+function addsVertices(edit: SketchEdit | undefined): boolean {
+  return edit?.kind === 'placeVertices' && edit.vertices.some((placement) => placement.added);
+}
+
+/** Whether two placements name the same vertex in the same way */
+function samePlace(a: VertexPlace, b: VertexPlace): boolean {
+  return (
+    getVertexPart(a.vertex) === getVertexPart(b.vertex) &&
+    a.vertex.ring === b.vertex.ring &&
+    a.vertex.index === b.vertex.index &&
+    (a.added === true) === (b.added === true)
+  );
 }
 
 /** The IDs of two sets, each once */
@@ -192,6 +241,11 @@ export class Sketches {
     return this.#entries.length === 0;
   }
 
+  /** Whether a sketch draws a vertex added (the shapes it draws have more positions) */
+  get addsVertices(): boolean {
+    return this.#entries.some((entry) => addsVertices(entry.sketch.edit));
+  }
+
   /** A sketch by its ID (undefined for none) */
   get(id: string): Sketch | undefined {
     return this.#entryOf(id)?.sketch;
@@ -208,29 +262,33 @@ export class Sketches {
    */
   put(input: SketchInput): Sketch {
     const sketch: Sketch = { id: input.id, edit: input.edit, isBeingWritten: false };
+    const given = givenOf(input.edit);
     const entry = this.#entryOf(input.id);
     if (!entry) {
-      const ids = setOf(input.edit.target, this.#members);
+      const read = this.#read(input.edit);
       this.#entries.push({
         sketch,
-        given: input.edit.target,
-        ids,
+        given,
+        ...read,
         writtenBy: input.writtenBy,
         written: new Set(),
       });
-      this.#changed(() => ids.iterate());
+      this.#changed(() => read.ids.iterate(), addsVertices(input.edit));
       return sketch;
     }
     const before = entry.ids;
-    if (entry.given !== input.edit.target) {
-      entry.given = input.edit.target;
-      entry.ids = setOf(input.edit.target, this.#members);
+    const reshaped = addsVertices(entry.sketch.edit) || addsVertices(input.edit);
+    if (entry.given !== given) {
+      const read = this.#read(input.edit);
+      entry.given = given;
+      entry.ids = read.ids;
+      entry.places = read.places;
     }
     entry.sketch = sketch;
     entry.writtenBy = input.writtenBy;
     entry.written.clear();
     const after = entry.ids;
-    this.#changed(() => (before === after ? before.iterate() : bothOf(before, after)));
+    this.#changed(() => (before === after ? before.iterate() : bothOf(before, after)), reshaped);
     return sketch;
   }
 
@@ -244,7 +302,7 @@ export class Sketches {
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
     // The features written since the mark are drawn as the document holds them already
-    this.#changed(() => exceptOf(entry.ids, entry.written));
+    this.#changed(() => exceptOf(entry.ids, entry.written), addsVertices(entry.sketch.edit));
     return true;
   }
 
@@ -278,10 +336,52 @@ export class Sketches {
    * none does or when the write of that sketch wrote its geometry
    */
   transformOf(featureId: string): TransformOperation | null {
+    const edit = this.#editOf(featureId);
+    return edit?.kind === 'transform' ? edit.operation : null;
+  }
+
+  /**
+   * The vertices of a feature placed: those of every sketch of vertices that names it (for one
+   * vertex, that of the sketch added last), when the sketch added last that names it is a sketch
+   * of vertices; null when it is not, when none names it, or when the write of that sketch wrote
+   * its geometry
+   */
+  placesOf(featureId: string): readonly VertexPlace[] | null {
+    const edit = this.#editOf(featureId);
+    if (edit?.kind !== 'placeVertices') return null;
+    let out: VertexPlace[] | null = null;
+    let only: readonly VertexPlace[] | null = null;
+    for (const entry of this.#entries) {
+      const places = entry.places?.get(featureId);
+      if (!places || entry.written.has(featureId)) continue;
+      if (!only) {
+        only = places;
+        continue;
+      }
+      out ??= only.slice();
+      for (const place of places) {
+        const at = out.findIndex((other) => samePlace(other, place));
+        if (at >= 0) out.splice(at, 1);
+        out.push(place);
+      }
+    }
+    return out ?? only;
+  }
+
+  /**
+   * Whether a sketch draws a feature: one names it, and the write of the sketch added last that
+   * names it did not write its geometry
+   */
+  draws(featureId: string): boolean {
+    return this.#editOf(featureId) !== null;
+  }
+
+  /** The edit a feature is drawn with: that of the sketch added last that names it, if any */
+  #editOf(featureId: string): SketchEdit | null {
     for (let i = this.#entries.length - 1; i >= 0; i--) {
       const entry = this.#entries[i];
       if (!entry.ids.has(featureId)) continue;
-      return entry.written.has(featureId) ? null : entry.sketch.edit.operation;
+      return entry.written.has(featureId) ? null : entry.sketch.edit;
     }
     return null;
   }
@@ -301,6 +401,21 @@ export class Sketches {
     }
   }
 
+  /**
+   * The features the sketches of vertices name whose vertices are placed (`placesOf`), each once,
+   * read from their placements as they are iterated
+   */
+  *placedTargets(): IterableIterator<string> {
+    const seen = new Set<string>();
+    for (const entry of this.#entries) {
+      for (const id of entry.places?.keys() ?? []) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (this.placesOf(id)) yield id;
+      }
+    }
+  }
+
   /** Tells `listener` the features whose drawing changed */
   subscribe(listener: SketchesListener): () => void {
     this.#listeners.add(listener);
@@ -311,11 +426,21 @@ export class Sketches {
     return this.#entries.find((entry) => entry.sketch.id === id);
   }
 
+  /** The IDs of the features an edit draws, and its placements by their features */
+  #read(edit: SketchEdit): Pick<Entry, 'ids' | 'places'> {
+    if (edit.kind === 'transform') return { ids: setOf(edit.target, this.#members), places: null };
+    const places = placesOf(edit.vertices);
+    return {
+      ids: { has: (id) => places.has(id), iterate: () => places.keys() },
+      places,
+    };
+  }
+
   /** Tells the listeners the features `features` lists (read anew by each, no copy is made) */
-  #changed(features: () => Iterator<string>): void {
+  #changed(features: () => Iterator<string>, reshaped: boolean): void {
     this.#revision++;
     if (this.#listeners.size === 0) return;
     const ids: Iterable<string> = { [Symbol.iterator]: features };
-    for (const listener of this.#listeners) listener(ids);
+    for (const listener of this.#listeners) listener(ids, reshaped);
   }
 }
