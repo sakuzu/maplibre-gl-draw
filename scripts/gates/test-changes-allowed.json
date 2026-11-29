@@ -1320,6 +1320,11 @@
       "path": "src/operations/vertex-multi.test.ts",
       "change": "CHANGES 49, 156, 159 (the vertices of a drag placed on the geometry of the document and written once when it is let go of: the tests of the move and of the addition of vertices give the same input to placeVertices)",
       "unit": "the drags of vertices and midpoints written once, when they are let go of"
+    },
+    {
+      "path": "src/view/ui/auxiliary-handles.test.ts",
+      "change": "CHANGES 48 (a drag of a handle shown with a sketch and written once when it is let go of: the stub provider gives its patch through onHandleDrag)",
+      "unit": "the drags of the handles written once, when they are let go of, and the drag events in their declared form"
     }
   ]
 }

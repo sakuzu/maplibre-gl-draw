@@ -2,9 +2,9 @@
   "description": "What the build does not match yet. `declarations`: the differences between the declarations the build emits and the fixed files of api/, by the number of the change that explains them; a key is <entry>:<kind>:<declaration>, the kind being removed (the build has it, the fixed file does not), added (the fixed file has it, the build does not), sig (the type differs), doc (only the TSDoc differs) or export, and its value is the digest of what the build has there now (scripts/gates/api.mjs prints it), so that a waiting declaration keeps the form it has until its change gives it the fixed form. `samples`: the samples of api/samples/ that do not type-check against the build yet, with the number of their type errors, which may not grow. `entries`: the entries of package.json that are not there yet. The list only gets shorter: the work that makes the build match removes its rows.",
   "entries": [],
   "samples": {
-    "sample-follow-drag.ts": 4,
-    "sample-main-usage.ts": 14,
-    "sample-presence-events.ts": 20
+    "sample-follow-drag.ts": 3,
+    "sample-main-usage.ts": 7,
+    "sample-presence-events.ts": 8
   },
   "declarations": {
     "1": {
@@ -49,10 +49,6 @@
       "main:added:RenderedResource.get": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "main:added:RenderedResource.getMany": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
     },
-    "48": {
-      "main:doc:FeatureTypeDefinition.onHandleDrag": "64b8e7a74c9984c409347915a75845fbb7fbb9f3975014dc4b5c7db811a2aa15",
-      "main:doc:HandleProvider.onDrag": "00697b529f8315fbda3a2710df116639d4b78057518405f9d92ba25ddb323ce7"
-    },
     "51": {
       "main:doc:DocumentResource.load": "429593bfabd00fb8e39662737a3fc3eb45569721e245d2f19d7afadc75dee78e",
       "main:doc:LoadOptions.group": "81f30a0603f59c5ceafc904aacf8f4b0c3569e0da6e2cf298e741913329dd1eb",
@@ -68,35 +64,6 @@
     "56": {
       "main:sig:LoadResult": "a742979caebe2244f118e5655841a1ef0fcd6447a7231511688b04bcd541ace4",
       "main:sig:LoadResult.featureIds": "06d150abae2e13d278d37344acc9fa5b40fd72b73056e3bc115dda322bd4f10a"
-    },
-    "62": {
-      "main:added:DrawEvents.feature.updated.hasMoreParts": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:doc:DrawEvents.feature.updated": "a6c2a6184be3f3293608ede5898aa5fa009ee51f8bfce2bfd4d4937badc754a1",
-      "main:removed:DrawEvents.feature.updated.intermediate": "7a206dc4ca10db38dd404e389c3037c3cb36bdf295f14bd17a370b9084f0a2cc"
-    },
-    "70": {
-      "main:added:DrawEvents.drag.started.operationId": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.started.selection": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:sig:DrawEvents.drag.started.featureIds": "a82b9cd87b0c51aeec801915ca1cff93ba939048fad913847549ef3b40afc7ab"
-    },
-    "71": {
-      "main:added:DrawEvents.drag.changed": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.changed.featureIds": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.changed.kind": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.changed.operation": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.changed.operationId": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.changed.selection": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.changed.vertices": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
-    },
-    "72": {
-      "main:added:DrawEvents.drag.ended.operation": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.ended.operationId": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:DrawEvents.drag.ended.selection": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:doc:DrawEvents.drag.ended": "a5927735907d5a63ffd3b7c20bb44aaf4c946196891a094caa23d38ebb8ab7cf",
-      "main:sig:DrawEvents.drag.ended.featureIds": "a82b9cd87b0c51aeec801915ca1cff93ba939048fad913847549ef3b40afc7ab"
-    },
-    "77": {
-      "main:doc:DrawEvents.drag.started": "13702fa2996e30d4e4607741d913d6c237ee7eb3e1d8ffe47d6083b9cf2751e8"
     },
     "81": {
       "main:added:ExtensionsCollections.fileProviders": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
@@ -155,12 +122,7 @@
     },
     "156": {
       "main:added:SketchEdit{1}.kind": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:SketchEdit{1}.vertices": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:VertexPlacement": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:VertexPlacement.added": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:VertexPlacement.featureId": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:VertexPlacement.position": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "main:added:VertexPlacement.vertex": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      "main:added:SketchEdit{1}.vertices": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
     },
     "157": {
       "main:added:Sketch.isBeingWritten": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
@@ -190,7 +152,6 @@
       "main:doc:NameGenerator": "37ab835d682a911f1bd3ef1e10883ba4cc05056de63ef090975410bfc6629557"
     },
     "171": {
-      "main:added:DrawEvents.drag.changed.patch": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "main:added:SketchEdit{2}.featureId": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "main:added:SketchEdit{2}.kind": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "main:added:SketchEdit{2}.patch": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
