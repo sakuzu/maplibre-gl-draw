@@ -36,7 +36,7 @@ import { isFeatureLocked } from '../../../store/lock.js';
 import type { Feature, StoreChange, VertexRef } from '../../../store/types.js';
 import type { SketchEdit } from '../../../view/sketch/sketches.js';
 import type { EngineModeContext } from '../../handler.js';
-import type { DragFollow, DragStore, DragWriter, SketchDrag } from './operation.js';
+import type { DragFollow, DragStore, DragWriteDeps, SketchDrag } from './operation.js';
 import { dragStartLngLat } from './operation.js';
 
 /**
@@ -151,10 +151,10 @@ export class VertexDrag implements SketchDrag {
    * Writes the vertices it shows, once, as the operation of the number given: on the geometry each
    * feature has then, after the bulk edit being written is applied first to it, followed to it
    */
-  write(writer: DragWriter, options: { operationId?: number }): Promise<unknown> {
+  write(deps: DragWriteDeps, options: { operationId?: number }): Promise<unknown> {
     const delta = this.#delta;
     if (!delta) return Promise.resolve();
-    const { store } = writer;
+    const { store } = deps;
     for (const entry of this.#features) store.applyEditFirst?.(entry.featureId);
     this.#readAgain();
     const writes: { id: string; geometry: Feature['geometry'] }[] = [];

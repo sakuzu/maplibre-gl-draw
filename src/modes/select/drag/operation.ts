@@ -61,7 +61,7 @@ export interface DragOperation {
  *
  * @internal
  */
-export interface DragWriter {
+export interface DragWriteDeps {
   readonly transforms: TransformStarter;
   readonly store: DragStore;
 }
@@ -97,7 +97,7 @@ export interface SketchDrag {
    *
    * @returns Settles once the last change of the write has arrived
    */
-  write(writer: DragWriter, options: TransformStartOptions): Promise<unknown>;
+  write(deps: DragWriteDeps, options: TransformStartOptions): Promise<unknown>;
   /** Called once when the drag ends, let go of or given up */
   finish?(): void;
 }
@@ -148,9 +148,9 @@ export function sketchOfTransform(drag: TransformDrag): SketchDrag {
       return { kind: 'transform', target, operation };
     },
     shown: () => (operation ? { kind: 'transform', target, operation } : null),
-    write(writer, options) {
+    write(deps, options) {
       if (!operation) return Promise.resolve(null);
-      return drag.write(writer.transforms, operation, options);
+      return drag.write(deps.transforms, operation, options);
     },
   };
 }
