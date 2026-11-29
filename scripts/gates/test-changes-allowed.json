@@ -1310,6 +1310,16 @@
       "path": "src/view/ui/selection-ui/bounding-box.test.ts",
       "change": "CHANGES 22 (the frame turned during a rotation is compared with the angle the drag reads from the pointer, in place of the removed computation of the plane; the resize strategies are gone)",
       "unit": "the drags that show the edit without writing and write it once when the pointer is released"
+    },
+    {
+      "path": "src/operations/vertex.test.ts",
+      "change": "CHANGES 49, 156, 159 (the vertices of a drag placed on the geometry of the document and written once when it is let go of: the tests of the move and of the addition of vertices give the same input to placeVertices; the 2 tests of the new top-level array the addition made when nothing was added are removed)",
+      "unit": "the drags of vertices and midpoints written once, when they are let go of"
+    },
+    {
+      "path": "src/operations/vertex-multi.test.ts",
+      "change": "CHANGES 49, 156, 159 (the vertices of a drag placed on the geometry of the document and written once when it is let go of: the tests of the move and of the addition of vertices give the same input to placeVertices)",
+      "unit": "the drags of vertices and midpoints written once, when they are let go of"
     }
   ]
 }

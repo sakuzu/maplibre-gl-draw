@@ -406,7 +406,7 @@
       "where": "src/operations/vertex.ts",
       "term": "\\bsynchroni[sz](e|es|ed|ing|ation)\\b",
       "reason": "the first and the last vertex of a closed ring kept equal",
-      "hits": 4
+      "hits": 2
     },
     {
       "where": "src/sample-geometry.test.ts",
