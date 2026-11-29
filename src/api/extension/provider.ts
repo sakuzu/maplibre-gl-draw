@@ -65,8 +65,11 @@ export interface HandleProvider {
    */
   globalHandles?(ctx: ScreenContext): Handle[];
   /**
-   * The change a drag of one of its handles makes. It is called for every move of the drag
-   * and once more when the drag ends; the patch of the end is the one that stays.
+   * The change a drag of one of its handles makes. It is called for every move of the drag,
+   * and the feature is drawn with its patch, which is not written, as
+   * {@link FeatureTypeDefinition.onHandleDrag} says (a sketch `update`, the patch in
+   * `drag.changed`); it is called once more when the drag ends, and that patch is the one
+   * written.
    *
    * @param feature - The feature the handle is on; `null` for a handle of `globalHandles`
    * @returns The patch to apply to the feature, or `null` for no change

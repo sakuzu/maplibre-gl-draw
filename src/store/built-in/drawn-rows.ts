@@ -634,15 +634,26 @@ export function placedRowGeometry(
 /** Nested positions of a GeoJSON geometry (a position: an array of numbers) */
 type NestedPositions = readonly number[] | readonly NestedPositions[];
 
-/** The depth of the forms of the types of geometry (the number of their offset arrays) */
-const DEPTH_OF: Readonly<Record<string, number>> = {
-  Point: 0,
-  MultiPoint: 1,
-  LineString: 1,
-  MultiLineString: 2,
-  Polygon: 2,
-  MultiPolygon: 3,
-};
+/**
+ * The depth of the form of a type of geometry (the number of its offset arrays); undefined for a
+ * type that has no form
+ */
+function depthOf(type: Geometry['type']): number | undefined {
+  switch (type) {
+    case 'Point':
+      return 0;
+    case 'MultiPoint':
+    case 'LineString':
+      return 1;
+    case 'MultiLineString':
+    case 'Polygon':
+      return 2;
+    case 'MultiPolygon':
+      return 3;
+    default:
+      return undefined;
+  }
+}
 
 /**
  * The geometry of a row drawn with another geometry (a patch gives it): a form of one row of the
@@ -658,7 +669,7 @@ export function patchedRowGeometry(
   patched: Geometry,
   counts?: WorkCounts,
 ): RowGeometryAt {
-  const depth = DEPTH_OF[patched.type];
+  const depth = depthOf(patched.type);
   const positions = (patched as { coordinates?: NestedPositions }).coordinates;
   if (depth === undefined || !Array.isArray(positions)) return geometry;
   const { stride, dimensions } = geometry.reader;

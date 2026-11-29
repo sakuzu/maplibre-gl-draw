@@ -162,7 +162,12 @@ export interface FeatureTypeDefinition {
    */
   handles?(feature: Feature, ctx: ScreenContext): Handle[];
   /**
-   * The change a drag of one of its handles makes.
+   * The change a drag of one of its handles makes. It is called for every move of the drag,
+   * and the feature is drawn with its patch by a sketch of the select mode (`update`), which
+   * writes nothing; `drag.changed` carries the patch (`patch`). It is called once more when
+   * the drag ends, and that patch is written. The drag keeps the rules of the other drags: the
+   * sketch is marked `isBeingWritten` when the pointer is let go of, and an extension can take
+   * the feature out of the drag (`draw.drag.remove`), which then ends as cancelled.
    *
    * @returns The patch to apply to the feature, or `null` for no change
    */
