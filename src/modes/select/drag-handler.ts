@@ -33,11 +33,10 @@
 
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
-import type { TransformOperation } from '../../shared/types/model.js';
 import type { EngineSignals, EventEmitter } from '../../shared/utils/event-emitter.js';
 import { isInteractionBlocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
-import type { SelectedTarget } from '../../view/sketch/sketches.js';
+import type { SketchEdit } from '../../view/sketch/sketches.js';
 import type { ManySelection } from '../../view/ui/bulk-selection.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { getSelectedFeatureIds, getSelectedFeatures } from '../../view/ui/helper.js';
@@ -47,7 +46,12 @@ import type { EngineModeContext } from '../handler.js';
 import { type AuxiliaryDrag, resolveAuxiliaryDrag } from './drag/auxiliary.js';
 import { IntermediateWrites } from './drag/intermediate-writes.js';
 import { startMoveDrag } from './drag/move.js';
-import type { DragOperation, DragScope, SketchDrag } from './drag/operation.js';
+import {
+  type DragOperation,
+  type DragScope,
+  type SketchDrag,
+  sketchOfTransform,
+} from './drag/operation.js';
 import { startRadiusDrag } from './drag/radius.js';
 import { startResizeDrag, startRotateDrag } from './drag/transform.js';
 import { startMidpointDrag, startVertexDrag } from './drag/vertex.js';
@@ -62,17 +66,13 @@ const SKETCHED_KINDS: ReadonlySet<HandleHitResult['type']> = new Set(['move', 'r
 /** A drag shown with a sketch while it goes on */
 interface SketchedDrag {
   readonly drag: SketchDrag;
-  /** What its sketch draws: the selection it moves (the same target every frame) */
-  readonly target: SelectedTarget;
   /** The sketches of the instance the drag is shown with */
   readonly sketches: EngineModeContext['sketches'];
   /** The ID of its sketch */
   readonly sketchId: string;
   /** The number of the operation that writes it, taken when it started */
   readonly operationId: number;
-  /** The operation it shows now (null before the pointer moved) */
-  operation: TransformOperation | null;
-  /** Stops watching the document for read-only */
+  /** Stops watching the document */
   readonly unwatch: () => void;
 }
 
@@ -263,13 +263,15 @@ export class SelectModeDragHandler {
 
     switch (hitResult.type) {
       case 'move':
-        this.sketch(startMoveDrag(event, selection), context);
+        this.sketch(sketchOfTransform(startMoveDrag(event, selection)), context);
         store.setDragState({ operation: 'move' });
         break;
 
       case 'resize':
         this.sketch(
-          startResizeDrag(event, hitResult.handle!, bbox, selection, context.map, this.scope),
+          sketchOfTransform(
+            startResizeDrag(event, hitResult.handle!, bbox, selection, context.map, this.scope),
+          ),
           context,
         );
         store.setDragState({ operation: 'resize' });
@@ -277,15 +279,17 @@ export class SelectModeDragHandler {
 
       default:
         this.sketch(
-          startRotateDrag(
-            event,
-            bbox,
-            selection,
-            features?.length === 1 ? features[0].id : undefined,
-            moving,
-            store,
-            context.transforms,
-            this.scope,
+          sketchOfTransform(
+            startRotateDrag(
+              event,
+              bbox,
+              selection,
+              features?.length === 1 ? features[0].id : undefined,
+              moving,
+              store,
+              context.transforms,
+              this.scope,
+            ),
           ),
           context,
         );
@@ -295,24 +299,38 @@ export class SelectModeDragHandler {
 
   /**
    * Make a drag shown with a sketch the running one, with the number of the operation that will
-   * write it, taken now
+   * write it, taken now; what it shows from the start is shown at once
    */
   private sketch(drag: SketchDrag, context: EngineModeContext): void {
     const { store } = context;
     // Read-only while it goes on gives it up, as Escape does: nothing is written, and its
-    // features are drawn as the document holds them at once
-    const unwatch = store.subscribe(() => {
-      if (store.isReadOnly() && this.sketched?.drag === drag) this.cancel(context);
+    // features are drawn as the document holds them at once. A change of the document is
+    // followed by the drag; one that leaves nothing of what it moves gives it up as well
+    const unwatch = store.subscribe((change) => {
+      const sketched = this.sketched;
+      if (sketched?.drag !== drag) return;
+      const followed = store.isReadOnly() ? 'empty' : (drag.follow?.(change) ?? 'same');
+      if (followed === 'empty') {
+        this.cancel(context);
+        return;
+      }
+      const shown = followed === 'followed' ? drag.shown() : null;
+      if (shown) this.show(sketched, shown);
     });
     this.sketched = {
       drag,
-      target: { selected: drag.selection },
       sketches: context.sketches,
       sketchId: `${DRAW_PROPERTY_PREFIX}drag-${++this.started}`,
       operationId: context.bulkEdits.takeOperationId(),
-      operation: null,
       unwatch,
     };
+    const shown = drag.shown();
+    if (shown) this.show(this.sketched, shown);
+  }
+
+  /** Shows what a drag shown with a sketch shows now */
+  private show(sketched: SketchedDrag, edit: SketchEdit): void {
+    sketched.sketches.put({ id: sketched.sketchId, edit, writtenBy: sketched.operationId });
   }
 
   /** Gives up the drag shown with a sketch: it is not written, and drag.ended says so */
@@ -321,6 +339,7 @@ export class SelectModeDragHandler {
     if (!sketched) return;
     this.sketched = null;
     sketched.unwatch();
+    sketched.drag.finish?.();
     sketched.sketches.remove(sketched.sketchId);
     this.announceEnd(true);
   }
@@ -342,16 +361,12 @@ export class SelectModeDragHandler {
     const { store } = context;
     const sketched = this.sketched;
     if (sketched) {
-      // Shown, not written: the sketch takes the operation of this frame
-      const operation = sketched.drag.operationAt(event);
-      sketched.operation = operation;
-      sketched.sketches.put({
-        id: sketched.sketchId,
-        edit: { kind: 'transform', target: sketched.target, operation },
-        writtenBy: sketched.operationId,
-      });
-      if (operation.kind === 'rotate')
-        this.followRotation(store, operation.counterclockwiseDegrees);
+      // Shown, not written: the sketch takes what the drag shows at this frame
+      const edit = sketched.drag.showAt(event);
+      this.show(sketched, edit);
+      if (edit.kind === 'transform' && edit.operation.kind === 'rotate') {
+        this.followRotation(store, edit.operation.counterclockwiseDegrees);
+      }
       return;
     }
     // One frame of a drag is one change: the updates of every feature it moves reach the
@@ -377,6 +392,7 @@ export class SelectModeDragHandler {
         // Announced before the move is written; the sketch is the write's from then on
         this.sketched = null;
         sketched.unwatch();
+        sketched.drag.finish?.();
         this.announceEnd(false);
         this.writeSketched(sketched, context);
         return;
@@ -409,8 +425,8 @@ export class SelectModeDragHandler {
    * once when the write is refused, writes nothing or fails)
    */
   private writeSketched(sketched: SketchedDrag, context: EngineModeContext): void {
-    const { sketches, sketchId, operation } = sketched;
-    if (!operation) {
+    const { sketches, sketchId } = sketched;
+    if (!sketched.drag.shown()) {
       sketches.remove(sketchId);
       return;
     }
@@ -420,7 +436,10 @@ export class SelectModeDragHandler {
     };
     try {
       sketched.drag
-        .write(context.transforms, operation, { operationId: sketched.operationId })
+        .write(
+          { transforms: context.transforms, store: context.store },
+          { operationId: sketched.operationId },
+        )
         .then(removeSketch, removeSketch);
     } catch (error) {
       removeSketch();

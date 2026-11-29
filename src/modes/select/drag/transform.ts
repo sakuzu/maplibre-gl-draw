@@ -33,7 +33,7 @@ import type { Feature } from '../../../store/types.js';
 import type { BoundingBoxCoords } from '../../../view/ui/selection-ui/index.js';
 import { computeBoundingBox } from '../../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../../handler.js';
-import type { DragScope, DragStore, SketchDrag } from './operation.js';
+import type { DragScope, DragStore, TransformDrag } from './operation.js';
 import { dragStartLngLat, writeToSelection } from './operation.js';
 
 /** The smallest factor a drag scales by */
@@ -97,7 +97,7 @@ function anchorOf(
 }
 
 /** @internal */
-export class ResizeDrag implements SketchDrag {
+export class ResizeDrag implements TransformDrag {
   readonly type = 'resize' as const;
   /** The point the handle leaves where it is, in degrees and on the plane */
   readonly #anchor: Coordinate;
@@ -204,7 +204,7 @@ function angleOf(center: [number, number], point: LngLat): number {
 }
 
 /** @internal */
-export class RotateDrag implements SketchDrag {
+export class RotateDrag implements TransformDrag {
   readonly type = 'rotate' as const;
   /** The center on the plane */
   readonly #plane: [number, number];

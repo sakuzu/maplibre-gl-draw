@@ -13,11 +13,11 @@ import type {
   TransformStartOptions,
 } from '../../../operations/bulk-transform.js';
 import type { Selection, TransformOperation } from '../../../shared/types/model.js';
-import type { SketchDrag } from './operation.js';
+import type { TransformDrag } from './operation.js';
 import { dragStartLngLat, writeToSelection } from './operation.js';
 
 /** @internal */
-export class MoveDrag implements SketchDrag {
+export class MoveDrag implements TransformDrag {
   readonly type = 'move' as const;
 
   /**
