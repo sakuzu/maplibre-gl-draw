@@ -9,6 +9,7 @@
  */
 
 import type { Position } from 'geojson';
+import type { TransformOperation } from '../shared/types/model.js';
 import type { Dataset, DatasetRow } from './datasets.js';
 import type { DrawError } from './errors.js';
 import type { Hit } from './extension/provider.js';
@@ -17,6 +18,7 @@ import type {
   ChangedIds,
   Feature,
   FeatureInput,
+  FeaturePatch,
   FeatureValues,
   FileData,
   Group,
@@ -27,6 +29,7 @@ import type {
   MoveTarget,
 } from './model.js';
 import type { RuntimeOptions } from './options.js';
+import type { VertexPlacement } from './sketches.js';
 import type { LayerStackEntry, Mode, Selection, SnapResult, VertexSelection } from './state.js';
 
 /** A point on the screen, as `[x, y]` in CSS pixels. */
@@ -161,12 +164,22 @@ export interface DrawEvents {
     source: UpdateSource;
     hasMoreParts: boolean;
   };
-  /** A feature changed; `intermediate` is true while a drag is in progress */
+  /**
+   * A feature changed; `hasMoreParts` is true when the change is a part of a bulk edit that is
+   * not its last part, as `hasMoreParts` of the `document.changed` it comes with. A feature
+   * deleted and created again with its ID in one transaction is told here, once, and not as
+   * deleted and created (a change that replaces the whole document tells it as both, see
+   * `feature.deleted`)
+   *
+   * It arrives once per feature, also when one change touches many features. The feature
+   * objects are made only while the event has a listener; for changes of many features, listen
+   * to `document.changed` instead.
+   */
   'feature.updated': {
     feature: Feature;
     previous: Feature;
     source: UpdateSource;
-    intermediate: boolean;
+    hasMoreParts: boolean;
   };
   /**
    * A feature was deleted
@@ -307,10 +320,84 @@ export interface DrawEvents {
     selection: VertexSelection | null;
     previous: VertexSelection | null;
   };
-  /** A drag started */
-  'drag.started': { kind: 'feature' | 'vertex' | 'handle'; featureIds: string[] };
-  /** A drag ended; `cancelled` is true when it was cancelled */
-  'drag.ended': { kind: 'feature' | 'vertex' | 'handle'; featureIds: string[]; cancelled: boolean };
+  /**
+   * A drag of the select mode started: of the selected features (`feature`), of a vertex
+   * (`vertex`), or of a handle (`handle`). Nothing is written while it goes on: the features
+   * are drawn where the drag puts them, by the built-in computation (a sketch of the select
+   * mode, see {@link SketchesCollection}), and the document changes once, when it ends.
+   * `featureIds` are the features it changes when it starts; `selection` is what was selected
+   * when it started (a layer selected names the layer, not its features), the cheap way to name
+   * what is dragged. `operationId` is the operation the end of the drag writes, as its changes
+   * carry it.
+   *
+   * While it goes on, a feature of a drag of features that is deleted leaves it at once (it is
+   * no longer drawn) and the others go on; so does a feature an extension takes out
+   * (`draw.drag.remove`). A drag of vertices follows its vertices as their features change (see
+   * {@link VertexRef}): a vertex it cannot follow, and the vertices of a feature deleted or
+   * locked, leave it and the others go on. The drag ends as cancelled only when nothing is left
+   * in it, or when the document turns read-only
+   */
+  'drag.started': {
+    kind: 'feature' | 'vertex' | 'handle';
+    operationId: number;
+    /** What was selected when the drag started (not the target of a bulk edit) */
+    selection: Selection;
+    featureIds: IdSet;
+  };
+  /**
+   * A drag went on: what the user is doing now, for any number of features. `featureIds` are
+   * the features it changes now (those that left it are not among them). `operation` is the
+   * move, the rotation or the scaling from the start of the drag to now, the one the features
+   * are drawn with; `null` for a drag of a vertex or of a handle of an extension. `vertices` is,
+   * for a drag of vertices, each vertex dragged and the position it is drawn at now (those of
+   * the other features that follow a shared vertex included, and the vertex a drag of a
+   * midpoint handle adds, as an entry `added`), the value to give to a sketch
+   * (`placeVertices`) elsewhere; `null` for the other drags. `patch` is, for a drag of a handle
+   * that gives a patch (the radius handle of a circle, a handle of a feature type or of a
+   * handle provider), the patch the handle gives now, the one the feature is drawn with and
+   * the value to give to a sketch (`update`) elsewhere; `null` for the other drags, and when
+   * the handle gives none. The sketch of the drag is changed
+   * before it fires, so `draw.rendered` and `draw.sketches` give the new shapes in its
+   * listeners. It fires once per move of the pointer that changes the drag, with no
+   * throttling, as `preview.changed` fires for the shape being drawn
+   */
+  'drag.changed': {
+    kind: 'feature' | 'vertex' | 'handle';
+    operationId: number;
+    /** What was selected when the drag started (not the target of a bulk edit) */
+    selection: Selection;
+    featureIds: IdSet;
+    operation: TransformOperation | null;
+    vertices: readonly VertexPlacement[] | null;
+    /** The patch a handle gives now, for a drag of a handle that gives one; `null` otherwise */
+    patch: FeaturePatch | null;
+  };
+  /**
+   * A drag ended, as the pointer was let go of; `cancelled` is true when it was cancelled (see
+   * `drag.started`), and nothing is written then. `featureIds` are the features the write
+   * changes. `operation` is the one written, as the last `drag.changed` carried it (`null` when
+   * it was cancelled, and for a drag of a vertex or of a handle of an extension).
+   *
+   * It arrives before the write: the write of the drag starts after it (once the bulk edits of
+   * this client started before it have ended, see {@link FeaturesCollection}), as the operation
+   * `operationId`, and its changes arrive after it (in parts for many features). The write of a
+   * drag of vertices puts the vertices dragged on the geometry each feature has then, and
+   * nothing else (see {@link VertexSelectionResource}); the write of a drag of a handle that
+   * gives a patch writes the patch the handle gives when the drag ends. Until the part that
+   * writes a feature
+   * arrives, the feature is drawn where the drag left it (the sketch of the drag is marked
+   * `isBeingWritten`), so nothing jumps back. A drag that writes nothing (cancelled, or a patch
+   * of `null`) makes no change of that operation
+   */
+  'drag.ended': {
+    kind: 'feature' | 'vertex' | 'handle';
+    operationId: number;
+    /** What was selected when the drag started (not the target of a bulk edit) */
+    selection: Selection;
+    featureIds: IdSet;
+    operation: TransformOperation | null;
+    cancelled: boolean;
+  };
   /** The mode changed */
   'mode.changed': {
     mode: Mode;

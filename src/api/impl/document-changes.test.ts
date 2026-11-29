@@ -12,15 +12,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { FeatureRowField, Store } from '../../store/built-in/types.js';
-import { createMapStub, createSyntheticDrag } from '../../test-utils.js';
-import { computeCircleRadiusHandle } from '../../view/ui/handles.js';
+import { createMapStub } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import { createDraw } from '../draw.js';
 import { DrawError } from '../errors.js';
 import type { DocumentChange, DrawEvents } from '../events.js';
 import type { Feature, FeatureValues } from '../model.js';
-import { createDrawOnEngine } from './create-draw.js';
-import { createEngine } from './engine.js';
 import { sharedValuesOf } from './feature-values.js';
 
 const point = (lng = 0, lat = 0) => ({
@@ -256,34 +253,6 @@ describe('the events that come with a change', () => {
     draw.features.update(a.id, { properties: { n: 1 } });
     expect(seen).toHaveLength(2);
     expect(draw.features.get(a.id)?.properties.n).toBe(2);
-  });
-
-  it('feature.updated of a drag carries intermediate as before', () => {
-    const engine = createEngine(createMapStub().map, { store: createStore() });
-    const local = createDrawOnEngine(engine);
-    try {
-      // A drag of the radius of a circle (a drag of the features or of vertices writes nothing
-      // until it is let go of)
-      const a = local.features.create({
-        type: 'Circle',
-        geometry: { type: 'Point', coordinates: [0.4, 0.4] },
-        properties: { 'maplibre-gl-draw:radiusMeters': 20_000 },
-      }) as Feature;
-      const handle = computeCircleRadiusHandle(a)?.position as [number, number];
-      local.selection.set('feature', [a.id]);
-      const updates: DrawEvents['feature.updated'][] = [];
-      local.on('feature.updated', (payload) => updates.push(payload));
-      const drag = createSyntheticDrag(engine);
-      drag.start(handle);
-      drag.move([handle[0] + 0.1, handle[1]]);
-      drag.move([handle[0] + 0.2, handle[1]]);
-      drag.end([handle[0] + 0.2, handle[1]]);
-      expect(updates.length).toBeGreaterThan(1);
-      expect(updates.some((update) => update.intermediate)).toBe(true);
-      expect(updates[updates.length - 1].intermediate).toBe(false);
-    } finally {
-      local.destroy();
-    }
   });
 });
 

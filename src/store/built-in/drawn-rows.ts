@@ -56,6 +56,7 @@ import {
   STATE_WAIT,
   type TableWorkBudget,
 } from '@sakuzu/kasane/render';
+import type { Geometry } from 'geojson';
 import type { FeatureStyle } from '../../shared/types/model.js';
 import type { VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
@@ -627,6 +628,59 @@ export function placedRowGeometry(
   const form = { type, coords, dimensions: reader.dimensions, offsets };
   // Its positions, the form, its reader and the row
   countWork(counts, 'objectsCreated', 4);
+  return { reader: new ShapeFormReader(form, 1), at: 0 };
+}
+
+/** Nested positions of a GeoJSON geometry (a position: an array of numbers) */
+type NestedPositions = readonly number[] | readonly NestedPositions[];
+
+/** The depth of the forms of the types of geometry (the number of their offset arrays) */
+const DEPTH_OF: Readonly<Record<string, number>> = {
+  Point: 0,
+  MultiPoint: 1,
+  LineString: 1,
+  MultiLineString: 2,
+  Polygon: 2,
+  MultiPolygon: 3,
+};
+
+/**
+ * The geometry of a row drawn with another geometry (a patch gives it): a form of one row of the
+ * type of that geometry, with the dimensions of the form of the row (a value a position does not
+ * have is NaN, and a value past them is not kept), read at its row 0; the geometry of the row
+ * itself for a geometry that has no form (a GeometryCollection). The objects made are added to
+ * `counts`
+ *
+ * @internal
+ */
+export function patchedRowGeometry(
+  geometry: RowGeometryAt,
+  patched: Geometry,
+  counts?: WorkCounts,
+): RowGeometryAt {
+  const depth = DEPTH_OF[patched.type];
+  const positions = (patched as { coordinates?: NestedPositions }).coordinates;
+  if (depth === undefined || !Array.isArray(positions)) return geometry;
+  const { stride, dimensions } = geometry.reader;
+  const levels: number[][] = [];
+  for (let level = 0; level < depth; level++) levels.push([0]);
+  const values: number[] = [];
+  const walk = (nested: NestedPositions, level: number): void => {
+    if (level === depth) {
+      const position = nested as readonly number[];
+      for (let k = 0; k < stride; k++) values.push(k < position.length ? position[k] : Number.NaN);
+      return;
+    }
+    const list = nested as readonly NestedPositions[];
+    for (const child of list) walk(child, level + 1);
+    const offsets = levels[level];
+    offsets.push(offsets[offsets.length - 1] + list.length);
+  };
+  walk(positions, 0);
+  const offsets = levels.map((level) => Int32Array.from(level));
+  const form = { type: patched.type, coords: Float64Array.from(values), dimensions, offsets };
+  // Its offsets level by level and their list, its positions, the form, its reader and the row
+  countWork(counts, 'objectsCreated', depth * 2 + 5);
   return { reader: new ShapeFormReader(form, 1), at: 0 };
 }
 

@@ -52,6 +52,7 @@ import type { FeatureRowField, GeometryColumn, Store } from '../store/built-in/t
 import {
   countsOf,
   createMapStub,
+  createSyntheticDrag,
   expectNotProportional,
   expectPartsWithin,
   runInParts,
@@ -448,23 +449,12 @@ describe('a move, a rotation and a scaling, as bulk edits', () => {
     ];
     const pinId = ids[3];
     const run = settled(draw.features.rotate(ids, { center: [0, 0], counterclockwiseDegrees: 30 }));
-    const provider = engine.context.selectionScope.auxiliaryHandles.list()[0];
-    const drag = (type: 'dragstart' | 'dragmove' | 'dragend', lng: number) => ({
-      type,
-      point: { x: 0, y: 0 },
-      lngLat: { lng, lat: 1 },
-      originalEvent: {} as MouseEvent,
-      modifiers: { shift: false, ctrl: false, alt: false, meta: false },
-      dragStartPoint: { x: 0, y: 0 },
-      dragStartLngLat: { lng: 1, lat: 1 },
-    });
-    expect(
-      provider.onHandleDragStart(
-        { providerId: provider.id, handleId: 'grip', featureId: pinId },
-        drag('dragstart', 1) as never,
-      ),
-    ).toBe(true);
-    provider.onHandleDragEnd(drag('dragend', 2) as never);
+    // The grip of the pin selected, dragged with the pointer and let go of
+    draw.selection.set('feature', [pinId]);
+    const drag = createSyntheticDrag(engine);
+    drag.start([1, 1]);
+    drag.move([2, 1]);
+    drag.end([2, 1]);
     // The rotation was applied to the pin before the patch was merged and written
     expect(attributeOf(pinId, 'angle')).toBe(30);
     expect(attributeOf(pinId, 'pulled')).toBe(2);
@@ -499,30 +489,17 @@ describe('a move, a rotation and a scaling, as bulk edits', () => {
     const pinId = create({ type: 'pin', geometry: { type: 'Point', coordinates: [1, 1] } });
     const ids = [...points(3), pinId];
     const run = settled(draw.features.translate(ids, { from: [0, 0], to: [0.5, 0] }));
-    const provider = engine.context.selectionScope.auxiliaryHandles.list()[0];
-    const drag = (type: 'dragstart' | 'dragmove' | 'dragend', lng: number) => ({
-      type,
-      point: { x: 0, y: 0 },
-      lngLat: { lng, lat: 1 },
-      originalEvent: {} as MouseEvent,
-      modifiers: { shift: false, ctrl: false, alt: false, meta: false },
-      dragStartPoint: { x: 0, y: 0 },
-      dragStartLngLat: { lng: 1, lat: 1 },
-    });
-    // The move has not reached the pin when its grip is dragged
-    expect(
-      provider.onHandleDragStart(
-        { providerId: provider.id, handleId: 'grip', featureId: pinId },
-        drag('dragstart', 1) as never,
-      ),
-    ).toBe(true);
+    // The grip of the pin selected, dragged with the pointer
+    draw.selection.set('feature', [pinId]);
+    const drag = createSyntheticDrag(engine);
+    drag.start([1, 1]);
     expect(xyOf(pinId)).toEqual([1, 1]);
-    provider.onHandleDragMove(drag('dragmove', 2) as never);
+    drag.move([2, 1]);
     // The pin given to the type is the one the move has moved
     expect(seen).toHaveLength(1);
     expect(seen[0][0]).toBeCloseTo(1.5, 3);
     expect(seen[0][1]).toBeCloseTo(1, 3);
-    provider.onHandleDragEnd(drag('dragend', 2) as never);
+    drag.end([2, 1]);
     await allTasks();
     expect(xyOf(pinId)[0]).toBeCloseTo(1.5, 3);
     expect((run.value as EditCounts).changedCount).toBe(4);

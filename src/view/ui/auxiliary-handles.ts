@@ -20,6 +20,7 @@
  * of a second draw instance on the same page never appear in, or take the drags of, the first.
  */
 
+import type { FeaturePatch } from '../../api/model.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import type { LngLat, ScreenPoint } from '../../shared/math/index.js';
 import type { Coordinate, Feature } from '../../store/types.js';
@@ -111,9 +112,16 @@ export interface AuxiliaryHandleProvider {
    * move / end to the same provider. When false, core does not start a drag.
    */
   onHandleDragStart(hit: AuxiliaryHandleHit, event: DragNormalizedEvent): boolean;
-  /** Called for each move of a drag this provider accepted */
-  onHandleDragMove(event: DragNormalizedEvent): void;
-  /** Called at the end of a drag this provider accepted */
+  /**
+   * The patch a drag this provider accepted gives at a move of the pointer, and once more when it
+   * is let go of: for the feature the handle is on as it is drawn (the patch shown last put over
+   * it), or null for a handle of no feature. Core draws the feature with it while the drag goes
+   * on, and writes the patch of the end
+   *
+   * @returns The patch, or null for no change
+   */
+  onHandleDrag(feature: Feature | null, event: DragNormalizedEvent): FeaturePatch | null;
+  /** Called once at the end of a drag this provider accepted (after its write), or when it is given up */
   onHandleDragEnd(event: DragNormalizedEvent): void;
 }
 

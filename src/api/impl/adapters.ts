@@ -64,7 +64,7 @@ import type {
   SnapCandidate,
   SnapProvider,
 } from '../extension/provider.js';
-import type { Feature, FeaturePatch } from '../model.js';
+import type { Feature } from '../model.js';
 import { toPosition, toScreenPoint } from './contexts.js';
 import { toPointerEvent } from './input.js';
 import type { RenderAdapterDeps } from './render-context.js';
@@ -97,8 +97,6 @@ export interface AdapterDeps extends RenderAdapterDeps {
   };
   /** Registers a provider of snapping candidates with the snapping of the instance */
   registerSnapProvider(provider: EngineSnapProvider): () => void;
-  /** Applies a patch of a handle drag to a feature; `final` is false while the drag goes on */
-  applyPatch(featureId: string, patch: FeaturePatch, final: boolean): void;
 }
 
 // ============================================================================
@@ -574,33 +572,22 @@ export function adaptSnapProvider(
 /**
  * A provider of handles of the contract as a provider of auxiliary handles of the engine
  *
- * The drag of a handle asks `onDragStart` first, which can refuse it, then calls `onDrag` for
- * every move and applies its patch as an intermediate update; the patch of the end of the drag
- * is applied as the final one, and `onDragEnd` follows it.
+ * The drag of a handle asks `onDragStart` first, which can refuse it, then asks `onDrag` for the
+ * patch of every move, and once more when the drag is let go of, for the feature as it is drawn;
+ * the engine draws the feature with the patch while the drag goes on, and writes the patch of the
+ * end. `onDragEnd` follows, once, with the feature as it is then.
  *
  * @internal
  */
 export function adaptHandleProvider(
   provider: HandleProvider,
-  deps: Pick<AdapterDeps, 'store' | 'screen' | 'applyPatch'>,
+  deps: Pick<AdapterDeps, 'store' | 'screen'>,
 ): AuxiliaryHandleProvider {
   let active: { featureId: string; handle: Handle } | null = null;
   const handlesOf = (featureId: string, global: boolean | undefined): Handle[] => {
     if (global) return provider.globalHandles?.(deps.screen) ?? [];
     const feature = deps.store.getFeature(featureId);
     return feature ? provider.handles(feature as Feature, deps.screen) : [];
-  };
-  const drag = (event: DragNormalizedEvent, final: boolean): void => {
-    if (!active) return;
-    // The feature is read to make the patch written: the edit being written is applied to it first
-    if (active.featureId) deps.store.applyEditFirst?.(active.featureId);
-    const feature = active.featureId ? deps.store.getFeature(active.featureId) : undefined;
-    const patch = provider.onDrag(
-      (feature as Feature | undefined) ?? null,
-      active.handle,
-      toPointerEvent(event),
-    );
-    if (patch && feature) deps.applyPatch(feature.id, patch, final);
   };
   return {
     id: provider.name,
@@ -623,24 +610,20 @@ export function adaptHandleProvider(
       active = { featureId: hit.featureId, handle };
       return true;
     },
-    onHandleDragMove(event) {
-      drag(event, false);
+    onHandleDrag(feature, event) {
+      if (!active) return null;
+      return provider.onDrag(feature as Feature | null, active.handle, toPointerEvent(event));
     },
     onHandleDragEnd(event) {
       const ended = active;
-      try {
-        drag(event, true);
-      } finally {
-        active = null;
-        if (ended && provider.onDragEnd) {
-          const feature = ended.featureId ? deps.store.getFeature(ended.featureId) : undefined;
-          provider.onDragEnd(
-            (feature as Feature | undefined) ?? null,
-            ended.handle,
-            toPointerEvent(event),
-          );
-        }
-      }
+      active = null;
+      if (!ended || !provider.onDragEnd) return;
+      const feature = ended.featureId ? deps.store.getFeature(ended.featureId) : undefined;
+      provider.onDragEnd(
+        (feature as Feature | undefined) ?? null,
+        ended.handle,
+        toPointerEvent(event),
+      );
     },
   };
 }

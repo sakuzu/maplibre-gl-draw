@@ -249,7 +249,6 @@ describe('a drag of a vertex', () => {
 
     expect(log).toEqual(['drag.started', 'drag.ended', 'write:ln']);
     expect(summaryOfChange(changes[0])?.operationId).toBe(next);
-    expect(changes[0].features?.updated?.[0].isIntermediate).toBeUndefined();
     expect(markWhole).not.toHaveBeenCalled();
   });
 

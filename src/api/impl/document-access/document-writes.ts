@@ -26,7 +26,6 @@ import type {
   Layer,
   Metadata,
   StoreChange,
-  UpdateFeatureOptions,
 } from '../../../store/types.js';
 import {
   frozenFeature,
@@ -306,7 +305,6 @@ export function createDocumentWrites(
   const updateFeatureRow = (
     id: string,
     updates: Partial<Feature>,
-    options?: UpdateFeatureOptions,
     place?: { parent: string; key: string },
   ): void => {
     beforeWrite(id);
@@ -382,7 +380,6 @@ export function createDocumentWrites(
             id,
             feature: updated,
             previous,
-            ...(options?.isIntermediate ? { isIntermediate: true } : {}),
           },
         ],
       },

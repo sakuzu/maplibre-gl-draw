@@ -68,21 +68,6 @@ function square(id: string, minX: number, minY: number, size = 10): Feature {
   };
 }
 
-/** A circle of 1 km about a position (its radius drag still writes in the middle) */
-function circle(id: string, at: Coordinate = [0, 0]): Feature {
-  return {
-    id,
-    type: 'Circle',
-    geometry: { type: 'Point', coordinates: at },
-    layerId: 'l1',
-    groupId: undefined,
-    properties: { 'maplibre-gl-draw:radiusMeters': 1000 },
-    locked: false,
-    visible: true,
-    style: {},
-  };
-}
-
 const NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
 
 function dragEvent(lng: number, lat: number, start?: Coordinate): DragNormalizedEvent {
@@ -606,12 +591,11 @@ describe('simultaneous movement of shared vertices: commit transaction granulari
 
     dragVertex('f1', { ring: 0, index: 1 }, [10, 0], [11, 2]);
 
-    // A drag frame moves both in one notification too; the commit is the one without
-    // intermediate updates
+    // The commit moves both in one notification
     const combined = batches.filter((changes) => {
       const updated = changes.features?.updated ?? [];
       const ids = new Set(updated.map((u) => u.id));
-      return ids.has('f1') && ids.has('f2') && updated.every((u) => !u.isIntermediate);
+      return ids.has('f1') && ids.has('f2');
     });
     expect(combined).toHaveLength(1);
     // The commit batch is emitted last (in endDrag)
@@ -630,7 +614,6 @@ describe('simultaneous movement of shared vertices: commit transaction granulari
     // Nothing during the drag, and one commit in endDrag
     expect(batches).toHaveLength(1);
     expect(batches[0].features?.updated?.map((u) => u.id)).toEqual(['f1']);
-    expect(batches[0].features?.updated?.[0].isIntermediate).toBeUndefined();
   });
 });
 
@@ -813,9 +796,9 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     return changes.features?.updated ?? [];
   }
 
-  /** The commit batches (batches where not a single entry carries isIntermediate) */
+  /** The commit batches (a drag writes nothing else) */
   function commitBatches(): StoreChange[] {
-    return batches.filter((changes) => updatesOf(changes).every((u) => !u.isIntermediate));
+    return batches;
   }
 
   /** Start a move drag */
@@ -917,7 +900,6 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     // Both in one change, with the values features.translate writes for the same move
     expect(batches).toHaveLength(1);
     expect(updatesOf(batches[0]).map((u) => u.id)).toEqual(['f1', 'f2']);
-    expect(updatesOf(batches[0]).some((u) => u.isIntermediate)).toBe(false);
     const expected = await translated([square('f1', 0, 0), square('f2', 100, 100)], [0, 0], [5, 6]);
     expect(coordinatesOf('f1')).toEqual(expected.get('f1'));
     expect(coordinatesOf('f2')).toEqual(expected.get('f2'));
@@ -1027,7 +1009,7 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     handler.endDrag(withEmitter);
     await written();
 
-    expect(calls).toEqual(['drag.started', 'drag.ended', 'written']);
+    expect(calls).toEqual(['drag.started', 'drag.changed', 'drag.ended', 'written']);
   });
 
   it('a move drag given up writes nothing, and its features are drawn as they are', () => {
@@ -1042,7 +1024,7 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     expect(coordinatesOf('f1')).toEqual(featureCoordinates(square('f1', 0, 0)));
   });
 
-  it('a radius drag goes intermediate -> commit, the committed value is the last radius', () => {
+  it('a radius drag writes nothing in the middle, and the last radius once, when it is let go of', () => {
     putFeature({
       id: 'c1',
       type: 'Circle',
@@ -1059,10 +1041,8 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     startRadiusDrag('c1', [0, 0]);
     handler.updateDrag(dragEvent(1, 0, [0, 0]), context);
     handler.updateDrag(dragEvent(2, 0, [0, 0]), context);
+    expect(batches).toHaveLength(0);
     handler.endDrag(context);
-
-    const intermediates = batches.filter((c) => updatesOf(c).some((u) => u.isIntermediate));
-    expect(intermediates).toHaveLength(2);
 
     const commits = commitBatches();
     expect(commits).toHaveLength(1);
@@ -1113,42 +1093,6 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     expect(commits).toHaveLength(1);
     expect(new Set(updatesOf(commits[0]).map((u) => u.id))).toEqual(new Set(['f1', 'f2']));
   });
-
-  describe('an abort that never reaches a commit (abortIntermediateUpdates)', () => {
-    let abortSpy: ReturnType<typeof vi.fn<(ids: string[]) => void>>;
-
-    beforeEach(() => {
-      abortSpy = vi.fn<(ids: string[]) => void>();
-      (
-        store as unknown as { abortIntermediateUpdates?: (ids: string[]) => void }
-      ).abortIntermediateUpdates = abortSpy;
-    });
-
-    it('a reset that does not go through endDrag notifies the discard', () => {
-      putFeature(circle('c1'));
-      startRadiusDrag('c1', [0, 0]);
-      handler.updateDrag(dragEvent(1, 0, [0, 0]), context);
-
-      handler.reset(store);
-
-      expect(abortSpy).toHaveBeenCalledTimes(1);
-      expect(abortSpy).toHaveBeenCalledWith(['c1']);
-    });
-
-    it('after committing in endDrag it does not notify a discard', () => {
-      startVertexDrag('f1', { ring: 0, index: 1 }, [10, 0]);
-      handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
-      handler.endDrag(context);
-
-      expect(abortSpy).not.toHaveBeenCalled();
-    });
-
-    it('a reset without a drag notifies nothing', () => {
-      handler.reset(store);
-
-      expect(abortSpy).not.toHaveBeenCalled();
-    });
-  });
 });
 
 describe('a feature that disappears during a drag', () => {
@@ -1190,35 +1134,13 @@ describe('a feature that disappears during a drag', () => {
     store.deleteFeature('f2');
     store.subscribe((changes) => {
       const updated = changes.features?.updated ?? [];
-      if (updated.length > 0 && updated.every((u) => !u.isIntermediate)) {
-        committed.push(updated.map((u) => u.id));
-      }
+      if (updated.length > 0) committed.push(updated.map((u) => u.id));
     });
 
     handler.endDrag(context);
     await written();
 
     expect(committed).toEqual([['f1']]);
-  });
-
-  it('the intermediate state of a vanished feature is discarded, not committed', () => {
-    const abortSpy = vi.fn<(ids: string[]) => void>();
-    (
-      store as unknown as { abortIntermediateUpdates?: (ids: string[]) => void }
-    ).abortIntermediateUpdates = abortSpy;
-
-    putFeature(circle('c1'));
-    store.setSelection('feature', ['c1']);
-    const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
-    handler.startDrag({ type: 'radius', featureId: 'c1' }, dragEvent(0, 0), context, bbox);
-    handler.updateDrag(dragEvent(1, 0, [0, 0]), context);
-    store.deleteFeature('c1');
-
-    expect(() => handler.endDrag(context)).not.toThrow();
-
-    expect(abortSpy).toHaveBeenCalledTimes(1);
-    expect(abortSpy).toHaveBeenCalledWith(['c1']);
-    expectDragCleanedUp();
   });
 
   it('updates after the feature vanished and endDrag do not throw (radius)', () => {
@@ -1299,19 +1221,19 @@ describe('drag delegation for auxiliary handles', () => {
   type DragCallback = (event: DragNormalizedEvent) => void;
 
   let onHandleDragStart: ReturnType<typeof vi.fn<AuxiliaryHandleProvider['onHandleDragStart']>>;
-  let onHandleDragMove: ReturnType<typeof vi.fn<DragCallback>>;
+  let onHandleDrag: ReturnType<typeof vi.fn<AuxiliaryHandleProvider['onHandleDrag']>>;
   let onHandleDragEnd: ReturnType<typeof vi.fn<DragCallback>>;
 
-  /** Register a provider, specifying whether it accepts the delegation */
+  /** Register a provider, specifying whether it accepts the delegation (it gives no patch) */
   function registerProvider(accept: boolean, id = 'p1'): void {
     onHandleDragStart = vi.fn<AuxiliaryHandleProvider['onHandleDragStart']>(() => accept);
-    onHandleDragMove = vi.fn<DragCallback>();
+    onHandleDrag = vi.fn<AuxiliaryHandleProvider['onHandleDrag']>(() => null);
     onHandleDragEnd = vi.fn<DragCallback>();
     context.selectionScope.auxiliaryHandles.register({
       id,
       getHandles: () => [],
       onHandleDragStart,
-      onHandleDragMove,
+      onHandleDrag,
       onHandleDragEnd,
     });
   }
@@ -1341,7 +1263,7 @@ describe('drag delegation for auxiliary handles', () => {
       registerProvider(true);
     });
 
-    it('it does not announce drag.started / drag.ended (kept off the editing scope)', () => {
+    it('it announces drag.started, drag.changed and drag.ended of a handle, as every drag', () => {
       const emit = vi.fn();
       const contextWithPlugins = {
         ...context,
@@ -1355,12 +1277,16 @@ describe('drag delegation for auxiliary handles', () => {
         contextWithPlugins,
         bbox,
       );
+      handler.updateDrag(dragEvent(6, 6, [5, 5]), contextWithPlugins);
       handler.endDrag(contextWithPlugins, dragEvent(6, 6));
 
       expect(onHandleDragEnd).toHaveBeenCalledTimes(1);
-      const signals = emit.mock.calls.map((call) => call[0]);
-      expect(signals).not.toContain('drag.started');
-      expect(signals).not.toContain('drag.ended');
+      const signals = emit.mock.calls.map((call) => [call[0], call[1].kind]);
+      expect(signals).toEqual([
+        ['drag.started', 'handle'],
+        ['drag.changed', 'handle'],
+        ['drag.ended', 'handle'],
+      ]);
     });
 
     it('the hit information and the start event are passed to the provider', () => {
@@ -1385,8 +1311,8 @@ describe('drag delegation for auxiliary handles', () => {
       handler.updateDrag(dragEvent(6, 7, [5, 5]), context);
       handler.updateDrag(dragEvent(8, 9, [5, 5]), context);
 
-      expect(onHandleDragMove).toHaveBeenCalledTimes(2);
-      expect(onHandleDragMove.mock.calls[1][0].lngLat).toEqual({ lng: 8, lat: 9 });
+      expect(onHandleDrag).toHaveBeenCalledTimes(2);
+      expect(onHandleDrag.mock.calls[1][1].lngLat).toEqual({ lng: 8, lat: 9 });
     });
 
     it('end is forwarded to the provider and the cleanup matches an existing drag', () => {
@@ -1428,7 +1354,7 @@ describe('drag delegation for auxiliary handles', () => {
       expect(onHandleDragEnd).toHaveBeenCalledTimes(1);
     });
 
-    it('core writes nothing to the Store (the provider owns the meaning of coordinates)', () => {
+    it('core writes nothing to the Store when the provider gives no patch', () => {
       const batches: StoreChange[] = [];
       store.subscribe((changes) => {
         if (changes.features?.updated) batches.push(changes);
@@ -1462,7 +1388,7 @@ describe('drag delegation for auxiliary handles', () => {
       handler.updateDrag(dragEvent(6, 7, [5, 5]), context);
       handler.endDrag(context);
 
-      expect(onHandleDragMove).not.toHaveBeenCalled();
+      expect(onHandleDrag).not.toHaveBeenCalled();
       expect(onHandleDragEnd).not.toHaveBeenCalled();
     });
   });
@@ -1544,19 +1470,19 @@ describe('drag delegation for selection-independent auxiliary handles', () => {
   type DragCallback = (event: DragNormalizedEvent) => void;
 
   let onHandleDragStart: ReturnType<typeof vi.fn<AuxiliaryHandleProvider['onHandleDragStart']>>;
-  let onHandleDragMove: ReturnType<typeof vi.fn<DragCallback>>;
+  let onHandleDrag: ReturnType<typeof vi.fn<AuxiliaryHandleProvider['onHandleDrag']>>;
   let onHandleDragEnd: ReturnType<typeof vi.fn<DragCallback>>;
 
   function registerProvider(accept: boolean): void {
     onHandleDragStart = vi.fn<AuxiliaryHandleProvider['onHandleDragStart']>(() => accept);
-    onHandleDragMove = vi.fn<DragCallback>();
+    onHandleDrag = vi.fn<AuxiliaryHandleProvider['onHandleDrag']>(() => null);
     onHandleDragEnd = vi.fn<DragCallback>();
     context.selectionScope.auxiliaryHandles.register({
       id: 'p1',
       getHandles: () => [],
       getGlobalHandles: () => [{ id: 'g1', position: [5, 5] }],
       onHandleDragStart,
-      onHandleDragMove,
+      onHandleDrag,
       onHandleDragEnd,
     });
   }
@@ -1593,8 +1519,12 @@ describe('drag delegation for selection-independent auxiliary handles', () => {
     handler.updateDrag(dragEvent(6, 6), context);
     handler.endDrag(context, dragEvent(7, 7));
 
-    expect(onHandleDragMove).toHaveBeenCalledTimes(1);
-    expect(onHandleDragMove.mock.calls[0][0].lngLat).toEqual({ lng: 6, lat: 6 });
+    // The move, and once more where it ends (a handle of no feature, given no feature)
+    expect(onHandleDrag).toHaveBeenCalledTimes(2);
+    expect(onHandleDrag.mock.calls[0]).toEqual([
+      null,
+      expect.objectContaining({ lngLat: { lng: 6, lat: 6 } }),
+    ]);
     expect(onHandleDragEnd).toHaveBeenCalledTimes(1);
     expect(handler.isActive()).toBe(false);
     expect(map.dragPan.isEnabled()).toBe(true);
@@ -1661,28 +1591,7 @@ describe('an aborted drag (cancel, mode switch, external change)', () => {
     expect(coordinatesOf('f2')).toEqual(featureCoordinates(square('f2', 100, 100)));
   });
 
-  it('restores with an intermediate update before announcing the discard', () => {
-    const calls: string[] = [];
-    store.subscribe((changes) => {
-      for (const u of changes.features?.updated ?? []) {
-        calls.push(`${u.id}:${u.isIntermediate ? 'intermediate' : 'commit'}`);
-      }
-    });
-    (
-      store as unknown as { abortIntermediateUpdates?: (ids: string[]) => void }
-    ).abortIntermediateUpdates = (ids) => calls.push(`abort:${ids.join(',')}`);
-
-    putFeature(circle('c1'));
-    store.setSelection('feature', ['c1']);
-    const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
-    handler.startDrag({ type: 'radius', featureId: 'c1' }, dragEvent(0, 0), context, bbox);
-    handler.updateDrag(dragEvent(1, 0, [0, 0]), context);
-    handler.reset(store);
-
-    expect(calls).toEqual(['c1:intermediate', 'c1:intermediate', 'abort:c1']);
-  });
-
-  it('restores the properties a resize or radius drag changed', () => {
+  it('leaves the properties a resize or radius drag would change as they were', () => {
     putFeature({
       id: 'c1',
       type: 'Circle',
@@ -1729,9 +1638,17 @@ describe('an aborted drag (cancel, mode switch, external change)', () => {
     handler.reset(store);
     handler.reset(store);
 
-    const calls = emit.mock.calls.map((call) => [call[0], call[1]]);
+    const calls = emit.mock.calls.map((call) => [
+      call[0],
+      {
+        kind: call[1].kind,
+        featureIds: call[1].featureIds.toArray(),
+        cancelled: call[1].cancelled,
+      },
+    ]);
     expect(calls).toEqual([
-      ['drag.started', { kind: 'feature', featureIds: ['f1'] }],
+      ['drag.started', { kind: 'feature', featureIds: ['f1'], cancelled: undefined }],
+      ['drag.changed', { kind: 'feature', featureIds: ['f1'], cancelled: undefined }],
       ['drag.ended', { kind: 'feature', featureIds: ['f1'], cancelled: true }],
     ]);
   });
@@ -1748,11 +1665,10 @@ describe('an aborted drag (cancel, mode switch, external change)', () => {
 
     handler.endDrag(withPlugins);
 
-    expect(emit).toHaveBeenLastCalledWith('drag.ended', {
-      kind: 'feature',
-      featureIds: ['f1'],
-      cancelled: false,
-    });
+    const [name, ended] = emit.mock.calls[emit.mock.calls.length - 1];
+    expect(name).toBe('drag.ended');
+    expect(ended).toMatchObject({ kind: 'feature', cancelled: false });
+    expect(ended.featureIds.toArray()).toEqual(['f1']);
     await written();
     const expected = await translated([square('f1', 0, 0)], [0, 0], [3, 4]);
     expect(coordinatesOf('f1')).toEqual(expected.get('f1'));

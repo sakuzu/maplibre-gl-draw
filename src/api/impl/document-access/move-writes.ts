@@ -101,10 +101,14 @@ export function createMoveWrites(
         const feature = getFeature(id);
         if (!feature) return;
         if (feature.layerId !== layerId || feature.groupId !== undefined) {
-          updateFeatureRow(id, { layerId, groupId: undefined }, undefined, {
-            parent: layerId,
-            key: keys[i],
-          });
+          updateFeatureRow(
+            id,
+            { layerId, groupId: undefined },
+            {
+              parent: layerId,
+              key: keys[i],
+            },
+          );
         } else {
           const ref = tables.getRowRef(id);
           if (ref !== undefined) {
@@ -126,10 +130,14 @@ export function createMoveWrites(
         const feature = getFeature(id);
         if (!feature) return;
         if (feature.groupId !== groupId) {
-          updateFeatureRow(id, { layerId: group.layerId, groupId }, undefined, {
-            parent: groupId,
-            key: keys[i],
-          });
+          updateFeatureRow(
+            id,
+            { layerId: group.layerId, groupId },
+            {
+              parent: groupId,
+              key: keys[i],
+            },
+          );
         } else {
           const ref = tables.getRowRef(id);
           if (ref !== undefined) {
@@ -180,7 +188,7 @@ export function createMoveWrites(
       for (const feature of inLayer) {
         const place = places.get(feature.id);
         if (feature.groupId !== undefined) {
-          updateFeatureRow(feature.id, { groupId: undefined }, undefined, place);
+          updateFeatureRow(feature.id, { groupId: undefined }, place);
         } else if (place) {
           const ref = tables.getRowRef(feature.id);
           if (ref !== undefined) {

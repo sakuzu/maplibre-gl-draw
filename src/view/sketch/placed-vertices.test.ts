@@ -10,11 +10,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { connectSketchWrites } from '../../api/impl/engine.js';
-import {
-  placeVertices,
-  type VertexPlace,
-  type VertexPlacement,
-} from '../../shared/utils/vertex-placements.js';
+import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
+import { placeVertices, type VertexPlacement } from '../../shared/utils/vertex-placements.js';
 import {
   type DrawnRows,
   drawnRowsOf,
@@ -119,7 +116,7 @@ const FEATURES: readonly Feature[] = [
 ];
 
 /** The vertices placed of each feature: moved, added, on a closing position, in another part */
-const PLACES: Record<string, VertexPlace[]> = {
+const PLACES: Record<string, Omit<VertexPlacement, 'featureId'>[]> = {
   pt: [{ vertex: { ring: 0, index: 0 }, position: [139.8, 35.7] }],
   ln: [
     { vertex: { ring: 0, index: 1 }, position: [139.725, 35.62] },
@@ -252,6 +249,8 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
       isFeatureLocked: (f) => isFeatureLocked(f, store),
       rowOf: (id) => store.getTables().getRowRef(id),
       membersOf: members,
+      featureOf: (id) => store.getFeature(id),
+      indexedBoxOf: (feature) => getBoundingBox(feature),
     });
     const drawn = shapes.rows(reader);
     sketches.put({ id: 's', edit: { kind: 'placeVertices', vertices: PLACEMENTS } });

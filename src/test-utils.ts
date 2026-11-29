@@ -29,7 +29,11 @@ import {
   PROPERTY_FIELD,
   updatedRowFields,
 } from './api/impl/feature-rows.js';
-import { createFeatures, createTransformStarter } from './api/impl/features.js';
+import {
+  createFeaturePatches,
+  createFeatures,
+  createTransformStarter,
+} from './api/impl/features.js';
 import { createGroups } from './api/impl/groups.js';
 import { createHidden } from './api/impl/hidden.js';
 import { bridgeMode, createInputRoute } from './api/impl/input.js';
@@ -61,6 +65,7 @@ import { DEFAULT_SELECTION_CONFIG } from './shared/config/selection.js';
 import { createFieldsResolver, type FieldsResolver } from './shared/transform-fields.js';
 import type { Feature } from './shared/types/model.js';
 import { EventEmitterImpl } from './shared/utils/event-emitter.js';
+import { getBoundingBox } from './shared/utils/feature-bbox.js';
 import { AutoNameGenerator } from './shared/utils/name-generator.js';
 import { type WorkCounts, workCountsOf } from './shared/work-counts.js';
 import type { SnapResult } from './snapping/types.js';
@@ -296,9 +301,17 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
     membersOf: members,
+    featureOf: (id) => store.getFeature(id),
+    indexedBoxOf: (feature) => getBoundingBox(feature),
   });
   connectSketchWrites(store, sketches, drawn);
-  return { bulkEdits, transforms: testFeatureBulk(bulkEdits).transforms, sketches, drawn };
+  return {
+    bulkEdits,
+    transforms: testFeatureBulk(bulkEdits).transforms,
+    patches: createFeaturePatches(store),
+    sketches,
+    drawn,
+  };
 }
 
 /**
@@ -319,6 +332,8 @@ export const NO_LOCKS = Object.freeze({
   isFeatureLocked: (): boolean => false,
   rowOf: (): number | undefined => undefined,
   membersOf: () => ({ has: () => false, iterate: () => [][Symbol.iterator]() }),
+  featureOf: (): Feature | undefined => undefined,
+  indexedBoxOf: (feature: Feature) => getBoundingBox(feature),
 });
 
 /**
@@ -2086,7 +2101,10 @@ const PARITY_EVENT_READS: { [K in keyof DrawEvents]-?: (p: DrawEvents[K]) => unk
     feature: readFeature(p.feature),
     previous: readFeature(p.previous),
     source: p.source,
-    intermediate: p.intermediate,
+    // The published version told the updates in the middle of a drag with `intermediate: true`;
+    // none is made now, so every update reads as one that is not (`hasMoreParts` is not read,
+    // as in the other events of the features)
+    intermediate: false,
   }),
   'feature.deleted': (p) => ({ feature: readFeature(p.feature), source: p.source }),
   'feature.moved': (p) => ({
@@ -2119,8 +2137,29 @@ const PARITY_EVENT_READS: { [K in keyof DrawEvents]-?: (p: DrawEvents[K]) => unk
     previous: readSelection(p.previous),
   }),
   'vertexSelection.changed': (p) => ({ selection: p.selection, previous: p.previous }),
-  'drag.started': (p) => ({ kind: p.kind, featureIds: [...p.featureIds] }),
-  'drag.ended': (p) => ({ kind: p.kind, featureIds: [...p.featureIds], cancelled: p.cancelled }),
+  'drag.started': (p) => ({
+    kind: p.kind,
+    operationId: p.operationId,
+    selection: readSelection(p.selection),
+    featureIds: p.featureIds.toArray(),
+  }),
+  'drag.changed': (p) => ({
+    kind: p.kind,
+    operationId: p.operationId,
+    selection: readSelection(p.selection),
+    featureIds: p.featureIds.toArray(),
+    operation: p.operation,
+    vertices: p.vertices,
+    patch: p.patch,
+  }),
+  'drag.ended': (p) => ({
+    kind: p.kind,
+    operationId: p.operationId,
+    selection: readSelection(p.selection),
+    featureIds: p.featureIds.toArray(),
+    operation: p.operation,
+    cancelled: p.cancelled,
+  }),
   'mode.changed': (p) => ({ mode: p.mode, previous: p.previous }),
   'hidden.changed': (p) => ({ ids: p.ids.toArray() }),
   'editingFeatures.changed': (p) => ({ ids: p.ids.toArray() }),
@@ -2157,7 +2196,10 @@ const PARITY_EVENT_READS: { [K in keyof DrawEvents]-?: (p: DrawEvents[K]) => unk
  * The events of 3.0 that the published version did not have: the table is what the published
  * version did, so the scenes do not record them
  */
-const PARITY_EVENTS_AFTER: ReadonlySet<string> = new Set(['editingFeatures.changed']);
+const PARITY_EVENTS_AFTER: ReadonlySet<string> = new Set([
+  'editingFeatures.changed',
+  'drag.changed',
+]);
 
 /** The names of every event of the instance the table records */
 export const PARITY_EVENT_NAMES = (Object.keys(PARITY_EVENT_READS) as (keyof DrawEvents)[]).filter(

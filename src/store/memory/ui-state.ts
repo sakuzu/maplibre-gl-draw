@@ -464,8 +464,8 @@ export class ClientState {
     const local = changes.source !== 'remote';
     for (const entry of changes.features?.updated ?? []) {
       if (entry.id !== featureId) continue;
-      // The frames and the commit of a local drag keep the vertices being dragged selected
-      if (local && (entry.isIntermediate || dragging)) continue;
+      // The write of a local drag keeps the vertices being dragged selected
+      if (local && dragging) continue;
       if (sameCoordinates(coordinatesOf(entry.feature), coordinatesOf(entry.previous))) continue;
       this.setSelectedVertices(null);
       return;

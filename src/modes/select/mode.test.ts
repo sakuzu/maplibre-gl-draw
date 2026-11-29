@@ -243,7 +243,7 @@ describe('selection-independent auxiliary handles in SelectMode', () => {
       getHandles: () => [],
       getGlobalHandles: () => [{ id: 'g1', position: [5, 5] }],
       onHandleDragStart,
-      onHandleDragMove: () => {},
+      onHandleDrag: () => null,
       onHandleDragEnd: () => {},
     });
   }
@@ -295,7 +295,7 @@ describe('selection-independent auxiliary handles in SelectMode', () => {
       id: 'selection-only',
       getHandles: () => [{ id: 'h1', position: [5, 5] }],
       onHandleDragStart: () => true,
-      onHandleDragMove: () => {},
+      onHandleDrag: () => null,
       onHandleDragEnd: () => {},
     });
 

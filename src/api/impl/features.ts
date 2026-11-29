@@ -8,6 +8,7 @@
 import type { Position } from 'geojson';
 import { differenceAll, intersectionAll, unionAll } from '../../geometry/boolean.js';
 import type { AreaCoordinates, MultiPolygonCoordinates } from '../../geometry/types.js';
+import type { FeaturePatches } from '../../modes/handler.js';
 import { startFeatureDeletion } from '../../operations/bulk-deletion.js';
 import { createDuplicateWork } from '../../operations/bulk-duplicate.js';
 import {
@@ -25,7 +26,11 @@ import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import { mergedRecord, patchUpdates } from '../../shared/utils/feature-patch.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
-import type { DocumentAccess, FeatureMatch } from '../../store/document-access.js';
+import type {
+  DocumentAccess,
+  FeatureMatch,
+  InstanceDocument,
+} from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type {
   Feature as StoredFeature,
@@ -884,6 +889,28 @@ export function writePatch(
   if (featureLocked(store, feature) && !onlyLockOrVisibility(patch)) return null;
   if (!store.updateFeature(feature.id, updates)) return null;
   return store.getFeature(feature.id) ?? null;
+}
+
+/**
+ * What writes a patch to a feature as `features.update` writes it, as the operation of a number
+ * given: what a drag of a handle that gives a patch writes with when it is let go of
+ *
+ * @internal
+ */
+export function createFeaturePatches(store: InstanceDocument): FeaturePatches {
+  return {
+    check(feature, patch) {
+      preparePatch(feature, patch);
+    },
+    write(featureId, patch, { operationId }) {
+      store.applyEditFirst?.(featureId);
+      const feature = store.getFeature(featureId);
+      if (!feature) return false;
+      return store.transact(() => writePatch(store, feature, patch) !== null, undefined, {
+        operationId,
+      });
+    },
+  };
 }
 
 /**

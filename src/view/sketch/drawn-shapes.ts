@@ -40,6 +40,7 @@
  * @internal
  */
 
+import type { FeaturePatch } from '../../api/model.js';
 import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
 import {
   changesAt,
@@ -51,6 +52,7 @@ import {
   transformOne,
   withField,
 } from '../../shared/transform-fields.js';
+import { patchUpdates } from '../../shared/utils/feature-patch.js';
 import { setView } from '../../shared/utils/set-view.js';
 import { placeVertices, type VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
@@ -59,13 +61,14 @@ import {
   type GroupVersion,
   type InPlaceRowWrite,
   movedRowGeometry,
+  patchedRowGeometry,
   placedRowGeometry,
   ROW_WRITE_GEOMETRY,
   ROW_WRITE_VALUES,
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
-import type { Feature, StoreChange, TransformOperation } from '../../store/types.js';
+import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import type { DrawnEdit, Sketches, SketchMembers } from './sketches.js';
 
 /**
@@ -129,6 +132,13 @@ export interface DrawnShapesDeps {
   readonly rowOf: (id: string) => number | undefined;
   /** The features of groups or of layers, read from the document */
   readonly membersOf: SketchMembers;
+  /** A feature as the document holds it (undefined for none) */
+  readonly featureOf: (id: string) => Feature | undefined;
+  /**
+   * The box the spatial index gives a feature (that of its type, or of its positions): the box of a
+   * row drawn with a patch is that of its feature drawn so
+   */
+  readonly indexedBoxOf: (feature: Feature) => BoundingBox;
   /** The amounts of work of the Store of the instance, to which the objects made are added */
   readonly counts?: WorkCounts;
 }
@@ -316,6 +326,31 @@ function placedFeature(
   return { ...feature, geometry };
 }
 
+/**
+ * A feature with a patch put over it, as `features.update` would write it
+ * (`shared/utils/feature-patch.ts`)
+ */
+function patchedFeature(feature: Feature, patch: FeaturePatch, counts?: WorkCounts): Feature {
+  const updates = patchUpdates(feature, patch);
+  // The feature, its values, and the records merged
+  countWork(counts, 'objectsCreated', 4);
+  return { ...feature, ...updates };
+}
+
+/** A feature drawn with how it is drawn (`edit`) */
+function drawnFeatureOf(
+  feature: Feature,
+  edit: DrawnEdit,
+  fieldsOf: FieldsResolver,
+  counts: WorkCounts | undefined,
+): Feature {
+  if (edit.kind === 'transform') {
+    return movedFeature(feature, edit.operation, fieldsOf(feature.type, feature.id), counts);
+  }
+  if (edit.kind === 'update') return patchedFeature(feature, edit.patch, counts);
+  return placedFeature(feature, edit.places, counts);
+}
+
 /** The number of positions of a row */
 function positionCount({ reader, at }: RowGeometryAt): number {
   return reader.depth === 0 ? 1 : reader.vertexStart(at + 1) - reader.vertexStart(at);
@@ -403,7 +438,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     if (first.done) return;
     lockChanges++;
     // A feature drawn with a vertex added has another number of positions locked
-    told(() => lockedBy(change), sketches.addsVertices);
+    told(() => lockedBy(change), sketches.reshapes);
   };
 
   /**
@@ -442,26 +477,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return edit && !isRowLocked(ref) ? edit : null;
   };
 
-  /** The operation a row is drawn with (null for none, for a locked row, and for vertices placed) */
-  const operationOfRow = (
-    reader: DrawnRows,
-    group: RowGroup,
-    row: number,
-  ): TransformOperation | null => {
-    const edit = editOfRow(reader, group, row);
-    return edit?.kind === 'transform' ? edit.operation : null;
-  };
-
-  /** The operation a feature is drawn with (null for none, and for a locked feature) */
-  const operationOfFeature = (feature: Feature): TransformOperation | null => {
-    const operation = sketches.transformOf(feature.id);
-    return operation && !isFeatureLocked(feature) ? operation : null;
-  };
-
-  /** The vertices a feature is drawn with placed (null for none, and for a locked feature) */
-  const placesOfFeature = (feature: Feature): readonly VertexPlace[] | null => {
-    const places = sketches.placesOf(feature.id);
-    return places && !isFeatureLocked(feature) ? places : null;
+  /** How a feature is drawn (null for none, and for a locked feature) */
+  const editOfFeature = (feature: Feature): DrawnEdit | null => {
+    const edit = sketches.drawnEditOf(feature.id);
+    return edit && !isFeatureLocked(feature) ? edit : null;
   };
 
   /** Whether a sketch draws a feature with vertices placed */
@@ -590,7 +609,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       for (let row = 0; row < group.data.length; row++) {
         if (!editOfRow(reader, group, row)) continue;
         const place = reader.placeOf(reader.refOf(group, row));
-        const write = place && rowWriteOf(reader, group, row, sketches.addsVertices);
+        const write = place && rowWriteOf(reader, group, row, sketches.reshapes);
         if (write) addWrite(out, place.layerId, write);
       }
     }
@@ -606,6 +625,59 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   function* placedTargets(): IterableIterator<string> {
     for (const id of sketches.placedTargets()) if (isPlaced(id)) yield id;
   }
+
+  /** A feature as it is drawn (the same object when no sketch draws it otherwise) */
+  function over<F extends Feature | undefined>(feature: F): F {
+    if (!feature || sketches.empty) return feature;
+    const edit = editOfFeature(feature);
+    if (!edit) return feature;
+    const kept = drawnFeatures.get(feature);
+    if (kept?.revision === revision()) return kept.feature as F;
+    const drawn = drawnFeatureOf(feature, edit, fieldsOf, counts);
+    drawnFeatures.set(feature, { revision: revision(), feature: drawn });
+    return drawn as F;
+  }
+
+  /**
+   * The number a key of a row drawn with a patch holds: the value the patch gives it (undefined
+   * for one removed, or that is not a number), or that of the document for a key it does not give
+   */
+  const patchedNumberOf = (
+    patch: FeaturePatch,
+    key: string,
+    reader: DrawnRows,
+    group: RowGroup,
+    row: number,
+  ): number | undefined => {
+    const given = patch.properties as Record<string, unknown> | undefined;
+    const own = given && Object.getOwnPropertyDescriptor(given, key);
+    if (!own) return reader.numberOf(group, row, key);
+    return typeof own.value === 'number' ? own.value : undefined;
+  };
+
+  /**
+   * The box of the index of a row drawn with a patch: the box the spatial index gives its feature
+   * drawn so (a patch may change its positions, or a value its type sizes it by, such as the
+   * radius of a circle)
+   */
+  const patchedIndexedBox = (
+    reader: DrawnRows,
+    group: RowGroup,
+    row: number,
+    out: Float64Array,
+  ): boolean => {
+    const id = reader.idOf(reader.refOf(group, row));
+    const feature = id === undefined ? undefined : deps.featureOf(id);
+    if (!feature) return true;
+    const box = deps.indexedBoxOf(over(feature));
+    out[0] = box.minX;
+    out[1] = box.minY;
+    out[2] = box.maxX;
+    out[3] = box.maxY;
+    // The feature made and its box
+    countWork(counts, 'objectsCreated', 2);
+    return true;
+  };
 
   const rowsAsDrawn = (reader: DrawnRows): DrawnRows => {
     const drawn = Object.create(reader) as DrawnRows;
@@ -627,11 +699,18 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         const edit = geometry ? editOfRow(reader, group, row) : null;
         if (!geometry || !edit) return geometry;
         if (edit.kind === 'placeVertices') return placedRowGeometry(geometry, edit.places, counts);
+        if (edit.kind === 'update') {
+          const patched = edit.patch.geometry;
+          return patched ? patchedRowGeometry(geometry, patched, counts) : geometry;
+        }
         return movedRow(reader, group, row, geometry, edit.operation)?.geometry ?? geometry;
       },
-      // A field the type of the row declares, with its value after when the write would write it
+      // A field the type of the row declares, with its value after when the write would write it;
+      // a key a patch gives, with the value it gives
       numberOf(group, row, key) {
-        const operation = operationOfRow(reader, group, row);
+        const edit = editOfRow(reader, group, row);
+        if (edit?.kind === 'update') return patchedNumberOf(edit.patch, key, reader, group, row);
+        const operation = edit?.kind === 'transform' ? edit.operation : null;
         if (!operation || !fieldsOfRow(reader, group, row).keys.includes(key)) {
           return reader.numberOf(group, row, key);
         }
@@ -654,6 +733,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
           moveBox(edit.operation, fieldsOfRow(reader, group, row), out, counts);
           return true;
         }
+        if (edit?.kind === 'update') return patchedIndexedBox(reader, group, row, out);
         // The box of the index with the positions the vertices are placed at
         for (const { position } of edit?.places ?? []) {
           if (position[0] < out[0]) out[0] = position[0];
@@ -707,19 +787,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       }
       return drawn;
     },
-    over<F extends Feature | undefined>(feature: F): F {
-      if (!feature || sketches.empty) return feature;
-      const operation = operationOfFeature(feature);
-      const places = operation ? null : placesOfFeature(feature);
-      if (!operation && !places) return feature;
-      const kept = drawnFeatures.get(feature);
-      if (kept?.revision === revision()) return kept.feature as F;
-      const drawn = operation
-        ? movedFeature(feature, operation, fieldsOf(feature.type, feature.id), counts)
-        : placedFeature(feature, places as readonly VertexPlace[], counts);
-      drawnFeatures.set(feature, { revision: revision(), feature: drawn });
-      return drawn as F;
-    },
+    over,
     subscribe,
     readChange,
     isMoving,

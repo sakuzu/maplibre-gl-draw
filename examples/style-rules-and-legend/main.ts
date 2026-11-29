@@ -127,8 +127,7 @@ async function nextRule(): Promise<void> {
 
 // 5. The Attributes tab keeps what is typed as text ("45"), and graduated and continuous rules
 // read numbers only, so the page turns a number typed into `height` or `floors` into a number
-draw.on('feature.updated', ({ feature, intermediate }) => {
-  if (intermediate) return;
+draw.on('feature.updated', ({ feature }) => {
   const numbers: Record<string, number> = {};
   for (const key of ['height', 'floors']) {
     const value = feature.properties[key];

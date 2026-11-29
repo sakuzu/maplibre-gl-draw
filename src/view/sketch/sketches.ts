@@ -27,15 +27,17 @@
  *   its placements name. When the sketch added last that names a feature places vertices, every
  *   placement of the sketches of vertices that name it is applied (for one vertex, the one added
  *   last), whatever sketches they come from.
+ * - A sketch of a patch draws one feature with a patch put over it (`update`), as
+ *   `features.update` would write it, on the feature the document holds at every draw.
  *
  * The listeners are told the features whose drawing changed, each time a sketch is added,
  * replaced or removed, and whether their shapes may have changed (a vertex added drawn, or no
- * longer drawn).
+ * longer drawn, or a geometry a patch gives).
  *
  * @internal
  */
 
-import type { IdSet } from '../../api/model.js';
+import type { FeaturePatch, IdSet } from '../../api/model.js';
 import type { Selection, TransformOperation } from '../../shared/types/model.js';
 import type { VertexPlace, VertexPlacement } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
@@ -80,7 +82,9 @@ export type SketchMembers = (
  * How a sketch draws its features: moved, turned or scaled as the operation says, as
  * `features.translate`, `rotate` and `scale` would write them, with the built-in computation
  * (`transform`); or with vertices put at other positions, or added (`placeVertices`), on the
- * geometry the document holds at every draw (`shared/utils/vertex-placements.ts`)
+ * geometry the document holds at every draw (`shared/utils/vertex-placements.ts`); or one feature
+ * with a patch put over it, as `features.update` would write it (`update`), on the feature the
+ * document holds at every draw (`shared/utils/feature-patch.ts`)
  *
  * @internal
  */
@@ -93,17 +97,23 @@ export type SketchEdit =
   | {
       readonly kind: 'placeVertices';
       readonly vertices: readonly VertexPlacement[];
+    }
+  | {
+      readonly kind: 'update';
+      readonly featureId: string;
+      readonly patch: FeaturePatch;
     };
 
 /**
- * How a feature is drawn: moved by the operation of a sketch, or with vertices placed by the
- * sketches of vertices
+ * How a feature is drawn: moved by the operation of a sketch, with vertices placed by the
+ * sketches of vertices, or with the patch of a sketch put over it
  *
  * @internal
  */
 export type DrawnEdit =
   | { readonly kind: 'transform'; readonly operation: TransformOperation }
-  | { readonly kind: 'placeVertices'; readonly places: readonly VertexPlace[] };
+  | { readonly kind: 'placeVertices'; readonly places: readonly VertexPlace[] }
+  | { readonly kind: 'update'; readonly patch: FeaturePatch };
 
 /**
  * A sketch shown
@@ -136,11 +146,14 @@ export interface SketchInput {
   readonly writtenBy?: number;
 }
 
+/** What a sketch names as it is given: its target, its placements, or the ID of its feature */
+type Given = SketchTarget | readonly VertexPlacement[] | string;
+
 /** A sketch with what is read of it */
 interface Entry {
   sketch: Sketch;
   /** The target as given (the same target given again is not read again) */
-  given: SketchTarget | readonly VertexPlacement[];
+  given: Given;
   /** The placements of a sketch of vertices, by their features (null for another sketch) */
   places: ReadonlyMap<string, readonly VertexPlace[]> | null;
   /** The IDs of the target */
@@ -192,13 +205,18 @@ function placesOf(vertices: readonly VertexPlacement[]): Map<string, VertexPlace
   return out;
 }
 
-/** What a sketch draws: its target, or the features of its placements */
-function givenOf(edit: SketchEdit): SketchTarget | readonly VertexPlacement[] {
-  return edit.kind === 'transform' ? edit.target : edit.vertices;
+/** What a sketch draws: its target, the features of its placements, or its feature */
+function givenOf(edit: SketchEdit): Given {
+  if (edit.kind === 'transform') return edit.target;
+  return edit.kind === 'placeVertices' ? edit.vertices : edit.featureId;
 }
 
-/** Whether a sketch draws a vertex added (the shapes it draws have more positions) */
-function addsVertices(edit: SketchEdit | undefined): boolean {
+/**
+ * Whether a sketch may draw shapes of another number of positions: a vertex added, or a geometry
+ * a patch gives
+ */
+function reshapes(edit: SketchEdit | undefined): boolean {
+  if (edit?.kind === 'update') return edit.patch.geometry !== undefined;
   return edit?.kind === 'placeVertices' && edit.vertices.some((placement) => placement.added);
 }
 
@@ -251,9 +269,12 @@ export class Sketches {
     return this.#entries.length === 0;
   }
 
-  /** Whether a sketch draws a vertex added (the shapes it draws have more positions) */
-  get addsVertices(): boolean {
-    return this.#entries.some((entry) => addsVertices(entry.sketch.edit));
+  /**
+   * Whether a sketch may draw shapes of another number of positions (a vertex added, or a
+   * geometry a patch gives)
+   */
+  get reshapes(): boolean {
+    return this.#entries.some((entry) => reshapes(entry.sketch.edit));
   }
 
   /** A sketch by its ID (undefined for none) */
@@ -283,11 +304,11 @@ export class Sketches {
         writtenBy: input.writtenBy,
         written: new Set(),
       });
-      this.#changed(() => read.ids.iterate(), addsVertices(input.edit));
+      this.#changed(() => read.ids.iterate(), reshapes(input.edit));
       return sketch;
     }
     const before = entry.ids;
-    const reshaped = addsVertices(entry.sketch.edit) || addsVertices(input.edit);
+    const reshaped = reshapes(entry.sketch.edit) || reshapes(input.edit);
     if (entry.given !== given) {
       const read = this.#read(input.edit);
       entry.given = given;
@@ -312,7 +333,7 @@ export class Sketches {
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
     // The features written since the mark are drawn as the document holds them already
-    this.#changed(() => exceptOf(entry.ids, entry.written), addsVertices(entry.sketch.edit));
+    this.#changed(() => exceptOf(entry.ids, entry.written), reshapes(entry.sketch.edit));
     return true;
   }
 
@@ -363,13 +384,14 @@ export class Sketches {
 
   /**
    * How a feature is drawn: the operation of the sketch added last that names it (`transformOf`),
-   * or the vertices placed (`placesOf`); null when none names it, or when the write of that
-   * sketch wrote its geometry
+   * the vertices placed (`placesOf`), or the patch of that sketch; null when none names it, or
+   * when the write of that sketch wrote it
    */
   drawnEditOf(featureId: string): DrawnEdit | null {
     const edit = this.#editOf(featureId);
     if (!edit) return null;
     if (edit.kind === 'transform') return { kind: 'transform', operation: edit.operation };
+    if (edit.kind === 'update') return { kind: 'update', patch: edit.patch };
     return { kind: 'placeVertices', places: this.#placesOf(featureId) };
   }
 
@@ -455,6 +477,13 @@ export class Sketches {
   /** The IDs of the features an edit draws, and its placements by their features */
   #read(edit: SketchEdit): Pick<Entry, 'ids' | 'places'> {
     if (edit.kind === 'transform') return { ids: setOf(edit.target, this.#members), places: null };
+    if (edit.kind === 'update') {
+      const { featureId } = edit;
+      return {
+        ids: { has: (id) => id === featureId, iterate: () => [featureId][Symbol.iterator]() },
+        places: null,
+      };
+    }
     const places = placesOf(edit.vertices);
     return {
       ids: { has: (id) => places.has(id), iterate: () => places.keys() },

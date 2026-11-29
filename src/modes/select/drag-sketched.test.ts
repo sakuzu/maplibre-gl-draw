@@ -293,7 +293,7 @@ describe('a rotation and a resize of the selection', () => {
       });
       handler.endDrag(context);
       await written();
-      expect(calls).toEqual(['drag.started', 'drag.ended', 'written']);
+      expect(calls).toEqual(['drag.started', 'drag.changed', 'drag.ended', 'written']);
     });
   }
 
@@ -437,10 +437,9 @@ describe('the locks of the features a drag of the selection moves', () => {
       handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate), context);
       expect(parts.drawn.isMoving('f2')).toBe(false);
       expect(parts.drawn.isMoving('f1')).toBe(true);
-      expect(emit).toHaveBeenCalledWith('drag.started', {
-        kind: hit.type === 'move' ? 'feature' : 'handle',
-        featureIds: ['f1', 'f3'],
-      });
+      const started = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
+      expect(started).toMatchObject({ kind: hit.type === 'move' ? 'feature' : 'handle' });
+      expect(started.featureIds.toArray()).toEqual(['f1', 'f3']);
       handler.endDrag(context);
       await written();
 
@@ -546,10 +545,11 @@ describe('a selection with locked features, of a few and of many', () => {
         // No feature of the selection is made to start it when many are selected
         if (count > FEATURES_KEPT) expect(made).not.toHaveBeenCalled();
         made.mockRestore();
-        expect(emit).toHaveBeenCalledWith('drag.started', {
-          kind: hit.type === 'move' ? 'feature' : 'handle',
-          featureIds: ids.filter((id) => !locked.includes(id)),
-        });
+        const announced = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
+        expect(announced).toMatchObject({ kind: hit.type === 'move' ? 'feature' : 'handle' });
+        expect([...announced.featureIds.iterate()]).toEqual(
+          ids.filter((id) => !locked.includes(id)),
+        );
         for (const id of locked) {
           const feature = store.getFeature(id);
           expect(parts.drawn.isMoving(id), id).toBe(false);
@@ -836,11 +836,13 @@ describe('read-only while a drag of the selection goes on', () => {
       expect(parts.sketches.list()).toEqual([]);
       expect(handler.isActive()).toBe(false);
       expect(store.getDragState()).toBeNull();
-      expect(emit).toHaveBeenLastCalledWith('drag.ended', {
+      const [name, ended] = emit.mock.calls[emit.mock.calls.length - 1];
+      expect(name).toBe('drag.ended');
+      expect(ended).toMatchObject({
         kind: hit.type === 'move' ? 'feature' : 'handle',
-        featureIds: ['f1'],
         cancelled: true,
       });
+      expect(ended.featureIds.toArray()).toEqual(['f1']);
       handler.endDrag(context);
       await written();
       expect(writes).toEqual([]);

@@ -22,9 +22,11 @@
  * follow a shared vertex is decided when the drag starts and is not searched again.
  */
 
+import type { IdSet } from '../../../api/model.js';
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import { collectSharedVertexMoves } from '../../../operations/shared-vertex.js';
 import { startVertexMove, type VertexState } from '../../../operations/vertex.js';
+import { idSetOf } from '../../../shared/utils/id-set-view.js';
 import {
   placeVertices,
   type VertexPlacement,
@@ -130,6 +132,11 @@ export class VertexDrag implements SketchDrag {
 
   shown(): SketchEdit | null {
     return this.#delta ? this.#edit(this.#delta) : null;
+  }
+
+  /** The features of the vertices left in the drag */
+  featureIds(): IdSet {
+    return idSetOf(this.#features.map((entry) => entry.featureId));
   }
 
   /**

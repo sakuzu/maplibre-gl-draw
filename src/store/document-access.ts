@@ -38,7 +38,6 @@ import type {
   SelectionType,
   StoreChange,
   TentativeState,
-  UpdateFeatureOptions,
   UpdateSource,
   VertexSelection,
 } from './types.js';
@@ -95,9 +94,7 @@ export interface DocumentWrites {
   /** Creates a feature */
   createFeature(feature: Feature): boolean;
   /** Updates a feature */
-  updateFeature(id: string, updates: Partial<Feature>, options?: UpdateFeatureOptions): boolean;
-  /** Tells that intermediate states were given up (the values were written back already) */
-  abortIntermediateUpdates?(ids: string[]): void;
+  updateFeature(id: string, updates: Partial<Feature>): boolean;
   /**
    * Applies the edit being written in parts first to a feature, before a write of this client
    * reads the feature to write it, or to make the values it writes (the features a geometry

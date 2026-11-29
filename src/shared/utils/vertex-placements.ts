@@ -50,14 +50,9 @@ export interface VertexPlace {
 
 /**
  * A vertex of a feature put at another position, or added (`SketchEdit` of the kind
- * `placeVertices`)
- *
- * @internal
+ * `placeVertices`): the public type, which the drag events carry
  */
-export interface VertexPlacement extends VertexPlace {
-  /** The ID of the feature */
-  readonly featureId: string;
-}
+export type { VertexPlacement } from '../../api/sketches.js';
 
 /** Whether a ring of a polygon is closed: its last position is its first */
 function isClosed(ring: readonly Position[]): boolean {

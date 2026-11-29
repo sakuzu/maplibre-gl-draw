@@ -113,20 +113,6 @@ describe('StoreSpatialIndex', () => {
     expect(index.findNear([2, 2], 0)).toEqual([]);
   });
 
-  it('finds a feature with its box after the intermediate updates of a drag', () => {
-    const store = documentOf();
-    const index = new StoreSpatialIndex(store);
-    store.createFeature(point('a', 1, 1));
-
-    store.updateFeature(
-      'a',
-      { geometry: { type: 'Point', coordinates: [3, 3] } },
-      { isIntermediate: true },
-    );
-
-    expect(index.findNear([3, 3], 0)).toEqual(['a']);
-  });
-
   it('reads the final state of a transaction whatever the order of its entries', () => {
     const store = documentOf();
     const index = new StoreSpatialIndex(store);

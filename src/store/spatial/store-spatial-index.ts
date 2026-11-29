@@ -135,6 +135,16 @@ export class StoreSpatialIndex implements SpatialIndex {
   }
 
   /**
+   * The box the index gives a feature: that of its type for a type that gives it (its calculator,
+   * or the default one), and the box of its positions otherwise
+   */
+  boxOfFeature(feature: Feature): BoundingBox {
+    return this.#boxes.gives(feature.type)
+      ? this.#boxOf(feature)
+      : getBoundingBox(feature, this.#tileSize);
+  }
+
+  /**
    * Takes back the boxes set on the Store: every feature has the box of its positions again
    */
   destroy(): void {

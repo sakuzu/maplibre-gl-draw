@@ -49,7 +49,6 @@ import type {
   Layer,
   Metadata,
   SelectionType,
-  UpdateFeatureOptions,
   UpdateSource,
   VertexSelection,
 } from '../../store/types.js';
@@ -232,10 +231,8 @@ export function createDocumentAccess(
       columns.writeRowValues(layerId, values, options),
     placeGroup: (group: Group, layerId: string, key: string) =>
       write(() => moves.placeGroupNow(group, layerId, key)),
-    updateFeature: (id: string, updates: Partial<Feature>, options?: UpdateFeatureOptions) =>
-      write(() => writes.updateFeatureRow(id, updates, options)),
-    // A drag given up has written the values it started from back: nothing is left to drop
-    abortIntermediateUpdates: () => {},
+    updateFeature: (id: string, updates: Partial<Feature>) =>
+      write(() => writes.updateFeatureRow(id, updates)),
     // The function the edits written in parts set, called before a write reads the feature
     applyEditFirst: (id: string) => writes.beforeWrite(id),
     deleteFeature: (id: string) => write(() => writes.deleteFeatureNow(id)),

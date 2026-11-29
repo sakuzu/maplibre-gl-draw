@@ -16,7 +16,7 @@ import type {
   FrameDrawContext,
   LayeredOverlayRenderer,
 } from '../../extension/index.js';
-import { createMapStub, createSyntheticInput } from '../../test-utils.js';
+import { createMapStub, createSyntheticDrag, createSyntheticInput } from '../../test-utils.js';
 import { createFeatureCompanionRegistry } from '../../view/feature-companion.js';
 import { calculateOffsetUniforms } from '../../view/shaders/helpers.js';
 import type { TerrainContext } from '../../view/terrain/context.js';
@@ -208,18 +208,18 @@ describe('a custom feature type', () => {
     const shown = provider.getHandles(feature as never, {} as never);
     expect(shown).toEqual([{ id: 'corner', position: [1.5, 1], cursor: 'ew-resize' }]);
 
-    const updates: Array<boolean | undefined> = [];
+    let updated = 0;
     store.subscribe((changes) => {
-      for (const update of changes.features?.updated ?? []) updates.push(update.isIntermediate);
+      updated += changes.features?.updated?.length ?? 0;
     });
-    expect(
-      provider.onHandleDragStart(
-        { providerId: provider.id, handleId: 'corner', featureId: 'p1' },
-        drag('dragstart', 1.5, 1),
-      ),
-    ).toBe(true);
-    provider.onHandleDragMove(drag('dragmove', 1.7, 1));
-    provider.onHandleDragEnd(drag('dragend', 2, 1));
+    // The handle of the feature selected, dragged with the pointer
+    store.setSelection('feature', ['p1']);
+    const pointer = createSyntheticDrag(engine);
+    pointer.start([1.5, 1]);
+    pointer.move([1.7, 1]);
+    // The patch is shown, not written, while the drag goes on
+    expect(updated).toBe(0);
+    pointer.end([2, 1]);
 
     expect(definition.onHandleDrag).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: 'p1' }),
@@ -227,8 +227,8 @@ describe('a custom feature type', () => {
       expect.objectContaining({ lngLat: [2, 1] }),
     );
     expect(store.getFeature('p1')?.properties.size).toBe(2);
-    expect(updates[0]).toBe(true);
-    expect(updates[updates.length - 1]).not.toBe(true);
+    // Written once, when it is let go of
+    expect(updated).toBe(1);
   });
 
   it('offers its snapping candidates, keeping a kind of its own', () => {
@@ -476,15 +476,19 @@ describe('the start and the end of a handle drag', () => {
     });
     const provider = engine.context.selectionScope.auxiliaryHandles.get('grips');
     if (!provider) throw new Error('not installed');
+    // The handle of the feature selected, dragged with the pointer
+    engine.context.store.setSelection('feature', ['f']);
+    const pointer = createSyntheticDrag(engine);
 
-    expect(provider.onHandleDragStart(hit('grips'), drag('dragstart', 1, 1))).toBe(false);
+    pointer.start([1, 1]);
+    pointer.end([1, 1]);
     expect(calls).toEqual(['start f h 1']);
 
     calls.length = 0;
     accept = true;
-    expect(provider.onHandleDragStart(hit('grips'), drag('dragstart', 1, 1))).toBe(true);
-    provider.onHandleDragMove(drag('dragmove', 2, 1));
-    provider.onHandleDragEnd(drag('dragend', 3, 1));
+    pointer.start([1, 1]);
+    pointer.move([2, 1]);
+    pointer.end([3, 1]);
     // A second end, with no drag going on, is not announced
     provider.onHandleDragEnd(drag('dragend', 4, 1));
     expect(calls).toEqual(['start f h 1', 'drag f 2', 'drag f 3', 'end 3 h 3']);
@@ -541,8 +545,11 @@ describe('the start and the end of a handle drag', () => {
     });
     const provider = selectionScope.auxiliaryHandles.list()[0];
     const grabbed = { providerId: provider.id, handleId: 'h', featureId: 'g' };
-    expect(provider.onHandleDragStart(grabbed, drag('dragstart', 1, 1))).toBe(true);
-    provider.onHandleDragEnd(drag('dragend', 2, 1));
+    // The handle of the feature selected, dragged with the pointer
+    store.setSelection('feature', ['g']);
+    const pointer = createSyntheticDrag(engine);
+    pointer.start([1, 1]);
+    pointer.end([2, 1]);
     expect(onHandleDragStart).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'g' }),
       handle,

@@ -59,6 +59,36 @@ export interface PluginInteractions {
 }
 
 /**
+ * What writes a patch to a feature as `features.update` writes it
+ *
+ * @internal
+ */
+export interface FeaturePatches {
+  /**
+   * Checks a patch for a feature as `features.update` does
+   *
+   * @throws `DrawError` with the code `invalidInput` for a wrong patch
+   */
+  check(
+    feature: import('../store/types.js').Feature,
+    patch: import('../api/model.js').FeaturePatch,
+  ): void;
+  /**
+   * Writes a patch to a feature as `features.update` does (after the edit being written in parts
+   * is applied to it first), as the operation of the number given
+   *
+   * @returns False when nothing was written: the feature is not there, the document is
+   *   read-only, or the feature is locked
+   * @throws `DrawError` with the code `invalidInput` for a wrong patch
+   */
+  write(
+    featureId: string,
+    patch: import('../api/model.js').FeaturePatch,
+    options: { readonly operationId: number },
+  ): boolean;
+}
+
+/**
  * The services of the draw instance an engine mode works with, passed to
  * {@link EngineModeHandler.onStart}.
  *
@@ -88,10 +118,20 @@ export interface EngineModeContext {
    */
   transforms: import('../operations/bulk-transform.js').TransformStarter;
   /**
+   * What writes a patch to a feature as `features.update` writes it: a drag of a handle that
+   * gives a patch writes so when it is let go of
+   */
+  patches: FeaturePatches;
+  /**
    * The sketches of the instance: a drag of the selection draws the features it moves with one,
    * without writing them, until it is let go of
    */
   sketches: import('../view/sketch/sketches.js').Sketches;
+  /**
+   * The features as they are drawn, with the sketches applied: a drag of a handle gives the
+   * feature drawn so to the extension that makes its patch
+   */
+  drawn: Pick<import('../view/sketch/drawn-shapes.js').DrawnShapes, 'over'>;
   /**
    * The queries of the spatial index (it is derived from the Store, so a mode only reads it)
    */

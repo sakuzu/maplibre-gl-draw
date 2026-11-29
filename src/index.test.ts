@@ -172,6 +172,7 @@ const MAIN = [
   'TransformProvider',
   'Translation',
   'UpdateSource',
+  'VertexPlacement',
   'VertexRef',
   'VertexSelection',
   'VertexSelectionResource',

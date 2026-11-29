@@ -18,6 +18,7 @@ import {
 } from '../../api/impl/features.js';
 import { createFieldsResolver } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
+import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import {
   type DrawnRows,
   drawnRowsOf,
@@ -322,6 +323,8 @@ describe('the shapes as they are drawn', () => {
       isFeatureLocked: (feature) => isFeatureLocked(feature, store),
       rowOf: (id) => store.getTables().getRowRef(id),
       membersOf: members,
+      featureOf: (id) => store.getFeature(id),
+      indexedBoxOf: (feature) => getBoundingBox(feature),
     });
     connectSketchWrites(store, sketches, shapes);
     const drawn = shapes.rows(reader);

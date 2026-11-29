@@ -54,7 +54,6 @@ import {
   createTransformProviderStack,
   OVERRIDABLE_TYPES,
 } from './extensions.js';
-import { preparePatch } from './features.js';
 import { bridgeMode, createInputRoute, deliverPointerLeave, toPointerEvent } from './input.js';
 import { createOverlayStack, terrainAnchorsOf } from './render-context.js';
 import { validateExtension } from './validate-extension.js';
@@ -161,12 +160,6 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
     spatialIndex: context.spatialIndex,
     anchors: (state) => terrainAnchorsOf(state, createTerrainAnchors),
     registerSnapProvider: (provider) => context.snapService.register(provider),
-    applyPatch(featureId, patch, final) {
-      store.applyEditFirst?.(featureId);
-      const feature = store.getFeature(featureId);
-      if (!feature || store.isReadOnly()) return;
-      store.updateFeature(featureId, preparePatch(feature, patch), { isIntermediate: !final });
-    },
   };
   const overlays = createOverlayStack(customLayer, adapterDeps);
 

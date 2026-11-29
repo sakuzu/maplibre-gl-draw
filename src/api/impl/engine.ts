@@ -62,7 +62,7 @@ import type { EventHub } from './events.js';
 import { connectEngineEvents, connectStoreEvents, createEventHub } from './events.js';
 import type { ExtensionHost } from './extension-host.js';
 import { createExtensionHost } from './extension-host.js';
-import { createTransformStarter, registeredTypeOf } from './features.js';
+import { createFeaturePatches, createTransformStarter, registeredTypeOf } from './features.js';
 
 /**
  * The releases of one draw instance, run in the reverse order of the acquisitions
@@ -232,6 +232,8 @@ export function createEngine(
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
     membersOf: members,
+    featureOf: (id) => store.getFeature(id),
+    indexedBoxOf: (feature) => spatialIndex.boxOfFeature(feature),
     counts: workCountsOf(context.exposedStore),
   });
 
@@ -445,6 +447,10 @@ export function createEngine(
     fieldsOf,
   });
 
+  // What writes a patch as features.update does: the drags of the handles that give a patch
+  // write so when they are let go of, as the operation the drag took
+  const patches = createFeaturePatches(store);
+
   // 7. The context of the modes of the engine (select and image)
   const modeContext: EngineModeContext = {
     map,
@@ -452,7 +458,9 @@ export function createEngine(
     store,
     bulkEdits: edits,
     transforms,
+    patches,
     sketches,
+    drawn,
     spatialIndex,
     hitTestService,
     hitTestTopmost,

@@ -30,7 +30,6 @@ import {
 } from '../../test-utils.js';
 import { TableLayerRenderer } from '../../view/layer/table-retained.js';
 import { Sketches } from '../../view/sketch/sketches.js';
-import { movingIdsOf } from '../../view/ui/selection-drag.js';
 import type { IdSet } from '../model.js';
 import { BULK_BATCH_MAX } from './bulk-edits.js';
 
@@ -353,10 +352,10 @@ describe(WORK_SCENES.dragFrame, () => {
    * A drag of the inside of the frame of a layer selected, every tenth feature of the half of it
    * away from where it is pressed locked when `locked` is true: the objects made when it starts, at one move of the pointer and when it is
    * let go of (not the frames drawn between), without snapping (which reads the features near the
-   * pointer, as many as the grid puts there). Two things are left out and counted apart: the
-   * objects the drawing is told the rows with at the move of the pointer (one per row: the
-   * drawing writes the rows one at a time), and the reading of the IDs drag.started names when
-   * many are selected (the one array of the IDs of the selection, until the event takes a set)
+   * pointer, as many as the grid puts there). The objects the drawing is told the rows with at the
+   * move of the pointer are left out and counted apart (one per row: the drawing writes the rows
+   * one at a time); the features drag.started names are counted apart too, by the listener, from
+   * the set the event gives (no array of them is made)
    */
   const layerDrag = (locked: boolean) =>
     measured((size): LayerDragWork => {
@@ -380,15 +379,11 @@ describe(WORK_SCENES.dragFrame, () => {
       // The pointer comes to the place before it presses there (the first event after a change
       // of the document tests what is under the pointer from every feature: its own scene)
       instance.input.move(at);
-      // What reading the IDs drag.started names makes, when many are selected
-      const document = instance.engine.context.store;
-      const idsRead = instance.engine.customLayer.getManySelection()
-        ? workDuring(instance.counts, () => movingIdsOf(document, document.getSelection()))
-            .objectsCreated
-        : 0;
-      let announced = 0;
+      // The set drag.started gives, counted once the start is measured (reading it is the work
+      // of the listener, not of the drag)
+      let announcedIds: IdSet | null = null;
       draw.on('drag.started', ({ featureIds }) => {
-        announced = featureIds.length;
+        announcedIds = featureIds;
       });
       const drag = createSyntheticDrag(instance.engine);
       let rowsTold = 0;
@@ -405,6 +400,7 @@ describe(WORK_SCENES.dragFrame, () => {
         return rowsWritten.apply(this, args);
       });
       const start = workDuring(instance.counts, () => drag.start(at));
+      const announced = (announcedIds as IdSet | null)?.count() ?? 0;
       const move = workDuring(instance.counts, () => drag.move([at[0] + 0.1, at[1]]));
       told.mockRestore();
       if (instance.engine.context.store.getDragState()?.operation !== 'move') {
@@ -412,7 +408,7 @@ describe(WORK_SCENES.dragFrame, () => {
       }
       const release = workDuring(instance.counts, () => drag.end([at[0] + 0.1, at[1]]));
       return {
-        start: start.objectsCreated - idsRead,
+        start: start.objectsCreated,
         move: move.objectsCreated - rowsTold,
         release: release.objectsCreated,
         rowsTold,

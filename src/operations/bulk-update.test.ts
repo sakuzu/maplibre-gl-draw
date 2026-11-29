@@ -231,9 +231,9 @@ describe('features.updateAll', () => {
       const layer = engine.context.store;
       const styles = new Set<unknown>();
       const write = layer.updateFeature.bind(layer);
-      layer.updateFeature = (id, updates, options) => {
+      layer.updateFeature = (id, updates) => {
         styles.add(updates.style);
-        return write(id, updates, options);
+        return write(id, updates);
       };
       await finish(draw.features.updateAll(ids, { style: { strokeColor: '#ffffff' } }));
       made.push(styles.size);

@@ -20,6 +20,7 @@ import type { ModeManager } from '../modes/manager.js';
 import { SelectMode } from '../modes/select/mode.js';
 import type { FeatureCoordinates } from '../shared/types/model.js';
 import { geometryFromCoordinates } from '../shared/utils/coordinates.js';
+import { getBoundingBox } from '../shared/utils/feature-bbox.js';
 import { createSnapService } from '../snapping/service.js';
 import type { SnapContext, SnapService } from '../snapping/types.js';
 import { FEATURES_KEPT, type InstanceDocument } from '../store/document-access.js';
@@ -208,6 +209,8 @@ function startRouter(
       isFeatureLocked: (feature) => isFeatureLocked(feature, store),
       rowOf: (id) => store.getTables().getRowRef(id),
       membersOf: selectedMembersOf(store),
+      featureOf: (id) => store.getFeature(id),
+      indexedBoxOf: (feature) => getBoundingBox(feature),
     }),
     displayInteractions,
     notifyMapClick,

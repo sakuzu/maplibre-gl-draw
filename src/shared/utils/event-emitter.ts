@@ -11,12 +11,15 @@
  * subscribes to the signals.
  */
 
+import type { FeaturePatch, IdSet } from '../../api/model.js';
 import type {
   DatasetClickEventPayload,
   MapClickEventPayload,
   SnapResult,
   StackSlot,
 } from '../types/events.js';
+import type { Selection, TransformOperation } from '../types/model.js';
+import type { VertexPlacement } from './vertex-placements.js';
 
 /**
  * The signals of the engine by name, with their payloads
@@ -88,21 +91,42 @@ export interface EngineSignals {
    */
   'load.error': LoadErrorPayload;
   /**
-   * A drag of the select mode started: the features it moves, and what was grabbed (the
-   * features themselves, a vertex or a midpoint, or a handle of the selection)
+   * A drag of the select mode started: what was grabbed (the features themselves, a vertex or a
+   * midpoint, or a handle), the operation its write is, what was selected then, and the features
+   * it changes, read when the set is read (see `drag.started` of the events of the instance)
    *
-   * A drag of an auxiliary handle is not announced (its provider writes the changes itself).
+   * A drag of a handle that belongs to no feature is not announced (it writes nothing).
    */
-  'drag.started': { kind: 'feature' | 'vertex' | 'handle'; featureIds: string[] };
+  'drag.started': DragSignal;
   /**
-   * The drag announced by `drag.started` ended, with the same IDs; `cancelled` is true when it
-   * was aborted instead of committed
+   * The drag went on: its sketch was changed for a move of the pointer, with the move, the
+   * vertices placed or the patch it shows now
    */
-  'drag.ended': {
-    kind: 'feature' | 'vertex' | 'handle';
-    featureIds: string[];
+  'drag.changed': DragSignal & {
+    operation: TransformOperation | null;
+    vertices: readonly VertexPlacement[] | null;
+    patch: FeaturePatch | null;
+  };
+  /**
+   * The drag announced by `drag.started` ended, before its write; `cancelled` is true when it was
+   * given up, and nothing is written then
+   */
+  'drag.ended': DragSignal & {
+    operation: TransformOperation | null;
     cancelled: boolean;
   };
+}
+
+/**
+ * What every signal of a drag carries
+ *
+ * @internal
+ */
+export interface DragSignal {
+  kind: 'feature' | 'vertex' | 'handle';
+  operationId: number;
+  selection: Selection;
+  featureIds: IdSet;
 }
 
 /**

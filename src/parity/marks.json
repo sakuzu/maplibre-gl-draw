@@ -2123,8 +2123,8 @@
         "after": "21: A drag of a selection with a locked feature starts: the locked feature stays where it is, and the other one moves, written when it is let go of as features.translate to the features it moves (the locked one is not written)."
       },
       "a selected feature with a locked one | events": {
-        "changes": [21],
-        "after": "21: A drag of a selection with a locked feature starts: the locked feature stays where it is, and the other one moves, written when it is let go of as features.translate to the features it moves (the locked one is not written)."
+        "changes": [21, 70, 72],
+        "after": "21: A drag of a selection with a locked feature starts: the locked feature stays where it is, and the other one moves, written when it is let go of as features.translate to the features it moves (the locked one is not written). 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected feature with a locked one | changes": {
         "changes": [21],

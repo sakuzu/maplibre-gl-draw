@@ -444,7 +444,7 @@ function emitResourceEvents(
           feature: update.feature as Feature,
           previous: update.previous as Feature,
           source,
-          intermediate: update.isIntermediate === true,
+          hasMoreParts,
         });
       }
       if (!movesTold) continue;
@@ -769,11 +769,15 @@ export function connectEngineEvents(
   listen('load.error', ({ source, featureId, error }) => {
     hub.emit('image.failed', { error: toDrawError(error), source, featureId });
   });
-  listen('drag.started', ({ kind, featureIds }) => {
-    hub.emit('drag.started', { kind, featureIds: [...featureIds] });
+  // The payloads of the drags are made once, by the drag itself: no array of the features is made
+  listen('drag.started', (payload) => {
+    hub.emit('drag.started', payload);
   });
-  listen('drag.ended', ({ kind, featureIds, cancelled }) => {
-    hub.emit('drag.ended', { kind, featureIds: [...featureIds], cancelled });
+  listen('drag.changed', (payload) => {
+    hub.emit('drag.changed', payload);
+  });
+  listen('drag.ended', (payload) => {
+    hub.emit('drag.ended', payload);
   });
 
   return () => {

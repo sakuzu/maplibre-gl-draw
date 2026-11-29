@@ -14,7 +14,7 @@
  * The features selected are given as they are read: the features themselves when a few are
  * selected, the reading of the rows selected (`ManySelection`) when many are. The feature the
  * pointer is pressed on is asked only when a feature selected is locked. The features it moves are
- * given when a few are selected; when many are, `movingIdsOf` reads their IDs from the rows.
+ * given when a few are selected; when many are, `movingIdSetOf` reads them from the rows.
  *
  * What it moves is for the frames of the features while a rotation goes on, the IDs drag.started
  * names and the position the arrow keys move from: what a drag draws moved and writes is the
@@ -24,6 +24,8 @@
  * @internal
  */
 
+import type { IdSet } from '../../api/model.js';
+import { idSetView } from '../../shared/utils/id-set-view.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { type InteractionGateStore, isFeatureLocked } from '../../store/lock.js';
 import type { Feature, Selection } from '../../store/types.js';
@@ -107,26 +109,35 @@ export function selectionDragOf(
 }
 
 /**
- * The IDs of the features of a selection that are not locked (by themselves, by their groups or
- * by their layers), in the order of the selection, read from the rows without a feature made:
- * the features a drag of a selection of many moves, as drag.started names them
+ * The features of a selection that are not locked (by themselves, by their groups or by their
+ * layers), as a set read when it is read, in the order of the selection, from the rows without a
+ * feature made and without an array of their IDs: the features a drag of a selection moves, as
+ * the drag events name them
  *
  * @internal
  */
-export function movingIdsOf(
+export function movingIdSetOf(
   document: MembersDocument & Pick<InstanceDocument, 'isRowLocked'>,
   selection: Selection,
-): string[] {
-  const ids: string[] = [];
-  if (selection.type === null) return ids;
-  const listed =
+): IdSet {
+  if (selection.type === null)
+    return idSetView(
+      () => false,
+      () => [][Symbol.iterator](),
+    );
+  const selected =
     selection.type === 'feature'
-      ? selection.ids.iterate()
-      : membersOf(document, selection.type, selection.ids).iterate();
+      ? selection.ids
+      : membersOf(document, selection.type, selection.ids);
   const tables = document.getTables();
-  for (const id of listed) {
+  const moves = (id: string): boolean => {
     const ref = tables.getRowRef(id);
-    if (ref !== undefined && !document.isRowLocked(ref)) ids.push(id);
-  }
-  return ids;
+    return ref !== undefined && !document.isRowLocked(ref);
+  };
+  return idSetView(
+    (id) => selected.has(id) && moves(id),
+    function* () {
+      for (const id of selected.iterate()) if (moves(id)) yield id;
+    },
+  );
 }

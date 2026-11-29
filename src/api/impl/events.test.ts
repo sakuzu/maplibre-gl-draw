@@ -46,6 +46,7 @@ const ALL_EVENTS: ReadonlyArray<keyof DrawEvents> = [
   'selection.changed',
   'vertexSelection.changed',
   'drag.started',
+  'drag.changed',
   'drag.ended',
   'mode.changed',
   'hidden.changed',
@@ -126,24 +127,11 @@ describe('the events of the features', () => {
       { feature: created, source: 'local', hasMoreParts: false },
     ]);
     expect(payloadsOf(events, 'feature.updated')).toEqual([
-      { feature: updated, previous: created, source: 'local', intermediate: false },
+      { feature: updated, previous: created, source: 'local', hasMoreParts: false },
     ]);
     expect(payloadsOf(events, 'feature.deleted')).toEqual([
       { feature: updated, source: 'local', hasMoreParts: false },
     ]);
-  });
-
-  it('feature.updated tells an update in the middle of a drag', () => {
-    // The drag writes through the layer over the Store, which marks the write as one in the middle
-    const local = onEngine();
-    const created = local.draw.features.create(pointInput()) as Feature;
-    local.engine.context.store.updateFeature(
-      created.id,
-      { geometry: { type: 'Point', coordinates: [1, 1] } },
-      { isIntermediate: true },
-    );
-    expect(payloadsOf(local.events, 'feature.updated')[0].intermediate).toBe(true);
-    local.draw.destroy();
   });
 
   it('feature.moved tells the layer or the group a feature left and entered', () => {
@@ -546,7 +534,7 @@ describe('the signals of the engine', () => {
     expect(payloadsOf(signals, 'map.clicked')).toHaveLength(2);
   });
 
-  it('drag.started and drag.ended come from the drags of the select mode', () => {
+  it('drag.started, drag.changed and drag.ended come from the drags of the select mode', () => {
     const { store: engineStore, eventEmitter } = engine.context;
     const a = engine.context.generateFeatureId();
     const layerId = engineStore.listLayers()[0].id;
@@ -601,13 +589,48 @@ describe('the signals of the engine', () => {
     );
     handler.reset(engineStore);
 
-    expect(payloadsOf(signals, 'drag.started')).toEqual([
-      { kind: 'feature', featureIds: [a] },
-      { kind: 'vertex', featureIds: [a] },
+    // The payloads of the drag, with the sets of the features read as arrays
+    const read = (name: 'drag.started' | 'drag.changed' | 'drag.ended') =>
+      payloadsOf(signals, name).map(({ featureIds, selection, ...rest }) => ({
+        ...rest,
+        selection: { type: selection.type, ids: selection.ids.toArray() },
+        featureIds: featureIds.toArray(),
+      }));
+    const selected = { type: 'feature', ids: [a] };
+    const [first, second] = read('drag.started');
+    expect(read('drag.started')).toEqual([
+      { kind: 'feature', operationId: first.operationId, selection: selected, featureIds: [a] },
+      { kind: 'vertex', operationId: second.operationId, selection: selected, featureIds: [a] },
     ]);
-    expect(payloadsOf(signals, 'drag.ended')).toEqual([
-      { kind: 'feature', featureIds: [a], cancelled: false },
-      { kind: 'vertex', featureIds: [a], cancelled: true },
+    expect(first.operationId).not.toBe(second.operationId);
+    expect(read('drag.changed')).toEqual([
+      {
+        kind: 'feature',
+        operationId: first.operationId,
+        selection: selected,
+        featureIds: [a],
+        operation: { kind: 'translate', from: [0, 0], to: [1, 1] },
+        vertices: null,
+        patch: null,
+      },
+    ]);
+    expect(read('drag.ended')).toEqual([
+      {
+        kind: 'feature',
+        operationId: first.operationId,
+        selection: selected,
+        featureIds: [a],
+        operation: { kind: 'translate', from: [0, 0], to: [1, 1] },
+        cancelled: false,
+      },
+      {
+        kind: 'vertex',
+        operationId: second.operationId,
+        selection: selected,
+        featureIds: [a],
+        operation: null,
+        cancelled: true,
+      },
     ]);
   });
 
