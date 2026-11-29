@@ -23,6 +23,7 @@ import { drawPropertyKey } from '../../shared/properties.js';
 import type { FieldsResolver, RegisteredType } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
+import { mergedRecord, patchUpdates } from '../../shared/utils/feature-patch.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { DocumentAccess, FeatureMatch } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
@@ -63,7 +64,6 @@ import {
 } from './geometry/targets.js';
 import type { GeometryDeps } from './geometry/types.js';
 import { describeGeometryProblem } from './import-export/geometry-validation.js';
-import { setOwnProperty } from './import-export/own-property.js';
 import { describeStyleProblem } from './import-export/style-validation.js';
 import { toAppliedDefaults } from './options.js';
 import { moveFeatures, resolveMoveTarget } from './placement.js';
@@ -397,12 +397,7 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     },
 
     update(id, patch) {
-      const feature = requireToWrite(id);
-      const updates = preparePatch(feature, patch);
-      if (store.isReadOnly()) return null;
-      if (featureLocked(store, feature) && !onlyLockOrVisibility(patch)) return null;
-      if (!store.updateFeature(feature.id, updates)) return null;
-      return store.getFeature(feature.id) ?? null;
+      return writePatch(store, requireToWrite(id), patch);
     },
 
     updateMany(patches) {
@@ -871,6 +866,27 @@ function editOptionsOf(options: DuplicateOptions | undefined): EditOptions | und
 }
 
 /**
+ * Writes a patch to a feature as `features.update` writes it: checked (DrawError on a wrong
+ * patch), and not written in read-only, nor to a locked feature unless the patch only changes
+ * its lock or its visibility. What reads the feature to write it applies the edit being written
+ * in parts to it first
+ *
+ * @returns The feature written, or null when nothing was written
+ * @internal
+ */
+export function writePatch(
+  store: DocumentAccess,
+  feature: StoredFeature,
+  patch: FeaturePatch,
+): StoredFeature | null {
+  const updates = preparePatch(feature, patch);
+  if (store.isReadOnly()) return null;
+  if (featureLocked(store, feature) && !onlyLockOrVisibility(patch)) return null;
+  if (!store.updateFeature(feature.id, updates)) return null;
+  return store.getFeature(feature.id) ?? null;
+}
+
+/**
  * Checks a patch and builds the updates of the Store; throws DrawError on a wrong patch
  *
  * @internal
@@ -881,46 +897,23 @@ export function preparePatch(feature: StoredFeature, patch: FeaturePatch): Parti
   onlyKeys(record, PATCH_KEYS, 'The patch');
   optionalBoolean(record, 'visible');
   optionalBoolean(record, 'locked');
-  const updates: Partial<StoredFeature> = {};
   if (patch.geometry !== undefined) {
     const problem = describeGeometryProblem(feature.type, patch.geometry);
     if (problem) throw invalidInput(`The patch has ${problem}`);
-    updates.geometry = patch.geometry;
   }
-  if (patch.properties !== undefined) {
-    if (!isRecord(patch.properties)) throw invalidInput('properties must be an object');
-    updates.properties = merged(feature.properties, patch.properties);
+  if (patch.properties !== undefined && !isRecord(patch.properties)) {
+    throw invalidInput('properties must be an object');
   }
   if (patch.style !== undefined) {
     const problem = describeStyleProblem(patch.style);
     if (problem) throw invalidInput(`The patch has ${problem}`);
-    updates.style = merged(
-      feature.style as Record<string, unknown>,
-      patch.style as Record<string, unknown>,
-    ) as StoredFeatureStyle;
   }
-  if (patch.visible !== undefined) updates.visible = patch.visible;
-  if (patch.locked !== undefined) updates.locked = patch.locked;
-  return updates;
-}
-
-/** The keys of `base` with the keys of `patch` set, and removed where they are undefined */
-function merged(
-  base: Record<string, unknown>,
-  patch: Record<string, unknown>,
-): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(base)) setOwnProperty(result, key, value);
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) delete result[key];
-    else setOwnProperty(result, key, value);
-  }
-  return result;
+  return patchUpdates(feature, patch);
 }
 
 /** A copy without the keys whose value is undefined */
 function withoutUndefined(value: object): Record<string, unknown> {
-  return merged({}, value as Record<string, unknown>);
+  return mergedRecord({}, value as Record<string, unknown>);
 }
 
 // ============================================================================
