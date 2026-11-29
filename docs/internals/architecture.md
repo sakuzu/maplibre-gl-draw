@@ -345,13 +345,10 @@ marks a change a replaced Store applied from outside the instance. The
 source is only a label: it never changes which events are emitted or how
 they are grouped; the transaction does.
 
-An entry of `features.updated` may carry `isIntermediate: true`. It marks an
-intermediate state of an edit in progress, such as each step of a drag. The
-memory store applies it like any update; a replacement Store can
-use the flag to choose between a persistence path and a transient path.
-When a drag ends without committing (a mode switch, an external reset), the
-optional `abortIntermediateUpdates(ids)` tells the store to discard the
-uncommitted part.
+No write is an intermediate state of an edit in progress. A drag of the
+select mode writes nothing while it goes on: it is drawn with a sketch of
+the instance, and writes once when it is let go of. A drag given up writes
+nothing, so there is nothing for a Store to discard.
 
 ### Transactions, accumulation and folding
 
@@ -409,23 +406,25 @@ updates a derived structure by hand.
 ```text
 1. InputNormalizer: mousedown, mousemove past the threshold -> dragstart
 2. SelectMode.onDragStart:
-     store.startEditing(ids); store.setDragState({ operation: 'move' })
-     signals the start (drag.started)
+     takes the number of the operation that writes the drag
+     store.setDragState({ operation: 'move' }); signals the start (drag.started)
 3. During the drag:
-     store.updateFeature(id, changes, { isIntermediate: true })
+     puts the sketch of the drag (nothing is written);
+     signals the move (drag.changed)
 4. On dragend:
-     the last difference is committed in one store.transact()
-     (features following a shared vertex commit in the same step)
-     store.endEditing(ids); signals the end (drag.ended)
+     signals the end (drag.ended); marks the sketch as being written;
+     writes once, as the operation taken at the start (features.translate,
+     rotate and scale for the selection; the vertices placed for a drag of
+     vertices; the patch as features.update for a handle); the sketch goes
+     with the last change of that operation
 5. On an abort that does not go through dragend:
-     store.abortIntermediateUpdates?(ids)
+     the sketch goes, nothing is written; signals the end (drag.ended,
+     cancelled)
 ```
 
-Dragging an auxiliary handle announces neither `drag.started` nor
-`drag.ended`. Core writes nothing to the Store for such a drag; the
-provider commits in its own transaction. A listener that opened an editing
-scope on `drag.started` would otherwise fold the provider's commit into the
-scope and lose it.
+A drag of a handle that belongs to no feature (`globalHandles`) announces
+none of these: core writes nothing for it, and gives its moves and its end
+to the provider.
 
 These flows keep the Flux rules: input always passes the InputRouter, state
 changes always pass the Store, and the view updates from its subscription.
@@ -640,8 +639,8 @@ with `on` of its context, and the names carry no prefix
   `dataset.click` and `map.click` from the InputRouter, the datasets that
   come and go, `layerStack.change` from the CustomLayer, `image.request`
   from the image mode, `load.error` when the image of an Image feature
-  fails to decode, and `drag.started` and `drag.ended` from the drag of
-  select mode. `connectEngineEvents` passes them on as events.
+  fails to decode, and `drag.started`, `drag.changed` and `drag.ended` from
+  the drag of select mode. `connectEngineEvents` passes them on as events.
 
 The full list of events, their payloads and their order is in
 [events.md](../reference/events.md).
@@ -919,7 +918,8 @@ the plugin adds.
 
 The events a plugin subscribes to are the events of the instance: they
 follow the Store, so they see every write whatever made it, and
-`drag.started` and `drag.ended` come from the drag of select mode. There
+`drag.started`, `drag.changed` and `drag.ended` come from the drag of
+select mode. There
 are no "before" hooks: a listener cannot veto or rewrite a write.
 `draw.transact(fn)` wraps `fn` in `store.transact`, so several writes
 become one notification and one `document.changed`.

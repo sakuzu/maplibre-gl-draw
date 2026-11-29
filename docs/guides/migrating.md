@@ -451,7 +451,7 @@ const logger: Plugin = {
   name: 'logger',
   onAdd(ctx) {
     ctx.on('feature.created', ({ feature }) => console.log(feature.id));
-    ctx.on('drag.ended', ({ featureIds }) => console.log(featureIds));
+    ctx.on('drag.ended', ({ featureIds }) => console.log(featureIds.toArray()));
   },
   input: {
     onKeyDown: (event) => event.key === 'l',

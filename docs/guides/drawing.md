@@ -213,9 +213,10 @@ What each part does when it is dragged:
   follow that path
 - A single-coordinate feature (a one-point `MultiPoint`) shows its vertex
   handles but no corners or rotation handle
-- Every drag is one change: while it lasts, `feature.updated` arrives with
-  `intermediate: true`, and the release writes the final state.
-  `drag.started` and `drag.ended` mark its start and end
+- Every drag is one change: nothing is written while it lasts (the
+  features are drawn where it puts them), and the release writes it once.
+  `drag.started`, `drag.changed` and `drag.ended` mark its start, its
+  moves and its end
 - A locked feature can be selected but shows no handles and does not move
   ([Layers and groups](layers.md))
 

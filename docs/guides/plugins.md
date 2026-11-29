@@ -19,8 +19,8 @@ const logger: Plugin = {
     ctx.on('feature.created', ({ feature, source }) => {
       console.log('created', feature.id, feature.type, source);
     });
-    ctx.on('feature.updated', ({ feature, intermediate }) => {
-      if (!intermediate) console.log('changed', feature.id);
+    ctx.on('feature.updated', ({ feature }) => {
+      console.log('changed', feature.id);
     });
     ctx.on('feature.deleted', ({ feature }) => {
       console.log('deleted', feature.id);
@@ -196,10 +196,11 @@ drag, the Delete key, a load, another plugin, or a Store you supplied.
 
 - `document.changed` arrives once per transaction that changed the
   document, with everything it changed and its `source`
-- `feature.updated` carries `intermediate: true` while a drag goes on;
-  a final update always follows
-- `drag.started` and `drag.ended` surround a move, a resize, a
-  rotation or a vertex drag of the select mode
+- A drag writes nothing while it goes on: `feature.updated` arrives
+  once, when it is released
+- `drag.started`, `drag.changed` and `drag.ended` follow every drag of
+  the select mode (a move, a resize, a rotation, a drag of vertices or
+  of a handle); its write arrives after `drag.ended`
 - A listener cannot stop or rewrite a change. To keep a change from
   happening, lock the feature or the layer, or make the drawing
   read-only ([read-only](read-only.md))

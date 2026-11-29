@@ -277,10 +277,9 @@ included, and the resize and rotate handles sit on the frame.
 
 `handles` returns the handles of a selected feature, each with an ID,
 a position and a cursor. A drag of one calls `onHandleDrag` for every
-move of the pointer and once more when the drag ends, and the
-`FeaturePatch` it returns is applied to the feature. The patches of the
-moves are intermediate updates; the one of the end is the one that
-stays:
+move of the pointer and once more when the drag ends, with the feature
+as it is drawn. The `FeaturePatch` of a move is drawn over the feature
+and not written; the one of the end is written, once:
 
 <!-- docs-check:
 declare function verticesOf(feature: Feature): Position[];

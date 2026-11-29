@@ -19,8 +19,8 @@ const logger: Plugin = {
     ctx.on('feature.created', ({ feature, source }) => {
       console.log('created', feature.id, feature.type, source);
     });
-    ctx.on('feature.updated', ({ feature, intermediate }) => {
-      if (!intermediate) console.log('changed', feature.id);
+    ctx.on('feature.updated', ({ feature }) => {
+      console.log('changed', feature.id);
     });
     ctx.on('feature.deleted', ({ feature }) => {
       console.log('deleted', feature.id);
@@ -195,10 +195,11 @@ ctx.draw.transact(
 
 - `document.changed` は、文書を変えた取引ごとに 1 回、その取引で
   変わったものの全部と `source` を持って届きます
-- `feature.updated` は、ドラッグの途中では `intermediate: true` を
-  持ちます。その後に必ず確定の更新が届きます
-- `drag.started` と `drag.ended` は、選択モードの移動、拡縮、回転、
-  頂点のドラッグの前後に届きます
+- ドラッグは途中で何も書き込みません。`feature.updated` は、離したときに
+  1 回届きます
+- `drag.started`、`drag.changed`、`drag.ended` は、選択モードのどのドラッグ
+  (移動、拡縮、回転、頂点やハンドルのドラッグ) にも届きます。書き込みは
+  `drag.ended` の後に届きます
 - 受け手は変化を止めることも書き換えることもできません。変化を起こさ
   せたくないときは、地物かレイヤーをロックするか、描画を読み取り専用に
   します ([読み取り専用](read-only.ja.md))

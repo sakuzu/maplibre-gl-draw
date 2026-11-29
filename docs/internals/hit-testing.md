@@ -413,9 +413,10 @@ entries within one notification does not matter.
 - An update of the properties or the style (the radius of a Circle, the
   scale and rotation of an Image) re-measures the feature like an update
   of the coordinates
-- The intermediate updates of a drag (`isIntermediate`) are Store updates,
-  so the index follows the shape being dragged. The tentative geometry of a
-  drawing mode is not a feature and is not indexed
+- A drag writes nothing while it goes on, so the index keeps the shape of
+  the document; what the drag shows is read from the shapes as they are
+  drawn. The tentative geometry of a drawing mode is not a feature and is
+  not indexed
 - A type added with `draw.extensions.featureTypes` is measured with the
   `getBoundingBox` of its engine handler, and adding it re-measures the
   features of that type. When its extent changes for a reason the Store

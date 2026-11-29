@@ -61,7 +61,7 @@ change is made.
 | Event | Payload |
 | --- | --- |
 | `feature.created` | `{ feature; source }` |
-| `feature.updated` | `{ feature; previous; source; intermediate }` |
+| `feature.updated` | `{ feature; previous; source; hasMoreParts }` |
 | `feature.deleted` | `{ feature; source }` |
 | `feature.moved` | `{ feature; from: MoveTarget; to: MoveTarget; source }` |
 
@@ -101,8 +101,9 @@ change is made.
 
 | Event | Payload |
 | --- | --- |
-| `drag.started` | `{ kind; featureIds }` |
-| `drag.ended` | `{ kind; featureIds; cancelled }` |
+| `drag.started` | `{ kind; operationId; selection; featureIds }` |
+| `drag.changed` | as `drag.started`, and `{ operation; vertices; patch }` |
+| `drag.ended` | as `drag.started`, and `{ operation; cancelled }` |
 | `snap.changed` | `{ result: SnapResult \| null }` |
 | `preview.changed` | `{ feature; confirmedVertices?; highlightVertex? }` |
 | `map.clicked` | `{ lngLat; point; hit: Hit \| null }` |
@@ -238,26 +239,30 @@ boundary are what a listener that records changes goes by (see
 
 ## Drags
 
-A drag (moving, resizing or rotating features, moving vertices, dragging a
-handle) writes the features on every pointer move, each move a
-transaction of its own. The updates of those moves carry
-`intermediate: true` in `feature.updated` (`isIntermediate` in
-`document.changed`). When the pointer is released, one more update with
-`intermediate: false` writes the final state.
+A drag of the select mode (moving, resizing or rotating features, moving
+or adding a vertex, dragging a handle) writes nothing while the pointer
+moves. The features are drawn where the drag puts them, and the document
+changes once, when the pointer is released. A drag that is cancelled
+writes nothing.
 
-A listener that does expensive work on changes skips the updates with
-`intermediate: true`, or waits for `drag.ended`.
-
-`drag.started` fires when a drag of the select mode starts, and
-`drag.ended` when it ends. They come in pairs with the same `kind` and
-`featureIds`.
+`drag.started` fires when a drag starts, `drag.changed` on every move of
+the pointer, and `drag.ended` when it ends, before the write. The write
+arrives after `drag.ended`, as the operation `operationId` (in parts for
+many features), so a listener groups its changes by that number.
 
 - `kind` is `feature` for moving features, `vertex` for moving or adding a
-  vertex, and `handle` for the handles of the selection (resizing,
-  rotating, the radius of a circle)
+  vertex, and `handle` for the handles (resizing, rotating, the radius of
+  a circle, the handles of a feature type or of a handle provider)
+- `selection` is what was selected when the drag started, and
+  `featureIds` (an `IdSet`) the features the drag changes
+- `drag.changed` carries what the drag shows now: `operation` for a move,
+  a rotation or a scaling, `vertices` for a drag of vertices, and `patch`
+  for a handle that gives a patch. The others are `null`
 - `cancelled` is `true` when the drag was cancelled (Escape, a change of
-  mode, a change from outside). The features are written back to where
-  they were before `drag.ended` fires
+  mode, read-only, nothing left in the drag). Nothing is written then
+
+A drag of a handle that belongs to no feature (`globalHandles`) fires none
+of these.
 
 ## Details per event
 

@@ -265,9 +265,9 @@ const hitRoute: FeatureTypeDefinition = {
 
 `handles` は、選ばれている地物のハンドルを返します。それぞれ ID、位置、
 カーソルを持ちます。ハンドルをドラッグすると、ポインターが動くたびに
-`onHandleDrag` が呼ばれ、ドラッグの終わりにもう一度呼ばれます。返した
-`FeaturePatch` は地物に当てられます。動いている間の差分は途中の更新
-で、終わりの差分が残ります。
+`onHandleDrag` が、描かれている形の地物で呼ばれ、ドラッグの終わりにも
+もう一度呼ばれます。動いている間に返した `FeaturePatch` は地物に重ねて
+描かれ、書き込まれません。終わりの差分だけが 1 回書き込まれます。
 
 <!-- docs-check:
 declare function verticesOf(feature: Feature): Position[];
