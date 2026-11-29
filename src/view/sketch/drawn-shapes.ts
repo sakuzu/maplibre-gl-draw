@@ -476,42 +476,61 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     };
   };
 
-  /**
-   * The rows of features as rows whose positions were written, by the layer of their tables: the
-   * rows of those read in `groups` only, when it is given
-   */
+  /** Adds the write of a row to the writes of its layer */
+  const addWrite = (
+    out: Map<string, InPlaceRowWrite[]>,
+    layerId: string,
+    write: InPlaceRowWrite,
+  ): void => {
+    let writes = out.get(layerId);
+    if (!writes) {
+      writes = [];
+      out.set(layerId, writes);
+      countWork(counts, 'objectsCreated', 1);
+    }
+    writes.push(write);
+    countWork(counts, 'objectsCreated', 1);
+  };
+
+  /** The rows of features as rows whose positions were written, by the layer of their tables */
   const rowWritesOf = (
     reader: DrawnRows,
     features: Iterable<string>,
-    groups?: ReadonlySet<RowGroup>,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
     countWork(counts, 'objectsCreated', 1);
     for (const id of features) {
       const ref = reader.refOfId(id);
       const place = ref === undefined ? undefined : reader.placeOf(ref);
-      if (!place || (groups && !groups.has(place.group))) continue;
+      if (!place) continue;
       const write = rowWriteOf(reader, place.group, place.row);
-      if (!write) continue;
-      let writes = out.get(place.layerId);
-      if (!writes) {
-        writes = [];
-        out.set(place.layerId, writes);
-        countWork(counts, 'objectsCreated', 1);
-      }
-      writes.push(write);
-      countWork(counts, 'objectsCreated', 1);
+      if (write) addWrite(out, place.layerId, write);
     }
     return out;
   };
 
   /**
-   * The rows a sketch draws of the groups a next version put in, as rows whose positions were
-   * written: the drawing built their chunks before it was swapped in, with the sketches as they
-   * were then. Read from the features the sketches name, not from the rows of the groups
+   * The rows a sketch draws moved of the groups a next version put in, as rows whose positions
+   * were written: the drawing built their chunks before it was swapped in, with the sketches as
+   * they were then. Read from the rows of those groups, which the drawing has just built, so that
+   * the work is that of the groups swapped in and not that of every feature the sketches name
    */
-  const sketchedRowsOf = (reader: DrawnRows, version: GroupVersion) =>
-    rowWritesOf(reader, drawnTargets(), new Set(version.groups ?? []));
+  const sketchedRowsOf = (
+    reader: DrawnRows,
+    version: GroupVersion,
+  ): Map<string, InPlaceRowWrite[]> => {
+    const out = new Map<string, InPlaceRowWrite[]>();
+    countWork(counts, 'objectsCreated', 1);
+    for (const group of version.groups ?? []) {
+      for (let row = 0; row < group.data.length; row++) {
+        if (!operationOfRow(reader, group, row)) continue;
+        const place = reader.placeOf(reader.refOf(group, row));
+        const write = place && rowWriteOf(reader, group, row);
+        if (write) addWrite(out, place.layerId, write);
+      }
+    }
+    return out;
+  };
 
   /** The features the sketches name that are drawn moved, each once */
   function* drawnTargets(): IterableIterator<string> {

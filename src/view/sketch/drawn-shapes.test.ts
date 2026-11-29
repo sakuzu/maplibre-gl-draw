@@ -7,7 +7,7 @@
  * changes are told with the rows written in place
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { FeatureTypeDefinition } from '../../api/extension/feature-type.js';
 import type { ExtensionsCollections } from '../../api/extensions.js';
 import { connectSketchWrites } from '../../api/impl/engine.js';
@@ -27,7 +27,7 @@ import {
 } from '../../store/built-in/drawn-rows.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
-import type { Feature } from '../../store/types.js';
+import type { Feature, Layer } from '../../store/types.js';
 import {
   builtInFields,
   createResourceDeps,
@@ -345,6 +345,58 @@ describe('the shapes as they are drawn', () => {
     expect(new Set(told)).toEqual(new Set(rowsOf('pt', 'ln')));
     expect(positionsOf(drawn, 'ln')).toEqual(before);
     expect(positionsOf(drawn, 'pt')).not.toEqual(positionsOf(reader, 'pt'));
+  });
+
+  it('read only the rows of the groups a next version puts in to tell them again, not every feature a sketch names', () => {
+    const { store, reader } = documentOf();
+    // Features of another layer, in groups the version does not put in
+    store.createLayer({ ...(store.getLayer(LAYER) as Layer), id: 'l2', name: 'l2' });
+    const others = Array.from({ length: 50 }, (_, i) => `o${i}`);
+    for (const [i, id] of others.entries()) {
+      store.createFeature({
+        ...FEATURES[0],
+        id,
+        layerId: 'l2',
+        geometry: { type: 'Point', coordinates: [139 + i * 0.001, 35] },
+      });
+    }
+    const sketches = new Sketches(NO_LOCKS.membersOf);
+    let attached: GroupVersionReceiver | undefined;
+    const base = Object.assign(Object.create(reader) as DrawnRows, {
+      attachReceiver: (receiver: GroupVersionReceiver) => {
+        attached = receiver;
+        return () => {};
+      },
+    });
+    const drawn = testDrawnShapes(sketches).rows(base);
+    drawn.attachReceiver({ uploaded: () => true, swapped() {}, dropped() {} });
+    const told: string[] = [];
+    drawn.onRowsWritten((layerId, writes) => {
+      for (const write of writes) told.push(`${layerId}:${reader.idOf(write.handle)}`);
+    });
+    const place = reader.placeOf(reader.refOfId('pg') as number);
+    if (!place || !attached) throw new Error('no row');
+    const version = { table: { tableId: LAYER }, groups: [place.group] } as unknown as GroupVersion;
+    sketches.put({
+      id: 's',
+      edit: {
+        kind: 'transform',
+        target: [...FEATURES.map((f) => f.id), ...others],
+        operation: MOVE,
+      },
+    });
+    told.length = 0;
+    const read = vi.spyOn(sketches, 'transformOf');
+    attached.swapped(version);
+
+    // The rows of the group put in, each read once; those of the other layer are not read
+    expect(read.mock.calls.length).toBe(place.group.data.length);
+    expect(read.mock.calls.some(([id]) => others.includes(id))).toBe(false);
+    const inGroup = Array.from({ length: place.group.data.length }, (_, row) =>
+      reader.idOf(reader.refOf(place.group, row)),
+    );
+    expect(inGroup).toContain('pg');
+    expect(told.sort()).toEqual(inGroup.map((id) => `${LAYER}:${id}`).sort());
   });
 
   it('tell again the rows a sketch draws of the groups a next version puts in', () => {
