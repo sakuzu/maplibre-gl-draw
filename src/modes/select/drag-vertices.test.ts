@@ -390,13 +390,13 @@ describe('a drag of a vertex', () => {
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
     handler.updateDrag(dragEvent(11, 2, [10, 0]));
     const line = store.getFeature('ln') as Feature;
-    writePatch(store, line, { properties: { name: 'road' }, style: { lineColor: '#f00' } });
+    writePatch(store, line, { properties: { name: 'road' }, style: { strokeColor: '#f00' } });
     changes = [];
     handler.endDrag(context);
 
     const written = store.getFeature('ln') as Feature;
     expect(written.properties).toEqual({ name: 'road' });
-    expect(written.style).toEqual({ lineColor: '#f00' });
+    expect(written.style).toEqual({ strokeColor: '#f00' });
     expect(changes).toHaveLength(1);
     const [{ feature: after, previous }] = changes[0].features?.updated ?? [];
     expect({ ...after, geometry: undefined }).toEqual({ ...previous, geometry: undefined });

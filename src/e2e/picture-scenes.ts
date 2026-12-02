@@ -1450,6 +1450,108 @@ export const VERTEX_DRAG_SCENES: readonly VertexDragScene[] = VERTEX_DRAG_MAPS.f
 );
 
 // ============================================================================
+// A drag of a handle
+// ============================================================================
+
+/**
+ * The name of the type of the feature of the scenes of a drag of a handle of a type: a square
+ * about its point, with a handle beside it that moves the point with it (the page registers it)
+ */
+export const GRIP_TYPE = 'PictureGrip';
+
+/** The keys of the type of a handle: the half size of its square and how far its handle is east */
+export const GRIP_FIELDS = { half: 'half', reach: 'reach' } as const;
+
+/** What is dragged: the radius of a circle, and the handle of a type that moves its point */
+export const HANDLE_DRAG_KINDS = ['radius', 'grip'] as const;
+
+export type HandleDragKindName = (typeof HANDLE_DRAG_KINDS)[number];
+
+/**
+ * A scene of a drag of a handle: the feature `a`, selected, whose handle is dragged, and the area
+ * `b` beside it; the handle is found where the scene says (the radius handle of the circle is
+ * computed from it), and the pointer goes `by` from there
+ */
+export interface HandleDragScene {
+  /** `handle-drag/<map>/<kind>` */
+  readonly name: string;
+  readonly map: DragMapName;
+  readonly kind: HandleDragKindName;
+  readonly document: DrawDocument;
+  readonly selected: readonly string[];
+  /** Where the handle is, for the handle of the type (null for the radius, computed) */
+  readonly handle: [number, number] | null;
+  /** The move of the pointer from the handle, in degrees */
+  readonly by: [number, number];
+}
+
+/** The scene of a drag of a handle on a map */
+function handleDragSceneOf(map: DragMapName, kind: HandleDragKindName): HandleDragScene {
+  const drag = dragSceneOf(map, 'area');
+  const { camera } = DRAG_MAP_SETUPS[map];
+  const unit = unitOf(camera);
+  const meters = unit * 111_320 * Math.cos((camera.center[1] * Math.PI) / 180);
+  const at = (dx: number, dy: number): [number, number] => [
+    camera.center[0] + dx * unit,
+    camera.center[1] + dy * unit,
+  ];
+  const a: Feature =
+    kind === 'radius'
+      ? {
+          id: 'a',
+          type: 'Circle',
+          geometry: { type: 'Point', coordinates: at(-4, 0) },
+          layerId: LAYER,
+          groupId: undefined,
+          visible: true,
+          locked: false,
+          properties: {
+            'maplibre-gl-draw:createdZoom': camera.zoom,
+            'maplibre-gl-draw:radiusMeters': 1.5 * meters,
+          },
+          style: { fillColor: COLORS.a, fillOpacity: 0.6, strokeColor: '#1b1b3a', strokeWidth: 3 },
+        }
+      : {
+          id: 'a',
+          type: GRIP_TYPE,
+          geometry: { type: 'Point', coordinates: at(-5, 0) },
+          layerId: LAYER,
+          groupId: undefined,
+          visible: true,
+          locked: false,
+          properties: {
+            'maplibre-gl-draw:createdZoom': camera.zoom,
+            [GRIP_FIELDS.half]: unit,
+            [GRIP_FIELDS.reach]: 2 * unit,
+          },
+          style: { fillColor: COLORS.a },
+        };
+  const [, b] = drag.document.features;
+  const features = [a, b];
+  return {
+    name: `handle-drag/${map}/${kind}`,
+    map,
+    kind,
+    document: {
+      ...drag.document,
+      layers: (drag.document.layers ?? []).map((layer) => ({
+        ...layer,
+        items: features.map((f) => f.id),
+      })),
+      features,
+    },
+    selected: ['a'],
+    handle: kind === 'grip' ? at(-3, 0) : null,
+    by: kind === 'radius' ? [unit, 0] : [unit, -unit],
+  };
+}
+
+/** The scenes of a drag of a handle: each kind on each map of the drags of vertices */
+export const HANDLE_DRAG_SCENES: readonly HandleDragScene[] = VERTEX_DRAG_MAPS.flatMap((map) =>
+  HANDLE_DRAG_KINDS.map((kind) => handleDragSceneOf(map, kind)),
+);
+
+// ============================================================================
 // A rotation and a resize of the selection
 // ============================================================================
 

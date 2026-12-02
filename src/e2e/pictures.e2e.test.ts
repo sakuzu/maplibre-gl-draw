@@ -24,7 +24,11 @@ import { DEFAULT_SELECTION_CONFIG } from '../shared/config/selection.js';
 import { browserTimeout } from '../test-utils.js';
 import { TERRAIN_GHOST_OPACITY } from '../view/terrain/occlusion.js';
 import { rowFrameCorners } from '../view/ui/bulk-frames.js';
-import { computeResizeHandles, computeRotateHandle } from '../view/ui/handles.js';
+import {
+  computeCircleRadiusHandle,
+  computeResizeHandles,
+  computeRotateHandle,
+} from '../view/ui/handles.js';
 import {
   computeBoundingBox,
   computeCombinedBoundingBox,
@@ -52,7 +56,10 @@ import {
   GHOST_CAMERA,
   GHOST_POINTS,
   GHOST_SCENES,
+  GRIP_FIELDS,
+  GRIP_TYPE,
   ghostPointId,
+  HANDLE_DRAG_SCENES,
   imageWarmUp,
   KINDS,
   LOCK_SCENES,
@@ -857,7 +864,7 @@ async function openDragPage(map: DragMapName): Promise<Page> {
   const setup = DRAG_MAP_SETUPS[map];
   const page = await openMapPage(browser, bundle, setup.camera);
   await page.evaluate(
-    async ({ terrain, globe, exaggeration, signType, fields }) => {
+    async ({ terrain, globe, exaggeration, signType, fields, grip }) => {
       const w = window as unknown as PicturesWindow;
       const { map, draw } = w;
       if (globe) map.setProjection({ type: 'globe' });
@@ -891,6 +898,37 @@ async function openDragPage(map: DragMapName): Promise<Page> {
           onRemove() {},
         },
       });
+      // A type with a handle beside its point that moves the point with it: a square about it
+      draw.extensions.featureTypes.add({
+        type: grip.type,
+        geometry: 'Point',
+        renderer: {
+          onAdd() {},
+          draw(feature, ctx) {
+            const [lng, lat] = (feature.geometry as { coordinates: number[] }).coordinates;
+            const half = (feature.properties as Record<string, number>)[grip.fields.half];
+            const ring = [
+              [lng - half, lat - half],
+              [lng + half, lat - half],
+              [lng + half, lat + half],
+              [lng - half, lat + half],
+              [lng - half, lat - half],
+            ];
+            ctx.fill.draw([ring], { color: feature.style.fillColor ?? '#808080', opacity: 1 });
+          },
+          onRemove() {},
+        },
+        handles(feature) {
+          const [lng, lat] = (feature.geometry as { coordinates: number[] }).coordinates;
+          const reach = (feature.properties as Record<string, number>)[grip.fields.reach];
+          return [{ id: 'grip', position: [lng + reach, lat], kind: 'grip' }];
+        },
+        onHandleDrag(feature, _handle, event) {
+          const reach = (feature.properties as Record<string, number>)[grip.fields.reach];
+          const [lng, lat] = event.lngLat;
+          return { geometry: { type: 'Point', coordinates: [lng - reach, lat] } };
+        },
+      });
       const point = { fillOpacity: 0, strokeOpacity: 0 };
       const stroke = { opacity: 0 };
       draw.options.update({
@@ -911,6 +949,7 @@ async function openDragPage(map: DragMapName): Promise<Page> {
       exaggeration: TERRAIN_EXAGGERATION,
       signType: SIGN_TYPE,
       fields: SIGN_FIELDS,
+      grip: { type: GRIP_TYPE, fields: GRIP_FIELDS },
     },
   );
   return page;
@@ -1068,6 +1107,92 @@ for (const map of VERTEX_DRAG_MAPS) {
         }
         expect(after.geometry).not.toEqual(before);
         // It moved while it was dragged, and stays where it was drawn once written
+        expect(difference(dragged, still).pixels).toBeGreaterThan(0);
+        expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+      });
+    }
+  });
+}
+
+// ============================================================================
+// A drag of a handle
+// ============================================================================
+
+for (const map of VERTEX_DRAG_MAPS) {
+  describe(`the pictures of a drag of a handle on the ${map} map`, () => {
+    let page: Page;
+
+    beforeAll(async () => {
+      page = await openDragPage(map);
+    }, browserTimeout(90_000));
+
+    afterAll(async () => {
+      await page?.close();
+    });
+
+    for (const scene of HANDLE_DRAG_SCENES.filter((s) => s.map === map)) {
+      it(`${scene.name}: the feature is drawn as its write lands it, while the handle is dragged`, {
+        timeout: browserTimeout(60_000),
+      }, async () => {
+        const still = await take(page, { document: scene.document, calls: [] });
+        await page.evaluate((selected) => {
+          const w = window as unknown as E2EWindow & { e2eChanges?: number };
+          w.draw.selection.set('feature', selected);
+          // The changes of the document from here on (counted once per page)
+          if (w.e2eChanges === undefined) {
+            w.draw.on('document.changed', () => {
+              w.e2eChanges = (w.e2eChanges ?? 0) + 1;
+            });
+          }
+          w.e2eChanges = 0;
+        }, scene.selected as string[]);
+        const before = scene.document.features[0];
+        const handle =
+          scene.handle ?? (computeCircleRadiusHandle(before)?.position as [number, number]);
+        const [x0, y0] = await pagePointOf(page, handle);
+        const [x1, y1] = await pagePointOf(page, [
+          handle[0] + scene.by[0],
+          handle[1] + scene.by[1],
+        ]);
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        for (let i = 1; i <= 8; i++) {
+          await page.mouse.move(x0 + ((x1 - x0) * i) / 8, y0 + ((y1 - y0) * i) / 8);
+        }
+        const dragged = await capture(page);
+        const during = await page.evaluate(
+          () => (window as unknown as { e2eChanges: number }).e2eChanges,
+        );
+        await page.mouse.up();
+        await page.evaluate(() => (window as unknown as E2EWindow).draw.waitForWrites());
+        const written = await capture(page);
+        const after = await page.evaluate(() => {
+          const { draw } = window as unknown as E2EWindow;
+          const a = draw.features.get('a');
+          return {
+            changes: (window as unknown as { e2eChanges: number }).e2eChanges,
+            geometry: a?.geometry,
+            radius: a?.properties['maplibre-gl-draw:radiusMeters'],
+          };
+        });
+        if (OUT) {
+          await writePicture(OUT, `${scene.name}/dragged`, dragged);
+          await writePicture(OUT, `${scene.name}/written`, written);
+        }
+
+        // Nothing is written while it is dragged, and the change once it is let go of: the radius
+        // of the circle, or the point the handle of the type moves
+        expect(during).toBe(0);
+        expect(after.changes).toBe(1);
+        if (scene.kind === 'radius') {
+          expect(after.radius).toBeGreaterThan(
+            before.properties['maplibre-gl-draw:radiusMeters'] as number,
+          );
+          expect(after.geometry).toEqual(before.geometry);
+        } else {
+          expect(after.geometry).not.toEqual(before.geometry);
+        }
+        // It changed while it was dragged, and stays as it was drawn once written
         expect(difference(dragged, still).pixels).toBeGreaterThan(0);
         expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
       });
