@@ -294,3 +294,34 @@ describe('a drag left with no feature it changes', () => {
     }
   }
 });
+
+describe('a drag of a vertex whose feature changes while the pointer is still', () => {
+  it('tells drag.changed once, with the vertex at its index after a vertex added before it', () => {
+    const scene = sceneOf();
+    const { store, handler } = scene;
+    scene.grab(
+      { type: 'vertex', featureId: 'lm', vertexRef: { ring: 0, index: 1 } },
+      [10, 10],
+      ['lm'],
+    );
+    handler.updateDrag(dragEventAt(12, 11, [10, 10]));
+    const from = scene.eventsNamed('drag.changed').length;
+
+    store.updateFeature('lm', {
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [10, 0],
+          [10, 5],
+          [10, 10],
+        ],
+      },
+    });
+
+    const told = scene.eventsNamed('drag.changed').slice(from);
+    expect(told).toHaveLength(1);
+    expect(told[0].vertices).toEqual([
+      { featureId: 'lm', vertex: { ring: 0, index: 2 }, position: [12, 11] },
+    ]);
+  });
+});

@@ -10,7 +10,9 @@
  *   handle gives put over it: a key the patch does not give is drawn as it is now. The handle is
  *   asked its patch for the feature as it is drawn
  * - When it is let go of, the patch is asked once more and written once, as `features.update`
- *   writes it, as the operation the drag took when it started; a patch of null writes nothing
+ *   writes it, as the operation the drag took when it started. A move the handle gives null for
+ *   keeps the patch shown last, which is written for a null when it is let go of; a drag never
+ *   given a patch writes nothing
  * - A drag a provider refuses does not start; the provider is told the end once, after the write,
  *   also when the drag is given up
  * - The events come in order: drag.started, drag.changed once per move of the pointer (after the
@@ -380,6 +382,65 @@ describe('a drag of a handle a provider puts on a feature', () => {
     expect(changes).toHaveLength(1);
     expect(parts.sketches.list()).toEqual([]);
     expect(store.getFeature('ln')?.geometry).toEqual(lineTo(null, dragEvent(6, 1)).geometry);
+  });
+
+  it('keeps showing the patch shown last for a move it gives null, and writes it for a null', async () => {
+    provide((dragged, event) => (event.lngLat.lng > 8 ? null : lineTo(dragged, event)));
+    grab(handleOn('ln'), [5, 5], ['ln']);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
+    // Out of the range of the handle: what is drawn and told stays
+    handler.updateDrag(dragEvent(9, 2, [5, 5]));
+    expect(parts.drawn.over(store.getFeature('ln'))?.geometry).toEqual(
+      lineTo(null, dragEvent(6, 1)).geometry,
+    );
+    handler.updateDrag(dragEvent(7, 1, [5, 5]));
+    handler.endDrag(context, dragEvent(9, 3, [5, 5]));
+    await parts.bulkEdits.waitForWrites();
+
+    expect(log).toEqual([
+      'start',
+      'drag.started',
+      'patch:6',
+      'drag.changed',
+      'patch:9',
+      'patch:7',
+      'drag.changed',
+      'patch:9',
+      'drag.ended',
+      'write:ln',
+      'end',
+    ]);
+    const told = signals.filter(([name]) => name === 'drag.changed');
+    expect(told.map(([, payload]) => (payload as EngineSignals['drag.changed']).patch)).toEqual([
+      lineTo(null, dragEvent(6, 1)),
+      lineTo(null, dragEvent(7, 1)),
+    ]);
+    const ended = signals.find(([name]) => name === 'drag.ended')?.[1];
+    expect((ended as EngineSignals['drag.ended']).cancelled).toBe(false);
+    expect(store.getFeature('ln')?.geometry).toEqual(lineTo(null, dragEvent(7, 1)).geometry);
+    expect(store.getFeature('ln')?.properties).toEqual({ width: 7 });
+  });
+
+  it('is cleared when it is given up and the provider throws at its end', () => {
+    const provider: AuxiliaryHandleProvider = {
+      id: 'p1',
+      getHandles: () => [{ id: 'h1', position: [5, 5] }],
+      onHandleDragStart: () => ({}),
+      onHandleDrag: (_grip, dragged, event) => lineTo(dragged, event),
+      onHandleDragEnd: () => {
+        throw new Error('the end of the provider');
+      },
+    };
+    context.selectionScope.auxiliaryHandles.register(provider);
+    grab(handleOn('ln'), [5, 5], ['ln']);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
+
+    expect(() => handler.cancel(context)).toThrow('the end of the provider');
+    expect(store.getDragState()).toBeNull();
+    expect(context.map.dragPan.isEnabled()).toBe(true);
+    expect(parts.sketches.list()).toEqual([]);
+    expect(handler.isActive()).toBe(false);
+    expect(changes).toHaveLength(0);
   });
 
   it('writes nothing, and shows nothing, when the handle never gives a patch', () => {

@@ -9,6 +9,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { createFeaturePatches } from '../../api/impl/feature-patches.js';
 import type { FeaturePatch } from '../../api/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import {
@@ -105,16 +106,14 @@ function positionsOf(reader: DrawnRows, id: string): unknown {
   return geometry.reader.fullCoordinatesOf(geometry.at);
 }
 
-/** The document as `features.update` would write a patch to it */
-function writtenWith(id: string, patch: FeaturePatch): InstanceDocument {
-  const twin = documentOf().store;
-  const before = twin.getFeature(id) as Feature;
-  twin.updateFeature(id, {
-    ...(patch.geometry ? { geometry: patch.geometry } : {}),
-    ...(patch.properties ? { properties: { ...before.properties, ...patch.properties } } : {}),
-    ...(patch.style ? { style: { ...before.style, ...patch.style } } : {}),
-  } as Partial<Feature>);
-  return twin;
+/** The document, with the reader of its rows, as `features.update` writes a patch to it */
+function writtenWith(
+  id: string,
+  patch: FeaturePatch,
+): { store: InstanceDocument; reader: DrawnRows } {
+  const twin = documentOf();
+  createFeaturePatches(twin.store).write([id], () => patch, { operationId: 1 });
+  return { store: twin.store, reader: twin.reader };
 }
 
 const LINE_PATCH: FeaturePatch = {
@@ -134,7 +133,7 @@ describe('the shapes as they are drawn with a sketch of a patch', () => {
     const { store, sketches, shapes, drawn, reader } = documentOf();
     sketches.put({ id: 's', edit: { kind: 'update', featureId: 'ln', patch: LINE_PATCH } });
 
-    const twin = writtenWith('ln', LINE_PATCH);
+    const twin = writtenWith('ln', LINE_PATCH).store;
     const over = shapes.over(store.getFeature('ln'));
     expect(over?.geometry).toEqual(twin.getFeature('ln')?.geometry);
     expect(over?.properties).toEqual({ name: 'road', lanes: 2 });
@@ -174,11 +173,38 @@ describe('the shapes as they are drawn with a sketch of a patch', () => {
     expect(reader.numberOf(group, row, RADIUS)).toBe(1000);
     const box = new Float64Array(4);
     expect(drawn.indexedBox(group, row, box)).toBe(true);
-    const wanted = getBoundingBox(writtenWith('c1', patch).getFeature('c1') as Feature);
+    const wanted = getBoundingBox(writtenWith('c1', patch).store.getFeature('c1') as Feature);
     expect([...box]).toEqual([wanted.minX, wanted.minY, wanted.maxX, wanted.maxY]);
     // Wider than the box of the circle of the document
     const before = getBoundingBox(store.getFeature('c1') as Feature);
     expect(box[2] - box[0]).toBeGreaterThan(before.maxX - before.minX);
+  });
+
+  it('draw without a key the patch gives as undefined, as features.update writes it', () => {
+    const { store, sketches, shapes, drawn } = documentOf();
+    const patch: FeaturePatch = {
+      properties: { name: undefined, [RADIUS]: undefined, lanes: 2 },
+    };
+    for (const featureId of ['ln', 'c1']) {
+      sketches.put({ id: featureId, edit: { kind: 'update', featureId, patch } });
+    }
+
+    for (const id of ['ln', 'c1']) {
+      const twin = writtenWith(id, patch);
+      const written = twin.store.getFeature(id) as Feature;
+      const over = shapes.over(store.getFeature(id)) as Feature;
+      expect(over.properties, id).toEqual(written.properties);
+      expect(Object.keys(over.properties), id).toEqual(['lanes']);
+      // The row reads no number of the key, as the row written reads none
+      const drawnPlace = placeOf(drawn, id);
+      const writtenPlace = placeOf(twin.reader, id);
+      for (const key of ['name', RADIUS]) {
+        expect(drawn.numberOf(drawnPlace.group, drawnPlace.row, key), `${id} ${key}`).toBe(
+          twin.reader.numberOf(writtenPlace.group, writtenPlace.row, key),
+        );
+      }
+      expect(drawn.numberOf(drawnPlace.group, drawnPlace.row, RADIUS)).toBeUndefined();
+    }
   });
 
   it('draw a locked feature as the document holds it', () => {
