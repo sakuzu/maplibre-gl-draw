@@ -554,6 +554,28 @@ describe('Snapping of InputRouter', () => {
     normalizer.emit(makeDragMoveEvent(nearOther.lng, nearOther.lat));
     expect(mode.dragMoves[1].lngLat).toEqual({ lng: other[0], lat: other[1] });
   });
+
+  it('snaps to a vertex where a sketch that places it draws it, not where the document holds it', () => {
+    // A line far below the target, whose second vertex a sketch draws on the target
+    const held: [number, number] = [TARGET[0] + 0.01, TARGET[1] - 0.01];
+    putFeature('line', 'LineString', [[TARGET[0], TARGET[1] - 0.01], held]);
+    startRouter();
+    sketches.put({
+      id: 'drag',
+      edit: {
+        kind: 'placeVertices',
+        vertices: [{ featureId: 'line', vertex: { ring: 0, index: 1 }, position: TARGET }],
+      },
+    });
+
+    const cursor = nearTarget(3);
+    normalizer.emit(makeDragMoveEvent(cursor.lng, cursor.lat));
+    const nearHeld = { lng: held[0] + 3 * DEG_PER_PIXEL_LNG, lat: held[1] };
+    normalizer.emit(makeDragMoveEvent(nearHeld.lng, nearHeld.lat));
+
+    expect(mode.dragMoves[0].lngLat).toEqual({ lng: TARGET[0], lat: TARGET[1] });
+    expect(mode.dragMoves[1].lngLat).toEqual(nearHeld);
+  });
 });
 
 describe('delivery to datasets is narrowed by the mode', () => {

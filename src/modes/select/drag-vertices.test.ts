@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBulkEdits } from '../../api/impl/bulk-edits.js';
 import { summaryOfChange } from '../../api/impl/document-access/summary.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
+import { writePatch } from '../../api/impl/feature-patches.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { DEFAULT_TOPOLOGY_CONFIG } from '../../shared/config/topology.js';
 import { EventEmitterImpl } from '../../shared/utils/event-emitter.js';
@@ -373,6 +374,35 @@ describe('a drag of a vertex', () => {
     }
   });
 
+  it('is given up when the layer of its feature is locked', () => {
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
+    store.updateLayer('l1', { locked: true });
+
+    expect(handler.isActive()).toBe(false);
+    expect(log).toEqual(['drag.started', 'cancelled']);
+    handler.endDrag(context);
+    expect(changes).toEqual([]);
+    expect(documentOf('ln')).toEqual(LINE.geometry);
+  });
+
+  it('writes the geometry only, over the properties and the style written meanwhile', () => {
+    grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
+    const line = store.getFeature('ln') as Feature;
+    writePatch(store, line, { properties: { name: 'road' }, style: { lineColor: '#f00' } });
+    changes = [];
+    handler.endDrag(context);
+
+    const written = store.getFeature('ln') as Feature;
+    expect(written.properties).toEqual({ name: 'road' });
+    expect(written.style).toEqual({ lineColor: '#f00' });
+    expect(changes).toHaveLength(1);
+    const [{ feature: after, previous }] = changes[0].features?.updated ?? [];
+    expect({ ...after, geometry: undefined }).toEqual({ ...previous, geometry: undefined });
+    expect(after.geometry).not.toEqual(previous.geometry);
+  });
+
   it('applies the bulk edit being written to the feature first, when it starts', () => {
     // The edit, not written yet to the line, moves it 5 to the north when it reaches it
     const order: string[] = [];
@@ -559,6 +589,49 @@ describe('a drag of a shared vertex', () => {
     expect(sharedAt('a', 1)).toEqual([11, 1]);
     expect(sharedAt('c', 3)).toEqual([10, 0]);
     expect(store.getFollowedVertices()).toBeNull();
+  });
+
+  it('leaves out a feature that follows when its group is locked, and goes on with the rest', () => {
+    store.createGroupWith({ id: 'g1', layerId: 'l1', name: 'g1', locked: false, visible: true }, [
+      'c',
+    ]);
+    grab('a', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]));
+    store.updateGroup('g1', { locked: true });
+    changes = [];
+
+    expect(handler.isActive()).toBe(true);
+    // The vertex of the feature locked is drawn where the document holds it
+    expect(store.getFollowedVertices()?.map((entry) => entry.featureId)).toEqual(['b']);
+    expect(drawnOf('c')).toEqual(documentOf('c'));
+    handler.endDrag(context);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].features?.updated?.map((u) => u.id).sort()).toEqual(['a', 'b']);
+    expect(sharedAt('c', 3)).toEqual([10, 0]);
+  });
+
+  it('is given up when the layer is locked', () => {
+    grab('a', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]));
+    store.updateLayer('l1', { locked: true });
+    changes = [];
+
+    expect(handler.isActive()).toBe(false);
+    handler.endDrag(context);
+    expect(changes).toEqual([]);
+  });
+
+  it('does not look for the features that share the vertex again, after it started', () => {
+    grab('a', { ring: 0, index: 1 }, [10, 0]);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]));
+    // A square with a vertex at the shared one, created while the drag goes on
+    store.createFeature(square('d', 0, -10));
+    changes = [];
+    handler.endDrag(context);
+
+    expect(changes).toHaveLength(1);
+    expect(changes[0].features?.updated?.map((u) => u.id).sort()).toEqual(['a', 'b', 'c']);
+    expect(sharedAt('d', 2)).toEqual([10, 0]);
   });
 
   it('goes on with the features that follow when the feature grabbed is locked', () => {
