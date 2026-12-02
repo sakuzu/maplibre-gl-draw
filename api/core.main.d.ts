@@ -1903,7 +1903,11 @@ export interface Feature {
     id: string;
     /** The type */
     type: FeatureType;
-    /** The GeoJSON geometry */
+    /**
+     * The GeoJSON geometry. Its positions have as many values as the positions of its layer: two
+     * (`[longitude, latitude]`), or three or four (then the height, the measure) in a layer made
+     * with more through the `/store` entry
+     */
     geometry: Geometry;
     /** The ID of the layer it is in */
     layerId: string;
@@ -2020,7 +2024,11 @@ export declare function isDrawProperty(key: string): boolean;
 export interface FeatureInput {
     /** The type */
     type: FeatureType;
-    /** The GeoJSON geometry */
+    /**
+     * The GeoJSON geometry. Its positions have as many values as the positions of the layer the
+     * feature goes in (see `Feature.geometry`); a geometry with another number is refused
+     * (`invalidInput`)
+     */
     geometry: Geometry;
     /** The ID; one is generated when it is left out */
     id?: string;
@@ -2048,7 +2056,11 @@ export interface FeatureInput {
  * type, or to change it back, delete it and create it again.
  */
 export interface FeaturePatch {
-    /** The new GeoJSON geometry */
+    /**
+     * The new GeoJSON geometry. Its positions have as many values as the positions of the layer
+     * of the feature (see `Feature.geometry`); a geometry with another number is refused
+     * (`invalidInput`)
+     */
     geometry?: Geometry;
     /** The keys of `properties` to set, or to remove with `undefined` */
     properties?: Partial<DrawProperties>;
@@ -2807,7 +2819,7 @@ export interface VertexPlacement {
      * The position the vertex is drawn at, as `[longitude, latitude]` in degrees. The other values
      * of the positions of the feature (the height, the measure) are not given: a vertex put keeps
      * its own, and a vertex added takes the mean of those of the two vertices of the segment it is
-     * added in
+     * added in, or those of the one vertex next to it when it is added at an end of a line
      */
     readonly position: Position;
     /**
