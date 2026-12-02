@@ -793,7 +793,11 @@ interface Feature {
     id: string;
     /** The type */
     type: FeatureType;
-    /** The GeoJSON geometry */
+    /**
+     * The GeoJSON geometry. Its positions have as many values as the positions of its layer: two
+     * (`[longitude, latitude]`), or three or four (then the height, the measure) in a layer made
+     * with more through the `/store` entry
+     */
     geometry: Geometry;
     /** The ID of the layer it is in */
     layerId: string;
