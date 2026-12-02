@@ -16,7 +16,9 @@
  * - A placement `added` puts a new vertex at the position, just before the vertex it names (the
  *   vertex after the segment it is added in); a placement whose ring has no vertex at that index,
  *   nor one just before it, is left out. A Point and the members of a MultiPoint take none (they
- *   have no segment).
+ *   have no segment). The values of its position past the longitude and the latitude (a height, a
+ *   measure) are the means of those of the two vertices of the segment (`putAddedVertex`); at an
+ *   end of a line, where it has one vertex next to it, those of that vertex.
  * - The vertices named are those of the geometry before any placement is put: the vertices
  *   placed are put first, then the vertices added, from the last to the first.
  *
@@ -71,6 +73,58 @@ function placedAt(position: Position, at: readonly number[]): Position {
 }
 
 /**
+ * Puts the values of a vertex added at `out[at]` onwards: the longitude and the latitude of its
+ * position, then, for each value past them up to `count` (a height, a measure), the mean of those
+ * of the vertices before and after it, read at `before[beforeAt]` and `after[afterAt]` onwards.
+ * Where it has one vertex next to it (an end of a line), that one value is put; `undefined` stands
+ * for a vertex that is not there.
+ *
+ * The vertices added to a GeoJSON geometry (`placeVertices`) and to a row (`placedRowGeometry` of
+ * `store/built-in/drawn-rows.ts`) are put with this, so that the shape drawn with a sketch of
+ * vertices and the geometry written when the drag is let go of have the same values.
+ *
+ * @internal
+ */
+export function putAddedVertex(
+  position: readonly number[],
+  out: number[] | Float64Array,
+  at: number,
+  count: number,
+  before: ArrayLike<number> | undefined,
+  beforeAt: number,
+  after: ArrayLike<number> | undefined,
+  afterAt: number,
+): void {
+  out[at] = position[0];
+  out[at + 1] = position[1];
+  for (let k = 2; k < count; k++) {
+    if (!before) out[at + k] = (after as ArrayLike<number>)[afterAt + k];
+    else if (!after) out[at + k] = before[beforeAt + k];
+    else out[at + k] = (before[beforeAt + k] + after[afterAt + k]) / 2;
+  }
+}
+
+/**
+ * The position of a vertex added to a ring (or a line) just before its vertex at `index`: the
+ * values of the two vertices next to it (`putAddedVertex`), as many as both have
+ */
+function addedPosition(
+  ring: readonly Position[],
+  index: number,
+  position: readonly number[],
+): Position {
+  const before: Position | undefined = ring[index - 1];
+  const after: Position | undefined = ring[index];
+  const count =
+    before && after
+      ? Math.min(before.length, after.length)
+      : (before?.length ?? after?.length ?? 2);
+  const out = new Array<number>(Math.max(count, 2));
+  putAddedVertex(position, out, 0, count, before, 0, after, 0);
+  return out;
+}
+
+/**
  * A ring (or a line) with the placements of its vertices put, or the ring itself when none is
  * there
  */
@@ -102,7 +156,7 @@ function placeRing(
       .sort((a, b) => b.vertex.index - a.vertex.index);
     for (const place of added) {
       out ??= ring.slice();
-      out.splice(place.vertex.index, 0, [place.position[0], place.position[1]]);
+      out.splice(place.vertex.index, 0, addedPosition(ring, place.vertex.index, place.position));
     }
   }
   return out ?? ring;

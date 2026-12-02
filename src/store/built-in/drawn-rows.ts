@@ -58,7 +58,7 @@ import {
 } from '@sakuzu/kasane/render';
 import type { Geometry } from 'geojson';
 import type { FeatureStyle } from '../../shared/types/model.js';
-import type { VertexPlace } from '../../shared/utils/vertex-placements.js';
+import { putAddedVertex, type VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { BoundingBox } from '../types.js';
@@ -556,8 +556,9 @@ function ringRunOf(
  * (the same as `placeVertices` puts them on a GeoJSON geometry): each vertex named put at its
  * position (the values past the longitude and the latitude kept; the first and the last positions
  * of a closed ring of a polygon are one vertex), and each vertex added put just before the vertex
- * it names (its values past the longitude and the latitude NaN). A form of one row read at its row
- * 0, or the geometry itself when no placement is there. The objects made are added to `counts`
+ * it names (its values past the longitude and the latitude the means of those of the two vertices
+ * of the segment, put by `putAddedVertex` as on a GeoJSON geometry). A form of one row read at its
+ * row 0, or the geometry itself when no placement is there. The objects made are added to `counts`
  *
  * @internal
  */
@@ -571,7 +572,8 @@ export function placedRowGeometry(
   const { offsets, from, to } = ownOffsetsOf(geometry);
   const source = reader.coords;
   const moved: { at: number; place: VertexPlace }[] = [];
-  const added: { ring: number; at: number; place: VertexPlace }[] = [];
+  const added: { ring: number; at: number; run: [number, number, number]; place: VertexPlace }[] =
+    [];
   const closed = CLOSED_RING_TYPES.has(type);
   for (const place of places) {
     const run = ringRunOf(type, offsets, getVertexPart(place.vertex), place.vertex.ring);
@@ -582,7 +584,7 @@ export function placedRowGeometry(
       // A point and the points of a MultiPoint have no segment
       if (run[2] < 0) continue;
       if (index < 0 || index > length) continue;
-      added.push({ ring: run[2], at: run[0] + index, place });
+      added.push({ ring: run[2], at: run[0] + index, run, place });
       continue;
     }
     if (index < 0 || index >= length) continue;
@@ -613,11 +615,22 @@ export function placedRowGeometry(
     // row before
     added.sort((a, b) => b.at - a.at);
     let end = count;
-    for (const { at, place } of added) {
+    for (const { at, run, place } of added) {
       coords.copyWithin((at + 1) * stride, at * stride, end * stride);
-      coords.fill(Number.NaN, at * stride, (at + 1) * stride);
-      coords[at * stride] = place.position[0];
-      coords[at * stride + 1] = place.position[1];
+      // The vertices next to it as the row has them (the values past the longitude and the
+      // latitude are those of the row whatever is placed)
+      const before = at > run[0] ? source : undefined;
+      const after = at < run[1] ? source : undefined;
+      putAddedVertex(
+        place.position,
+        coords,
+        at * stride,
+        stride,
+        before,
+        (from + at - 1) * stride,
+        after,
+        (from + at) * stride,
+      );
       end++;
     }
     // The positions of the rings past each vertex added start later by one

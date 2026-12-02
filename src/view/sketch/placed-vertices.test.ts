@@ -145,7 +145,8 @@ const PLACEMENTS: VertexPlacement[] = Object.entries(PLACES).flatMap(([featureId
 /** A document of the features, and the reader of its rows */
 function documentOf(
   features: readonly Feature[] = FEATURES,
-  valuesPerPosition: 2 | 3 = 2,
+  valuesPerPosition: 2 | 3 | 4 = 2,
+  thirdValue: 'height' | 'measure' = 'height',
 ): {
   store: InstanceDocument;
   reader: DrawnRows;
@@ -162,7 +163,7 @@ function documentOf(
       styleRule: undefined,
       metadata: undefined,
     } as Parameters<typeof rows.createLayer>[0],
-    { valuesPerPosition },
+    { valuesPerPosition, thirdValue },
   );
   for (const f of features) store.createFeature(f);
   const reader = drawnRowsOf(store.getTables());
@@ -249,6 +250,102 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
       coordinates: written,
     });
   });
+
+  /**
+   * The layers with heights or measures, and the values a feature of each gives its `n`th
+   * position (from 1, in the order of its parts, rings and positions)
+   */
+  const LAYERS_WITH_VALUES: {
+    name: string;
+    valuesPerPosition: 3 | 4;
+    thirdValue: 'height' | 'measure';
+    values: (n: number) => number[];
+  }[] = [
+    { name: 'heights', valuesPerPosition: 3, thirdValue: 'height', values: (n) => [10 * n] },
+    { name: 'measures', valuesPerPosition: 3, thirdValue: 'measure', values: (n) => [10 * n] },
+    {
+      name: 'heights and measures',
+      valuesPerPosition: 4,
+      thirdValue: 'height',
+      values: (n) => [10 * n, 100 * n],
+    },
+  ];
+
+  /**
+   * A feature with values past the longitude and the latitude of each position: those of its
+   * `n`th position, and on the closing position of a closed ring, those of its first
+   */
+  function withValues(f: Feature, values: (n: number) => number[]): Feature {
+    let n = 0;
+    const ring = (positions: number[][]): number[][] => {
+      const out = positions.map((p) => [p[0], p[1], ...values(++n)]);
+      const last = positions.length - 1;
+      const first = positions[0];
+      if (last > 0 && positions[last][0] === first[0] && positions[last][1] === first[1]) {
+        out[last] = [first[0], first[1], ...out[0].slice(2)];
+      }
+      return out;
+    };
+    const g = f.geometry;
+    const coordinates =
+      g.type === 'Point'
+        ? ring([g.coordinates])[0]
+        : g.type === 'MultiPoint'
+          ? g.coordinates.map((p) => ring([p])[0])
+          : g.type === 'LineString'
+            ? ring(g.coordinates)
+            : g.type === 'MultiLineString' || g.type === 'Polygon'
+              ? g.coordinates.map(ring)
+              : g.type === 'MultiPolygon'
+                ? g.coordinates.map((rings) => rings.map(ring))
+                : [];
+    return { ...f, geometry: { type: g.type, coordinates } as Feature['geometry'] };
+  }
+
+  for (const layer of LAYERS_WITH_VALUES) {
+    it(`give the shapes of a layer with ${layer.name} as the drag writes them: a vertex added takes the means of the segment`, () => {
+      const features = FEATURES.map((f) => withValues(f, layer.values));
+      const { store, reader } = documentOf(features, layer.valuesPerPosition, layer.thirdValue);
+      const sketches = new Sketches(NO_LOCKS.membersOf);
+      const shapes = testDrawnShapes(sketches);
+      const drawn = shapes.rows(reader);
+      sketches.put({ id: 's', edit: { kind: 'placeVertices', vertices: PLACEMENTS } });
+
+      // The document with the vertices written as the drag writes them: the layer takes them
+      const twin = documentOf(features, layer.valuesPerPosition, layer.thirdValue);
+      for (const f of features) {
+        twin.store.updateFeature(f.id, { geometry: placeVertices(f.geometry, PLACES[f.id]) });
+      }
+      for (const f of features) {
+        expect(positionsOf(drawn, f.id), f.id).toEqual(positionsOf(twin.reader, f.id));
+        expect(shapes.over(store.getFeature(f.id))?.geometry, f.id).toEqual(
+          twin.store.getFeature(f.id)?.geometry,
+        );
+      }
+
+      // The values of the vertices added: the means of the two vertices of the segment, in the
+      // middle of a line, on the closing segment of a ring, in a part past the first
+      const mean = (a: number, b: number) =>
+        layer.values(a).map((v, k) => (v + layer.values(b)[k]) / 2);
+      const valuesOf = (id: string, at: (c: unknown) => number[]) =>
+        at((twin.store.getFeature(id)?.geometry as { coordinates: unknown }).coordinates).slice(2);
+      // ln: between its 2nd and its 3rd positions; its 2nd, moved, keeps its own
+      expect(valuesOf('ln', (c) => (c as number[][])[2])).toEqual(mean(2, 3));
+      expect(valuesOf('ln', (c) => (c as number[][])[1])).toEqual(layer.values(2));
+      // pg: the hole (its 6th to 9th positions), between its 3rd vertex and its closing position
+      expect(valuesOf('pg', (c) => (c as number[][][])[1][3])).toEqual(mean(8, 6));
+      // mln: the first part, between its two positions
+      expect(valuesOf('mln', (c) => (c as number[][][])[0][1])).toEqual(mean(1, 2));
+      // mpg: the second part (its 5th to 8th positions), on the closing segment
+      expect(valuesOf('mpg', (c) => (c as number[][][][])[1][0][3])).toEqual(mean(7, 5));
+      // The drawn rows have the same values
+      expect((positionsOf(drawn, 'pg') as number[][][])[1][3]).toEqual([
+        139.704,
+        35.623,
+        ...mean(8, 6),
+      ]);
+    });
+  }
 
   it('place the vertices on the geometry the document holds at every draw', () => {
     const { store, reader } = documentOf();
