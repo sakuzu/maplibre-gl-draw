@@ -142,9 +142,6 @@
       "main:doc:ScreenContext.bounds": "a990f54c719a7f39a05d8675ae586fa3853fbe3a26e97a0a5a404d90e2a38311",
       "main:doc:ScreenContext.outline": "1f834ad50703e47d718cdcb7cd47e75b5abf22e714fdb386dc110f4e30df4673"
     },
-    "159": {
-      "main:doc:VertexSelectionResource": "96905e3cbd56a18f53296648244ed30d621dbdba88cbfaf2620bd1d3457b411d"
-    },
     "160": {
       "main:added:DocumentResource.stringify": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
     },

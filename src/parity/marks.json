@@ -708,6 +708,18 @@
         "changes": [54, 63, 64],
         "after": "54: document.changed is the summary in the words of the features (63). 63: Every notification has source, operationId, hasMoreParts, stopped and reset; features are IdSets of the ids created, updated, deleted and moved (no feature objects, no previous values); layers and groups carry no items or featureIds and groups has moved; the fields selection, editing, mode, layerReorder and groupReorder are gone. 64: features is ChangedIds: { created, updated, deleted, moved }, each an IdSet."
       },
+      "features.update the geometry of a feature with selected vertices | client": {
+        "changes": [159],
+        "after": "159: The selected vertices and the vertices of a drag follow the geometry of their feature as it changes, ring by ring; a vertex that cannot be followed, and the vertices of a feature deleted or locked, leave the drag, which goes on; a drag ends as cancelled, writing nothing, only when nothing is left to move or the instance became read-only."
+      },
+      "features.update the geometry of a feature with selected vertices | events": {
+        "changes": [159],
+        "after": "159: The selected vertices and the vertices of a drag follow the geometry of their feature as it changes, ring by ring; a vertex that cannot be followed, and the vertices of a feature deleted or locked, leave the drag, which goes on; a drag ends as cancelled, writing nothing, only when nothing is left to move or the instance became read-only."
+      },
+      "features.update the geometry of a feature with selected vertices | order": {
+        "changes": [159],
+        "after": "159: The selected vertices and the vertices of a drag follow the geometry of their feature as it changes, ring by ring; a vertex that cannot be followed, and the vertices of a feature deleted or locked, leave the drag, which goes on; a drag ends as cancelled, writing nothing, only when nothing is left to move or the instance became read-only."
+      },
       "features.update the geometry | changes": {
         "changes": [54, 63, 64],
         "after": "54: document.changed is the summary in the words of the features (63). 63: Every notification has source, operationId, hasMoreParts, stopped and reset; features are IdSets of the ids created, updated, deleted and moved (no feature objects, no previous values); layers and groups carry no items or featureIds and groups has moved; the fields selection, editing, mode, layerReorder and groupReorder are gone. 64: features is ChangedIds: { created, updated, deleted, moved }, each an IdSet."
@@ -1542,11 +1554,11 @@
       },
       "a feature dragged near a vertex in the select mode | events": {
         "changes": [21, 49, 62, 70, 72],
-        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a feature dragged near a vertex in the select mode | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a guide from the last vertex | changes": {
         "changes": [30, 36, 54, 63, 64],
@@ -1614,11 +1626,11 @@
       },
       "a vertex dragged onto a vertex in the select mode | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex dragged onto a vertex in the select mode | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of a hidden polygon | changes": {
         "changes": [30, 36, 54, 63, 64],
@@ -1800,11 +1812,11 @@
       },
       "a corner of the frame of two selected features | events": {
         "changes": [23, 49, 62, 70, 72],
-        "after": "23: The resize is written when it is let go of, as features.scale about the point the handle leaves where it is, with the factors the handle gives (sizeFactor the distance to that point over the one it started at), with the built-in computation: the positions land where that computation scales them on the ground, not where the scaling on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "23: The resize is written when it is let go of, as features.scale about the point the handle leaves where it is, with the factors the handle gives (sizeFactor the distance to that point over the one it started at), with the built-in computation: the positions land where that computation scales them on the ground, not where the scaling on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a corner of the frame of two selected features | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a corner of the frame, cancelled with Escape | changes": {
         "changes": [49, 54, 63, 64],
@@ -1816,11 +1828,11 @@
       },
       "a corner of the frame, cancelled with Escape | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a corner of the frame, cancelled with Escape | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a point not selected | changes": {
         "changes": [49, 54, 63, 64],
@@ -1832,11 +1844,11 @@
       },
       "a point not selected | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a point not selected | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected circle | changes": {
         "changes": [49, 54, 63, 64],
@@ -1848,11 +1860,11 @@
       },
       "a selected circle | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected circle | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected feature, cancelled with Escape | changes": {
         "changes": [49, 54, 63, 64],
@@ -1864,11 +1876,11 @@
       },
       "a selected feature, cancelled with Escape | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected feature, cancelled with Escape | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected group | changes": {
         "changes": [49, 54, 63, 64],
@@ -1884,11 +1896,11 @@
       },
       "a selected group | events": {
         "changes": [21, 49, 62, 70, 72],
-        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected group | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected image | changes": {
         "changes": [49, 54, 63, 64],
@@ -1900,11 +1912,11 @@
       },
       "a selected image | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected image | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected layer | changes": {
         "changes": [49, 54, 63, 64],
@@ -1920,11 +1932,11 @@
       },
       "a selected layer | events": {
         "changes": [21, 49, 62, 70, 72],
-        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected layer | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected point | changes": {
         "changes": [49, 54, 63, 64],
@@ -1936,11 +1948,11 @@
       },
       "a selected point | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected point | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected polygon by its fill | changes": {
         "changes": [49, 54, 63, 64],
@@ -1956,11 +1968,11 @@
       },
       "a selected polygon by its fill | events": {
         "changes": [21, 49, 62, 70, 72],
-        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected polygon by its fill | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected vertex with another selected vertex | changes": {
         "changes": [49, 54, 63, 64],
@@ -1972,11 +1984,11 @@
       },
       "a selected vertex with another selected vertex | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a selected vertex with another selected vertex | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of a selected line | changes": {
         "changes": [49, 54, 63, 64],
@@ -1988,11 +2000,11 @@
       },
       "a vertex of a selected line | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of a selected line | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of a selected line, cancelled with Escape | changes": {
         "changes": [49, 54, 63, 64],
@@ -2004,11 +2016,11 @@
       },
       "a vertex of a selected line, cancelled with Escape | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of a selected line, cancelled with Escape | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of a selected polygon | changes": {
         "changes": [49, 54, 63, 64],
@@ -2020,11 +2032,11 @@
       },
       "a vertex of a selected polygon | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of a selected polygon | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of the hole of a selected polygon | changes": {
         "changes": [49, 54, 63, 64],
@@ -2036,11 +2048,11 @@
       },
       "a vertex of the hole of a selected polygon | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a vertex of the hole of a selected polygon | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "the midpoint of a selected line | changes": {
         "changes": [49, 54, 63, 64],
@@ -2052,11 +2064,11 @@
       },
       "the midpoint of a selected line | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "the midpoint of a selected line | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "the radius of a selected circle | changes": {
         "changes": [49, 54, 63, 64],
@@ -2068,11 +2080,11 @@
       },
       "the radius of a selected circle | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "the radius of a selected circle | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "the rotate handle above the frame of two selected features | changes": {
         "changes": [49, 54, 63, 64],
@@ -2084,11 +2096,11 @@
       },
       "the rotate handle above the frame of two selected features | events": {
         "changes": [22, 49, 62, 70, 72],
-        "after": "22: The rotation is written when it is let go of, as features.rotate about the center of the frame by the angle the pointer turned about it, with the built-in computation: the positions land where that computation turns them on the ground, not where the turn on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "22: The rotation is written when it is let go of, as features.rotate about the center of the frame by the angle the pointer turned about it, with the built-in computation: the positions land where that computation turns them on the ground, not where the turn on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "the rotate handle above the frame of two selected features | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "two selected features | changes": {
         "changes": [49, 54, 63, 64],
@@ -2104,11 +2116,11 @@
       },
       "two selected features | events": {
         "changes": [21, 49, 62, 70, 72],
-        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "21: The drag is written when it is let go of, as features.translate from where it was pressed to where it was let go of, with the built-in computation: a position other than the one grabbed lands where that computation puts it, not at its longitude and latitude plus the difference. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "two selected features | order": {
         "changes": [49, 62, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
       },
       "a corner of the frame of two selected features | document": {
         "changes": [23],
@@ -2782,11 +2794,11 @@
       },
       "a drag that wrote in the middle, given up with Escape | events": {
         "changes": [3, 49, 62, 70, 72, 104],
-        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables)."
+        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables)."
       },
       "a drag that wrote in the middle, given up with Escape | order": {
         "changes": [3, 49, 62, 72, 104],
-        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables)."
+        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables)."
       },
       "a drag that wrote in the middle, given up with Escape | returned": {
         "changes": [3, 104],
@@ -2814,11 +2826,11 @@
       },
       "a drag that wrote in the middle, given up, with a Store without the call | events": {
         "changes": [3, 49, 62, 70, 72, 104],
-        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables)."
+        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables)."
       },
       "a drag that wrote in the middle, given up, with a Store without the call | order": {
         "changes": [3, 49, 62, 72, 104],
-        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables)."
+        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables)."
       },
       "a drag that wrote in the middle, given up, with a Store without the call | returned": {
         "changes": [3, 104],
@@ -2845,20 +2857,20 @@
         "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 104: The Store type is that of the store entry (rows and tables)."
       },
       "a drag whose feature is deleted from elsewhere in the middle | events": {
-        "changes": [3, 30, 36, 49, 62, 65, 66, 70, 72, 104, 140],
-        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables). 140: Item 4: what a change from outside the instance deleted leaves the selection, the editing and the hidden items (the rule of the published version, kept); item 11: a write outside a transaction has the source remote."
+        "changes": [3, 30, 36, 49, 62, 65, 66, 70, 72, 104, 140, 159],
+        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables). 140: Item 4: what a change from outside the instance deleted leaves the selection, the editing and the hidden items (the rule of the published version, kept); item 11: a write outside a transaction has the source remote. 159: The selected vertices and the vertices of a drag follow the geometry of their feature as it changes, ring by ring; a vertex that cannot be followed, and the vertices of a feature deleted or locked, leave the drag, which goes on; a drag ends as cancelled, writing nothing, only when nothing is left to move or the instance became read-only."
       },
       "a drag whose feature is deleted from elsewhere in the middle | order": {
         "changes": [3, 49, 62, 65, 66, 72, 104, 140],
-        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: feature.updated has hasMoreParts instead of intermediate, and a drag gives no feature.updated in the middle. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables). 140: Item 4: what a change from outside the instance deleted leaves the selection, the editing and the hidden items (the rule of the published version, kept); item 11: a write outside a transaction has the source remote."
+        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. 104: The Store type is that of the store entry (rows and tables). 140: Item 4: what a change from outside the instance deleted leaves the selection, the editing and the hidden items (the rule of the published version, kept); item 11: a write outside a transaction has the source remote."
       },
       "a drag whose feature is deleted from elsewhere in the middle | returned": {
         "changes": [3, 104],
         "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 104: The Store type is that of the store entry (rows and tables)."
       },
       "a drag whose feature is deleted from elsewhere in the middle | storeChanges": {
-        "changes": [3, 49, 104, 119, 126, 133],
-        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 104: The Store type is that of the store entry (rows and tables). 119: The Store does not keep the state of this client (the selection, the editing, the selected vertices, the mode, read-only, the interaction lock and the hidden items): it is read and written through the instance, with the same values. 126: subscribe delivers StoreChange (133). 133: A Store notification is a StoreChange: source, operationId, hasMoreParts, stopped, reset, the rows by layer, layers, groups, metadata and files; it carries no feature objects and no selection, editing or mode."
+        "changes": [3, 49, 104, 119, 126, 133, 159],
+        "after": "3: The `store` option takes the Store of the store entry, written with rows; the same change is written as rows with the source remote, and what the instance does after it is as recorded unless another number of this mark says otherwise. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 104: The Store type is that of the store entry (rows and tables). 119: The Store does not keep the state of this client (the selection, the editing, the selected vertices, the mode, read-only, the interaction lock and the hidden items): it is read and written through the instance, with the same values. 126: subscribe delivers StoreChange (133). 133: A Store notification is a StoreChange: source, operationId, hasMoreParts, stopped, reset, the rows by layer, layers, groups, metadata and files; it carries no feature objects and no selection, editing or mode. 159: The selected vertices and the vertices of a drag follow the geometry of their feature as it changes, ring by ring; a vertex that cannot be followed, and the vertices of a feature deleted or locked, leave the drag, which goes on; a drag ends as cancelled, writing nothing, only when nothing is left to move or the instance became read-only."
       },
       "a transaction of several changes from elsewhere | calls": {
         "changes": [3, 104, 107],

@@ -72,7 +72,8 @@ export interface HandleProvider {
    * written.
    *
    * @param feature - The feature the handle is on; `null` for a handle of `globalHandles`
-   * @returns The patch to apply to the feature, or `null` for no change
+   * @returns The patch to apply to the feature, or `null` to leave the feature drawn with the
+   *   patch it gave before (a drag it never gave a patch for writes nothing)
    */
   onDrag(feature: Feature | null, handle: Handle, event: DrawPointerEvent): FeaturePatch | null;
   /**

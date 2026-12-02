@@ -373,7 +373,7 @@ export interface DrawEvents {
     featureIds: IdSet;
     operation: TransformOperation | null;
     vertices: readonly VertexPlacement[] | null;
-    /** The patch a handle gives now, for a drag of a handle that gives one; `null` otherwise */
+    /** The patch the feature is drawn with now, for a drag of a handle that gives one (the last one the handle gave); `null` otherwise */
     patch: FeaturePatch | null;
   };
   /**
