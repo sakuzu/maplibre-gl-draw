@@ -328,7 +328,9 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
       const mean = (a: number, b: number) =>
         layer.values(a).map((v, k) => (v + layer.values(b)[k]) / 2);
       const valuesOf = (id: string, at: (c: unknown) => number[]) =>
-        at((twin.store.getFeature(id)?.geometry as { coordinates: unknown }).coordinates).slice(2);
+        at((twin.store.getFeature(id)?.geometry as { coordinates?: unknown })?.coordinates).slice(
+          2,
+        );
       // ln: between its 2nd and its 3rd positions; its 2nd, moved, keeps its own
       expect(valuesOf('ln', (c) => (c as number[][])[2])).toEqual(mean(2, 3));
       expect(valuesOf('ln', (c) => (c as number[][])[1])).toEqual(layer.values(2));
