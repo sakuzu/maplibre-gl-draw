@@ -587,11 +587,8 @@ describe('SelectMode: the handles are grabbed where they are drawn', () => {
 
   it('grabs a vertex where it is drawn, not where the document holds it', () => {
     const id = lineNotReached();
-    const [x, y] = (
-      parts.drawn.over(store.getFeature(id))?.geometry as {
-        coordinates: number[][];
-      }
-    ).coordinates[1];
+    const drawn = parts.drawn.over(store.getFeature(id) as Feature);
+    const [x, y] = (drawn.geometry as { coordinates: number[][] }).coordinates[1];
     expect(y).toBeCloseTo(-15, 1);
 
     // Where the document holds the vertex: nothing is drawn there
