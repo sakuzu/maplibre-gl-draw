@@ -13,6 +13,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBulkEdits } from '../../api/impl/bulk-edits.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
 import type { HitTestResult } from '../../dispatcher/hit-test/strategies/base.js';
 import type {
@@ -24,7 +25,7 @@ import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
-import { selectDragParts } from '../../test-utils.js';
+import { selectDragParts, testFeatureBulk } from '../../test-utils.js';
 import type { AuxiliaryHandleProvider } from '../../view/ui/auxiliary-handles.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import type { EngineModeContext } from '../handler.js';
@@ -111,6 +112,7 @@ function dragEvent(): DragNormalizedEvent {
   };
 }
 
+let rows: ReturnType<typeof createStore>;
 let store: InstanceDocument;
 let parts: ReturnType<typeof selectDragParts>;
 let map: ReturnType<typeof makeMap>;
@@ -119,7 +121,7 @@ let context: EngineModeContext;
 let mode: SelectMode;
 
 beforeEach(() => {
-  const rows = createStore();
+  rows = createStore();
   store = createDocumentAccess(rows);
   parts = selectDragParts(store, rows);
   store.createLayer({
@@ -516,5 +518,89 @@ describe('SelectMode: arrow keys and double clicks', () => {
     hit = null;
     mode.onDoubleClick(onMap);
     expect(preventOnMap).not.toHaveBeenCalled();
+  });
+});
+
+describe('SelectMode: the handles are grabbed where they are drawn', () => {
+  /** The lines moved, 3 vertices 10 degrees apart each */
+  const ids = Array.from({ length: 40 }, (_, i) => `m${i}`);
+
+  /** A drag of the pointer from a position (degrees) to another */
+  function pointerDrag(
+    type: 'dragstart' | 'dragmove' | 'dragend',
+    at: [number, number],
+    from: [number, number],
+  ): DragNormalizedEvent {
+    return {
+      type,
+      point: { x: at[0] * 10, y: -at[1] * 10 },
+      lngLat: { lng: at[0], lat: at[1] },
+      originalEvent: {} as MouseEvent,
+      modifiers: { ...NO_MODIFIERS },
+      dragStartPoint: { x: from[0] * 10, y: -from[1] * 10 },
+      dragStartLngLat: { lng: from[0], lat: from[1] },
+    };
+  }
+
+  /** A line the write of the move let go of has not reached, while its parts wait */
+  function lineNotReached(): string {
+    const queued: Array<() => void> = [];
+    const bulkEdits = createBulkEdits(store, rows, {
+      budgetMs: 0,
+      now: () => 0,
+      schedule: (fn) => queued.push(fn),
+    });
+    context.bulkEdits = bulkEdits;
+    context.transforms = testFeatureBulk(bulkEdits).transforms;
+    for (const [i, id] of ids.entries()) {
+      store.createFeature({
+        ...polygon(id, 'l1'),
+        type: 'LineString',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [i * 30, -20],
+            [i * 30 + 10, -20],
+            [i * 30 + 20, -20],
+          ],
+        },
+      });
+    }
+    // Every line moved 5 to the north with the frame of the selection, and let go of
+    store.setSelection('feature', ids);
+    mode.onDragStart(pointerDrag('dragstart', [15, -20], [15, -20]));
+    mode.onDragMove(pointerDrag('dragmove', [15, -15], [15, -20]));
+    mode.onDragEnd(pointerDrag('dragend', [15, -15], [15, -20]));
+    const id = ids.find((each) => {
+      const line = store.getFeature(each)?.geometry as { coordinates: number[][] };
+      return line.coordinates[0][1] === -20;
+    });
+    if (id === undefined) throw new Error('every line was written');
+    store.setSelection('feature', [id]);
+    return id;
+  }
+
+  /** Presses the pointer at a position and starts a drag there */
+  function pressAt(at: [number, number]): void {
+    mode.onDragStart(pointerDrag('dragstart', at, at));
+  }
+
+  it('grabs a vertex where it is drawn, not where the document holds it', () => {
+    const id = lineNotReached();
+    const [x, y] = (
+      parts.drawn.over(store.getFeature(id))?.geometry as {
+        coordinates: number[][];
+      }
+    ).coordinates[1];
+    expect(y).toBeCloseTo(-15, 1);
+
+    // Where the document holds the vertex: nothing is drawn there
+    pressAt([x, -20]);
+    expect(store.getDragState()).toBeNull();
+    mode.onDragEnd(pointerDrag('dragend', [x, -20], [x, -20]));
+
+    pressAt([x, y]);
+    expect(store.getDragState()?.operation).toBe('vertex');
+    expect(store.getDragState()?.activeVertex).toEqual({ ring: 0, index: 1 });
   });
 });

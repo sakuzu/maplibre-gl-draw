@@ -47,6 +47,7 @@ import {
   getAdditionalResizeHandlesCallback,
   getAuxiliaryHandlesCallback,
   getGlobalAuxiliaryHandlesCallback,
+  selectedFeaturesAsDrawn,
 } from './hit-helpers.js';
 import {
   handleDeleteShortcut,
@@ -179,7 +180,7 @@ export class SelectMode implements EngineModeHandler {
       map.dragPan.disable();
       return true;
     }
-    const selectedFeatures = many ? [] : getSelectedFeatures(store);
+    const selectedFeatures = many ? [] : selectedFeaturesAsDrawn(this.#context);
     if (selectedFeatures.length > 0) {
       const bbox = computeSelectionBoundingBox(
         selectedFeatures,
@@ -326,7 +327,7 @@ export class SelectMode implements EngineModeHandler {
         return;
       }
     } else if (selectedIds.count() > 0) {
-      const selectedFeatures = getSelectedFeatures(store);
+      const selectedFeatures = selectedFeaturesAsDrawn(this.#context);
       if (selectedFeatures.length > 0) {
         const bbox = computeSelectionBoundingBox(
           selectedFeatures,

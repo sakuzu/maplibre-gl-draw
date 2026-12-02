@@ -32,8 +32,8 @@ import { hasVertexRef, isSameVertexRef } from '../../shared/utils/vertex-ref.js'
 import type { Selection } from '../../store/types.js';
 import { notifyFeatureCompanionClick } from '../../view/feature-companion.js';
 import { hitTestHandles } from '../../view/ui/handle-test.js';
-import { getSelectedFeatures } from '../../view/ui/helper.js';
 import type { EngineModeContext } from '../handler.js';
+import { selectedFeaturesAsDrawn } from './hit-helpers.js';
 
 /**
  * The main logic of onClick
@@ -133,7 +133,7 @@ function handleVertexClick(
   if (selectedIds?.count() !== 1) return false;
 
   const { store, map } = context;
-  const selectedFeatures = getSelectedFeatures(store);
+  const selectedFeatures = selectedFeaturesAsDrawn(context);
   const feature = selectedFeatures[0];
   // Only types that support vertex editing (LineString / Polygon / the Multi types) are subject
   // to vertex selection

@@ -9,15 +9,29 @@
  * extension implementation", both used in common by onMouseDown / onMouseMove / onDragStart.
  * There are 2 kinds of auxiliary handles: those bound to the selected feature (getHandles) and
  * those independent of the selection (getGlobalHandles). It also tells the feature the pointer is
- * at, which a drag of the selection and its cursor ask when a feature selected is locked.
+ * at, which a drag of the selection and its cursor ask when a feature selected is locked, and the
+ * features selected as they are drawn, which the handles are tested on.
  */
 
 import type { Feature } from '../../store/types.js';
 import type { AuxiliaryHandlesCallback } from '../../view/ui/handle-test.js';
 import type { HandleInfo } from '../../view/ui/handles.js';
+import { getSelectedFeatures } from '../../view/ui/helper.js';
 import type { SelectionScope } from '../../view/ui/selection-scope.js';
 import type { BoundingBoxCoords } from '../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../handler.js';
+
+/**
+ * The features selected as they are drawn (the document with the sketches applied): the shapes
+ * their handles are drawn on, and so the shapes the handles are tested on, whatever grabs them (a
+ * press, the cursor, a click on a vertex). A feature drawn moved by a drag whose write has not
+ * reached it yet is grabbed where it is drawn, not where the document holds it
+ */
+export function selectedFeaturesAsDrawn(
+  context: Pick<EngineModeContext, 'store' | 'drawn'>,
+): Feature[] {
+  return getSelectedFeatures(context.store).map((feature) => context.drawn.over(feature));
+}
 
 /**
  * Obtain the callback that computes the additional resize handles of a custom feature.

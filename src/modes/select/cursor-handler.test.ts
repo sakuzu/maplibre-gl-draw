@@ -17,7 +17,7 @@ import type { MouseNormalizedEvent } from '../../dispatcher/types.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
-import { createTestDocument } from '../../test-utils.js';
+import { createTestDocument, testDrawnShapes } from '../../test-utils.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import type { EngineModeContext } from '../handler.js';
 import { updateCursorForSelection } from './cursor-handler.js';
@@ -98,6 +98,8 @@ beforeEach(() => {
     // A stub for the unified z traversal (it returns only Store features)
     hitTestTopmost: () => (hit ? { kind: 'store', feature: hit } : null),
     selectionScope: createSelectionScope(),
+    // The features as they are drawn: the document, with no sketch
+    drawn: testDrawnShapes(),
   } as unknown as EngineModeContext;
 });
 

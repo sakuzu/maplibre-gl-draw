@@ -25,11 +25,7 @@ import {
   hitTestHandles,
   hitTestManyHandles,
 } from '../../view/ui/handle-test.js';
-import {
-  computeSelectionBoundingBox,
-  getSelectedFeatureIdSet,
-  getSelectedFeatures,
-} from '../../view/ui/helper.js';
+import { computeSelectionBoundingBox, getSelectedFeatureIdSet } from '../../view/ui/helper.js';
 import { type SelectedForDrag, selectionDragOf } from '../../view/ui/selection-drag.js';
 import type { EngineModeContext } from '../handler.js';
 import {
@@ -37,6 +33,7 @@ import {
   getAuxiliaryHandlesCallback,
   getGlobalAuxiliaryHandlesCallback,
   pressedFeatureOf,
+  selectedFeaturesAsDrawn,
 } from './hit-helpers.js';
 
 export function updateCursorForSelection(
@@ -79,7 +76,7 @@ export function updateCursorForSelection(
       return;
     }
   } else if (selectedIds.count() > 0) {
-    const selectedFeatures = getSelectedFeatures(store);
+    const selectedFeatures = selectedFeaturesAsDrawn(context);
     const selected = { features: selectedFeatures };
     const bbox = selectionDragOf(store, selected).starts
       ? computeSelectionBoundingBox(selectedFeatures, context.selectionScope.extensions)
