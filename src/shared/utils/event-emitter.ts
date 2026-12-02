@@ -99,7 +99,8 @@ export interface EngineSignals {
    */
   'drag.started': DragSignal;
   /**
-   * The drag went on: its sketch was changed for a move of the pointer, with the move, the
+   * The drag went on: what it shows changed (for a move of the pointer, at the start of a drag
+   * that shows a shape of its own then, or without the pointer moving), with the move, the
    * vertices placed or the patch it shows now
    */
   'drag.changed': DragSignal & {
