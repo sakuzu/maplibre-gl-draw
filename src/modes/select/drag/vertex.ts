@@ -9,11 +9,11 @@
  * the pointer moved; for a midpoint, a vertex added just before the vertex after the segment, at
  * the position the pointer was pressed at, moved as the pointer moved. The vertices are placed on
  * the geometry the document holds, so a vertex another edit moves meanwhile is drawn where it
- * goes. When it is let go of, it writes once, as the operation of the drag: the vertices placed
- * on the geometry each feature has then, by the same rules (`shared/utils/vertex-placements.ts`),
- * after the bulk edit being written in parts is applied first to the feature; the features that
- * follow a shared vertex are written in the same transaction. Nothing else of a feature is
- * written.
+ * goes. The bulk edit being written in parts reaches the features before where their vertices
+ * start is read. When it is let go of, it writes once, as `features.update` writes a geometry, as
+ * the operation of the drag: the vertices placed on the geometry each feature has then, by the same
+ * rules (`shared/utils/vertex-placements.ts`); the features that follow a shared vertex are written
+ * in the same transaction. Nothing else of a feature is written.
  *
  * The vertices are held by their indices, and followed every time the geometry of their feature
  * changes, by the rule of `VertexRef` (`vertexFollower`). A vertex that cannot be followed leaves
@@ -349,6 +349,9 @@ export function startVertexDrag(
   const state = startVertexMove(feature, vertexRefsToMove);
   if (!state) return null;
 
+  // The bulk edit being written reaches the features that follow before where they are is read
+  // (the drag applied it to the feature grabbed)
+  for (const followerState of sharedVertexStates) store.applyEditFirst?.(followerState.featureId);
   const followers = sharedVertexStates.flatMap((followerState) => {
     const follower = store.getFeature(followerState.featureId);
     return follower ? [draggedOf(follower, followerState)] : [];

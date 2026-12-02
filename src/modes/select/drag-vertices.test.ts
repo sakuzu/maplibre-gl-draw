@@ -18,6 +18,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBulkEdits } from '../../api/impl/bulk-edits.js';
 import { summaryOfChange } from '../../api/impl/document-access/summary.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
@@ -27,7 +28,7 @@ import { createStore } from '../../store/built-in/create-store.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { Coordinate, Feature, StoreChange, VertexRef } from '../../store/types.js';
-import { selectDragParts } from '../../test-utils.js';
+import { selectDragParts, testFeatureBulk } from '../../test-utils.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
@@ -114,6 +115,7 @@ function makeMap() {
   };
 }
 
+let rows: ReturnType<typeof createStore>;
 let store: InstanceDocument;
 let parts: ReturnType<typeof selectDragParts>;
 let context: EngineModeContext;
@@ -125,7 +127,7 @@ let changes: StoreChange[];
 let log: string[];
 
 beforeEach(() => {
-  const rows = createStore();
+  rows = createStore();
   store = createDocumentAccess(rows);
   store.createLayer({
     id: 'l1',
@@ -371,21 +373,45 @@ describe('a drag of a vertex', () => {
     }
   });
 
-  it('applies the bulk edit being written to the feature first, when it is let go of', () => {
+  it('applies the bulk edit being written to the feature first, when it starts', () => {
+    // The edit, not written yet to the line, moves it 5 to the north when it reaches it
     const order: string[] = [];
     const first = store.applyEditFirst?.bind(store);
+    let reached = false;
     store.applyEditFirst = (id: string) => {
       order.push(`first:${id}`);
+      if (id === 'ln' && !reached) {
+        reached = true;
+        store.updateFeature('ln', {
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [0, 5],
+              [10, 5],
+              [20, 5],
+            ],
+          },
+        });
+      }
       first?.(id);
     };
-    store.subscribe((change) => {
-      if (change.features?.updated?.length) order.push('write');
-    });
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
+    expect(order).toEqual(['first:ln']);
     handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
-    expect(order).toEqual([]);
+    const drawn = drawnOf('ln');
+    expect(drawn).toEqual({
+      type: 'LineString',
+      coordinates: [
+        [0, 5],
+        [11, 7],
+        [20, 5],
+      ],
+    });
     handler.endDrag(context);
-    expect(order).toEqual(['first:ln', 'write']);
+
+    // What was drawn is what is written: no vertex jumps when it is let go of
+    expect(changes).toHaveLength(1);
+    expect(documentOf('ln')).toEqual(drawn);
   });
 });
 
@@ -547,5 +573,98 @@ describe('a drag of a shared vertex', () => {
     expect(changes[0].features?.updated?.map((u) => u.id).sort()).toEqual(['b', 'c']);
     expect(sharedAt('a', 1)).toEqual([10, 0]);
     expect(sharedAt('b', 0)).toEqual([11, 1]);
+  });
+});
+
+describe('a drag of a vertex of a feature the write of a drag let go of has not reached', () => {
+  /** The parts of the write waiting, each run when the test says */
+  let queued: Array<() => void>;
+  let bulkEdits: ReturnType<typeof createBulkEdits>;
+  /** The lines moved, 3 vertices each */
+  const ids = Array.from({ length: 40 }, (_, i) => `m${i}`);
+
+  beforeEach(() => {
+    queued = [];
+    bulkEdits = createBulkEdits(store, rows, {
+      budgetMs: 0,
+      now: () => 0,
+      schedule: (fn) => queued.push(fn),
+    });
+    context.bulkEdits = bulkEdits;
+    context.transforms = testFeatureBulk(bulkEdits).transforms;
+    for (const [i, id] of ids.entries()) {
+      store.createFeature(
+        feature(id, {
+          type: 'LineString',
+          coordinates: [
+            [i * 3, 0],
+            [i * 3 + 1, 0],
+            [i * 3 + 2, 0],
+          ],
+        }),
+      );
+    }
+    // Every line moved 5 to the north, and let go of: written in parts
+    store.setSelection('feature', ids);
+    const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
+    handler.startDrag({ type: 'move' }, dragEvent(1, 0), context, bbox);
+    handler.updateDrag(dragEvent(1, 5, [1, 0]), context);
+    handler.endDrag(context);
+  });
+
+  /** A line the write has not reached yet */
+  function notReached(): string {
+    const id = ids.find((each) => {
+      const coordinates = (store.getFeature(each)?.geometry as { coordinates: number[][] })
+        .coordinates;
+      return coordinates[0][1] === 0;
+    });
+    if (id === undefined) throw new Error('every line was written');
+    return id;
+  }
+
+  /** The vertices of a line as they are drawn */
+  function drawnVertices(id: string): number[][] {
+    return (drawnOf(id) as { coordinates: number[][] }).coordinates;
+  }
+
+  /** Runs the parts of the writes left */
+  async function writeTheRest(): Promise<void> {
+    while (queued.length > 0) queued.shift()?.();
+    await bulkEdits.waitForWrites();
+  }
+
+  it('starts from the feature as it is drawn, and writes what it draws', async () => {
+    const id = notReached();
+    const before = drawnVertices(id);
+    // Drawn where the move puts it, which the document does not hold yet
+    expect(before[0][1]).toBeCloseTo(5, 2);
+    const operations: (number | undefined)[] = [];
+    let dragOperation: number | undefined;
+    emitter.on('drag.started', ({ operationId }) => {
+      dragOperation = operationId;
+    });
+    store.subscribe((change) => {
+      if (change.features?.updated?.some((entry) => entry.id === id)) {
+        operations.push(summaryOfChange(change)?.operationId);
+      }
+    });
+
+    // The vertex in the middle, grabbed where it is drawn
+    grab(id, { ring: 0, index: 1 }, before[1] as Coordinate);
+    const grabbed = drawnVertices(id);
+    expect([grabbed[0], grabbed[2]]).toEqual([before[0], before[2]]);
+    expect(grabbed[1]).toEqual(before[1]);
+
+    handler.updateDrag(dragEvent(before[1][0] + 1, 7, before[1] as Coordinate), context);
+    const shown = drawnOf(id);
+    handler.endDrag(context);
+    await writeTheRest();
+
+    expect(documentOf(id)).toEqual(shown);
+    // The move reached it with the number of the move, before the drag; the drag wrote once
+    expect(operations).toHaveLength(2);
+    expect(operations[0]).not.toBe(dragOperation);
+    expect(operations[1]).toBe(dragOperation);
   });
 });

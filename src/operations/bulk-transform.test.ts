@@ -493,7 +493,8 @@ describe('a move, a rotation and a scaling, as bulk edits', () => {
     draw.selection.set('feature', [pinId]);
     const drag = createSyntheticDrag(engine);
     drag.start([1, 1]);
-    expect(xyOf(pinId)).toEqual([1, 1]);
+    // The move reached the pin when its drag started, before where it is was read
+    expect(xyOf(pinId)[0]).toBeCloseTo(1.5, 3);
     drag.move([2, 1]);
     // The pin given to the type is the one the move has moved
     expect(seen).toHaveLength(1);

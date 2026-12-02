@@ -11,7 +11,9 @@
  *   - radius (Circle)          -> drag/handle.ts
  *   - auxiliary handle         -> drag/handle.ts (on a feature), drag/auxiliary.ts (on none)
  *
- * No drag writes while it goes on. The handler shows each with a sketch of the instance (the
+ * No drag writes while it goes on. A drag of a vertex or of a handle of a feature has the bulk edit
+ * being written applied first to the feature when it starts, before it reads where the feature
+ * is (that write is the edit's). The handler shows each with a sketch of the instance (the
  * features are drawn where the drag puts them, in their place), takes the number of the operation
  * that writes it when it starts, and announces it: drag.started, then drag.changed once the sketch
  * was changed for each move of the pointer, then, when it is let go of, drag.ended; it then marks
@@ -171,6 +173,11 @@ export class SelectModeDragHandler {
 
     const featureId = hitResult.featureId;
     if (featureId === undefined) return;
+
+    // The bulk edit being written reaches the feature grabbed before the drag reads where it is,
+    // as a write of that edit (told with its number): what the drag shows starts from the feature
+    // as it is drawn, and it writes nothing itself until it is let go of
+    store.applyEditFirst?.(featureId);
 
     // Core attaches no meaning to auxiliary handles, so first ask the provider whether it
     // accepts the delegation. If it refuses, core starts nothing (dragPan is not stopped either
