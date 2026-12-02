@@ -76,6 +76,16 @@ const SHAPE_DEPTHS: ReadonlyMap<string, 0 | 1 | 2 | 3> = new Map([
   ['MultiPolygon', 3],
 ]);
 
+/**
+ * The depth of the shape of a type of geometry (the number of its levels of arrays); undefined for
+ * a type a row does not hold
+ *
+ * @internal
+ */
+export function shapeDepthOf(type: string): 0 | 1 | 2 | 3 | undefined {
+  return SHAPE_DEPTHS.get(type);
+}
+
 /** Runs a call of the tables, throwing an error of the tables as a `DrawError` of the same code */
 function tables<T>(fn: () => T): T {
   try {
@@ -159,7 +169,7 @@ function ringsProblem(rings: unknown, n: number, closed: boolean): string | null
 function geometryProblem(geometry: unknown, n: number): string | null {
   if (!isObject(geometry)) return 'the geometry is not an object';
   const { type, coordinates } = geometry;
-  if (typeof type !== 'string' || !SHAPE_DEPTHS.has(type)) {
+  if (typeof type !== 'string' || shapeDepthOf(type) === undefined) {
     return `${JSON.stringify(type)} is not one of the six types of geometry`;
   }
   switch (type) {
@@ -326,7 +336,7 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
           ? null
           : {
               name: (geometry as Geometry).type,
-              depth: SHAPE_DEPTHS.get((geometry as Geometry).type),
+              depth: shapeDepthOf((geometry as Geometry).type),
               points: (geometry as { coordinates: unknown }).coordinates,
             };
       const input: TablesRowInput = {

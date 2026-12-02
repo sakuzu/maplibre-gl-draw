@@ -63,6 +63,7 @@ import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { BoundingBox } from '../types.js';
 import type { StoreDocument } from './document.js';
+import { shapeDepthOf } from './pages.js';
 import { ROW_COLUMNS } from './row-columns.js';
 
 export type {
@@ -635,27 +636,6 @@ export function placedRowGeometry(
 type NestedPositions = readonly number[] | readonly NestedPositions[];
 
 /**
- * The depth of the form of a type of geometry (the number of its offset arrays); undefined for a
- * type that has no form
- */
-function depthOf(type: Geometry['type']): number | undefined {
-  switch (type) {
-    case 'Point':
-      return 0;
-    case 'MultiPoint':
-    case 'LineString':
-      return 1;
-    case 'MultiLineString':
-    case 'Polygon':
-      return 2;
-    case 'MultiPolygon':
-      return 3;
-    default:
-      return undefined;
-  }
-}
-
-/**
  * The geometry of a row drawn with another geometry (a patch gives it): a form of one row of the
  * type of that geometry, with the dimensions of the form of the row (a value a position does not
  * have is NaN, and a value past them is not kept), read at its row 0; the geometry of the row
@@ -669,7 +649,7 @@ export function patchedRowGeometry(
   patched: Geometry,
   counts?: WorkCounts,
 ): RowGeometryAt {
-  const depth = depthOf(patched.type);
+  const depth = shapeDepthOf(patched.type);
   const positions = (patched as { coordinates?: NestedPositions }).coordinates;
   if (depth === undefined || !Array.isArray(positions)) return geometry;
   const { stride, dimensions } = geometry.reader;
