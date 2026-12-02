@@ -58,15 +58,14 @@ export interface DragOperation {
 }
 
 /**
- * What the write of a drag shown with a sketch writes with: the bulk edits of the moves, the write
- * of a patch as `features.update` writes it, and the Store
+ * What the write of a drag shown with a sketch writes with: the bulk edits of the moves, and the
+ * write of patches as `features.update` writes them
  *
  * @internal
  */
 export interface DragWriteDeps {
   readonly transforms: TransformStarter;
   readonly patches: FeaturePatches;
-  readonly store: DragStore;
 }
 
 /**
@@ -115,7 +114,7 @@ export interface SketchDrag {
    */
   write(
     deps: DragWriteDeps,
-    options: TransformStartOptions,
+    options: { readonly operationId: number },
     event?: DragNormalizedEvent,
   ): Promise<unknown>;
   /** Called once when the drag ends: after its write when it is let go of, or when it is given up */

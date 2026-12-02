@@ -892,8 +892,9 @@ export function writePatch(
 }
 
 /**
- * What writes a patch to a feature as `features.update` writes it, as the operation of a number
- * given: what a drag of a handle that gives a patch writes with when it is let go of
+ * What writes patches to features as `features.update` writes them (`writePatch`), as the
+ * operation of a number given: what the drags of vertices and of handles write with when they are
+ * let go of
  *
  * @internal
  */
@@ -902,13 +903,31 @@ export function createFeaturePatches(store: InstanceDocument): FeaturePatches {
     check(feature, patch) {
       preparePatch(feature, patch);
     },
-    write(featureId, patch, { operationId }) {
-      store.applyEditFirst?.(featureId);
-      const feature = store.getFeature(featureId);
-      if (!feature) return false;
-      return store.transact(() => writePatch(store, feature, patch) !== null, undefined, {
-        operationId,
-      });
+    write(featureIds, patchOf, { operationId }) {
+      // The edit is applied before the transaction opens, and each patch is made from (and checked
+      // on) the feature the edit leaves, before anything is written
+      const ids = [...featureIds];
+      for (const id of ids) store.applyEditFirst?.(id);
+      const writes: { feature: StoredFeature; patch: FeaturePatch }[] = [];
+      for (const id of ids) {
+        const feature = store.getFeature(id);
+        const patch = feature ? patchOf(feature) : null;
+        if (!feature || !patch) continue;
+        preparePatch(feature, patch);
+        writes.push({ feature, patch });
+      }
+      if (writes.length === 0) return 0;
+      return store.transact(
+        () => {
+          let written = 0;
+          for (const { feature, patch } of writes) {
+            if (writePatch(store, feature, patch)) written += 1;
+          }
+          return written;
+        },
+        undefined,
+        { operationId },
+      );
     },
   };
 }

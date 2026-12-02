@@ -432,7 +432,7 @@ export class SelectModeDragHandler {
     try {
       sketched.drag
         .write(
-          { transforms: context.transforms, patches: context.patches, store: context.store },
+          { transforms: context.transforms, patches: context.patches },
           { operationId: sketched.operationId },
           event,
         )

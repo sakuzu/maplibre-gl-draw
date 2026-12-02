@@ -59,7 +59,8 @@ export interface PluginInteractions {
 }
 
 /**
- * What writes a patch to a feature as `features.update` writes it
+ * What writes patches to features as `features.update` writes them: the writes of the drags of
+ * vertices and of handles, when they are let go of
  *
  * @internal
  */
@@ -74,18 +75,22 @@ export interface FeaturePatches {
     patch: import('../api/model.js').FeaturePatch,
   ): void;
   /**
-   * Writes a patch to a feature as `features.update` does (after the edit being written in parts
-   * is applied to it first), as the operation of the number given
+   * Writes patches to features as `features.update` writes each, in one transaction, as the
+   * operation of the number given. The edit being written in parts is applied first to each
+   * feature, and the patch of each is then made from the feature as it is (`patchOf`; null
+   * writes nothing to it). A feature that is not there or is locked, and every feature of a
+   * read-only document, is not written
    *
-   * @returns False when nothing was written: the feature is not there, the document is
-   *   read-only, or the feature is locked
-   * @throws `DrawError` with the code `invalidInput` for a wrong patch
+   * @returns How many features were written
+   * @throws `DrawError` with the code `invalidInput` for a wrong patch (nothing is written)
    */
   write(
-    featureId: string,
-    patch: import('../api/model.js').FeaturePatch,
+    featureIds: Iterable<string>,
+    patchOf: (
+      feature: import('../store/types.js').Feature,
+    ) => import('../api/model.js').FeaturePatch | null,
     options: { readonly operationId: number },
-  ): boolean;
+  ): number;
 }
 
 /**

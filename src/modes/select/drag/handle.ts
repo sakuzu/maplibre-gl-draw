@@ -95,13 +95,11 @@ export class HandleDrag implements SketchDrag {
    */
   write(
     deps: DragWriteDeps,
-    options: { operationId?: number },
+    options: { readonly operationId: number },
     event?: DragNormalizedEvent,
   ): Promise<unknown> {
-    const patch = this.#patchAt(event ?? this.#last);
-    if (patch && options.operationId !== undefined) {
-      deps.patches.write(this.featureId, patch, { operationId: options.operationId });
-    }
+    const at = event ?? this.#last;
+    deps.patches.write([this.featureId], (feature) => this.#patchFor(feature, at), options);
     return Promise.resolve();
   }
 
@@ -123,9 +121,14 @@ export class HandleDrag implements SketchDrag {
     this.deps.store.applyEditFirst?.(this.featureId);
     const feature = this.deps.store.getFeature(this.featureId);
     if (!feature) return null;
-    const patch = this.patchOf(this.deps.drawn.over(feature), event);
+    const patch = this.#patchFor(feature, event);
     if (patch) this.deps.patches.check(feature, patch);
     return patch;
+  }
+
+  /** The patch the handle gives at an event, for a feature of the document as it is drawn */
+  #patchFor(feature: Feature, event: DragNormalizedEvent): FeaturePatch | null {
+    return this.patchOf(this.deps.drawn.over(feature), event);
   }
 }
 

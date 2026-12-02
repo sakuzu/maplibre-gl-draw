@@ -96,6 +96,34 @@ function sameVertices(a: readonly DraggedVertex[], b: readonly DraggedVertex[]):
 }
 
 /**
+ * The vertices of a feature of a drag followed onto a geometry of the feature from the one they
+ * were last followed on, each once: those it cannot follow are left out
+ */
+function followedOn(entry: DraggedFeature, geometry: Feature['geometry']): DraggedVertex[] {
+  if (geometry === entry.geometry) return entry.vertices;
+  const follow = vertexFollower(entry.geometry, geometry);
+  const vertices: DraggedVertex[] = [];
+  for (const dragged of entry.vertices) {
+    const vertex = follow(dragged.vertex, entry.added);
+    if (vertex) vertices.push({ ...dragged, vertex });
+  }
+  return distinctVertices(vertices);
+}
+
+/** Where vertices dragged are placed for a move of the pointer (added before the ones held) */
+function placesOf(
+  vertices: readonly DraggedVertex[],
+  added: boolean,
+  delta: readonly [number, number],
+): Omit<VertexPlacement, 'featureId'>[] {
+  return vertices.map(({ vertex, start }) =>
+    added
+      ? { vertex, position: [start[0] + delta[0], start[1] + delta[1]], added: true }
+      : { vertex, position: [start[0] + delta[0], start[1] + delta[1]] },
+  );
+}
+
+/**
  * A drag of vertices, or of a midpoint (the vertex it adds)
  *
  * @internal
@@ -155,31 +183,25 @@ export class VertexDrag implements SketchDrag {
   }
 
   /**
-   * Writes the vertices it shows, once, as the operation of the number given: on the geometry each
-   * feature has then, after the bulk edit being written is applied first to it, followed to it
+   * Writes the vertices it shows, once, as `features.update` writes a geometry, as the operation of
+   * the number given: on the geometry each feature has then (the bulk edit being written applied
+   * to it first), the vertices followed to it
    */
-  write(deps: DragWriteDeps, options: { operationId?: number }): Promise<unknown> {
+  write(deps: DragWriteDeps, options: { readonly operationId: number }): Promise<unknown> {
     const delta = this.#delta;
     if (!delta) return Promise.resolve();
-    const { store } = deps;
-    for (const entry of this.#features) store.applyEditFirst?.(entry.featureId);
-    this.#readAgain();
-    const writes: { id: string; geometry: Feature['geometry'] }[] = [];
-    for (const { featureId, places } of this.#featuresPlaced(delta)) {
-      const feature = store.getFeature(featureId);
-      if (!feature) continue;
-      const geometry = placeVertices(feature.geometry, places);
-      if (geometry !== feature.geometry) writes.push({ id: featureId, geometry });
-    }
-    if (writes.length > 0) {
-      store.transact(
-        () => {
-          for (const { id, geometry } of writes) store.updateFeature(id, { geometry });
-        },
-        undefined,
-        { operationId: options.operationId },
-      );
-    }
+    const entries = new Map(this.#features.map((entry) => [entry.featureId, entry]));
+    deps.patches.write(
+      entries.keys(),
+      (feature) => {
+        const entry = entries.get(feature.id) as DraggedFeature;
+        const vertices = followedOn(entry, feature.geometry);
+        if (vertices.length === 0) return null;
+        const geometry = placeVertices(feature.geometry, placesOf(vertices, entry.added, delta));
+        return geometry === feature.geometry ? null : { geometry };
+      },
+      options,
+    );
     return Promise.resolve();
   }
 
@@ -203,15 +225,10 @@ export class VertexDrag implements SketchDrag {
         continue;
       }
       if (feature.geometry !== entry.geometry) {
-        const follow = vertexFollower(entry.geometry, feature.geometry);
-        const vertices: DraggedVertex[] = [];
-        for (const dragged of entry.vertices) {
-          const vertex = follow(dragged.vertex, entry.added);
-          if (vertex) vertices.push({ ...dragged, vertex });
-        }
+        const vertices = followedOn(entry, feature.geometry);
         entry.geometry = feature.geometry;
         if (!sameVertices(vertices, entry.vertices)) {
-          entry.vertices = distinctVertices(vertices);
+          entry.vertices = vertices;
           followed = true;
         }
       }
@@ -240,11 +257,7 @@ export class VertexDrag implements SketchDrag {
   ): { featureId: string; places: Omit<VertexPlacement, 'featureId'>[] }[] {
     return this.#features.map(({ featureId, vertices, added }) => ({
       featureId,
-      places: vertices.map(({ vertex, start }) =>
-        added
-          ? { vertex, position: [start[0] + delta[0], start[1] + delta[1]], added: true }
-          : { vertex, position: [start[0] + delta[0], start[1] + delta[1]] },
-      ),
+      places: placesOf(vertices, added, delta),
     }));
   }
 
