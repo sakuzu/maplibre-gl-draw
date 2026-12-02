@@ -239,7 +239,9 @@ describe('selection-independent auxiliary handles in SelectMode', () => {
 
   /** A provider that always shows a handle at the polygon center (5,5) */
   function registerProvider(accept = true): void {
-    onHandleDragStart = vi.fn<AuxiliaryHandleProvider['onHandleDragStart']>(() => accept);
+    onHandleDragStart = vi.fn<AuxiliaryHandleProvider['onHandleDragStart']>(() =>
+      accept ? {} : null,
+    );
     context.selectionScope.auxiliaryHandles.register({
       id: 'p1',
       getHandles: () => [],
@@ -296,7 +298,7 @@ describe('selection-independent auxiliary handles in SelectMode', () => {
     context.selectionScope.auxiliaryHandles.register({
       id: 'selection-only',
       getHandles: () => [{ id: 'h1', position: [5, 5] }],
-      onHandleDragStart: () => true,
+      onHandleDragStart: () => ({}),
       onHandleDrag: () => null,
       onHandleDragEnd: () => {},
     });

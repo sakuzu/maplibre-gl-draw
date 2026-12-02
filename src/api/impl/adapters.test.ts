@@ -489,8 +489,6 @@ describe('the start and the end of a handle drag', () => {
     pointer.start([1, 1]);
     pointer.move([2, 1]);
     pointer.end([3, 1]);
-    // A second end, with no drag going on, is not announced
-    provider.onHandleDragEnd(drag('dragend', 4, 1));
     expect(calls).toEqual(['start f h 1', 'drag f 2', 'drag f 3', 'end 3 h 3']);
     engine.destroy();
   });
@@ -510,8 +508,9 @@ describe('the start and the end of a handle drag', () => {
     const provider = engine.context.selectionScope.auxiliaryHandles.get('free');
     if (!provider) throw new Error('not installed');
     const global = { ...hit('free', ''), global: true };
-    expect(provider.onHandleDragStart(global, drag('dragstart', 1, 1))).toBe(true);
-    provider.onHandleDragEnd(drag('dragend', 2, 1));
+    const grip = provider.onHandleDragStart(global, drag('dragstart', 1, 1));
+    expect(grip).toBe(handle);
+    provider.onHandleDragEnd(grip as object, null, drag('dragend', 2, 1));
     expect(onDragStart).toHaveBeenCalledWith(null, handle, expect.anything());
     expect(onDragEnd).toHaveBeenCalledWith(null, handle, expect.anything());
     engine.destroy();
@@ -561,7 +560,7 @@ describe('the start and the end of a handle drag', () => {
       expect.objectContaining({ lngLat: [2, 1] }),
     );
     accept = false;
-    expect(provider.onHandleDragStart(grabbed, drag('dragstart', 1, 1))).toBe(false);
+    expect(provider.onHandleDragStart(grabbed, drag('dragstart', 1, 1))).toBeNull();
     expect(onHandleDragEnd).toHaveBeenCalledTimes(1);
     engine.destroy();
   });

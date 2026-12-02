@@ -428,7 +428,7 @@ export class SelectMode implements EngineModeHandler {
     }
 
     if (this.#dragHandler.isActive()) {
-      this.#dragHandler.updateDrag(event, this.#context);
+      this.#dragHandler.updateDrag(event);
     }
   }
 

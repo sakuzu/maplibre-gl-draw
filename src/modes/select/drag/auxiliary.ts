@@ -14,6 +14,7 @@ import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import type {
   AuxiliaryHandleHit,
   AuxiliaryHandleProvider,
+  HandleGrip,
 } from '../../../view/ui/auxiliary-handles.js';
 import type { HandleHitResult } from '../../../view/ui/handle-test.js';
 import type { DragOperation, DragScope } from './operation.js';
@@ -29,7 +30,15 @@ export class GlobalHandleDrag implements DragOperation {
   /** The last drag event forwarded (for cleanup on paths where dragend is not delivered) */
   private lastEvent: DragNormalizedEvent;
 
-  constructor(provider: AuxiliaryHandleProvider, event: DragNormalizedEvent) {
+  /**
+   * @param grip - What the provider gave back when it took the drag, given back to it at every
+   *   call
+   */
+  constructor(
+    provider: AuxiliaryHandleProvider,
+    private readonly grip: HandleGrip,
+    event: DragNormalizedEvent,
+  ) {
     this.provider = provider;
     this.lastEvent = event;
   }
@@ -37,7 +46,7 @@ export class GlobalHandleDrag implements DragOperation {
   update(event: DragNormalizedEvent): void {
     if (!this.provider) return;
     this.lastEvent = event;
-    this.provider.onHandleDrag(null, event);
+    this.provider.onHandleDrag(this.grip, null, event);
   }
 
   /**
@@ -53,17 +62,17 @@ export class GlobalHandleDrag implements DragOperation {
     this.provider = null;
     const at = event ?? this.lastEvent;
     try {
-      provider.onHandleDrag(null, at);
+      provider.onHandleDrag(this.grip, null, at);
     } finally {
-      provider.onHandleDragEnd(at);
+      provider.onHandleDragEnd(this.grip, null, at);
     }
   }
 }
 
 /**
- * The provider of an auxiliary handle that takes its drag: when no provider is found, or when
- * onHandleDragStart returns false, null is returned and the caller does not start a drag (it
- * falls through to the normal handling)
+ * The provider of an auxiliary handle that takes its drag, with what it gave back when it took
+ * it: when no provider is found, or when onHandleDragStart gives back null, null is returned and
+ * the caller does not start a drag (it falls through to the normal handling)
  *
  * @internal
  */
@@ -71,11 +80,16 @@ export function acceptingProviderOf(
   hitResult: HandleHitResult,
   event: DragNormalizedEvent,
   scope: DragScope,
-): { readonly provider: AuxiliaryHandleProvider; readonly hit: AuxiliaryHandleHit } | null {
+): {
+  readonly provider: AuxiliaryHandleProvider;
+  readonly hit: AuxiliaryHandleHit;
+  readonly grip: HandleGrip;
+} | null {
   const hit = hitResult.auxiliary;
   if (!hit) return null;
   const provider = scope?.auxiliaryHandles.get(hit.providerId);
   if (!provider) return null;
-  if (!provider.onHandleDragStart(hit, event)) return null;
-  return { provider, hit };
+  const grip = provider.onHandleDragStart(hit, event);
+  if (grip === null || typeof grip !== 'object') return null;
+  return { provider, hit, grip };
 }

@@ -144,7 +144,7 @@ describe('the auxiliary handles of the extensions', () => {
     id: 'pins',
     getHandles: (feature) => [{ id: 'a', position: [feature.id === 'f2' ? 12 : 0, 3] }],
     getGlobalHandles: () => [{ id: 'g', position: [50, 50] }],
-    onHandleDragStart: () => true,
+    onHandleDragStart: () => ({}),
     onHandleDrag: () => null,
     onHandleDragEnd: () => {},
   };

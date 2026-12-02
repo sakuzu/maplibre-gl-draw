@@ -12,9 +12,12 @@ import type {
   TransformStarter,
   TransformStartOptions,
 } from '../../../operations/bulk-transform.js';
-import type { Selection, TransformOperation } from '../../../shared/types/model.js';
+import type { DragState, Selection, TransformOperation } from '../../../shared/types/model.js';
 import type { TransformDrag } from './operation.js';
 import { dragStartLngLat, writeToSelection } from './operation.js';
+
+/** The drag state of a move */
+const MOVE_STATE: DragState = Object.freeze({ operation: 'move' });
 
 /** @internal */
 export class MoveDrag implements TransformDrag {
@@ -31,6 +34,10 @@ export class MoveDrag implements TransformDrag {
 
   operationAt(event: DragNormalizedEvent): TransformOperation {
     return { kind: 'translate', from: [...this.from], to: [event.lngLat.lng, event.lngLat.lat] };
+  }
+
+  stateOf(): DragState {
+    return MOVE_STATE;
   }
 
   write(

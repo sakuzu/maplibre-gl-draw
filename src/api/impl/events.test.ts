@@ -578,7 +578,7 @@ describe('the signals of the engine', () => {
     const handler = new SelectModeDragHandler();
 
     handler.startDrag({ type: 'move' } as HandleHitResult, drag(0, 0), context, bbox);
-    handler.updateDrag(drag(1, 1), context);
+    handler.updateDrag(drag(1, 1));
     handler.endDrag(context);
 
     handler.startDrag(
@@ -587,7 +587,7 @@ describe('the signals of the engine', () => {
       context,
       bbox,
     );
-    handler.reset(engineStore);
+    handler.cancel(context);
 
     // The payloads of the drag, with the sets of the features read as arrays
     const read = (name: 'drag.started' | 'drag.changed' | 'drag.ended') =>

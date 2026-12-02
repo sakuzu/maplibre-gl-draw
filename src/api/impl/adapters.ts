@@ -574,8 +574,9 @@ export function adaptSnapProvider(
  *
  * The drag of a handle asks `onDragStart` first, which can refuse it, then asks `onDrag` for the
  * patch of every move, and once more when the drag is let go of, for the feature as it is drawn;
- * the engine draws the feature with the patch while the drag goes on, and writes the patch of the
- * end. `onDragEnd` follows, once, with the feature as it is then.
+ * the engine draws the feature with the patch while the drag goes on, and writes the patch drawn
+ * at the end. `onDragEnd` follows, once, with the feature as it is then. The handle taken is what
+ * names the drag: the engine gives it back at every call, and the adapter remembers no drag.
  *
  * @internal
  */
@@ -583,7 +584,6 @@ export function adaptHandleProvider(
   provider: HandleProvider,
   deps: Pick<AdapterDeps, 'store' | 'screen'>,
 ): AuxiliaryHandleProvider {
-  let active: { featureId: string; handle: Handle } | null = null;
   const handlesOf = (featureId: string, global: boolean | undefined): Handle[] => {
     if (global) return provider.globalHandles?.(deps.screen) ?? [];
     const feature = deps.store.getFeature(featureId);
@@ -597,7 +597,7 @@ export function adaptHandleProvider(
     }),
     onHandleDragStart(hit, event) {
       const handle = handlesOf(hit.featureId, hit.global).find((h) => h.id === hit.handleId);
-      if (!handle) return false;
+      if (!handle) return null;
       if (provider.onDragStart) {
         const feature = hit.featureId ? deps.store.getFeature(hit.featureId) : undefined;
         const accepted = provider.onDragStart(
@@ -605,25 +605,15 @@ export function adaptHandleProvider(
           handle,
           toPointerEvent(event),
         );
-        if (accepted === false) return false;
+        if (accepted === false) return null;
       }
-      active = { featureId: hit.featureId, handle };
-      return true;
+      return handle;
     },
-    onHandleDrag(feature, event) {
-      if (!active) return null;
-      return provider.onDrag(feature as Feature | null, active.handle, toPointerEvent(event));
+    onHandleDrag(grip, feature, event) {
+      return provider.onDrag(feature as Feature | null, grip as Handle, toPointerEvent(event));
     },
-    onHandleDragEnd(event) {
-      const ended = active;
-      active = null;
-      if (!ended || !provider.onDragEnd) return;
-      const feature = ended.featureId ? deps.store.getFeature(ended.featureId) : undefined;
-      provider.onDragEnd(
-        (feature as Feature | undefined) ?? null,
-        ended.handle,
-        toPointerEvent(event),
-      );
+    onHandleDragEnd(grip, feature, event) {
+      provider.onDragEnd?.(feature as Feature | null, grip as Handle, toPointerEvent(event));
     },
   };
 }

@@ -78,6 +78,12 @@ export interface AuxiliaryHandleHit {
 }
 
 /**
+ * What a provider of auxiliary handles gives back when it takes a drag, given back to it at every
+ * call of that drag: the engine does not read it, and the provider remembers no drag
+ */
+export type HandleGrip = object;
+
+/**
  * A source of handles on the selected feature that are neither vertices nor resize handles,
  * and the receiver of their drags.
  *
@@ -108,21 +114,34 @@ export interface AuxiliaryHandleProvider {
    */
   getGlobalHandles?(context: AuxiliaryHandleContext): AuxiliaryHandle[];
   /**
-   * Drag delegation. When it returns true, core stops dragPan and routes the subsequent
-   * move / end to the same provider. When false, core does not start a drag.
+   * Drag delegation. When it takes the drag, it gives back what names the drag for it (the
+   * handle, for example): core stops dragPan and routes the subsequent move / end to the same
+   * provider, with that value. When it gives back null, core does not start a drag.
    */
-  onHandleDragStart(hit: AuxiliaryHandleHit, event: DragNormalizedEvent): boolean;
+  onHandleDragStart(hit: AuxiliaryHandleHit, event: DragNormalizedEvent): HandleGrip | null;
   /**
-   * The patch a drag this provider accepted gives at a move of the pointer, and once more when it
-   * is let go of: for the feature the handle is on as it is drawn (the patch shown last put over
-   * it), or null for a handle of no feature. Core draws the feature with it while the drag goes
-   * on, and writes the patch of the end
+   * The patch a drag this provider took gives at a move of the pointer, and once more when it is
+   * let go of: for the feature the handle is on as it is drawn (the patch drawn put over it), or
+   * null for a handle of no feature. Core draws the feature with it while the drag goes on, and
+   * writes the patch drawn when it is let go of
    *
-   * @returns The patch, or null for no change
+   * @param grip - What it gave back when it took the drag
+   * @returns The patch, or null to leave the feature drawn as it is (with the patch it gave
+   *   before)
    */
-  onHandleDrag(feature: Feature | null, event: DragNormalizedEvent): FeaturePatch | null;
-  /** Called once at the end of a drag this provider accepted (after its write), or when it is given up */
-  onHandleDragEnd(event: DragNormalizedEvent): void;
+  onHandleDrag(
+    grip: HandleGrip,
+    feature: Feature | null,
+    event: DragNormalizedEvent,
+  ): FeaturePatch | null;
+  /**
+   * Called once at the end of a drag this provider took (after its write), or when it is given
+   * up, with the feature as the document holds it then (null when it is gone, and for a handle of
+   * no feature)
+   *
+   * @param grip - What it gave back when it took the drag
+   */
+  onHandleDragEnd(grip: HandleGrip, feature: Feature | null, event: DragNormalizedEvent): void;
 }
 
 /**

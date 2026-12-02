@@ -219,9 +219,9 @@ function provide(
     getHandles: () => [{ id: 'h1', position: [5, 5] }],
     onHandleDragStart: () => {
       log.push('start');
-      return accept;
+      return accept ? {} : null;
     },
-    onHandleDrag: (dragged, event) => {
+    onHandleDrag: (_grip, dragged, event) => {
       log.push(`patch:${event.lngLat.lng}`);
       return patchOf(dragged, event);
     },
@@ -254,8 +254,8 @@ const lineTo = (_dragged: Feature | null, event: DragNormalizedEvent): FeaturePa
 describe('a drag of the radius of a circle', () => {
   it('writes nothing in the middle, draws the radius it gives, and writes it once', async () => {
     grab({ type: 'radius', featureId: 'c1' }, [0.009, 0], ['c1']);
-    handler.updateDrag(dragEvent(0.02, 0, [0.009, 0]), context);
-    handler.updateDrag(dragEvent(0.03, 0, [0.009, 0]), context);
+    handler.updateDrag(dragEvent(0.02, 0, [0.009, 0]));
+    handler.updateDrag(dragEvent(0.03, 0, [0.009, 0]));
 
     expect(changes).toHaveLength(0);
     const during = radiiOf('c1');
@@ -277,7 +277,7 @@ describe('a drag of the radius of a circle', () => {
 
   it('is written with the radius where the pointer is let go of', () => {
     grab({ type: 'radius', featureId: 'c1' }, [0.009, 0], ['c1']);
-    handler.updateDrag(dragEvent(0.02, 0, [0.009, 0]), context);
+    handler.updateDrag(dragEvent(0.02, 0, [0.009, 0]));
     handler.endDrag(context, dragEvent(0.04, 0, [0.009, 0]));
 
     const atEnd = store.getFeature('c1')?.properties[RADIUS] as number;
@@ -286,7 +286,7 @@ describe('a drag of the radius of a circle', () => {
 
   it('given up with Escape, writes nothing and draws the circle as it is', () => {
     grab({ type: 'radius', featureId: 'c1' }, [0.009, 0], ['c1']);
-    handler.updateDrag(dragEvent(0.02, 0, [0.009, 0]), context);
+    handler.updateDrag(dragEvent(0.02, 0, [0.009, 0]));
     handler.cancel(context);
 
     expect(changes).toHaveLength(0);
@@ -297,7 +297,7 @@ describe('a drag of the radius of a circle', () => {
 
   it('given up when the document turns read-only in the middle', () => {
     grab({ type: 'radius', featureId: 'c1' }, [0.009, 0], ['c1']);
-    handler.updateDrag(dragEvent(0.02, 0, [0.009, 0]), context);
+    handler.updateDrag(dragEvent(0.02, 0, [0.009, 0]));
     store.setReadOnly(true);
 
     expect(handler.isActive()).toBe(false);
@@ -312,7 +312,7 @@ describe('a drag of a handle a provider puts on a feature', () => {
   it('draws the patch over the feature the document holds, and writes nothing in the middle', () => {
     provide(lineTo);
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
 
     expect(changes).toHaveLength(0);
     const drawn = parts.drawn.over(store.getFeature('ln'));
@@ -324,7 +324,7 @@ describe('a drag of a handle a provider puts on a feature', () => {
   it('draws a key the patch does not give as the document holds it now', () => {
     provide(lineTo);
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
     // Another edit writes a style and an attribute meanwhile
     store.updateFeature('ln', { style: { strokeColor: '#00ff00' }, properties: { n: 3 } });
     changes = [];
@@ -341,8 +341,8 @@ describe('a drag of a handle a provider puts on a feature', () => {
       return lineTo(dragged, event);
     });
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
-    handler.updateDrag(dragEvent(7, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
+    handler.updateDrag(dragEvent(7, 1, [5, 5]));
     handler.endDrag(context, dragEvent(8, 1, [5, 5]));
 
     // The first with the document, then each with the patch shown last put over it
@@ -352,7 +352,7 @@ describe('a drag of a handle a provider puts on a feature', () => {
   it('asks the patch once more when it is let go of, and writes it once as features.update', async () => {
     provide(lineTo);
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
     handler.endDrag(context, dragEvent(9, 2, [5, 5]));
     await parts.bulkEdits.waitForWrites();
 
@@ -361,8 +361,8 @@ describe('a drag of a handle a provider puts on a feature', () => {
       'drag.started',
       'patch:6',
       'drag.changed',
-      'drag.ended',
       'patch:9',
+      'drag.ended',
       'write:ln',
       'end',
     ]);
@@ -371,22 +371,33 @@ describe('a drag of a handle a provider puts on a feature', () => {
     expect(store.getFeature('ln')?.properties).toEqual({ width: 9 });
   });
 
-  it('writes nothing for a patch of null when it is let go of, and its sketch goes at once', async () => {
+  it('writes the patch drawn for a patch of null when it is let go of, and its sketch goes at once', () => {
     provide((dragged, event) => (event.lngLat.lng > 8 ? null : lineTo(dragged, event)));
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
     handler.endDrag(context, dragEvent(9, 2, [5, 5]));
-    await Promise.resolve();
+
+    expect(changes).toHaveLength(1);
+    expect(parts.sketches.list()).toEqual([]);
+    expect(store.getFeature('ln')?.geometry).toEqual(lineTo(null, dragEvent(6, 1)).geometry);
+  });
+
+  it('writes nothing, and shows nothing, when the handle never gives a patch', () => {
+    provide(() => null);
+    grab(handleOn('ln'), [5, 5], ['ln']);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
+    expect(parts.sketches.list()).toEqual([]);
+    handler.endDrag(context, dragEvent(9, 2, [5, 5]));
 
     expect(changes).toHaveLength(0);
     expect(parts.sketches.list()).toEqual([]);
-    expect(store.getFeature('ln')?.geometry).toEqual(LINE.geometry);
+    expect(log).toEqual(['start', 'drag.started', 'patch:6', 'patch:9', 'drag.ended', 'end']);
   });
 
   it('does not start when the provider refuses it', () => {
     provide(lineTo, false);
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
     handler.endDrag(context);
 
     expect(log).toEqual(['start']);
@@ -397,11 +408,11 @@ describe('a drag of a handle a provider puts on a feature', () => {
   it('tells the provider the end once when it is given up, and writes nothing', () => {
     provide(lineTo);
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
     handler.cancel(context);
-    handler.reset(store);
+    handler.cancel(context);
 
-    expect(log).toEqual(['start', 'drag.started', 'patch:6', 'drag.changed', 'end', 'cancelled']);
+    expect(log).toEqual(['start', 'drag.started', 'patch:6', 'drag.changed', 'cancelled', 'end']);
     expect(changes).toHaveLength(0);
     expect(parts.drawn.over(store.getFeature('ln'))?.geometry).toEqual(LINE.geometry);
   });
@@ -409,11 +420,11 @@ describe('a drag of a handle a provider puts on a feature', () => {
   it('is given up when its feature is deleted in the middle', () => {
     provide(lineTo);
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
     store.deleteFeature('ln');
 
     expect(handler.isActive()).toBe(false);
-    expect(log.slice(-2)).toEqual(['end', 'cancelled']);
+    expect(log.slice(-2)).toEqual(['cancelled', 'end']);
   });
 });
 
@@ -421,7 +432,7 @@ describe('the sketch of a drag of a handle', () => {
   it('is marked as being written when it is let go of, and goes with the last change', async () => {
     provide(lineTo);
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
     const seen: boolean[] = [];
     store.subscribe((change) => {
       if (!change.features?.updated?.length) return;
@@ -445,12 +456,14 @@ const KINDS: {
   release(): void;
   /** What drag.changed carries besides the common fields */
   values: 'operation' | 'vertices' | 'patch';
+  /** Whether it shows a shape of its own from the start (told by a drag.changed then) */
+  shownAtStart?: true;
 }[] = [
   {
     name: 'a move',
     kind: 'feature',
     start: () => grab({ type: 'move' }, [5, 0], ['ln', 'sq']),
-    move: (step) => handler.updateDrag(dragEvent(5 + step, 1, [5, 0]), context),
+    move: (step) => handler.updateDrag(dragEvent(5 + step, 1, [5, 0])),
     release: () => handler.endDrag(context),
     values: 'operation',
   },
@@ -458,7 +471,7 @@ const KINDS: {
     name: 'a rotation',
     kind: 'handle',
     start: () => grab({ type: 'rotate' }, [20, 15], ['ln', 'sq']),
-    move: (step) => handler.updateDrag(dragEvent(20 + step, 15, [20, 15]), context),
+    move: (step) => handler.updateDrag(dragEvent(20 + step, 15, [20, 15])),
     release: () => handler.endDrag(context),
     values: 'operation',
   },
@@ -466,7 +479,7 @@ const KINDS: {
     name: 'a resize',
     kind: 'handle',
     start: () => grab({ type: 'resize', handle: 'resize-se' }, [40, -1], ['ln', 'sq']),
-    move: (step) => handler.updateDrag(dragEvent(40 + step, -1 - step, [40, -1]), context),
+    move: (step) => handler.updateDrag(dragEvent(40 + step, -1 - step, [40, -1])),
     release: () => handler.endDrag(context),
     values: 'operation',
   },
@@ -475,7 +488,7 @@ const KINDS: {
     kind: 'vertex',
     start: () =>
       grab({ type: 'vertex', featureId: 'ln', vertexRef: { ring: 0, index: 1 } }, [10, 0], ['ln']),
-    move: (step) => handler.updateDrag(dragEvent(10 + step, 1, [10, 0]), context),
+    move: (step) => handler.updateDrag(dragEvent(10 + step, 1, [10, 0])),
     release: () => handler.endDrag(context),
     values: 'vertices',
   },
@@ -484,15 +497,16 @@ const KINDS: {
     kind: 'vertex',
     start: () =>
       grab({ type: 'midpoint', featureId: 'ln', vertexRef: { ring: 0, index: 0 } }, [5, 0], ['ln']),
-    move: (step) => handler.updateDrag(dragEvent(5 + step, 1, [5, 0]), context),
+    move: (step) => handler.updateDrag(dragEvent(5 + step, 1, [5, 0])),
     release: () => handler.endDrag(context),
     values: 'vertices',
+    shownAtStart: true,
   },
   {
     name: 'a drag of the radius',
     kind: 'handle',
     start: () => grab({ type: 'radius', featureId: 'c1' }, [0.009, 0], ['c1']),
-    move: (step) => handler.updateDrag(dragEvent(0.01 + step / 100, 0, [0.009, 0]), context),
+    move: (step) => handler.updateDrag(dragEvent(0.01 + step / 100, 0, [0.009, 0])),
     release: () => handler.endDrag(context),
     values: 'patch',
   },
@@ -503,7 +517,7 @@ const KINDS: {
       provide(lineTo);
       grab(handleOn('ln'), [5, 5], ['ln']);
     },
-    move: (step) => handler.updateDrag(dragEvent(5 + step, 1, [5, 5]), context),
+    move: (step) => handler.updateDrag(dragEvent(5 + step, 1, [5, 5])),
     release: () => handler.endDrag(context),
     values: 'patch',
   },
@@ -529,13 +543,15 @@ describe('the events of every kind of drag', () => {
       await parts.bulkEdits.waitForWrites();
 
       const order = log.filter((entry) => entry.startsWith('drag.') || entry.startsWith('write:'));
-      expect(order.slice(0, 4)).toEqual([
+      const events = [
         'drag.started',
+        ...(kind.shownAtStart ? ['drag.changed'] : []),
         'drag.changed',
         'drag.changed',
         'drag.ended',
-      ]);
-      expect(order.slice(4).every((entry) => entry.startsWith('write:'))).toBe(true);
+      ];
+      expect(order.slice(0, events.length)).toEqual(events);
+      expect(order.slice(events.length).every((entry) => entry.startsWith('write:'))).toBe(true);
       const operationId = signals[0][1].operationId;
       for (const [, payload] of signals) expect(payload.operationId).toBe(operationId);
       for (const change of changes) expect(summaryOfChange(change)?.operationId).toBe(operationId);
@@ -583,6 +599,7 @@ describe('the events of every kind of drag', () => {
 
       expect(after).toBeGreaterThan(before);
       expect(read).toEqual([
+        ...(kind.shownAtStart ? [{ sketched: true, written: 0 }] : []),
         { sketched: true, written: 0 },
         { sketched: true, written: 0 },
       ]);
@@ -591,7 +608,7 @@ describe('the events of every kind of drag', () => {
 
   it('fires drag.changed once per move of the pointer, with no throttling', () => {
     grab({ type: 'move' }, [5, 0], ['ln']);
-    for (let i = 1; i <= 10; i++) handler.updateDrag(dragEvent(5 + i / 10, 0, [5, 0]), context);
+    for (let i = 1; i <= 10; i++) handler.updateDrag(dragEvent(5 + i / 10, 0, [5, 0]));
     handler.endDrag(context);
 
     expect(signals.filter(([name]) => name === 'drag.changed')).toHaveLength(10);
@@ -600,21 +617,22 @@ describe('the events of every kind of drag', () => {
   it('names the features a drag changes: not the locked ones, nor those that left it', () => {
     store.updateFeature('sq', { locked: true });
     grab({ type: 'move' }, [5, 0], ['ln', 'sq', 'c1']);
-    handler.updateDrag(dragEvent(6, 0, [5, 0]), context);
+    handler.updateDrag(dragEvent(6, 0, [5, 0]));
     store.deleteFeature('c1');
-    handler.updateDrag(dragEvent(7, 0, [5, 0]), context);
+    handler.updateDrag(dragEvent(7, 0, [5, 0]));
     handler.endDrag(context);
 
-    expect(namedIds).toEqual([['ln', 'c1'], ['ln', 'c1'], ['ln'], ['ln']]);
+    // The deletion is told by a drag.changed of its own, without a move of the pointer
+    expect(namedIds).toEqual([['ln', 'c1'], ['ln', 'c1'], ['ln'], ['ln'], ['ln']]);
   });
 
   it('carries the vertices placed of a drag of vertices, and the patch of a drag of a handle', () => {
     grab({ type: 'vertex', featureId: 'ln', vertexRef: { ring: 0, index: 1 } }, [10, 0], ['ln']);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
     handler.endDrag(context);
     provide(lineTo);
     grab(handleOn('ln'), [5, 5], ['ln']);
-    handler.updateDrag(dragEvent(6, 1, [5, 5]), context);
+    handler.updateDrag(dragEvent(6, 1, [5, 5]));
     handler.endDrag(context);
 
     const changed = signals

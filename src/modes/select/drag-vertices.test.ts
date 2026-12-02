@@ -206,8 +206,8 @@ describe('a drag of a vertex', () => {
 
   it('writes nothing until it is let go of, and draws the vertex where the pointer moved it', () => {
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
-    handler.updateDrag(dragEvent(12, 3, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
+    handler.updateDrag(dragEvent(12, 3, [10, 0]));
 
     expect(changes).toEqual([]);
     expect(documentOf('ln')).toEqual(LINE.geometry);
@@ -234,7 +234,7 @@ describe('a drag of a vertex', () => {
 
   it('writes nothing when it is given up, and draws the feature as the document holds it', () => {
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
     handler.cancel(context);
 
     expect(changes).toEqual([]);
@@ -246,7 +246,7 @@ describe('a drag of a vertex', () => {
     const next = parts.bulkEdits.takeOperationId() + 1;
     const markWhole = vi.spyOn(store, 'markWholeGeometry');
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
     handler.endDrag(context);
 
     expect(log).toEqual(['drag.started', 'drag.ended', 'write:ln']);
@@ -256,7 +256,7 @@ describe('a drag of a vertex', () => {
 
   it('draws and writes a vertex another edit moved meanwhile where that edit put it', () => {
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
     writeOutside('ln', [
       [0, 5],
       [10, 0],
@@ -278,7 +278,7 @@ describe('a drag of a vertex', () => {
 
   it('follows the vertex across a vertex added before it', () => {
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
     writeOutside('ln', [
       [0, 0],
       [5, -5],
@@ -303,7 +303,7 @@ describe('a drag of a vertex', () => {
 
   it('is given up when the vertex it moves is deleted', () => {
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
     writeOutside('ln', [
       [0, 0],
       [20, 0],
@@ -332,7 +332,7 @@ describe('a drag of a vertex', () => {
       context,
       bbox,
     );
-    handler.updateDrag(dragEvent(21, 1, [20, 0]), context);
+    handler.updateDrag(dragEvent(21, 1, [20, 0]));
     // The first vertex selected is deleted, with the vertex before it moved
     writeOutside('ln', [
       [0, 1],
@@ -362,7 +362,7 @@ describe('a drag of a vertex', () => {
       if (!store.getFeature('ln')) store.createFeature(LINE);
       store.updateFeature('ln', { locked: false });
       grab('ln', { ring: 0, index: 1 }, [10, 0]);
-      handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+      handler.updateDrag(dragEvent(11, 2, [10, 0]));
       end();
       changes = [];
 
@@ -397,7 +397,7 @@ describe('a drag of a vertex', () => {
     };
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
     expect(order).toEqual(['first:ln']);
-    handler.updateDrag(dragEvent(11, 2, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 2, [10, 0]));
     const drawn = drawnOf('ln');
     expect(drawn).toEqual({
       type: 'LineString',
@@ -439,7 +439,7 @@ describe('a drag of a midpoint', () => {
 
   it('adds the vertex once, where it is let go of', () => {
     grabMidpoint('ln', { ring: 0, index: 0 }, [5, 0]);
-    handler.updateDrag(dragEvent(6, 3, [5, 0]), context);
+    handler.updateDrag(dragEvent(6, 3, [5, 0]));
     expect(changes).toEqual([]);
     handler.endDrag(context);
 
@@ -457,7 +457,7 @@ describe('a drag of a midpoint', () => {
 
   it('adds nothing when it is given up', () => {
     grabMidpoint('ln', { ring: 0, index: 0 }, [5, 0]);
-    handler.updateDrag(dragEvent(6, 3, [5, 0]), context);
+    handler.updateDrag(dragEvent(6, 3, [5, 0]));
     handler.cancel(context);
 
     expect(changes).toEqual([]);
@@ -467,7 +467,7 @@ describe('a drag of a midpoint', () => {
 
   it('adds the vertex before the vertex after the segment, as it is followed then', () => {
     grabMidpoint('ln', { ring: 0, index: 0 }, [5, 0]);
-    handler.updateDrag(dragEvent(6, 3, [5, 0]), context);
+    handler.updateDrag(dragEvent(6, 3, [5, 0]));
     // A vertex added at the start of the line from outside
     writeOutside('ln', [
       [-10, 0],
@@ -493,7 +493,7 @@ describe('a drag of a midpoint', () => {
   it('adds the vertex of the last segment of a ring before its closing position', () => {
     store.createFeature(square('sq', 0, 0));
     grabMidpoint('sq', { ring: 0, index: 3 }, [0, 5]);
-    handler.updateDrag(dragEvent(-2, 5, [0, 5]), context);
+    handler.updateDrag(dragEvent(-2, 5, [0, 5]));
     handler.endDrag(context);
 
     expect(documentOf('sq')).toEqual({
@@ -528,7 +528,7 @@ describe('a drag of a shared vertex', () => {
 
   it('writes the features that follow it in the same transaction, when it is let go of', () => {
     grab('a', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 1, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]));
     expect(changes).toEqual([]);
     handler.endDrag(context);
 
@@ -543,7 +543,7 @@ describe('a drag of a shared vertex', () => {
 
   it('leaves out a feature that follows when it is deleted or locked, and goes on with the rest', () => {
     grab('a', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 1, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]));
     store.deleteFeature('b');
     store.updateFeature('c', { locked: true });
     changes = [];
@@ -563,7 +563,7 @@ describe('a drag of a shared vertex', () => {
 
   it('goes on with the features that follow when the feature grabbed is locked', () => {
     grab('a', { ring: 0, index: 1 }, [10, 0]);
-    handler.updateDrag(dragEvent(11, 1, [10, 0]), context);
+    handler.updateDrag(dragEvent(11, 1, [10, 0]));
     store.updateFeature('a', { locked: true });
     changes = [];
 
@@ -608,7 +608,7 @@ describe('a drag of a vertex of a feature the write of a drag let go of has not 
     store.setSelection('feature', ids);
     const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
     handler.startDrag({ type: 'move' }, dragEvent(1, 0), context, bbox);
-    handler.updateDrag(dragEvent(1, 5, [1, 0]), context);
+    handler.updateDrag(dragEvent(1, 5, [1, 0]));
     handler.endDrag(context);
   });
 
@@ -656,7 +656,7 @@ describe('a drag of a vertex of a feature the write of a drag let go of has not 
     expect([grabbed[0], grabbed[2]]).toEqual([before[0], before[2]]);
     expect(grabbed[1]).toEqual(before[1]);
 
-    handler.updateDrag(dragEvent(before[1][0] + 1, 7, before[1] as Coordinate), context);
+    handler.updateDrag(dragEvent(before[1][0] + 1, 7, before[1] as Coordinate));
     const shown = drawnOf(id);
     handler.endDrag(context);
     await writeTheRest();
@@ -792,7 +792,7 @@ describe('the vertices selected follow the geometry of their feature', () => {
         context,
         bbox,
       );
-      handler.updateDrag(dragEvent(11, 11, [10, 10]), context);
+      handler.updateDrag(dragEvent(11, 11, [10, 10]));
       store.updateFeature('pg', { geometry: { type: 'Polygon', coordinates: edit.rings } });
 
       // The drag goes on while a vertex is left in it

@@ -28,12 +28,18 @@ import type {
 } from '../../../operations/bulk-transform.js';
 import type { HandleType } from '../../../shared/config/constants.js';
 import { toPlane } from '../../../shared/math/mercator-plane.js';
-import type { Coordinate, Selection, TransformOperation } from '../../../shared/types/model.js';
+import type {
+  Coordinate,
+  DragState,
+  RotateInfo,
+  Selection,
+  TransformOperation,
+} from '../../../shared/types/model.js';
 import type { Feature } from '../../../store/types.js';
 import type { BoundingBoxCoords } from '../../../view/ui/selection-ui/index.js';
 import { computeBoundingBox } from '../../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../../handler.js';
-import type { DragScope, DragStore, TransformDrag } from './operation.js';
+import type { DragScope, TransformDrag } from './operation.js';
 import { dragStartLngLat, writeToSelection } from './operation.js';
 
 /** The smallest factor a drag scales by */
@@ -95,6 +101,9 @@ function anchorOf(
       return { anchor: bbox.center, east: 1, north: 1 };
   }
 }
+
+/** The drag state of a resize */
+const RESIZE_STATE: DragState = Object.freeze({ operation: 'resize' });
 
 /** @internal */
 export class ResizeDrag implements TransformDrag {
@@ -167,6 +176,10 @@ export class ResizeDrag implements TransformDrag {
     };
   }
 
+  stateOf(): DragState {
+    return RESIZE_STATE;
+  }
+
   write(
     transforms: TransformStarter,
     operation: TransformOperation,
@@ -214,11 +227,13 @@ export class RotateDrag implements TransformDrag {
   /**
    * @param center - The center it turns about
    * @param selection - The selection it turns
+   * @param frame - The boxes its frame is drawn from, turned by the angle shown
    */
   constructor(
     private readonly center: Coordinate,
     start: LngLat,
     readonly selection: Selection,
+    private readonly frame: RotateInfo,
   ) {
     this.#plane = toPlane(center);
     this.#startAngle = angleOf(this.#plane, start);
@@ -237,6 +252,18 @@ export class RotateDrag implements TransformDrag {
     };
   }
 
+  /**
+   * The frame of the selection is drawn from the box it started with, turned by the angle of the
+   * rotation shown (the drag state holds it in radians)
+   */
+  stateOf(operation: TransformOperation | null): DragState {
+    const degrees = operation?.kind === 'rotate' ? operation.counterclockwiseDegrees : 0;
+    return {
+      operation: 'rotate',
+      rotateInfo: { ...this.frame, currentAngle: (degrees * Math.PI) / 180 },
+    };
+  }
+
   write(
     transforms: TransformStarter,
     operation: TransformOperation,
@@ -247,8 +274,8 @@ export class RotateDrag implements TransformDrag {
 }
 
 /**
- * Start a rotate drag of the selection given from the rotation handle, and set the drag state its
- * frame is drawn from
+ * Start a rotate drag of the selection given from the rotation handle, with the boxes its frame
+ * is drawn from
  *
  * @param onlyId - The feature of the selection, when it has one feature only
  * @param features - The features of the selection it moves (their frames turn while it goes on)
@@ -260,12 +287,10 @@ export function startRotateDrag(
   selection: Selection,
   onlyId: string | undefined,
   features: readonly Feature[],
-  store: DragStore,
   transforms: TransformStarter,
   scope: DragScope,
 ): RotateDrag {
   const center = (onlyId !== undefined && transforms.rotationCenterOf(onlyId)) || bbox.center;
-  const drag = new RotateDrag([center[0], center[1]], dragStartLngLat(event), selection);
 
   // On a multiple selection, also save the initialBbox of each feature
   let initialFeatureBboxes: Map<string, BoundingBoxCoords> | undefined;
@@ -279,20 +304,16 @@ export function startRotateDrag(
     }
   }
 
-  // Save the bbox at the start of the rotation (for drawing the bbox during the rotation)
-  store.setDragState({
-    operation: 'rotate',
-    rotateInfo: {
-      initialBbox: {
-        topLeft: bbox.topLeft,
-        topRight: bbox.topRight,
-        bottomRight: bbox.bottomRight,
-        bottomLeft: bbox.bottomLeft,
-        center: bbox.center,
-      },
-      initialFeatureBboxes,
-      currentAngle: 0,
+  // The bbox at the start of the rotation (for drawing the bbox during the rotation)
+  return new RotateDrag([center[0], center[1]], dragStartLngLat(event), selection, {
+    initialBbox: {
+      topLeft: bbox.topLeft,
+      topRight: bbox.topRight,
+      bottomRight: bbox.bottomRight,
+      bottomLeft: bbox.bottomLeft,
+      center: bbox.center,
     },
+    initialFeatureBboxes,
+    currentAngle: 0,
   });
-  return drag;
 }

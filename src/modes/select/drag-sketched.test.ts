@@ -249,8 +249,8 @@ describe('a rotation and a resize of the selection', () => {
       store.setSelection('feature', ['f1', 'img', 'cir']);
       const at = from(selectionBox());
       start(hit, ['f1', 'img', 'cir'], at);
-      handler.updateDrag(dragEvent(at[0] + 0.7, at[1] + 0.4, at), context);
-      handler.updateDrag(dragEvent(at[0] + 1.2, at[1] + 0.9, at), context);
+      handler.updateDrag(dragEvent(at[0] + 0.7, at[1] + 0.4, at));
+      handler.updateDrag(dragEvent(at[0] + 1.2, at[1] + 0.9, at));
       expect(writes).toEqual([]);
       const operation = shown();
       expect(operation.kind).toBe(hit.type === 'rotate' ? 'rotate' : 'scale');
@@ -268,8 +268,8 @@ describe('a rotation and a resize of the selection', () => {
     it(`by ${name}, given up, writes nothing and draws the features as they are`, () => {
       const at = from(selectionBox());
       start(hit, ['f1', 'img', 'cir'], at);
-      handler.updateDrag(dragEvent(at[0] + 1, at[1] + 1, at), context);
-      handler.reset(store);
+      handler.updateDrag(dragEvent(at[0] + 1, at[1] + 1, at));
+      handler.cancel(context);
 
       expect(writes).toEqual([]);
       expect(parts.sketches.list()).toEqual([]);
@@ -287,7 +287,7 @@ describe('a rotation and a resize of the selection', () => {
       } as unknown as EngineModeContext['eventEmitter'];
       const at = from(selectionBox());
       start(hit, ['f1', 'img', 'cir'], at);
-      handler.updateDrag(dragEvent(at[0] + 1, at[1] + 1, at), context);
+      handler.updateDrag(dragEvent(at[0] + 1, at[1] + 1, at));
       store.subscribe((changes) => {
         if (changes.features?.updated) calls.push('written');
       });
@@ -302,7 +302,7 @@ describe('a rotation and a resize of the selection', () => {
     const center = box.center;
     const from: Coordinate = [center[0] + 2, center[1]];
     start({ type: 'rotate' }, ['f1', 'img', 'cir'], from);
-    handler.updateDrag(dragEvent(center[0], center[1] + 2, from), context);
+    handler.updateDrag(dragEvent(center[0], center[1] + 2, from));
     const operation = shown();
     if (operation.kind !== 'rotate') throw new Error('not a rotation');
     expect(operation.center).toEqual([center[0], center[1]]);
@@ -323,7 +323,7 @@ describe('a rotation and a resize of the selection', () => {
   it('turns a single point with a field of rotation about its position', async () => {
     const before = store.getFeature('img') as Feature;
     start({ type: 'rotate' }, ['img'], [3, 2]);
-    handler.updateDrag(dragEvent(2, 1, [3, 2]), context);
+    handler.updateDrag(dragEvent(2, 1, [3, 2]));
     const operation = shown();
     if (operation.kind !== 'rotate') throw new Error('not a rotation');
     expect(operation.center).toEqual([3, 1]);
@@ -340,7 +340,7 @@ describe('a rotation and a resize of the selection', () => {
     store.updateFeature('f1', { locked: true });
     const features = [store.getFeature('f1') as Feature, store.getFeature('img') as Feature];
     start({ type: 'rotate' }, ['f1', 'img'], [3, 2]);
-    handler.updateDrag(dragEvent(2, 1, [3, 2]), context);
+    handler.updateDrag(dragEvent(2, 1, [3, 2]));
     const operation = shown();
     if (operation.kind !== 'rotate') throw new Error('not a rotation');
     expect(operation.center).toEqual(selectionBox().center);
@@ -356,7 +356,7 @@ describe('a rotation and a resize of the selection', () => {
 
   const resizeOf = (handle: HandleType, from: Coordinate, to: Coordinate) => {
     start({ type: 'resize', handle }, ['f1', 'img', 'cir'], from);
-    handler.updateDrag(dragEvent(to[0], to[1], from), context);
+    handler.updateDrag(dragEvent(to[0], to[1], from));
     const operation = shown();
     if (operation.kind !== 'scale') throw new Error('not a scaling');
     return operation;
@@ -387,12 +387,12 @@ describe('a rotation and a resize of the selection', () => {
     const operation = resizeOf('resize-e', side, [side[0] + 1, side[1] + 1]);
     expect(operation.northFactor).toBe(1);
     expect(operation.eastFactor).toBeGreaterThan(1);
-    handler.reset(store);
+    handler.cancel(context);
     // Near the side left where it is (and past it), the factors stay at 0.1
     const near = resizeOf('resize-e', side, [box.topLeft[0] + 0.001, side[1]]);
     expect(near.eastFactor).toBe(0.1);
     expect(near.sizeFactor).toBe(0.1);
-    handler.reset(store);
+    handler.cancel(context);
     const far = resizeOf('resize-e', side, [box.topLeft[0] - 10, side[1]]);
     expect(far.eastFactor).toBe(0.1);
   });
@@ -410,7 +410,7 @@ describe('a rotation and a resize of the selection', () => {
       },
     });
     start({ type: 'resize', handle: 'resize-ne' }, ['flat'], [12, 10]);
-    handler.updateDrag(dragEvent(13, 11, [12, 10]), context);
+    handler.updateDrag(dragEvent(13, 11, [12, 10]));
     const operation = shown();
     if (operation.kind !== 'scale') throw new Error('not a scaling');
     expect(operation.northFactor).toBe(1);
@@ -434,7 +434,7 @@ describe('the locks of the features a drag of the selection moves', () => {
       const emit = vi.fn();
       context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
       start(hit, ['f1', 'f2', 'f3'], from as Coordinate);
-      handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate), context);
+      handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate));
       expect(parts.drawn.isMoving('f2')).toBe(false);
       expect(parts.drawn.isMoving('f1')).toBe(true);
       const started = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
@@ -483,7 +483,7 @@ describe('the locks of the features a drag of the selection moves', () => {
 
   it('does not write a feature locked while it goes on', async () => {
     start({ type: 'rotate' }, ['f1', 'f3'], [2, 5]);
-    handler.updateDrag(dragEvent(3, 6, [2, 5]), context);
+    handler.updateDrag(dragEvent(3, 6, [2, 5]));
     store.updateFeature('f3', { locked: true });
     writes.length = 0;
     handler.endDrag(context);
@@ -541,7 +541,7 @@ describe('a selection with locked features, of a few and of many', () => {
         const emit = vi.fn();
         context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
         handler.startDrag(hit, dragEvent(from[0], from[1]), context, box);
-        handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate), context);
+        handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate));
         // No feature of the selection is made to start it when many are selected
         if (count > FEATURES_KEPT) expect(made).not.toHaveBeenCalled();
         made.mockRestore();
@@ -601,7 +601,7 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
       it(`is drawn where it is at once and not written, locked by ${name} (${hit.type})`, async () => {
         const before = store.getFeature('f3')?.geometry;
         start(hit, ['f1', 'f3'], [0.5, 0.5]);
-        handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+        handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
         expect(parts.drawn.over(store.getFeature('f3'))?.geometry).not.toEqual(before);
         const told = toldFrom();
         lock(true);
@@ -620,7 +620,7 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
         const before = store.getFeature('f3')?.geometry;
         lock(true);
         start(hit, ['f1', 'f3'], [0.5, 0.5]);
-        handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+        handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
         expect(parts.drawn.isMoving('f3')).toBe(false);
         const told = toldFrom();
         lock(false);
@@ -666,7 +666,7 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
       setUp();
       const before = store.getFeature('f3')?.geometry;
       start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
-      handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+      handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
       expect(parts.drawn.isMoving('f3')).toBe(true);
       const told = toldFrom();
       move();
@@ -685,7 +685,7 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
     store.updateGroup('g1', { locked: true });
     const before = store.getFeature('f3')?.geometry;
     start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
-    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
     expect(parts.drawn.isMoving('f3')).toBe(false);
     const told = toldFrom();
     store.moveFeatures(['f3'], { kind: 'ungroup' });
@@ -702,7 +702,7 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
 
   it('tells a feature a sketch names that a change updates, and no feature for a change of a group but its lock', () => {
     start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
-    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
     const told = toldFrom();
     store.updateGroup('g1', { name: 'renamed' });
     expect(told).toEqual([]);
@@ -725,7 +725,7 @@ describe('the parts of the write of a drag let go of', () => {
     const ids = Array.from({ length: 40 }, (_, i) => `m${i}`);
     for (const [i, id] of ids.entries()) store.createFeature(square(id, i * 2, 0));
     start({ type: 'move' }, ids, [0.5, 0.5]);
-    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]), context);
+    handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
     const told: string[] = [];
     parts.drawn.subscribe((features) => told.push(...features));
     writes.length = 0;
@@ -754,9 +754,9 @@ describe('a feature deleted while a drag of the selection goes on', () => {
   ] as const) {
     it(`leaves it deleted, and the rest goes on (${hit.type})`, async () => {
       start(hit, ['f1', 'f2'], [4, 1]);
-      handler.updateDrag(dragEvent(5, 2, [4, 1]), context);
+      handler.updateDrag(dragEvent(5, 2, [4, 1]));
       store.deleteFeature('f2');
-      expect(() => handler.updateDrag(dragEvent(5.5, 2.5, [4, 1]), context)).not.toThrow();
+      expect(() => handler.updateDrag(dragEvent(5.5, 2.5, [4, 1]))).not.toThrow();
       expect(parts.sketches.transformOf('f1')).not.toBeNull();
       handler.endDrag(context);
       await written();
@@ -829,7 +829,7 @@ describe('read-only while a drag of the selection goes on', () => {
       const emit = vi.fn();
       context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
       start(hit, ['f1'], [1, 1]);
-      handler.updateDrag(dragEvent(2, 2, [1, 1]), context);
+      handler.updateDrag(dragEvent(2, 2, [1, 1]));
       expect(parts.sketches.transformOf('f1')).not.toBeNull();
       store.setReadOnly(true);
 

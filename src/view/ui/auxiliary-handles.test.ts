@@ -91,7 +91,7 @@ function stubProvider(id: string, handles: AuxiliaryHandle[]): AuxiliaryHandlePr
   return {
     id,
     getHandles: () => handles,
-    onHandleDragStart: () => true,
+    onHandleDragStart: () => ({}),
     onHandleDrag: () => null,
     onHandleDragEnd: () => {},
   };

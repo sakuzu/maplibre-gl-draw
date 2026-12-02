@@ -47,14 +47,7 @@ export function createDrawingState(merge: (change: StoreChange) => void) {
     },
     getDragState: (): DragState | null => drawing.dragState,
     setDragState(state: DragState | null): void {
-      drawing.dragState = state
-        ? {
-            operation: state.operation,
-            activeVertex: state.activeVertex ? { ...state.activeVertex } : undefined,
-            activeFeatureId: state.activeFeatureId,
-            rotateInfo: state.rotateInfo,
-          }
-        : null;
+      drawing.dragState = copyOfDragState(state);
       merge({ uiStateChanged: true });
     },
     getFollowedVertices: (): VertexSelection[] | null => drawing.followedVertices,
@@ -63,14 +56,35 @@ export function createDrawingState(merge: (change: StoreChange) => void) {
       if (drawing.followedVertices === null && (selections === null || selections.length === 0)) {
         return;
       }
-      drawing.followedVertices =
-        selections && selections.length > 0
-          ? selections.map((selection) => ({
-              featureId: selection.featureId,
-              vertices: selection.vertices.map((ref) => ({ ...ref })),
-            }))
-          : null;
+      drawing.followedVertices = copyOfFollowed(selections);
+      merge({ uiStateChanged: true });
+    },
+    setDrag(state: DragState | null, followed: VertexSelection[] | null): void {
+      drawing.dragState = copyOfDragState(state);
+      drawing.followedVertices = copyOfFollowed(followed);
       merge({ uiStateChanged: true });
     },
   };
+}
+
+/** A copy of a drag state (null for none) */
+function copyOfDragState(state: DragState | null): DragState | null {
+  return state
+    ? {
+        operation: state.operation,
+        activeVertex: state.activeVertex ? { ...state.activeVertex } : undefined,
+        activeFeatureId: state.activeFeatureId,
+        rotateInfo: state.rotateInfo,
+      }
+    : null;
+}
+
+/** A copy of the vertices that follow along (null for none) */
+function copyOfFollowed(selections: VertexSelection[] | null): VertexSelection[] | null {
+  return selections && selections.length > 0
+    ? selections.map((selection) => ({
+        featureId: selection.featureId,
+        vertices: selection.vertices.map((ref) => ({ ...ref })),
+      }))
+    : null;
 }

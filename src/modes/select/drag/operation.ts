@@ -7,31 +7,42 @@
  * SelectModeDragHandler decides which kind a drag is, starts it, and forwards every frame to it.
  * A kind is one of two:
  *
- * - A drag shown with a sketch is a SketchDrag: it gives what its sketch shows at each frame, made
- *   from the pointer, which the handler draws without writing anything, and writes what it shows
- *   once, when it is let go of. A drag that moves, turns or scales the selection (move, rotate,
- *   resize) is a TransformDrag, which gives the operation `features.translate`, `rotate` and
- *   `scale` take and writes it as they do (`sketchOfTransform` makes the SketchDrag of it); a drag
- *   of vertices (vertex, midpoint) places vertices (drag/vertex.ts); a drag of a handle that gives
- *   a patch (the radius of a circle, a handle of a feature type or of a handle provider) draws its
- *   feature with the patch and writes it as `features.update` does (drag/handle.ts).
+ * - A drag shown with a sketch is a SketchDrag: it follows the pointer, and gives what it shows
+ *   now as one value (`DragShown`: what its sketch shows, the values its events carry and the
+ *   state of this client it is drawn with), which the handler draws and tells without writing
+ *   anything; it writes what it shows once, when it is let go of. A drag that moves, turns or
+ *   scales the selection (move, rotate, resize) is a TransformDrag, which gives the operation
+ *   `features.translate`, `rotate` and `scale` take and writes it as they do
+ *   (`sketchOfTransform` makes the SketchDrag of it); a drag of vertices (vertex, midpoint)
+ *   places vertices (drag/vertex.ts); a drag of a handle that gives a patch (the radius of a
+ *   circle, a handle of a feature type or of a handle provider) draws its feature with the patch
+ *   and writes it as `features.update` does (drag/handle.ts).
  * - A drag of a handle that belongs to no feature is a DragOperation: it hands the moves of the
  *   pointer to the provider of the handle, and writes nothing.
+ *
+ * A part is given what it reads and writes with when it is made; what it shows is read from it,
+ * and the handler keeps no copy of it.
  */
 
 import type { EditCounts } from '../../../api/features.js';
-import type { FeaturePatch, IdSet } from '../../../api/model.js';
+import type { FeaturePatch } from '../../../api/model.js';
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import type {
   TransformStarter,
   TransformStartOptions,
 } from '../../../operations/bulk-transform.js';
-import type { Selection, TransformOperation } from '../../../shared/types/model.js';
+import type {
+  DragState,
+  Selection,
+  TransformOperation,
+  VertexSelection,
+} from '../../../shared/types/model.js';
+import type { VertexPlacement } from '../../../shared/utils/vertex-placements.js';
 import type { DragOperationType, StoreChange } from '../../../store/types.js';
 import type { SelectedTarget, SketchEdit } from '../../../view/sketch/sketches.js';
-import type { EngineModeContext, FeaturePatches } from '../../handler.js';
+import type { EngineModeContext } from '../../handler.js';
 
-/** The Store a drag writes to */
+/** The Store a drag reads */
 export type DragStore = EngineModeContext['store'];
 
 /**
@@ -51,21 +62,10 @@ export interface DragOperation {
   /** Apply one frame of the drag */
   update(event: DragNormalizedEvent): void;
   /**
-   * Called when the drag ends or is aborted (possibly more than once). Only operations that
-   * hand the drag to someone else need it
+   * Called once when the drag ends or is given up. Only operations that hand the drag to someone
+   * else need it
    */
   finish?(event?: DragNormalizedEvent): void;
-}
-
-/**
- * What the write of a drag shown with a sketch writes with: the bulk edits of the moves, and the
- * write of patches as `features.update` writes them
- *
- * @internal
- */
-export interface DragWriteDeps {
-  readonly transforms: TransformStarter;
-  readonly patches: FeaturePatches;
 }
 
 /**
@@ -78,45 +78,75 @@ export interface DragWriteDeps {
 export type DragFollow = 'same' | 'followed' | 'empty';
 
 /**
+ * What a drag shown with a sketch shows now, as one value: what its sketch shows, the values its
+ * events carry, and the state of this client it is drawn with
+ *
+ * @internal
+ */
+export interface DragShown {
+  /** What its sketch shows (null before it shows anything: it has no sketch then) */
+  readonly edit: SketchEdit | null;
+  /** The move, the rotation or the scaling shown (null for none, and for the other drags) */
+  readonly operation: TransformOperation | null;
+  /** The vertices placed (null for the other drags) */
+  readonly vertices: readonly VertexPlacement[] | null;
+  /** The patch the feature is drawn with (null for none, and for the other drags) */
+  readonly patch: FeaturePatch | null;
+  /**
+   * The drag state of this client: the same object until it changes, so that it is written only
+   * when it changed
+   */
+  readonly state: DragState;
+  /**
+   * The vertices of the other features that follow a shared vertex, drawn marked (null for none):
+   * the same array until it changes
+   */
+  readonly followed: VertexSelection[] | null;
+}
+
+/**
  * A running drag that shows what it does with a sketch and writes it when it is let go of
  *
  * @internal
  */
 export interface SketchDrag {
-  /** The kind of the operation (the value of DragState.operation) */
-  readonly type: 'move' | 'resize' | 'rotate' | 'vertex' | 'midpoint' | 'radius' | 'auxiliary';
-  /** What its sketch shows at a frame of the drag, from where it started: what it shows then */
-  showAt(event: DragNormalizedEvent): SketchEdit;
   /**
-   * What its sketch shows now: at the last frame, or from the start (a vertex added where the
-   * pointer was pressed), as it follows the document; null before it shows anything
+   * The features it changes when it starts, for a drag of vertices or of a handle (a drag of the
+   * selection changes the features of the selection it started with)
    */
-  shown(): SketchEdit | null;
+  readonly features?: readonly string[];
   /**
-   * The patch a drag of a handle shows now (null for none, and for the other drags): what its
-   * `drag.changed` carries
+   * Follows a move of the pointer
+   *
+   * @returns Whether what it shows changed
    */
-  patchShown?(): FeaturePatch | null;
+  moveTo(event: DragNormalizedEvent): boolean;
   /**
-   * The features it changes now, read when the set is read, without an array of them made: those
-   * of what it moves that are there and not locked (or, for a drag of vertices, the features of
-   * the vertices left in it)
+   * Follows the pointer let go of, before it is written: a drag of a handle asks its patch once
+   * more there
    */
-  featureIds(): IdSet;
+  release?(event?: DragNormalizedEvent): void;
+  /** What it shows now */
+  shown(): DragShown;
+  /**
+   * Whether a feature it started with is still in it, for a drag that leaves features out itself
+   * (a drag of vertices, of the features left without a vertex it can follow); none for the
+   * others
+   */
+  keeps?(featureId: string): boolean;
   /** Follows a change of the document (read-only gives the drag up before) */
   follow?(change: StoreChange): DragFollow;
   /**
    * Writes what it shows, when it is let go of, as the operation of the number given
    *
-   * @param event - Where the pointer was let go of (a drag of a handle asks its patch once more
-   *   there); the last move when it is not known
-   * @returns Settles once the last change of the write has arrived
+   * @param event - Where the pointer was let go of
+   * @returns Settles once the last change of the write has arrived; null when the write ended at
+   *   once (written, refused or nothing to write)
    */
   write(
-    deps: DragWriteDeps,
     options: { readonly operationId: number },
     event?: DragNormalizedEvent,
-  ): Promise<unknown>;
+  ): Promise<unknown> | null;
   /** Called once when the drag ends: after its write when it is let go of, or when it is given up */
   finish?(event?: DragNormalizedEvent): void;
 }
@@ -139,6 +169,11 @@ export interface TransformDrag {
   /** The operation it shows at a frame of the drag, from where it started */
   operationAt(event: DragNormalizedEvent): TransformOperation;
   /**
+   * The drag state of this client for an operation shown (null before the first): the same
+   * object for the same operation
+   */
+  stateOf(operation: TransformOperation | null): DragState;
+  /**
    * Writes the operation when the drag is let go of, as `features.translate`, `rotate` and
    * `scale` write it, to the features of the selection it moves
    *
@@ -155,24 +190,36 @@ export interface TransformDrag {
  * The drag shown with a sketch of a drag of the selection: its sketch moves the selection it
  * started with (the same target every frame), and its write writes the operation shown last
  *
- * @param moving - The features of the selection it changes, read when the set is read (those
- *   there and not locked)
+ * @param transforms - What writes the operation
  * @internal
  */
-export function sketchOfTransform(drag: TransformDrag, moving: IdSet): SketchDrag {
+export function sketchOfTransform(drag: TransformDrag, transforms: TransformStarter): SketchDrag {
   const target: SelectedTarget = { selected: drag.selection };
-  let operation: TransformOperation | null = null;
+  let shown: DragShown = {
+    edit: null,
+    operation: null,
+    vertices: null,
+    patch: null,
+    state: drag.stateOf(null),
+    followed: null,
+  };
   return {
-    type: drag.type,
-    featureIds: () => moving,
-    showAt(event) {
-      operation = drag.operationAt(event);
-      return { kind: 'transform', target, operation };
+    moveTo(event) {
+      const operation = drag.operationAt(event);
+      shown = {
+        edit: { kind: 'transform', target, operation },
+        operation,
+        vertices: null,
+        patch: null,
+        state: drag.stateOf(operation),
+        followed: null,
+      };
+      return true;
     },
-    shown: () => (operation ? { kind: 'transform', target, operation } : null),
-    write(deps, options) {
-      if (!operation) return Promise.resolve(null);
-      return drag.write(deps.transforms, operation, options);
+    shown: () => shown,
+    write(options) {
+      if (!shown.operation) return null;
+      return drag.write(transforms, shown.operation, options);
     },
   };
 }

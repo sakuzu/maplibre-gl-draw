@@ -276,6 +276,7 @@ export function createDocumentAccess(
     getFeatureProperty: (id: string, key: string) => places.getFeatureProperty(id, key),
     getFeaturePlace: (id: string) => places.getFeaturePlace(id),
     isRowLocked: (ref: number, layerId?: string) => places.isRowLocked(ref, layerId),
+    lockedRowsOf: (refs: Int32Array) => places.lockedRowsOf(refs),
     readFeatureValues: (ids, fields, start) => places.readFeatureValues(ids, fields, start),
     holdFeatures: <T>(fn: () => T): T => features.holdFeatures(fn),
     sortInStackingOrder: (ids: readonly string[]) => order.sortInStackingOrder(ids),
@@ -342,6 +343,7 @@ export function createDocumentAccess(
     setDragState: (state) => drawing.setDragState(state),
     getFollowedVertices: () => drawing.getFollowedVertices(),
     setFollowedVertices: (selections) => drawing.setFollowedVertices(selections),
+    setDrag: (state, followed) => drawing.setDrag(state, followed),
   };
 
   Object.defineProperty(layer, WATCH, {

@@ -229,6 +229,11 @@ export interface DrawingStateAccess {
   getFollowedVertices(): VertexSelection[] | null;
   /** Sets the vertices that follow along (back to null when the drag ends) */
   setFollowedVertices(selections: VertexSelection[] | null): void;
+  /**
+   * Sets the drag in progress and the vertices that follow along together, told as one change:
+   * what the progress of a drag writes
+   */
+  setDrag(state: DragState | null, followed: VertexSelection[] | null): void;
 }
 
 /** The layer over the Store, as one object: the four parts together */
@@ -322,6 +327,12 @@ export interface DocumentPlaces {
    * @param layerId - The layer of the row, read when its group is not there
    */
   isRowLocked(ref: number, layerId?: string): boolean;
+  /**
+   * Whether the rows of references are locked, as `isRowLocked` reads each, read at once without
+   * a feature made or an object for each row: 1 for a locked row, 0 for one that is not or for a
+   * reference that names no row
+   */
+  lockedRowsOf(refs: Int32Array): Uint8Array;
   /**
    * The values of fields of features, read from their rows as arrays, as the Store reads them
    * (one array per field, the geometries as one column), without the features being made: the

@@ -136,6 +136,45 @@ export function membersOf(
 }
 
 /**
+ * The references of the rows of the features of groups or of layers of a document, in the order
+ * `membersOf` lists them, without an ID read: the rows of the tables of one group or layer as
+ * the tables give them, those of several in one array
+ *
+ * @param type - Whether `ids` are those of groups or of layers
+ * @internal
+ */
+export function memberRowsOf(
+  document: MembersDocument,
+  type: 'group' | 'layer',
+  ids: Pick<IdSet, 'iterate'>,
+): Int32Array {
+  const tables = document.getTables();
+  const lists: Int32Array[] = [];
+  for (const id of ids.iterate()) {
+    if (type === 'group') {
+      const group = document.getGroup(id);
+      const groupRef = tables.findGroup(id);
+      const table = group ? tables.get(group.layerId) : undefined;
+      if (!table || groupRef === undefined) continue;
+      lists.push(table.listGroupMembers(groupRef, 0, table.countGroupMembers(groupRef)));
+    } else {
+      if (!document.getLayer(id)) continue;
+      const table = tables.get(id);
+      if (!table || table.rowCount === 0) continue;
+      lists.push(table.listRowRefs(0, table.rowCount));
+    }
+  }
+  if (lists.length === 1) return lists[0];
+  const refs = new Int32Array(lists.reduce((sum, list) => sum + list.length, 0));
+  let at = 0;
+  for (const list of lists) {
+    refs.set(list, at);
+    at += list.length;
+  }
+  return refs;
+}
+
+/**
  * Makes what the sketches and the shapes as they are drawn read the features of groups or of
  * layers with
  *

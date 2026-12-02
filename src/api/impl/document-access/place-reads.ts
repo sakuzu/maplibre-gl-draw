@@ -97,6 +97,56 @@ export function createPlaceReads(
     return layerOfRow !== undefined && store.getLayer(layerOfRow)?.locked === true;
   };
 
+  /**
+   * Whether the rows of references are locked, read a run of the rows of one layer at a time (see
+   * `DocumentPlaces`)
+   */
+  const lockedRowsOf = (refs: Int32Array): Uint8Array => {
+    const out = new Uint8Array(refs.length);
+    if (refs.length === 0) return out;
+    writePendingPlaces();
+    // The lock of each parent read once: that of the group with the lock of its layer, or that of
+    // the layer
+    const parentLocks = new Map<string, boolean>();
+    const parentLocked = (parent: string): boolean => {
+      let lock = parentLocks.get(parent);
+      if (lock === undefined) {
+        const group = store.getLayer(parent) ? undefined : store.getGroup(parent);
+        lock =
+          group?.locked === true || store.getLayer(group ? group.layerId : parent)?.locked === true;
+        parentLocks.set(parent, lock);
+      }
+      return lock;
+    };
+    let from = 0;
+    while (from < refs.length) {
+      // A run of the rows of the layer of its first row that is there
+      if (tables.getRowId(refs[from]) === undefined) {
+        from += 1;
+        continue;
+      }
+      const view = tables.get(layerOfRow(refs[from]));
+      let to = from + 1;
+      while (
+        to < refs.length &&
+        (tables.getRowId(refs[to]) === undefined || view?.getRowType(refs[to]) != null)
+      ) {
+        to += 1;
+      }
+      const run = refs.subarray(from, to);
+      const fields = tables.readValues(run, ['locked', 'parent']).fields;
+      const locked = fields.get('locked') ?? [];
+      const parents = fields.get('parent') ?? [];
+      for (let i = 0; i < run.length; i++) {
+        if (tables.getRowId(run[i]) === undefined) continue;
+        if (locked[i] === true || parentLocked(String(parents[i]))) out[from + i] = 1;
+      }
+      countWork(counts, 'objectsCreated', 3);
+      from = to;
+    }
+    return out;
+  };
+
   /** The values of fields of the rows of features, a run of the rows of one layer (see `DocumentPlaces`) */
   const readFeatureValues = (
     ids: readonly string[],
@@ -168,6 +218,7 @@ export function createPlaceReads(
     layerOfRow,
     getFeaturePlace,
     isRowLocked,
+    lockedRowsOf,
     readFeatureValues,
     readPlaces,
     getFeatureProperty,
