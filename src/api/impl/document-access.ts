@@ -161,7 +161,6 @@ export function createDocumentAccess(
     matching,
     movesBefore,
     reading,
-    () => drawing.dragging(),
   );
   const buffer = createPlaceBuffer(tables, storeEntry, features, places, movesBefore, notify);
   const writes = createDocumentWrites(

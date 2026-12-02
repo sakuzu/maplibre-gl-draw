@@ -103,6 +103,23 @@ export interface SelectionResource {
 
 /**
  * The selected vertices of one feature in this client.
+ *
+ * The built-in edits of vertices each make one write, which changes only this:
+ *
+ * - A drag of a vertex, or of the selected vertices when the vertex dragged is one of them,
+ *   writes once, when the pointer is let go of: the positions of the vertices dragged, put on
+ *   the geometry the feature has then, and nothing else (see `drag.changed`). With the moving
+ *   of shared vertices (`topology.sharedVertexDrag`), the same write puts the vertices of the
+ *   other features that follow.
+ * - A drag of a midpoint handle writes once, when the pointer is let go of: one vertex added in
+ *   the segment of the handle, at the position the pointer was let go of. While it goes on, the
+ *   vertex is drawn by an entry of the sketch of the drag that adds it (`added`, see
+ *   {@link VertexPlacement}); when the pointer is let go of, it is added to the geometry the
+ *   feature has then, before the vertex the entry names as it is followed then.
+ * - {@link VertexSelectionResource.delete} writes once: the selected vertices deleted.
+ *
+ * The selection follows the vertices as the feature changes (see {@link VertexRef}): a vertex
+ * it cannot follow leaves it.
  */
 export interface VertexSelectionResource {
   /**

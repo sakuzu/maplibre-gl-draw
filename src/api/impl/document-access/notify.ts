@@ -62,8 +62,6 @@ import { type ChangeSummary, type ChangeWatch, SUMMARY, summaryOfChange } from '
 
 /**
  * The notification of the layer over the Store (see the head of the file)
- *
- * @param dragging - Whether a drag is under way (the state of this client follows a change so)
  */
 export function createNotify(
   store: RowStore,
@@ -77,7 +75,6 @@ export function createNotify(
   matching: MatchingRows,
   movesBefore: MovesBefore,
   reading: ChangeReading,
-  dragging: () => boolean,
 ) {
   const { setOfRows, rowsLeaveSets } = sets;
   const { trimCache } = features;
@@ -361,13 +358,13 @@ export function createNotify(
     busTransact(() => {
       appendChange(pending, change, pendingFolds);
       if (!part) {
-        client.followDocument(change, dragging());
+        client.followDocument(change);
         return;
       }
       // A part of an operation: what it deleted leaves the state of this client once the
       // operation ends, in one write
       noteGoneInPart(part.operationId, change);
-      client.followDocument(withoutDeleted(change), dragging());
+      client.followDocument(withoutDeleted(change));
       if (!part.more) forgetGoneInParts(part.operationId);
     }, busSource);
   };
@@ -637,7 +634,7 @@ export function createNotify(
           busTransact(() => {
             if (placed) movesBefore.mergeIntoRowPlaces(placed);
             appendChange(pending, foreign, pendingFolds);
-            client.followDocument(foreign, dragging());
+            client.followDocument(foreign);
           }, source),
         ),
       );

@@ -28,8 +28,6 @@ export function createDrawingState(merge: (change: StoreChange) => void) {
   } = { tentative: null, boxSelection: null, dragState: null, followedVertices: null };
 
   return {
-    /** Whether a drag is under way */
-    dragging: (): boolean => drawing.dragState !== null,
     getTentative: (): TentativeState | null => drawing.tentative,
     setTentative(state: TentativeState | null): void {
       const previous = drawing.tentative;

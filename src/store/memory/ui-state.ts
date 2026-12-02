@@ -14,7 +14,8 @@
 
 import type { IdSet } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
-import { coordinatesOf } from '../../shared/utils/coordinates.js';
+import { vertexFollower } from '../../shared/utils/vertex-placements.js';
+import { hasVertexRef, isSameVertexRef } from '../../shared/utils/vertex-ref.js';
 import type {
   Feature,
   Group,
@@ -23,6 +24,7 @@ import type {
   Selection,
   SelectionType,
   StoreChange,
+  VertexRef,
   VertexSelection,
 } from '../types.js';
 
@@ -79,8 +81,9 @@ export interface ClientNotification {
  * It also keeps the rules of the state: an ID that no longer names anything leaves the
  * selection, the features being edited and the hidden items, whatever deleted it (a write of
  * the instance or a change made outside it); the selection holds only what can be seen; and
- * the vertex selection ends when its feature is gone or its coordinates change other than by a
- * drag (see {@link ClientState.followDocument}).
+ * the vertex selection follows its vertices as the geometry of its feature changes, by the rule of
+ * `VertexRef`, and ends when its feature is gone or none of them can be followed (see
+ * {@link ClientState.followDocument}).
  *
  * @internal
  */
@@ -344,13 +347,10 @@ export class ClientState {
 
   /**
    * Follows a change of the document, whatever wrote it: the IDs it deleted are forgotten,
-   * what it hid leaves the selection, and the vertex selection ends when its feature is gone or
-   * its coordinates changed other than by a drag of this client
-   *
-   * @param dragging Whether a drag of this client is under way (its frames and its commit keep
-   *   the vertices being dragged selected)
+   * what it hid leaves the selection, and the vertex selection follows its vertices (and ends
+   * when its feature is gone or none of them can be followed)
    */
-  followDocument(changes: StoreChange, dragging: boolean): void {
+  followDocument(changes: StoreChange): void {
     this.#write(() => {
       if (changes.reset === true) {
         // What the replacement took out is not listed whole: each ID the state holds is asked
@@ -368,7 +368,7 @@ export class ClientState {
         this.forgetAll(deleted);
       }
       if (mayHide(changes)) this.pruneInvisible();
-      this.#pruneVertices(changes, dragging);
+      this.#followVertices(changes);
     });
   }
 
@@ -448,12 +448,13 @@ export class ClientState {
   }
 
   /**
-   * Ends the vertex selection when its feature is gone or its coordinates changed other than by
-   * a local drag (a change from elsewhere, an edit through the API): the indices it holds would
-   * name other vertices
+   * Follows the selected vertices across a change of the geometry of their feature, by the rule of
+   * `VertexRef` (`vertexFollower`, which a drag of vertices follows its vertices with), whatever
+   * wrote it: a vertex that cannot be followed leaves the selection, which ends when none is left
+   * or when its feature is gone
    */
-  #pruneVertices(changes: StoreChange, dragging: boolean): void {
-    const vertices = this.#selectedVertices;
+  #followVertices(changes: StoreChange): void {
+    let vertices = this.#selectedVertices;
     const document = this.#notification?.document;
     if (!vertices || !document) return;
     const featureId = vertices.featureId;
@@ -461,14 +462,24 @@ export class ClientState {
       this.setSelectedVertices(null);
       return;
     }
-    const local = changes.source !== 'remote';
     for (const entry of changes.features?.updated ?? []) {
-      if (entry.id !== featureId) continue;
-      // The write of a local drag keeps the vertices being dragged selected
-      if (local && dragging) continue;
-      if (sameCoordinates(coordinatesOf(entry.feature), coordinatesOf(entry.previous))) continue;
-      this.setSelectedVertices(null);
-      return;
+      if (entry.id !== featureId || entry.feature.geometry === entry.previous.geometry) continue;
+      const follow = vertexFollower(entry.previous.geometry, entry.feature.geometry);
+      const kept: VertexRef[] = [];
+      for (const vertex of vertices.vertices) {
+        const now = follow(vertex);
+        if (now && !hasVertexRef(kept, now)) kept.push(now);
+      }
+      if (kept.length === 0) {
+        this.setSelectedVertices(null);
+        return;
+      }
+      const held: readonly VertexRef[] = vertices.vertices;
+      const same =
+        kept.length === held.length && kept.every((vertex, i) => isSameVertexRef(vertex, held[i]));
+      if (same) continue;
+      vertices = { featureId, vertices: kept };
+      this.setSelectedVertices(vertices);
     }
   }
 }
@@ -559,16 +570,6 @@ function createShownLookup(
 /** The layer of a group, which the group records */
 function groupLayerId(_document: ClientDocument, group: Group): string | undefined {
   return group.layerId;
-}
-
-/** Whether two coordinate values are equal, position by position */
-function sameCoordinates(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (!sameCoordinates(a[i], b[i])) return false;
-  }
-  return true;
 }
 
 /** The most IDs `toArray` gives in one array */

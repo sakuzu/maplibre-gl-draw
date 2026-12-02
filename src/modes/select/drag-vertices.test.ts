@@ -615,8 +615,8 @@ describe('a drag of a vertex of a feature the write of a drag let go of has not 
   /** A line the write has not reached yet */
   function notReached(): string {
     const id = ids.find((each) => {
-      const coordinates = (store.getFeature(each)?.geometry as { coordinates: number[][] })
-        .coordinates;
+      const line = (store.getFeature(each) as Feature).geometry as { coordinates: number[][] };
+      const { coordinates } = line;
       return coordinates[0][1] === 0;
     });
     if (id === undefined) throw new Error('every line was written');
@@ -667,4 +667,138 @@ describe('a drag of a vertex of a feature the write of a drag let go of has not 
     expect(operations[0]).not.toBe(dragOperation);
     expect(operations[1]).toBe(dragOperation);
   });
+});
+
+describe('the vertices selected follow the geometry of their feature', () => {
+  /** A square of 5 vertices (closed) with a triangle hole */
+  const OUTER = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+    [0, 0],
+  ];
+  const HOLE = [
+    [2, 2],
+    [4, 2],
+    [4, 4],
+    [2, 2],
+  ];
+  /** The vertex (10, 10) of the outer ring and the vertex (4, 2) of the hole */
+  const SELECTED = [
+    { ring: 0, index: 2 },
+    { ring: 1, index: 1 },
+  ];
+
+  /** The edits through the API, with the vertices the selection names after each */
+  const edits: { name: string; rings: number[][][]; follows: VertexRef[] }[] = [
+    {
+      name: 'a vertex added before the selected one',
+      rings: [
+        [
+          [0, 0],
+          [5, 0],
+          [10, 0],
+          [10, 10],
+          [0, 10],
+          [0, 0],
+        ],
+        HOLE,
+      ],
+      follows: [
+        { ring: 0, index: 3 },
+        { ring: 1, index: 1 },
+      ],
+    },
+    {
+      name: 'a vertex added after the selected one',
+      rings: [
+        [
+          [0, 0],
+          [10, 0],
+          [10, 10],
+          [5, 10],
+          [0, 10],
+          [0, 0],
+        ],
+        HOLE,
+      ],
+      follows: SELECTED,
+    },
+    {
+      name: 'the selected vertex deleted',
+      rings: [
+        [
+          [0, 0],
+          [10, 0],
+          [0, 10],
+          [0, 0],
+        ],
+        HOLE,
+      ],
+      follows: [{ ring: 1, index: 1 }],
+    },
+    {
+      name: 'another vertex deleted',
+      rings: [
+        [
+          [0, 0],
+          [10, 10],
+          [0, 10],
+          [0, 0],
+        ],
+        HOLE,
+      ],
+      follows: [
+        { ring: 0, index: 1 },
+        { ring: 1, index: 1 },
+      ],
+    },
+    {
+      // A ring taken out would give its number to the next one: no vertex of the part can be
+      // followed (see VertexRef)
+      name: 'the hole deleted',
+      rings: [OUTER],
+      follows: [],
+    },
+  ];
+
+  beforeEach(() => {
+    store.createFeature(feature('pg', { type: 'Polygon', coordinates: [OUTER, HOLE] }));
+    store.setSelection('feature', ['pg']);
+    store.setSelectedVertices({ featureId: 'pg', vertices: SELECTED });
+  });
+
+  /** The vertices the sketch of the drag places */
+  function draggedVertices(): VertexRef[] {
+    const sketch = parts.sketches.list()[0];
+    if (sketch?.edit.kind !== 'placeVertices') return [];
+    return sketch.edit.vertices.map(({ vertex }) => vertex);
+  }
+
+  for (const edit of edits) {
+    it(`name the same vertices after ${edit.name}`, () => {
+      store.updateFeature('pg', { geometry: { type: 'Polygon', coordinates: edit.rings } });
+      expect(store.getVertexSelection()).toEqual(
+        edit.follows.length > 0 ? { featureId: 'pg', vertices: edit.follows } : null,
+      );
+    });
+
+    it(`name the vertices the drag moves after ${edit.name} while it goes on`, () => {
+      const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
+      handler.startDrag(
+        { type: 'vertex', featureId: 'pg', vertexRef: { ring: 0, index: 2 } },
+        dragEvent(10, 10),
+        context,
+        bbox,
+      );
+      handler.updateDrag(dragEvent(11, 11, [10, 10]), context);
+      store.updateFeature('pg', { geometry: { type: 'Polygon', coordinates: edit.rings } });
+
+      // The drag goes on while a vertex is left in it
+      expect(handler.isActive()).toBe(edit.follows.length > 0);
+      expect(store.getVertexSelection()?.vertices ?? []).toEqual(edit.follows);
+      expect(draggedVertices()).toEqual(edit.follows);
+    });
+  }
 });
