@@ -315,20 +315,32 @@ for (const map of ['flat', 'terrain', 'globe'] as const) {
     for (const count of COUNTS[map]) {
       for (const selected of [false, true]) {
         for (const { name, values, drawn } of writesOf(map)) {
-          it(`${name}, of ${count}${selected ? ', all selected' : ''}`, async () => {
-            const document = documentOf(map, count);
-            const range = await rangeOf(page, map, document);
-            const { before, next, finished, loaded } = await take(page, document, selected, values);
-            for (const [when, picture] of Object.entries({ next, finished })) {
-              if (drawn) {
-                expect(differing(picture, loaded, range, true, LEVELS), `${when}, circle`).toBe(0);
-                expect(differing(picture, before, range, false, 0), `${when}, elsewhere`).toBe(0);
-                expect(difference(picture, before).pixels, when).toBeGreaterThan(0);
-              } else {
-                expect(difference(picture, before).pixels, when).toBe(0);
+          it(
+            `${name}, of ${count}${selected ? ', all selected' : ''}`,
+            async () => {
+              const document = documentOf(map, count);
+              const range = await rangeOf(page, map, document);
+              const { before, next, finished, loaded } = await take(
+                page,
+                document,
+                selected,
+                values,
+              );
+              for (const [when, picture] of Object.entries({ next, finished })) {
+                if (drawn) {
+                  expect(differing(picture, loaded, range, true, LEVELS), `${when}, circle`).toBe(
+                    0,
+                  );
+                  expect(differing(picture, before, range, false, 0), `${when}, elsewhere`).toBe(0);
+                  expect(difference(picture, before).pixels, when).toBeGreaterThan(0);
+                } else {
+                  expect(difference(picture, before).pixels, when).toBe(0);
+                }
               }
-            }
-          });
+              // A scene of the largest count takes over twenty seconds on the software WebGL
+            },
+            browserTimeout(90_000),
+          );
         }
       }
     }
