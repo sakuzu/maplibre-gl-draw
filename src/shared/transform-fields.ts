@@ -96,6 +96,15 @@ export const NO_FIELDS_UNIFORM: Fields = Object.freeze({ ...NO_FIELDS, uniform: 
 export type FieldsResolver = (type: string, id: string) => Fields;
 
 /**
+ * Gives the fields of a feature by its type and, for a definition that overrides a built-in type
+ * and takes only some of its features (`appliesTo`), by the feature `featureOf(key)` gives, which
+ * is read only then
+ *
+ * @internal
+ */
+export type FieldsReader = <K>(type: string, featureOf: (key: K) => unknown, key: K) => Fields;
+
+/**
  * What the fields of the features are read with
  *
  * @internal
@@ -115,13 +124,17 @@ export const BEARING_START = 0;
 export const SIZE_START = 1;
 
 /**
- * Makes the function that reads the fields of the features from their types. The definitions
- * are read again at every call, so that a type added, overridden or removed meanwhile counts from
- * the next call on
+ * Makes the function that reads the fields of the features from their types: the one place
+ * their rules are read, for the features of the document and for a feature given as it is. The
+ * definitions are read again at every call, so that a type added, overridden or removed
+ * meanwhile counts from the next call on
  *
+ * @param typeOf - The definition registered under the name of a type, or undefined for none
  * @internal
  */
-export function createFieldsResolver(deps: FieldsDeps): FieldsResolver {
+export function createFieldsReader(
+  typeOf: (type: string) => RegisteredType | undefined,
+): FieldsReader {
   const none = NO_FIELDS;
   const image = fieldsOfKeys(
     drawPropertyKey('rotation'),
@@ -147,8 +160,8 @@ export function createFieldsResolver(deps: FieldsDeps): FieldsResolver {
     }
     return known;
   };
-  return (type, id) => {
-    const registered = deps.typeOf(type);
+  return (type, featureOf, key) => {
+    const registered = typeOf(type);
     if (!registered) return builtIn(type);
     const { definition, overrides } = registered;
     const own = definition.transformFields;
@@ -157,11 +170,22 @@ export function createFieldsResolver(deps: FieldsDeps): FieldsResolver {
     // A definition that overrides a built-in type without fields leaves those of the built-in type
     if (!own) return builtIn(type);
     if (definition.appliesTo) {
-      const feature = deps.featureOf(id);
+      const feature = featureOf(key);
       if (!feature || definition.appliesTo(feature as never) === false) return builtIn(type);
     }
     return fromDeclared(own);
   };
+}
+
+/**
+ * Makes the function that reads the fields of the features of the document from their types
+ * (see {@link createFieldsReader}), the feature `appliesTo` is given read by its ID
+ *
+ * @internal
+ */
+export function createFieldsResolver(deps: FieldsDeps): FieldsResolver {
+  const read = createFieldsReader(deps.typeOf);
+  return (type, id) => read(type, deps.featureOf, id);
 }
 
 /**

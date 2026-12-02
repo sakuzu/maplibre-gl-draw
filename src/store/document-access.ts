@@ -262,6 +262,8 @@ export interface FeatureValuesRead {
    * the `k`-th row read
    */
   readonly values: RowValues;
+  /** The layer the rows read are in, all of them (undefined when no row was read) */
+  readonly layerId: string | undefined;
   /** The position among the IDs given of the ID of each row read, rising */
   readonly indices: Int32Array;
   /**

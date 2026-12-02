@@ -177,7 +177,7 @@ export function createPlaceReads(
     }
     const values = tables.readValues(refs.subarray(0, count), fields);
     countWork(counts, 'objectsCreated', 3);
-    return { values, indices: indices.subarray(0, count), end: at };
+    return { values, layerId: view?.layerId, indices: indices.subarray(0, count), end: at };
   };
 
   /** The parents and the keys of rows, read at once, or one at a time for rows of several layers */
