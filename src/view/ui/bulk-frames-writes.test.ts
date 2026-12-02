@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDrawOnEngine } from '../../api/impl/create-draw.js';
 import { createEngine } from '../../api/impl/engine.js';
 import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
+import type { EngineModeContext } from '../../modes/handler.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import { drawnRowsOf, type RowGroup } from '../../store/built-in/drawn-rows.js';
 import { FEATURES_KEPT } from '../../store/document-access.js';
@@ -333,5 +334,29 @@ describe('the work after a row is written in place', () => {
     draw.features.update(ids[500], { properties: { [RADIUS]: 900 } });
     expect(workOfNextFrame(instance, renderer)).toEqual({ frames: 1, readings: 1 });
     expect(workOfNextFrame(instance, renderer)).toEqual(NOTHING);
+  });
+});
+
+describe('a row drawn with a sketch, among many selected', () => {
+  it('of the radius of a circle: the frames and the reading made anew, and again without it', () => {
+    const instance = instanceOf();
+    // The sketches of the instance, as the modes reach them
+    const { sketches } = (instance.engine.modeManager as unknown as { context: EngineModeContext })
+      .context;
+    const circles = Array.from({ length: COUNT }, (_, i) => TYPES['Circle with a radius'](i));
+    const ids = selectMany(instance, circles);
+    const west = () => drawFrame(instance).used.bbox?.topLeft[0] as number;
+    expect(west()).toBeGreaterThan(-0.1);
+    // The radius as the drag of its handle draws it, the document as it was
+    sketches.put({
+      id: 'radius',
+      edit: { kind: 'update', featureId: ids[0], patch: { properties: { [RADIUS]: 200_000 } } },
+    });
+    for (let frame = 0; frame < 2; frame++) expectMadeAnew(instance, drawFrame(instance));
+    expect(west()).toBeLessThan(-1);
+    expect(instance.draw.features.get(ids[0])?.properties[RADIUS]).toBe(100);
+    sketches.remove('radius');
+    for (let frame = 0; frame < 2; frame++) expectMadeAnew(instance, drawFrame(instance));
+    expect(west()).toBeGreaterThan(-0.1);
   });
 });
