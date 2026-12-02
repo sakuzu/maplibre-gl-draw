@@ -264,6 +264,7 @@ export function createDocumentAccess(
     asLayerDeletion: <T>(fn: () => T): T => storeEntry.asLayerDeletion(fn),
     isLayerBeingDeleted: (id: string) => storeEntry.isLayerBeingDeleted(id),
     markWholeGeometry: (rows?: Int32Array) => storeEntry.markWholeGeometry(rows),
+    withoutWrites: <T>(fn: () => T): T => notify.withoutWrites(fn),
 
     // The reads by position
     countItems: (layerId: string) => order.countItems(layerId),
@@ -283,6 +284,7 @@ export function createDocumentAccess(
     sortGroupsInStackingOrder: (ids: readonly string[]) => order.sortGroupsInStackingOrder(ids),
     getItemPosition: (id: string) => order.getItemPosition(id),
     countFeatures: (match?: FeatureMatch) => matching.countMatching(match),
+    boxOfFeatures: (match?: FeatureMatch) => matching.boxOfMatching(match),
     iterateFeatures: (match?: FeatureMatch) => matching.iterateMatching(match),
     getItemPositionBefore: (id: string) => notify.getItemPositionBefore(id),
 

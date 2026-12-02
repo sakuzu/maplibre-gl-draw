@@ -62,8 +62,9 @@ import type { EventHub } from './events.js';
 import { connectEngineEvents, connectStoreEvents, createEventHub } from './events.js';
 import type { ExtensionHost } from './extension-host.js';
 import { createExtensionHost } from './extension-host.js';
+import { registeredTypeOf } from './extensions.js';
 import { createFeaturePatches } from './feature-patches.js';
-import { createTransformStarter, registeredTypeOf } from './features.js';
+import { createTransformStarter } from './features.js';
 
 /**
  * The releases of one draw instance, run in the reverse order of the acquisitions

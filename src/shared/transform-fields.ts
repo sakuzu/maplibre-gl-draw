@@ -297,6 +297,12 @@ export interface TransformFeatures {
   /** The positions of every feature, one after the other (given to the computation as they are) */
   readonly coordinates: Float64Array;
   readonly valuesPerPosition: number;
+  /**
+   * What the third value of a position is (`TransformInput.thirdValue`): given by what writes,
+   * whose input reaches the computation set; left out by what draws, whose input only the
+   * built-in computation reads, which copies the third value as it is
+   */
+  readonly thirdValue?: 'height' | 'measure';
   /** Where the positions of each feature start, in positions (one more entry than features) */
   readonly positionStarts: Int32Array;
   /** The fields of each feature */
@@ -349,6 +355,7 @@ export function transformArraysOf(
     featureCount: n,
     coordinates: features.coordinates,
     valuesPerPosition: features.valuesPerPosition,
+    ...(features.thirdValue !== undefined && { thirdValue: features.thirdValue }),
     positionStarts: features.positionStarts,
     rotationDegrees,
     bearingDegrees,

@@ -16,6 +16,7 @@
  * ends, and leave the state of this client then, at once.
  */
 
+import { DrawError } from '../../../shared/errors.js';
 import type { WorkCounts } from '../../../shared/work-counts.js';
 import { countWork } from '../../../shared/work-counts.js';
 import { onChangeTold } from '../../../store/built-in/changes.js';
@@ -100,6 +101,9 @@ export function createNotify(
 
   /** How deep the transactions of the layer are */
   let busDepth = 0;
+
+  /** How deep the calls are during which the layer opens no transaction (see `withoutWrites`) */
+  let closedDepth = 0;
 
   /** What the transaction under way changed, told when it ends */
   let pending: StoreChange = {};
@@ -440,6 +444,12 @@ export function createNotify(
   };
 
   function busTransact<T>(fn: () => T, source: UpdateSource): T {
+    if (closedDepth > 0) {
+      throw new DrawError(
+        'invalidState',
+        'The document is not written, nor the state of this client changed, while a function given to a bulk edit is called',
+      );
+    }
     if (busDepth === 0) busSource = source;
     busDepth += 1;
     try {
@@ -683,6 +693,19 @@ export function createNotify(
     createdNow,
     deletedNow,
     busTransact,
+    /**
+     * Runs `fn` while the layer opens no transaction: a write of the document or a change of the
+     * state of this client made then throws `invalidState`, as a write of a listener of the Store
+     * does while it is told a change
+     */
+    withoutWrites: <T>(fn: () => T): T => {
+      closedDepth += 1;
+      try {
+        return fn();
+      } finally {
+        closedDepth -= 1;
+      }
+    },
     transact,
     transactUntilRefused,
     attempt,

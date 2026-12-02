@@ -40,9 +40,15 @@ export interface BulkWorkHooks {
    * the Store refused a write of that part after the edit had written something (the edit then
    * resolves as one that stopped, the parts written staying), `refused` when it refused a write
    * before anything was written (the edit resolves with null, as read-only gives); undefined
-   * when it wrote everything
+   * when it wrote everything.
+   *
+   * A failure ({@link BulkWorkFailure}) is read as well after each batch, and before each part:
+   * the work met an error it does not throw, and writes nothing more. The part it was met in
+   * ends there, as one that more follow, with what was written before it, and the edit stops as
+   * read-only stops it (its last part written with nothing in it and `stopped: true`), its
+   * promise rejecting with the error
    */
-  outcome?(): 'stopped' | 'refused' | undefined;
+  outcome?(): 'stopped' | 'refused' | BulkWorkFailure | undefined;
   /** The IDs of the features the edit created, read when its promise resolves */
   createdIds?(): readonly string[];
   /**
@@ -60,6 +66,16 @@ export interface BulkWorkHooks {
    * when its promise resolves (`EditCounts.skippedVertexCount`, given only by a work that has it)
    */
   skippedVertexCount?(): number;
+}
+
+/**
+ * The error a work met while it wrote, which stops the edit (see `BulkWorkHooks.outcome`)
+ *
+ * @internal
+ */
+export interface BulkWorkFailure {
+  /** What the promise of the edit rejects with */
+  readonly error: unknown;
 }
 
 /**
@@ -147,8 +163,11 @@ export interface BulkWorkTarget {
   readonly ignoreLocks: boolean;
   /** Whether a feature was in the target when the edit started (and is there still) */
   targets(id: string): boolean;
-  /** The types of the features of the target, read from their rows (no feature is made) */
-  targetTypes(): ReadonlySet<string>;
+  /**
+   * The types of the features of the target and the layers they are in, read from their rows (no
+   * feature is made)
+   */
+  targetKinds(): { readonly types: ReadonlySet<string>; readonly layerIds: ReadonlySet<string> };
 }
 
 /**

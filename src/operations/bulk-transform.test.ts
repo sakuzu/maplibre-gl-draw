@@ -1222,6 +1222,7 @@ describe('one call of the computation', () => {
           getFeature: () => undefined,
           readFeatureValues: layer.readFeatureValues,
           updateFeature: () => false,
+          getTables: layer.getTables,
         },
         counts: countsOf(store),
         fieldsOf: createFieldsResolver({ typeOf: () => undefined, featureOf: () => undefined }),

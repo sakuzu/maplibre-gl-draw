@@ -12,9 +12,18 @@
  */
 
 import type { Geometry } from 'geojson';
+import {
+  createFieldsReader,
+  type Fields,
+  type RegisteredType,
+} from '../../shared/transform-fields.js';
 import type { TransformProvider } from '../../shared/types/model.js';
 import { DrawError } from '../errors.js';
-import type { FeatureTypeDefinition } from '../extension/feature-type.js';
+import type {
+  FeatureCandidate,
+  FeatureTypeDefinition,
+  TransformFields,
+} from '../extension/feature-type.js';
 import type { ModeFactory } from '../extension/mode.js';
 import type { Plugin } from '../extension/plugin.js';
 import type { CompanionProvider, HandleProvider, SnapProvider } from '../extension/provider.js';
@@ -379,6 +388,46 @@ export const OVERRIDABLE_TYPES: ReadonlyMap<string, Geometry['type']> = new Map<
   ['Image', 'Point'],
 ]);
 
+/**
+ * The definition registered under the name of a type in the feature types of an instance, and
+ * whether it overrides a built-in type: what the fields of the features are read with, for the
+ * moves written, for the moves drawn before they are written and for `getTransformFields`
+ *
+ * @internal
+ */
+export function registeredTypeOf(
+  featureTypes: Pick<FeatureTypesCollection, 'get'>,
+): (type: string) => RegisteredType | undefined {
+  return (type) => {
+    const definition = featureTypes.get(type);
+    return definition && { definition, overrides: OVERRIDABLE_TYPES.has(type) };
+  };
+}
+
+/** The feature as it is given, for the reader of the fields of the features */
+const asGiven = (feature: FeatureCandidate): FeatureCandidate => feature;
+
+/**
+ * The fields of a feature in the words of the declarations of the types: the keys it has, and
+ * `isScaledUniformly` when it keeps its shape (one object per fields, frozen, kept in `made`)
+ */
+function transformFieldsOf(
+  fields: Fields,
+  made: WeakMap<Fields, TransformFields>,
+): TransformFields {
+  let declared = made.get(fields);
+  if (!declared) {
+    const out: { -readonly [K in keyof TransformFields]: TransformFields[K] } = {};
+    if (fields.rotation !== undefined) out.rotationDegreesKey = fields.rotation;
+    if (fields.bearing !== undefined) out.bearingDegreesKey = fields.bearing;
+    if (fields.size !== undefined) out.sizeKey = fields.size;
+    if (fields.uniform) out.isScaledUniformly = true;
+    declared = Object.freeze(out);
+    made.set(fields, declared);
+  }
+  return declared;
+}
+
 /** The type of a feature type definition, as a checked string */
 function typeOf(definition: FeatureTypeDefinition): string {
   const type = (definition as { type?: unknown } | null)?.type;
@@ -401,7 +450,16 @@ function namedCollectionByType(
     record?.(remove);
     return remove;
   };
+  // The fields of the features, read with the one reader of their rules
+  const fieldsOf = createFieldsReader(registeredTypeOf(registry));
+  const declaredFields = new WeakMap<Fields, TransformFields>();
   return {
+    getTransformFields(feature) {
+      if (typeof feature !== 'object' || feature === null || typeof feature.type !== 'string') {
+        throw invalidInput('The feature must be an object with a type');
+      }
+      return transformFieldsOf(fieldsOf(feature.type, asGiven, feature), declaredFields);
+    },
     override(definition) {
       const type = typeOf(definition);
       const geometry = OVERRIDABLE_TYPES.get(type);

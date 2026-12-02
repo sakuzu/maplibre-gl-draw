@@ -17,10 +17,14 @@ import {
   type TransformStarter,
   type TransformWork,
 } from '../../operations/bulk-transform.js';
-import { createUpdateAllWork, type SamePatch } from '../../operations/bulk-update.js';
+import {
+  createUpdateAllWork,
+  type PatchOfLook,
+  type SamePatch,
+} from '../../operations/bulk-update.js';
 import { createBuiltInTransform } from '../../shared/math/enu-transform.js';
 import { drawPropertyKey } from '../../shared/properties.js';
-import type { FieldsResolver, RegisteredType } from '../../shared/transform-fields.js';
+import type { FieldsResolver } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
@@ -47,11 +51,11 @@ import type {
   FeatureInput,
   FeaturePatch,
   FeatureStyleResolved,
+  FeatureStyleSample,
   MoveTarget,
 } from '../model.js';
 import type { RuntimeOptions } from '../options.js';
 import type { BulkEdits } from './bulk-edits.js';
-import { OVERRIDABLE_TYPES } from './extensions.js';
 import {
   checkPatchFields,
   preparePatch,
@@ -154,22 +158,6 @@ function transformDepsOf(bulk: TransformStarterDeps): TransformDeps {
     layer: bulk.edits.layer,
     counts: bulk.counts,
     fieldsOf: bulk.fieldsOf,
-  };
-}
-
-/**
- * The definition registered under the name of a type in the feature types of an instance, and
- * whether it overrides a built-in type: what the fields of the features are read with, for the
- * moves written and for the moves drawn before they are written
- *
- * @internal
- */
-export function registeredTypeOf(
-  featureTypes: ExtensionsCollections['featureTypes'],
-): (type: string) => RegisteredType | undefined {
-  return (type) => {
-    const definition = featureTypes.get(type);
-    return definition && { definition, overrides: OVERRIDABLE_TYPES.has(type) };
   };
 }
 
@@ -282,6 +270,26 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     }
   };
 
+  /**
+   * The patch of each look of `updateAll`: the function asked while the layer is not written, what
+   * it returns checked as a patch given whole is, and its geometry against the positions of the
+   * layer it is written in
+   */
+  function patchOfLook(fn: (sample: FeatureStyleSample) => FeaturePatch | null): PatchOfLook {
+    return {
+      ask: (sample) => store.withoutWrites(() => fn(sample)),
+      check: (made) => checkSamePatch(made as FeaturePatch),
+      checkGeometry(type, geometry, layerId) {
+        const problem = describeGeometryProblem(
+          type,
+          geometry,
+          valuesPerPositionOf(store, layerId),
+        );
+        if (problem) throw invalidInput(`The patch has ${problem}`);
+      },
+    };
+  }
+
   const geometryDeps: GeometryDeps = {
     store,
     generateFeatureId: deps.generateId,
@@ -376,6 +384,7 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     list,
     iterate: (filter) => store.iterateFeatures(matchOf(filter)),
     count: (filter) => store.countFeatures(matchOf(filter)),
+    getBBox: (filter) => store.boxOfFeatures(matchOf(filter)),
     has: (id) => store.hasFeature(id),
 
     create(input) {
@@ -447,21 +456,28 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     updateAll(target, patch, options) {
       const { edits, counts } = requireBulk();
       return rejecting(() => {
-        const checked = checkSamePatch(patch);
+        const given = typeof patch === 'function' ? patchOfLook(patch) : checkSamePatch(patch);
         return edits.start(
           target,
           options,
           (_started, read) => {
-            if (checked.geometry !== undefined) {
-              for (const type of read.targetTypes()) {
-                const problem = describeGeometryProblem(type, checked.geometry);
-                if (problem) throw invalidInput(`The patch has ${problem}`);
+            const geometry = 'geometry' in given ? given.geometry : undefined;
+            if (geometry !== undefined) {
+              // The geometry fits the positions of every layer the target has features in
+              const { types, layerIds } = read.targetKinds();
+              const counted = new Set<number>();
+              for (const layerId of layerIds) counted.add(valuesPerPositionOf(store, layerId));
+              for (const type of types) {
+                for (const valuesPerPosition of counted) {
+                  const problem = describeGeometryProblem(type, geometry, valuesPerPosition);
+                  if (problem) throw invalidInput(`The patch has ${problem}`);
+                }
               }
             }
-            return createUpdateAllWork(store, checked, () => countWork(counts, 'objectsCreated'));
+            return createUpdateAllWork(store, given, () => countWork(counts, 'objectsCreated'));
           },
           // As with `update`, the lock and the visibility of a locked feature can change
-          { writesLocked: onlyLockOrVisibility(patch) },
+          { writesLocked: typeof patch !== 'function' && onlyLockOrVisibility(patch) },
         );
       });
     },

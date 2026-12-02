@@ -9,7 +9,7 @@
 import type { Geometry, Position } from 'geojson';
 import type { BBox } from '../../geometry/types.js';
 import type { ScreenPoint } from '../events.js';
-import type { Feature, FeaturePatch } from '../model.js';
+import type { Feature, FeaturePatch, FeatureStyle, FeatureType } from '../model.js';
 import type { HitTestContext, ScreenContext, SnapContext } from './context.js';
 import type { DrawPointerEvent } from './mode.js';
 import type { Hit, SnapCandidate } from './provider.js';
@@ -189,4 +189,21 @@ export interface FeatureTypeDefinition {
   onHandleDragEnd?(feature: Feature | null, handle: Handle, event: DrawPointerEvent): void;
   /** The snapping candidates a feature of this type offers. */
   snapCandidates?(feature: Feature, ctx: SnapContext): SnapCandidate[];
+}
+
+/**
+ * What a definition that overrides a built-in type reads of a feature to say whether it takes it
+ * (`FeatureTypeDefinition.appliesTo`), without the feature being made.
+ */
+export interface FeatureCandidate {
+  /** The type of the feature */
+  readonly type: FeatureType;
+  /** The style of the feature, as it holds it (shared with the features of the same style) */
+  readonly style: Readonly<FeatureStyle>;
+  /**
+   * The value of an attribute of the feature (`properties`), read by its key.
+   *
+   * @returns The value, or `undefined` when the feature does not hold the key
+   */
+  getProperty(key: string): unknown;
 }

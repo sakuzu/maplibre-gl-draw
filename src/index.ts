@@ -110,6 +110,7 @@ export type {
   FeatureFilter,
   FeatureInput,
   FeaturePatch,
+  FeatureStyleSample,
   GroupFilter,
   GroupInput,
   GroupPatch,
@@ -186,6 +187,7 @@ export type {
   TerrainAnchors,
 } from './api/extension/context.js';
 export type {
+  FeatureCandidate,
   FeatureTypeDefinition,
   Handle,
   TransformFields,

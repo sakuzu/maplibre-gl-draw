@@ -9,7 +9,11 @@
  */
 
 import type { TransformProvider } from '../shared/types/model.js';
-import type { FeatureTypeDefinition } from './extension/feature-type.js';
+import type {
+  FeatureCandidate,
+  FeatureTypeDefinition,
+  TransformFields,
+} from './extension/feature-type.js';
 import type { ModeFactory } from './extension/mode.js';
 import type { Plugin } from './extension/plugin.js';
 import type { CompanionProvider, HandleProvider, SnapProvider } from './extension/provider.js';
@@ -135,6 +139,19 @@ export interface FeatureTypesCollection {
   count(): number;
   /** Whether a feature type with this name was added or overridden. */
   has(name: string): boolean;
+  /**
+   * Gets the fields a move, a rotation and a scaling change with the geometry of a feature, as
+   * the instance reads them when it writes one: those its type declares
+   * (`FeatureTypeDefinition.transformFields`), those of the definition that overrides its type
+   * and takes it (`appliesTo`), or those of the built-in type (the rotation and the scale of
+   * an image, the radius of a circle). When no definition of the type has an `appliesTo`, the
+   * answer is the same for every feature of the type, so one call per type is enough for any
+   * number of features.
+   *
+   * @param feature - The type, the style and the attributes of the feature
+   * @returns The fields; an object without keys when the feature has none
+   */
+  getTransformFields(feature: FeatureCandidate): TransformFields;
   /**
    * Adds a custom feature type. The type takes every feature of its type: its `appliesTo`, if
    * it has one, is ignored.

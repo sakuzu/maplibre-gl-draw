@@ -390,7 +390,24 @@ export interface FeaturePatch {
   locked?: boolean;
 }
 
-/** What `features.list` and `features.count` keep: every key given must match. */
+/**
+ * What the function given to `features.updateAll` reads of the features it returns one patch
+ * for: the features of the target that have the same type, the same style and the same zoom of
+ * creation.
+ */
+export interface FeatureStyleSample {
+  /** The type of the features */
+  readonly type: FeatureType;
+  /** The style of the features, as they hold it (shared: not to be changed) */
+  readonly style: Readonly<FeatureStyle>;
+  /**
+   * The zoom the features were created at (`maplibre-gl-draw:createdZoom`), or `undefined`
+   * when they hold none
+   */
+  readonly createdZoom?: number;
+}
+
+/** What `features.list`, `features.count` and `features.getBBox` keep: every key given must match. */
 export interface FeatureFilter {
   /** Only the features in this layer */
   layerId?: string;

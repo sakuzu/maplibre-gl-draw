@@ -11,11 +11,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { FeatureTypeDefinition } from '../../api/extension/feature-type.js';
 import type { ExtensionsCollections } from '../../api/extensions.js';
 import { connectSketchWrites } from '../../api/impl/engine.js';
-import {
-  createFeatures,
-  createTransformStarter,
-  registeredTypeOf,
-} from '../../api/impl/features.js';
+import { registeredTypeOf } from '../../api/impl/extensions.js';
+import { createFeatures, createTransformStarter } from '../../api/impl/features.js';
 import { createFieldsResolver } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';

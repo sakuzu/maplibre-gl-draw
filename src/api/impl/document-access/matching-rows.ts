@@ -3,7 +3,8 @@
 
 /**
  * The reads of many features: those of the whole document in stacking order, their names, and
- * the features that match, counted and iterated (an iterator skips the rows deleted meanwhile)
+ * the features that match, counted, boxed and iterated (an iterator skips the rows deleted
+ * meanwhile)
  */
 
 import type {
@@ -159,6 +160,30 @@ export function createMatchingRows(
     return total;
   }
 
+  /**
+   * The box of the features that match, read from the boxes of their rows (the box each is drawn
+   * over, as the Store holds it), without the features being made; null when none of them has one
+   */
+  function boxOfMatching(match: FeatureMatch | undefined): [number, number, number, number] | null {
+    let west = Number.POSITIVE_INFINITY;
+    let south = Number.POSITIVE_INFINITY;
+    let east = Number.NEGATIVE_INFINITY;
+    let north = Number.NEGATIVE_INFINITY;
+    for (const { layerId, refs } of matchingRows(match)) {
+      const view = tables.get(layerId);
+      if (!view) continue;
+      for (let i = 0; i < refs.length; i++) {
+        const box = view.getRowBBox(refs[i]);
+        if (!box) continue;
+        if (box[0] < west) west = box[0];
+        if (box[1] < south) south = box[1];
+        if (box[2] > east) east = box[2];
+        if (box[3] > north) north = box[3];
+      }
+    }
+    return west <= east ? [west, south, east, north] : null;
+  }
+
   function* iterateMatching(match: FeatureMatch | undefined): IterableIterator<Feature> {
     const batches = matchingRows(match);
     const state: IteratorState = { gone: new Set() };
@@ -186,6 +211,7 @@ export function createMatchingRows(
     listFeaturesInOrder,
     listFeatureNames,
     countMatching,
+    boxOfMatching,
     iterateMatching,
   };
 }

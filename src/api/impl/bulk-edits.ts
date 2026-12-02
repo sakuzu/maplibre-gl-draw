@@ -38,7 +38,9 @@
  *   a write opened before it writes the row), it is written in that transaction. A change written
  *   to the Store directly is not held up: a later part reads the values the features have then.
  * - Read-only stops the edits: each writes its last part, with nothing in it and
- *   `stopped: true`. `destroy` writes that part for the edit being written, and then rejects
+ *   `stopped: true`. So does a work that met an error it does not throw (a failure, read from
+ *   `BulkWorkHooks.outcome` after each batch): the part it was met in ends there as one that more
+ *   follow, the edit stops at its next turn the same way, and its promise rejects with the error. `destroy` writes that part for the edit being written, and then rejects
  *   every edit with `invalidState`; the edits waiting write nothing. In the fn of a
  *   `draw.transact`, that part is written once the transaction has closed, before
  *   `draw.transact` returns (a transaction of the Store has one number); in a transaction opened
@@ -277,6 +279,9 @@ function findSorted(sorted: Int32Array, ref: number): number {
   return lo < sorted.length && sorted[lo] === ref ? lo : -1;
 }
 
+/** Whether the work of an edit met an error it does not throw, which stops it (`outcome`) */
+const failed = (edit: Edit): boolean => typeof edit.work.outcome?.() === 'object';
+
 /** Nothing: the body of a transaction that only carries its options */
 const nothing = (): void => {};
 
@@ -392,23 +397,22 @@ export function createBulkEdits(
     return out;
   };
 
-  /** The types of the rows of references, read from the tables of their layers */
-  const typesOf = (refs: Int32Array): Set<string> => {
+  /** The types of the rows of references and their layers, read from the tables of their layers */
+  const kindsOf = (refs: Int32Array) => {
     const types = new Set<string>();
-    const views = store
-      .listLayers()
-      .map((base) => tables.get(base.id))
-      .filter((view) => view !== undefined);
+    const layerIds = new Set<string>();
+    const views = store.listLayers().flatMap((base) => tables.get(base.id) ?? []);
     for (let i = 0; i < refs.length; i++) {
       for (const view of views) {
         const type = view.getRowType(refs[i]);
         if (type !== null) {
           types.add(type);
+          layerIds.add(view.layerId);
           break;
         }
       }
     }
-    return types;
+    return { types, layerIds };
   };
 
   /**
@@ -626,7 +630,7 @@ export function createBulkEdits(
   const beforeFeatureWrite = (id: string): void => {
     if (writing) return;
     let edit = queue[0];
-    if (!edit || edit.stopping || layer.isReadOnly()) return;
+    if (!edit || edit.stopping || layer.isReadOnly() || failed(edit)) return;
     if (edit.work.appliesFirst === false) return;
     const ref = tables.getRowRef(id);
     if (ref === undefined || !notReached(edit, ref)) return;
@@ -765,10 +769,11 @@ export function createBulkEdits(
                     }
                   }
                 }
-                if (rows >= limit || now() - started >= budget) break;
+                if (rows >= limit || now() - started >= budget || failed(edit)) break;
               }
-              // Rows are left: the change of this part is one that more follow
-              if (edit.at < order.length) {
+              // Rows are left, or the work met an error and the edit stops at its next turn: the
+              // change of this part is one that more follow
+              if (edit.at < order.length || failed(edit)) {
                 layer.transact(nothing, edit.source, { hasMoreParts: true });
               } else {
                 endWork(edit, false);
@@ -788,7 +793,7 @@ export function createBulkEdits(
       edit.rowsPerPart =
         perRow > 0 ? Math.max(1, Math.floor(budget / perRow)) : Number.POSITIVE_INFINITY;
     }
-    return edit.at >= edit.order.length;
+    return edit.at >= edit.order.length && !failed(edit);
   };
 
   /** The counts of an edit, as its promise gives them */
@@ -821,7 +826,8 @@ export function createBulkEdits(
   };
 
   /**
-   * Writes the last part of an edit that stops, with nothing in it, and resolves its promise
+   * Writes the last part of an edit that stops, with nothing in it, and resolves its promise, or
+   * rejects it with the error its work met
    *
    * @returns False when the Store cannot be written now (its listeners are told a change): the
    *   edit stops in a later task
@@ -843,7 +849,9 @@ export function createBulkEdits(
       return true;
     }
     leave(edit);
-    edit.resolve(resultOf(edit, true));
+    const outcome = edit.work.outcome?.();
+    if (typeof outcome === 'object') edit.reject(outcome.error);
+    else edit.resolve(resultOf(edit, true));
     return true;
   };
 
@@ -853,7 +861,7 @@ export function createBulkEdits(
     if (destroyed) return;
     const edit = queue[0];
     if (!edit || edit.inTransaction) return;
-    if (edit.stopping || layer.isReadOnly()) {
+    if (edit.stopping || layer.isReadOnly() || failed(edit)) {
       if (!stopEdit(edit)) {
         waiting = true;
         schedule(step);
@@ -969,7 +977,7 @@ export function createBulkEdits(
                 const ref = tables.getRowRef(id);
                 return ref !== undefined && findSorted(sorted, ref) >= 0;
               },
-              targetTypes: () => typesOf(sorted),
+              targetKinds: () => kindsOf(sorted),
             },
           )
         : makeWork;

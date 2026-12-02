@@ -1052,6 +1052,11 @@ export interface TransformInput {
   /** The number of values of a position: 2, 3 or 4 */
   readonly valuesPerPosition: number;
   /**
+   * What the third value of a position is: `height` or `measure` when `valuesPerPosition` is
+   * 3, `height` when it is 4 (the fourth is the measure), `undefined` when it is 2
+   */
+  readonly thirdValue?: 'height' | 'measure';
+  /**
    * Where the positions of each feature start in `coordinates`, counted in positions (not in
    * numbers): those of feature `i` are positions `positionStarts[i]` to `positionStarts[i + 1]`,
    * without the last (one more entry than there are features)

@@ -379,6 +379,12 @@ export interface DocumentPlaces {
   /** Counts the features that match */
   countFeatures(match?: FeatureMatch): number;
   /**
+   * The box `[west, south, east, north]` of the features that match, each over the extent it is
+   * drawn over as the boxes of the rows give it (see `DocumentBoxes.setFeatureBoxes`), read
+   * without the features being made; null when none of them has a position
+   */
+  boxOfFeatures(match?: FeatureMatch): [number, number, number, number] | null;
+  /**
    * The features that match when it starts, in stacking order from the back, each made as the
    * iterator reaches it; a feature deleted meanwhile is skipped
    */
@@ -645,6 +651,15 @@ export interface DocumentOperations {
    * Nothing outside a transaction
    */
   markWholeGeometry(rows?: Int32Array): void;
+  /**
+   * Runs `fn` while the layer opens no transaction: a write of the document through the layer, or
+   * a change of the state of this client (the selection, the editing, the mode), made then throws
+   * `DrawError` with the code `invalidState`, as a write of a listener of the Store does while it
+   * is told a change. A transaction made on the Store directly is not held back: it folds into
+   * the transaction open, as it would anywhere else. What a bulk edit calls a function of the
+   * caller with
+   */
+  withoutWrites<T>(fn: () => T): T;
 }
 
 /**

@@ -2,19 +2,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The write of the same patch to any number of features (the bulk edit `features.updateAll`):
- * what an edit writes to each batch of its features
+ * The write of a patch to any number of features (the bulk edit `features.updateAll`): what an
+ * edit writes to each batch of its features
  *
  * - The patch is checked before the edit starts; the values it writes are made once per kind of
  *   row (its type and its style, as the rows hold them), not once per row, so that a hundred
  *   thousand rows of a few kinds ask for a few of them. The attributes are merged with those of
  *   each feature when it is written, as `update` merges them.
+ * - A patch given as a function of how the features look is asked once per look: the kind of row
+ *   with the zoom the feature was created at, read with the type and the style as a column. It is
+ *   asked when the edit first reaches a feature of that look, and what it returns is checked as a
+ *   patch given whole is, its geometry against the number of values of the positions of each layer
+ *   it is written in. `null` leaves the features of the look as they are. A function that throws,
+ *   or returns what is not a patch, stops the work: it writes nothing more, and the edit stops
+ *   with that error (`BulkWorkHooks.outcome`).
  * - A feature for which the patch changes nothing is not written, nor counted.
  * - The values are written through the layer, feature by feature (`updateFeature`): the locks,
  *   the values before and the writes of the instance are those of every write.
  */
 
 import type { Geometry } from 'geojson';
+import type { FeatureStyleSample } from '../api/model.js';
+import { drawPropertyKey } from '../shared/properties.js';
 import type { FeatureRowField } from '../store/built-in/types.js';
 import type { InstanceDocument } from '../store/document-access.js';
 import type { Feature, FeatureStyle } from '../store/types.js';
@@ -34,15 +43,51 @@ export interface SamePatch {
   readonly locked?: boolean;
 }
 
+/**
+ * A patch given as a function of how the features look, as the edit asks it: once per look
+ *
+ * @internal
+ */
+export interface PatchOfLook {
+  /** What the caller gave for the features of a look (called while the layer is not written) */
+  ask(sample: FeatureStyleSample): unknown;
+  /**
+   * The patch it returned (not null), checked as a patch given whole is, the geometry aside
+   *
+   * @throws `DrawError` with the code `invalidInput` for a patch of the wrong shape
+   */
+  check(patch: unknown): SamePatch;
+  /**
+   * Checks a geometry for the features of a type in a layer, against the number of values of
+   * its positions
+   *
+   * @throws `DrawError` with the code `invalidInput` when it does not fit them
+   */
+  checkGeometry(type: string, geometry: Geometry, layerId: string): void;
+}
+
 /** The fields of a row the kinds of rows are read from */
 const KIND_FIELDS: readonly FeatureRowField[] = ['type', 'style', 'visible', 'locked'];
 
+/** The field of the zoom a feature was created at, read with the kinds for a patch of a look */
+const CREATED_ZOOM_FIELD: FeatureRowField = `properties:${drawPropertyKey('createdZoom')}`;
+
+/** The fields read for a patch of a look: the kinds and the zoom of creation */
+const LOOK_FIELDS: readonly FeatureRowField[] = [...KIND_FIELDS, CREATED_ZOOM_FIELD];
+
+/** The style of a row that holds none, as the function of a look reads it */
+const NO_STYLE: Readonly<FeatureStyle> = Object.freeze({});
+
 /** What a kind of row is written: the values of the patch made for it, once */
 interface KindWrite {
+  /** The patch of the kind, null when the features of the kind are left as they are */
+  readonly patch: SamePatch | null;
   /** The values written, the attributes left out (merged per feature) */
   readonly updates: Partial<Feature>;
   /** Whether the style of the kind changes */
   readonly styleChanges: boolean;
+  /** The layers its geometry was checked for (a patch of a look with a geometry) */
+  readonly checkedIn?: Set<string>;
 }
 
 /**
@@ -92,11 +137,12 @@ function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /**
- * Makes the work of a write of the same patch
+ * Makes the work of a write of a patch: the same patch, or the patch of each look
  *
  * @param layer - The layer over the Store, through which the rows are read and the features
  *   written
- * @param patch - The patch, checked
+ * @param given - The patch, checked (its geometry against the target before the edit starts), or
+ *   the function of the looks
  * @param patchMade - Called each time the values of a kind of row are made (what the tests
  *   count)
  * @internal
@@ -106,21 +152,18 @@ export function createUpdateAllWork(
     InstanceDocument,
     'readFeatureValues' | 'getFeature' | 'getFeatureProperty' | 'updateFeature'
   >,
-  patch: SamePatch,
+  given: SamePatch | PatchOfLook,
   patchMade: () => void = () => {},
 ): BulkBatchWork {
-  /** The values of each kind of row, by its style as the rows hold it and its type */
-  const kinds = new Map<unknown, Map<string, KindWrite>>();
-  const kindOf = (type: string, style: unknown): KindWrite => {
-    let byType = kinds.get(style);
-    if (!byType) {
-      byType = new Map();
-      kinds.set(style, byType);
-    }
-    let kind = byType.get(type);
-    if (!kind) {
-      const updates: Partial<Feature> = {};
-      let styleChanges = false;
+  const ofLook = 'ask' in given ? (given as PatchOfLook) : null;
+  /** The error the function of the looks met, after which nothing more is written */
+  let failure: { readonly error: unknown } | undefined;
+
+  /** The values of a kind of row with its patch */
+  const kindWriteOf = (patch: SamePatch | null, style: unknown): KindWrite => {
+    const updates: Partial<Feature> = {};
+    let styleChanges = false;
+    if (patch !== null) {
       if (patch.geometry !== undefined) updates.geometry = patch.geometry;
       if (patch.style !== undefined) {
         const base = (style ?? {}) as Record<string, unknown>;
@@ -130,16 +173,53 @@ export function createUpdateAllWork(
       }
       if (patch.visible !== undefined) updates.visible = patch.visible;
       if (patch.locked !== undefined) updates.locked = patch.locked;
-      kind = { updates, styleChanges };
-      byType.set(type, kind);
-      patchMade();
+    }
+    patchMade();
+    return {
+      patch,
+      updates,
+      styleChanges,
+      ...(ofLook && patch?.geometry !== undefined && { checkedIn: new Set<string>() }),
+    };
+  };
+
+  /**
+   * The values of each kind of row: by its style as the rows hold it, its type, and for a patch
+   * of a look the zoom it was created at (undefined for none)
+   */
+  const kinds = new Map<unknown, Map<string, Map<number | undefined, KindWrite>>>();
+  const kindOf = (type: string, style: unknown, createdZoom: unknown): KindWrite => {
+    let byType = kinds.get(style);
+    if (!byType) {
+      byType = new Map();
+      kinds.set(style, byType);
+    }
+    let byZoom = byType.get(type);
+    if (!byZoom) {
+      byZoom = new Map();
+      byType.set(type, byZoom);
+    }
+    const zoom = ofLook && typeof createdZoom === 'number' ? createdZoom : undefined;
+    let kind = byZoom.get(zoom);
+    if (!kind) {
+      let patch: SamePatch | null = given as SamePatch;
+      if (ofLook) {
+        const sample: FeatureStyleSample = {
+          type,
+          style: (style ?? NO_STYLE) as Readonly<FeatureStyle>,
+          ...(zoom !== undefined && { createdZoom: zoom }),
+        };
+        const asked = ofLook.ask(sample);
+        patch = asked === null ? null : ofLook.check(asked);
+      }
+      kind = kindWriteOf(patch, style);
+      byZoom.set(zoom, kind);
     }
     return kind;
   };
 
   /** Whether the patch changes the attributes of a feature */
-  const propertiesChange = (id: string): boolean => {
-    const properties = patch.properties;
+  const propertiesChange = (properties: SamePatch['properties'], id: string): boolean => {
     if (!properties) return false;
     for (const [key, value] of Object.entries(properties)) {
       if (!sameValue(layer.getFeatureProperty(id, key), value)) return true;
@@ -147,20 +227,49 @@ export function createUpdateAllWork(
     return false;
   };
 
+  /**
+   * The kind of a row, its patch asked for and checked for the layer of the row when the patch is
+   * one of a look; undefined once the function met an error, which stops the work
+   */
+  const kindToWrite = (
+    type: string,
+    style: unknown,
+    createdZoom: unknown,
+    layerId: string | undefined,
+  ): KindWrite | undefined => {
+    if (!ofLook) return kindOf(type, style, createdZoom);
+    try {
+      const kind = kindOf(type, style, createdZoom);
+      const geometry = kind.patch?.geometry;
+      if (geometry !== undefined && layerId !== undefined && !kind.checkedIn?.has(layerId)) {
+        ofLook.checkGeometry(type, geometry, layerId);
+        kind.checkedIn?.add(layerId);
+      }
+      return kind;
+    } catch (error) {
+      failure = { error };
+      return undefined;
+    }
+  };
+
   return {
     writeFeatures(ids, changed) {
       let start = 0;
-      while (start < ids.length) {
-        const read = layer.readFeatureValues(ids, KIND_FIELDS, start);
+      while (start < ids.length && !failure) {
+        const read = layer.readFeatureValues(ids, ofLook ? LOOK_FIELDS : KIND_FIELDS, start);
         const { fields } = read.values;
         const types = fields.get('type') ?? [];
         const styles = fields.get('style') ?? [];
         const visibles = fields.get('visible') ?? [];
         const lockeds = fields.get('locked') ?? [];
+        const zooms = fields.get(CREATED_ZOOM_FIELD);
         for (let k = 0; k < read.indices.length; k++) {
           const at = read.indices[k];
           const id = ids[at];
-          const kind = kindOf(String(types[k]), styles[k]);
+          const kind = kindToWrite(String(types[k]), styles[k], zooms?.[k], read.layerId);
+          if (!kind) return;
+          const { patch } = kind;
+          if (patch === null) continue;
           let changes = kind.styleChanges;
           if (!changes && patch.visible !== undefined) {
             changes = (visibles[k] !== false) !== patch.visible;
@@ -168,7 +277,7 @@ export function createUpdateAllWork(
           if (!changes && patch.locked !== undefined) {
             changes = (lockeds[k] === true) !== patch.locked;
           }
-          if (!changes && propertiesChange(id)) changes = true;
+          if (!changes && propertiesChange(patch.properties, id)) changes = true;
           let feature: Feature | undefined;
           if (!changes && patch.geometry !== undefined) {
             feature = layer.getFeature(id);
@@ -187,5 +296,6 @@ export function createUpdateAllWork(
         start = read.end > start ? read.end : start + 1;
       }
     },
+    outcome: () => failure,
   };
 }

@@ -20,7 +20,8 @@
  *   changes, so that a feature without it is not given it for nothing.
  *
  * The rows are read per layer because the Store reads the rows of one layer at a time (one
- * number of values per position). The types of the rows are read with their positions, and the
+ * number of values per position): the features of one call of the computation are those of one
+ * layer, and its input says what the third value of their positions is, as their layer has it. The types of the rows are read with their positions, and the
  * fields their types declare in a second read when there are any.
  */
 
@@ -52,7 +53,10 @@ import type { Feature, Selection } from '../store/types.js';
  */
 export interface TransformDeps {
   /** The layer over the Store, through which the rows are read as arrays and the features written */
-  readonly layer: Pick<InstanceDocument, 'getFeature' | 'readFeatureValues' | 'updateFeature'> &
+  readonly layer: Pick<
+    InstanceDocument,
+    'getFeature' | 'readFeatureValues' | 'updateFeature' | 'getTables'
+  > &
     Partial<Pick<InstanceDocument, 'markWholeGeometry'>>;
   /** The amounts of work of the Store of the instance, to which the arrays made are added */
   readonly counts: WorkCounts | undefined;
@@ -261,6 +265,8 @@ export function readTransformRun(
       operationId,
       coordinates: geometry.coordinates,
       valuesPerPosition: geometry.valuesPerPosition,
+      thirdValue:
+        read.layerId === undefined ? undefined : deps.layer.getTables().getThirdValue(read.layerId),
       positionStarts,
       fields,
       fieldOf: (i, key) => valuesOf.get(key)?.(i),

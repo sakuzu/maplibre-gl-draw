@@ -5,7 +5,9 @@
  * `draw.features`: the features of the document
  */
 
+import type { BBox } from '../geometry/types.js';
 import type { Rotation, Scaling, Translation } from '../shared/types/model.js';
+import type { Draw } from './draw.js';
 import type { UpdateSource } from './extension/store.js';
 import type {
   Feature,
@@ -13,6 +15,7 @@ import type {
   FeatureInput,
   FeaturePatch,
   FeatureStyleResolved,
+  FeatureStyleSample,
   FeatureValues,
   IdSet,
   MoveTarget,
@@ -41,7 +44,11 @@ import type {
  *   `operationId`. Every change of the operation but the last has `hasMoreParts: true`; the
  *   last one always arrives, also when the operation stops before it has written everything
  *   (`stopped: true`). The promise resolves with {@link EditCounts} once the last change has
- *   arrived.
+ *   arrived. Every change of the operation after the first holds what the edit wrote and
+ *   nothing else. The first one does too, unless the edit was started inside `draw.transact`:
+ *   it is then the change of that transaction, with the other writes of it (see
+ *   {@link Draw.transact}). A transaction made on the Store directly with the number of an
+ *   operation of the instance (`StoreTransactOptions.operationId`) is outside this promise.
  *
  * What a bulk edit does with the features of its target that are not there, or change while it
  * writes, is the same for every bulk edit, and written here only:
@@ -53,8 +60,9 @@ import type {
  *   parts written after; nothing writes it again.
  * - A feature that is locked, or is in a locked group or layer, stays as it is and is counted
  *   (`EditCounts.lockedCount`), and the others change; so does one locked while the edit writes.
- * - The edit stops before it has written everything only when the document turns read-only or
- *   the instance is destroyed (`stopped: true`). The parts written stay.
+ * - The edit stops before it has written everything only when the document turns read-only,
+ *   when the instance is destroyed, or when the function given to `updateAll` throws or returns
+ *   what is not a patch (`stopped: true`). The parts written stay.
  *
  * The bulk edits of this client are written one at a time, in the order they were started: an
  * edit started while another is being written waits until the last change of that one has
@@ -119,6 +127,16 @@ export interface FeaturesCollection {
    * @param filter - Counts only the features that match every key given
    */
   count(filter?: FeatureFilter): number;
+  /**
+   * Gets the bounding box of the features, each over the extent it is drawn over (the circle
+   * of a `Circle`, the picture of an `Image`), without the features being made. Hidden
+   * features count, and sketches are not read.
+   *
+   * @param filter - Reads only the features that match every key given
+   * @returns The box as `[west, south, east, north]` in degrees, or `null` when no feature
+   *   matches or none of those that match has a position
+   */
+  getBBox(filter?: FeatureFilter): BBox | null;
   /** Whether a feature with this ID exists. */
   has(id: string): boolean;
   /**
@@ -181,10 +199,24 @@ export interface FeaturesCollection {
    * Writes the same patch to all the features of the target, as `update` writes it to one: a
    * bulk edit, in parts (see {@link FeaturesCollection}). A feature for which the patch changes
    * nothing is not counted as changed. As with `update`, a patch of `locked` and `visible`
-   * alone is written to the locked features too.
+   * alone is written to the locked features too. A `geometry` in the patch has as many values
+   * per position as the positions of every layer the target has features in; otherwise the
+   * edit is refused (`invalidInput`) before it writes.
+   *
+   * A function in place of the patch gives the features patches that depend on how they look
+   * (a width given in pixels of the screen is another stored width for each zoom of creation).
+   * It is not called once per feature: it is called once for the features of the target that
+   * have the same type, the same style and the same `maplibre-gl-draw:createdZoom`, when the
+   * edit first reaches one of them, and what it returns is written to all of them. `null`
+   * leaves them as they are, and they are not counted as changed. The function does not write
+   * to the document nor change the selection: such a call throws `DrawError` with the code
+   * `invalidState`. When it throws, or returns what is not a patch, the edit stops there
+   * (see {@link FeaturesCollection}): the parts written stay, and the promise rejects with
+   * what it threw, or with the code `invalidInput`.
    *
    * @param target - The features
-   * @param patch - The keys to change, the same for every feature
+   * @param patch - The keys to change, the same for every feature, or the function that
+   *   returns them for the features that look the same
    * @param options - Where the writes come from, and whether they ignore the locks
    * @returns The counts of the edit, or `null` when it is refused (read-only, or every feature
    *   is locked)
@@ -193,7 +225,7 @@ export interface FeaturesCollection {
    */
   updateAll(
     target: FeatureTarget,
-    patch: FeaturePatch,
+    patch: FeaturePatch | ((sample: FeatureStyleSample) => FeaturePatch | null),
     options?: EditOptions,
   ): Promise<EditCounts | null>;
   /**
