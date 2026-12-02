@@ -134,7 +134,12 @@ export interface DrawnRows {
    * changed (`revision` does not change with them)
    */
   readonly styleWrites: number;
-  /** The writes of attributes in place so far (as `styleWrites`) */
+  /**
+   * The writes of attributes in place so far (as `styleWrites`): the writes of the rows of the
+   * document marked `ROW_WRITE_VALUES`, which this alone reads. The rows a sketch draws told as
+   * written in place are not counted (they are marked as written geometries, with the keys of
+   * their fields); what the sketches draw changes `revision`
+   */
   readonly valueWrites: number;
   /** The rows of a layer (undefined for a layer that holds none) */
   table(layerId: string): RowTable | undefined;

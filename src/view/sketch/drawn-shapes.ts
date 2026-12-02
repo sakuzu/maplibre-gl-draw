@@ -64,7 +64,6 @@ import {
   patchedRowGeometry,
   placedRowGeometry,
   ROW_WRITE_GEOMETRY,
-  ROW_WRITE_VALUES,
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
@@ -551,7 +550,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       group: group.handle,
       row,
       handle: reader.refOf(group, row),
-      what: keys.length > 0 ? ROW_WRITE_GEOMETRY | ROW_WRITE_VALUES : ROW_WRITE_GEOMETRY,
+      // The fields are told by their keys, which the drawing reads; the writes of attributes
+      // (`ROW_WRITE_VALUES`) are counted from the writes of the rows of the document alone
+      // (`DrawnRows.valueWrites`), and what a sketch draws changes `revision`
+      what: ROW_WRITE_GEOMETRY,
       sameShape: !reshaped,
       from: 0,
       to: positionCount(geometry),
