@@ -152,6 +152,26 @@
       "main:added:SketchEdit{2}.featureId": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "main:added:SketchEdit{2}.kind": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "main:added:SketchEdit{2}.patch": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    },
+    "183": {
+      "main:added:FeaturesCollection.getBBox": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "main:doc:FeatureFilter": "1cba5562dc4b181c6cd28aaea4e8047541d631f7c4c64ba7e41b35d0f6f36321"
+    },
+    "184": {
+      "main:sig:FeaturesCollection.updateAll": "1dea95c89b990279bddad4e3b90a1ace15145e83fc9a5e22a306c9fe01411e7e",
+      "main:added:FeatureStyleSample": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "main:added:FeatureStyleSample.type": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "main:added:FeatureStyleSample.style": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "main:added:FeatureStyleSample.createdZoom": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    },
+    "185": {
+      "main:added:FeatureTypesCollection.getTransformFields": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    },
+    "186": {
+      "main:added:TransformInput.thirdValue": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    },
+    "187": {
+      "main:doc:FeaturesCollection": "47e73954f7cb63252459c285d4a0978f1a5869152aa4291ed3583cfc6c981e03"
     }
   }
 }

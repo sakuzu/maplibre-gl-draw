@@ -1094,7 +1094,11 @@ export interface LayerStackEntry {
  *   `operationId`. Every change of the operation but the last has `hasMoreParts: true`; the
  *   last one always arrives, also when the operation stops before it has written everything
  *   (`stopped: true`). The promise resolves with {@link EditCounts} once the last change has
- *   arrived.
+ *   arrived. Every change of the operation after the first holds what the edit wrote and
+ *   nothing else. The first one does too, unless the edit was started inside `draw.transact`:
+ *   it is then the change of that transaction, with the other writes of it (see
+ *   {@link Draw.transact}). A transaction made on the Store directly with the number of an
+ *   operation of the instance (`StoreTransactOptions.operationId`) is outside this promise.
  *
  * What a bulk edit does with the features of its target that are not there, or change while it
  * writes, is the same for every bulk edit, and written here only:
@@ -1106,8 +1110,9 @@ export interface LayerStackEntry {
  *   parts written after; nothing writes it again.
  * - A feature that is locked, or is in a locked group or layer, stays as it is and is counted
  *   (`EditCounts.lockedCount`), and the others change; so does one locked while the edit writes.
- * - The edit stops before it has written everything only when the document turns read-only or
- *   the instance is destroyed (`stopped: true`). The parts written stay.
+ * - The edit stops before it has written everything only when the document turns read-only,
+ *   when the instance is destroyed, or when the function given to `updateAll` throws or returns
+ *   what is not a patch (`stopped: true`). The parts written stay.
  *
  * The bulk edits of this client are written one at a time, in the order they were started: an
  * edit started while another is being written waits until the last change of that one has
@@ -1172,6 +1177,16 @@ export interface FeaturesCollection {
      * @param filter - Counts only the features that match every key given
      */
     count(filter?: FeatureFilter): number;
+    /**
+     * Gets the bounding box of the features, each over the extent it is drawn over (the circle
+     * of a `Circle`, the picture of an `Image`), without the features being made. Hidden
+     * features count, and sketches are not read.
+     *
+     * @param filter - Reads only the features that match every key given
+     * @returns The box as `[west, south, east, north]` in degrees, or `null` when no feature
+     *   matches or none of those that match has a position
+     */
+    getBBox(filter?: FeatureFilter): BBox | null;
     /** Whether a feature with this ID exists. */
     has(id: string): boolean;
     /**
@@ -1237,17 +1252,31 @@ export interface FeaturesCollection {
      * Writes the same patch to all the features of the target, as `update` writes it to one: a
      * bulk edit, in parts (see {@link FeaturesCollection}). A feature for which the patch changes
      * nothing is not counted as changed. As with `update`, a patch of `locked` and `visible`
-     * alone is written to the locked features too.
+     * alone is written to the locked features too. A `geometry` in the patch has as many values
+     * per position as the positions of every layer the target has features in; otherwise the
+     * edit is refused (`invalidInput`) before it writes.
+     *
+     * A function in place of the patch gives the features patches that depend on how they look
+     * (a width given in pixels of the screen is another stored width for each zoom of creation).
+     * It is not called once per feature: it is called once for the features of the target that
+     * have the same type, the same style and the same `maplibre-gl-draw:createdZoom`, when the
+     * edit first reaches one of them, and what it returns is written to all of them. `null`
+     * leaves them as they are, and they are not counted as changed. The function does not write
+     * to the document nor change the selection: such a call throws `DrawError` with the code
+     * `invalidState`. When it throws, or returns what is not a patch, the edit stops there
+     * (see {@link FeaturesCollection}): the parts written stay, and the promise rejects with
+     * what it threw, or with the code `invalidInput`.
      *
      * @param target - The features
-     * @param patch - The keys to change, the same for every feature
+     * @param patch - The keys to change, the same for every feature, or the function that
+     *   returns them for the features that look the same
      * @param options - Where the writes come from, and whether they ignore the locks
      * @returns The counts of the edit, or `null` when it is refused (read-only, or every feature
      *   is locked)
      * @throws `DrawError` (the promise rejects) with the code `invalidInput` when the target or
      *   the patch has the wrong shape; nothing changes then
      */
-    updateAll(target: FeatureTarget, patch: FeaturePatch, options?: EditOptions): Promise<EditCounts | null>;
+    updateAll(target: FeatureTarget, patch: FeaturePatch | ((sample: FeatureStyleSample) => FeaturePatch | null), options?: EditOptions): Promise<EditCounts | null>;
     /**
      * Deletes a feature.
      *
@@ -2072,7 +2101,24 @@ export interface FeaturePatch {
     locked?: boolean;
 }
 
-/** What `features.list` and `features.count` keep: every key given must match. */
+/**
+ * What the function given to `features.updateAll` reads of the features it returns one patch
+ * for: the features of the target that have the same type, the same style and the same zoom of
+ * creation.
+ */
+export interface FeatureStyleSample {
+    /** The type of the features */
+    readonly type: FeatureType;
+    /** The style of the features, as they hold it (shared: not to be changed) */
+    readonly style: Readonly<FeatureStyle>;
+    /**
+     * The zoom the features were created at (`maplibre-gl-draw:createdZoom`), or `undefined`
+     * when they hold none
+     */
+    readonly createdZoom?: number;
+}
+
+/** What `features.list`, `features.count` and `features.getBBox` keep: every key given must match. */
 export interface FeatureFilter {
     /** Only the features in this layer */
     layerId?: string;
@@ -4691,6 +4737,19 @@ export interface FeatureTypesCollection {
     /** Whether a feature type with this name was added or overridden. */
     has(name: string): boolean;
     /**
+     * Gets the fields a move, a rotation and a scaling change with the geometry of a feature, as
+     * the instance reads them when it writes one: those its type declares
+     * (`FeatureTypeDefinition.transformFields`), those of the definition that overrides its type
+     * and takes it (`appliesTo`), or those of the built-in type (the rotation and the scale of
+     * an image, the radius of a circle). When no definition of the type has an `appliesTo`, the
+     * answer is the same for every feature of the type, so one call per type is enough for any
+     * number of features.
+     *
+     * @param feature - The type, the style and the attributes of the feature
+     * @returns The fields; an object without keys when the feature has none
+     */
+    getTransformFields(feature: FeatureCandidate): TransformFields;
+    /**
      * Adds a custom feature type. The type takes every feature of its type: its `appliesTo`, if
      * it has one, is ignored.
      *
@@ -5511,6 +5570,11 @@ export interface TransformInput {
     readonly coordinates: Float64Array;
     /** The number of values of a position: 2, 3 or 4 */
     readonly valuesPerPosition: number;
+    /**
+     * What the third value of a position is: `height` or `measure` when `valuesPerPosition` is
+     * 3, `height` when it is 4 (the fourth is the measure), `undefined` when it is 2
+     */
+    readonly thirdValue?: 'height' | 'measure';
     /**
      * Where the positions of each feature start in `coordinates`, counted in positions (not in
      * numbers): those of feature `i` are positions `positionStarts[i]` to `positionStarts[i + 1]`,
