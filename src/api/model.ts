@@ -157,7 +157,11 @@ export interface Feature {
   id: string;
   /** The type */
   type: FeatureType;
-  /** The GeoJSON geometry */
+  /**
+   * The GeoJSON geometry. Its positions have as many values as the positions of its layer: two
+   * (`[longitude, latitude]`), or three or four (then the height, the measure) in a layer made
+   * with more through the `/store` entry
+   */
   geometry: Geometry;
   /** The ID of the layer it is in */
   layerId: string;
@@ -338,7 +342,11 @@ export interface DocumentGroup extends Group {
 export interface FeatureInput {
   /** The type */
   type: FeatureType;
-  /** The GeoJSON geometry */
+  /**
+   * The GeoJSON geometry. Its positions have as many values as the positions of the layer the
+   * feature goes in (see `Feature.geometry`); a geometry with another number is refused
+   * (`invalidInput`)
+   */
   geometry: Geometry;
   /** The ID; one is generated when it is left out */
   id?: string;
@@ -366,7 +374,11 @@ export interface FeatureInput {
  * type, or to change it back, delete it and create it again.
  */
 export interface FeaturePatch {
-  /** The new GeoJSON geometry */
+  /**
+   * The new GeoJSON geometry. Its positions have as many values as the positions of the layer
+   * of the feature (see `Feature.geometry`); a geometry with another number is refused
+   * (`invalidInput`)
+   */
   geometry?: Geometry;
   /** The keys of `properties` to set, or to remove with `undefined` */
   properties?: Partial<DrawProperties>;

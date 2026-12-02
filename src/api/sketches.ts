@@ -24,7 +24,7 @@ export interface VertexPlacement {
    * The position the vertex is drawn at, as `[longitude, latitude]` in degrees. The other values
    * of the positions of the feature (the height, the measure) are not given: a vertex put keeps
    * its own, and a vertex added takes the mean of those of the two vertices of the segment it is
-   * added in
+   * added in, or those of the one vertex next to it when it is added at an end of a line
    */
   readonly position: Position;
   /**
