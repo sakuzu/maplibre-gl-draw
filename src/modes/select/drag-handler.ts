@@ -199,14 +199,7 @@ export class SelectModeDragHandler {
     // Disable MapLibre's map dragging
     context.map.dragPan.disable();
     this.sketch(drag, kindOf(hitResult.type), context);
-    if (hitResult.type === 'midpoint') {
-      // For midpoint, the vertex added is drawn at afterIndex + 1 in the same part and ring
-      store.setDragState({
-        operation: 'midpoint',
-        activeVertex: { ...hitResult.vertexRef!, index: hitResult.vertexRef!.index + 1 },
-        activeFeatureId: featureId,
-      });
-    } else if (hitResult.type === 'radius' || hitResult.type === 'auxiliary') {
+    if (hitResult.type === 'radius' || hitResult.type === 'auxiliary') {
       store.setDragState({ operation: hitResult.type });
     }
   }
@@ -329,8 +322,12 @@ export class SelectModeDragHandler {
     };
   }
 
-  /** Shows what a drag shown with a sketch shows now */
+  /**
+   * Shows what a drag shown with a sketch shows now: only while it is the running drag (a listener
+   * called meanwhile may have ended it)
+   */
   private show(sketched: SketchedDrag, edit: SketchEdit): void {
+    if (this.sketched !== sketched) return;
     sketched.sketches.put({ id: sketched.sketchId, edit, writtenBy: sketched.operationId });
   }
 
@@ -472,7 +469,7 @@ export class SelectModeDragHandler {
    * Reset the state
    *
    * @param store When passed, the highlight of the following vertices (UI state) is cleared as
-   *   well. The cleanup is the same whether the drag was let go of or given up.
+   *   well: the one place it is cleared, the same whether the drag was let go of or given up.
    */
   reset(store?: EngineModeContext['store']): void {
     // Even on an abort (mode switch / a change from outside), end is delivered to the delegate

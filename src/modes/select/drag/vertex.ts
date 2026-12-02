@@ -205,11 +205,6 @@ export class VertexDrag implements SketchDrag {
     return Promise.resolve();
   }
 
-  /** The followed vertices are no longer drawn once the drag ends */
-  finish(): void {
-    this.store.setFollowedVertices?.(null);
-  }
-
   /**
    * Reads the features of the drag again: the vertices of a feature whose geometry changed are
    * followed, and a feature deleted or locked, or left without a vertex it can follow, leaves the
@@ -238,7 +233,7 @@ export class VertexDrag implements SketchDrag {
     if (!followed) return 'same';
     this.#features = kept;
     if (kept.length === 0) return 'empty';
-    this.#showState();
+    this.showState();
     return 'followed';
   }
 
@@ -262,11 +257,12 @@ export class VertexDrag implements SketchDrag {
   }
 
   /**
-   * The state of this client the drag is drawn with, as its vertices are followed: the vertex
-   * grabbed (none once it left the drag), and the vertices of the features that follow a shared
-   * vertex
+   * Shows the state of this client the drag is drawn with, from the vertices it moves now: the
+   * vertex grabbed (none once it left the drag), and the vertices of the features that follow a
+   * shared vertex. The drag shows it when it starts and each time its vertices are followed; the
+   * handler of the drag clears it when the drag ends
    */
-  #showState(): void {
+  showState(): void {
     const main = this.#features.find((entry) => entry.featureId === this.grabbed);
     const grabbed = main?.vertices.find((dragged) => dragged.grabbed);
     this.store.setDragState({
@@ -302,8 +298,8 @@ function draggedOf(feature: Feature, state: VertexState, grabbed?: VertexRef): D
 }
 
 /**
- * Start a vertex drag, and set the DragState and the followed vertices it draws from. Returns
- * null when the feature or the vertex is gone
+ * Start a vertex drag, and show the drag state and the followed vertices it is drawn with.
+ * Returns null when the feature or the vertex is gone
  */
 export function startVertexDrag(
   event: DragNormalizedEvent,
@@ -353,33 +349,19 @@ export function startVertexDrag(
   const state = startVertexMove(feature, vertexRefsToMove);
   if (!state) return null;
 
-  // Write the following vertices into the UI state so they are drawn in a style distinct from
-  // the selected vertices. They are set back to null when the drag ends.
-  store.setFollowedVertices?.(
-    sharedVertexStates.map((followerState) => ({
-      featureId: followerState.featureId,
-      vertices: followerState.vertices,
-    })),
-  );
-
-  // Set the DragState (activeVertex is the vertex the drag started from)
-  store.setDragState({
-    operation: 'vertex',
-    activeVertex: vertexRef,
-    activeFeatureId: featureId,
-  });
-
   const followers = sharedVertexStates.flatMap((followerState) => {
     const follower = store.getFeature(followerState.featureId);
     return follower ? [draggedOf(follower, followerState)] : [];
   });
-  return new VertexDrag(
+  const drag = new VertexDrag(
     'vertex',
     featureId,
     [draggedOf(feature, state, vertexRef), ...followers],
     [startLngLat.lng, startLngLat.lat],
     store,
   );
+  drag.showState();
+  return drag;
 }
 
 /**
@@ -409,7 +391,7 @@ export function startMidpointDrag(
   // ends when the drag starts, as it ended when the vertex was written then
   if (store.getVertexSelection()?.featureId === featureId) store.setSelectedVertices(null);
 
-  return new VertexDrag(
+  const drag = new VertexDrag(
     'midpoint',
     featureId,
     [
@@ -423,4 +405,6 @@ export function startMidpointDrag(
     start,
     store,
   );
+  drag.showState();
+  return drag;
 }
