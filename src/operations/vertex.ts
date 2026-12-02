@@ -24,7 +24,7 @@ import { getVertexPart } from '../shared/utils/vertex-ref.js';
 import type { Coordinate, Feature, FeatureCoordinates, VertexRef } from '../store/types.js';
 
 /**
- * The state of a vertex operation
+ * The vertices of a feature a drag of vertices moves
  *
  * @internal
  */
@@ -34,16 +34,6 @@ export interface VertexState {
   /** The array of vertex references being operated on (part number + ring number +
    * vertex index) */
   vertices: VertexRef[];
-  /** The mouse coordinate at the start */
-  startLngLat: { lng: number; lat: number };
-  /**
-   * The feature coordinates at the start
-   *
-   * Coordinates follow the convention of immutable updates (an update is always a
-   * replacement with a new array), so a reference to the coordinates at the start is
-   * enough here. It must not be rewritten.
-   */
-  initialCoordinates: FeatureCoordinates;
 }
 
 /**
@@ -223,14 +213,14 @@ export function deleteVertex(feature: Feature, ref: VertexRef): FeatureCoordinat
 }
 
 /**
- * Starts the vertex movement operation
+ * The vertices of a feature a drag of vertices moves, when each names a vertex of its geometry
+ * (null otherwise, and for none)
  *
  * @internal
  */
 export function startVertexMove(
   feature: Feature,
   vertices: readonly VertexRef[],
-  startLngLat: { lng: number; lat: number },
 ): VertexState | null {
   if (vertices.length === 0) return null;
 
@@ -292,10 +282,5 @@ export function startVertexMove(
   return {
     featureId: feature.id,
     vertices: vertices.map((r) => ({ ...r })),
-    startLngLat,
-    // Coordinates follow the convention of immutable updates (an update is always a
-    // replacement with a new array), so holding a reference from the start is enough: the
-    // contents do not change afterwards and no copy is needed
-    initialCoordinates: coordinatesOf(feature),
   };
 }

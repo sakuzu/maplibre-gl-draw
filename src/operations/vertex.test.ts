@@ -11,12 +11,21 @@ import { deleteVertex, startVertexMove, type VertexState } from './vertex.js';
 // --- Helpers ---
 
 /**
+ * The vertices a drag moves, with where the pointer and the coordinates of the feature were when
+ * it started
+ */
+type DragFrom = VertexState & {
+  readonly startLngLat: { lng: number; lat: number };
+  readonly initialCoordinates: FeatureCoordinates;
+};
+
+/**
  * The coordinates a drag of the vertices of `state` writes when the pointer moved from its start
  * to `lngLat`: each vertex at its position at the start (`initialCoordinates`) moved as the
  * pointer moved, placed on the geometry `feature` has (`placeVertices`)
  */
 function movedVertices(
-  state: VertexState,
+  state: DragFrom,
   lngLat: { lng: number; lat: number },
   feature: Feature,
 ): FeatureCoordinates {
@@ -1277,8 +1286,6 @@ describe('the copy-on-write of a vertex added and deleteVertex', () => {
 // --- startVertexMove ---
 
 describe('startVertexMove', () => {
-  const lngLat = { lng: 1, lat: 2 };
-
   describe('LineString', () => {
     it('returns a VertexState for a valid index', () => {
       const feature = makeLineString([
@@ -1286,22 +1293,16 @@ describe('startVertexMove', () => {
         [10, 10],
         [20, 20],
       ]);
-      const result = startVertexMove(
-        feature,
-        [
-          { ring: 0, index: 0 },
-          { ring: 0, index: 2 },
-        ],
-        lngLat,
-      );
+      const result = startVertexMove(feature, [
+        { ring: 0, index: 0 },
+        { ring: 0, index: 2 },
+      ]);
       expect(result).not.toBeNull();
       expect(result!.featureId).toBe('line-1');
       expect(result!.vertices).toEqual([
         { ring: 0, index: 0 },
         { ring: 0, index: 2 },
       ]);
-      expect(result!.startLngLat).toEqual(lngLat);
-      expect(result!.initialCoordinates).toEqual(coordinatesOf(feature));
     });
 
     it('returns null for an invalid index', () => {
@@ -1309,7 +1310,7 @@ describe('startVertexMove', () => {
         [0, 0],
         [10, 10],
       ]);
-      expect(startVertexMove(feature, [{ ring: 0, index: 5 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 0, index: 5 }])).toBeNull();
     });
 
     it('returns null for a negative index', () => {
@@ -1317,7 +1318,7 @@ describe('startVertexMove', () => {
         [0, 0],
         [10, 10],
       ]);
-      expect(startVertexMove(feature, [{ ring: 0, index: -1 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 0, index: -1 }])).toBeNull();
     });
 
     it('returns null for a ring other than 0', () => {
@@ -1325,7 +1326,7 @@ describe('startVertexMove', () => {
         [0, 0],
         [10, 10],
       ]);
-      expect(startVertexMove(feature, [{ ring: 1, index: 0 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 1, index: 0 }])).toBeNull();
     });
   });
 
@@ -1334,33 +1335,29 @@ describe('startVertexMove', () => {
       [0, 0],
       [10, 10],
     ]);
-    expect(startVertexMove(feature, [], lngLat)).toBeNull();
+    expect(startVertexMove(feature, [])).toBeNull();
   });
 
   describe('Point', () => {
     it('makes only ring 0 / index 0 valid', () => {
       const feature = makePoint([5, 5]);
-      const result = startVertexMove(feature, [{ ring: 0, index: 0 }], lngLat);
+      const result = startVertexMove(feature, [{ ring: 0, index: 0 }]);
       expect(result).not.toBeNull();
       expect(result!.featureId).toBe('point-1');
     });
 
     it('returns null for an index other than 0', () => {
       const feature = makePoint([5, 5]);
-      expect(startVertexMove(feature, [{ ring: 0, index: 1 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 0, index: 1 }])).toBeNull();
     });
 
     it('returns null for several indices', () => {
       const feature = makePoint([5, 5]);
       expect(
-        startVertexMove(
-          feature,
-          [
-            { ring: 0, index: 0 },
-            { ring: 0, index: 1 },
-          ],
-          lngLat,
-        ),
+        startVertexMove(feature, [
+          { ring: 0, index: 0 },
+          { ring: 0, index: 1 },
+        ]),
       ).toBeNull();
     });
   });
@@ -1373,26 +1370,26 @@ describe('startVertexMove', () => {
         [10, 10],
         [0, 0],
       ]);
-      const result = startVertexMove(feature, [{ ring: 0, index: 1 }], lngLat);
+      const result = startVertexMove(feature, [{ ring: 0, index: 1 }]);
       expect(result).not.toBeNull();
       expect(result!.vertices).toEqual([{ ring: 0, index: 1 }]);
     });
 
     it('accepts a vertex reference of an inner ring', () => {
       const feature = makePolygonWithHole();
-      const result = startVertexMove(feature, [{ ring: 1, index: 3 }], lngLat);
+      const result = startVertexMove(feature, [{ ring: 1, index: 3 }]);
       expect(result).not.toBeNull();
       expect(result!.vertices).toEqual([{ ring: 1, index: 3 }]);
     });
 
     it('returns null for an out-of-range index of an inner ring', () => {
       const feature = makePolygonWithHole();
-      expect(startVertexMove(feature, [{ ring: 1, index: 10 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 1, index: 10 }])).toBeNull();
     });
 
     it('returns null for an out-of-range ring number', () => {
       const feature = makePolygonWithHole();
-      expect(startVertexMove(feature, [{ ring: 2, index: 0 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 2, index: 0 }])).toBeNull();
     });
 
     it('returns null for an out-of-range index', () => {
@@ -1402,7 +1399,7 @@ describe('startVertexMove', () => {
         [10, 10],
         [0, 0],
       ]);
-      expect(startVertexMove(feature, [{ ring: 0, index: 10 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 0, index: 10 }])).toBeNull();
     });
 
     it('returns null for an empty ring', () => {
@@ -1417,7 +1414,7 @@ describe('startVertexMove', () => {
         visible: true,
         style: {},
       };
-      expect(startVertexMove(feature, [{ ring: 0, index: 0 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 0, index: 0 }])).toBeNull();
     });
   });
 
@@ -1434,21 +1431,8 @@ describe('startVertexMove', () => {
         visible: true,
         style: {},
       };
-      expect(startVertexMove(feature, [{ ring: 0, index: 0 }], lngLat)).toBeNull();
+      expect(startVertexMove(feature, [{ ring: 0, index: 0 }])).toBeNull();
     });
-  });
-
-  it('makes initialCoordinates a reference to the original coordinates (it does not copy them)', () => {
-    const coords: Coordinate[] = [
-      [0, 0],
-      [10, 10],
-    ];
-    const feature = makeLineString(coords);
-    const result = startVertexMove(feature, [{ ring: 0, index: 0 }], lngLat);
-    expect(result).not.toBeNull();
-    // Coordinates follow the convention of immutable updates, so a reference is enough
-    // for the snapshot at the start
-    expect(result!.initialCoordinates).toBe(coordinatesOf(feature));
   });
 
   it('makes vertices a copy of the original array', () => {
@@ -1457,7 +1441,7 @@ describe('startVertexMove', () => {
       [10, 10],
     ]);
     const refs = [{ ring: 0, index: 0 }];
-    const result = startVertexMove(feature, refs, lngLat);
+    const result = startVertexMove(feature, refs);
     refs.push({ ring: 0, index: 999 });
     expect(result!.vertices).toEqual([{ ring: 0, index: 0 }]);
   });
@@ -1468,7 +1452,7 @@ describe('startVertexMove', () => {
       [10, 10],
     ]);
     const refs = [{ ring: 0, index: 0 }];
-    const result = startVertexMove(feature, refs, lngLat);
+    const result = startVertexMove(feature, refs);
     refs[0].index = 1;
     expect(result!.vertices).toEqual([{ ring: 0, index: 0 }]);
   });

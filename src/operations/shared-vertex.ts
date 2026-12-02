@@ -229,9 +229,8 @@ export function collectSharedVertexMoves(params: {
   spatialIndex: SpatialIndex;
   feature: Feature;
   vertexRefs: readonly VertexRef[];
-  startLngLat: { lng: number; lat: number };
 }): SharedVertexMoves {
-  const { store, spatialIndex, feature, vertexRefs, startLngLat } = params;
+  const { store, spatialIndex, feature, vertexRefs } = params;
 
   const targets = resolveVertexCoordinates(feature, vertexRefs);
   const mainRefs = vertexRefs.map((ref) => ({ ...ref }));
@@ -263,7 +262,7 @@ export function collectSharedVertexMoves(params: {
     const refs = findVertexRefsAt(candidate, targets);
     if (refs.length === 0) continue;
 
-    const state = startVertexMove(candidate, refs, startLngLat);
+    const state = startVertexMove(candidate, refs);
     if (state) followers.push(state);
   }
 

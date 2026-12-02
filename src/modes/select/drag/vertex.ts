@@ -332,13 +332,12 @@ export function startVertexDrag(
       spatialIndex,
       feature,
       vertexRefs: vertexRefsToMove,
-      startLngLat,
     });
     vertexRefsToMove = shared.mainRefs;
     sharedVertexStates = shared.followers;
   }
 
-  const state = startVertexMove(feature, vertexRefsToMove, startLngLat);
+  const state = startVertexMove(feature, vertexRefsToMove);
   if (!state) return null;
 
   // Write the following vertices into the UI state so they are drawn in a style distinct from

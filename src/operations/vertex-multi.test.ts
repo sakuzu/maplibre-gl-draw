@@ -99,10 +99,23 @@ function moveVertices(
   refs: VertexRef[],
   delta: { lng: number; lat: number },
 ): FeatureCoordinates {
-  const state = startVertexMove(feature, refs, START);
+  const state = startVertexMove(feature, refs);
   expect(state).not.toBeNull();
-  return movedVertices(state as VertexState, delta, feature);
+  return movedVertices(
+    { ...(state as VertexState), startLngLat: START, initialCoordinates: coordinatesOf(feature) },
+    delta,
+    feature,
+  );
 }
+
+/**
+ * The vertices a drag moves, with where the pointer and the coordinates of the feature were when
+ * it started
+ */
+type DragFrom = VertexState & {
+  readonly startLngLat: { lng: number; lat: number };
+  readonly initialCoordinates: FeatureCoordinates;
+};
 
 /**
  * The coordinates a drag of the vertices of `state` writes when the pointer moved from its start
@@ -110,7 +123,7 @@ function moveVertices(
  * pointer moved, placed on the geometry `feature` has
  */
 function movedVertices(
-  state: VertexState,
+  state: DragFrom,
   lngLat: { lng: number; lat: number },
   feature: Feature,
 ): FeatureCoordinates {
@@ -268,9 +281,9 @@ describe('vertex operations on a MultiLineString', () => {
 
   it('makes startVertexMove refuse an out-of-range part or a ring other than 0', () => {
     const feature = makeMultiLineString();
-    expect(startVertexMove(feature, [{ part: 2, ring: 0, index: 0 }], START)).toBeNull();
-    expect(startVertexMove(feature, [{ part: 0, ring: 1, index: 0 }], START)).toBeNull();
-    expect(startVertexMove(feature, [{ part: 0, ring: 0, index: 3 }], START)).toBeNull();
+    expect(startVertexMove(feature, [{ part: 2, ring: 0, index: 0 }])).toBeNull();
+    expect(startVertexMove(feature, [{ part: 0, ring: 1, index: 0 }])).toBeNull();
+    expect(startVertexMove(feature, [{ part: 0, ring: 0, index: 3 }])).toBeNull();
   });
 
   it('adds a vertex to the given part (the indices of the other parts do not shift)', () => {
@@ -461,9 +474,9 @@ describe('vertex operations on a MultiPolygon', () => {
 
   it('makes startVertexMove refuse an out-of-range part, ring or index', () => {
     const feature = makeMultiPolygon();
-    expect(startVertexMove(feature, [{ part: 2, ring: 0, index: 0 }], START)).toBeNull();
-    expect(startVertexMove(feature, [{ part: 1, ring: 1, index: 0 }], START)).toBeNull();
-    expect(startVertexMove(feature, [{ part: 0, ring: 1, index: 5 }], START)).toBeNull();
+    expect(startVertexMove(feature, [{ part: 2, ring: 0, index: 0 }])).toBeNull();
+    expect(startVertexMove(feature, [{ part: 1, ring: 1, index: 0 }])).toBeNull();
+    expect(startVertexMove(feature, [{ part: 0, ring: 1, index: 5 }])).toBeNull();
   });
 });
 
@@ -504,9 +517,9 @@ describe('vertex operations on a MultiPoint', () => {
 
   it('makes startVertexMove refuse a reference whose ring / index is not 0', () => {
     const feature = makeMultiPoint();
-    expect(startVertexMove(feature, [{ part: 0, ring: 1, index: 0 }], START)).toBeNull();
-    expect(startVertexMove(feature, [{ part: 0, ring: 0, index: 1 }], START)).toBeNull();
-    expect(startVertexMove(feature, [{ part: 3, ring: 0, index: 0 }], START)).toBeNull();
+    expect(startVertexMove(feature, [{ part: 0, ring: 1, index: 0 }])).toBeNull();
+    expect(startVertexMove(feature, [{ part: 0, ring: 0, index: 1 }])).toBeNull();
+    expect(startVertexMove(feature, [{ part: 3, ring: 0, index: 0 }])).toBeNull();
   });
 
   it('makes deleting a vertex remove the part', () => {
@@ -547,7 +560,7 @@ describe('only part 0 is valid for a single geometry', () => {
       [0, 0],
       [10, 10],
     ] as Coordinate[]);
-    const state: VertexState = {
+    const state: DragFrom = {
       featureId: feature.id,
       vertices: [{ part: 1, ring: 0, index: 0 }],
       startLngLat: START,
@@ -569,7 +582,7 @@ describe('only part 0 is valid for a single geometry', () => {
         [0, 0],
       ],
     ] as Coordinate[][]);
-    const state: VertexState = {
+    const state: DragFrom = {
       featureId: feature.id,
       vertices: [{ part: 1, ring: 0, index: 1 }],
       startLngLat: START,
@@ -625,14 +638,14 @@ describe('only part 0 is valid for a single geometry', () => {
       ],
     ] as Coordinate[][]);
 
-    expect(startVertexMove(point, [{ part: 1, ring: 0, index: 0 }], START)).toBeNull();
-    expect(startVertexMove(line, [{ part: 1, ring: 0, index: 0 }], START)).toBeNull();
-    expect(startVertexMove(polygon, [{ part: 1, ring: 0, index: 0 }], START)).toBeNull();
+    expect(startVertexMove(point, [{ part: 1, ring: 0, index: 0 }])).toBeNull();
+    expect(startVertexMove(line, [{ part: 1, ring: 0, index: 0 }])).toBeNull();
+    expect(startVertexMove(polygon, [{ part: 1, ring: 0, index: 0 }])).toBeNull();
 
     // With part omitted or 0 it is valid as before
-    expect(startVertexMove(point, [{ ring: 0, index: 0 }], START)).not.toBeNull();
-    expect(startVertexMove(line, [{ part: 0, ring: 0, index: 0 }], START)).not.toBeNull();
-    expect(startVertexMove(polygon, [{ ring: 0, index: 0 }], START)).not.toBeNull();
+    expect(startVertexMove(point, [{ ring: 0, index: 0 }])).not.toBeNull();
+    expect(startVertexMove(line, [{ part: 0, ring: 0, index: 0 }])).not.toBeNull();
+    expect(startVertexMove(polygon, [{ ring: 0, index: 0 }])).not.toBeNull();
   });
 });
 
