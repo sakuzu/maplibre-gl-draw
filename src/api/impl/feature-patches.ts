@@ -10,7 +10,11 @@
 
 import type { FeaturePatches } from '../../modes/handler.js';
 import { patchUpdates } from '../../shared/utils/feature-patch.js';
-import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
+import type {
+  DocumentAccess,
+  DocumentTables,
+  InstanceDocument,
+} from '../../store/document-access.js';
 import type { Feature as StoredFeature } from '../../store/types.js';
 import type { FeaturePatch } from '../model.js';
 import { describeGeometryProblem } from './import-export/geometry-validation.js';
@@ -50,25 +54,45 @@ export function checkPatchFields(patch: FeaturePatch): void {
 }
 
 /**
- * Checks a patch for a feature, making nothing; throws DrawError on a wrong patch
+ * The number of values of the positions of a layer, which the geometries of its features have
+ * (two for a layer that is not there)
  *
  * @internal
  */
-export function checkPatch(feature: StoredFeature, patch: FeaturePatch): void {
+export function valuesPerPositionOf(store: DocumentTables, layerId: string): number {
+  return store.getTables().getValuesPerPosition(layerId) ?? 2;
+}
+
+/**
+ * Checks a patch for a feature, making nothing; throws DrawError on a wrong patch. Its geometry
+ * has positions of as many values as those of the layer of the feature (`valuesPerPosition`)
+ *
+ * @internal
+ */
+export function checkPatch(
+  feature: StoredFeature,
+  patch: FeaturePatch,
+  valuesPerPosition: number,
+): void {
   checkPatchFields(patch);
   if (patch.geometry !== undefined) {
-    const problem = describeGeometryProblem(feature.type, patch.geometry);
+    const problem = describeGeometryProblem(feature.type, patch.geometry, valuesPerPosition);
     if (problem) throw invalidInput(`The patch has ${problem}`);
   }
 }
 
 /**
- * Checks a patch and builds the updates of the Store; throws DrawError on a wrong patch
+ * Checks a patch (`checkPatch`) and builds the updates of the Store; throws DrawError on a wrong
+ * patch
  *
  * @internal
  */
-export function preparePatch(feature: StoredFeature, patch: FeaturePatch): Partial<StoredFeature> {
-  checkPatch(feature, patch);
+export function preparePatch(
+  feature: StoredFeature,
+  patch: FeaturePatch,
+  valuesPerPosition: number,
+): Partial<StoredFeature> {
+  checkPatch(feature, patch, valuesPerPosition);
   return patchUpdates(feature, patch);
 }
 
@@ -82,11 +106,11 @@ export function preparePatch(feature: StoredFeature, patch: FeaturePatch): Parti
  * @internal
  */
 export function writePatch(
-  store: DocumentAccess,
+  store: DocumentAccess & DocumentTables,
   feature: StoredFeature,
   patch: FeaturePatch,
 ): StoredFeature | null {
-  const updates = preparePatch(feature, patch);
+  const updates = preparePatch(feature, patch, valuesPerPositionOf(store, feature.layerId));
   if (store.isReadOnly()) return null;
   if (featureLocked(store, feature) && !onlyLockOrVisibility(patch)) return null;
   if (!store.updateFeature(feature.id, updates)) return null;
@@ -102,7 +126,8 @@ export function writePatch(
  */
 export function createFeaturePatches(store: InstanceDocument): FeaturePatches {
   return {
-    check: checkPatch,
+    check: (feature, patch) =>
+      checkPatch(feature, patch, valuesPerPositionOf(store, feature.layerId)),
     write(featureIds, patchOf, { operationId }) {
       // The edit is applied before the transaction opens, and each patch is made from (and checked
       // on) the feature the edit leaves, before anything is written
@@ -113,7 +138,7 @@ export function createFeaturePatches(store: InstanceDocument): FeaturePatches {
         const feature = store.getFeature(id);
         const patch = feature ? patchOf(feature) : null;
         if (!feature || !patch) continue;
-        checkPatch(feature, patch);
+        checkPatch(feature, patch, valuesPerPositionOf(store, feature.layerId));
         writes.push({ feature, patch });
       }
       if (writes.length === 0) return 0;

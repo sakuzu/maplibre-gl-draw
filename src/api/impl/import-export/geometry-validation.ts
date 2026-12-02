@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Validation of feature coordinates at the import boundary
+ * Validation of feature coordinates at the import boundary and at the writes of features
  *
  * Both imports (the native format and GeoJSON) check coordinates with the same rules before
  * anything is written, so that malformed geometry never reaches the store, the spatial index
- * or the renderers. The rules follow docs/reference/data-format.md.
+ * or the renderers. The rules follow docs/reference/data-format.md. The imports take positions
+ * of two values; the writes of features (`features.create`, `features.update` and the writes of
+ * the drags) take positions of as many values as those of the layer of the feature, the number
+ * the rows of the layer take.
  */
 
 import { builtInGeometryKind } from '../../../shared/utils/coordinates.js';
@@ -30,29 +33,27 @@ export const COORDINATE_DEPTH: Readonly<Record<string, number>> = deepFreeze({
   MultiPolygon: 3,
 });
 
-/** Whether the value is a position of two finite numbers */
-function isPosition(value: unknown): value is Coordinate {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    typeof value[0] === 'number' &&
-    Number.isFinite(value[0]) &&
-    typeof value[1] === 'number' &&
-    Number.isFinite(value[1])
-  );
+/** Whether the value is a position of `n` finite numbers */
+function isPosition(value: unknown, n: number): value is Coordinate {
+  if (!Array.isArray(value) || value.length !== n) return false;
+  for (let k = 0; k < n; k++) {
+    const v = value[k];
+    if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+  }
+  return true;
 }
 
 /**
  * Returns the nesting depth of well-formed coordinates, or -1 when they are malformed
  * (a non-finite number, an empty array or irregular nesting)
  */
-function coordinateDepth(value: unknown): number {
-  if (isPosition(value)) return 0;
+function coordinateDepth(value: unknown, n: number): number {
+  if (isPosition(value, n)) return 0;
   if (!Array.isArray(value) || value.length === 0) return -1;
-  const depth = coordinateDepth(value[0]);
+  const depth = coordinateDepth(value[0], n);
   if (depth < 0) return -1;
   for (let i = 1; i < value.length; i++) {
-    if (coordinateDepth(value[i]) !== depth) return -1;
+    if (coordinateDepth(value[i], n) !== depth) return -1;
   }
   return depth + 1;
 }
@@ -90,17 +91,23 @@ function polygonProblem(rings: Coordinate[][]): string | null {
  * Returns why the coordinates cannot be used for a feature of the type, or null when they
  * can
  *
- * Every position must be two finite numbers, and no array may be empty. A built-in type
- * must have its nesting depth, a line has at least two positions, and a ring at least four
- * with the first and the last equal. A custom type may use any regular depth.
+ * Every position must be `valuesPerPosition` finite numbers, and no array may be empty. A
+ * built-in type must have its nesting depth, a line has at least two positions, and a ring at
+ * least four with the first and the last equal. A custom type may use any regular depth.
  *
  * @param type - the feature type
  * @param coordinates - the coordinates to check
+ * @param valuesPerPosition - the number of values of each position: two for the imports, that of
+ *   the positions of the layer for the writes of features
  * @returns a short phrase that reads after "has" (for example "malformed coordinates"), or
  *   null
  */
-export function describeCoordinateProblem(type: string, coordinates: unknown): string | null {
-  const depth = coordinateDepth(coordinates);
+export function describeCoordinateProblem(
+  type: string,
+  coordinates: unknown,
+  valuesPerPosition = 2,
+): string | null {
+  const depth = coordinateDepth(coordinates, valuesPerPosition);
   if (depth < 0) return 'malformed coordinates';
   const expected = COORDINATE_DEPTH[type];
   if (expected !== undefined && depth !== expected) {
@@ -143,9 +150,15 @@ const GEOMETRY_KINDS: ReadonlySet<string> = new Set([
  *
  * @param type - the feature type
  * @param geometry - the geometry to check
+ * @param valuesPerPosition - the number of values of each position (see
+ *   {@link describeCoordinateProblem})
  * @returns a short phrase that reads after "has", or null
  */
-export function describeGeometryProblem(type: string, geometry: unknown): string | null {
+export function describeGeometryProblem(
+  type: string,
+  geometry: unknown,
+  valuesPerPosition = 2,
+): string | null {
   if (typeof geometry !== 'object' || geometry === null || Array.isArray(geometry)) {
     return 'no geometry object';
   }
@@ -157,6 +170,6 @@ export function describeGeometryProblem(type: string, geometry: unknown): string
   if (expected !== undefined && kind !== expected) {
     return `a ${kind} geometry that does not match the type ${type}`;
   }
-  const problem = describeCoordinateProblem(kind, coordinates);
+  const problem = describeCoordinateProblem(kind, coordinates, valuesPerPosition);
   return problem ? `a ${kind} geometry with ${problem}` : null;
 }

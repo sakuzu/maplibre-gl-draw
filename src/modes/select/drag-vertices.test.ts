@@ -542,6 +542,100 @@ describe('a drag of a midpoint', () => {
   });
 });
 
+/** The layers of more than two values, and the values past the longitude and the latitude */
+const LAYERS_WITH_VALUES: {
+  name: string;
+  valuesPerPosition: 3 | 4;
+  thirdValue?: 'measure';
+  values: (n: number) => number[];
+}[] = [
+  { name: 'heights', valuesPerPosition: 3, values: (n) => [10 * n] },
+  { name: 'measures', valuesPerPosition: 3, thirdValue: 'measure', values: (n) => [n / 2] },
+  { name: 'heights and measures', valuesPerPosition: 4, values: (n) => [10 * n, 100 * n] },
+];
+
+for (const kind of LAYERS_WITH_VALUES) {
+  describe(`a drag of a vertex or a midpoint of a layer with ${kind.name}`, () => {
+    /** A position with the values of the layer */
+    const at = (x: number, y: number, n: number) => [x, y, ...kind.values(n)];
+    /** The values of the layer of a position whose values are the means of two */
+    const mean = (x: number, y: number, a: number, b: number) => [
+      x,
+      y,
+      ...kind.values(a).map((v, k) => (v + kind.values(b)[k]) / 2),
+    ];
+
+    beforeEach(() => {
+      rows.createLayer(
+        {
+          id: 'v',
+          name: 'v',
+          visible: true,
+          locked: false,
+          opacity: 1,
+          styleRule: undefined,
+          metadata: undefined,
+        },
+        {
+          valuesPerPosition: kind.valuesPerPosition,
+          ...(kind.thirdValue && { thirdValue: kind.thirdValue }),
+        },
+      );
+      store.createFeature({
+        ...feature('lv', {
+          type: 'LineString',
+          coordinates: [at(0, 0, 1), at(10, 0, 2), at(20, 0, 4)],
+        }),
+        layerId: 'v',
+      });
+    });
+
+    it('draws and writes a vertex moved with its own values', () => {
+      grab('lv', { ring: 0, index: 1 }, [10, 0]);
+      handler.updateDrag(dragEvent(12, 3, [10, 0]));
+      const expected = {
+        type: 'LineString',
+        coordinates: [at(0, 0, 1), at(12, 3, 2), at(20, 0, 4)],
+      };
+      expect(drawnOf('lv')).toEqual(expected);
+      handler.endDrag(context);
+      expect(changes).toHaveLength(1);
+      expect(documentOf('lv')).toEqual(expected);
+    });
+
+    it('draws and writes the vertex a midpoint adds with the means of the segment', () => {
+      grabMidpoint('lv', { ring: 0, index: 1 }, [15, 0]);
+      handler.updateDrag(dragEvent(16, 2, [15, 0]));
+      const expected = {
+        type: 'LineString',
+        coordinates: [at(0, 0, 1), at(10, 0, 2), mean(16, 2, 2, 4), at(20, 0, 4)],
+      };
+      expect(drawnOf('lv')).toEqual(expected);
+      handler.endDrag(context);
+      expect(changes).toHaveLength(1);
+      expect(documentOf('lv')).toEqual(expected);
+    });
+
+    it('adds the vertex of the closing segment of a ring with the means of its ends', () => {
+      const ring = [at(0, 0, 1), at(10, 0, 2), at(10, 10, 3), at(0, 10, 5), at(0, 0, 1)];
+      store.createFeature({
+        ...feature('sv', { type: 'Polygon', coordinates: [ring] }),
+        layerId: 'v',
+      });
+      grabMidpoint('sv', { ring: 0, index: 3 }, [0, 5]);
+      handler.updateDrag(dragEvent(-2, 5, [0, 5]));
+      const expected = {
+        type: 'Polygon',
+        coordinates: [[...ring.slice(0, 4), mean(-2, 5, 5, 1), ring[4]]],
+      };
+      expect(drawnOf('sv')).toEqual(expected);
+      handler.endDrag(context);
+      expect(changes).toHaveLength(1);
+      expect(documentOf('sv')).toEqual(expected);
+    });
+  });
+}
+
 describe('a drag of a shared vertex', () => {
   beforeEach(() => {
     store.createFeature(square('a', 0, 0));

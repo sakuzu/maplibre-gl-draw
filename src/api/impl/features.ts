@@ -52,7 +52,12 @@ import type {
 import type { RuntimeOptions } from '../options.js';
 import type { BulkEdits } from './bulk-edits.js';
 import { OVERRIDABLE_TYPES } from './extensions.js';
-import { checkPatchFields, preparePatch, writePatch } from './feature-patches.js';
+import {
+  checkPatchFields,
+  preparePatch,
+  valuesPerPositionOf,
+  writePatch,
+} from './feature-patches.js';
 import { applyResult } from './geometry/apply.js';
 import { runBuffer } from './geometry/buffer.js';
 import { runSplit } from './geometry/split.js';
@@ -408,7 +413,12 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
         const feature = requireToWrite((entry as { id: unknown }).id);
         if (seen.has(feature.id)) throw invalidInput(`The ID ${feature.id} is given twice`);
         seen.add(feature.id);
-        return { feature, patch: entry.patch, updates: preparePatch(feature, entry.patch) };
+        const updates = preparePatch(
+          feature,
+          entry.patch,
+          valuesPerPositionOf(store, feature.layerId),
+        );
+        return { feature, patch: entry.patch, updates };
       });
       if (store.isReadOnly()) return null;
       const refused = prepared.some(
@@ -752,7 +762,11 @@ function prepareFeature(
   if (typeof input.type !== 'string' || input.type === '') {
     throw invalidInput('type must be a non-empty string');
   }
-  const geometryProblem = describeGeometryProblem(input.type, input.geometry);
+  const geometryProblem = describeGeometryProblem(
+    input.type,
+    input.geometry,
+    valuesPerPositionOf(store, layerOfInput(deps, input)),
+  );
   if (geometryProblem) throw invalidInput(`The input has ${geometryProblem}`);
   if (input.properties !== undefined && !isRecord(input.properties)) {
     throw invalidInput('properties must be an object');
@@ -815,6 +829,21 @@ function prepareFeature(
     visible: input.visible ?? true,
     locked: input.locked ?? false,
   };
+}
+
+/**
+ * The ID of the layer an input of a feature goes in, as `prepareFeature` reads it (the layer
+ * given, that of the group given, or the active layer), without checking it: its geometry is
+ * checked with the number of values of the positions of that layer, before the layer and the
+ * group are (a layer that is not there checks positions of two values)
+ */
+function layerOfInput(deps: ResourceDeps, input: FeatureInput): string {
+  if (typeof input.layerId === 'string') return input.layerId;
+  if (typeof input.groupId === 'string') {
+    const group = deps.store.getGroup(input.groupId);
+    if (group) return group.layerId;
+  }
+  return deps.getActiveLayerId();
 }
 
 /**
