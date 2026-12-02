@@ -143,22 +143,28 @@ const PLACEMENTS: VertexPlacement[] = Object.entries(PLACES).flatMap(([featureId
 );
 
 /** A document of the features, and the reader of its rows */
-function documentOf(): {
+function documentOf(
+  features: readonly Feature[] = FEATURES,
+  valuesPerPosition: 2 | 3 = 2,
+): {
   store: InstanceDocument;
   reader: DrawnRows;
   edits: ReturnType<typeof createTestEdits>['edits'];
 } {
-  const { store, edits } = createTestEdits();
-  store.createLayer({
-    id: LAYER,
-    name: LAYER,
-    visible: true,
-    locked: false,
-    opacity: 1,
-    styleRule: undefined,
-    metadata: undefined,
-  });
-  for (const f of FEATURES) store.createFeature(f);
+  const { store, rows, edits } = createTestEdits();
+  rows.createLayer(
+    {
+      id: LAYER,
+      name: LAYER,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      styleRule: undefined,
+      metadata: undefined,
+    } as Parameters<typeof rows.createLayer>[0],
+    { valuesPerPosition },
+  );
+  for (const f of features) store.createFeature(f);
   const reader = drawnRowsOf(store.getTables());
   if (!reader) throw new Error('the document has no rows');
   return { store, reader, edits };
@@ -203,6 +209,45 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
       // The document is as it was
       expect(store.getFeature(f.id)?.geometry, f.id).toEqual(f.geometry);
     }
+  });
+
+  it('give a line of a layer with heights as the drag writes it: a vertex moved keeps its height', () => {
+    const line = feature('ln3', {
+      type: 'LineString',
+      coordinates: [
+        [139.71, 35.64, 10],
+        [139.72, 35.645, 20],
+        [139.73, 35.64, 30],
+      ],
+    });
+    const places: Omit<VertexPlacement, 'featureId'>[] = [
+      { vertex: { ring: 0, index: 1 }, position: [139.725, 35.65] },
+    ];
+    const { store, reader } = documentOf([line], 3);
+    const sketches = new Sketches(NO_LOCKS.membersOf);
+    const shapes = testDrawnShapes(sketches);
+    const drawn = shapes.rows(reader);
+    sketches.put({
+      id: 's',
+      edit: {
+        kind: 'placeVertices',
+        vertices: places.map((place) => ({ featureId: 'ln3', ...place })),
+      },
+    });
+    const twin = documentOf([line], 3);
+    twin.store.updateFeature('ln3', { geometry: placeVertices(line.geometry, places) });
+
+    const written = [
+      [139.71, 35.64, 10],
+      [139.725, 35.65, 20],
+      [139.73, 35.64, 30],
+    ];
+    expect(positionsOf(twin.reader, 'ln3')).toEqual(written);
+    expect(positionsOf(drawn, 'ln3')).toEqual(written);
+    expect(shapes.over(store.getFeature('ln3'))?.geometry).toEqual({
+      type: 'LineString',
+      coordinates: written,
+    });
   });
 
   it('place the vertices on the geometry the document holds at every draw', () => {
