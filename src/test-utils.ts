@@ -21,6 +21,7 @@ import { createDrawOnEngine } from './api/impl/create-draw.js';
 import { createDocumentAccess } from './api/impl/document-access.js';
 import type { Engine } from './api/impl/engine.js';
 import { connectSketchWrites, createEngine } from './api/impl/engine.js';
+import { createFeaturePatches } from './api/impl/feature-patches.js';
 import {
   FEATURE_FIELDS,
   featuresOfValues,
@@ -29,11 +30,7 @@ import {
   PROPERTY_FIELD,
   updatedRowFields,
 } from './api/impl/feature-rows.js';
-import {
-  createFeaturePatches,
-  createFeatures,
-  createTransformStarter,
-} from './api/impl/features.js';
+import { createFeatures, createTransformStarter } from './api/impl/features.js';
 import { createGroups } from './api/impl/groups.js';
 import { createHidden } from './api/impl/hidden.js';
 import { bridgeMode, createInputRoute } from './api/impl/input.js';

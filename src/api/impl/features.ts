@@ -8,7 +8,6 @@
 import type { Position } from 'geojson';
 import { differenceAll, intersectionAll, unionAll } from '../../geometry/boolean.js';
 import type { AreaCoordinates, MultiPolygonCoordinates } from '../../geometry/types.js';
-import type { FeaturePatches } from '../../modes/handler.js';
 import { startFeatureDeletion } from '../../operations/bulk-deletion.js';
 import { createDuplicateWork } from '../../operations/bulk-duplicate.js';
 import {
@@ -24,13 +23,9 @@ import { drawPropertyKey } from '../../shared/properties.js';
 import type { FieldsResolver, RegisteredType } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
-import { mergedRecord, patchUpdates } from '../../shared/utils/feature-patch.js';
+import { mergedRecord } from '../../shared/utils/feature-patch.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
-import type {
-  DocumentAccess,
-  FeatureMatch,
-  InstanceDocument,
-} from '../../store/document-access.js';
+import type { DocumentAccess, FeatureMatch } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type {
   Feature as StoredFeature,
@@ -57,6 +52,7 @@ import type {
 import type { RuntimeOptions } from '../options.js';
 import type { BulkEdits } from './bulk-edits.js';
 import { OVERRIDABLE_TYPES } from './extensions.js';
+import { checkPatchFields, preparePatch, writePatch } from './feature-patches.js';
 import { applyResult } from './geometry/apply.js';
 import { runBuffer } from './geometry/buffer.js';
 import { runSplit } from './geometry/split.js';
@@ -101,7 +97,6 @@ const INPUT_KEYS = [
   'visible',
   'locked',
 ] as const;
-const PATCH_KEYS = ['geometry', 'properties', 'style', 'visible', 'locked'] as const;
 const FILTER_KEYS = ['layerId', 'groupId', 'type', 'visible', 'shown', 'locked', 'bbox'] as const;
 
 /** The most features a list returns at once */
@@ -835,23 +830,12 @@ function requireImageSize(properties: Record<string, unknown>): void {
 }
 
 /**
- * Checks a patch that is written to many features, as `preparePatch` checks one for a feature,
- * the geometry aside (it is checked against the types of the features); throws DrawError on a
- * wrong patch
+ * Checks a patch that is written to many features, as `checkPatch` checks one for a feature, the
+ * geometry aside (it is checked against the types of the features); throws DrawError on a wrong
+ * patch
  */
 function checkSamePatch(patch: FeaturePatch): SamePatch {
-  requireRecord(patch, 'The patch');
-  const record = patch as unknown as Record<string, unknown>;
-  onlyKeys(record, PATCH_KEYS, 'The patch');
-  optionalBoolean(record, 'visible');
-  optionalBoolean(record, 'locked');
-  if (patch.properties !== undefined && !isRecord(patch.properties)) {
-    throw invalidInput('properties must be an object');
-  }
-  if (patch.style !== undefined) {
-    const problem = describeStyleProblem(patch.style);
-    if (problem) throw invalidInput(`The patch has ${problem}`);
-  }
+  checkPatchFields(patch);
   const checked: {
     -readonly [K in keyof SamePatch]: SamePatch[K];
   } = {};
@@ -868,93 +852,6 @@ function editOptionsOf(options: DuplicateOptions | undefined): EditOptions | und
   if (options === undefined) return undefined;
   const { offset: _offset, ...rest } = options;
   return rest;
-}
-
-/**
- * Writes a patch to a feature as `features.update` writes it: checked (DrawError on a wrong
- * patch), and not written in read-only, nor to a locked feature unless the patch only changes
- * its lock or its visibility. What reads the feature to write it applies the edit being written
- * in parts to it first
- *
- * @returns The feature written, or null when nothing was written
- * @internal
- */
-export function writePatch(
-  store: DocumentAccess,
-  feature: StoredFeature,
-  patch: FeaturePatch,
-): StoredFeature | null {
-  const updates = preparePatch(feature, patch);
-  if (store.isReadOnly()) return null;
-  if (featureLocked(store, feature) && !onlyLockOrVisibility(patch)) return null;
-  if (!store.updateFeature(feature.id, updates)) return null;
-  return store.getFeature(feature.id) ?? null;
-}
-
-/**
- * What writes patches to features as `features.update` writes them (`writePatch`), as the
- * operation of a number given: what the drags of vertices and of handles write with when they are
- * let go of
- *
- * @internal
- */
-export function createFeaturePatches(store: InstanceDocument): FeaturePatches {
-  return {
-    check(feature, patch) {
-      preparePatch(feature, patch);
-    },
-    write(featureIds, patchOf, { operationId }) {
-      // The edit is applied before the transaction opens, and each patch is made from (and checked
-      // on) the feature the edit leaves, before anything is written
-      const ids = [...featureIds];
-      for (const id of ids) store.applyEditFirst?.(id);
-      const writes: { feature: StoredFeature; patch: FeaturePatch }[] = [];
-      for (const id of ids) {
-        const feature = store.getFeature(id);
-        const patch = feature ? patchOf(feature) : null;
-        if (!feature || !patch) continue;
-        preparePatch(feature, patch);
-        writes.push({ feature, patch });
-      }
-      if (writes.length === 0) return 0;
-      return store.transact(
-        () => {
-          let written = 0;
-          for (const { feature, patch } of writes) {
-            if (writePatch(store, feature, patch)) written += 1;
-          }
-          return written;
-        },
-        undefined,
-        { operationId },
-      );
-    },
-  };
-}
-
-/**
- * Checks a patch and builds the updates of the Store; throws DrawError on a wrong patch
- *
- * @internal
- */
-export function preparePatch(feature: StoredFeature, patch: FeaturePatch): Partial<StoredFeature> {
-  requireRecord(patch, 'The patch');
-  const record = patch as unknown as Record<string, unknown>;
-  onlyKeys(record, PATCH_KEYS, 'The patch');
-  optionalBoolean(record, 'visible');
-  optionalBoolean(record, 'locked');
-  if (patch.geometry !== undefined) {
-    const problem = describeGeometryProblem(feature.type, patch.geometry);
-    if (problem) throw invalidInput(`The patch has ${problem}`);
-  }
-  if (patch.properties !== undefined && !isRecord(patch.properties)) {
-    throw invalidInput('properties must be an object');
-  }
-  if (patch.style !== undefined) {
-    const problem = describeStyleProblem(patch.style);
-    if (problem) throw invalidInput(`The patch has ${problem}`);
-  }
-  return patchUpdates(feature, patch);
 }
 
 /** A copy without the keys whose value is undefined */
