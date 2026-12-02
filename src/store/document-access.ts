@@ -162,7 +162,10 @@ export interface ClientStateAccess {
    * back as it is. The set keeps the IDs it was given whatever is deleted afterwards
    */
   featureSetOf(ids: Iterable<string> | IdSet): IdSet;
-  /** The features of rows as a set of them, in the order given, each once */
+  /**
+   * The features of rows as a set of them, in the order given, each once. The set keeps the
+   * references given when none repeats: they are not to be written afterwards
+   */
   featureSetOfRows(refs: Int32Array): IdSet;
   /**
    * The set of features without those that cannot be seen (their own visible flag, that of their

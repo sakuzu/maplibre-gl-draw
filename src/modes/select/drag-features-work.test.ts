@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The work of the set of features a drag of a layer of 100,000 points names, on an instance
+ *
+ * - When it starts, the drag copies the references of the rows of the layer once, into the one
+ *   set it makes of them, and makes no feature and no array of IDs
+ * - While the pointer moves, it makes no set: each drag.changed carries the set drag.started gave
+ */
+
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { IdSet } from '../../api/model.js';
+import type { InstanceDocument } from '../../store/document-access.js';
+import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+
+/** The number of points of the layer */
+const SIZE = 100_000;
+
+/** What was made while something ran */
+interface Made {
+  /** Arrays of 32-bit integers of the length of the layer, made or copied */
+  arrays: number;
+  /** Sets of features */
+  sets: number;
+  /** Features */
+  features: number;
+  /** IDs of rows read one by one, or arrays of IDs */
+  ids: number;
+}
+
+/**
+ * What was made while `fn` ran: the arrays of the length of the layer (the references of its
+ * rows), and the calls of the entries of the document that make a set of features, a feature or
+ * the IDs of rows
+ */
+function madeDuring(store: InstanceDocument, fn: () => void): Made {
+  const spies = (names: readonly string[], on: object = store) =>
+    names.map((name) => vi.spyOn(on as Record<string, () => unknown>, name));
+  const sets = spies(['featureSetOfRows', 'featureSetOf', 'shownFeatureSetOf']);
+  const features = spies(['getFeature', 'listFeatures', 'listFeaturesInOrder', 'iterateFeatures']);
+  const ids = [
+    ...spies(['listGroupFeatureIds', 'findFeatureIdsInBox']),
+    ...spies(['getRowId'], store.getTables()),
+  ];
+  const Int32 = globalThis.Int32Array;
+  const { slice } = Int32.prototype;
+  const from = Int32.from.bind(Int32);
+  let arrays = 0;
+  const counted = <T extends Int32Array>(made: T): T => {
+    if (made.length >= SIZE) arrays += 1;
+    return made;
+  };
+  globalThis.Int32Array = new Proxy(Int32, {
+    construct: (target, args, newTarget) =>
+      counted(Reflect.construct(target, args, newTarget) as Int32Array),
+  });
+  Int32.prototype.slice = function (this: Int32Array, ...args: [number?, number?]) {
+    return counted(slice.apply(this, args));
+  };
+  Int32.from = ((...args: Parameters<typeof from>) => counted(from(...args))) as typeof from;
+  try {
+    fn();
+  } finally {
+    globalThis.Int32Array = Int32;
+    Int32.prototype.slice = slice;
+    Int32.from = from;
+  }
+  const calls = (list: { mock: { calls: unknown[] } }[]) =>
+    list.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+  const made = { arrays, sets: calls(sets), features: calls(features), ids: calls(ids) };
+  vi.restoreAllMocks();
+  return made;
+}
+
+describe('the set of features a drag of a layer of 100,000 points names', () => {
+  let instance: ReturnType<typeof createCountedInstance>;
+  let started: IdSet | null = null;
+  const changed: IdSet[] = [];
+  let start: Made;
+  let moves: Made;
+
+  beforeAll(() => {
+    instance = createCountedInstance();
+    const { draw } = instance;
+    draw.features.createMany(gridPoints(SIZE));
+    instance.map.render();
+    draw.selection.set('layer', [draw.layers.list()[0].id]);
+    draw.options.update({ snapping: { enabled: false } });
+    for (let frame = 0; frame < 20 && draw.hasPendingWork(); frame++) instance.map.render();
+    const pressed = draw.features.iterate().next().value;
+    if (!pressed) throw new Error('no feature to press');
+    const at = (pressed.geometry as GeoJSON.Point).coordinates as [number, number];
+    instance.input.move(at);
+    draw.on('drag.started', ({ featureIds }) => {
+      started = featureIds;
+    });
+    draw.on('drag.changed', ({ featureIds }) => {
+      changed.push(featureIds);
+    });
+    const store = instance.engine.context.store;
+    const drag = createSyntheticDrag(instance.engine);
+    start = madeDuring(store, () => drag.start(at));
+    moves = madeDuring(store, () => {
+      for (let i = 1; i <= 100; i++) drag.move([at[0] + i / 1000, at[1]]);
+    });
+    drag.end([at[0] + 0.1, at[1]]);
+  }, 120_000);
+
+  afterAll(() => {
+    instance.draw.destroy();
+  });
+
+  it('is made once when it starts, from one copy of the references of the rows', () => {
+    expect(started?.count()).toBe(SIZE);
+    // The copy of the references, read from the layer, and the read of their lock flags (which
+    // copies the references it is given)
+    expect(start).toEqual({ arrays: 2, sets: 1, features: 0, ids: 0 });
+  });
+
+  it('is not made again over 100 moves of the pointer, and each drag.changed carries it', () => {
+    expect(changed).toHaveLength(100);
+    for (const featureIds of changed) expect(featureIds).toBe(started);
+    // The arrays of the moves are those of the drawing, told every row of the layer at each
+    expect({ ...moves, arrays: undefined }).toEqual({ sets: 0, features: 0, ids: 0 });
+  });
+});

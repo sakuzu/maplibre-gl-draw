@@ -313,7 +313,7 @@ export function createDocumentAccess(
     setSelection: (type: SelectionType | null, ids: readonly string[] | IdSet) =>
       client.setSelection(type, ids),
     featureSetOf: (ids: Iterable<string> | IdSet) => sets.featureSetOf(ids),
-    featureSetOfRows: (refs: Int32Array) => sets.featureSetOfRows(uniqueRefs(refs).slice()),
+    featureSetOfRows: (refs: Int32Array) => sets.featureSetOfRows(uniqueRefs(refs)),
     shownFeatureSetOf: (ids: IdSet) => shown.shownFeatureSetOf(ids),
     shownFeatureSetOfLayers: (layerIds: readonly string[]) =>
       shown.shownFeatureSetOfLayers(layerIds),

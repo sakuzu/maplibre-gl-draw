@@ -43,16 +43,24 @@ export function uniqueRefs(refs: Int32Array): Int32Array {
     else if (refs[i] > most) most = refs[i];
   }
   const seen = new Uint32Array(((most - least) >>> 5) + 1);
-  const out = new Int32Array(refs.length);
+  // Made at the first reference that repeats: until then, the references are the array itself
+  let out: Int32Array | null = null;
   let count = 0;
   for (let i = 0; i < refs.length; i++) {
     const at = refs[i] - least;
     const bit = 1 << (at & 31);
-    if ((seen[at >>> 5] & bit) !== 0) continue;
+    if ((seen[at >>> 5] & bit) !== 0) {
+      if (!out) {
+        out = new Int32Array(refs.length);
+        out.set(refs.subarray(0, count));
+      }
+      continue;
+    }
     seen[at >>> 5] |= bit;
-    out[count++] = refs[i];
+    if (out) out[count] = refs[i];
+    count += 1;
   }
-  return count === refs.length ? refs : out.slice(0, count);
+  return out ? out.slice(0, count) : refs;
 }
 
 /**

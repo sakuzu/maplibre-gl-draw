@@ -71,7 +71,8 @@ export function selectFeaturesInBox(boxSelection: BoxSelection, context: EngineM
       taken[count++] = ref;
     }
   }
-  return store.featureSetOfRows(taken.subarray(0, count));
+  // The set keeps the references it is given: no more of them than it holds
+  return store.featureSetOfRows(count === taken.length ? taken : taken.slice(0, count));
 }
 
 /**
