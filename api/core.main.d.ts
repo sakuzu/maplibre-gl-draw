@@ -2803,7 +2803,12 @@ export interface VertexPlacement {
      * before (the vertex after the segment it is added in)
      */
     readonly vertex: VertexRef;
-    /** The position the vertex is drawn at, as `[longitude, latitude]` in degrees */
+    /**
+     * The position the vertex is drawn at, as `[longitude, latitude]` in degrees. The other values
+     * of the positions of the feature (the height, the measure) are not given: a vertex put keeps
+     * its own, and a vertex added takes the mean of those of the two vertices of the segment it is
+     * added in
+     */
     readonly position: Position;
     /**
      * True for a vertex added (a drag of a midpoint handle): a new vertex is drawn at the position,
