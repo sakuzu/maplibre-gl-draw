@@ -390,6 +390,10 @@ export function startMidpointDrag(
   }
   const added = placeVertices(feature.geometry, [{ vertex: before, position: start, added: true }]);
   if (added === feature.geometry) return null;
+  // The vertices selected of the feature would be drawn on the shape with the vertex added, the
+  // vertex after it named by the index before it: the selection ends when the drag starts, as it
+  // ended when the vertex was written then
+  if (store.getVertexSelection()?.featureId === featureId) store.setSelectedVertices(null);
 
   const drag = new VertexDrag(
     'midpoint',
