@@ -13,11 +13,14 @@ import type { Draw } from './api/draw.js';
 import { createDraw } from './api/draw.js';
 import type { DocumentChange, DrawEvents } from './api/events.js';
 import type { ModeFactory } from './api/extension/mode.js';
+import type { HandleProvider } from './api/extension/provider.js';
 import type { ExtensionsCollections } from './api/extensions.js';
+import { adaptHandleProvider } from './api/impl/adapters.js';
 import { type BulkEdits, createBulkEdits } from './api/impl/bulk-edits.js';
 import type { ModeServices } from './api/impl/contexts.js';
 import { createModeContext, createScreenContext } from './api/impl/contexts.js';
 import { createDrawOnEngine } from './api/impl/create-draw.js';
+import { summaryOfChange } from './api/impl/document-access/summary.js';
 import { createDocumentAccess } from './api/impl/document-access.js';
 import type { Engine } from './api/impl/engine.js';
 import { connectSketchWrites, createEngine } from './api/impl/engine.js';
@@ -55,13 +58,21 @@ import type { Selection, VertexSelection } from './api/state.js';
 import type { DatasetRow } from './dataset/types.js';
 import { normalizeDisplayFeature } from './dataset/types.js';
 import type { InputRouter } from './dispatcher/input-router.js';
-import type { KeyNormalizedEvent, ModifierKeys, MouseNormalizedEvent } from './dispatcher/types.js';
+import type {
+  DragNormalizedEvent,
+  KeyNormalizedEvent,
+  ModifierKeys,
+  MouseNormalizedEvent,
+} from './dispatcher/types.js';
+import type { EngineModeContext } from './modes/handler.js';
 import type { ModeManager } from './modes/manager.js';
+import { SelectModeDragHandler } from './modes/select/drag-handler.js';
 import { DEFAULT_BOX_SELECTION_STYLE_CONFIG } from './shared/config/rendering.js';
 import { DEFAULT_SELECTION_CONFIG } from './shared/config/selection.js';
+import { DEFAULT_TOPOLOGY_CONFIG } from './shared/config/topology.js';
 import { createFieldsResolver, type FieldsResolver } from './shared/transform-fields.js';
 import type { Feature } from './shared/types/model.js';
-import { EventEmitterImpl } from './shared/utils/event-emitter.js';
+import { type EngineSignals, EventEmitterImpl } from './shared/utils/event-emitter.js';
 import { getBoundingBox } from './shared/utils/feature-bbox.js';
 import { AutoNameGenerator } from './shared/utils/name-generator.js';
 import { type WorkCounts, workCountsOf } from './shared/work-counts.js';
@@ -77,11 +88,21 @@ import type {
 import type { InstanceDocument } from './store/document-access.js';
 import { isFeatureLocked } from './store/lock.js';
 import type { ClientState } from './store/memory/ui-state.js';
-import type { FileData, Metadata } from './store/types.js';
+import { StoreSpatialIndex } from './store/spatial/store-spatial-index.js';
+import type {
+  Coordinate,
+  FileData,
+  Metadata,
+  Layer as StoreLayer,
+  SelectionType as StoreSelectionType,
+} from './store/types.js';
 import { createDrawnShapes } from './view/sketch/drawn-shapes.js';
 import { selectedMembersOf } from './view/sketch/selected-members.js';
 import { Sketches } from './view/sketch/sketches.js';
 import type { TerrainContext } from './view/terrain/context.js';
+import type { HandleHitResult } from './view/ui/handle-test.js';
+import { computeSelectionBoundingBox, getSelectedFeatures } from './view/ui/helper.js';
+import { createSelectionScope } from './view/ui/selection-scope.js';
 import { createSelectionExtensionRegistry } from './view/ui/selection-ui/extension-registry.js';
 
 /**
@@ -2877,3 +2898,196 @@ export function fillParityDocument(t: ParityInstance): void {
 
 /** What `fillParityDocument` gives `features.create` */
 type FeatureInputLike = Parameters<Draw['features']['create']>[0];
+
+// ============================================================================
+// The drag scenes of the select mode
+// ============================================================================
+
+/** The drag events */
+export type DragName = 'drag.started' | 'drag.changed' | 'drag.ended';
+
+const DRAG_NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
+
+/** A layer of the scene */
+export function layerOf(id: string, extra: Partial<StoreLayer> = {}): StoreLayer {
+  return {
+    id,
+    name: id,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+    ...extra,
+  } as StoreLayer;
+}
+
+/** A feature of the layer l1 */
+export function featureOf(
+  id: string,
+  geometry: Feature['geometry'],
+  extra: Partial<Feature> = {},
+): Feature {
+  return {
+    id,
+    type: geometry.type as Feature['type'],
+    geometry,
+    layerId: 'l1',
+    groupId: undefined,
+    properties: {},
+    locked: false,
+    visible: true,
+    style: {},
+    ...extra,
+  };
+}
+
+/** An event of a drag at a position, started at another, on a map of 10 pixels a degree */
+export function dragEventAt(lng: number, lat: number, start?: Coordinate): DragNormalizedEvent {
+  return {
+    type: 'dragstart',
+    point: { x: lng * 10, y: -lat * 10 },
+    lngLat: { lng, lat },
+    originalEvent: {} as MouseEvent,
+    modifiers: { ...DRAG_NO_MODIFIERS },
+    dragStartPoint: start ? { x: start[0] * 10, y: -start[1] * 10 } : { x: lng * 10, y: -lat * 10 },
+    dragStartLngLat: start ? { lng: start[0], lat: start[1] } : { lng, lat },
+  };
+}
+
+/** A map of the drag scenes, that draws 1 degree as 10 pixels, with dragPan */
+function makeDragMap() {
+  const dragPan = {
+    enabled: true,
+    disable: vi.fn(() => {
+      dragPan.enabled = false;
+    }),
+    enable: vi.fn(() => {
+      dragPan.enabled = true;
+    }),
+    isEnabled: () => dragPan.enabled,
+  };
+  return {
+    dragPan,
+    getCanvas: () => ({ style: { cursor: '' } }),
+    getZoom: () => 10,
+    triggerRepaint: vi.fn(),
+    project: (lngLat: { lng: number; lat: number } | [number, number]) =>
+      Array.isArray(lngLat)
+        ? { x: lngLat[0] * 10, y: -lngLat[1] * 10 }
+        : { x: lngLat.lng * 10, y: -lngLat.lat * 10 },
+    unproject: (p: { x: number; y: number } | [number, number]) =>
+      Array.isArray(p) ? { lng: p[0] / 10, lat: -p[1] / 10 } : { lng: p.x / 10, lat: -p.y / 10 },
+  };
+}
+
+/**
+ * A scene of the drags of the select mode over features, in a layer l1 (and the layers and the
+ * groups `setUp` makes before the features are written)
+ *
+ * @internal
+ */
+export function createDragScene(
+  features: readonly Feature[],
+  setUp?: (store: InstanceDocument) => void,
+) {
+  const rows = createStore();
+  const store = createDocumentAccess(rows);
+  store.createLayer(layerOf('l1'));
+  setUp?.(store);
+  for (const f of features) {
+    if (f.groupId === undefined) store.createFeature(structuredClone(f));
+  }
+  const grouped = new Map<string, string[]>();
+  for (const f of features) {
+    if (f.groupId === undefined) continue;
+    store.createFeature(structuredClone({ ...f, groupId: undefined }));
+    grouped.set(f.groupId, [...(grouped.get(f.groupId) ?? []), f.id]);
+  }
+  for (const [groupId, ids] of grouped) {
+    const layerId = store.getFeature(ids[0])?.layerId ?? 'l1';
+    store.createGroupWith(
+      { id: groupId, layerId, name: groupId, locked: false, visible: true },
+      ids,
+    );
+  }
+  const parts = selectDragParts(store, rows);
+  const emitter = new EventEmitterImpl();
+  const map = makeDragMap();
+  const context = {
+    store,
+    spatialIndex: new StoreSpatialIndex(store),
+    map,
+    plugins: undefined,
+    selectionScope: createSelectionScope(),
+    eventEmitter: emitter,
+    topology: { ...DEFAULT_TOPOLOGY_CONFIG },
+    // Nothing is under the pointer but what the handle hit names
+    hitTestTopmost: () => null,
+    ...parts,
+  } as unknown as EngineModeContext;
+  const handler = new SelectModeDragHandler();
+  /** The drag events in order, with their payloads */
+  const events: [DragName, EngineSignals[DragName]][] = [];
+  for (const name of ['drag.started', 'drag.changed', 'drag.ended'] as const) {
+    emitter.on(name, (payload) => {
+      events.push([name, payload]);
+    });
+  }
+  /** The changes of the document by the number of their operation */
+  const changesByOperation = new Map<number, number>();
+  store.subscribe((change) => {
+    const operationId = summaryOfChange(change)?.operationId;
+    if (operationId === undefined) return;
+    changesByOperation.set(operationId, (changesByOperation.get(operationId) ?? 0) + 1);
+  });
+
+  return {
+    rows,
+    store,
+    parts,
+    context,
+    map,
+    handler,
+    emitter,
+    events,
+    /** The events of a name */
+    eventsNamed<K extends DragName>(name: K): EngineSignals[K][] {
+      return events.filter(([n]) => n === name).map(([, payload]) => payload as EngineSignals[K]);
+    },
+    /** The changes the operation of a number made */
+    changesOf: (operationId: number): number => changesByOperation.get(operationId) ?? 0,
+    /** Starts a drag of a handle hit, with what is selected (the features `selected` by default) */
+    grab(
+      hit: HandleHitResult,
+      from: Coordinate,
+      selected: readonly string[],
+      type: StoreSelectionType = 'feature',
+    ): void {
+      store.setSelection(type, [...selected]);
+      const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
+      handler.startDrag(hit, dragEventAt(from[0], from[1]), context, bbox);
+    },
+    /** Registers a provider of handles of the contract as the instance installs it */
+    provide(provider: HandleProvider): void {
+      context.selectionScope.auxiliaryHandles.register(
+        adaptHandleProvider(provider, {
+          store,
+          screen: {
+            project: ([lng, lat]: number[]) => [lng * 10, -lat * 10],
+            unproject: ([x, y]: number[]) => [x / 10, -y / 10],
+            bounds: () => null,
+          } as never,
+        }),
+      );
+    },
+    /** Waits for the writes started and for what follows their last change */
+    async settle(): Promise<void> {
+      await parts.bulkEdits.waitForWrites();
+      await Promise.resolve();
+    },
+  };
+}
+
+/** A scene of the drags (see `createDragScene`) */
+export type DragScene = ReturnType<typeof createDragScene>;

@@ -116,6 +116,8 @@ interface RunningDrag {
   written: Pick<DragShown, 'edit' | 'state' | 'followed'> | null;
   /** Stops watching the document */
   unwatch: () => void;
+  /** Whether drag.started told it (a drag given up before that tells no drag.ended) */
+  announced: boolean;
 }
 
 /** A drag of a handle that belongs to no feature, while it goes on */
@@ -371,6 +373,7 @@ export class SelectModeDragHandler {
       context,
       written: null,
       unwatch: () => undefined,
+      announced: false,
     };
     running.featureIds = this.#featuresOf(running);
     this.#running = running;
@@ -383,6 +386,7 @@ export class SelectModeDragHandler {
       return;
     }
     if (!this.#present(running)) return;
+    running.announced = true;
     context.eventEmitter?.emit('drag.started', this.#signalOf(running));
     if (!this.#isRunning(running)) return;
     if (part.shown().edit) this.#announceChange(running);
@@ -543,7 +547,8 @@ export class SelectModeDragHandler {
   /**
    * Ends a drag shown with a sketch, let go of or given up: what it showed is cleared first (its
    * sketch is marked as being written when it is written, and goes otherwise), drag.ended tells
-   * it, it is written when it was let go of, and its part is told the end last, whatever throws
+   * it (when drag.started told it), it is written when it was let go of, and its part is told the
+   * end last, whatever throws
    */
   #stop(running: RunningDrag, released: boolean, event?: DragNormalizedEvent): void {
     this.#running = null;
@@ -552,11 +557,13 @@ export class SelectModeDragHandler {
     const writes = released && shown.edit !== null;
     try {
       this.#clear(running.context, { id: running.sketchId, writes });
-      running.context.eventEmitter?.emit('drag.ended', {
-        ...this.#signalOf(running),
-        operation: released ? shown.operation : null,
-        cancelled: !released,
-      });
+      if (running.announced) {
+        running.context.eventEmitter?.emit('drag.ended', {
+          ...this.#signalOf(running),
+          operation: released ? shown.operation : null,
+          cancelled: !released,
+        });
+      }
       if (writes) this.#write(running, event);
     } finally {
       running.part.finish?.(event);
