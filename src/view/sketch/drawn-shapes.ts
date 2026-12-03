@@ -41,33 +41,20 @@
  */
 
 import type { FeaturePatch } from '../../api/model.js';
-import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
-import {
-  changesAt,
-  type Fields,
-  type FieldsResolver,
-  NO_FIELDS,
-  NO_FIELDS_UNIFORM,
-  transformArraysOf,
-  transformOne,
-  withField,
-} from '../../shared/transform-fields.js';
-import { patchUpdates } from '../../shared/utils/feature-patch.js';
+import type { Fields, FieldsResolver } from '../../shared/transform-fields.js';
 import { setView } from '../../shared/utils/set-view.js';
-import { placeVertices, type VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import {
   type DrawnRows,
   type GroupVersion,
   type InPlaceRowWrite,
   movedRowGeometry,
-  patchedRowGeometry,
-  placedRowGeometry,
   ROW_WRITE_GEOMETRY,
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
+import { kindOf, type Moved, moveShape, type RowAt, type RowTools } from './sketch-kinds.js';
 import type { DrawnEdit, Sketches, SketchMembers } from './sketches.js';
 
 /**
@@ -140,214 +127,6 @@ export interface DrawnShapesDeps {
   readonly indexedBoxOf: (feature: Feature) => BoundingBox;
   /** The amounts of work of the Store of the instance, to which the objects made are added */
   readonly counts?: WorkCounts;
-}
-
-/**
- * A shape moved by an operation with the built-in computation: the positions moved, and the
- * fields the write would write with their values after
- */
-interface Moved {
-  /** Whether the positions moved */
-  readonly moved: boolean;
-  /** The keys of the fields whose values change, and their values after */
-  readonly keys: readonly string[];
-  readonly values: readonly number[];
-}
-
-/**
- * Moves the positions of `coords` (`stride` values each) of a feature by an operation, in place,
- * with the values of its fields read by `fieldOf`: what the write would write of it, or null for
- * a feature the write would leave as it is (`coords` is left as it was then)
- */
-function moveShape(
-  operation: TransformOperation,
-  fields: Fields,
-  coords: Float64Array,
-  stride: number,
-  fieldOf: (key: string) => unknown,
-  counts: WorkCounts | undefined,
-): Moved | null {
-  const { input, output } = transformOne(
-    applyBuiltInTransform,
-    operation,
-    fields,
-    coords,
-    stride,
-    fieldOf,
-    counts,
-  );
-  const keys: string[] = [];
-  const values: number[] = [];
-  const moved = changesAt(fields, 0, input, output, keys, values);
-  // What changed (its keys and values) and the result
-  countWork(counts, 'objectsCreated', 3);
-  if (moved === null) return null;
-  coords.set(output.coordinates);
-  return { moved, keys, values };
-}
-
-/**
- * Writes to `out` the box of the four corners of a box moved by an operation: moved as the
- * positions of a feature of these fields are, and as those of a feature that keeps its shape, so
- * that it holds what is drawn whichever way the type draws a size that changes by `sizeFactor`
- */
-function moveBox(
-  operation: TransformOperation,
-  fields: Fields,
-  out: Float64Array,
-  counts: WorkCounts | undefined,
-): void {
-  const corners = [out[0], out[1], out[2], out[1], out[2], out[3], out[0], out[3]];
-  const coords = Float64Array.from([...corners, ...corners]);
-  const { input, output } = transformArraysOf(
-    {
-      operationId: 0,
-      coordinates: coords,
-      valuesPerPosition: 2,
-      positionStarts: Int32Array.of(0, 4, 8),
-      fields: [fields.uniform ? NO_FIELDS_UNIFORM : NO_FIELDS, NO_FIELDS_UNIFORM],
-      fieldOf: () => undefined,
-    },
-    counts,
-  );
-  // The corners, their starts and the fields of the two
-  countWork(counts, 'objectsCreated', 4);
-  applyBuiltInTransform(operation, input, output);
-  const moved = output.coordinates;
-  out[0] = Number.POSITIVE_INFINITY;
-  out[1] = Number.POSITIVE_INFINITY;
-  out[2] = Number.NEGATIVE_INFINITY;
-  out[3] = Number.NEGATIVE_INFINITY;
-  for (let k = 0; k < moved.length; k += 2) {
-    if (moved[k] < out[0]) out[0] = moved[k];
-    if (moved[k + 1] < out[1]) out[1] = moved[k + 1];
-    if (moved[k] > out[2]) out[2] = moved[k];
-    if (moved[k + 1] > out[3]) out[3] = moved[k + 1];
-  }
-}
-
-/** The nested arrays of the positions of a geometry (a position: an array of numbers) */
-type Positions = readonly number[] | readonly Positions[];
-
-/** Calls `visit` with every position of nested positions, in order */
-function forEachPosition(positions: Positions, visit: (position: readonly number[]) => void): void {
-  if (typeof positions[0] === 'number') visit(positions as readonly number[]);
-  else for (const child of positions as readonly Positions[]) forEachPosition(child, visit);
-}
-
-/** Nested positions with each position given by `map`, in order (`made` counts the arrays) */
-function mapPositions(
-  positions: Positions,
-  map: (position: readonly number[]) => number[],
-  made: { count: number },
-): Positions {
-  made.count++;
-  if (typeof positions[0] === 'number') return map(positions as readonly number[]);
-  return (positions as readonly Positions[]).map((child) => mapPositions(child, map, made));
-}
-
-/**
- * A feature moved by an operation as the write would write it: its geometry, each position moved
- * as a row of it is (its longitude and its latitude; the values past them kept), and the fields
- * of `fields` whose values change set to their values after (the feature itself when the write
- * would leave it as it is)
- */
-function movedFeature(
-  feature: Feature,
-  operation: TransformOperation,
-  fields: Fields,
-  counts: WorkCounts | undefined,
-): Feature {
-  const positions = (feature.geometry as { coordinates?: Positions }).coordinates;
-  if (!Array.isArray(positions)) return feature;
-  let count = 0;
-  forEachPosition(positions, () => {
-    count++;
-  });
-  const coords = new Float64Array(count * 2);
-  let at = 0;
-  forEachPosition(positions, (position) => {
-    coords[at++] = position[0];
-    coords[at++] = position[1];
-  });
-  const properties = (feature.properties ?? {}) as Record<string, unknown>;
-  const moved = moveShape(
-    operation,
-    fields,
-    coords,
-    2,
-    (key) => Object.getOwnPropertyDescriptor(properties, key)?.value,
-    counts,
-  );
-  // The positions read
-  countWork(counts, 'objectsCreated', 1);
-  if (!moved || (!moved.moved && moved.keys.length === 0)) return feature;
-  let geometry = feature.geometry;
-  if (moved.moved) {
-    at = 0;
-    const made = { count: 0 };
-    const coordinates = mapPositions(
-      positions,
-      (position) => {
-        const out = position.slice();
-        out[0] = coords[at++];
-        out[1] = coords[at++];
-        return out;
-      },
-      made,
-    );
-    geometry = { ...feature.geometry, coordinates } as Feature['geometry'];
-    countWork(counts, 'objectsCreated', made.count + 1);
-  }
-  // The feature, and its properties when a field changed
-  countWork(counts, 'objectsCreated', moved.keys.length === 0 ? 1 : 2);
-  if (moved.keys.length === 0) return { ...feature, geometry };
-  let changed: Record<string, unknown> = { ...properties };
-  for (let k = 0; k < moved.keys.length; k++) {
-    changed = withField(changed, moved.keys[k], moved.values[k]);
-  }
-  return { ...feature, geometry, properties: changed };
-}
-
-/**
- * A feature with vertices placed (`shared/utils/vertex-placements.ts`): its geometry with the
- * vertices placed, or the feature itself when no placement is there
- */
-function placedFeature(
-  feature: Feature,
-  places: readonly VertexPlace[],
-  counts: WorkCounts | undefined,
-): Feature {
-  const geometry = placeVertices(feature.geometry, places);
-  if (geometry === feature.geometry) return feature;
-  // The feature and its geometry
-  countWork(counts, 'objectsCreated', 2);
-  return { ...feature, geometry };
-}
-
-/**
- * A feature with a patch put over it, as `features.update` would write it
- * (`shared/utils/feature-patch.ts`)
- */
-function patchedFeature(feature: Feature, patch: FeaturePatch, counts?: WorkCounts): Feature {
-  const updates = patchUpdates(feature, patch);
-  // The feature, its values, and the records merged
-  countWork(counts, 'objectsCreated', 4);
-  return { ...feature, ...updates };
-}
-
-/** A feature drawn with how it is drawn (`edit`) */
-function drawnFeatureOf(
-  feature: Feature,
-  edit: DrawnEdit,
-  fieldsOf: FieldsResolver,
-  counts: WorkCounts | undefined,
-): Feature {
-  if (edit.kind === 'transform') {
-    return movedFeature(feature, edit.operation, fieldsOf(feature.type, feature.id), counts);
-  }
-  if (edit.kind === 'update') return patchedFeature(feature, edit.patch, counts);
-  return placedFeature(feature, edit.places, counts);
 }
 
 /** The number of positions of a row */
@@ -635,27 +414,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     if (!edit) return feature;
     const kept = drawnFeatures.get(feature);
     if (kept?.revision === revision()) return kept.feature as F;
-    const drawn = drawnFeatureOf(feature, edit, fieldsOf, counts);
+    const drawn = kindOf(edit).feature(feature, edit, fieldsOf, counts);
     drawnFeatures.set(feature, { revision: revision(), feature: drawn });
     return drawn as F;
   }
-
-  /**
-   * The number a key of a row drawn with a patch holds: the value the patch gives it (undefined
-   * for one removed, or that is not a number), or that of the document for a key it does not give
-   */
-  const patchedNumberOf = (
-    patch: FeaturePatch,
-    key: string,
-    reader: DrawnRows,
-    group: RowGroup,
-    row: number,
-  ): number | undefined => {
-    const given = patch.properties as Record<string, unknown> | undefined;
-    const own = given && Object.getOwnPropertyDescriptor(given, key);
-    if (!own) return reader.numberOf(group, row, key);
-    return typeof own.value === 'number' ? own.value : undefined;
-  };
 
   /**
    * The box of the index of a row drawn with a patch: the box the spatial index gives its feature
@@ -663,9 +425,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
    * radius of a circle)
    */
   const patchedIndexedBox = (
-    reader: DrawnRows,
-    group: RowGroup,
-    row: number,
+    { reader, group, row }: RowAt,
+    _patch: FeaturePatch,
     out: Float64Array,
   ): boolean => {
     const id = reader.idOf(reader.refOf(group, row));
@@ -679,6 +440,15 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     // The feature made and its box
     countWork(counts, 'objectsCreated', 2);
     return true;
+  };
+
+  /** What the kinds read of a row */
+  const tools: RowTools = {
+    counts,
+    fieldsOfRow: ({ reader, group, row }) => fieldsOfRow(reader, group, row),
+    movedRow: ({ reader, group, row }, geometry, operation) =>
+      movedRow(reader, group, row, geometry, operation),
+    patchedIndexedBox,
   };
 
   const rowsAsDrawn = (reader: DrawnRows): DrawnRows => {
@@ -700,50 +470,23 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         const geometry = reader.geometryOf(group, row);
         const edit = geometry ? editOfRow(reader, group, row) : null;
         if (!geometry || !edit) return geometry;
-        if (edit.kind === 'placeVertices') return placedRowGeometry(geometry, edit.places, counts);
-        if (edit.kind === 'update') {
-          const patched = edit.patch.geometry;
-          return patched ? patchedRowGeometry(geometry, patched, counts) : geometry;
-        }
-        return movedRow(reader, group, row, geometry, edit.operation)?.geometry ?? geometry;
+        return kindOf(edit).geometry({ reader, group, row }, geometry, edit, tools);
       },
-      // A field the type of the row declares, with its value after when the write would write it;
-      // a key a patch gives, with the value it gives
       numberOf(group, row, key) {
         const edit = editOfRow(reader, group, row);
-        if (edit?.kind === 'update') return patchedNumberOf(edit.patch, key, reader, group, row);
-        const operation = edit?.kind === 'transform' ? edit.operation : null;
-        if (!operation || !fieldsOfRow(reader, group, row).keys.includes(key)) {
-          return reader.numberOf(group, row, key);
-        }
-        const geometry = reader.geometryOf(group, row);
-        const moved = geometry && movedRow(reader, group, row, geometry, operation)?.moved;
-        const at = moved ? moved.keys.indexOf(key) : -1;
-        return moved && at >= 0 ? moved.values[at] : reader.numberOf(group, row, key);
+        if (!edit) return reader.numberOf(group, row, key);
+        return kindOf(edit).numberOf({ reader, group, row }, key, edit, tools);
       },
       boxOf(group, row, out) {
         if (!editOfRow(reader, group, row)) return reader.boxOf(group, row, out);
         const geometry = drawn.geometryOf(group, row);
         return geometry !== undefined && boxOfGeometry(geometry, out);
       },
-      // The box of the index moved as the row is: the box of its four corners moved, so that a
-      // row compared with a view by its box is compared where it is drawn
+      // The box of the index of the row drawn as it is drawn
       indexedBox(group, row, out) {
         if (!reader.indexedBox(group, row, out)) return false;
         const edit = editOfRow(reader, group, row);
-        if (edit?.kind === 'transform') {
-          moveBox(edit.operation, fieldsOfRow(reader, group, row), out, counts);
-          return true;
-        }
-        if (edit?.kind === 'update') return patchedIndexedBox(reader, group, row, out);
-        // The box of the index with the positions the vertices are placed at
-        for (const { position } of edit?.places ?? []) {
-          if (position[0] < out[0]) out[0] = position[0];
-          if (position[1] < out[1]) out[1] = position[1];
-          if (position[0] > out[2]) out[2] = position[0];
-          if (position[1] > out[3]) out[3] = position[1];
-        }
-        return true;
+        return edit ? kindOf(edit).indexedBox({ reader, group, row }, out, edit, tools) : true;
       },
       onRowsWritten(listener) {
         const stopWrites = reader.onRowsWritten(listener);

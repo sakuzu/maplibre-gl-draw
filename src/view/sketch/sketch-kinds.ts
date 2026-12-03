@@ -1,0 +1,458 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The kinds of the sketches, each read in one place: how a sketch of a kind names its features,
+ * whether it may draw shapes of another number of positions, how a feature it names is drawn,
+ * and how a row of it is drawn (its geometry, the numbers of its keys, and the box of the index)
+ *
+ * The sketches (`sketches.ts`) and the shapes as they are drawn (`drawn-shapes.ts`) read a sketch
+ * through the kind of its edit (`kindOf`), and branch on the kind nowhere else. A kind holds no
+ * state: what it reads of the document is given to it (`RowTools`).
+ *
+ * - `transform` moves, turns or scales its features as `features.translate`, `rotate` and
+ *   `scale` would write them, with the built-in computation
+ * - `placeVertices` puts vertices at other positions, or adds them, on the geometry the document
+ *   holds (`shared/utils/vertex-placements.ts`)
+ * - `update` puts a patch over one feature, as `features.update` would write it
+ *   (`shared/utils/feature-patch.ts`)
+ *
+ * @internal
+ */
+
+import type { FeaturePatch, IdSet } from '../../api/model.js';
+import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
+import {
+  changesAt,
+  type Fields,
+  type FieldsResolver,
+  NO_FIELDS,
+  NO_FIELDS_UNIFORM,
+  transformArraysOf,
+  transformOne,
+  withField,
+} from '../../shared/transform-fields.js';
+import { patchUpdates } from '../../shared/utils/feature-patch.js';
+import {
+  placeVertices,
+  type VertexPlace,
+  type VertexPlacement,
+} from '../../shared/utils/vertex-placements.js';
+import { countWork, type WorkCounts } from '../../shared/work-counts.js';
+import {
+  type DrawnRows,
+  patchedRowGeometry,
+  placedRowGeometry,
+  type RowGeometryAt,
+  type RowGroup,
+} from '../../store/built-in/drawn-rows.js';
+import type { Feature, TransformOperation } from '../../store/types.js';
+import type {
+  DrawnEdit,
+  SelectedTarget,
+  SketchEdit,
+  SketchMembers,
+  SketchTarget,
+  TargetSet,
+} from './sketches.js';
+
+/**
+ * A shape moved by an operation with the built-in computation: the positions moved, and the
+ * fields the write would write with their values after
+ */
+export interface Moved {
+  /** Whether the positions moved */
+  readonly moved: boolean;
+  /** The keys of the fields whose values change, and their values after */
+  readonly keys: readonly string[];
+  readonly values: readonly number[];
+}
+
+/**
+ * Moves the positions of `coords` (`stride` values each) of a feature by an operation, in place,
+ * with the values of its fields read by `fieldOf`: what the write would write of it, or null for
+ * a feature the write would leave as it is (`coords` is left as it was then)
+ */
+export function moveShape(
+  operation: TransformOperation,
+  fields: Fields,
+  coords: Float64Array,
+  stride: number,
+  fieldOf: (key: string) => unknown,
+  counts: WorkCounts | undefined,
+): Moved | null {
+  const { input, output } = transformOne(
+    applyBuiltInTransform,
+    operation,
+    fields,
+    coords,
+    stride,
+    fieldOf,
+    counts,
+  );
+  const keys: string[] = [];
+  const values: number[] = [];
+  const moved = changesAt(fields, 0, input, output, keys, values);
+  // What changed (its keys and values) and the result
+  countWork(counts, 'objectsCreated', 3);
+  if (moved === null) return null;
+  coords.set(output.coordinates);
+  return { moved, keys, values };
+}
+
+/**
+ * Writes to `out` the box of the four corners of a box moved by an operation: moved as the
+ * positions of a feature of these fields are, and as those of a feature that keeps its shape, so
+ * that it holds what is drawn whichever way the type draws a size that changes by `sizeFactor`
+ */
+function moveBox(
+  operation: TransformOperation,
+  fields: Fields,
+  out: Float64Array,
+  counts: WorkCounts | undefined,
+): void {
+  const corners = [out[0], out[1], out[2], out[1], out[2], out[3], out[0], out[3]];
+  const coords = Float64Array.from([...corners, ...corners]);
+  const { input, output } = transformArraysOf(
+    {
+      operationId: 0,
+      coordinates: coords,
+      valuesPerPosition: 2,
+      positionStarts: Int32Array.of(0, 4, 8),
+      fields: [fields.uniform ? NO_FIELDS_UNIFORM : NO_FIELDS, NO_FIELDS_UNIFORM],
+      fieldOf: () => undefined,
+    },
+    counts,
+  );
+  // The corners, their starts and the fields of the two
+  countWork(counts, 'objectsCreated', 4);
+  applyBuiltInTransform(operation, input, output);
+  const moved = output.coordinates;
+  out[0] = Number.POSITIVE_INFINITY;
+  out[1] = Number.POSITIVE_INFINITY;
+  out[2] = Number.NEGATIVE_INFINITY;
+  out[3] = Number.NEGATIVE_INFINITY;
+  for (let k = 0; k < moved.length; k += 2) {
+    if (moved[k] < out[0]) out[0] = moved[k];
+    if (moved[k + 1] < out[1]) out[1] = moved[k + 1];
+    if (moved[k] > out[2]) out[2] = moved[k];
+    if (moved[k + 1] > out[3]) out[3] = moved[k + 1];
+  }
+}
+
+/** The nested arrays of the positions of a geometry (a position: an array of numbers) */
+type Positions = readonly number[] | readonly Positions[];
+
+/** Calls `visit` with every position of nested positions, in order */
+function forEachPosition(positions: Positions, visit: (position: readonly number[]) => void): void {
+  if (typeof positions[0] === 'number') visit(positions as readonly number[]);
+  else for (const child of positions as readonly Positions[]) forEachPosition(child, visit);
+}
+
+/** Nested positions with each position given by `map`, in order (`made` counts the arrays) */
+function mapPositions(
+  positions: Positions,
+  map: (position: readonly number[]) => number[],
+  made: { count: number },
+): Positions {
+  made.count++;
+  if (typeof positions[0] === 'number') return map(positions as readonly number[]);
+  return (positions as readonly Positions[]).map((child) => mapPositions(child, map, made));
+}
+
+/**
+ * A feature moved by an operation as the write would write it: its geometry, each position moved
+ * as a row of it is (its longitude and its latitude; the values past them kept), and the fields
+ * of `fields` whose values change set to their values after (the feature itself when the write
+ * would leave it as it is)
+ */
+function movedFeature(
+  feature: Feature,
+  operation: TransformOperation,
+  fields: Fields,
+  counts: WorkCounts | undefined,
+): Feature {
+  const positions = (feature.geometry as { coordinates?: Positions }).coordinates;
+  if (!Array.isArray(positions)) return feature;
+  let count = 0;
+  forEachPosition(positions, () => {
+    count++;
+  });
+  const coords = new Float64Array(count * 2);
+  let at = 0;
+  forEachPosition(positions, (position) => {
+    coords[at++] = position[0];
+    coords[at++] = position[1];
+  });
+  const properties = (feature.properties ?? {}) as Record<string, unknown>;
+  const moved = moveShape(
+    operation,
+    fields,
+    coords,
+    2,
+    (key) => Object.getOwnPropertyDescriptor(properties, key)?.value,
+    counts,
+  );
+  // The positions read
+  countWork(counts, 'objectsCreated', 1);
+  if (!moved || (!moved.moved && moved.keys.length === 0)) return feature;
+  let geometry = feature.geometry;
+  if (moved.moved) {
+    at = 0;
+    const made = { count: 0 };
+    const coordinates = mapPositions(
+      positions,
+      (position) => {
+        const out = position.slice();
+        out[0] = coords[at++];
+        out[1] = coords[at++];
+        return out;
+      },
+      made,
+    );
+    geometry = { ...feature.geometry, coordinates } as Feature['geometry'];
+    countWork(counts, 'objectsCreated', made.count + 1);
+  }
+  // The feature, and its properties when a field changed
+  countWork(counts, 'objectsCreated', moved.keys.length === 0 ? 1 : 2);
+  if (moved.keys.length === 0) return { ...feature, geometry };
+  let changed: Record<string, unknown> = { ...properties };
+  for (let k = 0; k < moved.keys.length; k++) {
+    changed = withField(changed, moved.keys[k], moved.values[k]);
+  }
+  return { ...feature, geometry, properties: changed };
+}
+
+/**
+ * A feature with vertices placed (`shared/utils/vertex-placements.ts`): its geometry with the
+ * vertices placed, or the feature itself when no placement is there
+ */
+function placedFeature(
+  feature: Feature,
+  places: readonly VertexPlace[],
+  counts: WorkCounts | undefined,
+): Feature {
+  const geometry = placeVertices(feature.geometry, places);
+  if (geometry === feature.geometry) return feature;
+  // The feature and its geometry
+  countWork(counts, 'objectsCreated', 2);
+  return { ...feature, geometry };
+}
+
+/**
+ * A feature with a patch put over it, as `features.update` would write it
+ * (`shared/utils/feature-patch.ts`)
+ */
+function patchedFeature(feature: Feature, patch: FeaturePatch, counts?: WorkCounts): Feature {
+  const updates = patchUpdates(feature, patch);
+  // The feature, its values, and the records merged
+  countWork(counts, 'objectsCreated', 4);
+  return { ...feature, ...updates };
+}
+
+/** What a sketch names as it is given: its target, its placements, or the ID of its feature */
+export type Given = SketchTarget | readonly VertexPlacement[] | string;
+
+/** What is read of a sketch when it is added: the IDs it names, and its placements by feature */
+export interface ReadSketch {
+  /** The IDs of the features it names */
+  readonly ids: TargetSet;
+  /** The placements of a sketch of vertices, by their features (null for another sketch) */
+  readonly places: ReadonlyMap<string, readonly VertexPlace[]> | null;
+}
+
+/** A row of the tables, as the reader of the rows gives it */
+export interface RowAt {
+  readonly reader: DrawnRows;
+  readonly group: RowGroup;
+  readonly row: number;
+}
+
+/** What the kinds read of a row through the shapes as they are drawn */
+export interface RowTools {
+  /** The amounts of work of the Store of the instance */
+  readonly counts: WorkCounts | undefined;
+  /** The fields of the feature of a row */
+  fieldsOfRow(at: RowAt): Fields;
+  /**
+   * A row moved by an operation as the write would write it: its geometry and its fields, or null
+   * for a row the write would leave as it is
+   */
+  movedRow(
+    at: RowAt,
+    geometry: RowGeometryAt,
+    operation: TransformOperation,
+  ): { geometry: RowGeometryAt; moved: Moved } | null;
+  /** Writes the box of the index of a row drawn with a patch to `out` */
+  patchedIndexedBox(at: RowAt, patch: FeaturePatch, out: Float64Array): boolean;
+}
+
+/**
+ * A kind of sketch: what is read of its edit, and how what it names is drawn
+ *
+ * @internal
+ */
+export interface SketchKind<E extends SketchEdit, D extends DrawnEdit> {
+  /** What it names as it is given (the same value given again is not read again) */
+  given(edit: E): Given;
+  /** Whether it may draw shapes of another number of positions */
+  reshapes(edit: E): boolean;
+  /** The IDs it names, and its placements */
+  read(edit: E, members: SketchMembers): ReadSketch;
+  /**
+   * How a feature it names is drawn, when it is the sketch added last that names it
+   *
+   * @param placesOf - The vertices of the feature placed by every sketch of vertices
+   */
+  drawnEdit(edit: E, placesOf: () => readonly VertexPlace[]): D;
+  /** A feature drawn so (the feature itself when nothing changes) */
+  feature(feature: Feature, drawn: D, fieldsOf: FieldsResolver, counts?: WorkCounts): Feature;
+  /** The geometry of a row drawn so */
+  geometry(at: RowAt, geometry: RowGeometryAt, drawn: D, tools: RowTools): RowGeometryAt;
+  /** The number a key of a row drawn so holds */
+  numberOf(at: RowAt, key: string, drawn: D, tools: RowTools): number | undefined;
+  /** Makes the box of the index of a row, read in `out`, the box of the row drawn so */
+  indexedBox(at: RowAt, out: Float64Array, drawn: D, tools: RowTools): boolean;
+}
+
+/** No feature */
+const NO_FEATURES: TargetSet = Object.freeze({
+  has: () => false,
+  iterate: () => [][Symbol.iterator](),
+});
+
+/**
+ * The IDs of a target as a set: the set given, a set of the IDs of an array, the set of the
+ * features of a selection of features, or the members `members` reads of its groups or its layers
+ */
+function setOf(target: SketchTarget, members: SketchMembers): TargetSet {
+  if (Array.isArray(target)) {
+    const ids = new Set(target as readonly string[]);
+    return { has: (id) => ids.has(id), iterate: () => ids.values() };
+  }
+  if (!('selected' in target)) return target as IdSet;
+  const { selected } = target as SelectedTarget;
+  if (selected.type === 'feature') return selected.ids;
+  if (selected.type === null) return NO_FEATURES;
+  return members(selected.type, selected.ids);
+}
+
+/** The placements of a sketch of vertices by their features */
+function placesByFeature(vertices: readonly VertexPlacement[]): Map<string, VertexPlace[]> {
+  const out = new Map<string, VertexPlace[]>();
+  for (const placement of vertices) {
+    const list = out.get(placement.featureId);
+    if (list) list.push(placement);
+    else out.set(placement.featureId, [placement]);
+  }
+  return out;
+}
+
+/**
+ * The number a key of a row drawn with a patch holds: the value the patch gives it (undefined for
+ * one removed, or that is not a number), or that of the document for a key it does not give
+ */
+function patchedNumberOf(patch: FeaturePatch, key: string, at: RowAt): number | undefined {
+  const given = patch.properties as Record<string, unknown> | undefined;
+  const own = given && Object.getOwnPropertyDescriptor(given, key);
+  if (!own) return at.reader.numberOf(at.group, at.row, key);
+  return typeof own.value === 'number' ? own.value : undefined;
+}
+
+type TransformEdit = Extract<SketchEdit, { kind: 'transform' }>;
+type PlacementEdit = Extract<SketchEdit, { kind: 'placeVertices' }>;
+type UpdateEdit = Extract<SketchEdit, { kind: 'update' }>;
+
+/** A sketch that moves, turns or scales its features */
+const TRANSFORM: SketchKind<TransformEdit, Extract<DrawnEdit, { kind: 'transform' }>> = {
+  given: (edit) => edit.target,
+  reshapes: () => false,
+  read: (edit, members) => ({ ids: setOf(edit.target, members), places: null }),
+  drawnEdit: (edit) => ({ kind: 'transform', operation: edit.operation }),
+  feature: (feature, drawn, fieldsOf, counts) =>
+    movedFeature(feature, drawn.operation, fieldsOf(feature.type, feature.id), counts),
+  geometry: (at, geometry, drawn, tools) =>
+    tools.movedRow(at, geometry, drawn.operation)?.geometry ?? geometry,
+  // A field the type of the row declares, with its value after when the write would write it
+  numberOf(at, key, drawn, tools) {
+    const { reader, group, row } = at;
+    if (!tools.fieldsOfRow(at).keys.includes(key)) return reader.numberOf(group, row, key);
+    const geometry = reader.geometryOf(group, row);
+    const moved = geometry && tools.movedRow(at, geometry, drawn.operation)?.moved;
+    const index = moved ? moved.keys.indexOf(key) : -1;
+    return moved && index >= 0 ? moved.values[index] : reader.numberOf(group, row, key);
+  },
+  // The box of its four corners moved, so that a row compared with a view by its box is compared
+  // where it is drawn
+  indexedBox(at, out, drawn, tools) {
+    moveBox(drawn.operation, tools.fieldsOfRow(at), out, tools.counts);
+    return true;
+  },
+};
+
+/** A sketch that places vertices of its features */
+const PLACEMENT: SketchKind<PlacementEdit, Extract<DrawnEdit, { kind: 'placeVertices' }>> = {
+  given: (edit) => edit.vertices,
+  reshapes: (edit) => edit.vertices.some((placement) => placement.added),
+  read(edit) {
+    const places = placesByFeature(edit.vertices);
+    return { ids: { has: (id) => places.has(id), iterate: () => places.keys() }, places };
+  },
+  drawnEdit: (_edit, placesOf) => ({ kind: 'placeVertices', places: placesOf() }),
+  feature: (feature, drawn, _fieldsOf, counts) => placedFeature(feature, drawn.places, counts),
+  geometry: (_at, geometry, drawn, tools) =>
+    placedRowGeometry(geometry, drawn.places, tools.counts),
+  numberOf: ({ reader, group, row }, key) => reader.numberOf(group, row, key),
+  // The box of the index with the positions the vertices are placed at
+  indexedBox(_at, out, drawn) {
+    for (const { position } of drawn.places) {
+      if (position[0] < out[0]) out[0] = position[0];
+      if (position[1] < out[1]) out[1] = position[1];
+      if (position[0] > out[2]) out[2] = position[0];
+      if (position[1] > out[3]) out[3] = position[1];
+    }
+    return true;
+  },
+};
+
+/** A sketch that puts a patch over one feature */
+const UPDATE: SketchKind<UpdateEdit, Extract<DrawnEdit, { kind: 'update' }>> = {
+  given: (edit) => edit.featureId,
+  reshapes: (edit) => edit.patch.geometry !== undefined,
+  read(edit) {
+    const { featureId } = edit;
+    return {
+      ids: { has: (id) => id === featureId, iterate: () => [featureId][Symbol.iterator]() },
+      places: null,
+    };
+  },
+  drawnEdit: (edit) => ({ kind: 'update', patch: edit.patch }),
+  feature: (feature, drawn, _fieldsOf, counts) => patchedFeature(feature, drawn.patch, counts),
+  geometry(_at, geometry, drawn, tools) {
+    const patched = drawn.patch.geometry;
+    return patched ? patchedRowGeometry(geometry, patched, tools.counts) : geometry;
+  },
+  // A key the patch gives, with the value it gives
+  numberOf: (at, key, drawn) => patchedNumberOf(drawn.patch, key, at),
+  // The box the spatial index gives its feature drawn so (a patch may change its positions, or a
+  // value its type sizes it by, such as the radius of a circle)
+  indexedBox: (at, out, drawn, tools) => tools.patchedIndexedBox(at, drawn.patch, out),
+};
+
+/** The kinds, by the kind of their edits */
+const SKETCH_KINDS = {
+  transform: TRANSFORM,
+  placeVertices: PLACEMENT,
+  update: UPDATE,
+} as const;
+
+/**
+ * The kind of an edit, or of how a feature is drawn
+ *
+ * @internal
+ */
+export function kindOf(
+  edit: Pick<SketchEdit | DrawnEdit, 'kind'>,
+): SketchKind<SketchEdit, DrawnEdit> {
+  return SKETCH_KINDS[edit.kind] as unknown as SketchKind<SketchEdit, DrawnEdit>;
+}

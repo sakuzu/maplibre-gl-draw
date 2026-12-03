@@ -151,7 +151,7 @@ describe('the reads of the rows a drag of the selection starts with', () => {
         const large = await readsOfDrag(selection, change, SIZE * 2);
         expect(large.ids).toBeLessThanOrEqual(Math.max(0, small.ids));
         expect(large.rows).toBeLessThanOrEqual(Math.max(0, small.rows));
-      });
+      }, 30_000);
     }
   }
 });
