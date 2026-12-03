@@ -85,10 +85,14 @@ describe('rotateBoundingBox', () => {
     if (!bbox) return;
 
     // The angle a rotation drag about the center reads from the pointer, from where it started
-    const drag = new RotateDrag(bbox.center, { lng: 25, lat: 50 }, {
-      initialBbox: bbox,
-      currentAngle: 0,
-    });
+    const drag = new RotateDrag(
+      bbox.center,
+      { lng: 25, lat: 50 },
+      {
+        initialBbox: bbox,
+        currentAngle: 0,
+      },
+    );
     const operation = drag.operationAt({ lngLat: { lng: 18, lat: 62 } } as DragNormalizedEvent);
     if (operation.kind !== 'rotate') throw new Error('not a rotation');
     const angle = (operation.counterclockwiseDegrees * Math.PI) / 180;

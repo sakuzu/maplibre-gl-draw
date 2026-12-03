@@ -24,31 +24,31 @@
  * and the handler keeps no copy of it.
  */
 
-import type { EditCounts } from "../../../api/features.js";
-import type { FeaturePatch, IdSet } from "../../../api/model.js";
-import type { DragNormalizedEvent } from "../../../dispatcher/types.js";
+import type { EditCounts } from '../../../api/features.js';
+import type { FeaturePatch, IdSet } from '../../../api/model.js';
+import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import type {
   TransformStarter,
   TransformStartOptions,
-} from "../../../operations/bulk-transform.js";
+} from '../../../operations/bulk-transform.js';
 import type {
   DragState,
   TransformOperation,
   VertexSelection,
-} from "../../../shared/types/model.js";
-import type { VertexPlacement } from "../../../shared/utils/vertex-placements.js";
-import type { DragOperationType, StoreChange } from "../../../store/types.js";
-import type { SketchEdit } from "../../../view/sketch/sketches.js";
-import type { EngineModeContext } from "../../handler.js";
+} from '../../../shared/types/model.js';
+import type { VertexPlacement } from '../../../shared/utils/vertex-placements.js';
+import type { DragOperationType, StoreChange } from '../../../store/types.js';
+import type { SketchEdit } from '../../../view/sketch/sketches.js';
+import type { EngineModeContext } from '../../handler.js';
 
 /** The Store a drag reads */
-export type DragStore = EngineModeContext["store"];
+export type DragStore = EngineModeContext['store'];
 
 /**
  * The selection scope of the draw instance the drag belongs to (the tile size and the boxes of
  * the custom types, and the auxiliary handle providers). Null before a drag starts
  */
-export type DragScope = EngineModeContext["selectionScope"] | null;
+export type DragScope = EngineModeContext['selectionScope'] | null;
 
 /**
  * One running drag operation
@@ -74,7 +74,7 @@ export interface DragOperation {
  *
  * @internal
  */
-export type DragFollow = "same" | "followed" | "empty";
+export type DragFollow = 'same' | 'followed' | 'empty';
 
 /**
  * What a drag shown with a sketch shows now, as one value: what its sketch shows, the values its
@@ -157,10 +157,7 @@ export interface SketchDrag {
    * @returns Settles once the last change of the write has arrived; null when the write ended at
    *   once (written, refused or nothing to write)
    */
-  write(
-    options: DragWriteOptions,
-    event?: DragNormalizedEvent,
-  ): Promise<unknown> | null;
+  write(options: DragWriteOptions, event?: DragNormalizedEvent): Promise<unknown> | null;
   /** Called once when the drag ends: after its write when it is let go of, or when it is given up */
   finish?(event?: DragNormalizedEvent): void;
 }
@@ -173,7 +170,7 @@ export interface SketchDrag {
  */
 export interface TransformDrag {
   /** The kind of the operation (the value of DragState.operation) */
-  readonly type: "move" | "resize" | "rotate";
+  readonly type: 'move' | 'resize' | 'rotate';
   /** The operation it shows at a frame of the drag, from where it started */
   operationAt(event: DragNormalizedEvent): TransformOperation;
   /**
@@ -221,7 +218,7 @@ export function sketchOfTransform(
     moveTo(event) {
       const operation = drag.operationAt(event);
       shown = {
-        edit: { kind: "transform", target, operation },
+        edit: { kind: 'transform', target, operation },
         operation,
         vertices: null,
         patch: null,

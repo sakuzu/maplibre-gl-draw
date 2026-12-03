@@ -5,59 +5,46 @@
  * `draw.features`: the features of the document
  */
 
-import type { Position } from "geojson";
-import {
-  differenceAll,
-  intersectionAll,
-  unionAll,
-} from "../../geometry/boolean.js";
-import type {
-  AreaCoordinates,
-  MultiPolygonCoordinates,
-} from "../../geometry/types.js";
-import { startFeatureDeletion } from "../../operations/bulk-deletion.js";
-import { createDuplicateWork } from "../../operations/bulk-duplicate.js";
+import type { Position } from 'geojson';
+import { differenceAll, intersectionAll, unionAll } from '../../geometry/boolean.js';
+import type { AreaCoordinates, MultiPolygonCoordinates } from '../../geometry/types.js';
+import { startFeatureDeletion } from '../../operations/bulk-deletion.js';
+import { createDuplicateWork } from '../../operations/bulk-duplicate.js';
 import {
   createTransformWork,
   rotationCenterOf,
   type TransformDeps,
   type TransformStarter,
   type TransformWork,
-} from "../../operations/bulk-transform.js";
+} from '../../operations/bulk-transform.js';
 import {
   createUpdateAllWork,
   type PatchOfLook,
   type SamePatch,
-} from "../../operations/bulk-update.js";
-import { createBuiltInTransform } from "../../shared/math/enu-transform.js";
-import { drawPropertyKey } from "../../shared/properties.js";
-import type { FieldsResolver } from "../../shared/transform-fields.js";
-import type { TransformOperation } from "../../shared/types/model.js";
-import { getBoundingBox } from "../../shared/utils/feature-bbox.js";
-import { mergedRecord } from "../../shared/utils/feature-patch.js";
-import { countWork, type WorkCounts } from "../../shared/work-counts.js";
-import type {
-  DocumentAccess,
-  FeatureMatch,
-} from "../../store/document-access.js";
-import { isFeatureLocked } from "../../store/lock.js";
+} from '../../operations/bulk-update.js';
+import { createBuiltInTransform } from '../../shared/math/enu-transform.js';
+import { drawPropertyKey } from '../../shared/properties.js';
+import type { FieldsResolver } from '../../shared/transform-fields.js';
+import type { TransformOperation } from '../../shared/types/model.js';
+import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
+import { mergedRecord } from '../../shared/utils/feature-patch.js';
+import { countWork, type WorkCounts } from '../../shared/work-counts.js';
+import type { DocumentAccess, FeatureMatch } from '../../store/document-access.js';
+import { isFeatureLocked } from '../../store/lock.js';
 import type {
   Feature as StoredFeature,
   FeatureStyle as StoredFeatureStyle,
-} from "../../store/types.js";
-import {
-  getStyleRuleChannel,
-  resolveFeatureStyle,
-} from "../../view/style-rule.js";
-import { DrawError } from "../errors.js";
-import type { ExtensionsCollections } from "../extensions.js";
+} from '../../store/types.js';
+import { getStyleRuleChannel, resolveFeatureStyle } from '../../view/style-rule.js';
+import { DrawError } from '../errors.js';
+import type { ExtensionsCollections } from '../extensions.js';
 import type {
   DuplicateOptions,
   EditCounts,
   EditOptions,
   FeaturesCollection,
   FeatureTarget,
-} from "../features.js";
+} from '../features.js';
 import type {
   Feature,
   FeatureFilter,
@@ -66,32 +53,32 @@ import type {
   FeatureStyleResolved,
   FeatureStyleSample,
   MoveTarget,
-} from "../model.js";
-import type { RuntimeOptions } from "../options.js";
-import type { BulkEdits } from "./bulk-edits.js";
+} from '../model.js';
+import type { RuntimeOptions } from '../options.js';
+import type { BulkEdits } from './bulk-edits.js';
 import {
   checkPatchFields,
   preparePatch,
   valuesPerPositionOf,
   writePatch,
-} from "./feature-patches.js";
-import { applyResult } from "./geometry/apply.js";
-import { runBuffer } from "./geometry/buffer.js";
-import { runSplit } from "./geometry/split.js";
+} from './feature-patches.js';
+import { applyResult } from './geometry/apply.js';
+import { runBuffer } from './geometry/buffer.js';
+import { runSplit } from './geometry/split.js';
 import {
   isAreaFeature,
   isBufferableFeature,
   isSplitLineFeature,
   toAreaCoordinates,
   toResultGeometry,
-} from "./geometry/targets.js";
-import type { GeometryDeps } from "./geometry/types.js";
-import { describeGeometryProblem } from "./import-export/geometry-validation.js";
-import { describeStyleProblem } from "./import-export/style-validation.js";
-import { toAppliedDefaults } from "./options.js";
-import { moveFeatures, resolveMoveTarget } from "./placement.js";
-import { startRestore } from "./restore.js";
-import type { ResourceDeps } from "./shared.js";
+} from './geometry/targets.js';
+import type { GeometryDeps } from './geometry/types.js';
+import { describeGeometryProblem } from './import-export/geometry-validation.js';
+import { describeStyleProblem } from './import-export/style-validation.js';
+import { toAppliedDefaults } from './options.js';
+import { moveFeatures, resolveMoveTarget } from './placement.js';
+import { startRestore } from './restore.js';
+import type { ResourceDeps } from './shared.js';
 import {
   featureLocked,
   filterEntries,
@@ -105,29 +92,21 @@ import {
   requireId,
   requireIds,
   requireRecord,
-} from "./shared.js";
-import type { ValuesKeeper } from "./values-keeper.js";
+} from './shared.js';
+import type { ValuesKeeper } from './values-keeper.js';
 
 const INPUT_KEYS = [
-  "type",
-  "geometry",
-  "id",
-  "layerId",
-  "groupId",
-  "properties",
-  "style",
-  "visible",
-  "locked",
+  'type',
+  'geometry',
+  'id',
+  'layerId',
+  'groupId',
+  'properties',
+  'style',
+  'visible',
+  'locked',
 ] as const;
-const FILTER_KEYS = [
-  "layerId",
-  "groupId",
-  "type",
-  "visible",
-  "shown",
-  "locked",
-  "bbox",
-] as const;
+const FILTER_KEYS = ['layerId', 'groupId', 'type', 'visible', 'shown', 'locked', 'bbox'] as const;
 
 /** The most features a list returns at once */
 const LIST_LIMIT = 10_000;
@@ -141,7 +120,7 @@ export interface FeatureBulkDeps {
   /** The bulk edits of the instance */
   readonly edits: BulkEdits;
   /** The computation set, read only */
-  readonly extensions: Pick<ExtensionsCollections, "getTransformProvider">;
+  readonly extensions: Pick<ExtensionsCollections, 'getTransformProvider'>;
   /**
    * The fields of the features, by their types: the one resolver of the instance, which the
    * shapes as they are drawn read too
@@ -167,7 +146,7 @@ export interface FeatureBulkDeps {
  */
 export type TransformStarterDeps = Pick<
   FeatureBulkDeps,
-  "edits" | "extensions" | "counts" | "fieldsOf"
+  'edits' | 'extensions' | 'counts' | 'fieldsOf'
 >;
 
 /**
@@ -193,9 +172,7 @@ function transformDepsOf(bulk: TransformStarterDeps): TransformDeps {
  *
  * @internal
  */
-export function createTransformStarter(
-  bulk: TransformStarterDeps,
-): TransformStarter {
+export function createTransformStarter(bulk: TransformStarterDeps): TransformStarter {
   // The computation used when none is set, made once for the starter
   const builtInTransform = createBuiltInTransform();
   const transformDeps = transformDepsOf(bulk);
@@ -207,8 +184,7 @@ export function createTransformStarter(
           target,
           options?.edit,
           (started) => {
-            const provider =
-              bulk.extensions.getTransformProvider() ?? builtInTransform;
+            const provider = bulk.extensions.getTransformProvider() ?? builtInTransform;
             /** The work of the operation as it is computed, once the computation takes it */
             const workOf = (computed: TransformOperation): TransformWork => {
               if (!provider.accepts(computed)) {
@@ -216,19 +192,10 @@ export function createTransformStarter(
                   `The computation ${JSON.stringify(provider.name)} does not compute it`,
                 );
               }
-              return createTransformWork(
-                transformDeps,
-                provider,
-                computed,
-                started.operationId,
-              );
+              return createTransformWork(transformDeps, provider, computed, started.operationId);
             };
             const { onlyId } = started;
-            if (
-              operation.kind !== "rotate" ||
-              onlyId === undefined ||
-              options?.centerGiven
-            ) {
+            if (operation.kind !== 'rotate' || onlyId === undefined || options?.centerGiven) {
               return workOf(operation);
             }
             // A single feature of a Point geometry with a field of rotation turns about its
@@ -256,7 +223,7 @@ export function createTransformStarter(
           },
         );
       } catch (error) {
-        if (error instanceof DrawError && error.code === "invalidInput") {
+        if (error instanceof DrawError && error.code === 'invalidInput') {
           return Promise.reject(error);
         }
         throw error;
@@ -273,15 +240,11 @@ export function createTransformStarter(
  *   `invalidState` without it
  * @internal
  */
-export function createFeatures(
-  deps: ResourceDeps,
-  bulk?: FeatureBulkDeps,
-): FeaturesCollection {
+export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): FeaturesCollection {
   const { store } = deps;
   // The computation used when none is set, made once for the instance
   const builtInTransform = createBuiltInTransform();
-  const transformDeps: TransformDeps | undefined =
-    bulk && transformDepsOf(bulk);
+  const transformDeps: TransformDeps | undefined = bulk && transformDepsOf(bulk);
   const transforms = bulk?.transforms;
 
   /** Starts a move, a rotation or a scaling of features (`invalidState` without the bulk edits) */
@@ -291,33 +254,24 @@ export function createFeatures(
     read: () => TransformOperation,
   ): Promise<EditCounts | null> => {
     if (!transforms) {
-      throw new DrawError(
-        "invalidState",
-        "The bulk edits are not available on these features",
-      );
+      throw new DrawError('invalidState', 'The bulk edits are not available on these features');
     }
     return transforms.start(target, read, { edit: options });
   };
   /** The bulk edits, or `invalidState` when the features were made without them */
   const requireBulk = (): FeatureBulkDeps => {
     if (!bulk) {
-      throw new DrawError(
-        "invalidState",
-        "The bulk edits are not available on these features",
-      );
+      throw new DrawError('invalidState', 'The bulk edits are not available on these features');
     }
     return bulk;
   };
 
   /** Runs the start of a bulk edit: a wrong input rejects the promise, and changes nothing */
-  const rejecting = (
-    fn: () => Promise<EditCounts | null>,
-  ): Promise<EditCounts | null> => {
+  const rejecting = (fn: () => Promise<EditCounts | null>): Promise<EditCounts | null> => {
     try {
       return fn();
     } catch (error) {
-      if (error instanceof DrawError && error.code === "invalidInput")
-        return Promise.reject(error);
+      if (error instanceof DrawError && error.code === 'invalidInput') return Promise.reject(error);
       throw error;
     }
   };
@@ -327,9 +281,7 @@ export function createFeatures(
    * it returns checked as a patch given whole is, and its geometry against the positions of the
    * layer it is written in
    */
-  function patchOfLook(
-    fn: (sample: FeatureStyleSample) => FeaturePatch | null,
-  ): PatchOfLook {
+  function patchOfLook(fn: (sample: FeatureStyleSample) => FeaturePatch | null): PatchOfLook {
     return {
       ask: (sample) => store.withoutWrites(() => fn(sample)),
       check: (made) => checkSamePatch(made as FeaturePatch),
@@ -350,8 +302,8 @@ export function createFeatures(
   };
 
   const require = (id: unknown): StoredFeature => {
-    const feature = typeof id === "string" ? store.getFeature(id) : undefined;
-    if (!feature) throw notFound("feature", id);
+    const feature = typeof id === 'string' ? store.getFeature(id) : undefined;
+    if (!feature) throw notFound('feature', id);
     return feature;
   };
   /**
@@ -360,50 +312,39 @@ export function createFeatures(
    * edit gives it
    */
   const requireToWrite = (id: unknown): StoredFeature => {
-    if (typeof id === "string") store.applyEditFirst?.(id);
+    if (typeof id === 'string') store.applyEditFirst?.(id);
     return require(id);
   };
-  const requireAllToWrite = (ids: unknown): StoredFeature[] =>
-    requireIds(ids).map(requireToWrite);
+  const requireAllToWrite = (ids: unknown): StoredFeature[] => requireIds(ids).map(requireToWrite);
 
   /** The features in stacking order, from the back, sorted from their own places */
   const inStackingOrder = (features: StoredFeature[]): StoredFeature[] => {
     if (features.length < 2) return features;
     const position = new Map(
-      store
-        .sortInStackingOrder(features.map((f) => f.id))
-        .map((id, index) => [id, index]),
+      store.sortInStackingOrder(features.map((f) => f.id)).map((id, index) => [id, index]),
     );
-    return [...features].sort(
-      (a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0),
-    );
+    return [...features].sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
   };
 
   /** What a filter keeps, as the layer over the Store reads it from the rows */
-  const matchOf = (
-    filter: FeatureFilter | undefined,
-  ): FeatureMatch | undefined => {
+  const matchOf = (filter: FeatureFilter | undefined): FeatureMatch | undefined => {
     const all = filterEntries(filter, FILTER_KEYS);
     if (all.length === 0) return undefined;
     const match: Record<string, unknown> = {};
     for (const [key, value] of all) {
-      if (key === "shown" && typeof value !== "boolean") {
-        throw invalidInput("shown must be a boolean");
+      if (key === 'shown' && typeof value !== 'boolean') {
+        throw invalidInput('shown must be a boolean');
       }
-      if (key !== "bbox") match[key] = value;
+      if (key !== 'bbox') match[key] = value;
     }
-    const bbox = all.find(([key]) => key === "bbox")?.[1];
+    const bbox = all.find(([key]) => key === 'bbox')?.[1];
     if (bbox !== undefined) {
       if (
         !Array.isArray(bbox) ||
         bbox.length !== 4 ||
-        bbox.some(
-          (value) => typeof value !== "number" || !Number.isFinite(value),
-        )
+        bbox.some((value) => typeof value !== 'number' || !Number.isFinite(value))
       ) {
-        throw invalidInput(
-          "bbox must be [west, south, east, north] in degrees",
-        );
+        throw invalidInput('bbox must be [west, south, east, north] in degrees');
       }
       const [minX, minY, maxX, maxY] = bbox as number[];
       const bounds = { minX, minY, maxX, maxY };
@@ -414,12 +355,7 @@ export function createFeatures(
               .listFeatures()
               .filter((feature) => {
                 const box = getBoundingBox(feature);
-                return (
-                  box.minX <= maxX &&
-                  box.maxX >= minX &&
-                  box.minY <= maxY &&
-                  box.maxY >= minY
-                );
+                return box.minX <= maxX && box.maxX >= minX && box.minY <= maxY && box.maxY >= minY;
               })
               .map((feature) => feature.id),
       );
@@ -432,7 +368,7 @@ export function createFeatures(
     const count = store.countFeatures(match);
     if (count > LIST_LIMIT) {
       throw new DrawError(
-        "tooManyItems",
+        'tooManyItems',
         `${count} features match, more than the ${LIST_LIMIT} a list returns; read them with features.iterate`,
         { count },
       );
@@ -443,13 +379,12 @@ export function createFeatures(
   return {
     get: (id) => store.getFeature(id),
     getMany(ids) {
-      if (!Array.isArray(ids)) throw invalidInput("The IDs must be an array");
+      if (!Array.isArray(ids)) throw invalidInput('The IDs must be an array');
       return ids.map((id) => store.getFeature(id));
     },
     getProperty(id, key) {
-      if (!store.hasFeature(id)) throw notFound("feature", id);
-      if (typeof key !== "string")
-        throw invalidInput("The key must be a string");
+      if (!store.hasFeature(id)) throw notFound('feature', id);
+      if (typeof key !== 'string') throw invalidInput('The key must be a string');
       return store.getFeatureProperty(id, key);
     },
     list,
@@ -466,8 +401,7 @@ export function createFeatures(
     },
 
     createMany(inputs) {
-      if (!Array.isArray(inputs))
-        throw invalidInput("The inputs must be an array");
+      if (!Array.isArray(inputs)) throw invalidInput('The inputs must be an array');
       const pending = new Set<string>();
       const features = inputs.map((input) => {
         const feature = prepareFeature(deps, input, pending);
@@ -478,9 +412,7 @@ export function createFeatures(
       // The features written are read back as they are kept made, not from their rows
       return store.holdFeatures(() => {
         if (!store.createFeatures(features)) return null;
-        return features.map(
-          (feature) => store.getFeature(feature.id) as StoredFeature,
-        );
+        return features.map((feature) => store.getFeature(feature.id) as StoredFeature);
       });
     },
 
@@ -489,14 +421,12 @@ export function createFeatures(
     },
 
     updateMany(patches) {
-      if (!Array.isArray(patches))
-        throw invalidInput("The patches must be an array");
+      if (!Array.isArray(patches)) throw invalidInput('The patches must be an array');
       const seen = new Set<string>();
       const prepared = patches.map((entry) => {
-        requireRecord(entry, "Each entry");
+        requireRecord(entry, 'Each entry');
         const feature = requireToWrite((entry as { id: unknown }).id);
-        if (seen.has(feature.id))
-          throw invalidInput(`The ID ${feature.id} is given twice`);
+        if (seen.has(feature.id)) throw invalidInput(`The ID ${feature.id} is given twice`);
         seen.add(feature.id);
         const updates = preparePatch(
           feature,
@@ -507,19 +437,15 @@ export function createFeatures(
       });
       if (store.isReadOnly()) return null;
       const refused = prepared.some(
-        ({ feature, patch }) =>
-          featureLocked(store, feature) && !onlyLockOrVisibility(patch),
+        ({ feature, patch }) => featureLocked(store, feature) && !onlyLockOrVisibility(patch),
       );
       if (refused) return null;
       const written = store.transactUntilRefused(() => {
-        for (const { feature, updates } of prepared)
-          store.updateFeature(feature.id, updates);
+        for (const { feature, updates } of prepared) store.updateFeature(feature.id, updates);
         return true;
       });
       if (written === null) return null;
-      return prepared.map(
-        ({ feature }) => store.getFeature(feature.id) as StoredFeature,
-      );
+      return prepared.map(({ feature }) => store.getFeature(feature.id) as StoredFeature);
     },
 
     delete(id) {
@@ -536,39 +462,29 @@ export function createFeatures(
     updateAll(target, patch, options) {
       const { edits, counts } = requireBulk();
       return rejecting(() => {
-        const given =
-          typeof patch === "function"
-            ? patchOfLook(patch)
-            : checkSamePatch(patch);
+        const given = typeof patch === 'function' ? patchOfLook(patch) : checkSamePatch(patch);
         return edits.start(
           target,
           options,
           (_started, read) => {
-            const geometry = "geometry" in given ? given.geometry : undefined;
+            const geometry = 'geometry' in given ? given.geometry : undefined;
             if (geometry !== undefined) {
               // The geometry fits the positions of every layer the target has features in
               const { types, layerIds } = read.targetKinds();
               const counted = new Set<number>();
-              for (const layerId of layerIds)
-                counted.add(valuesPerPositionOf(store, layerId));
+              for (const layerId of layerIds) counted.add(valuesPerPositionOf(store, layerId));
               for (const type of types) {
                 for (const valuesPerPosition of counted) {
-                  const problem = describeGeometryProblem(
-                    type,
-                    geometry,
-                    valuesPerPosition,
-                  );
+                  const problem = describeGeometryProblem(type, geometry, valuesPerPosition);
                   if (problem) throw invalidInput(`The patch has ${problem}`);
                 }
               }
             }
-            return createUpdateAllWork(store, given, () =>
-              countWork(counts, "objectsCreated"),
-            );
+            return createUpdateAllWork(store, given, () => countWork(counts, 'objectsCreated'));
           },
           // As with `update`, the lock and the visibility of a locked feature can change: for a
           // function, the patch of each look decides it
-          typeof patch === "function"
+          typeof patch === 'function'
             ? { decidesLocks: true }
             : { writesLocked: onlyLockOrVisibility(patch) },
         );
@@ -578,22 +494,15 @@ export function createFeatures(
     restore(values, options) {
       const { edits, counts, values: keeper } = requireBulk();
       if (!keeper) {
-        throw new DrawError(
-          "invalidState",
-          "The values before are not kept on these features",
-        );
+        throw new DrawError('invalidState', 'The values before are not kept on these features');
       }
       try {
-        return startRestore(
-          { layer: store, edits, values: keeper, counts },
-          values,
-          options,
-        );
+        return startRestore({ layer: store, edits, values: keeper, counts }, values, options);
       } catch (error) {
         // A value that cannot be written back rejects the promise, and nothing is written
         if (
           error instanceof DrawError &&
-          (error.code === "invalidInput" || error.code === "notFound")
+          (error.code === 'invalidInput' || error.code === 'notFound')
         ) {
           return Promise.reject(error);
         }
@@ -602,8 +511,7 @@ export function createFeatures(
     },
 
     releaseValues(values) {
-      if (!Array.isArray(values))
-        throw invalidInput("The values must be an array");
+      if (!Array.isArray(values)) throw invalidInput('The values must be an array');
       bulk?.values?.release(values);
     },
 
@@ -612,13 +520,13 @@ export function createFeatures(
       return rejecting(() => {
         let offset: TransformOperation | undefined;
         if (options !== undefined) {
-          requireRecord(options, "The options");
+          requireRecord(options, 'The options');
           if (options.offset !== undefined) {
-            requireRecord(options.offset, "offset");
+            requireRecord(options.offset, 'offset');
             offset = {
-              kind: "translate",
-              from: requirePosition(options.offset.from, "from"),
-              to: requirePosition(options.offset.to, "to"),
+              kind: 'translate',
+              from: requirePosition(options.offset.from, 'from'),
+              to: requirePosition(options.offset.to, 'to'),
             };
           }
         }
@@ -629,19 +537,13 @@ export function createFeatures(
           (started, read) => {
             let move: TransformWork | undefined;
             if (offset && transformDeps) {
-              const provider =
-                extensions.getTransformProvider() ?? builtInTransform;
+              const provider = extensions.getTransformProvider() ?? builtInTransform;
               if (!provider.accepts(offset)) {
                 throw invalidInput(
                   `The computation ${JSON.stringify(provider.name)} does not compute it`,
                 );
               }
-              move = createTransformWork(
-                transformDeps,
-                provider,
-                offset,
-                started.operationId,
-              );
+              move = createTransformWork(transformDeps, provider, offset, started.operationId);
             }
             return createDuplicateWork({
               layer: store,
@@ -681,19 +583,14 @@ export function createFeatures(
     union(ids) {
       const inputs = requireAreas(ids, 2);
       if (refuseChange(inputs)) return null;
-      return runAreaOperation(
-        inputs,
-        inputs[inputs.length - 1],
-        inputs,
-        unionAll,
-      );
+      return runAreaOperation(inputs, inputs[inputs.length - 1], inputs, unionAll);
     },
 
     difference(id, subtractIds) {
       const [subject] = requireAreas([id], 1);
       const others = requireAreas(subtractIds, 1);
       if (others.some((other) => other.id === subject.id)) {
-        throw invalidInput("An area cannot be subtracted from itself");
+        throw invalidInput('An area cannot be subtracted from itself');
       }
       if (refuseChange([subject])) return null;
       const inputs = inStackingOrder([subject, ...others]);
@@ -708,83 +605,66 @@ export function createFeatures(
     intersection(ids) {
       const inputs = requireAreas(ids, 2);
       if (refuseChange(inputs)) return null;
-      return runAreaOperation(
-        inputs,
-        inputs[inputs.length - 1],
-        inputs,
-        intersectionAll,
-      );
+      return runAreaOperation(inputs, inputs[inputs.length - 1], inputs, intersectionAll);
     },
 
     split(id, lineId) {
       // The area is deleted, the line stays
       const area = requireToWrite(id);
       const line = requireToWrite(lineId);
-      if (!isAreaFeature(area))
-        throw invalidInput(`The feature ${area.id} is not an area`);
-      if (!isSplitLineFeature(line))
-        throw invalidInput(`The feature ${line.id} is not a line`);
+      if (!isAreaFeature(area)) throw invalidInput(`The feature ${area.id} is not an area`);
+      if (!isSplitLineFeature(line)) throw invalidInput(`The feature ${line.id} is not a line`);
       if (refuseChange([area])) return null;
-      const results = store.transactUntilRefused(() =>
-        runSplit(geometryDeps, area, line, false),
-      );
+      const results = store.transactUntilRefused(() => runSplit(geometryDeps, area, line, false));
       if (results === null) return null;
-      return results.map(
-        (resultId) => store.getFeature(resultId) as StoredFeature,
-      );
+      return results.map((resultId) => store.getFeature(resultId) as StoredFeature);
     },
 
     translate: (target, translation, options) =>
       startTransform(target, options, () => {
-        requireRecord(translation, "The translation");
+        requireRecord(translation, 'The translation');
         return {
-          kind: "translate",
-          from: requirePosition(translation.from, "from"),
-          to: requirePosition(translation.to, "to"),
+          kind: 'translate',
+          from: requirePosition(translation.from, 'from'),
+          to: requirePosition(translation.to, 'to'),
         };
       }),
 
     rotate: (target, rotation, options) =>
       startTransform(target, options, () => {
-        requireRecord(rotation, "The rotation");
-        const center = requirePosition(rotation.center, "center");
+        requireRecord(rotation, 'The rotation');
+        const center = requirePosition(rotation.center, 'center');
         const { counterclockwiseDegrees } = rotation;
         if (
-          typeof counterclockwiseDegrees !== "number" ||
+          typeof counterclockwiseDegrees !== 'number' ||
           !Number.isFinite(counterclockwiseDegrees)
         ) {
-          throw invalidInput("counterclockwiseDegrees must be a finite number");
+          throw invalidInput('counterclockwiseDegrees must be a finite number');
         }
-        return { kind: "rotate", center, counterclockwiseDegrees };
+        return { kind: 'rotate', center, counterclockwiseDegrees };
       }),
 
     scale: (target, scaling, options) =>
       startTransform(target, options, () => {
-        requireRecord(scaling, "The scaling");
+        requireRecord(scaling, 'The scaling');
         return {
-          kind: "scale",
-          center: requirePosition(scaling.center, "center"),
-          eastFactor: requireFactor(scaling.eastFactor, "eastFactor"),
-          northFactor: requireFactor(scaling.northFactor, "northFactor"),
-          sizeFactor: requireFactor(scaling.sizeFactor, "sizeFactor"),
+          kind: 'scale',
+          center: requirePosition(scaling.center, 'center'),
+          eastFactor: requireFactor(scaling.eastFactor, 'eastFactor'),
+          northFactor: requireFactor(scaling.northFactor, 'northFactor'),
+          sizeFactor: requireFactor(scaling.sizeFactor, 'sizeFactor'),
         };
       }),
 
     buffer(ids, options) {
       const inputs = inStackingOrder(requireAllToWrite(ids));
-      requireRecord(options, "The options");
+      requireRecord(options, 'The options');
       const { distanceMeters, segments } = options;
-      if (
-        typeof distanceMeters !== "number" ||
-        !Number.isFinite(distanceMeters)
-      ) {
-        throw invalidInput("distanceMeters must be a finite number");
+      if (typeof distanceMeters !== 'number' || !Number.isFinite(distanceMeters)) {
+        throw invalidInput('distanceMeters must be a finite number');
       }
-      if (
-        segments !== undefined &&
-        (typeof segments !== "number" || !(segments > 0))
-      ) {
-        throw invalidInput("segments must be a positive number");
+      if (segments !== undefined && (typeof segments !== 'number' || !(segments > 0))) {
+        throw invalidInput('segments must be a positive number');
       }
       for (const input of inputs) {
         if (!isBufferableFeature(input)) {
@@ -797,9 +677,7 @@ export function createFeatures(
         runBuffer(geometryDeps, inputs, { distanceMeters, segments }, false),
       );
       if (results === null) return null;
-      return results.map(
-        (resultId) => store.getFeature(resultId) as StoredFeature,
-      );
+      return results.map((resultId) => store.getFeature(resultId) as StoredFeature);
     },
   };
 
@@ -822,18 +700,14 @@ export function createFeatures(
       throw invalidInput(`At least ${min} areas are needed`);
     }
     for (const feature of features) {
-      if (!isAreaFeature(feature))
-        throw invalidInput(`The feature ${feature.id} is not an area`);
+      if (!isAreaFeature(feature)) throw invalidInput(`The feature ${feature.id} is not an area`);
     }
     return features;
   }
 
   /** Whether a change of these features is refused: read-only, or one of them is locked */
   function refuseChange(features: StoredFeature[]): boolean {
-    return (
-      store.isReadOnly() ||
-      features.some((feature) => featureLocked(store, feature))
-    );
+    return store.isReadOnly() || features.some((feature) => featureLocked(store, feature));
   }
 
   /**
@@ -847,9 +721,7 @@ export function createFeatures(
     removed: StoredFeature[],
     compute: (areas: AreaCoordinates[]) => MultiPolygonCoordinates,
   ): Feature | null {
-    const areas = inputs.map(
-      (feature) => toAreaCoordinates(feature) as AreaCoordinates,
-    );
+    const areas = inputs.map((feature) => toAreaCoordinates(feature) as AreaCoordinates);
     const geometry = toResultGeometry(compute(areas));
     if (geometry === null) return null;
     const resultId = store.transactUntilRefused(() =>
@@ -876,14 +748,12 @@ function requirePosition(value: unknown, name: string): Position {
   if (
     !Array.isArray(value) ||
     value.length < 2 ||
-    typeof value[0] !== "number" ||
+    typeof value[0] !== 'number' ||
     !Number.isFinite(value[0]) ||
-    typeof value[1] !== "number" ||
+    typeof value[1] !== 'number' ||
     !Number.isFinite(value[1])
   ) {
-    throw invalidInput(
-      `${name} must be [longitude, latitude] in degrees, finite numbers`,
-    );
+    throw invalidInput(`${name} must be [longitude, latitude] in degrees, finite numbers`);
   }
   const latitude = value[1];
   if (latitude < -90 || latitude > 90) {
@@ -894,7 +764,7 @@ function requirePosition(value: unknown, name: string): Position {
 
 /** A factor of a scaling: a finite number above 0 */
 function requireFactor(value: unknown, name: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || !(value > 0)) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !(value > 0)) {
     throw invalidInput(`${name} must be a finite number above 0`);
   }
   return value;
@@ -911,11 +781,11 @@ function prepareFeature(
   pending: ReadonlySet<string>,
 ): StoredFeature {
   const { store } = deps;
-  requireRecord(input, "The input");
+  requireRecord(input, 'The input');
   const record = input as unknown as Record<string, unknown>;
-  onlyKeys(record, INPUT_KEYS, "The input");
-  if (typeof input.type !== "string" || input.type === "") {
-    throw invalidInput("type must be a non-empty string");
+  onlyKeys(record, INPUT_KEYS, 'The input');
+  if (typeof input.type !== 'string' || input.type === '') {
+    throw invalidInput('type must be a non-empty string');
   }
   const geometryProblem = describeGeometryProblem(
     input.type,
@@ -924,14 +794,14 @@ function prepareFeature(
   );
   if (geometryProblem) throw invalidInput(`The input has ${geometryProblem}`);
   if (input.properties !== undefined && !isRecord(input.properties)) {
-    throw invalidInput("properties must be an object");
+    throw invalidInput('properties must be an object');
   }
   if (input.style !== undefined) {
     const styleProblem = describeStyleProblem(input.style);
     if (styleProblem) throw invalidInput(`The input has ${styleProblem}`);
   }
-  optionalBoolean(record, "visible");
-  optionalBoolean(record, "locked");
+  optionalBoolean(record, 'visible');
+  optionalBoolean(record, 'locked');
 
   let id: string;
   if (input.id === undefined) {
@@ -939,48 +809,35 @@ function prepareFeature(
   } else {
     id = requireId(input.id);
     if (isTaken(store, id) || pending.has(id)) {
-      throw new DrawError(
-        "alreadyExists",
-        `The ID ${JSON.stringify(id)} is already taken`,
-        {
-          id,
-        },
-      );
+      throw new DrawError('alreadyExists', `The ID ${JSON.stringify(id)} is already taken`, {
+        id,
+      });
     }
   }
 
-  const group =
-    input.groupId === undefined
-      ? undefined
-      : store.getGroup(requireId(input.groupId));
-  if (input.groupId !== undefined && !group)
-    throw notFound("group", input.groupId);
+  const group = input.groupId === undefined ? undefined : store.getGroup(requireId(input.groupId));
+  if (input.groupId !== undefined && !group) throw notFound('group', input.groupId);
   let layerId: string;
   if (input.layerId !== undefined) {
     layerId = requireId(input.layerId);
-    if (!store.getLayer(layerId)) throw notFound("layer", layerId);
+    if (!store.getLayer(layerId)) throw notFound('layer', layerId);
     if (group && group.layerId !== layerId) {
-      throw invalidInput(
-        `The group ${group.id} is not in the layer ${layerId}`,
-      );
+      throw invalidInput(`The group ${group.id} is not in the layer ${layerId}`);
     }
   } else if (group) {
     layerId = group.layerId;
   } else {
     layerId = deps.getActiveLayerId();
     if (!store.getLayer(layerId)) {
-      throw new DrawError(
-        "invalidState",
-        "There is no layer to put the feature in",
-      );
+      throw new DrawError('invalidState', 'There is no layer to put the feature in');
     }
   }
 
   const properties = withoutUndefined(input.properties ?? {});
-  if (input.type === "Image") {
+  if (input.type === 'Image') {
     requireImageSize(properties);
     // Left out, the size on the map is the one a load gives the image it places
-    const createdZoom = drawPropertyKey("createdZoom");
+    const createdZoom = drawPropertyKey('createdZoom');
     if (properties[createdZoom] === undefined && deps.getZoom) {
       properties[createdZoom] = deps.getZoom();
     }
@@ -1006,8 +863,8 @@ function prepareFeature(
  * group are (a layer that is not there checks positions of two values)
  */
 function layerOfInput(deps: ResourceDeps, input: FeatureInput): string {
-  if (typeof input.layerId === "string") return input.layerId;
-  if (typeof input.groupId === "string") {
+  if (typeof input.layerId === 'string') return input.layerId;
+  if (typeof input.groupId === 'string') {
     const group = deps.store.getGroup(input.groupId);
     if (group) return group.layerId;
   }
@@ -1018,12 +875,10 @@ function layerOfInput(deps: ResourceDeps, input: FeatureInput): string {
  * Checks the size in pixels of a new Image, which the caller gives and cannot leave out
  */
 function requireImageSize(properties: Record<string, unknown>): void {
-  for (const name of ["imageWidth", "imageHeight"] as const) {
+  for (const name of ['imageWidth', 'imageHeight'] as const) {
     const value = properties[drawPropertyKey(name)];
-    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-      throw invalidInput(
-        `An Image needs its ${name} in pixels, a number greater than 0`,
-      );
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw invalidInput(`An Image needs its ${name} in pixels, a number greater than 0`);
     }
   }
 }
@@ -1039,19 +894,15 @@ function checkSamePatch(patch: FeaturePatch): SamePatch {
     -readonly [K in keyof SamePatch]: SamePatch[K];
   } = {};
   if (patch.geometry !== undefined) checked.geometry = patch.geometry;
-  if (patch.properties !== undefined)
-    checked.properties = { ...patch.properties };
-  if (patch.style !== undefined)
-    checked.style = { ...(patch.style as Record<string, unknown>) };
+  if (patch.properties !== undefined) checked.properties = { ...patch.properties };
+  if (patch.style !== undefined) checked.style = { ...(patch.style as Record<string, unknown>) };
   if (patch.visible !== undefined) checked.visible = patch.visible;
   if (patch.locked !== undefined) checked.locked = patch.locked;
   return checked;
 }
 
 /** The options of a bulk edit in the options of a copy (the move left out) */
-function editOptionsOf(
-  options: DuplicateOptions | undefined,
-): EditOptions | undefined {
+function editOptionsOf(options: DuplicateOptions | undefined): EditOptions | undefined {
   if (options === undefined) return undefined;
   const { offset: _offset, ...rest } = options;
   return rest;
@@ -1074,15 +925,11 @@ function withoutUndefined(value: object): Record<string, unknown> {
 function appliedStyle(
   store: DocumentAccess,
   feature: StoredFeature,
-  style: RuntimeOptions["style"],
+  style: RuntimeOptions['style'],
 ): FeatureStyleResolved {
   const defaults = toAppliedDefaults(style, feature.type);
   const layer = store.getLayer(feature.layerId);
   const own =
-    resolveFeatureStyle(
-      feature,
-      layer?.styleRule,
-      getStyleRuleChannel(feature.type),
-    ) ?? {};
+    resolveFeatureStyle(feature, layer?.styleRule, getStyleRuleChannel(feature.type)) ?? {};
   return { ...defaults, ...withoutUndefined(own) } as FeatureStyleResolved;
 }

@@ -364,7 +364,9 @@ type PlacementEdit = Extract<SketchEdit, { kind: 'placeVertices' }>;
 type UpdateEdit = Extract<SketchEdit, { kind: 'update' }>;
 
 /** A sketch that moves, turns or scales its features */
-const TRANSFORM: SketchKind<TransformEdit, Extract<DrawnEdit, { kind: 'transform' }>> = {
+const TRANSFORM = Object.freeze<
+  SketchKind<TransformEdit, Extract<DrawnEdit, { kind: 'transform' }>>
+>({
   given: (edit) => edit.target,
   reshapes: () => false,
   read: (edit, members) => ({ ids: setOf(edit.target, members), places: null }),
@@ -388,10 +390,12 @@ const TRANSFORM: SketchKind<TransformEdit, Extract<DrawnEdit, { kind: 'transform
     moveBox(drawn.operation, tools.fieldsOfRow(at), out, tools.counts);
     return true;
   },
-};
+});
 
 /** A sketch that places vertices of its features */
-const PLACEMENT: SketchKind<PlacementEdit, Extract<DrawnEdit, { kind: 'placeVertices' }>> = {
+const PLACEMENT = Object.freeze<
+  SketchKind<PlacementEdit, Extract<DrawnEdit, { kind: 'placeVertices' }>>
+>({
   given: (edit) => edit.vertices,
   reshapes: (edit) => edit.vertices.some((placement) => placement.added),
   read(edit) {
@@ -413,10 +417,10 @@ const PLACEMENT: SketchKind<PlacementEdit, Extract<DrawnEdit, { kind: 'placeVert
     }
     return true;
   },
-};
+});
 
 /** A sketch that puts a patch over one feature */
-const UPDATE: SketchKind<UpdateEdit, Extract<DrawnEdit, { kind: 'update' }>> = {
+const UPDATE = Object.freeze<SketchKind<UpdateEdit, Extract<DrawnEdit, { kind: 'update' }>>>({
   given: (edit) => edit.featureId,
   reshapes: (edit) => edit.patch.geometry !== undefined,
   read(edit) {
@@ -437,7 +441,7 @@ const UPDATE: SketchKind<UpdateEdit, Extract<DrawnEdit, { kind: 'update' }>> = {
   // The box the spatial index gives its feature drawn so (a patch may change its positions, or a
   // value its type sizes it by, such as the radius of a circle)
   indexedBox: (at, out, drawn, tools) => tools.patchedIndexedBox(at, drawn.patch, out),
-};
+});
 
 /** The kinds, by the kind of their edits */
 const SKETCH_KINDS = {
