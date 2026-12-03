@@ -39,6 +39,7 @@ import type {
   CreatedPlace,
   FeatureMatch,
   InstanceDocument,
+  LayerRun,
   MoveDestination,
 } from '../../store/document-access.js';
 import { ClientState } from '../../store/memory/ui-state.js';
@@ -277,7 +278,8 @@ export function createDocumentAccess(
     getFeatureProperty: (id: string, key: string) => places.getFeatureProperty(id, key),
     getFeaturePlace: (id: string) => places.getFeaturePlace(id),
     isRowLocked: (ref: number, layerId?: string) => places.isRowLocked(ref, layerId),
-    lockedRowsOf: (refs: Int32Array) => places.lockedRowsOf(refs),
+    layerRunsOf: (refs: Int32Array) => places.layerRunsOf(refs),
+    lockedRowsOf: (runs: readonly LayerRun[]) => places.lockedRowsOf(runs),
     readFeatureValues: (ids, fields, start) => places.readFeatureValues(ids, fields, start),
     holdFeatures: <T>(fn: () => T): T => features.holdFeatures(fn),
     sortInStackingOrder: (ids: readonly string[]) => order.sortInStackingOrder(ids),

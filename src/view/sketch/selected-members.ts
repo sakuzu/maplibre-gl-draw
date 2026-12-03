@@ -22,7 +22,7 @@
  */
 
 import type { IdSet } from '../../api/model.js';
-import type { InstanceDocument } from '../../store/document-access.js';
+import type { InstanceDocument, LayerRun } from '../../store/document-access.js';
 import type { SketchMembers, TargetSet } from './sketches.js';
 
 /**
@@ -148,30 +148,49 @@ export function memberRowsOf(
   type: 'group' | 'layer',
   ids: Pick<IdSet, 'iterate'>,
 ): Int32Array {
+  return memberRunsOf(document, type, ids).refs;
+}
+
+/**
+ * The references of `memberRowsOf`, with the runs of rows of one layer they are made of (each
+ * group or layer a run, in the array of the references), without a row read
+ *
+ * @param type - Whether `ids` are those of groups or of layers
+ * @internal
+ */
+export function memberRunsOf(
+  document: MembersDocument,
+  type: 'group' | 'layer',
+  ids: Pick<IdSet, 'iterate'>,
+): { readonly refs: Int32Array; readonly runs: readonly LayerRun[] } {
   const tables = document.getTables();
-  const lists: Int32Array[] = [];
+  const lists: LayerRun[] = [];
   for (const id of ids.iterate()) {
     if (type === 'group') {
       const group = document.getGroup(id);
       const groupRef = tables.findGroup(id);
       const table = group ? tables.get(group.layerId) : undefined;
-      if (!table || groupRef === undefined) continue;
-      lists.push(table.listGroupMembers(groupRef, 0, table.countGroupMembers(groupRef)));
+      if (!group || !table || groupRef === undefined) continue;
+      const rows = table.listGroupMembers(groupRef, 0, table.countGroupMembers(groupRef));
+      if (rows.length > 0) lists.push({ layerId: group.layerId, rows });
     } else {
       if (!document.getLayer(id)) continue;
       const table = tables.get(id);
       if (!table || table.rowCount === 0) continue;
-      lists.push(table.listRowRefs(0, table.rowCount));
+      lists.push({ layerId: id, rows: table.listRowRefs(0, table.rowCount) });
     }
   }
-  if (lists.length === 1) return lists[0];
-  const refs = new Int32Array(lists.reduce((sum, list) => sum + list.length, 0));
+  if (lists.length === 0) return { refs: new Int32Array(0), runs: [] };
+  if (lists.length === 1) return { refs: lists[0].rows, runs: lists };
+  const refs = new Int32Array(lists.reduce((sum, list) => sum + list.rows.length, 0));
+  const runs: LayerRun[] = [];
   let at = 0;
-  for (const list of lists) {
-    refs.set(list, at);
-    at += list.length;
+  for (const { layerId, rows } of lists) {
+    refs.set(rows, at);
+    runs.push({ layerId, rows: refs.subarray(at, at + rows.length) });
+    at += rows.length;
   }
-  return refs;
+  return { refs, runs };
 }
 
 /**

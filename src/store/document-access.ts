@@ -48,6 +48,21 @@ import type {
  */
 export const FEATURES_KEPT = 1_024;
 
+/** The references of rows of one layer, in their order */
+export interface LayerRun {
+  /** The layer of the rows */
+  readonly layerId: string;
+  /** The references of the rows */
+  readonly rows: Int32Array;
+}
+
+/** A row there and not locked (`lockedRowsOf`) */
+export const ROW_FREE = 0;
+/** A row there that is locked, by itself, its group or its layer (`lockedRowsOf`) */
+export const ROW_LOCKED = 1;
+/** A row deleted, kept or not (`lockedRowsOf`) */
+export const ROW_GONE = 2;
+
 /** The reads of the document */
 export interface DocumentReads {
   /** Returns the feature with this ID, or undefined */
@@ -333,11 +348,19 @@ export interface DocumentPlaces {
    */
   isRowLocked(ref: number, layerId?: string): boolean;
   /**
-   * Whether the rows of references are locked, as `isRowLocked` reads each, read at once without
-   * a feature made or an object for each row: 1 for a locked row, 0 for one that is not or for a
-   * reference that names no row
+   * The rows of references cut into runs of rows of one layer, in their order: the layer of the
+   * first row of each run is read, then each row after it is asked whether it is a row of that
+   * layer, without an ID read. Every reference must name a row that is there
    */
-  lockedRowsOf(refs: Int32Array): Uint8Array;
+  layerRunsOf(refs: Int32Array): LayerRun[];
+  /**
+   * Whether the rows of runs of one layer are there and locked, one read of the values of each
+   * run (its lock, its parent and its deletion), with the locks of their groups and their layers
+   * read once each, without an ID read or a feature made: for each run, {@link ROW_FREE} for a
+   * row there and not locked, {@link ROW_LOCKED} for a row there that is locked (by itself, its
+   * group or its layer), {@link ROW_GONE} for a row deleted (kept or not)
+   */
+  lockedRowsOf(runs: readonly LayerRun[]): Uint8Array[];
   /**
    * The values of fields of features, read from their rows as arrays, as the Store reads them
    * (one array per field, the geometries as one column), without the features being made: the

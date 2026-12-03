@@ -15,7 +15,13 @@ import type {
   LayerTableView,
   Store as RowStore,
 } from '../../../store/built-in/types.js';
-import type { FeaturePlace, FeatureValuesRead } from '../../../store/document-access.js';
+import {
+  type FeaturePlace,
+  type FeatureValuesRead,
+  type LayerRun,
+  ROW_GONE,
+  ROW_LOCKED,
+} from '../../../store/document-access.js';
 import type { FeatureCache } from './feature-cache.js';
 import type { PendingWrites } from './pending.js';
 
@@ -97,13 +103,28 @@ export function createPlaceReads(
     return layerOfRow !== undefined && store.getLayer(layerOfRow)?.locked === true;
   };
 
+  /** The rows of references cut into runs of rows of one layer (see `DocumentPlaces`) */
+  const layerRunsOf = (refs: Int32Array): LayerRun[] => {
+    const runs: LayerRun[] = [];
+    if (refs.length === 0) return runs;
+    writePendingPlaces();
+    let from = 0;
+    while (from < refs.length) {
+      const layerId = layerOfRow(refs[from]);
+      const view = tables.get(layerId);
+      let to = from + 1;
+      while (to < refs.length && view?.getRowType(refs[to]) != null) to += 1;
+      runs.push({ layerId, rows: refs.subarray(from, to) });
+      from = to;
+    }
+    return runs;
+  };
+
   /**
-   * Whether the rows of references are locked, read a run of the rows of one layer at a time (see
-   * `DocumentPlaces`)
+   * Whether the rows of runs of one layer are there and locked, one read of the values of each run
+   * (see `DocumentPlaces`)
    */
-  const lockedRowsOf = (refs: Int32Array): Uint8Array => {
-    const out = new Uint8Array(refs.length);
-    if (refs.length === 0) return out;
+  const lockedRowsOf = (runs: readonly LayerRun[]): Uint8Array[] => {
     writePendingPlaces();
     // The lock of each parent read once: that of the group with the lock of its layer, or that of
     // the layer
@@ -118,33 +139,21 @@ export function createPlaceReads(
       }
       return lock;
     };
-    let from = 0;
-    while (from < refs.length) {
-      // A run of the rows of the layer of its first row that is there
-      if (tables.getRowId(refs[from]) === undefined) {
-        from += 1;
-        continue;
-      }
-      const view = tables.get(layerOfRow(refs[from]));
-      let to = from + 1;
-      while (
-        to < refs.length &&
-        (tables.getRowId(refs[to]) === undefined || view?.getRowType(refs[to]) != null)
-      ) {
-        to += 1;
-      }
-      const run = refs.subarray(from, to);
-      const fields = tables.readValues(run, ['locked', 'parent']).fields;
+    return runs.map(({ rows }) => {
+      const out = new Uint8Array(rows.length);
+      if (rows.length === 0) return out;
+      const values = tables.readValues(rows, ['locked', 'parent'], { deleted: true });
+      const { fields } = values;
+      const deleted = values.deleted ?? new Uint8Array(rows.length);
       const locked = fields.get('locked') ?? [];
       const parents = fields.get('parent') ?? [];
-      for (let i = 0; i < run.length; i++) {
-        if (tables.getRowId(run[i]) === undefined) continue;
-        if (locked[i] === true || parentLocked(String(parents[i]))) out[from + i] = 1;
+      for (let i = 0; i < rows.length; i++) {
+        if (deleted[i]) out[i] = ROW_GONE;
+        else if (locked[i] === true || parentLocked(String(parents[i]))) out[i] = ROW_LOCKED;
       }
       countWork(counts, 'objectsCreated', 3);
-      from = to;
-    }
-    return out;
+      return out;
+    });
   };
 
   /** The values of fields of the rows of features, a run of the rows of one layer (see `DocumentPlaces`) */
@@ -218,6 +227,7 @@ export function createPlaceReads(
     layerOfRow,
     getFeaturePlace,
     isRowLocked,
+    layerRunsOf,
     lockedRowsOf,
     readFeatureValues,
     readPlaces,
