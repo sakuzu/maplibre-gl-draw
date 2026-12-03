@@ -1,0 +1,171 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The features a drag of the selection started with: the features drawn moved, the features its
+ * events carry and the features its write writes are one set
+ *
+ * Every selection (features by their IDs, a whole layer, a group), every change of the list of the
+ * changes that may change the rows of a drag (made through the instance, and in a transaction of
+ * the source `'remote'`), every drag of the selection (a move, a resize, a rotation) and every time
+ * of the change (before the first move of the pointer, between two moves). After each move, the
+ * features drawn moved (`isMoving`) are the features of the last `featureIds`; once it is let go
+ * of, the features the changes of its operation updated are those of the `featureIds` of
+ * drag.ended. A feature created meanwhile is none of them; a feature hidden is all of them.
+ */
+
+import { describe, expect, it } from 'vitest';
+import type { Draw } from '../../index.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  DRAG_ROW_CHANGES,
+  type DragRowChange,
+  type DragRowWrite,
+  fillDragRowDocument,
+} from '../../test-utils.js';
+
+/** The points of the document, and a square that gives the selection an area */
+const SIZE = 12;
+
+const SELECTIONS = {
+  'features by their IDs': (draw: Draw) =>
+    draw.selection.set('feature', [...Array.from({ length: SIZE }, (_, i) => `p${i}`), 'sq']),
+  'a whole layer': (draw: Draw) => draw.selection.set('layer', ['la']),
+  'a group': (draw: Draw) => draw.selection.set('group', ['g1']),
+} as const;
+
+/**
+ * The drags of the selection, by where they are pressed and moved: the frame of every selection
+ * is the box from (-1, -1) to (0.9, 0.9), with its handles 10 pixels out of it
+ */
+const DRAGS: Record<string, readonly [number, number][]> = {
+  'a move': [
+    [-1, -1],
+    [-0.9, -0.9],
+    [-0.8, -0.8],
+    [-0.7, -0.7],
+  ],
+  'a resize': [
+    [1, 1],
+    [1.1, 1.1],
+    [1.2, 1.2],
+    [1.3, 1.3],
+  ],
+  'a rotation': [
+    [-0.05, 1.014],
+    [0.2, 1],
+    [0.4, 0.9],
+    [0.6, 0.8],
+  ],
+};
+
+/** When the change is made */
+const TIMES = ['before the first move', 'between two moves'] as const;
+
+/** How the writes of the change are made */
+const SOURCES: Record<string, (draw: Draw) => DragRowWrite> = {
+  'through the instance': () => (write) => write(),
+  'in a transaction of the source remote': (draw) => (write) =>
+    draw.transact(write, { source: 'remote' }),
+};
+
+/** The IDs of a set, sorted */
+const sorted = (ids: Iterable<string>): string[] => [...ids].sort();
+
+async function run(
+  selection: keyof typeof SELECTIONS,
+  change: DragRowChange,
+  source: string,
+  drag: string,
+  time: (typeof TIMES)[number],
+): Promise<void> {
+  const instance = createCountedInstance();
+  const { draw, engine } = instance;
+  try {
+    draw.options.update({ snapping: { enabled: false } });
+    fillDragRowDocument(draw, SIZE);
+    draw.features.create({
+      id: 'sq',
+      type: 'Polygon',
+      layerId: 'la',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0.6, 0.6],
+            [0.9, 0.6],
+            [0.9, 0.9],
+            [0.6, 0.9],
+            [0.6, 0.6],
+          ],
+        ],
+      },
+    });
+    draw.features.move('sq', { groupId: 'g1' });
+    instance.map.render();
+    SELECTIONS[selection](draw);
+
+    let operationId: number | null = null;
+    let now: string[] = [];
+    let ended: string[] | null = null;
+    draw.on('drag.started', (payload) => {
+      operationId = payload.operationId;
+      now = payload.featureIds.toArray();
+    });
+    draw.on('drag.changed', ({ featureIds }) => {
+      now = featureIds.toArray();
+    });
+    draw.on('drag.ended', ({ featureIds }) => {
+      ended = featureIds.toArray();
+    });
+    const written = new Set<string>();
+    draw.document.subscribe((documentChange) => {
+      if (documentChange.operationId !== operationId) return;
+      for (const id of documentChange.features.updated.iterate()) written.add(id);
+    });
+    const everyId = (): string[] => draw.features.list().map((feature) => feature.id);
+    const moving = (): string[] => everyId().filter((id) => engine.drawn.isMoving(id));
+
+    const [from, ...moves] = DRAGS[drag];
+    const pointer = createSyntheticDrag(engine);
+    pointer.start(from);
+    expect(operationId, 'the drag started').not.toBeNull();
+    const makeChange = () => DRAG_ROW_CHANGES[change](draw, SIZE, SOURCES[source](draw));
+    if (time === 'before the first move') await makeChange();
+    for (const [i, to] of moves.entries()) {
+      pointer.move(to);
+      if (ended) break;
+      expect(sorted(moving()), `drawn moved, at the move ${i + 1}`).toEqual(sorted(now));
+      if (i === 0 && time === 'between two moves') {
+        await makeChange();
+        if (ended) break;
+      }
+    }
+    pointer.end(moves[moves.length - 1]);
+    await draw.waitForWrites();
+    if (ended && (ended as string[]).length > 0) {
+      expect(sorted(written), 'written').toEqual(sorted(ended));
+    }
+    const created = everyId().filter((id) => !/^p\d+$/.test(id) && id !== 'sq');
+    for (const id of created) expect(written.has(id), `${id} created meanwhile`).toBe(false);
+  } finally {
+    draw.destroy();
+  }
+}
+
+describe('the features drawn moved, told and written by a drag of the selection', () => {
+  for (const selection of Object.keys(SELECTIONS) as (keyof typeof SELECTIONS)[]) {
+    for (const change of Object.keys(DRAG_ROW_CHANGES) as DragRowChange[]) {
+      for (const source of Object.keys(SOURCES)) {
+        for (const drag of Object.keys(DRAGS)) {
+          for (const time of TIMES) {
+            it(`${selection}, ${change} ${source}, ${drag}, ${time}`, async () => {
+              await run(selection, change, source, drag, time);
+            });
+          }
+        }
+      }
+    }
+  }
+});

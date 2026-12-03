@@ -3123,61 +3123,93 @@ export function fillDragRowDocument(draw: Draw, size: number): void {
   draw.groups.create({ id: 'g1', featureIds: half });
 }
 
+/** Runs a write of a change of `DRAG_ROW_CHANGES`: as it is, or in a transaction of a source */
+export type DragRowWrite = <T>(write: () => T) => T;
+
 /**
  * The changes that may change the rows a drag started with (the conditions of the changes the
  * drag follows, then the changes that are none of them), each made through the instance on the
- * document of `fillDragRowDocument`. A change made of two (a deletion and its restore, a feature
- * hidden then shown) makes both
+ * document of `fillDragRowDocument`, each write through `write` (as it is when left out). A change
+ * made of two (a deletion and its restore, a feature hidden then shown) makes both
  */
 export const DRAG_ROW_CHANGES = {
-  'replaces the document': (draw: Draw, size: number) =>
-    draw.document.load(
-      {
-        type: 'FeatureCollection',
-        features: gridPoints(size).map((input, i) => ({
-          type: 'Feature' as const,
-          id: `p${i}`,
-          geometry: input.geometry,
-          properties: {},
-        })),
-      },
-      { mode: 'replace' },
+  'replaces the document': (draw: Draw, size: number, write: DragRowWrite = (w) => w()) =>
+    write(() =>
+      draw.document.load(
+        {
+          type: 'FeatureCollection',
+          features: gridPoints(size).map((input, i) => ({
+            type: 'Feature' as const,
+            id: `p${i}`,
+            geometry: input.geometry,
+            properties: {},
+          })),
+        },
+        { mode: 'replace' },
+      ),
     ),
-  'deletes a feature': (draw: Draw) => draw.features.delete('p1'),
-  'deletes the group': (draw: Draw) => draw.groups.delete('g1'),
-  'deletes the layer': (draw: Draw) => draw.layers.delete('la'),
-  'locks a feature': (draw: Draw) => draw.features.update('p1', { locked: true }),
-  'puts a feature into the group': (draw: Draw, size: number) =>
-    draw.features.move(`p${size - 1}`, { groupId: 'g1' }),
-  'takes a feature out of the group': (draw: Draw) => draw.features.move('p1', { groupId: null }),
-  'moves a feature to another layer': (draw: Draw) => draw.features.move('p1', { layerId: 'lb' }),
-  'locks the group': (draw: Draw) => draw.groups.update('g1', { locked: true }),
-  'moves the group to another layer': (draw: Draw) => draw.groups.move('g1', { layerId: 'lb' }),
-  'locks the layer': (draw: Draw) => draw.layers.update('la', { locked: true }),
-  'creates a feature': (draw: Draw) =>
-    draw.features.create({
-      type: 'Point',
-      layerId: 'la',
-      geometry: { type: 'Point', coordinates: [0.5, 0.5] },
-    }),
-  'hides a feature': (draw: Draw) => draw.features.update('p1', { visible: false }),
-  'hides the group': (draw: Draw) => draw.groups.update('g1', { visible: false }),
-  'hides the layer': (draw: Draw) => draw.layers.update('la', { visible: false }),
-  'hides a feature and shows it': (draw: Draw) => {
-    draw.features.update('p1', { visible: false });
-    draw.features.update('p1', { visible: true });
+  'deletes a feature': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.features.delete('p1')),
+  'deletes the group': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.groups.delete('g1')),
+  'deletes the layer': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.layers.delete('la')),
+  'locks a feature': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.features.update('p1', { locked: true })),
+  'puts a feature into the group': (draw: Draw, size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.features.move(`p${size - 1}`, { groupId: 'g1' })),
+  'takes a feature out of the group': (
+    draw: Draw,
+    _size: number,
+    write: DragRowWrite = (w) => w(),
+  ) => write(() => draw.features.move('p1', { groupId: null })),
+  'moves a feature to another layer': (
+    draw: Draw,
+    _size: number,
+    write: DragRowWrite = (w) => w(),
+  ) => write(() => draw.features.move('p1', { layerId: 'lb' })),
+  'locks the group': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.groups.update('g1', { locked: true })),
+  'moves the group to another layer': (
+    draw: Draw,
+    _size: number,
+    write: DragRowWrite = (w) => w(),
+  ) => write(() => draw.groups.move('g1', { layerId: 'lb' })),
+  'locks the layer': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.layers.update('la', { locked: true })),
+  'creates a feature': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() =>
+      draw.features.create({
+        type: 'Point',
+        layerId: 'la',
+        geometry: { type: 'Point', coordinates: [0.25, 0.25] },
+      }),
+    ),
+  'hides a feature': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.features.update('p1', { visible: false })),
+  'hides the group': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.groups.update('g1', { visible: false })),
+  'hides the layer': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) =>
+    write(() => draw.layers.update('la', { visible: false })),
+  'hides a feature and shows it': (draw: Draw, _size: number, write: DragRowWrite = (w) => w()) => {
+    write(() => draw.features.update('p1', { visible: false }));
+    write(() => draw.features.update('p1', { visible: true }));
   },
-  'deletes a feature and restores it': async (draw: Draw) => {
+  'deletes a feature and restores it': async (
+    draw: Draw,
+    _size: number,
+    write: DragRowWrite = (w) => w(),
+  ) => {
     const values: FeatureValues[] = [];
     const stop = draw.document.subscribe(
       (change) => {
         if (change.previousValues) values.push(change.previousValues);
       },
-      { previousValues: ['local'] },
+      { previousValues: true },
     );
-    draw.features.delete('p1');
+    write(() => draw.features.delete('p1'));
     stop();
-    await draw.features.restore(values);
+    await write(() => draw.features.restore(values));
   },
 } as const;
 
