@@ -576,6 +576,8 @@ describe('the signals of the engine', () => {
     });
     const bbox = computeSelectionBoundingBox(getSelectedFeatures(engineStore));
     const handler = new SelectModeDragHandler();
+    // The handler of the mode of the instance
+    handler.attach();
 
     handler.startDrag({ type: 'move' } as HandleHitResult, drag(0, 0), context, bbox);
     handler.updateDrag(drag(1, 1));

@@ -175,6 +175,8 @@ beforeEach(() => {
     ...parts,
   } as unknown as EngineModeContext;
   handler = new SelectModeDragHandler();
+  // The handler of the mode of the instance
+  handler.attach();
   changes = [];
   log = [];
   signals = [];

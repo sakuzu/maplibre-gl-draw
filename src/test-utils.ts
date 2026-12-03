@@ -3035,6 +3035,8 @@ export function createDragScene(
     ...parts,
   } as unknown as EngineModeContext;
   const handler = new SelectModeDragHandler();
+  // The handler of the mode of the instance
+  handler.attach();
   /** The drag events in order, with their payloads */
   const events: [DragName, EngineSignals[DragName]][] = [];
   for (const name of ['drag.started', 'drag.changed', 'drag.ended'] as const) {

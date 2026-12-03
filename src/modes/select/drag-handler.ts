@@ -17,7 +17,10 @@
  * state of this client and the vertices that follow it. The code outside (the listeners of the
  * events and of the document, the callbacks of the extensions and of the feature types) is called
  * once that is written; where something follows such a call, the drag is checked to still go on
- * (`#isRunning`), and nothing is put or told for a drag that ended meanwhile. A drag ends in one
+ * (`#isRunning`), and nothing is put or told for a drag that ended meanwhile. A drag being started
+ * is checked once the code outside was called, in one place (`#mayGoOn`): its mode is still the
+ * mode of the instance (`attach`, `detach`), the document is not read-only nor under the
+ * interaction lock, and its feature is there and not locked. A drag ends in one
  * place (`#stop`), let go of or given up, which first clears what it showed (`#clear`), then tells
  * it, writes it when it was let go of, and calls the end of the part last, whatever throws.
  *
@@ -174,6 +177,38 @@ export class SelectModeDragHandler {
   #running: RunningDrag | RunningGlobalDrag | null = null;
   /** The drags started so far (the IDs of their sketches) */
   #started = 0;
+  /**
+   * Whether the mode of this handler is the mode of the instance: from its start to its stop.
+   * The mode manager makes a new handler each time the mode is entered, so this is the life of
+   * the handler, not a copy of the mode the state of this client holds
+   */
+  #attached = false;
+
+  /** The mode of this handler became the mode of the instance */
+  attach(): void {
+    this.#attached = true;
+  }
+
+  /** The mode of this handler stopped being the mode of the instance: a drag going on is given up */
+  detach(context: Pick<EngineModeContext, 'store' | 'map' | 'sketches'>): void {
+    this.#attached = false;
+    this.cancel(context);
+  }
+
+  /**
+   * Whether a drag being started may go on once the code outside was called (a provider that
+   * took the drag, the listeners of the edit applied first, the hit test of a feature type): the
+   * one place this is checked, for every way a drag starts. The mode of this handler is still the
+   * mode of the instance, the document is not read-only nor under the interaction lock, and the
+   * feature the drag is on, when it has one, is there and not locked
+   */
+  #mayGoOn(context: EngineModeContext, featureId: string | null): boolean {
+    const { store } = context;
+    if (!this.#attached || store.isReadOnly() || store.isInteractionLocked()) return false;
+    if (featureId === null) return true;
+    const feature = store.getFeature(featureId);
+    return feature !== undefined && !isInteractionBlocked(feature, store);
+  }
 
   /**
    * Start a drag operation
@@ -193,12 +228,13 @@ export class SelectModeDragHandler {
     // interaction lock). As with auxiliary handles on a selection, if delegation is refused
     // nothing is started (dragPan is not stopped either).
     if (hitResult.type === 'auxiliary' && hitResult.auxiliary?.global) {
-      if (store.isReadOnly() || store.isInteractionLocked()) return;
+      if (!this.#mayGoOn(context, null)) return;
       const accepted = acceptingProviderOf(hitResult, event, scope);
       if (!accepted) return;
       const operation = new GlobalHandleDrag(accepted.provider, accepted.grip, event);
-      // The provider may have turned the document read-only when it took the drag
-      if (store.isReadOnly() || store.isInteractionLocked()) {
+      // The provider may have turned the document read-only, or changed the mode, when it took
+      // the drag
+      if (!this.#mayGoOn(context, null)) {
         operation.finish(event);
         return;
       }
@@ -263,9 +299,8 @@ export class SelectModeDragHandler {
     }
     if (!part) return;
     // The listeners of the edit applied and the provider that took the drag may have deleted or
-    // locked the feature, or turned the document read-only, meanwhile
-    const feature = store.getFeature(featureId);
-    if (!feature || isInteractionBlocked(feature, store)) {
+    // locked the feature, turned the document read-only, or changed the mode, meanwhile
+    if (!this.#mayGoOn(context, featureId)) {
       part.finish?.(event);
       return;
     }
@@ -306,8 +341,9 @@ export class SelectModeDragHandler {
         : undefined,
     );
     if (!drag.starts) return;
-    // The hit test of a feature type may have turned the document read-only meanwhile
-    if (store.isReadOnly() || store.isInteractionLocked()) return;
+    // The hit test of a feature type may have turned the document read-only, or changed the mode,
+    // meanwhile
+    if (!this.#mayGoOn(context, null)) return;
 
     let transform: TransformDrag;
     switch (hitResult.type) {

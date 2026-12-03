@@ -151,6 +151,8 @@ beforeEach(() => {
     ...parts,
   } as unknown as EngineModeContext;
   handler = new SelectModeDragHandler();
+  // The handler of the mode of the instance
+  handler.attach();
   changes = [];
   log = [];
   emitter.on('drag.started', () => log.push('drag.started'));

@@ -198,6 +198,8 @@ beforeEach(() => {
     ...parts,
   } as unknown as EngineModeContext;
   handler = new SelectModeDragHandler();
+  // The handler of the mode of the instance
+  handler.attach();
 });
 
 /** Waits for the bulk edits started to be written, and for what follows their last change */

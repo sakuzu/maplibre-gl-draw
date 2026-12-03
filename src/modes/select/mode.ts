@@ -83,6 +83,7 @@ export class SelectMode implements EngineModeHandler {
 
   onStart(context: EngineModeContext): void {
     this.#context = context;
+    this.#dragHandler.attach();
     context.map.getCanvas().style.cursor = 'default';
 
     // If there are features awaiting editing, notify plugins and clear the editing state
@@ -102,7 +103,7 @@ export class SelectMode implements EngineModeHandler {
     const { store, plugins } = this.#context;
 
     plugins?.finishPluginInteraction();
-    this.#dragHandler.cancel(this.#context);
+    this.#dragHandler.detach(this.#context);
 
     if (store.getBoxSelection()) store.setBoxSelection(null);
     if (store.getVertexSelection()) store.setSelectedVertices(null);
