@@ -7,14 +7,15 @@
  */
 
 import type { EditCounts } from '../../../api/features.js';
+import type { IdSet } from '../../../api/model.js';
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import type {
   TransformStarter,
   TransformStartOptions,
 } from '../../../operations/bulk-transform.js';
-import type { DragState, Selection, TransformOperation } from '../../../shared/types/model.js';
+import type { DragState, TransformOperation } from '../../../shared/types/model.js';
 import type { TransformDrag } from './operation.js';
-import { dragStartLngLat, writeToSelection } from './operation.js';
+import { dragStartLngLat } from './operation.js';
 
 /** The drag state of a move */
 const MOVE_STATE: DragState = Object.freeze({ operation: 'move' });
@@ -23,14 +24,8 @@ const MOVE_STATE: DragState = Object.freeze({ operation: 'move' });
 export class MoveDrag implements TransformDrag {
   readonly type = 'move' as const;
 
-  /**
-   * @param from - The position the drag started at
-   * @param selection - The selection it moves
-   */
-  constructor(
-    private readonly from: readonly [number, number],
-    readonly selection: Selection,
-  ) {}
+  /** @param from - The position the drag started at */
+  constructor(private readonly from: readonly [number, number]) {}
 
   operationAt(event: DragNormalizedEvent): TransformOperation {
     return { kind: 'translate', from: [...this.from], to: [event.lngLat.lng, event.lngLat.lat] };
@@ -43,16 +38,17 @@ export class MoveDrag implements TransformDrag {
   write(
     transforms: TransformStarter,
     operation: TransformOperation,
+    featureIds: IdSet,
     options: TransformStartOptions,
   ): Promise<EditCounts | null> {
-    return writeToSelection(transforms, this.selection, operation, options);
+    return transforms.start(featureIds, () => operation, options);
   }
 }
 
 /**
- * Start a move drag of the selection given
+ * Start a move drag of the selection
  */
-export function startMoveDrag(event: DragNormalizedEvent, selection: Selection): MoveDrag {
+export function startMoveDrag(event: DragNormalizedEvent): MoveDrag {
   const { lng, lat } = dragStartLngLat(event);
-  return new MoveDrag([lng, lat], selection);
+  return new MoveDrag([lng, lat]);
 }

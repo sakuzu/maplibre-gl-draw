@@ -15,7 +15,7 @@ import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import { generateCirclePolygon } from '../../../geometry/circle.js';
 import { RotateDrag } from '../../../modes/select/drag/transform.js';
 import { fromPlane, toPlane } from '../../../shared/math/mercator-plane.js';
-import type { Coordinate, Feature, Selection } from '../../../store/types.js';
+import type { Coordinate, Feature } from '../../../store/types.js';
 import { computeBoundingBox, rotateBoundingBox } from './bounding-box.js';
 
 function makeCircle(center: Coordinate, radiusMeters: number): Feature {
@@ -85,7 +85,7 @@ describe('rotateBoundingBox', () => {
     if (!bbox) return;
 
     // The angle a rotation drag about the center reads from the pointer, from where it started
-    const drag = new RotateDrag(bbox.center, { lng: 25, lat: 50 }, {} as Selection, {
+    const drag = new RotateDrag(bbox.center, { lng: 25, lat: 50 }, {
       initialBbox: bbox,
       currentAngle: 0,
     });

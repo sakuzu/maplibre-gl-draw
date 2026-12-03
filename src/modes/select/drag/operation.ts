@@ -24,32 +24,31 @@
  * and the handler keeps no copy of it.
  */
 
-import type { EditCounts } from '../../../api/features.js';
-import type { FeaturePatch } from '../../../api/model.js';
-import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
+import type { EditCounts } from "../../../api/features.js";
+import type { FeaturePatch, IdSet } from "../../../api/model.js";
+import type { DragNormalizedEvent } from "../../../dispatcher/types.js";
 import type {
   TransformStarter,
   TransformStartOptions,
-} from '../../../operations/bulk-transform.js';
+} from "../../../operations/bulk-transform.js";
 import type {
   DragState,
-  Selection,
   TransformOperation,
   VertexSelection,
-} from '../../../shared/types/model.js';
-import type { VertexPlacement } from '../../../shared/utils/vertex-placements.js';
-import type { DragOperationType, StoreChange } from '../../../store/types.js';
-import type { SelectedTarget, SketchEdit } from '../../../view/sketch/sketches.js';
-import type { EngineModeContext } from '../../handler.js';
+} from "../../../shared/types/model.js";
+import type { VertexPlacement } from "../../../shared/utils/vertex-placements.js";
+import type { DragOperationType, StoreChange } from "../../../store/types.js";
+import type { SketchEdit } from "../../../view/sketch/sketches.js";
+import type { EngineModeContext } from "../../handler.js";
 
 /** The Store a drag reads */
-export type DragStore = EngineModeContext['store'];
+export type DragStore = EngineModeContext["store"];
 
 /**
  * The selection scope of the draw instance the drag belongs to (the tile size and the boxes of
  * the custom types, and the auxiliary handle providers). Null before a drag starts
  */
-export type DragScope = EngineModeContext['selectionScope'] | null;
+export type DragScope = EngineModeContext["selectionScope"] | null;
 
 /**
  * One running drag operation
@@ -75,7 +74,7 @@ export interface DragOperation {
  *
  * @internal
  */
-export type DragFollow = 'same' | 'followed' | 'empty';
+export type DragFollow = "same" | "followed" | "empty";
 
 /**
  * What a drag shown with a sketch shows now, as one value: what its sketch shows, the values its
@@ -102,6 +101,21 @@ export interface DragShown {
    * the same array until it changes
    */
   readonly followed: VertexSelection[] | null;
+}
+
+/**
+ * What a drag is written with, when it is let go of
+ *
+ * @internal
+ */
+export interface DragWriteOptions {
+  /** The number of the operation that writes it, taken when it started */
+  readonly operationId: number;
+  /**
+   * The features it changes (those of `drag.ended`): those it started with that are there, not
+   * locked and not left out
+   */
+  readonly featureIds: IdSet;
 }
 
 /**
@@ -144,7 +158,7 @@ export interface SketchDrag {
    *   once (written, refused or nothing to write)
    */
   write(
-    options: { readonly operationId: number },
+    options: DragWriteOptions,
     event?: DragNormalizedEvent,
   ): Promise<unknown> | null;
   /** Called once when the drag ends: after its write when it is let go of, or when it is given up */
@@ -159,13 +173,7 @@ export interface SketchDrag {
  */
 export interface TransformDrag {
   /** The kind of the operation (the value of DragState.operation) */
-  readonly type: 'move' | 'resize' | 'rotate';
-  /**
-   * The selection it moves, read when it started (its features, groups or layers): the target of
-   * its sketch and of its write, whatever is selected afterwards. Its locked features are neither
-   * drawn moved nor written
-   */
-  readonly selection: Selection;
+  readonly type: "move" | "resize" | "rotate";
   /** The operation it shows at a frame of the drag, from where it started */
   operationAt(event: DragNormalizedEvent): TransformOperation;
   /**
@@ -175,26 +183,32 @@ export interface TransformDrag {
   stateOf(operation: TransformOperation | null): DragState;
   /**
    * Writes the operation when the drag is let go of, as `features.translate`, `rotate` and
-   * `scale` write it, to the features of the selection it moves
+   * `scale` write it, to the features it changes
    *
    * @returns What the bulk edit that writes it returns
    */
   write(
     transforms: TransformStarter,
     operation: TransformOperation,
+    featureIds: IdSet,
     options: TransformStartOptions,
   ): Promise<EditCounts | null>;
 }
 
 /**
- * The drag shown with a sketch of a drag of the selection: its sketch moves the selection it
- * started with (the same target every frame), and its write writes the operation shown last
+ * The drag shown with a sketch of a drag of the selection: its sketch moves the features it
+ * started with (the same target every frame; a locked feature of them is drawn as the document
+ * holds it), and its write writes the operation shown last to the features it changes
  *
  * @param transforms - What writes the operation
+ * @param target - The features it started with, as a set of their rows
  * @internal
  */
-export function sketchOfTransform(drag: TransformDrag, transforms: TransformStarter): SketchDrag {
-  const target: SelectedTarget = { selected: drag.selection };
+export function sketchOfTransform(
+  drag: TransformDrag,
+  transforms: TransformStarter,
+  target: IdSet,
+): SketchDrag {
   let shown: DragShown = {
     edit: null,
     operation: null,
@@ -207,7 +221,7 @@ export function sketchOfTransform(drag: TransformDrag, transforms: TransformStar
     moveTo(event) {
       const operation = drag.operationAt(event);
       shown = {
-        edit: { kind: 'transform', target, operation },
+        edit: { kind: "transform", target, operation },
         operation,
         vertices: null,
         patch: null,
@@ -217,31 +231,23 @@ export function sketchOfTransform(drag: TransformDrag, transforms: TransformStar
       return true;
     },
     shown: () => shown,
-    write(options) {
+    write({ operationId, featureIds }) {
       if (!shown.operation) return null;
-      return drag.write(transforms, shown.operation, options);
+      // It writes what it showed: a rotation turns about the center it started with
+      return drag.write(transforms, shown.operation, featureIds, {
+        operationId,
+        centerGiven: true,
+      });
     },
   };
 }
 
 /**
- * Writes the operation of a drag of the selection it moves, as `features.translate`, `rotate`
- * and `scale` write it to `{ selection: true }`, with that selection
- *
- * @internal
- */
-export function writeToSelection(
-  transforms: TransformStarter,
-  selection: Selection,
-  operation: TransformOperation,
-  options: TransformStartOptions,
-): Promise<EditCounts | null> {
-  return transforms.start({ selection: true }, () => operation, { ...options, selection });
-}
-
-/**
  * The drag start position (the exact position before the 3-pixel movement)
  */
-export function dragStartLngLat(event: DragNormalizedEvent): { lng: number; lat: number } {
+export function dragStartLngLat(event: DragNormalizedEvent): {
+  lng: number;
+  lat: number;
+} {
   return event.dragStartLngLat ?? event.lngLat;
 }

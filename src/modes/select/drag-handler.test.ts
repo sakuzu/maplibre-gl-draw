@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBulkEdits } from '../../api/impl/bulk-edits.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
 import { createFeatures } from '../../api/impl/features.js';
+import type { IdSet } from '../../api/model.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { destinationPoint, haversineDistanceMeters } from '../../geometry/distance.js';
 import { DEFAULT_TOPOLOGY_CONFIG } from '../../shared/config/topology.js';
@@ -916,11 +917,14 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     handler.updateDrag(dragEvent(3, 4, [0, 0]));
 
     const [sketch] = parts.sketches.list();
+    // Its target is the features it started with, as a set of their rows
     expect(sketch.edit).toEqual({
       kind: 'transform',
-      target: { selected: store.getSelection() },
+      target: expect.anything(),
       operation: { kind: 'translate', from: [0, 0], to: [3, 4] },
     });
+    if (sketch.edit.kind !== 'transform') throw new Error('not a transform');
+    expect([...(sketch.edit.target as IdSet).iterate()]).toEqual(['f1']);
     expect(sketch.isBeingWritten).toBe(false);
     expect(sketch.id.startsWith('maplibre-gl-draw:')).toBe(true);
 

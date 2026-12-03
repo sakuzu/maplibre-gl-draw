@@ -370,19 +370,20 @@ export class SelectModeDragHandler {
     // meanwhile
     if (!this.#mayGoOn(context, null)) return;
 
+    // The features it started with, read before its parts are made: the target of its sketch
+    const start = this.#rowsOfSelection(store, selection);
     let transform: TransformDrag;
     switch (hitResult.type) {
       case 'move':
-        transform = startMoveDrag(event, selection);
+        transform = startMoveDrag(event);
         break;
       case 'resize':
-        transform = startResizeDrag(event, hitResult.handle!, bbox, selection, context.map, scope);
+        transform = startResizeDrag(event, hitResult.handle!, bbox, context.map, scope);
         break;
       default:
         transform = startRotateDrag(
           event,
           bbox,
-          selection,
           features?.length === 1 ? features[0].id : undefined,
           drag.moving ?? [],
           context.transforms,
@@ -391,10 +392,10 @@ export class SelectModeDragHandler {
         break;
     }
     this.#run(
-      sketchOfTransform(transform, context.transforms),
+      sketchOfTransform(transform, context.transforms, start.set),
       hitResult.type === 'move' ? 'feature' : 'handle',
       selection,
-      this.#rowsOfSelection(store, selection),
+      start,
       context,
     );
   }
@@ -785,7 +786,10 @@ export class SelectModeDragHandler {
     };
     let writing: Promise<unknown> | null;
     try {
-      writing = running.part.write({ operationId: running.operationId }, event);
+      writing = running.part.write(
+        { operationId: running.operationId, featureIds: running.featureIds },
+        event,
+      );
     } catch (error) {
       removeSketch();
       throw error;

@@ -11,7 +11,8 @@
  * of the change (before the first move of the pointer, between two moves). After each move, the
  * features drawn moved (`isMoving`) are the features of the last `featureIds`; once it is let go
  * of, the features the changes of its operation updated are those of the `featureIds` of
- * drag.ended. A feature created meanwhile is none of them; a feature hidden is all of them.
+ * drag.ended (none, when it was given up). A feature created meanwhile is none of them; a feature
+ * hidden is all of them.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -109,6 +110,7 @@ async function run(
     let operationId: number | null = null;
     let now: string[] = [];
     let ended: string[] | null = null;
+    let cancelled = false;
     draw.on('drag.started', (payload) => {
       operationId = payload.operationId;
       now = payload.featureIds.toArray();
@@ -116,8 +118,9 @@ async function run(
     draw.on('drag.changed', ({ featureIds }) => {
       now = featureIds.toArray();
     });
-    draw.on('drag.ended', ({ featureIds }) => {
-      ended = featureIds.toArray();
+    draw.on('drag.ended', (payload) => {
+      ended = payload.featureIds.toArray();
+      cancelled = payload.cancelled;
     });
     const written = new Set<string>();
     draw.document.subscribe((documentChange) => {
@@ -144,8 +147,9 @@ async function run(
     }
     pointer.end(moves[moves.length - 1]);
     await draw.waitForWrites();
-    if (ended && (ended as string[]).length > 0) {
-      expect(sorted(written), 'written').toEqual(sorted(ended));
+    // A drag given up writes nothing
+    if (ended) {
+      expect(sorted(written), 'written').toEqual(cancelled ? [] : sorted(ended));
     }
     const created = everyId().filter((id) => !/^p\d+$/.test(id) && id !== 'sq');
     for (const id of created) expect(written.has(id), `${id} created meanwhile`).toBe(false);

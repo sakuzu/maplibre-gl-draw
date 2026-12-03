@@ -16,25 +16,35 @@
  *   whose features are all locked, does not start
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createBulkEdits } from '../../api/impl/bulk-edits.js';
-import { createDocumentAccess } from '../../api/impl/document-access.js';
-import { createFeatures } from '../../api/impl/features.js';
-import type { DragNormalizedEvent } from '../../dispatcher/types.js';
-import type { HandleType } from '../../shared/config/constants.js';
-import { toPlane } from '../../shared/math/mercator-plane.js';
-import type { TransformOperation } from '../../shared/types/model.js';
-import { createStore } from '../../store/built-in/create-store.js';
-import type { Store as RowStore } from '../../store/built-in/types.js';
-import { FEATURES_KEPT, type InstanceDocument } from '../../store/document-access.js';
-import type { Coordinate, Feature, Layer } from '../../store/types.js';
-import { createResourceDeps, selectDragParts, testFeatureBulk } from '../../test-utils.js';
-import type { HandleHitResult } from '../../view/ui/handle-test.js';
-import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
-import { createSelectionScope } from '../../view/ui/selection-scope.js';
-import type { EngineModeContext } from '../handler.js';
-import { SelectModeDragHandler } from './drag-handler.js';
-import { handleNudgeShortcut } from './shortcut-handler.js';
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createBulkEdits } from "../../api/impl/bulk-edits.js";
+import { createDocumentAccess } from "../../api/impl/document-access.js";
+import { createFeatures } from "../../api/impl/features.js";
+import type { DragNormalizedEvent } from "../../dispatcher/types.js";
+import type { HandleType } from "../../shared/config/constants.js";
+import { toPlane } from "../../shared/math/mercator-plane.js";
+import type { TransformOperation } from "../../shared/types/model.js";
+import { createStore } from "../../store/built-in/create-store.js";
+import type { Store as RowStore } from "../../store/built-in/types.js";
+import {
+  FEATURES_KEPT,
+  type InstanceDocument,
+} from "../../store/document-access.js";
+import type { Coordinate, Feature, Layer } from "../../store/types.js";
+import {
+  createResourceDeps,
+  selectDragParts,
+  testFeatureBulk,
+} from "../../test-utils.js";
+import type { HandleHitResult } from "../../view/ui/handle-test.js";
+import {
+  computeSelectionBoundingBox,
+  getSelectedFeatures,
+} from "../../view/ui/helper.js";
+import { createSelectionScope } from "../../view/ui/selection-scope.js";
+import type { EngineModeContext } from "../handler.js";
+import { SelectModeDragHandler } from "./drag-handler.js";
+import { handleNudgeShortcut } from "./shortcut-handler.js";
 
 const NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
 
@@ -42,9 +52,9 @@ const NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
 function square(id: string, minX: number, minY: number, size = 1): Feature {
   return {
     id,
-    type: 'Polygon',
+    type: "Polygon",
     geometry: {
-      type: 'Polygon',
+      type: "Polygon",
       coordinates: [
         [
           [minX, minY],
@@ -55,7 +65,7 @@ function square(id: string, minX: number, minY: number, size = 1): Feature {
         ],
       ],
     },
-    layerId: 'l1',
+    layerId: "l1",
     groupId: undefined,
     properties: {},
     locked: false,
@@ -68,14 +78,14 @@ function square(id: string, minX: number, minY: number, size = 1): Feature {
 function image(id: string, at: Coordinate): Feature {
   return {
     ...square(id, 0, 0),
-    type: 'Image',
-    geometry: { type: 'Point', coordinates: at },
+    type: "Image",
+    geometry: { type: "Point", coordinates: at },
     properties: {
-      'maplibre-gl-draw:imageFileId': 'file',
-      'maplibre-gl-draw:imageWidth': 40,
-      'maplibre-gl-draw:imageHeight': 20,
-      'maplibre-gl-draw:rotation': 10,
-      'maplibre-gl-draw:scale': 1.5,
+      "maplibre-gl-draw:imageFileId": "file",
+      "maplibre-gl-draw:imageWidth": 40,
+      "maplibre-gl-draw:imageHeight": 20,
+      "maplibre-gl-draw:rotation": 10,
+      "maplibre-gl-draw:scale": 1.5,
     },
   };
 }
@@ -84,20 +94,26 @@ function image(id: string, at: Coordinate): Feature {
 function circle(id: string, at: Coordinate, radiusMeters: number): Feature {
   return {
     ...square(id, 0, 0),
-    type: 'Circle',
-    geometry: { type: 'Point', coordinates: at },
-    properties: { 'maplibre-gl-draw:radiusMeters': radiusMeters },
+    type: "Circle",
+    geometry: { type: "Point", coordinates: at },
+    properties: { "maplibre-gl-draw:radiusMeters": radiusMeters },
   };
 }
 
-function dragEvent(lng: number, lat: number, start?: Coordinate): DragNormalizedEvent {
+function dragEvent(
+  lng: number,
+  lat: number,
+  start?: Coordinate,
+): DragNormalizedEvent {
   return {
-    type: 'dragstart',
+    type: "dragstart",
     point: { x: lng * 10, y: -lat * 10 },
     lngLat: { lng, lat },
     originalEvent: {} as MouseEvent,
     modifiers: { ...NO_MODIFIERS },
-    dragStartPoint: start ? { x: start[0] * 10, y: -start[1] * 10 } : { x: lng * 10, y: -lat * 10 },
+    dragStartPoint: start
+      ? { x: start[0] * 10, y: -start[1] * 10 }
+      : { x: lng * 10, y: -lat * 10 },
     dragStartLngLat: start ? { lng: start[0], lat: start[1] } : { lng, lat },
   };
 }
@@ -116,11 +132,13 @@ function makeMap() {
   };
   return {
     dragPan,
-    getCanvas: () => ({ style: { cursor: '' } }),
+    getCanvas: () => ({ style: { cursor: "" } }),
     getZoom: () => 10,
     triggerRepaint: vi.fn(),
     project: (lngLat: { lng: number; lat: number } | Coordinate) => {
-      const [lng, lat] = Array.isArray(lngLat) ? lngLat : [lngLat.lng, lngLat.lat];
+      const [lng, lat] = Array.isArray(lngLat)
+        ? lngLat
+        : [lngLat.lng, lngLat.lat];
       return { x: lng * 10, y: -lat * 10 };
     },
     unproject: (p: { x: number; y: number } | [number, number]) => {
@@ -144,8 +162,8 @@ beforeEach(() => {
   rows = createStore();
   store = createDocumentAccess(rows);
   store.createLayer({
-    id: 'l1',
-    name: 'l1',
+    id: "l1",
+    name: "l1",
     visible: true,
     locked: false,
     opacity: 1,
@@ -158,8 +176,9 @@ beforeEach(() => {
     store,
     map: makeMap(),
     hitTestTopmost: () => {
-      const feature = pointed === undefined ? undefined : store.getFeature(pointed);
-      return feature ? { kind: 'store', feature } : null;
+      const feature =
+        pointed === undefined ? undefined : store.getFeature(pointed);
+      return feature ? { kind: "store", feature } : null;
     },
     plugins: undefined,
     selectionScope: createSelectionScope(),
@@ -184,20 +203,20 @@ async function written(): Promise<void> {
 /** The box of the features selected, as the select mode reads it */
 function selectionBox() {
   const bbox = computeSelectionBoundingBox(getSelectedFeatures(store));
-  if (!bbox) throw new Error('no box');
+  if (!bbox) throw new Error("no box");
   return bbox;
 }
 
 /** Starts a drag of a handle of the selection of the features given */
 function start(hit: HandleHitResult, ids: string[], from: Coordinate): void {
-  store.setSelection('feature', ids);
+  store.setSelection("feature", ids);
   handler.startDrag(hit, dragEvent(from[0], from[1]), context, selectionBox());
 }
 
 /** The operation the sketch of the drag shows */
 function shown(): TransformOperation {
   const [sketch] = parts.sketches.list();
-  if (sketch?.edit.kind !== 'transform') throw new Error('no sketch of a move');
+  if (sketch?.edit.kind !== "transform") throw new Error("no sketch of a move");
   return sketch.edit.operation;
 }
 
@@ -211,10 +230,13 @@ async function publicWrite(
   for (const layer of store.listLayers()) twin.createLayer(layer);
   for (const feature of features) twin.createFeature(feature);
   const { bulkEdits } = selectDragParts(twin, twinRows);
-  const pub = createFeatures(createResourceDeps(twin), testFeatureBulk(bulkEdits));
+  const pub = createFeatures(
+    createResourceDeps(twin),
+    testFeatureBulk(bulkEdits),
+  );
   const ids = features.map((f) => f.id);
-  if (operation.kind === 'rotate') await pub.rotate(ids, operation);
-  else if (operation.kind === 'scale') await pub.scale(ids, operation);
+  if (operation.kind === "rotate") await pub.rotate(ids, operation);
+  else if (operation.kind === "scale") await pub.scale(ids, operation);
   else await pub.translate(ids, operation);
   return new Map(ids.map((id) => [id, twin.getFeature(id)]));
 }
@@ -226,57 +248,83 @@ async function expectPublicWrite(
 ): Promise<void> {
   const expected = await publicWrite(features, operation);
   for (const { id } of features) {
-    expect(store.getFeature(id)?.geometry, id).toEqual(expected.get(id)?.geometry);
-    expect(store.getFeature(id)?.properties, id).toEqual(expected.get(id)?.properties);
+    expect(store.getFeature(id)?.geometry, id).toEqual(
+      expected.get(id)?.geometry,
+    );
+    expect(store.getFeature(id)?.properties, id).toEqual(
+      expected.get(id)?.properties,
+    );
   }
 }
 
-describe('a rotation and a resize of the selection', () => {
-  const features = () => [square('f1', 0, 0), image('img', [3, 1]), circle('cir', [1, 3], 20_000)];
+describe("a rotation and a resize of the selection", () => {
+  const features = () => [
+    square("f1", 0, 0),
+    image("img", [3, 1]),
+    circle("cir", [1, 3], 20_000),
+  ];
   beforeEach(() => {
     for (const feature of features()) store.createFeature(feature);
-    store.setSelection('feature', ['f1', 'img', 'cir']);
+    store.setSelection("feature", ["f1", "img", "cir"]);
   });
 
   const drags: Array<
-    [string, HandleHitResult, (box: ReturnType<typeof selectionBox>) => Coordinate]
+    [
+      string,
+      HandleHitResult,
+      (box: ReturnType<typeof selectionBox>) => Coordinate,
+    ]
   > = [
-    ['the rotation handle', { type: 'rotate' }, (box) => [box.center[0], box.topLeft[1] + 1]],
-    ['a corner', { type: 'resize', handle: 'resize-ne' }, (box) => box.topRight],
-    ['a side', { type: 'resize', handle: 'resize-e' }, (box) => [box.topRight[0], box.center[1]]],
+    [
+      "the rotation handle",
+      { type: "rotate" },
+      (box) => [box.center[0], box.topLeft[1] + 1],
+    ],
+    [
+      "a corner",
+      { type: "resize", handle: "resize-ne" },
+      (box) => box.topRight,
+    ],
+    [
+      "a side",
+      { type: "resize", handle: "resize-e" },
+      (box) => [box.topRight[0], box.center[1]],
+    ],
   ];
 
   for (const [name, hit, from] of drags) {
     it(`by ${name} writes nothing while it goes on, and what the public edit writes once let go of`, async () => {
-      store.setSelection('feature', ['f1', 'img', 'cir']);
+      store.setSelection("feature", ["f1", "img", "cir"]);
       const at = from(selectionBox());
-      start(hit, ['f1', 'img', 'cir'], at);
+      start(hit, ["f1", "img", "cir"], at);
       handler.updateDrag(dragEvent(at[0] + 0.7, at[1] + 0.4, at));
       handler.updateDrag(dragEvent(at[0] + 1.2, at[1] + 0.9, at));
       expect(writes).toEqual([]);
       const operation = shown();
-      expect(operation.kind).toBe(hit.type === 'rotate' ? 'rotate' : 'scale');
+      expect(operation.kind).toBe(hit.type === "rotate" ? "rotate" : "scale");
 
       handler.endDrag(context);
       expect(writes).toEqual([]);
       await written();
 
       // In one change, with the values the public edit writes for the operation it showed
-      expect(writes).toEqual([['f1', 'img', 'cir']]);
+      expect(writes).toEqual([["f1", "img", "cir"]]);
       await expectPublicWrite(features(), operation);
       expect(parts.sketches.list()).toEqual([]);
     });
 
     it(`by ${name}, given up, writes nothing and draws the features as they are`, () => {
       const at = from(selectionBox());
-      start(hit, ['f1', 'img', 'cir'], at);
+      start(hit, ["f1", "img", "cir"], at);
       handler.updateDrag(dragEvent(at[0] + 1, at[1] + 1, at));
       handler.cancel(context);
 
       expect(writes).toEqual([]);
       expect(parts.sketches.list()).toEqual([]);
       for (const feature of features()) {
-        expect(store.getFeature(feature.id)?.geometry).toEqual(feature.geometry);
+        expect(store.getFeature(feature.id)?.geometry).toEqual(
+          feature.geometry,
+        );
       }
     });
 
@@ -286,27 +334,32 @@ describe('a rotation and a resize of the selection', () => {
         emit: (event: string) => calls.push(event),
         on: vi.fn(),
         off: vi.fn(),
-      } as unknown as EngineModeContext['eventEmitter'];
+      } as unknown as EngineModeContext["eventEmitter"];
       const at = from(selectionBox());
-      start(hit, ['f1', 'img', 'cir'], at);
+      start(hit, ["f1", "img", "cir"], at);
       handler.updateDrag(dragEvent(at[0] + 1, at[1] + 1, at));
       store.subscribe((changes) => {
-        if (changes.features?.updated) calls.push('written');
+        if (changes.features?.updated) calls.push("written");
       });
       handler.endDrag(context);
       await written();
-      expect(calls).toEqual(['drag.started', 'drag.changed', 'drag.ended', 'written']);
+      expect(calls).toEqual([
+        "drag.started",
+        "drag.changed",
+        "drag.ended",
+        "written",
+      ]);
     });
   }
 
-  it('turns about the center of the box by the angle the pointer turned about it', () => {
+  it("turns about the center of the box by the angle the pointer turned about it", () => {
     const box = selectionBox();
     const center = box.center;
     const from: Coordinate = [center[0] + 2, center[1]];
-    start({ type: 'rotate' }, ['f1', 'img', 'cir'], from);
+    start({ type: "rotate" }, ["f1", "img", "cir"], from);
     handler.updateDrag(dragEvent(center[0], center[1] + 2, from));
     const operation = shown();
-    if (operation.kind !== 'rotate') throw new Error('not a rotation');
+    if (operation.kind !== "rotate") throw new Error("not a rotation");
     expect(operation.center).toEqual([center[0], center[1]]);
     // The angle on the plane of the map
     const [cx, cy] = toPlane(center);
@@ -322,51 +375,53 @@ describe('a rotation and a resize of the selection', () => {
     );
   });
 
-  it('turns a single point with a field of rotation about its position', async () => {
-    const before = store.getFeature('img') as Feature;
-    start({ type: 'rotate' }, ['img'], [3, 2]);
+  it("turns a single point with a field of rotation about its position", async () => {
+    const before = store.getFeature("img") as Feature;
+    start({ type: "rotate" }, ["img"], [3, 2]);
     handler.updateDrag(dragEvent(2, 1, [3, 2]));
     const operation = shown();
-    if (operation.kind !== 'rotate') throw new Error('not a rotation');
+    if (operation.kind !== "rotate") throw new Error("not a rotation");
     expect(operation.center).toEqual([3, 1]);
     handler.endDrag(context);
     await written();
-    expect(store.getFeature('img')?.geometry).toEqual(before.geometry);
-    expect(store.getFeature('img')?.properties['maplibre-gl-draw:rotation']).toBeCloseTo(
-      10 + operation.counterclockwiseDegrees,
-      10,
-    );
+    expect(store.getFeature("img")?.geometry).toEqual(before.geometry);
+    expect(
+      store.getFeature("img")?.properties["maplibre-gl-draw:rotation"],
+    ).toBeCloseTo(10 + operation.counterclockwiseDegrees, 10);
   });
 
-  it('turns a point with a field of rotation and a locked feature about the center of their box', async () => {
-    store.updateFeature('f1', { locked: true });
-    const features = [store.getFeature('f1') as Feature, store.getFeature('img') as Feature];
-    start({ type: 'rotate' }, ['f1', 'img'], [3, 2]);
+  it("turns a point with a field of rotation and a locked feature about the center of their box", async () => {
+    store.updateFeature("f1", { locked: true });
+    const features = [
+      store.getFeature("f1") as Feature,
+      store.getFeature("img") as Feature,
+    ];
+    start({ type: "rotate" }, ["f1", "img"], [3, 2]);
     handler.updateDrag(dragEvent(2, 1, [3, 2]));
     const operation = shown();
-    if (operation.kind !== 'rotate') throw new Error('not a rotation');
+    if (operation.kind !== "rotate") throw new Error("not a rotation");
     expect(operation.center).toEqual(selectionBox().center);
     // The image is drawn turned about that center, and the locked feature where it is
-    expect(parts.drawn.isMoving('img')).toBe(true);
-    expect(parts.drawn.isMoving('f1')).toBe(false);
+    expect(parts.drawn.isMoving("img")).toBe(true);
+    expect(parts.drawn.isMoving("f1")).toBe(false);
     handler.endDrag(context);
     await written();
-    expect(store.getFeature('img')?.geometry).not.toEqual(features[1].geometry);
-    expect(store.getFeature('f1')?.geometry).toEqual(features[0].geometry);
+    expect(store.getFeature("img")?.geometry).not.toEqual(features[1].geometry);
+    expect(store.getFeature("f1")?.geometry).toEqual(features[0].geometry);
     await expectPublicWrite(features, operation);
   });
 
   const resizeOf = (handle: HandleType, from: Coordinate, to: Coordinate) => {
-    start({ type: 'resize', handle }, ['f1', 'img', 'cir'], from);
+    start({ type: "resize", handle }, ["f1", "img", "cir"], from);
     handler.updateDrag(dragEvent(to[0], to[1], from));
     const operation = shown();
-    if (operation.kind !== 'scale') throw new Error('not a scaling');
+    if (operation.kind !== "scale") throw new Error("not a scaling");
     return operation;
   };
 
-  it('scales about the corner the handle leaves, by the distance to it over the one it started at', () => {
+  it("scales about the corner the handle leaves, by the distance to it over the one it started at", () => {
     const box = selectionBox();
-    const operation = resizeOf('resize-ne', box.topRight, [
+    const operation = resizeOf("resize-ne", box.topRight, [
       box.topRight[0] + 1,
       box.topRight[1] + 2,
     ]);
@@ -379,141 +434,169 @@ describe('a rotation and a resize of the selection', () => {
         Math.hypot(from[0] - anchor[0], from[1] - anchor[1]),
       12,
     );
-    expect(operation.eastFactor).toBeCloseTo(1 + (to[0] - from[0]) / (from[0] - anchor[0]), 12);
-    expect(operation.northFactor).toBeCloseTo(1 + (to[1] - from[1]) / (from[1] - anchor[1]), 12);
+    expect(operation.eastFactor).toBeCloseTo(
+      1 + (to[0] - from[0]) / (from[0] - anchor[0]),
+      12,
+    );
+    expect(operation.northFactor).toBeCloseTo(
+      1 + (to[1] - from[1]) / (from[1] - anchor[1]),
+      12,
+    );
   });
 
-  it('scales by a side along its axis only, and by no factor below 0.1', () => {
+  it("scales by a side along its axis only, and by no factor below 0.1", () => {
     const box = selectionBox();
     const side: Coordinate = [box.topRight[0], box.center[1]];
-    const operation = resizeOf('resize-e', side, [side[0] + 1, side[1] + 1]);
+    const operation = resizeOf("resize-e", side, [side[0] + 1, side[1] + 1]);
     expect(operation.northFactor).toBe(1);
     expect(operation.eastFactor).toBeGreaterThan(1);
     handler.cancel(context);
     // Near the side left where it is (and past it), the factors stay at 0.1
-    const near = resizeOf('resize-e', side, [box.topLeft[0] + 0.001, side[1]]);
+    const near = resizeOf("resize-e", side, [box.topLeft[0] + 0.001, side[1]]);
     expect(near.eastFactor).toBe(0.1);
     expect(near.sizeFactor).toBe(0.1);
     handler.cancel(context);
-    const far = resizeOf('resize-e', side, [box.topLeft[0] - 10, side[1]]);
+    const far = resizeOf("resize-e", side, [box.topLeft[0] - 10, side[1]]);
     expect(far.eastFactor).toBe(0.1);
   });
 
-  it('does not stretch a box thinner than a pixel along that axis', () => {
+  it("does not stretch a box thinner than a pixel along that axis", () => {
     store.createFeature({
-      ...square('flat', 0, 0),
-      type: 'LineString',
+      ...square("flat", 0, 0),
+      type: "LineString",
       geometry: {
-        type: 'LineString',
+        type: "LineString",
         coordinates: [
           [10, 10],
           [12, 10],
         ],
       },
     });
-    start({ type: 'resize', handle: 'resize-ne' }, ['flat'], [12, 10]);
+    start({ type: "resize", handle: "resize-ne" }, ["flat"], [12, 10]);
     handler.updateDrag(dragEvent(13, 11, [12, 10]));
     const operation = shown();
-    if (operation.kind !== 'scale') throw new Error('not a scaling');
+    if (operation.kind !== "scale") throw new Error("not a scaling");
     expect(operation.northFactor).toBe(1);
     expect(operation.eastFactor).toBeCloseTo(1.5, 12);
   });
 });
 
-describe('the locks of the features a drag of the selection moves', () => {
+describe("the locks of the features a drag of the selection moves", () => {
   beforeEach(() => {
-    store.createFeature(square('f1', 0, 0));
-    store.createFeature({ ...square('f2', 3, 0), locked: true });
-    store.createFeature(square('f3', 0, 3));
+    store.createFeature(square("f1", 0, 0));
+    store.createFeature({ ...square("f2", 3, 0), locked: true });
+    store.createFeature(square("f3", 0, 3));
   });
 
   for (const [name, hit, from] of [
-    ['move', { type: 'move' }, [0.5, 0.5]],
-    ['rotation', { type: 'rotate' }, [2, 5]],
-    ['resize', { type: 'resize', handle: 'resize-ne' }, [4, 4]],
+    ["move", { type: "move" }, [0.5, 0.5]],
+    ["rotation", { type: "rotate" }, [2, 5]],
+    ["resize", { type: "resize", handle: "resize-ne" }, [4, 4]],
   ] as const) {
     it(`leaves a locked feature of the selection where it is, drawn and written (${name})`, async () => {
       const emit = vi.fn();
       context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
-      start(hit, ['f1', 'f2', 'f3'], from as Coordinate);
-      handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate));
-      expect(parts.drawn.isMoving('f2')).toBe(false);
-      expect(parts.drawn.isMoving('f1')).toBe(true);
-      const started = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
-      expect(started).toMatchObject({ kind: hit.type === 'move' ? 'feature' : 'handle' });
-      expect(started.featureIds.toArray()).toEqual(['f1', 'f3']);
+      start(hit, ["f1", "f2", "f3"], from as Coordinate);
+      handler.updateDrag(
+        dragEvent(from[0] + 1, from[1] + 1, from as Coordinate),
+      );
+      expect(parts.drawn.isMoving("f2")).toBe(false);
+      expect(parts.drawn.isMoving("f1")).toBe(true);
+      const started = emit.mock.calls.find(
+        (call) => call[0] === "drag.started",
+      )?.[1];
+      expect(started).toMatchObject({
+        kind: hit.type === "move" ? "feature" : "handle",
+      });
+      expect(started.featureIds.toArray()).toEqual(["f1", "f3"]);
       handler.endDrag(context);
       await written();
 
-      expect(writes).toEqual([['f1', 'f3']]);
-      expect(store.getFeature('f2')?.geometry).toEqual(square('f2', 3, 0).geometry);
+      expect(writes).toEqual([["f1", "f3"]]);
+      expect(store.getFeature("f2")?.geometry).toEqual(
+        square("f2", 3, 0).geometry,
+      );
     });
   }
 
-  it('does not start when the pointer is pressed on the locked feature', () => {
-    store.setSelection('feature', ['f1', 'f2']);
-    pointed = 'f2';
-    handler.startDrag({ type: 'move' }, dragEvent(3.5, 0.5), context, selectionBox());
+  it("does not start when the pointer is pressed on the locked feature", () => {
+    store.setSelection("feature", ["f1", "f2"]);
+    pointed = "f2";
+    handler.startDrag(
+      { type: "move" },
+      dragEvent(3.5, 0.5),
+      context,
+      selectionBox(),
+    );
     expect(handler.isActive()).toBe(false);
     expect(parts.sketches.list()).toEqual([]);
     // Pressed on the feature that is not locked, it starts
-    pointed = 'f1';
-    handler.startDrag({ type: 'move' }, dragEvent(0.5, 0.5), context, selectionBox());
+    pointed = "f1";
+    handler.startDrag(
+      { type: "move" },
+      dragEvent(0.5, 0.5),
+      context,
+      selectionBox(),
+    );
     expect(handler.isActive()).toBe(true);
   });
 
-  it('does not start when every feature selected is locked, in read-only or under the interaction lock', () => {
+  it("does not start when every feature selected is locked, in read-only or under the interaction lock", () => {
     for (const setUp of [
-      () => store.setSelection('feature', ['f2']),
+      () => store.setSelection("feature", ["f2"]),
       () => {
-        store.setSelection('feature', ['f1']);
+        store.setSelection("feature", ["f1"]);
         store.setReadOnly(true);
       },
       () => {
         store.setReadOnly(false);
-        store.setSelection('feature', ['f1']);
+        store.setSelection("feature", ["f1"]);
         store.setInteractionLock(true);
       },
     ]) {
       setUp();
-      for (const hit of [{ type: 'move' }, { type: 'rotate' }] as const) {
+      for (const hit of [{ type: "move" }, { type: "rotate" }] as const) {
         handler.startDrag(hit, dragEvent(0.5, 0.5), context, selectionBox());
         expect(handler.isActive()).toBe(false);
       }
     }
   });
 
-  it('does not write a feature locked while it goes on', async () => {
-    start({ type: 'rotate' }, ['f1', 'f3'], [2, 5]);
+  it("does not write a feature locked while it goes on", async () => {
+    start({ type: "rotate" }, ["f1", "f3"], [2, 5]);
     handler.updateDrag(dragEvent(3, 6, [2, 5]));
-    store.updateFeature('f3', { locked: true });
+    store.updateFeature("f3", { locked: true });
     writes.length = 0;
     handler.endDrag(context);
     await written();
 
-    expect(writes).toEqual([['f1']]);
-    expect(store.getFeature('f3')?.geometry).toEqual(square('f3', 0, 3).geometry);
-    expect(store.getFeature('f1')?.geometry).not.toEqual(square('f1', 0, 0).geometry);
+    expect(writes).toEqual([["f1"]]);
+    expect(store.getFeature("f3")?.geometry).toEqual(
+      square("f3", 0, 3).geometry,
+    );
+    expect(store.getFeature("f1")?.geometry).not.toEqual(
+      square("f1", 0, 0).geometry,
+    );
   });
 });
 
-describe('a selection with locked features, of a few and of many', () => {
+describe("a selection with locked features, of a few and of many", () => {
   /** More features than the layer keeps, so that the selection is read from its rows */
   const MANY = FEATURES_KEPT + 6;
 
   for (const [count, name] of [
-    [3, 'a few'],
-    [MANY, 'many'],
+    [3, "a few"],
+    [MANY, "many"],
   ] as const) {
     for (const [kind, hit, from] of [
-      ['move', { type: 'move' }, [0.5, 0.5]],
-      ['rotation', { type: 'rotate' }, [2, 5]],
-      ['resize', { type: 'resize', handle: 'resize-ne' }, [4, 4]],
+      ["move", { type: "move" }, [0.5, 0.5]],
+      ["rotation", { type: "rotate" }, [2, 5]],
+      ["resize", { type: "resize", handle: "resize-ne" }, [4, 4]],
     ] as const) {
-      it(`draws the locked ones as they are, writes the others and counts the locked ones (${kind}, ${name})`, async () => {
+      it(`draws the locked ones as they are, writes the others only, given the others only (${kind}, ${name})`, async () => {
         // Squares in rows; every third one is locked, and the one pressed (f0) is not
         const ids: string[] = [];
-        const before = new Map<string, Feature['geometry']>();
+        const before = new Map<string, Feature["geometry"]>();
         for (let i = 0; i < count; i++) {
           const feature = {
             ...square(`f${i}`, (i % 30) * 0.1, Math.floor(i / 30) * 0.1, 0.05),
@@ -524,7 +607,7 @@ describe('a selection with locked features, of a few and of many', () => {
           before.set(feature.id, feature.geometry);
         }
         const locked = ids.filter((_, i) => i % 3 === 1);
-        store.setSelection('feature', ids);
+        store.setSelection("feature", ids);
         const box = selectionBox();
         // The reading of the rows of a selection of many, as the drawing gives it
         if (count > FEATURES_KEPT) {
@@ -538,17 +621,23 @@ describe('a selection with locked features, of a few and of many', () => {
             groups: new Set(),
           });
         }
-        const made = vi.spyOn(store, 'getFeature');
-        const started = vi.spyOn(context.transforms, 'start');
+        const made = vi.spyOn(store, "getFeature");
+        const started = vi.spyOn(context.transforms, "start");
         const emit = vi.fn();
         context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
         handler.startDrag(hit, dragEvent(from[0], from[1]), context, box);
-        handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate));
+        handler.updateDrag(
+          dragEvent(from[0] + 1, from[1] + 1, from as Coordinate),
+        );
         // No feature of the selection is made to start it when many are selected
         if (count > FEATURES_KEPT) expect(made).not.toHaveBeenCalled();
         made.mockRestore();
-        const announced = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
-        expect(announced).toMatchObject({ kind: hit.type === 'move' ? 'feature' : 'handle' });
+        const announced = emit.mock.calls.find(
+          (call) => call[0] === "drag.started",
+        )?.[1];
+        expect(announced).toMatchObject({
+          kind: hit.type === "move" ? "feature" : "handle",
+        });
         expect([...announced.featureIds.iterate()]).toEqual(
           ids.filter((id) => !locked.includes(id)),
         );
@@ -557,33 +646,39 @@ describe('a selection with locked features, of a few and of many', () => {
           expect(parts.drawn.isMoving(id), id).toBe(false);
           expect(parts.drawn.over(feature), id).toBe(feature);
         }
-        expect(parts.drawn.isMoving('f0')).toBe(true);
+        expect(parts.drawn.isMoving("f0")).toBe(true);
         writes.length = 0;
         handler.endDrag(context);
         const counts = await started.mock.results[0]?.value;
         await written();
 
-        expect(counts?.lockedCount).toBe(locked.length);
+        // The write is given the features of drag.ended, which hold no locked one
+        expect(counts?.lockedCount).toBe(0);
         expect(counts?.changedCount).toBe(count - locked.length);
         const writtenIds = new Set(writes.flat());
         for (const id of locked) {
           expect(writtenIds.has(id), id).toBe(false);
           expect(store.getFeature(id)?.geometry, id).toEqual(before.get(id));
         }
-        expect(writtenIds.has('f0')).toBe(true);
+        expect(writtenIds.has("f0")).toBe(true);
       });
     }
   }
 });
 
-describe('a feature locked or unlocked while a drag of the selection goes on', () => {
+describe("a feature locked or unlocked while a drag of the selection goes on", () => {
   beforeEach(() => {
-    store.createLayer({ ...(store.getLayer('l1') as Layer), id: 'l2', name: 'l2' });
-    store.createFeature(square('f1', 0, 0));
-    store.createFeature({ ...square('f3', 0, 3), layerId: 'l2' });
-    store.createGroupWith({ id: 'g1', layerId: 'l2', name: 'g1', locked: false, visible: true }, [
-      'f3',
-    ]);
+    store.createLayer({
+      ...(store.getLayer("l1") as Layer),
+      id: "l2",
+      name: "l2",
+    });
+    store.createFeature(square("f1", 0, 0));
+    store.createFeature({ ...square("f3", 0, 3), layerId: "l2" });
+    store.createGroupWith(
+      { id: "g1", layerId: "l2", name: "g1", locked: false, visible: true },
+      ["f3"],
+    );
   });
 
   /** The features the shapes as they are drawn tell, from now on */
@@ -594,127 +689,133 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
   };
 
   const locks: Array<[string, (locked: boolean) => void]> = [
-    ['itself', (locked) => store.updateFeature('f3', { locked })],
-    ['its group', (locked) => store.updateGroup('g1', { locked })],
-    ['its layer', (locked) => store.updateLayer('l2', { locked })],
+    ["itself", (locked) => store.updateFeature("f3", { locked })],
+    ["its group", (locked) => store.updateGroup("g1", { locked })],
+    ["its layer", (locked) => store.updateLayer("l2", { locked })],
   ];
   for (const [name, lock] of locks) {
-    for (const hit of [{ type: 'move' }, { type: 'rotate' }] as const) {
+    for (const hit of [{ type: "move" }, { type: "rotate" }] as const) {
       it(`is drawn where it is at once and not written, locked by ${name} (${hit.type})`, async () => {
-        const before = store.getFeature('f3')?.geometry;
-        start(hit, ['f1', 'f3'], [0.5, 0.5]);
+        const before = store.getFeature("f3")?.geometry;
+        start(hit, ["f1", "f3"], [0.5, 0.5]);
         handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
-        expect(parts.drawn.over(store.getFeature('f3'))?.geometry).not.toEqual(before);
+        expect(parts.drawn.over(store.getFeature("f3"))?.geometry).not.toEqual(
+          before,
+        );
         const told = toldFrom();
         lock(true);
         // Told without a move of the pointer, and drawn as the document holds it
-        expect(told).toEqual(['f3']);
-        expect(parts.drawn.isMoving('f3')).toBe(false);
-        expect(parts.drawn.over(store.getFeature('f3'))?.geometry).toEqual(before);
+        expect(told).toEqual(["f3"]);
+        expect(parts.drawn.isMoving("f3")).toBe(false);
+        expect(parts.drawn.over(store.getFeature("f3"))?.geometry).toEqual(
+          before,
+        );
         writes.length = 0;
         handler.endDrag(context);
         await written();
-        expect(writes).toEqual([['f1']]);
-        expect(store.getFeature('f3')?.geometry).toEqual(before);
+        expect(writes).toEqual([["f1"]]);
+        expect(store.getFeature("f3")?.geometry).toEqual(before);
       });
 
       it(`is drawn moved at once and written, unlocked by ${name} (${hit.type})`, async () => {
-        const before = store.getFeature('f3')?.geometry;
+        const before = store.getFeature("f3")?.geometry;
         lock(true);
-        start(hit, ['f1', 'f3'], [0.5, 0.5]);
+        start(hit, ["f1", "f3"], [0.5, 0.5]);
         handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
-        expect(parts.drawn.isMoving('f3')).toBe(false);
+        expect(parts.drawn.isMoving("f3")).toBe(false);
         const told = toldFrom();
         lock(false);
-        expect(told).toEqual(['f3']);
-        expect(parts.drawn.isMoving('f3')).toBe(true);
-        const drawn = parts.drawn.over(store.getFeature('f3'))?.geometry;
+        expect(told).toEqual(["f3"]);
+        expect(parts.drawn.isMoving("f3")).toBe(true);
+        const drawn = parts.drawn.over(store.getFeature("f3"))?.geometry;
         expect(drawn).not.toEqual(before);
         writes.length = 0;
         handler.endDrag(context);
         await written();
-        expect(writes).toEqual([['f1', 'f3']]);
-        expect(store.getFeature('f3')?.geometry).toEqual(drawn);
+        expect(writes).toEqual([["f1", "f3"]]);
+        expect(store.getFeature("f3")?.geometry).toEqual(drawn);
       });
     }
   }
 
   const moves: Array<[string, () => void, () => void]> = [
     [
-      'a locked group',
+      "a locked group",
       () => {
-        store.createFeature({ ...square('f4', 3, 3), layerId: 'l2' });
+        store.createFeature({ ...square("f4", 3, 3), layerId: "l2" });
         store.createGroupWith(
-          { id: 'g2', layerId: 'l2', name: 'g2', locked: true, visible: true },
-          ['f4'],
+          { id: "g2", layerId: "l2", name: "g2", locked: true, visible: true },
+          ["f4"],
         );
       },
-      () => store.moveFeatures(['f3'], { kind: 'group', groupId: 'g2' }),
+      () => store.moveFeatures(["f3"], { kind: "group", groupId: "g2" }),
     ],
     [
-      'a locked layer',
+      "a locked layer",
       () =>
         store.createLayer({
-          ...(store.getLayer('l1') as Layer),
-          id: 'l3',
-          name: 'l3',
+          ...(store.getLayer("l1") as Layer),
+          id: "l3",
+          name: "l3",
           locked: true,
         }),
-      () => store.moveFeatures(['f3'], { kind: 'layer', layerId: 'l3' }),
+      () => store.moveFeatures(["f3"], { kind: "layer", layerId: "l3" }),
     ],
   ];
   for (const [name, setUp, move] of moves) {
     it(`is drawn where it is at once and not written, moved into ${name}`, async () => {
       setUp();
-      const before = store.getFeature('f3')?.geometry;
-      start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
+      const before = store.getFeature("f3")?.geometry;
+      start({ type: "move" }, ["f1", "f3"], [0.5, 0.5]);
       handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
-      expect(parts.drawn.isMoving('f3')).toBe(true);
+      expect(parts.drawn.isMoving("f3")).toBe(true);
       const told = toldFrom();
       move();
-      expect(told).toContain('f3');
-      expect(parts.drawn.isMoving('f3')).toBe(false);
-      expect(parts.drawn.over(store.getFeature('f3'))?.geometry).toEqual(before);
+      expect(told).toContain("f3");
+      expect(parts.drawn.isMoving("f3")).toBe(false);
+      expect(parts.drawn.over(store.getFeature("f3"))?.geometry).toEqual(
+        before,
+      );
       writes.length = 0;
       handler.endDrag(context);
       await written();
-      expect(writes).toEqual([['f1']]);
-      expect(store.getFeature('f3')?.geometry).toEqual(before);
+      expect(writes).toEqual([["f1"]]);
+      expect(store.getFeature("f3")?.geometry).toEqual(before);
     });
   }
 
-  it('is drawn moved at once and written, moved out of a locked group', async () => {
-    store.updateGroup('g1', { locked: true });
-    const before = store.getFeature('f3')?.geometry;
-    start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
+  it("is drawn moved at once and written, moved out of a locked group", async () => {
+    store.updateGroup("g1", { locked: true });
+    const before = store.getFeature("f3")?.geometry;
+    start({ type: "move" }, ["f1", "f3"], [0.5, 0.5]);
     handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
-    expect(parts.drawn.isMoving('f3')).toBe(false);
+    expect(parts.drawn.isMoving("f3")).toBe(false);
     const told = toldFrom();
-    store.moveFeatures(['f3'], { kind: 'ungroup' });
-    expect(told).toContain('f3');
-    expect(parts.drawn.isMoving('f3')).toBe(true);
-    const drawn = parts.drawn.over(store.getFeature('f3'))?.geometry;
+    store.moveFeatures(["f3"], { kind: "ungroup" });
+    expect(told).toContain("f3");
+    expect(parts.drawn.isMoving("f3")).toBe(true);
+    const drawn = parts.drawn.over(store.getFeature("f3"))?.geometry;
     expect(drawn).not.toEqual(before);
     writes.length = 0;
     handler.endDrag(context);
     await written();
-    expect(writes).toEqual([['f1', 'f3']]);
-    expect(store.getFeature('f3')?.geometry).toEqual(drawn);
+    expect(writes).toEqual([["f1", "f3"]]);
+    expect(store.getFeature("f3")?.geometry).toEqual(drawn);
   });
 
-  it('tells a feature a sketch names that a change updates, and no feature for a change of a group but its lock', () => {
-    start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
+  it("tells a feature a sketch names that a change updates, and no feature for a change of a group but its lock", () => {
+    start({ type: "move" }, ["f1", "f3"], [0.5, 0.5]);
     handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
     const told = toldFrom();
-    store.updateGroup('g1', { name: 'renamed' });
+    store.updateGroup("g1", { name: "renamed" });
     expect(told).toEqual([]);
-    store.updateFeature('f3', { properties: { note: 'x' } });
-    expect(told).toEqual(['f3']);
+    store.updateFeature("f3", { properties: { note: "x" } });
+    expect(told).toEqual(["f3"]);
   });
 });
 
-describe('the parts of the write of a drag let go of', () => {
-  it('tell the drawing none of the features they write: the document tells them', async () => {
+describe("the parts of the write of a drag let go of", () => {
+  it("tell the drawing none of the features they write: the document tells them", async () => {
     // A write in many parts, each run when the test says
     const queued: Array<() => void> = [];
     const bulkEdits = createBulkEdits(store, rows, {
@@ -725,8 +826,9 @@ describe('the parts of the write of a drag let go of', () => {
     context.bulkEdits = bulkEdits;
     context.transforms = testFeatureBulk(bulkEdits).transforms;
     const ids = Array.from({ length: 40 }, (_, i) => `m${i}`);
-    for (const [i, id] of ids.entries()) store.createFeature(square(id, i * 2, 0));
-    start({ type: 'move' }, ids, [0.5, 0.5]);
+    for (const [i, id] of ids.entries())
+      store.createFeature(square(id, i * 2, 0));
+    start({ type: "move" }, ids, [0.5, 0.5]);
     handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
     const told: string[] = [];
     parts.drawn.subscribe((features) => told.push(...features));
@@ -743,112 +845,118 @@ describe('the parts of the write of a drag let go of', () => {
   });
 });
 
-describe('a feature deleted while a drag of the selection goes on', () => {
+describe("a feature deleted while a drag of the selection goes on", () => {
   beforeEach(() => {
-    store.createFeature(square('f1', 0, 0));
-    store.createFeature(square('f2', 3, 0));
+    store.createFeature(square("f1", 0, 0));
+    store.createFeature(square("f2", 3, 0));
   });
 
   for (const hit of [
-    { type: 'move' },
-    { type: 'rotate' },
-    { type: 'resize', handle: 'resize-ne' },
+    { type: "move" },
+    { type: "rotate" },
+    { type: "resize", handle: "resize-ne" },
   ] as const) {
     it(`leaves it deleted, and the rest goes on (${hit.type})`, async () => {
-      start(hit, ['f1', 'f2'], [4, 1]);
+      start(hit, ["f1", "f2"], [4, 1]);
       handler.updateDrag(dragEvent(5, 2, [4, 1]));
-      store.deleteFeature('f2');
-      expect(() => handler.updateDrag(dragEvent(5.5, 2.5, [4, 1]))).not.toThrow();
-      expect(parts.sketches.transformOf('f1')).not.toBeNull();
+      store.deleteFeature("f2");
+      expect(() =>
+        handler.updateDrag(dragEvent(5.5, 2.5, [4, 1])),
+      ).not.toThrow();
+      expect(parts.sketches.transformOf("f1")).not.toBeNull();
       handler.endDrag(context);
       await written();
 
-      expect(store.getFeature('f2')).toBeUndefined();
-      expect(writes).toEqual([['f1']]);
+      expect(store.getFeature("f2")).toBeUndefined();
+      expect(writes).toEqual([["f1"]]);
     });
   }
 });
 
-describe('the arrow keys', () => {
+describe("the arrow keys", () => {
   beforeEach(() => {
-    store.createFeature(square('f1', 0, 0));
-    store.createFeature(square('f2', 3, 0));
+    store.createFeature(square("f1", 0, 0));
+    store.createFeature(square("f2", 3, 0));
   });
 
   const key = (name: string, shift = false) =>
     handleNudgeShortcut(context, name, { ...NO_MODIFIERS, shift });
 
-  it('move the selection as features.translate to the selection writes, one press per write', async () => {
+  it("move the selection as features.translate to the selection writes, one press per write", async () => {
     const numbers: number[] = [];
     rows.subscribe((change) => {
       if (change.rows) numbers.push(change.operationId);
     });
-    store.setSelection('feature', ['f1', 'f2']);
-    expect(key('ArrowRight')).toBe(true);
+    store.setSelection("feature", ["f1", "f2"]);
+    expect(key("ArrowRight")).toBe(true);
     expect(writes).toEqual([]);
     await written();
-    expect(writes).toEqual([['f1', 'f2']]);
+    expect(writes).toEqual([["f1", "f2"]]);
     // One pixel of the map (1 degree is 10 pixels) from the first position of the first feature
-    await expectPublicWrite([square('f1', 0, 0), square('f2', 3, 0)], {
-      kind: 'translate',
+    await expectPublicWrite([square("f1", 0, 0), square("f2", 3, 0)], {
+      kind: "translate",
       from: [0, 0],
       to: [0.1, 0],
     });
-    expect(key('ArrowDown', true)).toBe(true);
+    expect(key("ArrowDown", true)).toBe(true);
     await written();
     expect(writes).toHaveLength(2);
     expect(new Set(numbers).size).toBe(2);
   });
 
-  it('leave a locked feature where it is, and are not used when every one is locked', async () => {
-    store.updateFeature('f1', { locked: true });
+  it("leave a locked feature where it is, and are not used when every one is locked", async () => {
+    store.updateFeature("f1", { locked: true });
     writes.length = 0;
-    store.setSelection('feature', ['f1', 'f2']);
-    expect(key('ArrowLeft')).toBe(true);
+    store.setSelection("feature", ["f1", "f2"]);
+    expect(key("ArrowLeft")).toBe(true);
     await written();
-    expect(writes).toEqual([['f2']]);
-    expect(store.getFeature('f1')?.geometry).toEqual(square('f1', 0, 0).geometry);
+    expect(writes).toEqual([["f2"]]);
+    expect(store.getFeature("f1")?.geometry).toEqual(
+      square("f1", 0, 0).geometry,
+    );
 
-    store.setSelection('feature', ['f1']);
-    expect(key('ArrowLeft')).toBe(false);
-    store.setSelection('feature', ['f2']);
+    store.setSelection("feature", ["f1"]);
+    expect(key("ArrowLeft")).toBe(false);
+    store.setSelection("feature", ["f2"]);
     store.setReadOnly(true);
-    expect(key('ArrowLeft')).toBe(false);
+    expect(key("ArrowLeft")).toBe(false);
   });
 });
 
-describe('read-only while a drag of the selection goes on', () => {
+describe("read-only while a drag of the selection goes on", () => {
   beforeEach(() => {
-    store.createFeature(square('f1', 0, 0));
+    store.createFeature(square("f1", 0, 0));
   });
 
   for (const hit of [
-    { type: 'move' },
-    { type: 'rotate' },
-    { type: 'resize', handle: 'resize-ne' },
+    { type: "move" },
+    { type: "rotate" },
+    { type: "resize", handle: "resize-ne" },
   ] as const) {
     it(`gives it up at once: nothing is written, and it is drawn as it is (${hit.type})`, async () => {
       const emit = vi.fn();
       context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
-      start(hit, ['f1'], [1, 1]);
+      start(hit, ["f1"], [1, 1]);
       handler.updateDrag(dragEvent(2, 2, [1, 1]));
-      expect(parts.sketches.transformOf('f1')).not.toBeNull();
+      expect(parts.sketches.transformOf("f1")).not.toBeNull();
       store.setReadOnly(true);
 
       expect(parts.sketches.list()).toEqual([]);
       expect(handler.isActive()).toBe(false);
       expect(store.getDragState()).toBeNull();
       const [name, ended] = emit.mock.calls[emit.mock.calls.length - 1];
-      expect(name).toBe('drag.ended');
+      expect(name).toBe("drag.ended");
       expect(ended).toMatchObject({
-        kind: hit.type === 'move' ? 'feature' : 'handle',
+        kind: hit.type === "move" ? "feature" : "handle",
         cancelled: true,
       });
-      expect(ended.featureIds.toArray()).toEqual(['f1']);
+      expect(ended.featureIds.toArray()).toEqual(["f1"]);
       handler.endDrag(context);
       await written();
       expect(writes).toEqual([]);
-      expect(store.getFeature('f1')?.geometry).toEqual(square('f1', 0, 0).geometry);
+      expect(store.getFeature("f1")?.geometry).toEqual(
+        square("f1", 0, 0).geometry,
+      );
     });
   }
 });

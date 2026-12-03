@@ -21,6 +21,7 @@
  */
 
 import type { EditCounts } from '../../../api/features.js';
+import type { IdSet } from '../../../api/model.js';
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
 import type {
   TransformStarter,
@@ -32,7 +33,6 @@ import type {
   Coordinate,
   DragState,
   RotateInfo,
-  Selection,
   TransformOperation,
 } from '../../../shared/types/model.js';
 import type { Feature } from '../../../store/types.js';
@@ -40,7 +40,7 @@ import type { BoundingBoxCoords } from '../../../view/ui/selection-ui/index.js';
 import { computeBoundingBox } from '../../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../../handler.js';
 import type { DragScope, TransformDrag } from './operation.js';
-import { dragStartLngLat, writeToSelection } from './operation.js';
+import { dragStartLngLat } from './operation.js';
 
 /** The smallest factor a drag scales by */
 const MIN_FACTOR = 0.1;
@@ -123,14 +123,12 @@ export class ResizeDrag implements TransformDrag {
   /**
    * @param minAxisExtent - The extent of the box on the plane (1 = the width of the world) below
    *   which it is not stretched along that axis
-   * @param selection - The selection it scales
    */
   constructor(
     handle: HandleType,
     start: LngLat,
     bbox: BoundingBoxCoords,
     private readonly minAxisExtent: number,
-    readonly selection: Selection,
   ) {
     const { anchor, east, north } = anchorOf(handle, bbox);
     this.#anchor = [anchor[0], anchor[1]];
@@ -183,9 +181,10 @@ export class ResizeDrag implements TransformDrag {
   write(
     transforms: TransformStarter,
     operation: TransformOperation,
+    featureIds: IdSet,
     options: TransformStartOptions,
   ): Promise<EditCounts | null> {
-    return writeToSelection(transforms, this.selection, operation, options);
+    return transforms.start(featureIds, () => operation, options);
   }
 }
 
@@ -196,7 +195,6 @@ export function startResizeDrag(
   event: DragNormalizedEvent,
   handle: HandleType,
   bbox: BoundingBoxCoords,
-  selection: Selection,
   map: EngineModeContext['map'],
   scope: DragScope,
 ): ResizeDrag {
@@ -205,7 +203,7 @@ export function startResizeDrag(
   const zoom = map.getZoom?.();
   const tileSize = scope?.extensions.getTileSize() ?? 512;
   const minAxisExtent = Number.isFinite(zoom) ? 1 / (tileSize * 2 ** (zoom as number)) : 0;
-  return new ResizeDrag(handle, dragStartLngLat(event), bbox, minAxisExtent, selection);
+  return new ResizeDrag(handle, dragStartLngLat(event), bbox, minAxisExtent);
 }
 
 // === Rotate ===
@@ -226,13 +224,11 @@ export class RotateDrag implements TransformDrag {
 
   /**
    * @param center - The center it turns about
-   * @param selection - The selection it turns
    * @param frame - The boxes its frame is drawn from, turned by the angle shown
    */
   constructor(
     private readonly center: Coordinate,
     start: LngLat,
-    readonly selection: Selection,
     private readonly frame: RotateInfo,
   ) {
     this.#plane = toPlane(center);
@@ -267,9 +263,10 @@ export class RotateDrag implements TransformDrag {
   write(
     transforms: TransformStarter,
     operation: TransformOperation,
+    featureIds: IdSet,
     options: TransformStartOptions,
   ): Promise<EditCounts | null> {
-    return writeToSelection(transforms, this.selection, operation, options);
+    return transforms.start(featureIds, () => operation, options);
   }
 }
 
@@ -284,7 +281,6 @@ export class RotateDrag implements TransformDrag {
 export function startRotateDrag(
   event: DragNormalizedEvent,
   bbox: BoundingBoxCoords,
-  selection: Selection,
   onlyId: string | undefined,
   features: readonly Feature[],
   transforms: TransformStarter,
@@ -305,7 +301,7 @@ export function startRotateDrag(
   }
 
   // The bbox at the start of the rotation (for drawing the bbox during the rotation)
-  return new RotateDrag([center[0], center[1]], dragStartLngLat(event), selection, {
+  return new RotateDrag([center[0], center[1]], dragStartLngLat(event), {
     initialBbox: {
       topLeft: bbox.topLeft,
       topRight: bbox.topRight,

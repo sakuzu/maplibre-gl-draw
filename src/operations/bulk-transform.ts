@@ -94,6 +94,13 @@ export interface TransformStartOptions {
    * (that of this client when the edit starts, when left out)
    */
   readonly selection?: Selection;
+  /**
+   * Whether the operation turns about the center it gives, whatever the target holds: a drag
+   * decided the center of its rotation when it started, from the features it started with, and
+   * writes what it showed (left out, a rotation of a single feature of a `Point` geometry with a
+   * field of rotation turns about its position)
+   */
+  readonly centerGiven?: boolean;
 }
 
 /**
