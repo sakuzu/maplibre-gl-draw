@@ -46,6 +46,7 @@ import type {
   DocumentGroup,
   DocumentLayer,
   FeatureFilter,
+  FeatureValues,
   Group,
   GroupFilter,
   IdSet,
@@ -3101,3 +3102,84 @@ export function createDragScene(
 
 /** A scene of the drags (see `createDragScene`) */
 export type DragScene = ReturnType<typeof createDragScene>;
+
+// ============================================================================
+// The changes that may change the rows a drag started with
+// ============================================================================
+
+/**
+ * The document of the changes of `DRAG_ROW_CHANGES`: a layer `la` of `size` points, the first half
+ * of them in a group `g1`, and an empty layer `lb`. The points are `p0`, `p1` and so on, on the
+ * grid of `gridPoints`; `p0` is the one pressed, `p1` (in the group) the one the changes name, and
+ * the last one is not in the group
+ */
+export function fillDragRowDocument(draw: Draw, size: number): void {
+  draw.layers.create({ id: 'la', name: 'A' });
+  draw.layers.create({ id: 'lb', name: 'B' });
+  draw.features.createMany(
+    gridPoints(size).map((input, i) => ({ ...input, id: `p${i}`, layerId: 'la' })),
+  );
+  const half = Array.from({ length: Math.ceil(size / 2) }, (_, i) => `p${i}`);
+  draw.groups.create({ id: 'g1', featureIds: half });
+}
+
+/**
+ * The changes that may change the rows a drag started with (the conditions of the changes the
+ * drag follows, then the changes that are none of them), each made through the instance on the
+ * document of `fillDragRowDocument`. A change made of two (a deletion and its restore, a feature
+ * hidden then shown) makes both
+ */
+export const DRAG_ROW_CHANGES = {
+  'replaces the document': (draw: Draw, size: number) =>
+    draw.document.load(
+      {
+        type: 'FeatureCollection',
+        features: gridPoints(size).map((input, i) => ({
+          type: 'Feature' as const,
+          id: `p${i}`,
+          geometry: input.geometry,
+          properties: {},
+        })),
+      },
+      { mode: 'replace' },
+    ),
+  'deletes a feature': (draw: Draw) => draw.features.delete('p1'),
+  'deletes the group': (draw: Draw) => draw.groups.delete('g1'),
+  'deletes the layer': (draw: Draw) => draw.layers.delete('la'),
+  'locks a feature': (draw: Draw) => draw.features.update('p1', { locked: true }),
+  'puts a feature into the group': (draw: Draw, size: number) =>
+    draw.features.move(`p${size - 1}`, { groupId: 'g1' }),
+  'takes a feature out of the group': (draw: Draw) => draw.features.move('p1', { groupId: null }),
+  'moves a feature to another layer': (draw: Draw) => draw.features.move('p1', { layerId: 'lb' }),
+  'locks the group': (draw: Draw) => draw.groups.update('g1', { locked: true }),
+  'moves the group to another layer': (draw: Draw) => draw.groups.move('g1', { layerId: 'lb' }),
+  'locks the layer': (draw: Draw) => draw.layers.update('la', { locked: true }),
+  'creates a feature': (draw: Draw) =>
+    draw.features.create({
+      type: 'Point',
+      layerId: 'la',
+      geometry: { type: 'Point', coordinates: [0.5, 0.5] },
+    }),
+  'hides a feature': (draw: Draw) => draw.features.update('p1', { visible: false }),
+  'hides the group': (draw: Draw) => draw.groups.update('g1', { visible: false }),
+  'hides the layer': (draw: Draw) => draw.layers.update('la', { visible: false }),
+  'hides a feature and shows it': (draw: Draw) => {
+    draw.features.update('p1', { visible: false });
+    draw.features.update('p1', { visible: true });
+  },
+  'deletes a feature and restores it': async (draw: Draw) => {
+    const values: FeatureValues[] = [];
+    const stop = draw.document.subscribe(
+      (change) => {
+        if (change.previousValues) values.push(change.previousValues);
+      },
+      { previousValues: ['local'] },
+    );
+    draw.features.delete('p1');
+    stop();
+    await draw.features.restore(values);
+  },
+} as const;
+
+/** The name of a change of `DRAG_ROW_CHANGES` */
+export type DragRowChange = keyof typeof DRAG_ROW_CHANGES;

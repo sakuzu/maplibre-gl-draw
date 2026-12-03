@@ -1,0 +1,238 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The rows a drag of the selection starts with, read without reading them one by one
+ *
+ * - The reads are counted by the counting Store under an instance (each method of the Store and of
+ *   its tables called by the instance), not by spies on the objects it wraps
+ * - When it starts, a drag of a layer or of a group reads no ID and no row one by one (the runs of
+ *   one layer of its rows come from the reading of the selection, and their locks are read once a
+ *   run); a drag of features named by their IDs reads the layer of each row once, as many reads of
+ *   one row as there are features, and no ID
+ * - After each change of the list of the changes that may change its rows, whatever the selection,
+ *   the reads the drag adds do not grow with the rows (the same at twice the rows): it reads no ID
+ *   and no row one by one, but the rows a restore brings back. The reads it adds are those of the
+ *   instance with the drag less those of the same instance without it, and less the IDs the sets
+ *   of IDs copy of their rows deleted (the work of the sets, which the change tells)
+ * - After a random list of those changes, the features a drag changes are those it started with
+ *   that are there and not locked, as the document says
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RowIdSet } from '../../api/impl/row-id-set.js';
+import type { Draw } from '../../index.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  DRAG_ROW_CHANGES,
+  type DragRowChange,
+  fillDragRowDocument,
+  gridPoints,
+} from '../../test-utils.js';
+
+/** The points of the document: more than a selection of rows drawn one by one holds, by half */
+const SIZE = 2_500;
+
+/** How the drag selects what it moves */
+const SELECTIONS = {
+  'a layer': (draw: Draw) => draw.selection.set('layer', ['la']),
+  'a group': (draw: Draw) => draw.selection.set('group', ['g1']),
+  'features by their IDs': (draw: Draw, size: number) =>
+    draw.selection.set(
+      'feature',
+      Array.from({ length: size }, (_, i) => `p${i}`),
+    ),
+} as const;
+type SelectionName = keyof typeof SELECTIONS;
+
+/** The reads of IDs and of one row, counted */
+interface Reads {
+  ids: number;
+  rows: number;
+}
+
+/**
+ * An instance with the document of the changes, the selection made and drawn, and what reads its
+ * Store, the IDs the sets copy of their rows deleted left out
+ */
+function scene(selection: SelectionName, size: number) {
+  const instance = createCountedInstance();
+  const { draw, storeWork } = instance;
+  draw.options.update({ snapping: { enabled: false } });
+  fillDragRowDocument(draw, size);
+  instance.map.render();
+  SELECTIONS[selection](draw, size);
+  for (let frame = 0; frame < 20 && draw.hasPendingWork(); frame++) instance.map.render();
+  const ids = () => storeWork.calls.get('getRowId') ?? 0;
+  let copied = 0;
+  const rowsDeleted = RowIdSet.prototype.rowsDeleted;
+  vi.spyOn(RowIdSet.prototype, 'rowsDeleted').mockImplementation(function (
+    this: RowIdSet,
+    ...args: Parameters<typeof rowsDeleted>
+  ) {
+    const before = ids();
+    try {
+      return rowsDeleted.apply(this, args);
+    } finally {
+      copied += ids() - before;
+    }
+  });
+  const reads = (): Reads => ({
+    ids: ids() - copied,
+    rows: storeWork.calls.get('getRowType') ?? 0,
+  });
+  const at = gridPoints(size)[0].geometry.coordinates;
+  return { instance, draw, reads, at, drag: createSyntheticDrag(instance.engine) };
+}
+
+/** The reads while `fn` runs */
+async function readsDuring(reads: () => Reads, fn: () => unknown): Promise<Reads> {
+  const before = reads();
+  await fn();
+  const after = reads();
+  return { ids: after.ids - before.ids, rows: after.rows - before.rows };
+}
+
+/** The reads of a change on a document of a size, with a drag going on or not */
+async function readsOfChange(
+  selection: SelectionName,
+  change: DragRowChange,
+  size: number,
+  dragging: boolean,
+): Promise<Reads> {
+  const { draw, reads, at, drag } = scene(selection, size);
+  try {
+    if (dragging) drag.start(at);
+    return await readsDuring(reads, () => DRAG_ROW_CHANGES[change](draw, size));
+  } finally {
+    if (dragging) drag.end([at[0] + 0.01, at[1]]);
+    draw.destroy();
+  }
+}
+
+/** The reads the drag adds to a change, on a document of a size */
+async function readsOfDrag(
+  selection: SelectionName,
+  change: DragRowChange,
+  size: number,
+): Promise<Reads> {
+  const dragging = await readsOfChange(selection, change, size, true);
+  const without = await readsOfChange(selection, change, size, false);
+  return { ids: dragging.ids - without.ids, rows: dragging.rows - without.rows };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('the reads of the rows a drag of the selection starts with', () => {
+  for (const selection of Object.keys(SELECTIONS) as SelectionName[]) {
+    it(`of ${selection}, when it starts`, async () => {
+      const { draw, reads, at, drag } = scene(selection, SIZE);
+      let started = 0;
+      draw.on('drag.started', ({ featureIds }) => {
+        started = featureIds.count();
+      });
+      const start = await readsDuring(reads, () => drag.start(at));
+      drag.end([at[0] + 0.01, at[1]]);
+      draw.destroy();
+      expect(started).toBeGreaterThan(1_000);
+      expect(start.ids).toBe(0);
+      // The layer of each row, read once, for a selection of features by their IDs
+      expect(start.rows).toBe(selection === 'features by their IDs' ? SIZE - 1 : 0);
+    });
+
+    for (const change of Object.keys(DRAG_ROW_CHANGES) as DragRowChange[]) {
+      it(`of ${selection}, after a change that ${change}`, async () => {
+        // What the drag adds does not grow with the rows (the rows a restore brings back, read
+        // one by one, are the same at both sizes)
+        const small = await readsOfDrag(selection, change, SIZE);
+        const large = await readsOfDrag(selection, change, SIZE * 2);
+        expect(large.ids).toBeLessThanOrEqual(Math.max(0, small.ids));
+        expect(large.rows).toBeLessThanOrEqual(Math.max(0, small.rows));
+      });
+    }
+  }
+});
+
+/** A random number from 0 up to 1, from a seed */
+function mulberry32(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The changes of the random lists, each on a feature drawn at random */
+const STEPS: readonly ((draw: Draw, id: string) => unknown)[] = [
+  (draw, id) => draw.features.delete(id),
+  (draw, id) => draw.features.update(id, { locked: true }),
+  (draw, id) => draw.features.update(id, { locked: false }),
+  (draw, id) => draw.features.move(id, { layerId: 'lb' }),
+  (draw, id) => draw.features.move(id, { layerId: 'la' }),
+  (draw, id) => draw.features.move(id, { groupId: 'g1' }),
+  (draw, id) => draw.features.move(id, { groupId: null }),
+  (draw) => draw.groups.has('g1') && draw.groups.update('g1', { locked: true }),
+  (draw) => draw.groups.has('g1') && draw.groups.update('g1', { locked: false }),
+  (draw) => draw.groups.has('g1') && draw.groups.move('g1', { layerId: 'lb' }),
+  (draw) => draw.groups.has('g1') && draw.groups.move('g1', { layerId: 'la' }),
+  (draw) => draw.layers.update('lb', { locked: true }),
+  (draw) => draw.layers.update('lb', { locked: false }),
+  (draw, id) => draw.features.update(id, { visible: false }),
+  (draw) =>
+    draw.features.create({
+      type: 'Point',
+      layerId: 'la',
+      geometry: { type: 'Point', coordinates: [0.5, 0.5] },
+    }),
+];
+
+/** Whether a feature is there and not locked, by itself, its group or its layer */
+function free(draw: Draw, id: string): boolean {
+  const feature = draw.features.get(id);
+  if (!feature) return false;
+  if (feature.locked) return false;
+  if (feature.groupId !== undefined && draw.groups.get(feature.groupId)?.locked) return false;
+  return draw.layers.get(feature.layerId)?.locked !== true;
+}
+
+describe('the features a drag changes after random changes of its rows', () => {
+  const size = 40;
+  for (const selection of Object.keys(SELECTIONS) as SelectionName[]) {
+    for (let seed = 1; seed <= 20; seed++) {
+      it(`of ${selection}, with the seed ${seed}`, () => {
+        const random = mulberry32(seed);
+        const { draw, at, drag } = scene(selection, size);
+        let started: string[] = [];
+        let now: string[] = [];
+        draw.on('drag.started', ({ featureIds }) => {
+          started = featureIds.toArray();
+          now = started;
+        });
+        draw.on('drag.changed', ({ featureIds }) => {
+          now = featureIds.toArray();
+        });
+        drag.start(at);
+        const all = Array.from({ length: size }, (_, i) => `p${i}`).filter((id) => id !== 'p0');
+        for (let step = 0; step < 6; step++) {
+          const id = all[Math.floor(random() * all.length)];
+          try {
+            STEPS[Math.floor(random() * STEPS.length)](draw, id);
+          } catch {
+            // A change refused (a feature already deleted) changes nothing
+          }
+          drag.move([at[0] + (step + 1) / 1000, at[1]]);
+          const expected = started.filter((id) => free(draw, id));
+          if (expected.length === 0) break;
+          expect([...now].sort(), `after the change ${step + 1}`).toEqual([...expected].sort());
+        }
+        drag.end([at[0] + 0.01, at[1]]);
+        draw.destroy();
+      });
+    }
+  }
+});
