@@ -655,9 +655,9 @@ export interface DocumentOperations {
    * Runs `fn` while the layer opens no transaction: a write of the document through the layer, or
    * a change of the state of this client (the selection, the editing, the mode), made then throws
    * `DrawError` with the code `invalidState`, as a write of a listener of the Store does while it
-   * is told a change. A transaction made on the Store directly is not held back: it folds into
-   * the transaction open, as it would anywhere else. What a bulk edit calls a function of the
-   * caller with
+   * is told a change. A transaction made on the Store directly is not held back, and what the
+   * layer follows of its change is not refused. What a bulk edit calls a function of the caller
+   * with
    */
   withoutWrites<T>(fn: () => T): T;
 }

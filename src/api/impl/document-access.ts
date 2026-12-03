@@ -369,7 +369,7 @@ export function createDocumentAccess(
       shownFeatureSetOf: (ids: IdSet) => shown.shownFeatureSetOf(ids),
     },
     merge: (change) => notify.merge(change),
-    transact: (fn) => notify.busTransact(fn, 'local'),
+    transact: (fn) => notify.ownTransact(fn, 'local'),
   });
 
   // The largest marker of the points the Store holds (none for a Store with no row), raised from

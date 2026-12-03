@@ -476,8 +476,11 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
             }
             return createUpdateAllWork(store, given, () => countWork(counts, 'objectsCreated'));
           },
-          // As with `update`, the lock and the visibility of a locked feature can change
-          { writesLocked: typeof patch !== 'function' && onlyLockOrVisibility(patch) },
+          // As with `update`, the lock and the visibility of a locked feature can change: for a
+          // function, the patch of each look decides it
+          typeof patch === 'function'
+            ? { decidesLocks: true }
+            : { writesLocked: onlyLockOrVisibility(patch) },
         );
       });
     },

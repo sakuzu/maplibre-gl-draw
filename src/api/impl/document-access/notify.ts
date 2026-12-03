@@ -443,13 +443,22 @@ export function createNotify(
     }
   };
 
-  function busTransact<T>(fn: () => T, source: UpdateSource): T {
+  /**
+   * A transaction of this client: a write of the document or a change of its state, refused while
+   * the layer opens none (see `withoutWrites`). What the layer follows of a change of the Store
+   * made elsewhere is not one
+   */
+  function ownTransact<T>(fn: () => T, source: UpdateSource): T {
     if (closedDepth > 0) {
       throw new DrawError(
         'invalidState',
         'The document is not written, nor the state of this client changed, while a function given to a bulk edit is called',
       );
     }
+    return busTransact(fn, source);
+  }
+
+  function busTransact<T>(fn: () => T, source: UpdateSource): T {
     if (busDepth === 0) busSource = source;
     busDepth += 1;
     try {
@@ -564,7 +573,7 @@ export function createNotify(
   /** Runs one transaction of the instance (see `transact`) */
   function transactOnce<T>(fn: () => T, source: UpdateSource, options?: StoreTransactOptions): T {
     return client.hold(() =>
-      busTransact(() => {
+      ownTransact(() => {
         try {
           return rowTransact(fn, busDepth > 1 ? busSource : source, options);
         } finally {
@@ -692,7 +701,7 @@ export function createNotify(
       noteMoved(notesFor(documentPending), id, ref),
     createdNow,
     deletedNow,
-    busTransact,
+    ownTransact,
     /**
      * Runs `fn` while the layer opens no transaction: a write of the document or a change of the
      * state of this client made then throws `invalidState`, as a write of a listener of the Store

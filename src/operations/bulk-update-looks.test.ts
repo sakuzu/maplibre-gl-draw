@@ -11,6 +11,11 @@
  *   look of each feature, and the counts follow the rules of a patch given whole (a feature it
  *   changes nothing of is not counted, a locked feature stays and is counted, `null` leaves the
  *   features of the look as they are and does not count them)
+ * - A look whose patch is only the lock and the visibility is written to the locked features too,
+ *   as `update` writes it, the others leave them and count them; so for a target of locked
+ *   features only, which is refused (null) when no look is written to them
+ * - The function is asked before a part, outside it: a feature whose look it was not asked for
+ *   then ends the part before it, and is asked for before the next part
  * - A function that throws, or returns what is not a patch, stops the edit there: the parts
  *   written stay, one change with `stopped: true` arrives, the promise rejects with the error,
  *   and a later bulk edit runs
@@ -217,6 +222,130 @@ describe('the function of the looks', () => {
     expect(counts).toEqual(
       expect.objectContaining({ changedCount: 2, lockedCount: 2, missingCount: 1 }),
     );
+  });
+
+  describe('writes to the locked features the looks whose patch is only the lock and the visibility, as update does', () => {
+    /** The patches of the three looks, and the counts the edit gives (null: refused) */
+    const CASES: readonly {
+      name: string;
+      locked: readonly number[];
+      layerLocked?: boolean;
+      looks: readonly (FeaturePatch | null)[];
+      counts: { changedCount: number; lockedCount: number } | null;
+    }[] = [
+      {
+        name: 'some features locked: a look unlocks, a look hides, a look restyles',
+        locked: [0, 1, 2, 3, 4, 5],
+        looks: [{ locked: false }, { visible: false }, { style: { fillColor: '#111111' } }],
+        counts: { changedCount: 8, lockedCount: 2 },
+      },
+      {
+        name: 'every feature locked: a look unlocks, a look restyles, a look is left',
+        locked: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        looks: [{ locked: false }, { style: { fillColor: '#111111' } }, null],
+        counts: { changedCount: 4, lockedCount: 8 },
+      },
+      {
+        name: 'the layer locked: a look hides, a look locks the features themselves, a look is left',
+        locked: [],
+        layerLocked: true,
+        looks: [{ visible: false }, { locked: true }, null],
+        counts: { changedCount: 8, lockedCount: 4 },
+      },
+      {
+        name: 'every feature locked and no look only the lock or the visibility: refused',
+        locked: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        looks: [{ style: { fillColor: '#111111' } }, { properties: { look: 'b' } }, null],
+        counts: null,
+      },
+    ];
+
+    /** The look of a sample, as `LOOKS` gives them */
+    const lookOf = (sample: FeatureStyleSample): number =>
+      LOOKS.findIndex(
+        (look) =>
+          look.zoom === sample.createdZoom && look.style.strokeColor === sample.style.strokeColor,
+      );
+
+    /** A new document of 12 points of the three looks, locked as the case gives */
+    const documentOf = (locked: readonly number[], layerLocked: boolean): string[] => {
+      draw.destroy();
+      instance();
+      const ids = points(12, { locked });
+      if (layerLocked) draw.layers.update('l', { locked: true });
+      return ids;
+    };
+
+    for (const testCase of CASES) {
+      it(testCase.name, async () => {
+        const patchOf = (sample: FeatureStyleSample) => testCase.looks[lookOf(sample)];
+        const ids = documentOf(testCase.locked, testCase.layerLocked === true);
+        const before = draw.features.list();
+        const asked: number[] = [];
+        const counts = await finish(
+          draw.features.updateAll(ids, (sample) => {
+            asked.push(lookOf(sample));
+            return patchOf(sample);
+          }),
+        );
+        const bulk = draw.features.list();
+        expect(asked).toEqual([0, 1, 2]);
+
+        documentOf(testCase.locked, testCase.layerLocked === true);
+        for (const feature of draw.features.list()) {
+          const zoom = feature.properties[ZOOM];
+          const patch = patchOf({
+            type: feature.type,
+            style: feature.style,
+            ...(typeof zoom === 'number' && { createdZoom: zoom }),
+          });
+          if (patch) draw.features.update(feature.id, patch);
+        }
+        expect(bulk).toEqual(draw.features.list());
+        if (testCase.counts === null) {
+          expect(counts).toBeNull();
+          expect(bulk).toEqual(before);
+        } else {
+          expect(counts).toEqual(expect.objectContaining(testCase.counts));
+        }
+      });
+    }
+  });
+
+  it('ends a part before a feature whose look it was not asked for, and asks for it before the next part', async () => {
+    const ids = points(6, { looks: () => 0 });
+    const changes: DocumentChange[] = [];
+    draw.on('document.changed', (change) => changes.push(change));
+    const samples: FeatureStyleSample[] = [];
+    const counts = await finish(
+      draw.features.updateAll(ids, (sample) => {
+        samples.push(sample);
+        // The first call gives p3 another look, on the Store directly: the part was asked for p3
+        // as it was
+        if (samples.length === 1) {
+          const ref = store.tables.getRowRef('p3') as number;
+          store.transact(
+            () =>
+              store.writeRows({
+                rows: Int32Array.of(ref),
+                fields: new Map([['style', [{ strokeColor: '#00ff00' }]]]),
+              }),
+            'local',
+          );
+        }
+        return { properties: { look: samples.length } };
+      }),
+    );
+    expect(samples.map((sample) => sample.style.strokeColor)).toEqual(['#ff0000', '#00ff00']);
+    const own = changes.filter((change) => change.operationId === counts?.operationId);
+    expect(
+      own.map((change) => [[...change.features.updated.iterate()], change.hasMoreParts]),
+    ).toEqual([
+      [['p0', 'p1', 'p2'], true],
+      [['p3', 'p4', 'p5'], false],
+    ]);
+    expect(ids.map((id) => draw.features.get(id)?.properties.look)).toEqual([1, 1, 1, 2, 1, 1]);
+    expect(counts).toEqual(expect.objectContaining({ changedCount: 6 }));
   });
 
   it('stops the edit where it throws: the parts written stay, one stopped change arrives, the promise rejects, a later edit runs', async () => {

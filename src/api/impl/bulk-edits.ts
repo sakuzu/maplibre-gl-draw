@@ -39,13 +39,22 @@
  *   to the Store directly is not held up: a later part reads the values the features have then.
  * - Read-only stops the edits: each writes its last part, with nothing in it and
  *   `stopped: true`. So does a work that met an error it does not throw (a failure, read from
- *   `BulkWorkHooks.outcome` after each batch): the part it was met in ends there as one that more
- *   follow, the edit stops at its next turn the same way, and its promise rejects with the error. `destroy` writes that part for the edit being written, and then rejects
- *   every edit with `invalidState`; the edits waiting write nothing. In the fn of a
+ *   `BulkWorkHooks.outcome` each time the work is called): the part it was met in ends there as
+ *   one that more follow, the edit stops at its next turn the same way, and its promise rejects
+ *   with the error. Whether an edit stops is held in one place (`Edit.stop`, read through
+ *   `stops`). `destroy` writes that part for the edit being written, and then rejects every
+ *   edit with `invalidState`; the edits waiting write nothing. In the fn of a
  *   `draw.transact`, that part is written once the transaction has closed, before
  *   `draw.transact` returns (a transaction of the Store has one number); in a transaction opened
  *   on the Store directly, it folds into that transaction and closes nothing, so that the
  *   operation stays open.
+ * - A work that writes several features at a time may ask what it needs before each part,
+ *   outside its transaction (`beforePart`), and end a part before a feature it cannot write in
+ *   it: the part ends there as one that more follow, and the next part starts at that feature.
+ *   It may decide the locks itself, feature by feature (`BulkStartOptions.decidesLocks`): it is
+ *   then given the locked features too, and tells which of them it left as they are for their
+ *   lock. A target of locked features only is then not refused when the edit starts; the edit
+ *   resolves with null when the work left every feature for its lock.
  * - A work may refuse when it is about to write for the first time (`prepare`): the edit then
  *   rejects, nothing of it is written, and a write of this client that touched one of its
  *   features goes on as if it had not been started. It may write besides its target in the
@@ -64,6 +73,7 @@ import type {
   BulkStartOptions,
   BulkWork,
   BulkWorkFactory,
+  BulkWorkFailure,
   BulkWorkStart,
 } from '../../operations/bulk-work.js';
 import { countWork, type WorkCounts, workCountsOf } from '../../shared/work-counts.js';
@@ -155,6 +165,7 @@ export interface BulkEdits extends BulkEditStarter {
    *
    * @returns A promise of what the edit did, once its last change has arrived; null at once when
    *   the document is read-only, every feature of the target is locked, or the edit refuses
+   *   (see `BulkStartOptions.decidesLocks` for a work that decides the locks)
    * @param work - The work, or the function that makes it once the target is read; it is not
    *   called when the edit resolves with null at once
    * @param startOptions - What the edit refuses, and how it counts the locks
@@ -184,6 +195,14 @@ export interface BulkEdits extends BulkEditStarter {
   destroy(): void;
 }
 
+/**
+ * Why an edit stops at its next turn: read-only was turned on, or its work met an error it does
+ * not throw (`failure`, which its promise rejects with)
+ */
+interface EditStop {
+  readonly failure?: BulkWorkFailure;
+}
+
 /** The counts of an edit as they grow */
 interface Counts {
   changedCount: number;
@@ -197,6 +216,15 @@ interface Edit {
   readonly source: UpdateSource;
   readonly ignoreLocks: boolean;
   readonly work: BulkEditWork;
+  /** Whether its work decides the locks, feature by feature (never when it ignores them) */
+  readonly decidesLocks: boolean;
+  /**
+   * Whether every feature of its target was locked when it started, for a work that decides the
+   * locks: it then resolves with null unless some feature passed (`passed`)
+   */
+  readonly allLocked: boolean;
+  /** Whether its work went through a feature it did not leave as it is for its lock */
+  passed: boolean;
   /** Whether the target was given as references of rows (the work then writes rows) */
   readonly byRows: boolean;
   /** The references of the rows of the target, in its order; -1 for one given again */
@@ -220,8 +248,11 @@ interface Edit {
   readonly counts: Counts;
   /** Whether it waits for the transaction of `draw.transact` it was started in to end */
   inTransaction: boolean;
-  /** Whether it stops at its next turn (read-only was turned on) */
-  stopping: boolean;
+  /**
+   * Why it stops at its next turn; null while it goes on. Set by `stopAt` only; whether it stops
+   * is read through `stops` only, and the error it rejects with by `stopEdit`
+   */
+  stop: EditStop | null;
   /** Whether its work was prepared (see `BulkWorkHooks.prepare`) */
   prepared: boolean;
   /** Whether the layers it deletes refuse the other writes of this client now */
@@ -247,9 +278,6 @@ function destroyedError(): DrawError {
     'The draw instance was destroyed while the edit was written',
   );
 }
-
-/** Whether the work of an edit met an error it does not throw, which stops it (`outcome`) */
-const failed = (edit: Edit): boolean => typeof edit.work.outcome?.() === 'object';
 
 /** Nothing: the body of a transaction that only carries its options */
 const nothing = (): void => {};
@@ -323,28 +351,116 @@ export function createBulkEdits(
     return any;
   };
 
-  /** Writes the edit to one feature, whatever the work writes at a time */
-  const writeOne = (work: BulkEditWork, id: string, ref: number): boolean => {
+  // ==========================================================================
+  // Whether an edit stops
+  // ==========================================================================
+
+  /** Whether an edit stops at its next turn: the one state of it, or read-only */
+  const stops = (edit: Edit): boolean => edit.stop !== null || layer.isReadOnly();
+
+  /** Makes an edit stop at its next turn (the first reason given is kept) */
+  const stopAt = (edit: Edit, failure?: BulkWorkFailure): void => {
+    edit.stop ??= failure ? { failure } : {};
+  };
+
+  /**
+   * Calls the work of an edit (the one way it is called), and reads once after the call whether
+   * it met an error it does not throw: the edit then stops at its next turn
+   */
+  const callWork = <T>(edit: Edit, call: (work: BulkEditWork) => T): T => {
+    const result = call(edit.work);
+    const outcome = edit.work.outcome?.();
+    if (typeof outcome === 'object') stopAt(edit, outcome);
+    return result;
+  };
+
+  /** Whether the work of an edit asks what it needs before its parts (`beforePart`) */
+  const asksBefore = (edit: Edit): boolean =>
+    'writeFeatures' in edit.work && edit.work.beforePart !== undefined;
+
+  /**
+   * The next features of the target of an edit, at most `max` of them: the rows deleted or
+   * written first passed over, the locked ones given
+   */
+  const nextIds = (edit: Edit, max: number): string[] => {
+    const { order } = edit;
+    const ids: string[] = [];
+    for (let i = edit.at; i < order.length && ids.length < max; i++) {
+      const ref = order[i];
+      if (ref < 0 || edit.early.has(ref) || edit.gone.has(ref)) continue;
+      const id = tables.getRowId(ref);
+      if (id !== undefined) ids.push(id);
+    }
+    countWork(counts, 'objectsCreated');
+    return ids;
+  };
+
+  /**
+   * Gives the work of an edit that asks before its parts (`beforePart`) the features it may write
+   * next, outside any transaction of the edit. The writes of the layer do not call back then, as
+   * in a part
+   */
+  const askBefore = (edit: Edit, ids: readonly string[]): void => {
+    const { work } = edit;
+    if (!('writeFeatures' in work) || !work.beforePart || ids.length === 0) return;
+    const was = writing;
+    writing = true;
+    try {
+      callWork(edit, () => work.beforePart?.(ids));
+    } finally {
+      writing = was;
+    }
+  };
+
+  /**
+   * Counts what a work said of a feature it was given (`changed`: 1 changed, 2 left locked; below
+   * 0 when it did not go through it)
+   */
+  const countWritten = (edit: Edit, written: number): void => {
+    if (written < 0) return;
+    if (written === 2) {
+      edit.counts.lockedCount += 1;
+      return;
+    }
+    edit.passed = true;
+    if (written === 1) edit.counts.changedCount += 1;
+  };
+
+  /**
+   * Writes the edit to one feature, whatever the work writes at a time
+   *
+   * @returns What the work said of it (0, 1 changed, 2 left locked), or -1 when it did not go
+   *   through it
+   */
+  const writeOne = (work: BulkEditWork, id: string, ref: number, locked: boolean): number => {
     if ('writeRows' in work) {
       const changed = new Uint8Array(1);
       countWork(counts, 'objectsCreated', 2);
       work.writeRows(Int32Array.of(ref), changed);
-      return changed[0] === 1;
+      return changed[0];
     }
-    if (!('writeFeatures' in work)) return work.writeFeature(id);
+    if (!('writeFeatures' in work)) return work.writeFeature(id) ? 1 : 0;
     const changed = new Uint8Array(1);
-    countWork(counts, 'objectsCreated', 2);
-    work.writeFeatures([id], changed);
-    return changed[0] === 1;
+    countWork(counts, 'objectsCreated', locked ? 3 : 2);
+    work.writeFeatures([id], changed, locked ? Uint8Array.of(1) : undefined);
+    return changed[0] === 3 ? -1 : changed[0];
   };
 
-  /** Applies the edit to one feature: a locked one stays as it is, and is counted */
-  const visit = (edit: Edit, id: string, ref: number): void => {
-    if (!edit.ignoreLocks && rowLocked(edit.byRows, id, ref)) {
+  /**
+   * Applies the edit to one feature: a locked one stays as it is, and is counted, unless the work
+   * decides the locks
+   *
+   * @returns False when the work did not go through it (a later part writes it)
+   */
+  const visit = (edit: Edit, id: string, ref: number): boolean => {
+    const locked = !edit.ignoreLocks && rowLocked(edit.byRows, id, ref);
+    if (locked && !edit.decidesLocks) {
       edit.counts.lockedCount += 1;
-      return;
+      return true;
     }
-    if (writeOne(edit.work, id, ref)) edit.counts.changedCount += 1;
+    const written = callWork(edit, (work) => writeOne(work, id, ref, locked));
+    countWritten(edit, written);
+    return written >= 0;
   };
 
   /**
@@ -359,23 +475,51 @@ export function createBulkEdits(
   };
 
   /**
+   * Takes the order of an edit back to a feature of the batch just written that the work did not
+   * go through, and the rows after it out of the counts (the work wrote none of them, and did not
+   * delete the feature it stopped before)
+   *
+   * @param notGiven - The features given from that one on
+   * @returns The rows taken back, the locked ones left out of the batch after it included
+   */
+  const rewind = (edit: Edit, id: string, notGiven: number): number => {
+    const ref = tables.getRowRef(id);
+    const k = ref === undefined ? -1 : findSorted(edit.sorted, ref);
+    if (k < 0) throw new Error('A bulk work stopped before a feature that is not in its target');
+    const from = edit.places[k];
+    let rows = 0;
+    for (let i = from; i < edit.at; i++) {
+      const at = edit.order[i];
+      if (at < 0 || edit.early.has(at) || edit.gone.has(at)) continue;
+      if (tables.getRowId(at) !== undefined) rows += 1;
+    }
+    edit.counts.lockedCount -= rows - notGiven;
+    edit.at = from;
+    return rows;
+  };
+
+  /**
    * Gives the next rows of the order, at most `size` of them, to a work that writes several
    * features or rows at a time: the rows deleted or written first are passed over, and a locked
-   * one is counted and left out
+   * one is counted and left out, unless the work decides the locks
    *
-   * @returns The rows it went through, the locked ones included
+   * @returns The rows it went through, the locked ones included, and whether the work ended the
+   *   part before the end of them
    */
   const writeBatch = (
     edit: Edit,
     work: BulkEditBatchWork | BulkEditRowWork,
     size: number,
-  ): number => {
+  ): { readonly rows: number; readonly cut: boolean } => {
     const started = now();
     const { order } = edit;
     const byRows = 'writeRows' in work;
     const ids: string[] = [];
+    const most = Math.min(size, order.length - edit.at);
     // The references of the rows given, for a work that writes rows
-    const refs = byRows ? new Int32Array(Math.min(size, order.length - edit.at)) : null;
+    const refs = byRows ? new Int32Array(most) : null;
+    // The locked features among those given, for a work that decides the locks
+    const locked = edit.decidesLocks ? new Uint8Array(most) : undefined;
     let given = 0;
     let rows = 0;
     while (edit.at < order.length && rows < size) {
@@ -386,27 +530,37 @@ export function createBulkEdits(
       if (id === undefined) continue;
       rows += 1;
       if (!edit.ignoreLocks && rowLocked(edit.byRows, id, ref)) {
-        edit.counts.lockedCount += 1;
-        continue;
+        if (!locked) {
+          edit.counts.lockedCount += 1;
+          continue;
+        }
+        locked[given] = 1;
       }
       if (refs) refs[given] = ref;
       else ids.push(id);
       given += 1;
     }
+    let cut = false;
     if (given > 0) {
       const changed = new Uint8Array(given);
-      countWork(counts, 'objectsCreated', 2);
-      if (refs) (work as BulkEditRowWork).writeRows(refs.subarray(0, given), changed);
-      else (work as BulkEditBatchWork).writeFeatures(ids, changed);
-      for (let i = 0; i < changed.length; i++) {
-        if (changed[i] === 1) edit.counts.changedCount += 1;
+      countWork(counts, 'objectsCreated', locked ? 3 : 2);
+      callWork(edit, () => {
+        if (refs) (work as BulkEditRowWork).writeRows(refs.subarray(0, given), changed);
+        else (work as BulkEditBatchWork).writeFeatures(ids, changed, locked);
+      });
+      // The features it went through: those before the one it stopped before (3), if any
+      let end = 0;
+      while (end < given && changed[end] !== 3) countWritten(edit, changed[end++]);
+      if (end < given) {
+        cut = true;
+        rows -= rewind(edit, ids[end], given - end);
       }
     }
     if (rows > 0) {
       edit.batchRows = rows;
       edit.batchRowMs = (now() - started) / rows;
     }
-    return rows;
+    return { rows, cut };
   };
 
   /** Runs `fn` with the locks ignored when the edit ignores them */
@@ -434,7 +588,7 @@ export function createBulkEdits(
   const beforeFeatureWrite = (id: string): void => {
     if (writing) return;
     let edit = queue[0];
-    if (!edit || edit.stopping || layer.isReadOnly() || failed(edit)) return;
+    if (!edit || stops(edit)) return;
     if (edit.work.appliesFirst === false) return;
     const ref = tables.getRowRef(id);
     if (ref === undefined || !notReached(edit, ref)) return;
@@ -443,32 +597,37 @@ export function createBulkEdits(
     while (!prepareEdit(edit)) {
       next();
       const following = queue[0];
-      if (!following || following.stopping || following.inTransaction) return;
+      if (!following || stops(following) || following.inTransaction) return;
       if (following.work.appliesFirst === false || !notReached(following, ref)) return;
       edit = following;
     }
     const current = edit;
+    // What the work asks before it writes, outside the transaction it is written in when that is
+    // one of its own; the edit may stop, or end, meanwhile
+    if (asksBefore(current)) {
+      askBefore(current, [id]);
+      if (queue[0] !== current || stops(current)) return;
+    }
     edit.early.add(ref);
     writing = true;
     try {
-      withLocksOf(current, () => {
-        if (layer.currentOperationId() !== undefined) {
-          visit(current, id, ref);
-          return;
-        }
-        layer.transact(
+      const through = withLocksOf(current, () => {
+        if (layer.currentOperationId() !== undefined) return visit(current, id, ref);
+        return layer.transact(
           () => {
             // A part that more follow, the last one of the edit being written later; only in a
             // transaction of its own, not one of the Store opened elsewhere that it folded into
             if (layer.currentOperationId() === current.operationId) {
               layer.transact(nothing, current.source, { hasMoreParts: true });
             }
-            visit(current, id, ref);
+            return visit(current, id, ref);
           },
           current.source,
           { operationId: current.operationId },
         );
       });
+      // A feature the work could not write then is written by a later part
+      if (!through) current.early.delete(ref);
     } catch (error) {
       // A write that threw is not taken as applied (the Store refused it): a later part writes it
       current.early.delete(ref);
@@ -546,11 +705,22 @@ export function createBulkEdits(
   // The parts
   // ==========================================================================
 
-  /** Writes the next part of the edit; true when it was its last */
+  /**
+   * Writes the next part of the edit; true when it was its last. Nothing is written when the edit
+   * stops, or ends, while its work asks what it needs before the part: the next turn stops it
+   */
   const writePart = (edit: Edit): boolean => {
     const started = now();
     const limit = edit.rowsPerPart;
+    if (asksBefore(edit)) {
+      // At most a batch of the most rows, so that no part reads ahead more than that: the work may
+      // end the part before a feature after them that it needs to ask about
+      askBefore(edit, nextIds(edit, Math.min(limit, BULK_BATCH_MAX)));
+      if (queue[0] !== edit || stops(edit)) return false;
+    }
     let rows = 0;
+    // Whether the part closed the operation of the edit (its last part)
+    let closed = false;
     writing = true;
     try {
       withLocksOf(edit, () =>
@@ -559,9 +729,12 @@ export function createBulkEdits(
             () => {
               const { order, work } = edit;
               while (edit.at < order.length) {
+                let cut = false;
                 if ('writeFeatures' in work || 'writeRows' in work) {
                   const size = Math.min(batchSizeOf(edit, now() - started), limit - rows);
-                  rows += writeBatch(edit, work, Math.max(1, size));
+                  const batch = writeBatch(edit, work, Math.max(1, size));
+                  rows += batch.rows;
+                  cut = batch.cut;
                 } else {
                   const ref = order[edit.at];
                   edit.at += 1;
@@ -573,14 +746,16 @@ export function createBulkEdits(
                     }
                   }
                 }
-                if (rows >= limit || now() - started >= budget || failed(edit)) break;
+                // The part ends where the work stopped before a feature, or the edit stops
+                if (cut || rows >= limit || now() - started >= budget || stops(edit)) break;
               }
-              // Rows are left, or the work met an error and the edit stops at its next turn: the
-              // change of this part is one that more follow
-              if (edit.at < order.length || failed(edit)) {
+              // Rows are left, or the edit stops at its next turn: the change of this part is one
+              // that more follow
+              if (edit.at < order.length || stops(edit)) {
                 layer.transact(nothing, edit.source, { hasMoreParts: true });
               } else {
                 endWork(edit, false);
+                closed = true;
               }
             },
             edit.source,
@@ -597,7 +772,7 @@ export function createBulkEdits(
       edit.rowsPerPart =
         perRow > 0 ? Math.max(1, Math.floor(budget / perRow)) : Number.POSITIVE_INFINITY;
     }
-    return edit.at >= edit.order.length && !failed(edit);
+    return closed;
   };
 
   /** The counts of an edit, as its promise gives them */
@@ -653,8 +828,8 @@ export function createBulkEdits(
       return true;
     }
     leave(edit);
-    const outcome = edit.work.outcome?.();
-    if (typeof outcome === 'object') edit.reject(outcome.error);
+    const failure = edit.stop?.failure;
+    if (failure) edit.reject(failure.error);
     else edit.resolve(resultOf(edit, true));
     return true;
   };
@@ -665,7 +840,7 @@ export function createBulkEdits(
     if (destroyed) return;
     const edit = queue[0];
     if (!edit || edit.inTransaction) return;
-    if (edit.stopping || layer.isReadOnly() || failed(edit)) {
+    if (stops(edit)) {
       if (!stopEdit(edit)) {
         waiting = true;
         schedule(step);
@@ -694,9 +869,11 @@ export function createBulkEdits(
       if (last) {
         leave(edit);
         // A write of the last part the Store refused ends the edit as one that stopped, or as one
-        // refused when nothing of it was written
+        // refused when nothing of it was written; an edit of locked features only whose work left
+        // each of them for its lock is refused as well
         const outcome = edit.work.outcome?.();
-        edit.resolve(outcome === 'refused' ? null : resultOf(edit, outcome === 'stopped'));
+        const refused = outcome === 'refused' || (edit.allLocked && !edit.passed);
+        edit.resolve(refused ? null : resultOf(edit, outcome === 'stopped'));
       }
     }
     next();
@@ -762,7 +939,10 @@ export function createBulkEdits(
       startOptions.writesLocked === true ||
       (editOptions.ignoreLocks ?? open?.ignoreLocks ?? locksIgnored(layer));
     if (startOptions.refuses?.(ignoreLocks)) return Promise.resolve(null);
-    if (!ignoreLocks && everyLocked(order, byRows)) return Promise.resolve(null);
+    const decidesLocks = !ignoreLocks && startOptions.decidesLocks === true;
+    // A work that decides the locks is given a target of locked features only, and may write some
+    const allLocked = !ignoreLocks && everyLocked(order, byRows);
+    if (allLocked && !decidesLocks) return Promise.resolve(null);
     const operationId =
       (open ? layer.currentOperationId() : undefined) ??
       startOptions.operationId ??
@@ -808,6 +988,9 @@ export function createBulkEdits(
       source: editOptions.source ?? open?.source ?? 'local',
       ignoreLocks,
       work,
+      decidesLocks,
+      allLocked,
+      passed: false,
       byRows,
       order,
       sorted,
@@ -825,7 +1008,7 @@ export function createBulkEdits(
         missingCount: missing,
       },
       inTransaction: open !== null,
-      stopping: false,
+      stop: null,
       prepared: false,
       marking: false,
       resolve,
@@ -891,9 +1074,9 @@ export function createBulkEdits(
 
   const stopAll = (): void => {
     if (queue.length === 0) return;
-    for (const edit of queue) edit.stopping = true;
+    for (const edit of queue) stopAt(edit);
     // The edits not waiting for their transaction stop now, one after another, in their order
-    while (queue.length > 0 && !queue[0].inTransaction && !destroyed) {
+    while (queue.length > 0 && !queue[0].inTransaction && !destroyed && stops(queue[0])) {
       if (!stopEdit(queue[0])) break;
     }
     next();

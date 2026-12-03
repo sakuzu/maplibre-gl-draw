@@ -42,11 +42,11 @@ export interface BulkWorkHooks {
    * before anything was written (the edit resolves with null, as read-only gives); undefined
    * when it wrote everything.
    *
-   * A failure ({@link BulkWorkFailure}) is read as well after each batch, and before each part:
-   * the work met an error it does not throw, and writes nothing more. The part it was met in
-   * ends there, as one that more follow, with what was written before it, and the edit stops as
-   * read-only stops it (its last part written with nothing in it and `stopped: true`), its
-   * promise rejecting with the error
+   * A failure ({@link BulkWorkFailure}) is read as well each time the work is called (a batch,
+   * a feature, `beforePart`): the work met an error it does not throw, and writes nothing more.
+   * The part it was met in ends there, as one that more follow, with what was written before
+   * it, and the edit stops as read-only stops it (its last part written with nothing in it and
+   * `stopped: true`), its promise rejecting with the error
    */
   outcome?(): 'stopped' | 'refused' | BulkWorkFailure | undefined;
   /** The IDs of the features the edit created, read when its promise resolves */
@@ -103,11 +103,28 @@ export interface BulkBatchWork extends BulkWorkHooks {
    * Writes the edit to features through the layer, in the transaction open (a part of the edit,
    * or the transaction of a write that touches one of them first)
    *
-   * @param ids - The features, each once, none of them locked (unless the edit ignores the
-   *   locks) nor deleted when the batch was made
-   * @param changed - One entry per ID, 0 when given: set to 1 for each feature it changed
+   * @param ids - The features, each once, none of them deleted when the batch was made, nor
+   *   locked, unless the edit ignores the locks or the work decides them
+   *   (`BulkStartOptions.decidesLocks`)
+   * @param changed - One entry per ID, 0 when given: set to 1 for each feature it changed, to 2
+   *   for each locked feature it left as it is (counted as locked), and to 3 for the feature it
+   *   stopped before, when it stops before the end of them (a feature it cannot write in this
+   *   transaction, or a failure): the part ends there, and that feature and the ones after are
+   *   given again in a later part
+   * @param locked - Given when the work decides the locks: 1 for each feature that is locked (not
+   *   given when the edit ignores the locks)
    */
-  writeFeatures(ids: readonly string[], changed: Uint8Array): void;
+  writeFeatures(ids: readonly string[], changed: Uint8Array, locked?: Uint8Array): void;
+  /**
+   * Called before each part, outside any transaction of the edit (and before a write of this
+   * client applies the edit first to a feature, with that feature: outside the transaction it
+   * opens for that, in the one open when there is one), with the next features of the target the
+   * part may write, in their order, the locked ones among them: what the work needs to know of
+   * the caller before it writes them is asked then, so that nothing the caller does then is
+   * written in a part. A feature of the part it was not given here, or that changed since, may
+   * end the part before it (`writeFeatures` stops before it)
+   */
+  beforePart?(ids: readonly string[]): void;
 }
 
 /**
@@ -196,6 +213,15 @@ export interface BulkStartOptions {
    * options say: nothing is counted as locked, and a target of locked features is not refused
    */
   readonly writesLocked?: boolean;
+  /**
+   * True when the work decides the locks feature by feature (a work that writes several features
+   * at a time, see {@link BulkBatchWork.writeFeatures}): it is given the locked features of its
+   * target too, marked, and tells which of them it left as they are for their lock (counted as
+   * locked). A target of locked features only is not refused when the edit starts: the edit
+   * resolves with null once written when the work left every feature it was given as it is for
+   * its lock. Nothing changes when the edit ignores the locks
+   */
+  readonly decidesLocks?: boolean;
   /** The features counted as locked before the edit starts (those it leaves out of its target) */
   readonly lockedBefore?: number;
   /**
@@ -240,6 +266,7 @@ export interface BulkEditStarter {
    *
    * @returns A promise of what the edit did, once its last change has arrived; null at once when
    *   the document is read-only, every feature of the target is locked, or the edit refuses
+   *   (see `BulkStartOptions.decidesLocks` for a work that decides the locks)
    * @throws `DrawError` with the code `invalidInput` for a target or options of the wrong shape,
    *   or `invalidState` for a second edit started in the same `draw.transact`, or a source other
    *   than that of the `draw.transact` it is started in; what the function that makes the work

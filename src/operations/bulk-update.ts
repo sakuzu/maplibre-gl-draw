@@ -11,11 +11,11 @@
  *   each feature when it is written, as `update` merges them.
  * - A patch given as a function of how the features look is asked once per look: the kind of row
  *   with the zoom the feature was created at, read with the type and the style as a column. It is
- *   asked when the edit first reaches a feature of that look, and what it returns is checked as a
- *   patch given whole is, its geometry against the number of values of the positions of each layer
- *   it is written in. `null` leaves the features of the look as they are. A function that throws,
- *   or returns what is not a patch, stops the work: it writes nothing more, and the edit stops
- *   with that error (`BulkWorkHooks.outcome`).
+ *   asked before the part that first reaches a feature of that look, outside the transaction of
+ *   the part, and what it returns is checked as a patch given whole is, its geometry against the
+ *   number of values of the positions of each layer it is written in. `null` leaves the features
+ *   of the look as they are. A function that throws, or returns what is not a patch, stops the
+ *   work: it writes nothing more, and the edit stops with that error (`BulkWorkHooks.outcome`).
  * - A feature for which the patch changes nothing is not written, nor counted.
  * - The values are written through the layer, feature by feature (`updateFeature`): the locks,
  *   the values before and the writes of the instance are those of every write.
@@ -86,6 +86,11 @@ interface KindWrite {
   readonly updates: Partial<Feature>;
   /** Whether the style of the kind changes */
   readonly styleChanges: boolean;
+  /**
+   * Whether it is written to a locked feature too: its patch changes nothing but `locked` and
+   * `visible` (read for a work that decides the locks)
+   */
+  readonly writesLocked: boolean;
   /** The layers its geometry was checked for (a patch of a look with a geometry) */
   readonly checkedIn?: Set<string>;
 }
@@ -136,8 +141,26 @@ function sameValue(a: unknown, b: unknown): boolean {
   );
 }
 
+/** Whether a patch changes nothing but `locked` and `visible`, which a lock still allows */
+function onlyLockOrVisibility(patch: SamePatch): boolean {
+  return (
+    patch.geometry === undefined && patch.properties === undefined && patch.style === undefined
+  );
+}
+
 /**
  * Makes the work of a write of a patch: the same patch, or the patch of each look
+ *
+ * - The function of the looks is asked before each part, outside its transaction (`beforePart`),
+ *   for the looks of the features the part may write that it was not asked for yet. A feature of
+ *   a look it was not asked for when the part writes it (its type, its style or its zoom of
+ *   creation changed since) ends the part before it, and is asked for before the next part. An
+ *   error the function meets stops the work where the part reaches the first feature of that
+ *   look: the features before it are written.
+ * - For a patch of a look, it decides the locks (`BulkStartOptions.decidesLocks`): a locked
+ *   feature is written when the patch of its look changes nothing but `locked` and `visible`, as
+ *   `update` writes such a patch to it, and is left as it is for its lock otherwise (`null`
+ *   included).
  *
  * @param layer - The layer over the Store, through which the rows are read and the features
  *   written
@@ -158,6 +181,12 @@ export function createUpdateAllWork(
   const ofLook = 'ask' in given ? (given as PatchOfLook) : null;
   /** The error the function of the looks met, after which nothing more is written */
   let failure: { readonly error: unknown } | undefined;
+  /**
+   * The error the function met for a look before a part, the function asked no more: it becomes
+   * the failure when the part reaches the first feature of a look not asked for, so that the
+   * features before it are written
+   */
+  let pending: { readonly error: unknown } | undefined;
 
   /** The values of a kind of row with its patch */
   const kindWriteOf = (patch: SamePatch | null, style: unknown): KindWrite => {
@@ -179,6 +208,7 @@ export function createUpdateAllWork(
       patch,
       updates,
       styleChanges,
+      writesLocked: patch !== null && onlyLockOrVisibility(patch),
       ...(ofLook && patch?.geometry !== undefined && { checkedIn: new Set<string>() }),
     };
   };
@@ -188,7 +218,28 @@ export function createUpdateAllWork(
    * of a look the zoom it was created at (undefined for none)
    */
   const kinds = new Map<unknown, Map<string, Map<number | undefined, KindWrite>>>();
-  const kindOf = (type: string, style: unknown, createdZoom: unknown): KindWrite => {
+
+  /** The zoom of creation a kind of row is told by (none for the same patch) */
+  const zoomOf = (createdZoom: unknown): number | undefined =>
+    ofLook && typeof createdZoom === 'number' ? createdZoom : undefined;
+
+  /** The kind of a type, a style and a zoom of creation, when it was made */
+  const madeKind = (type: string, style: unknown, zoom: number | undefined) =>
+    kinds.get(style)?.get(type)?.get(zoom);
+
+  /** Makes the kind of a type, a style and a zoom of creation: the function asked for a look */
+  const makeKind = (type: string, style: unknown, zoom: number | undefined): KindWrite => {
+    let patch: SamePatch | null = given as SamePatch;
+    if (ofLook) {
+      const sample: FeatureStyleSample = {
+        type,
+        style: (style ?? NO_STYLE) as Readonly<FeatureStyle>,
+        ...(zoom !== undefined && { createdZoom: zoom }),
+      };
+      const asked = ofLook.ask(sample);
+      patch = asked === null ? null : ofLook.check(asked);
+    }
+    const kind = kindWriteOf(patch, style);
     let byType = kinds.get(style);
     if (!byType) {
       byType = new Map();
@@ -199,21 +250,54 @@ export function createUpdateAllWork(
       byZoom = new Map();
       byType.set(type, byZoom);
     }
-    const zoom = ofLook && typeof createdZoom === 'number' ? createdZoom : undefined;
-    let kind = byZoom.get(zoom);
-    if (!kind) {
-      let patch: SamePatch | null = given as SamePatch;
-      if (ofLook) {
-        const sample: FeatureStyleSample = {
-          type,
-          style: (style ?? NO_STYLE) as Readonly<FeatureStyle>,
-          ...(zoom !== undefined && { createdZoom: zoom }),
-        };
-        const asked = ofLook.ask(sample);
-        patch = asked === null ? null : ofLook.check(asked);
+    byZoom.set(zoom, kind);
+    return kind;
+  };
+
+  /**
+   * Asks the function for the look of a row when it was not asked for it yet, and checks the
+   * geometry of its patch for the layer of the row; false once the function met an error (held
+   * until a part reaches the row)
+   */
+  const askLook = (
+    look: PatchOfLook,
+    type: string,
+    style: unknown,
+    createdZoom: unknown,
+    layerId: string | undefined,
+  ): boolean => {
+    try {
+      const zoom = zoomOf(createdZoom);
+      const kind = madeKind(type, style, zoom) ?? makeKind(type, style, zoom);
+      const geometry = kind.patch?.geometry;
+      if (geometry !== undefined && layerId !== undefined && !kind.checkedIn?.has(layerId)) {
+        look.checkGeometry(type, geometry, layerId);
+        kind.checkedIn?.add(layerId);
       }
-      kind = kindWriteOf(patch, style);
-      byZoom.set(zoom, kind);
+      return true;
+    } catch (error) {
+      pending = { error };
+      return false;
+    }
+  };
+
+  /**
+   * The kind of a row as it is written: made when first met for the same patch; for a patch of a
+   * look, only once its look was asked for and its geometry checked for the layer of the row
+   * (undefined before)
+   */
+  const kindToWrite = (
+    type: string,
+    style: unknown,
+    createdZoom: unknown,
+    layerId: string | undefined,
+  ): KindWrite | undefined => {
+    const zoom = zoomOf(createdZoom);
+    if (!ofLook) return madeKind(type, style, zoom) ?? makeKind(type, style, zoom);
+    const kind = madeKind(type, style, zoom);
+    if (!kind) return undefined;
+    if (kind.patch?.geometry !== undefined && layerId !== undefined) {
+      if (!kind.checkedIn?.has(layerId)) return undefined;
     }
     return kind;
   };
@@ -228,34 +312,29 @@ export function createUpdateAllWork(
   };
 
   /**
-   * The kind of a row, its patch asked for and checked for the layer of the row when the patch is
-   * one of a look; undefined once the function met an error, which stops the work
+   * Asks the function for the looks of the features a part may write, in their order, until it
+   * meets an error
    */
-  const kindToWrite = (
-    type: string,
-    style: unknown,
-    createdZoom: unknown,
-    layerId: string | undefined,
-  ): KindWrite | undefined => {
-    if (!ofLook) return kindOf(type, style, createdZoom);
-    try {
-      const kind = kindOf(type, style, createdZoom);
-      const geometry = kind.patch?.geometry;
-      if (geometry !== undefined && layerId !== undefined && !kind.checkedIn?.has(layerId)) {
-        ofLook.checkGeometry(type, geometry, layerId);
-        kind.checkedIn?.add(layerId);
+  const beforePart = (look: PatchOfLook, ids: readonly string[]): void => {
+    let start = 0;
+    while (start < ids.length && !pending) {
+      const read = layer.readFeatureValues(ids, LOOK_FIELDS, start);
+      const { fields } = read.values;
+      const types = fields.get('type') ?? [];
+      const styles = fields.get('style') ?? [];
+      const zooms = fields.get(CREATED_ZOOM_FIELD);
+      for (let k = 0; k < read.indices.length; k++) {
+        if (!askLook(look, String(types[k]), styles[k], zooms?.[k], read.layerId)) return;
       }
-      return kind;
-    } catch (error) {
-      failure = { error };
-      return undefined;
+      // An ID that is no feature any more ends a run without being read: it is passed over
+      start = read.end > start ? read.end : start + 1;
     }
   };
 
   return {
-    writeFeatures(ids, changed) {
+    writeFeatures(ids, changed, locked) {
       let start = 0;
-      while (start < ids.length && !failure) {
+      while (start < ids.length) {
         const read = layer.readFeatureValues(ids, ofLook ? LOOK_FIELDS : KIND_FIELDS, start);
         const { fields } = read.values;
         const types = fields.get('type') ?? [];
@@ -267,7 +346,17 @@ export function createUpdateAllWork(
           const at = read.indices[k];
           const id = ids[at];
           const kind = kindToWrite(String(types[k]), styles[k], zooms?.[k], read.layerId);
-          if (!kind) return;
+          // A feature of a look the function was not asked for ends the part before it: the work
+          // stops there when the function met an error
+          if (!kind) {
+            failure = pending;
+            changed[at] = 3;
+            return;
+          }
+          if (locked?.[at] === 1 && !kind.writesLocked) {
+            changed[at] = 2;
+            continue;
+          }
           const { patch } = kind;
           if (patch === null) continue;
           let changes = kind.styleChanges;
@@ -296,6 +385,7 @@ export function createUpdateAllWork(
         start = read.end > start ? read.end : start + 1;
       }
     },
+    ...(ofLook && { beforePart: (ids: readonly string[]) => beforePart(ofLook, ids) }),
     outcome: () => failure,
   };
 }

@@ -6,7 +6,9 @@
  *
  * - Every change of the edit after the first holds what the edit wrote and nothing else: the
  *   writes of a few features and the writes to the Store made meanwhile arrive as changes of
- *   their own. The first does too, for an edit started outside `draw.transact`
+ *   their own. The first does too, for an edit started outside `draw.transact`. So do the writes
+ *   to the Store directly that the function of the looks of `updateAll` makes: it is asked
+ *   outside the parts
  * - For an edit started inside `draw.transact`, the first change is that of the transaction,
  *   with its other writes, and the edit writes in the changes that follow, with its number
  * - A transaction made on the Store directly with the number of the edit is outside its
@@ -136,6 +138,52 @@ describe('the changes of a bulk edit', () => {
     expect(others.length).toBeGreaterThan(2);
     expect(others.every((change) => idsOf(change).updated.join() === other)).toBe(true);
     expect(draw.features.get(other)?.visible).toBe(false);
+    expect(counts.changedCount).toBe(600);
+  });
+
+  it('hold what the edit wrote and nothing else when the function of the looks writes to the Store directly', async () => {
+    const { ids, other } = documentOf(600);
+    const target = new Set(ids);
+    // Four looks, one after another, so that the function is asked before several parts
+    draw.features.updateMany(
+      ids.map((id, i) => ({ id, patch: { style: { strokeWidth: 1 + Math.floor(i / 150) } } })),
+    );
+    const changes = documentChanges();
+    let calls = 0;
+    const run = settled(
+      draw.features.updateAll(ids, (sample) => {
+        calls += 1;
+        // A write to the Store directly, of the source of the edit
+        const ref = store.tables.getRowRef(other) as number;
+        store.transact(
+          () =>
+            store.writeRows({
+              rows: Int32Array.of(ref),
+              fields: new Map([['visible', [calls % 2 === 0]]]),
+            }),
+          'local',
+        );
+        return { style: { strokeColor: `#00000${sample.style.strokeWidth}` } };
+      }),
+    );
+    await vi.runAllTimersAsync();
+    const counts = run.value as EditCounts;
+    expect(calls).toBe(4);
+    const own = changes.filter((change) => change.operationId === counts.operationId);
+    expect(own.length).toBeGreaterThan(4);
+    for (const change of own) {
+      expect(idsOf(change).updated.every((id) => target.has(id))).toBe(true);
+    }
+    expect(own.reduce((sum, change) => sum + change.features.updated.count(), 0)).toBe(600);
+    expect(own.slice(0, -1).every((change) => change.hasMoreParts)).toBe(true);
+    // Each write of the function arrived as a change of its own
+    const direct = changes.filter((change) => change.operationId !== counts.operationId);
+    expect(direct.map((change) => idsOf(change).updated)).toEqual([
+      [other],
+      [other],
+      [other],
+      [other],
+    ]);
     expect(counts.changedCount).toBe(600);
   });
 
