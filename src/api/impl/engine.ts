@@ -122,6 +122,13 @@ export interface Engine {
    * written and the shapes as they are drawn read
    */
   readonly fieldsOf: FieldsResolver;
+  /**
+   * The sketches of the instance: one for the instance, made here, which the drags of the select
+   * mode and `draw.sketches` put
+   */
+  readonly sketches: Sketches;
+  /** The shapes as they are drawn with the sketches: what the drawing and the hits read */
+  readonly drawn: DrawnShapes;
   /** The custom layer that draws the document and the datasets */
   readonly customLayer: CustomLayerInterface;
   /** The modes */
@@ -590,6 +597,8 @@ export function createEngine(
     edits,
     transforms,
     fieldsOf,
+    sketches,
+    drawn,
     customLayer,
     modeManager,
     datasets,

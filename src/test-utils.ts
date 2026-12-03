@@ -1506,8 +1506,16 @@ export function createSyntheticDrag(engine: Pick<Engine, 'map' | 'inputRouter'>)
   return {
     /** A move to the position, a press there and the start of the drag */
     start(lngLat: [number, number]): void {
+      this.press(lngLat);
+      this.begin(lngLat);
+    },
+    /** A move to the position and a press there, without the start of the drag */
+    press(lngLat: [number, number]): void {
       mouse('mousemove', lngLat);
       mouse('mousedown', lngLat);
+    },
+    /** The start of the drag at the position, after a press there */
+    begin(lngLat: [number, number]): void {
       start = at(lngLat);
       drag('dragstart', lngLat);
     },

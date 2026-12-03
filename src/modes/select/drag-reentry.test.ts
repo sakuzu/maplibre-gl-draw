@@ -3,111 +3,249 @@
 
 /**
  * What a drag leaves when the code outside it, called while it goes on, calls back into the
- * instance: every listener of the drag events and of the document, and every callback of an
- * extension and of a feature type, tried with every operation that may end or change the drag
+ * instance: one table of every place the code outside is called, every operation it may do
+ * there, and every kind of drag, on an instance driven with the input of the pointer
  *
- * Whatever is called where, once the writes have arrived: no sketch is left, the drag state and
- * the vertices that follow it are cleared, the drag of the map is on again, drag.started and
- * drag.ended come as a pair (once each for a drag that started), no drag.changed comes after
- * drag.ended, the end of an extension is called once, at most one change carries the number of
- * the operation of the drag, and nothing throws.
+ * The places, the operations and the kinds are the lists below, each written once; every
+ * combination runs, those that cannot happen too: a run whose place is not reached does nothing,
+ * and the table checks that the places a kind reaches are those it lists. Whatever is done where,
+ * once the writes have arrived: no sketch is left, the drag state and the vertices that follow it
+ * are cleared, the drag of the map is on again as often as it was stopped, drag.started and
+ * drag.ended come as a pair (once each for a drag that started), nothing of the drag comes after
+ * drag.ended, the end of an extension comes once for each drag it took, nothing throws, and no drag
+ * starts once the mode was changed (the input after it goes to the new mode).
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { summaryOfChange } from '../../api/impl/document-access/summary.js';
-import { writePatch } from '../../api/impl/feature-patches.js';
-import type { FeaturePatch } from '../../api/model.js';
-import type { Coordinate, Feature } from '../../store/types.js';
+import type { Draw, Feature, FeatureTypeDefinition, HandleProvider } from '../../index.js';
 import {
+  createCountedInstance,
   createDragScene,
-  type DragName,
-  type DragScene,
+  createSyntheticDrag,
   dragEventAt,
   featureOf,
 } from '../../test-utils.js';
-import type { HandleHitResult } from '../../view/ui/handle-test.js';
 
-const RADIUS = 'maplibre-gl-draw:radiusMeters';
+type Position = [number, number];
 
-/** A circle of 1 km */
-const CIRCLE = featureOf(
-  'c1',
-  { type: 'Point', coordinates: [0, 0] },
-  { type: 'Circle', properties: { [RADIUS]: 1000 } },
-);
-/** A line of three vertices */
-const LINE = featureOf('ln', {
-  type: 'LineString',
-  coordinates: [
-    [0, 0],
-    [10, 0],
-    [20, 0],
-  ],
-});
-
-/** Where the code outside is called */
-type Point =
-  | 'onDragStart'
-  | 'drag.started'
-  | 'onDrag at a move'
-  | 'drag.changed'
-  | 'drag.ended'
-  | 'onDrag at the release'
-  | 'a change of the write'
-  | 'onDragEnd'
-  | 'a change of the document'
-  | 'vertexSelection.changed';
+/** The places the code outside is called, in the order a drag reaches them */
+const POINTS = [
+  'onDragStart',
+  'a change of the edit applied first',
+  'the hit test of a feature type',
+  'drag.started',
+  'onDrag at a move',
+  'drag.changed',
+  'drag.ended',
+  'onDrag at the release',
+  'a change of the write',
+  'onDragEnd',
+  'a change of the document',
+  'vertexSelection.changed',
+] as const;
+type Point = (typeof POINTS)[number];
 
 /** What the code outside does there */
-type Operation = (scene: DragScene, featureId: string) => void;
+type Operation = (draw: Draw, featureId: string) => void;
 
-const OPERATIONS: Record<string, Operation> = {
-  'turns the document read-only': ({ store }) => store.setReadOnly(true),
-  'deletes the feature grabbed': ({ store }, id) => {
-    store.deleteFeature(id);
-  },
-  'locks the feature grabbed': ({ store }, id) => {
-    store.updateFeature(id, { locked: true });
-  },
-  'changes the mode': ({ handler, context }) => handler.cancel(context),
-  'clears the selection': ({ store }) => store.setSelection(null, []),
-  'writes the feature grabbed as features.update': ({ store }, id) => {
-    const feature = store.getFeature(id);
-    if (feature) writePatch(store, feature, { properties: { other: 1 } });
-  },
-  'reshapes the feature grabbed': ({ store }, id) => {
-    const feature = store.getFeature(id);
-    if (feature?.geometry.type !== 'LineString') return;
-    store.updateFeature(id, {
-      geometry: { type: 'LineString', coordinates: [[-5, 0], ...feature.geometry.coordinates] },
+/** Writes the geometry of a feature moved a little, a vertex added in front of a line */
+function reshape(draw: Draw, id: string): void {
+  const feature = draw.features.get(id);
+  if (!feature) return;
+  const { geometry } = feature;
+  if (geometry.type === 'LineString') {
+    draw.features.update(id, {
+      geometry: { type: 'LineString', coordinates: [[-0.5, 0], ...geometry.coordinates] },
     });
-  },
-};
-
-/** A kind of drag: how it starts, where the pointer goes, and the callbacks it has */
-interface Kind {
-  readonly name: string;
-  readonly featureId: string;
-  readonly points: readonly Point[];
-  readonly operations: readonly string[];
-  /** Makes the document ready before anything is watched (the vertices selected) */
-  prepare?(scene: DragScene): void;
-  /**
-   * Starts it; `call` is called at each point of a callback of an extension, and `releasing`
-   * tells whether the pointer is being let go of
-   */
-  start(scene: DragScene, call: (point: Point) => void, releasing: () => boolean): void;
-  /** The positions of the pointer: where it starts, two moves and the release */
-  readonly path: readonly [Coordinate, Coordinate, Coordinate, Coordinate];
+  } else if (geometry.type === 'Point') {
+    const [x, y] = geometry.coordinates;
+    draw.features.update(id, { geometry: { type: 'Point', coordinates: [x + 0.05, y] } });
+  }
 }
 
-/** The handles of an extension: a provider of handles, or the handles of a feature type */
-function extensionHandle(name: string, typed: boolean): Kind {
-  return {
-    name,
+const OPERATIONS = {
+  'turns the document read-only': (draw) => draw.setReadOnly(true),
+  'deletes the feature grabbed': (draw, id) => {
+    draw.features.delete(id);
+  },
+  'locks the feature grabbed': (draw, id) => {
+    draw.features.update(id, { locked: true });
+  },
+  'changes the mode': (draw) => {
+    draw.setMode('drawLine');
+  },
+  'changes the mode and back to select': (draw) => {
+    draw.setMode('drawLine');
+    draw.setMode('select');
+  },
+  'clears the selection': (draw) => draw.selection.clear(),
+  'writes the feature grabbed as features.update': (draw, id) => {
+    draw.features.update(id, { properties: { other: 1 } });
+  },
+  'reshapes the feature grabbed': reshape,
+} satisfies Record<string, Operation>;
+type OperationName = keyof typeof OPERATIONS;
+
+/** The operations that change the mode */
+const MODE_CHANGES: ReadonlySet<OperationName> = new Set([
+  'changes the mode',
+  'changes the mode and back to select',
+]);
+
+/** A kind of drag: what is selected, where it is grabbed, and the places it reaches */
+interface Kind {
+  readonly name: string;
+  /** The feature the operations name (the feature grabbed) */
+  readonly featureId: string;
+  /** What is selected before the drag */
+  readonly selected: readonly string[];
+  /** Where the pointer is pressed, moved twice and let go of */
+  readonly path: readonly [Position, Position, Position, Position];
+  /** What its events say it grabbed (null for a drag with no event) */
+  readonly grabs: 'feature' | 'vertex' | 'handle' | null;
+  /** The places it reaches when nothing is done there */
+  readonly reaches: readonly Point[];
+}
+
+/** The kinds of drag (`drag-handler.ts`): those of the selection, of vertices and of handles */
+const KINDS: readonly Kind[] = [
+  {
+    name: 'a move',
+    grabs: 'feature',
+    featureId: 'pin',
+    // A feature selected is locked: the feature pressed on is asked for
+    selected: ['ln', 'pin', 'lk'],
+    path: [
+      [-1, 1],
+      [-0.9, 1.1],
+      [-0.8, 1.2],
+      [-0.7, 1.3],
+    ],
+    reaches: [
+      'the hit test of a feature type',
+      'drag.started',
+      'drag.changed',
+      'drag.ended',
+      'a change of the write',
+      'a change of the document',
+    ],
+  },
+  {
+    name: 'a resize',
+    grabs: 'handle',
     featureId: 'ln',
-    points: [
+    selected: ['ln', 'pin'],
+    path: [
+      [2.1, 1.1],
+      [2.2, 1.2],
+      [2.3, 1.3],
+      [2.4, 1.4],
+    ],
+    reaches: [
+      'drag.started',
+      'drag.changed',
+      'drag.ended',
+      'a change of the write',
+      'a change of the document',
+    ],
+  },
+  {
+    name: 'a rotation',
+    grabs: 'handle',
+    featureId: 'ln',
+    selected: ['ln', 'pin'],
+    path: [
+      [0.5, 1.114],
+      [0.7, 1.1],
+      [0.9, 1],
+      [1, 0.9],
+    ],
+    reaches: [
+      'drag.started',
+      'drag.changed',
+      'drag.ended',
+      'a change of the write',
+      'a change of the document',
+    ],
+  },
+  {
+    name: 'a drag of a vertex',
+    grabs: 'vertex',
+    featureId: 'ln',
+    selected: ['ln'],
+    path: [
+      [1, 0],
+      [1.1, 0.1],
+      [1.2, 0.2],
+      [1.3, 0.3],
+    ],
+    reaches: [
+      'a change of the edit applied first',
+      'drag.started',
+      'drag.changed',
+      'drag.ended',
+      'a change of the write',
+      'a change of the document',
+      'vertexSelection.changed',
+    ],
+  },
+  {
+    name: 'a drag of a midpoint',
+    grabs: 'vertex',
+    featureId: 'ln',
+    selected: ['ln'],
+    path: [
+      [0.5, 0],
+      [0.5, 0.1],
+      [0.5, 0.2],
+      [0.5, 0.3],
+    ],
+    reaches: [
+      'a change of the edit applied first',
+      'drag.started',
+      'drag.changed',
+      'drag.ended',
+      'a change of the write',
+      'a change of the document',
+      'vertexSelection.changed',
+    ],
+  },
+  {
+    name: 'a drag of the radius of a circle',
+    grabs: 'handle',
+    featureId: 'c1',
+    selected: ['c1'],
+    // The handle of the radius, to the south-east of the center
+    path: [
+      [0.0636, -2.0636],
+      [0.08, -2.08],
+      [0.09, -2.09],
+      [0.1, -2.1],
+    ],
+    reaches: [
+      'a change of the edit applied first',
+      'drag.started',
+      'drag.changed',
+      'drag.ended',
+      'a change of the write',
+      'a change of the document',
+    ],
+  },
+  {
+    name: 'a drag of a handle of a provider on a feature',
+    grabs: 'handle',
+    featureId: 'ln',
+    selected: ['ln'],
+    path: [
+      [1, 0.5],
+      [1.1, 0.6],
+      [1.2, 0.7],
+      [1.3, 0.8],
+    ],
+    reaches: [
       'onDragStart',
+      'a change of the edit applied first',
       'drag.started',
       'onDrag at a move',
       'drag.changed',
@@ -115,208 +253,291 @@ function extensionHandle(name: string, typed: boolean): Kind {
       'onDrag at the release',
       'a change of the write',
       'onDragEnd',
+      'a change of the document',
     ],
-    operations: [
-      'turns the document read-only',
-      'deletes the feature grabbed',
-      'locks the feature grabbed',
-      'changes the mode',
-      'clears the selection',
-      'writes the feature grabbed as features.update',
-    ],
-    start(scene, call, releasing) {
-      const id = typed ? '\u0000type:LineString' : 'grips';
-      scene.provide({
-        name: id,
-        handles: () => [{ id: 'h', position: [20, 0], kind: 'end' }],
-        onDragStart: () => {
-          call('onDragStart');
-          return true;
-        },
-        // A feature type is asked only for a handle on a feature
-        onDrag: (feature, _handle, event): FeaturePatch | null => {
-          if (typed && !feature) return null;
-          call(releasing() ? 'onDrag at the release' : 'onDrag at a move');
-          const [lng, lat] = event.lngLat;
-          return {
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [0, 0],
-                [10, 0],
-                [lng, lat],
-              ],
-            },
-          };
-        },
-        onDragEnd: () => call('onDragEnd'),
-      });
-      const hit: HandleHitResult = {
-        type: 'auxiliary',
-        featureId: 'ln',
-        auxiliary: { providerId: id, handleId: 'h', featureId: 'ln' },
-      };
-      scene.grab(hit, [20, 0], ['ln']);
-    },
+  },
+  {
+    name: 'a drag of a handle of a feature type',
+    grabs: 'handle',
+    featureId: 'pin',
+    selected: ['pin'],
     path: [
-      [20, 0],
-      [21, 1],
-      [22, 2],
-      [23, 3],
+      [-1, 1.5],
+      [-0.9, 1.6],
+      [-0.8, 1.7],
+      [-0.7, 1.8],
     ],
-  };
+    reaches: [
+      'onDragStart',
+      'a change of the edit applied first',
+      'drag.started',
+      'onDrag at a move',
+      'drag.changed',
+      'drag.ended',
+      'onDrag at the release',
+      'a change of the write',
+      'onDragEnd',
+      'a change of the document',
+    ],
+  },
+  {
+    name: 'a drag of a handle that belongs to no feature',
+    grabs: null,
+    featureId: 'ln',
+    selected: [],
+    path: [
+      [3, 2],
+      [3.1, 2.1],
+      [3.2, 2.2],
+      [3.3, 2.3],
+    ],
+    reaches: [
+      'onDragStart',
+      'onDrag at a move',
+      'onDrag at the release',
+      'onDragEnd',
+      'a change of the document',
+    ],
+  },
+];
+
+/** What a run saw */
+interface Seen {
+  /** The places reached, each once, in the order they were first reached */
+  reached: Point[];
+  /** Whether the operation was done */
+  done: boolean;
+  /** What drag.started said was grabbed (null when it was not told) */
+  grabbed: string | null;
 }
 
-const HANDLE_KINDS: readonly Kind[] = [
-  {
-    name: 'a drag of the radius of a circle',
-    featureId: 'c1',
-    points: ['drag.started', 'drag.changed', 'drag.ended', 'a change of the write'],
-    operations: Object.keys(OPERATIONS).filter((name) => name !== 'reshapes the feature grabbed'),
-    start: (scene) => scene.grab({ type: 'radius', featureId: 'c1' }, [0.009, 0], ['c1']),
-    path: [
-      [0.009, 0],
-      [0.011, 0],
-      [0.012, 0],
-      [0.013, 0],
-    ],
-  },
-  extensionHandle('a drag of a handle of a provider', false),
-  extensionHandle('a drag of a handle of a feature type', true),
-];
-
-const VERTEX_POINTS: readonly Point[] = [
-  'drag.started',
-  'drag.changed',
-  'drag.ended',
-  'a change of the document',
-  'vertexSelection.changed',
-];
-const VERTEX_OPERATIONS = [
-  'deletes the feature grabbed',
-  'locks the feature grabbed',
-  'reshapes the feature grabbed',
-  'clears the selection',
-  'turns the document read-only',
-  'changes the mode',
-];
-
-const VERTEX_KINDS: readonly Kind[] = [
-  {
-    name: 'a drag of a vertex',
-    featureId: 'ln',
-    points: VERTEX_POINTS,
-    operations: VERTEX_OPERATIONS,
-    // The vertex grabbed is selected: its selection follows the changes of the line
-    prepare: ({ store }) =>
-      store.setSelectedVertices({ featureId: 'ln', vertices: [{ ring: 0, index: 1 }] }),
-    start: (scene) => {
-      scene.grab(
-        { type: 'vertex', featureId: 'ln', vertexRef: { ring: 0, index: 1 } },
-        [10, 0],
-        ['ln'],
-      );
-    },
-    path: [
-      [10, 0],
-      [11, 1],
-      [12, 2],
-      [13, 3],
-    ],
-  },
-  {
-    name: 'a drag of a midpoint',
-    featureId: 'ln',
-    points: VERTEX_POINTS,
-    operations: VERTEX_OPERATIONS,
-    // The selection of the vertices of the line ends when the drag of its midpoint starts
-    prepare: ({ store }) =>
-      store.setSelectedVertices({ featureId: 'ln', vertices: [{ ring: 0, index: 2 }] }),
-    start: (scene) => {
-      scene.grab(
-        { type: 'midpoint', featureId: 'ln', vertexRef: { ring: 0, index: 0 } },
-        [5, 0],
-        ['ln'],
-      );
-    },
-    path: [
-      [5, 0],
-      [6, 1],
-      [7, 2],
-      [8, 3],
-    ],
-  },
-];
+/** A renderer that draws nothing */
+const renderer = { onAdd() {}, draw() {}, onRemove() {} };
 
 /**
- * Runs a drag of a kind, the operation done once at the point given (the first time the point
- * is reached), and checks what it leaves
+ * Builds an instance with the document of the table, runs a drag of a kind with the operation
+ * done the first time the place is reached (nothing done when `point` is null), and checks what
+ * it leaves
  */
-async function runWith(kind: Kind, point: Point, operation: Operation): Promise<void> {
-  const scene = createDragScene([CIRCLE, LINE]);
-  const { store, handler, context, emitter, events } = scene;
-  kind.prepare?.(scene);
-  let done = false;
-  let operationId: number | null = null;
-  let ends = 0;
-  const call = (at: Point): void => {
-    if (at === 'onDragEnd') ends += 1;
-    if (at !== point || done) return;
-    done = true;
-    operation(scene, kind.featureId);
-  };
-  for (const name of ['drag.started', 'drag.changed', 'drag.ended'] as const) {
-    emitter.on(name, (payload) => {
-      operationId ??= payload.operationId;
-      call(name);
+async function run(kind: Kind, point: Point | null, operation: Operation | null): Promise<Seen> {
+  const instance = createCountedInstance();
+  const { draw, engine } = instance;
+  const store = engine.context.store;
+  try {
+    draw.options.update({ snapping: { enabled: false } });
+    // The drag of the map, counted each time it is stopped and started again
+    let panEnabled = true;
+    const pan = { stops: 0, starts: 0 };
+    Object.assign(engine.map, {
+      dragPan: {
+        isEnabled: () => panEnabled,
+        disable: () => {
+          if (panEnabled) pan.stops += 1;
+          panEnabled = false;
+        },
+        enable: () => {
+          if (!panEnabled) pan.starts += 1;
+          panEnabled = true;
+        },
+      },
     });
-  }
-  let vertexSelection = store.getVertexSelection();
-  store.subscribe((change) => {
-    const summary = summaryOfChange(change);
-    if (summary && summary.operationId === operationId) call('a change of the write');
-    if (handler.isActive()) call('a change of the document');
-    const next = store.getVertexSelection();
-    if (next !== vertexSelection) {
-      vertexSelection = next;
-      call('vertexSelection.changed');
+
+    const seen: Seen = { reached: [], done: false, grabbed: null };
+    let starting = false;
+    let started = false;
+    let ended = false;
+    let modeChanged = false;
+    const call = (at: Point): void => {
+      if (!seen.reached.includes(at)) seen.reached.push(at);
+      if (at !== point || seen.done || !operation) return;
+      seen.done = true;
+      operation(draw, kind.featureId);
+      if (MODE_CHANGES.has(operation as unknown as OperationName)) modeChanged = true;
+    };
+    let releasing = false;
+    let accepted = 0;
+    let finished = 0;
+    const patchOf = (lngLat: Position) => ({
+      geometry: {
+        type: 'LineString' as const,
+        coordinates: [[0, 0], [1, 0], lngLat],
+      },
+    });
+    const provider: HandleProvider = {
+      name: 'grips',
+      handles: (feature: Feature) =>
+        feature.id === 'ln' ? [{ id: 'h', position: [1, 0.5], kind: 'grip' }] : [],
+      globalHandles: () => [{ id: 'g', position: [3, 2], kind: 'grip' }],
+      onDragStart: () => {
+        accepted += 1;
+        call('onDragStart');
+        return true;
+      },
+      onDrag: (feature, _handle, event) => {
+        call(releasing ? 'onDrag at the release' : 'onDrag at a move');
+        return feature ? patchOf(event.lngLat as Position) : null;
+      },
+      onDragEnd: () => {
+        finished += 1;
+        call('onDragEnd');
+      },
+    };
+    const pin: FeatureTypeDefinition = {
+      type: 'pin',
+      geometry: 'Point',
+      renderer,
+      hitTest: (feature, ctx) => {
+        if (starting) call('the hit test of a feature type');
+        const [x, y] = ctx.screen.project(
+          (feature.geometry as GeoJSON.Point).coordinates as Position,
+        );
+        const dx = x - ctx.point[0];
+        const dy = y - ctx.point[1];
+        const distancePx = Math.hypot(dx, dy);
+        return distancePx <= ctx.tolerancePx + 6
+          ? { kind: 'feature', id: feature.id, distancePx }
+          : null;
+      },
+      handles: (feature) => {
+        const [x, y] = (feature.geometry as GeoJSON.Point).coordinates;
+        return [{ id: 't', position: [x, y + 0.5], kind: 'grip' }];
+      },
+      onHandleDragStart: () => {
+        accepted += 1;
+        call('onDragStart');
+        return true;
+      },
+      onHandleDrag: (_feature, _handle, event) => {
+        call(releasing ? 'onDrag at the release' : 'onDrag at a move');
+        const [x, y] = event.lngLat as Position;
+        return { geometry: { type: 'Point', coordinates: [x, y - 0.5] } };
+      },
+      onHandleDragEnd: () => {
+        finished += 1;
+        call('onDragEnd');
+      },
+    };
+    draw.extensions.handleProviders.add(provider);
+    draw.extensions.featureTypes.add(pin);
+    draw.features.createMany([
+      {
+        id: 'ln',
+        type: 'LineString',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [1, 0],
+            [2, 0],
+          ],
+        },
+      },
+      { id: 'pin', type: 'pin', geometry: { type: 'Point', coordinates: [-1, 1] } },
+      {
+        id: 'lk',
+        type: 'Point',
+        geometry: { type: 'Point', coordinates: [1, -0.5] },
+        locked: true,
+      },
+      {
+        id: 'c1',
+        type: 'Circle',
+        geometry: { type: 'Point', coordinates: [0, -2] },
+        properties: { 'maplibre-gl-draw:radiusMeters': 10_000 },
+      },
+    ]);
+    if (kind.selected.length > 0) draw.selection.set('feature', [...kind.selected]);
+    if (kind.name === 'a drag of a vertex') {
+      draw.vertexSelection.set('ln', [{ ring: 0, index: 1 }]);
+    } else if (kind.name === 'a drag of a midpoint') {
+      draw.vertexSelection.set('ln', [{ ring: 0, index: 2 }]);
     }
-  });
 
-  const [from, first, second, release] = kind.path;
-  let releasing = false;
-  kind.start(scene, call, () => releasing);
-  handler.updateDrag(dragEventAt(first[0], first[1], from));
-  handler.updateDrag(dragEventAt(second[0], second[1], from));
-  releasing = true;
-  handler.endDrag(context, dragEventAt(release[0], release[1], from));
-  await scene.settle();
+    let operationId: number | null = null;
+    const names: string[] = [];
+    for (const name of ['drag.started', 'drag.changed', 'drag.ended'] as const) {
+      draw.on(name, (payload) => {
+        names.push(name);
+        if (name === 'drag.started') {
+          started = true;
+          seen.grabbed = payload.kind;
+          if (modeChanged) names.push('drag.started after the mode changed');
+        }
+        if (name === 'drag.ended') ended = true;
+        operationId ??= payload.operationId;
+        call(name);
+      });
+    }
+    let vertexSelection = store.getVertexSelection();
+    store.subscribe((change) => {
+      const summary = summaryOfChange(change);
+      if (summary) {
+        if (starting && !started) call('a change of the edit applied first');
+        if (summary.operationId === operationId) call('a change of the write');
+      }
+      if (store.getDragState() !== null) call('a change of the document');
+      const next = store.getVertexSelection();
+      if (next !== vertexSelection) {
+        vertexSelection = next;
+        call('vertexSelection.changed');
+      }
+    });
 
-  expect(scene.parts.sketches.list(), 'the sketches').toEqual([]);
-  expect(store.getDragState(), 'the drag state').toBeNull();
-  expect(store.getFollowedVertices(), 'the vertices that follow').toBeNull();
-  expect(scene.map.dragPan.isEnabled(), 'the drag of the map').toBe(true);
-  expect(handler.isActive(), 'a drag going on').toBe(false);
-  const names = events.map(([name]) => name);
-  const count = (name: DragName) => names.filter((n) => n === name).length;
-  // A drag given up before drag.started told it (in onDragStart, or by a listener of the state
-  // written when it starts) tells neither
-  expect(count('drag.ended'), 'drag.ended as drag.started').toBe(count('drag.started'));
-  expect(count('drag.started'), 'drag.started').toBeLessThanOrEqual(1);
-  expect(names.slice(names.indexOf('drag.ended') + 1), 'after drag.ended').toEqual([]);
-  if (kind.points.includes('onDragEnd')) expect(ends, 'onDragEnd').toBe(1);
-  if (operationId !== null) {
-    expect(scene.changesOf(operationId), 'the changes of the drag').toBeLessThanOrEqual(1);
+    const [from, first, second, release] = kind.path;
+    const drag = createSyntheticDrag(engine);
+    drag.press(from);
+    // A move of the feature grabbed, started once it is pressed and written in parts after the
+    // drag starts: the drags that apply the edits being written first apply it then
+    void draw.features.translate([kind.featureId], { from: [0, 0], to: [0.001, 0] });
+    starting = true;
+    drag.begin(from);
+    starting = false;
+    drag.move(first);
+    drag.move(second);
+    releasing = true;
+    drag.end(release);
+    await vi.runAllTimersAsync();
+
+    expect(engine.sketches.list(), 'the sketches').toEqual([]);
+    expect(store.getDragState(), 'the drag state').toBeNull();
+    expect(store.getFollowedVertices(), 'the vertices that follow').toBeNull();
+    expect(panEnabled, 'the drag of the map').toBe(true);
+    expect(pan.starts, 'the drag of the map started again').toBe(pan.stops);
+    const count = (name: string) => names.filter((n) => n === name).length;
+    expect(count('drag.started after the mode changed'), 'a drag after the mode').toBe(0);
+    expect(count('drag.ended'), 'drag.ended as drag.started').toBe(count('drag.started'));
+    expect(count('drag.started'), 'drag.started').toBeLessThanOrEqual(1);
+    expect(names.slice(names.indexOf('drag.ended') + 1), 'after drag.ended').toEqual([]);
+    expect(finished, 'onDragEnd as onDragStart').toBe(accepted);
+    expect(ended || !started, 'a drag started that ended').toBe(true);
+    return seen;
+  } finally {
+    draw.destroy();
   }
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('what a drag leaves when the code outside calls back into the instance', () => {
-  for (const kind of [...HANDLE_KINDS, ...VERTEX_KINDS]) {
+  for (const kind of KINDS) {
     describe(kind.name, () => {
-      for (const point of kind.points) {
-        for (const name of kind.operations) {
+      it('reaches the places it lists, when nothing is done there', async () => {
+        const seen = await run(kind, null, null);
+        expect(seen.grabbed).toBe(kind.grabs);
+        expect([...seen.reached].sort()).toEqual([...kind.reaches].sort());
+      });
+      for (const point of POINTS) {
+        for (const name of Object.keys(OPERATIONS) as OperationName[]) {
           it(`${name} in ${point}`, async () => {
-            await expect(runWith(kind, point, OPERATIONS[name])).resolves.toBeUndefined();
+            const seen = await run(kind, point, OPERATIONS[name]);
+            // A place the kind does not reach does nothing; one it reaches does the operation
+            expect(seen.done).toBe(kind.reaches.includes(point));
           });
         }
       }
@@ -326,7 +547,14 @@ describe('what a drag leaves when the code outside calls back into the instance'
 
 describe('a write of a drag refused when it is let go of', () => {
   it('loses its sketch at once, and makes no change of the operation of the drag', async () => {
-    const scene = createDragScene([CIRCLE, LINE]);
+    const RADIUS = 'maplibre-gl-draw:radiusMeters';
+    const scene = createDragScene([
+      featureOf(
+        'c1',
+        { type: 'Point', coordinates: [0, 0] },
+        { type: 'Circle', properties: { [RADIUS]: 1000 } },
+      ),
+    ]);
     const { store, handler, context, emitter } = scene;
     let operationId = -1;
     emitter.on('drag.ended', (payload) => {
