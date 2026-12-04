@@ -100,7 +100,9 @@ export function handleNudgeShortcut(
     to: [to.lng, to.lat],
   };
   // Written after the bulk edits started before it; a computation that refuses it writes nothing
-  context.transforms.start({ selection: true }, () => operation).catch(() => {});
+  context.transforms
+    .start({ selection: true }, () => operation, { rotationCenter: 'atWrite' })
+    .catch(() => {});
   return true;
 }
 

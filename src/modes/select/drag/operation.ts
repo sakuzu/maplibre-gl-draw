@@ -230,10 +230,10 @@ export function sketchOfTransform(
     shown: () => shown,
     write({ operationId, featureIds }) {
       if (!shown.operation) return null;
-      // It writes what it showed: a rotation turns about the center it started with
+      // It writes what it showed: a rotation turns about the center it decided when it started
       return drag.write(transforms, shown.operation, featureIds, {
         operationId,
-        centerGiven: true,
+        rotationCenter: 'operation',
       });
     },
   };

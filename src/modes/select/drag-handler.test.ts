@@ -955,11 +955,11 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
 
     startMoveDrag(['f1'], [0, 0]);
     handler.updateDrag(dragEvent(3, 4, [0, 0]));
-    const before = parts.transforms.start(['f2'], () => ({
-      kind: 'translate',
-      from: [0, 0],
-      to: [1, 1],
-    }));
+    const before = parts.transforms.start(
+      ['f2'],
+      () => ({ kind: 'translate', from: [0, 0], to: [1, 1] }),
+      { rotationCenter: 'atWrite' },
+    );
     handler.endDrag(context);
     await before;
     await written();

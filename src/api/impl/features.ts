@@ -182,7 +182,7 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
         const operation = read();
         return bulk.edits.start(
           target,
-          options?.edit,
+          options.edit,
           (started) => {
             const provider = bulk.extensions.getTransformProvider() ?? builtInTransform;
             /** The work of the operation as it is computed, once the computation takes it */
@@ -195,7 +195,11 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
               return createTransformWork(transformDeps, provider, computed, started.operationId);
             };
             const { onlyId } = started;
-            if (operation.kind !== 'rotate' || onlyId === undefined || options?.centerGiven) {
+            if (
+              operation.kind !== 'rotate' ||
+              onlyId === undefined ||
+              options.rotationCenter === 'operation'
+            ) {
               return workOf(operation);
             }
             // A single feature of a Point geometry with a field of rotation turns about its
@@ -214,10 +218,10 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
             };
           },
           {
-            ...(options?.operationId !== undefined && {
+            ...(options.operationId !== undefined && {
               operationId: options.operationId,
             }),
-            ...(options?.selection !== undefined && {
+            ...(options.selection !== undefined && {
               selection: options.selection,
             }),
           },
@@ -256,7 +260,8 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     if (!transforms) {
       throw new DrawError('invalidState', 'The bulk edits are not available on these features');
     }
-    return transforms.start(target, read, { edit: options });
+    // The center of a rotation of a single feature is decided when the edit writes
+    return transforms.start(target, read, { edit: options, rotationCenter: 'atWrite' });
   };
   /** The bulk edits, or `invalidState` when the features were made without them */
   const requireBulk = (): FeatureBulkDeps => {

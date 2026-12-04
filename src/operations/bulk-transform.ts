@@ -94,14 +94,24 @@ export interface TransformStartOptions {
    * (that of this client when the edit starts, when left out)
    */
   readonly selection?: Selection;
-  /**
-   * Whether the operation turns about the center it gives, whatever the target holds: a drag
-   * decided the center of its rotation when it started, from the features it started with, and
-   * writes what it showed (left out, a rotation of a single feature of a `Point` geometry with a
-   * field of rotation turns about its position)
-   */
-  readonly centerGiven?: boolean;
+  /** How the center a rotation turns about is decided (a move and a scaling do not read it) */
+  readonly rotationCenter: RotationCenterRule;
 }
+
+/**
+ * How the center a rotation turns about is decided: what the caller means, given as the input of
+ * the edit
+ *
+ * - `'operation'`: the center the operation gives, whatever the target holds then. A drag decides
+ *   it when it starts, from the features it started with (`rotationCenterOf` for a single one),
+ *   and writes what it showed
+ * - `'atWrite'`: decided when the edit is about to write to the target: a target of a single
+ *   feature `rotationCenterOf` gives a center turns about it, any other about the center the
+ *   operation gives (`features.rotate`, and the rotation of the keys)
+ *
+ * @internal
+ */
+export type RotationCenterRule = 'operation' | 'atWrite';
 
 /**
  * Starts the moves, rotations and scalings of features through the implementation of
@@ -120,12 +130,13 @@ export interface TransformStarter {
   start(
     target: FeatureTarget,
     read: () => TransformOperation,
-    options?: TransformStartOptions,
+    options: TransformStartOptions,
   ): Promise<EditCounts | null>;
   /**
-   * The center a rotation of a single feature turns about, as `start` reads it when the target
-   * has that feature only: its position when it has a `Point` geometry and a field of rotation,
-   * undefined otherwise (the rotation turns about the center it is given)
+   * The center a rotation of a single feature turns about, the one rule of it: its position when
+   * it has a `Point` geometry and a field of rotation, undefined otherwise (the rotation turns
+   * about the center it is given). `start` reads it when the edit writes (`'atWrite'`), and a
+   * drag when it starts
    */
   rotationCenterOf(featureId: string): Position | undefined;
 }
