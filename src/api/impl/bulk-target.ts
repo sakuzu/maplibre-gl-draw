@@ -208,7 +208,15 @@ export function createTargetReader(
       const ids = requireStrings(target, 'The target');
       return refsOfIds(ids, ids.length);
     }
-    if (isIdSet(target)) return refsOfIds(target.iterate(), target.count());
+    if (isIdSet(target)) {
+      // The rows of a set this layer made are read without their IDs, the IDs of another one at a
+      // time: when each of its IDs names a row, those are the rows of its IDs. A set some of whose
+      // IDs name no row is read by its IDs
+      const refs = layer.rowsOfFeatureSet(target);
+      if (refs.length !== target.count()) return refsOfIds(target.iterate(), target.count());
+      countWork(counts, 'objectsCreated');
+      return { refs: refs.slice(), missing: 0 };
+    }
     if (isRecord(target)) {
       const record: Record<string, unknown> = target;
       const keys = Object.keys(record);

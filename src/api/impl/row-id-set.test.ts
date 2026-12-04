@@ -70,4 +70,31 @@ describe('RowIdSet', () => {
     expect([...set.iterate()]).toEqual(['r5', 'r6', 'r7']);
     expect(set.has('r6')).toBe(true);
   });
+
+  it('gives a row deleted again once a restore wrote it back with its reference and its ID', () => {
+    const deleted = new Set<number>();
+    const rows = rowsOf(deleted);
+    const set = new RowIdSet(rows, Int32Array.of(5, 6, 7));
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    deleted.delete(6);
+    expect(Array.from(set.rowRefs())).toEqual([5, 6, 7]);
+    expect(set.has('r6')).toBe(true);
+  });
+
+  it('does not give the reference of a row deleted that another row took', () => {
+    const deleted = new Set<number>();
+    const ids = new Map<number, string>();
+    const rows: RowIds = {
+      getRowId: (ref) => ids.get(ref) ?? `r${ref}`,
+      getRowRef: (id) => rowsOf(deleted).getRowRef(id),
+    };
+    const set = new RowIdSet(rows, Int32Array.of(5, 6, 7));
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    // The reference given to another row, whose ID is another
+    ids.set(6, 'other');
+    expect(Array.from(set.rowRefs())).toEqual([5, 7]);
+    expect([...set.iterate()]).toEqual(['r5', 'r6', 'r7']);
+  });
 });

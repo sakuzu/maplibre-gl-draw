@@ -184,19 +184,26 @@ export class RowIdSet implements IdSet {
   }
 
   /**
-   * The references of the rows of the set that are still there, in the order of the set: a row
-   * deleted since the set was given is left out (its reference may be another row's now)
+   * The references of the rows of the set that are there, in the order of the set: a row deleted
+   * since the set was given is left out (its reference may be another row's now), but one a
+   * restore wrote back with its reference and its ID, which is the row of that feature again
    *
    * @returns The references the set holds, as they are when none is deleted (not to be written)
    */
   rowRefs(): Int32Array {
     if (this.#copied.size === 0) return this.#refs;
     const refs = this.#refs;
-    const out = new Int32Array(refs.length - this.#copied.size);
+    const out = new Int32Array(refs.length);
     let at = 0;
     for (let i = 0; i < refs.length; i++) {
-      if (!this.#copied.has(refs[i]) && at < out.length) out[at++] = refs[i];
+      if (!this.#copied.has(refs[i]) || this.#isBack(refs[i])) out[at++] = refs[i];
     }
     return at === out.length ? out : out.subarray(0, at);
+  }
+
+  /** Whether a row the set copied the ID of is the row of that ID again (a restore wrote it back) */
+  #isBack(ref: number): boolean {
+    const id = this.#copied.get(ref);
+    return id !== undefined && this.#rows.getRowId(ref) === id && this.#rows.getRowRef(id) === ref;
   }
 }
