@@ -28,6 +28,12 @@ import { checkDrawOptions, createOptions, toEngineOptions } from './options.js';
 import { createSelection, createVertexSelection } from './selection.js';
 import type { ResourceDeps } from './shared.js';
 import { invalidInput, notFound, requireRecord, withLocksIgnored } from './shared.js';
+import type { SketchResourceDeps } from './sketch-resources.js';
+import {
+  createDragResource,
+  createRenderedResource,
+  createSketchesCollection,
+} from './sketch-resources.js';
 
 /** The methods of the instance that return a promise: after destroy they reject */
 const ASYNC_MEMBERS: ReadonlySet<string> = new Set(['document.load', 'document.loadMany']);
@@ -88,6 +94,15 @@ export function createDrawOnEngine(
   // source of the outer one
   let transactDepth = 0;
 
+  // The sketches of the instance, the features as drawn with them, and the drag going on
+  const sketchDeps: SketchResourceDeps = {
+    store,
+    sketches: engine.sketches,
+    drawn: engine.drawn,
+    modes: modeManager,
+    generateId: context.generateFeatureId,
+  };
+
   const members: Draw = {
     features,
     layers: createLayers(
@@ -103,6 +118,9 @@ export function createDrawOnEngine(
     vertexSelection: createVertexSelection(deps),
     editingFeatures: createEditingFeatures(deps),
     drawing: createDrawingResource(engine),
+    sketches: createSketchesCollection(sketchDeps),
+    rendered: createRenderedResource(sketchDeps),
+    drag: createDragResource(sketchDeps),
     metadata: createMetadata(deps),
     options: { get: drawOptions.get, update: drawOptions.update },
     document: createDocument(

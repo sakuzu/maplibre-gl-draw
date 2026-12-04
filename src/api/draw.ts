@@ -22,6 +22,7 @@ import type { MetadataResource } from './metadata.js';
 import type { EditingFeaturesResource } from './model.js';
 import type { DrawOptions, OptionsResource } from './options.js';
 import type { SelectionResource, VertexSelectionResource } from './selection.js';
+import type { DragResource, RenderedResource, SketchesCollection } from './sketches.js';
 import type { LayerStackEntry, Mode, TerrainDiagnostics } from './state.js';
 
 /** The options of {@link Draw.transact} */
@@ -61,6 +62,12 @@ export interface Draw {
   readonly vertexSelection: VertexSelectionResource;
   /** The features this client marks as being edited in a field of an extension */
   readonly editingFeatures: EditingFeaturesResource;
+  /** The features drawn moved, or with vertices moved, without the document changing */
+  readonly sketches: SketchesCollection;
+  /** The features as this client draws them, with the sketches applied over them */
+  readonly rendered: RenderedResource;
+  /** The drag of the select mode going on in this client, to take features out of it */
+  readonly drag: DragResource;
   /** The shape the current drawing mode is drawing, to drive it from code */
   readonly drawing: DrawingResource;
   /** The title and the description of the document */

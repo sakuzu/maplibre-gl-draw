@@ -290,7 +290,7 @@ export function createVertexSelection(deps: Pick<ResourceDeps, 'store'>): Vertex
 }
 
 /** Whether the value has the shape of a vertex reference */
-function isVertexRef(value: unknown): value is VertexRef {
+export function isVertexRef(value: unknown): value is VertexRef {
   if (!isRecord(value)) return false;
   const isIndex = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
   return (

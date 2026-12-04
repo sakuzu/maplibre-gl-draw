@@ -144,7 +144,15 @@ export type {
   VertexSelection,
 } from './api/state.js';
 export { MODES } from './api/state.js';
-export type { VertexPlacement } from './api/sketches.js';
+export type {
+  DragResource,
+  RenderedResource,
+  Sketch,
+  SketchEdit,
+  SketchesCollection,
+  SketchInput,
+  VertexPlacement,
+} from './api/sketches.js';
 export type { ChangedIds, FeatureValues, IdSet } from './api/model.js';
 export { createIdSet } from './api/model.js';
 

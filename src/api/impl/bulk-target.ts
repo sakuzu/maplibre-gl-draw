@@ -15,8 +15,12 @@ import type { FeatureTarget } from '../features.js';
 import type { IdSet } from '../model.js';
 import { invalidInput, isRecord } from './shared.js';
 
-/** Whether a value is a set of IDs read through its methods */
-function isIdSet(value: unknown): value is IdSet {
+/**
+ * Whether a value is a set of IDs read through its methods
+ *
+ * @internal
+ */
+export function isIdSet(value: unknown): value is IdSet {
   if (typeof value !== 'object' || value === null) return false;
   const set = value as Record<string, unknown>;
   return (
