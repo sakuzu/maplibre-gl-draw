@@ -8,6 +8,9 @@
  *   set it makes of them, and makes no feature and no array of IDs
  * - While the pointer moves, it makes no set and reads no ID: each drag.changed carries the set
  *   drag.started gave, and its sketch tells the drawing the set itself
+ * - A feature taken out of it (`draw.drag.remove`) is left out of the layer its sketch names
+ *   (`exceptIds`), with no set of the IDs of the layer: the rows but that one are copied once into
+ *   the set its events carry from then on, and the moves after it make nothing
  * - The IDs read are counted by the counting Store under the instance (each method of the Store
  *   and of its tables the instance calls), not by spies on the objects it wraps
  */
@@ -91,6 +94,9 @@ describe('the set of features a drag of a layer of 100,000 points names', () => 
   const changed: IdSet[] = [];
   let start: Made;
   let moves: Made;
+  let removal: Made;
+  let afterRemoval: Made;
+  let sketchTarget: unknown = null;
 
   beforeAll(() => {
     instance = createCountedInstance();
@@ -116,7 +122,16 @@ describe('the set of features a drag of a layer of 100,000 points names', () => 
     moves = madeDuring(store, instance.storeWork, () => {
       for (let i = 1; i <= 100; i++) drag.move([at[0] + i / 1000, at[1]]);
     });
-    drag.end([at[0] + 0.1, at[1]]);
+    // A feature taken out of the drag, then 100 moves more
+    removal = madeDuring(store, instance.storeWork, () => {
+      draw.drag.remove([pressed.id]);
+    });
+    const sketch = draw.sketches.list()[0];
+    sketchTarget = sketch?.edit.kind === 'transform' ? sketch.edit.target : null;
+    afterRemoval = madeDuring(store, instance.storeWork, () => {
+      for (let i = 101; i <= 200; i++) drag.move([at[0] + i / 1000, at[1]]);
+    });
+    drag.end([at[0] + 0.3, at[1]]);
   }, 120_000);
 
   afterAll(() => {
@@ -131,9 +146,24 @@ describe('the set of features a drag of a layer of 100,000 points names', () => 
   });
 
   it('is not made again over 100 moves of the pointer, and each drag.changed carries it', () => {
-    expect(changed).toHaveLength(100);
-    for (const featureIds of changed) expect(featureIds).toBe(started);
+    expect(changed.slice(0, 100)).toHaveLength(100);
+    for (const featureIds of changed.slice(0, 100)) expect(featureIds).toBe(started);
     // The arrays of the moves are those of the drawing, told every row of the layer at each
     expect({ ...moves, arrays: undefined }).toEqual({ sets: 0, features: 0, ids: 0 });
+  });
+
+  it('leaves a feature taken out of it with the set of the layer it names, and reads no ID', () => {
+    // The sketch names the layer but the feature taken out, with no set of the IDs of the layer
+    expect(sketchTarget).toEqual({
+      layerIds: [instance.draw.layers.list()[0].id],
+      exceptIds: expect.objectContaining({ count: expect.any(Function) }),
+    });
+    expect((sketchTarget as { exceptIds: IdSet }).exceptIds.count()).toBe(1);
+    expect(changed[100]?.count()).toBe(SIZE - 1);
+    // The rows but the one taken out, copied once into the one set its events carry from then on
+    expect(removal).toEqual({ arrays: 1, sets: 1, features: 0, ids: 0 });
+    expect(changed.slice(101)).toHaveLength(100);
+    for (const featureIds of changed.slice(101)) expect(featureIds).toBe(changed[100]);
+    expect({ ...afterRemoval, arrays: undefined }).toEqual({ sets: 0, features: 0, ids: 0 });
   });
 });

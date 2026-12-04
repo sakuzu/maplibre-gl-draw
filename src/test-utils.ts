@@ -3161,7 +3161,8 @@ export type DragRowWrite = <T>(write: () => T) => T;
 
 /**
  * The changes that may change the rows a drag started with (the conditions of the changes the
- * drag follows, then the changes that are none of them), each made through the instance on the
+ * drag follows, then the changes that are none of them, and a feature taken out of the drag with
+ * `draw.drag.remove`), each made through the instance on the
  * document of `fillDragRowDocument`, each write through `write` (as it is when left out). A change
  * made of two (a deletion and its restore, a feature hidden then shown) makes both
  */
@@ -3244,6 +3245,11 @@ export const DRAG_ROW_CHANGES = {
     stop();
     await write(() => draw.features.restore(values));
   },
+  'takes a feature out of the drag': (
+    draw: Draw,
+    _size: number,
+    write: DragRowWrite = (w) => w(),
+  ) => write(() => draw.drag.remove(['p1'])),
 } as const;
 
 /** The name of a change of `DRAG_ROW_CHANGES` */

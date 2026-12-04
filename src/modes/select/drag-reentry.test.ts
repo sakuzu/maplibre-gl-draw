@@ -9,11 +9,12 @@
  * The places, the operations and the kinds are the lists below, each written once; every
  * combination runs, those that cannot happen too: a run whose place is not reached does nothing,
  * and the table checks that the places a kind reaches are those it lists. Whatever is done where,
- * once the writes have arrived: no sketch is left, the drag state and the vertices that follow it
- * are cleared, the drag of the map is on again as often as it was stopped, drag.started and
- * drag.ended come as a pair (once each for a drag that started), nothing of the drag comes after
- * drag.ended, the end of an extension comes once for each drag it took, nothing throws, and no drag
- * starts once the mode was changed (the input after it goes to the new mode).
+ * once the writes have arrived: no sketch of the drag is left (one added from outside stays),
+ * the drag state and the vertices that follow it are cleared, the drag of the map is on again as
+ * often as it was stopped, drag.started and drag.ended come as a pair (once each for a drag that
+ * started), nothing of the drag comes after drag.ended, the end of an extension comes once for each
+ * drag it took, nothing throws, and no drag starts once the mode was changed (the input after it
+ * goes to the new mode).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,11 +44,15 @@ const POINTS = [
   'onDragEnd',
   'a change of the document',
   'vertexSelection.changed',
+  'the events of a drag.remove',
 ] as const;
 type Point = (typeof POINTS)[number];
 
 /** What the code outside does there */
 type Operation = (draw: Draw, featureId: string) => void;
+
+/** The ID of the sketch an operation adds from outside, which stays once the drag ends */
+const OUTSIDE_SKETCH = 'outside';
 
 /** Writes the geometry of a feature moved a little, a vertex added in front of a line */
 function reshape(draw: Draw, id: string): void {
@@ -84,6 +89,48 @@ const OPERATIONS = {
     draw.features.update(id, { properties: { other: 1 } });
   },
   'reshapes the feature grabbed': reshape,
+  'adds a sketch over the feature grabbed': (draw, id) => {
+    draw.sketches.add({
+      id: OUTSIDE_SKETCH,
+      edit: {
+        kind: 'transform',
+        target: [id],
+        operation: { kind: 'translate', from: [0, 0], to: [0.1, 0] },
+      },
+    });
+  },
+  'removes the sketches of the select mode': (draw) => {
+    for (const sketch of draw.sketches.list()) {
+      if (sketch.id.startsWith('maplibre-gl-draw:')) draw.sketches.remove(sketch.id);
+    }
+  },
+  'adds a sketch and removes it': (draw, id) => {
+    draw.sketches.add({
+      id: 'gone',
+      edit: { kind: 'update', featureId: id, patch: { properties: { other: 2 } } },
+      isBeingWritten: true,
+    });
+    draw.sketches.remove('gone');
+  },
+  'takes the feature grabbed out of the drag': (draw, id) => {
+    draw.drag.remove([id]);
+  },
+  'takes another feature out of the drag': (draw, id) => {
+    draw.drag.remove(['ln', 'pin', 'lk', 'c1'].filter((other) => other !== id));
+  },
+  'takes every feature out of the drag': (draw) => {
+    draw.drag.remove(['ln', 'pin', 'lk', 'c1']);
+  },
+  'takes the vertices of the feature grabbed out of the drag': (draw, id) => {
+    draw.drag.remove({
+      featureId: id,
+      vertices: [0, 1, 2, 3].map((index) => ({ ring: 0, index })),
+    });
+  },
+  'reads the features as drawn': (draw, id) => {
+    draw.rendered.get(id);
+    draw.rendered.getMany(['ln', 'pin', 'lk', 'c1', 'none']);
+  },
 } satisfies Record<string, Operation>;
 type OperationName = keyof typeof OPERATIONS;
 
@@ -106,12 +153,18 @@ interface Kind {
   readonly grabs: 'feature' | 'vertex' | 'handle' | null;
   /** The places it reaches when nothing is done there */
   readonly reaches: readonly Point[];
+  /**
+   * What `draw.drag.remove` takes out of it at its first drag.changed, for the place of the events
+   * that tells (none for a drag with no event)
+   */
+  readonly leaves: string | null;
 }
 
 /** The kinds of drag (`drag-handler.ts`): those of the selection, of vertices and of handles */
 const KINDS: readonly Kind[] = [
   {
     name: 'a move',
+    leaves: 'ln',
     grabs: 'feature',
     featureId: 'pin',
     // A feature selected is locked: the feature pressed on is asked for
@@ -126,6 +179,7 @@ const KINDS: readonly Kind[] = [
       'the hit test of a feature type',
       'drag.started',
       'drag.changed',
+      'the events of a drag.remove',
       'drag.ended',
       'a change of the write',
       'a change of the document',
@@ -133,6 +187,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     name: 'a resize',
+    leaves: 'pin',
     grabs: 'handle',
     featureId: 'ln',
     selected: ['ln', 'pin'],
@@ -145,6 +200,7 @@ const KINDS: readonly Kind[] = [
     reaches: [
       'drag.started',
       'drag.changed',
+      'the events of a drag.remove',
       'drag.ended',
       'a change of the write',
       'a change of the document',
@@ -152,6 +208,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     name: 'a rotation',
+    leaves: 'pin',
     grabs: 'handle',
     featureId: 'ln',
     selected: ['ln', 'pin'],
@@ -164,6 +221,7 @@ const KINDS: readonly Kind[] = [
     reaches: [
       'drag.started',
       'drag.changed',
+      'the events of a drag.remove',
       'drag.ended',
       'a change of the write',
       'a change of the document',
@@ -171,6 +229,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     name: 'a drag of a vertex',
+    leaves: 'ln',
     grabs: 'vertex',
     featureId: 'ln',
     selected: ['ln'],
@@ -184,6 +243,7 @@ const KINDS: readonly Kind[] = [
       'a change of the edit applied first',
       'drag.started',
       'drag.changed',
+      'the events of a drag.remove',
       'drag.ended',
       'a change of the write',
       'a change of the document',
@@ -192,6 +252,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     name: 'a drag of a midpoint',
+    leaves: 'ln',
     grabs: 'vertex',
     featureId: 'ln',
     selected: ['ln'],
@@ -205,6 +266,7 @@ const KINDS: readonly Kind[] = [
       'a change of the edit applied first',
       'drag.started',
       'drag.changed',
+      'the events of a drag.remove',
       'drag.ended',
       'a change of the write',
       'a change of the document',
@@ -213,6 +275,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     name: 'a drag of the radius of a circle',
+    leaves: 'c1',
     grabs: 'handle',
     featureId: 'c1',
     selected: ['c1'],
@@ -227,6 +290,7 @@ const KINDS: readonly Kind[] = [
       'a change of the edit applied first',
       'drag.started',
       'drag.changed',
+      'the events of a drag.remove',
       'drag.ended',
       'a change of the write',
       'a change of the document',
@@ -234,6 +298,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     name: 'a drag of a handle of a provider on a feature',
+    leaves: 'ln',
     grabs: 'handle',
     featureId: 'ln',
     selected: ['ln'],
@@ -249,6 +314,7 @@ const KINDS: readonly Kind[] = [
       'drag.started',
       'onDrag at a move',
       'drag.changed',
+      'the events of a drag.remove',
       'drag.ended',
       'onDrag at the release',
       'a change of the write',
@@ -258,6 +324,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     name: 'a drag of a handle of a feature type',
+    leaves: 'pin',
     grabs: 'handle',
     featureId: 'pin',
     selected: ['pin'],
@@ -273,6 +340,7 @@ const KINDS: readonly Kind[] = [
       'drag.started',
       'onDrag at a move',
       'drag.changed',
+      'the events of a drag.remove',
       'drag.ended',
       'onDrag at the release',
       'a change of the write',
@@ -282,6 +350,7 @@ const KINDS: readonly Kind[] = [
   },
   {
     name: 'a drag of a handle that belongs to no feature',
+    leaves: null,
     grabs: null,
     featureId: 'ln',
     selected: [],
@@ -355,6 +424,9 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
       if (MODE_CHANGES.has(operation as unknown as OperationName)) modeChanged = true;
     };
     let releasing = false;
+    // Whether the events come from the drag.remove of the place of its events, and it was called
+    let removing = false;
+    let removed = false;
     let accepted = 0;
     let finished = 0;
     const patchOf = (lngLat: Position) => ({
@@ -379,7 +451,7 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
       },
       onDragEnd: () => {
         finished += 1;
-        call('onDragEnd');
+        call(removing ? 'the events of a drag.remove' : 'onDragEnd');
       },
     };
     const pin: FeatureTypeDefinition = {
@@ -414,7 +486,7 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
       },
       onHandleDragEnd: () => {
         finished += 1;
-        call('onDragEnd');
+        call(removing ? 'the events of a drag.remove' : 'onDragEnd');
       },
     };
     draw.extensions.handleProviders.add(provider);
@@ -465,7 +537,16 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
         }
         if (name === 'drag.ended') ended = true;
         operationId ??= payload.operationId;
-        call(name);
+        call(removing ? 'the events of a drag.remove' : name);
+        // The place of the events of a drag.remove: a part taken out at the first drag.changed
+        if (point === 'the events of a drag.remove' && name === 'drag.changed' && kind.leaves) {
+          if (!removed) {
+            removed = true;
+            removing = true;
+            draw.drag.remove([kind.leaves]);
+            removing = false;
+          }
+        }
       });
     }
     let vertexSelection = store.getVertexSelection();
@@ -498,7 +579,15 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
     drag.end(release);
     await vi.runAllTimersAsync();
 
-    expect(engine.sketches.list(), 'the sketches').toEqual([]);
+    // A sketch added from outside stays; the drag leaves none
+    const added =
+      point !== null &&
+      seen.done &&
+      operation === OPERATIONS['adds a sketch over the feature grabbed'];
+    expect(
+      engine.sketches.list().map((sketch) => sketch.id),
+      'the sketches',
+    ).toEqual(added ? [OUTSIDE_SKETCH] : []);
     expect(store.getDragState(), 'the drag state').toBeNull();
     expect(store.getFollowedVertices(), 'the vertices that follow').toBeNull();
     expect(panEnabled, 'the drag of the map').toBe(true);
@@ -530,7 +619,9 @@ describe('what a drag leaves when the code outside calls back into the instance'
       it('reaches the places it lists, when nothing is done there', async () => {
         const seen = await run(kind, null, null);
         expect(seen.grabbed).toBe(kind.grabs);
-        expect([...seen.reached].sort()).toEqual([...kind.reaches].sort());
+        // The events of a drag.remove come only once one is called
+        const reaches = kind.reaches.filter((at) => at !== 'the events of a drag.remove');
+        expect([...seen.reached].sort()).toEqual([...reaches].sort());
       });
       for (const point of POINTS) {
         for (const name of Object.keys(OPERATIONS) as OperationName[]) {

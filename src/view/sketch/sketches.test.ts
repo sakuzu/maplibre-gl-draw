@@ -115,3 +115,299 @@ describe('the sketches', () => {
     expect(written).toBeGreaterThan(put);
   });
 });
+
+/** A random number generator of a seed */
+function mulberry32(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The features of the comparison, and the layers they are in (features made later go to L1) */
+const FEATURES = ['a', 'b', 'c', 'd', 'e'];
+
+/**
+ * A sketch as the naive table keeps it, from the text of the declaration alone: the features it
+ * names (for `{ layerIds }`, the features of the layers when it was first added with them), those
+ * it leaves out, what it draws, and the features whose shape was written once it was marked
+ */
+interface NaiveSketch {
+  id: string;
+  layers: string | null;
+  names: Set<string>;
+  except: Set<string>;
+  drawn: { kind: 'transform'; x: number } | { kind: 'update'; x: number } | { kind: 'place' };
+  places: Map<string, number>;
+  marked: boolean;
+  written: Set<string>;
+}
+
+describe('the sketches against a naive table, for operations drawn at random', () => {
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    it(`apply to each feature and vertex what the declaration says (seed ${seed})`, () => {
+      const random = mulberry32(seed);
+      const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+      const layers = new Map<string, string[]>([
+        ['L1', ['a', 'b', 'c']],
+        ['L2', ['d', 'e']],
+      ]);
+      const sketches = new Sketches({
+        captureLayers: (layerIds) =>
+          makeIdSet([...layerIds.values()].flatMap((id) => layers.get(id) ?? [])),
+      });
+      // The table: the sketches in the order they were added, the one added last at the end
+      const table: NaiveSketch[] = [];
+      let made = 0;
+      for (let step = 0; step < 200; step++) {
+        const roll = random();
+        const id = pick(['s1', 's2', 's3', 's4']);
+        if (roll < 0.55) {
+          const kind = pick(['transform', 'placeVertices', 'update'] as const);
+          const x = Math.floor(random() * 5) + 1;
+          const marked = random() < 0.3;
+          const before = table.find((entry) => entry.id === id);
+          let naive: NaiveSketch;
+          if (kind === 'transform') {
+            const form = pick(['array', 'set', 'layers', 'layers but some'] as const);
+            const ids = FEATURES.filter(() => random() < 0.5);
+            const layerIds = [pick(['L1', 'L2'])];
+            const except = form === 'layers but some' ? [pick(FEATURES)] : [];
+            const target =
+              form === 'array'
+                ? ids
+                : form === 'set'
+                  ? makeIdSet(ids)
+                  : form === 'layers'
+                    ? { layerIds }
+                    : { layerIds, exceptIds: except };
+            const layersKey = form.startsWith('layers') ? layerIds.join() : null;
+            // The rows of layers are read when the sketch is first added with these layers
+            const names =
+              layersKey === null
+                ? new Set(ids)
+                : before?.layers === layersKey
+                  ? before.names
+                  : new Set(layerIds.flatMap((layerId) => layers.get(layerId) ?? []));
+            naive = {
+              id,
+              layers: layersKey,
+              names,
+              except: new Set(except),
+              drawn: { kind: 'transform', x },
+              places: new Map(),
+              marked,
+              written: new Set(),
+            };
+            sketches.put({
+              id,
+              edit: { kind, target, operation: move(x) },
+              isBeingWritten: marked,
+            });
+          } else if (kind === 'placeVertices') {
+            const vertices = FEATURES.filter(() => random() < 0.4).flatMap((featureId) =>
+              [0, 1, 2]
+                .filter(() => random() < 0.5)
+                .map((index) => ({ featureId, vertex: { ring: 0, index }, position: [x, index] })),
+            );
+            const places = new Map(
+              vertices.map((v) => [`${v.featureId}/${v.vertex.index}`, x] as const),
+            );
+            naive = {
+              id,
+              layers: null,
+              names: new Set(vertices.map((v) => v.featureId)),
+              except: new Set(),
+              drawn: { kind: 'place' },
+              places,
+              marked,
+              written: new Set(),
+            };
+            sketches.put({ id, edit: { kind, vertices }, isBeingWritten: marked });
+          } else {
+            const featureId = pick(FEATURES);
+            naive = {
+              id,
+              layers: null,
+              names: new Set([featureId]),
+              except: new Set(),
+              drawn: { kind: 'update', x },
+              places: new Map(),
+              marked,
+              written: new Set(),
+            };
+            sketches.put({
+              id,
+              edit: { kind, featureId, patch: { properties: { x } } },
+              isBeingWritten: marked,
+            });
+          }
+          // Added again, a sketch keeps its place, and what was written while it stays marked
+          if (before) {
+            if (marked && before.marked) naive.written = before.written;
+            table[table.indexOf(before)] = naive;
+          } else {
+            table.push(naive);
+          }
+        } else if (roll < 0.7) {
+          const at = table.findIndex((entry) => entry.id === id);
+          expect(sketches.remove(id)).toBe(at >= 0);
+          if (at >= 0) table.splice(at, 1);
+        } else if (roll < 0.85) {
+          // A write of the shapes of some features, after a sketch was marked
+          const entry = table.find((sketch) => sketch.id === id);
+          if (entry) entry.marked = true;
+          sketches.markBeingWritten(id);
+          const updated = FEATURES.filter(() => random() < 0.4);
+          sketches.noteChange(changeOf(9, updated));
+          for (const sketch of table) {
+            if (!sketch.marked) continue;
+            for (const featureId of updated) {
+              if (sketch.names.has(featureId) && !sketch.except.has(featureId)) {
+                sketch.written.add(featureId);
+              }
+            }
+          }
+        } else {
+          // A feature made in a layer, after some sketches read it
+          const made_ = `n${made++}`;
+          layers.get('L1')?.push(made_);
+        }
+
+        expect(sketches.list().map((sketch) => sketch.id)).toEqual(table.map((entry) => entry.id));
+        for (const featureId of [...FEATURES, ...Array.from({ length: made }, (_, i) => `n${i}`)]) {
+          let last: NaiveSketch | null = null;
+          for (let i = table.length - 1; i >= 0 && !last; i--) {
+            const entry = table[i];
+            if (entry.names.has(featureId) && !entry.except.has(featureId)) last = entry;
+          }
+          const drawn = last && !last.written.has(featureId) ? last.drawn : null;
+          const edit = sketches.drawnEditOf(featureId);
+          if (drawn === null) {
+            expect(edit, featureId).toBeNull();
+          } else if (drawn.kind === 'transform') {
+            expect(edit, featureId).toEqual({ kind: 'transform', operation: move(drawn.x) });
+          } else if (drawn.kind === 'update') {
+            expect(edit, featureId).toEqual({
+              kind: 'update',
+              patch: { properties: { x: drawn.x } },
+            });
+          } else {
+            // Every vertex placed by the sketches of vertices that name the feature, unwritten,
+            // that of the sketch added last for one vertex
+            const placed = new Map<string, number>();
+            for (const entry of table) {
+              if (entry.written.has(featureId)) continue;
+              for (const [key, x] of entry.places) {
+                if (key.startsWith(`${featureId}/`)) placed.set(key, x);
+              }
+            }
+            expect(edit?.kind, featureId).toBe('placeVertices');
+            const got =
+              edit?.kind === 'placeVertices'
+                ? edit.places.map((place) => [
+                    `${featureId}/${place.vertex.index}`,
+                    place.position[0],
+                  ])
+                : [];
+            expect(new Map(got as [string, number][]), featureId).toEqual(placed);
+            expect(got.length, featureId).toBe(placed.size);
+          }
+        }
+      }
+    });
+  }
+});
+
+describe('a sketch of the features of layers', () => {
+  /** Sketches over layers whose rows are counted each time they are read */
+  function layered() {
+    const layers = new Map<string, string[]>([
+      ['L1', ['a', 'b']],
+      ['L2', ['c']],
+    ]);
+    const reads: string[][] = [];
+    const sketches = new Sketches({
+      captureLayers: (layerIds) => {
+        reads.push([...layerIds.values()]);
+        return makeIdSet([...layerIds.values()].flatMap((id) => layers.get(id) ?? []));
+      },
+    });
+    return { layers, reads, sketches };
+  }
+
+  it('leaves out the features made after it was first added, and those of exceptIds', () => {
+    const { layers, reads, sketches } = layered();
+    sketches.put({
+      id: 's',
+      edit: {
+        kind: 'transform',
+        target: { layerIds: ['L1'], exceptIds: ['b'] },
+        operation: move(1),
+      },
+    });
+    layers.get('L1')?.push('made');
+    // Added again with the same layers, it keeps the features first read
+    sketches.put({
+      id: 's',
+      edit: {
+        kind: 'transform',
+        target: { layerIds: ['L1'], exceptIds: ['b'] },
+        operation: move(2),
+      },
+    });
+
+    expect(sketches.transformOf('a')).toEqual(move(2));
+    expect(sketches.transformOf('b')).toBeNull();
+    expect(sketches.transformOf('made')).toBeNull();
+    expect(reads).toEqual([['L1']]);
+  });
+
+  it('reads the layers again when added again with others', () => {
+    const { layers, reads, sketches } = layered();
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: { layerIds: ['L1'] }, operation: move(1) },
+    });
+    layers.get('L1')?.push('made');
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: { layerIds: ['L1', 'L2'] }, operation: move(1) },
+    });
+
+    expect(sketches.transformOf('made')).toEqual(move(1));
+    expect(sketches.transformOf('c')).toEqual(move(1));
+    expect(reads).toEqual([['L1'], ['L1', 'L2']]);
+  });
+
+  it('draws a feature made after an array or a set of IDs that names it was added', () => {
+    const sketches = new Sketches();
+    sketches.put({ id: 's1', edit: { kind: 'transform', target: ['later'], operation: move(1) } });
+    sketches.put({
+      id: 's2',
+      edit: { kind: 'transform', target: makeIdSet(['later2']), operation: move(2) },
+    });
+
+    expect(sketches.transformOf('later')).toEqual(move(1));
+    expect(sketches.transformOf('later2')).toEqual(move(2));
+  });
+
+  it('reads the features left out again when exceptIds changes', () => {
+    const { sketches } = layered();
+    const target = (exceptIds: readonly string[]) => ({ layerIds: ['L1'], exceptIds });
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: target(['a']), operation: move(1) },
+    });
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: target(['b']), operation: move(1) },
+    });
+
+    expect(sketches.transformOf('a')).toEqual(move(1));
+    expect(sketches.transformOf('b')).toBeNull();
+  });
+});

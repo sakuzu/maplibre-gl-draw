@@ -180,6 +180,9 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** What a step that takes a feature out of the drag returns */
+const TAKEN_OUT = Symbol('taken out');
+
 /** The changes of the random lists, each on a feature drawn at random */
 const STEPS: readonly ((draw: Draw, id: string) => unknown)[] = [
   (draw, id) => draw.features.delete(id),
@@ -202,6 +205,10 @@ const STEPS: readonly ((draw: Draw, id: string) => unknown)[] = [
       layerId: 'la',
       geometry: { type: 'Point', coordinates: [0.5, 0.5] },
     }),
+  (draw, id) => {
+    draw.drag.remove([id]);
+    return TAKEN_OUT;
+  },
 ];
 
 /** Whether a feature is there and not locked, by itself, its group or its layer */
@@ -230,16 +237,18 @@ describe('the features a drag changes after random changes of its rows', () => {
           now = featureIds.toArray();
         });
         drag.start(at);
+        // The features taken out of the drag
+        const out = new Set<string>();
         const all = Array.from({ length: size }, (_, i) => `p${i}`).filter((id) => id !== 'p0');
         for (let step = 0; step < 6; step++) {
           const id = all[Math.floor(random() * all.length)];
           try {
-            STEPS[Math.floor(random() * STEPS.length)](draw, id);
+            if (STEPS[Math.floor(random() * STEPS.length)](draw, id) === TAKEN_OUT) out.add(id);
           } catch {
             // A change refused (a feature already deleted) changes nothing
           }
           drag.move([at[0] + (step + 1) / 1000, at[1]]);
-          const expected = started.filter((id) => free(draw, id));
+          const expected = started.filter((id) => free(draw, id) && !out.has(id));
           if (expected.length === 0) break;
           expect([...now].sort(), `after the change ${step + 1}`).toEqual([...expected].sort());
         }
