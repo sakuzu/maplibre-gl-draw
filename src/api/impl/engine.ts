@@ -47,7 +47,6 @@ import { attachSlotLayers } from '../../view/layer/attach.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import { createCustomLayer } from '../../view/layer/index.js';
 import { createDrawnShapes, type DrawnShapes } from '../../view/sketch/drawn-shapes.js';
-import { selectedMembersOf } from '../../view/sketch/selected-members.js';
 import { Sketches } from '../../view/sketch/sketches.js';
 import {
   DEFAULT_VIEWPORT_EXPANSION_FACTOR,
@@ -219,8 +218,7 @@ export function createEngine(
   const edits = createBulkEdits(store, context.exposedStore);
   // The sketches of the instance (features drawn moved without the document changing), and the
   // shapes as they are drawn with them, which the drawing reads
-  const members = selectedMembersOf(store);
-  const sketches = new Sketches(members);
+  const sketches = new Sketches();
   // The feature types of the instance, read once a feature is moved or drawn moved (after the
   // extensions are made)
   let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
@@ -240,7 +238,7 @@ export function createEngine(
     isRowLocked: (ref) => store.isRowLocked(ref),
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
-    membersOf: members,
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
     featureOf: (id) => store.getFeature(id),
     indexedBoxOf: (feature) => spatialIndex.boxOfFeature(feature),
     counts: workCountsOf(context.exposedStore),

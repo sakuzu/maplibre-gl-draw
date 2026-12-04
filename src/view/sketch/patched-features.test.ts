@@ -22,7 +22,6 @@ import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
 import { builtInFields, createTestEdits } from '../../test-utils.js';
 import { createDrawnShapes } from './drawn-shapes.js';
-import { selectedMembersOf } from './selected-members.js';
 import { Sketches } from './sketches.js';
 
 const LAYER = 'l1';
@@ -76,15 +75,14 @@ function documentOf() {
   for (const f of [LINE, CIRCLE]) store.createFeature(structuredClone(f));
   const reader = drawnRowsOf(store.getTables());
   if (!reader) throw new Error('the document has no rows');
-  const members = selectedMembersOf(store);
-  const sketches = new Sketches(members);
+  const sketches = new Sketches();
   const shapes = createDrawnShapes({
     sketches,
     fieldsOf: builtInFields,
     isRowLocked: (ref) => store.isRowLocked(ref),
     isFeatureLocked: (f) => isFeatureLocked(f, store),
     rowOf: (id) => store.getTables().getRowRef(id),
-    membersOf: members,
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
     featureOf: (id) => store.getFeature(id),
     indexedBoxOf: (f) => getBoundingBox(f),
   });

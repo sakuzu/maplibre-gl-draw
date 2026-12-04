@@ -17,11 +17,9 @@
  *   operation that writes it updated is drawn as the document holds it, so that it neither moves
  *   twice nor goes back while the parts of the write arrive. What was written is read from the
  *   changes of the document (`noteChange`), and nothing else.
- * - The features are named by a set of IDs, or by a selection of this client (its features, the
- *   members of its groups or the features of its layers, as the document holds them when they are
- *   read): no copy per feature is made of them, and a sketch added again with the same target
- *   reads nothing of it. Which features a group or a layer holds is read from the document
- *   (`SketchMembers`); nothing else of the document is read here.
+ * - The features are named by a set of IDs, or by an array of IDs: a set is kept as it is given
+ *   (the select mode gives the set of the rows its drag started with), and a sketch added again
+ *   with the same target reads nothing of it. Nothing of the document is read here.
  *
  * - A sketch of vertices places vertices of features (`placeVertices`): its features are those
  *   its placements name. When the sketch added last that names a feature places vertices, every
@@ -30,54 +28,39 @@
  * - A sketch of a patch draws one feature with a patch put over it (`update`), as
  *   `features.update` would write it, on the feature the document holds at every draw.
  *
- * The listeners are told the features whose drawing changed, each time a sketch is added,
- * replaced or removed, and whether their shapes may have changed (a vertex added drawn, or no
- * longer drawn, or a geometry a patch gives).
+ * The listeners are told the targets whose drawing changed (`HeldTarget`: the sets themselves, so
+ * that a listener reads the rows of a set of rows without an ID read), each time a sketch is
+ * added, replaced or removed, and whether their shapes may have changed (a vertex added drawn, or
+ * no longer drawn, or a geometry a patch gives).
  *
  * @internal
  */
 
 import type { FeaturePatch, IdSet } from '../../api/model.js';
-import type { Selection, TransformOperation } from '../../shared/types/model.js';
+import type { TransformOperation } from '../../shared/types/model.js';
+import { idSetView } from '../../shared/utils/id-set-view.js';
 import type { VertexPlace, VertexPlacement } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { type Given, kindOf, type ReadSketch } from './sketch-kinds.js';
 
 /**
- * The features a selection of this client names, as the drag of the select mode moves them: the
- * selection read when the drag started (the same value its write is given)
+ * The features a sketch draws: IDs, or a set of IDs
  *
  * @internal
  */
-export interface SelectedTarget {
-  readonly selected: Selection;
+export type SketchTarget = readonly string[] | IdSet;
+
+/**
+ * Features whose drawing changed, as a sketch holds them: the set of its target (the set given,
+ * or the set read of an array of IDs), but those of `except`
+ *
+ * @internal
+ */
+export interface HeldTarget {
+  readonly set: IdSet;
+  /** The features of the set left out (null for none) */
+  readonly except: IdSet | null;
 }
-
-/**
- * The features a sketch draws: IDs, a set of IDs, or those of a selection
- *
- * @internal
- */
-export type SketchTarget = readonly string[] | IdSet | SelectedTarget;
-
-/**
- * The IDs of a target, read as a set: whether one is there, and the IDs one at a time
- *
- * @internal
- */
-export type TargetSet = Pick<IdSet, 'has' | 'iterate'>;
-
-/**
- * What reads the features of groups or of layers from the document, as a set: a feature is one
- * of them by its place now, and they are listed when they are iterated
- *
- * @param type - Whether `ids` are those of groups or of layers
- * @internal
- */
-export type SketchMembers = (
-  type: 'group' | 'layer',
-  ids: Pick<IdSet, 'has' | 'iterate'>,
-) => TargetSet;
 
 /**
  * How a sketch draws its features: moved, turned or scaled as the operation says, as
@@ -155,7 +138,7 @@ interface Entry {
   /** The placements of a sketch of vertices, by their features (null for another sketch) */
   places: ReadonlyMap<string, readonly VertexPlace[]> | null;
   /** The IDs of the target */
-  ids: TargetSet;
+  ids: IdSet;
   /** The number of the operation whose changes write it (none for none) */
   writtenBy: number | undefined;
   /** The features the changes of that operation updated since the sketch was marked */
@@ -163,12 +146,12 @@ interface Entry {
 }
 
 /**
- * Who is told the features whose drawing changed, and whether their shapes may have changed (the
+ * Who is told the targets whose drawing changed, and whether their shapes may have changed (the
  * number of their positions: a vertex added drawn, or no longer drawn)
  *
  * @internal
  */
-export type SketchesListener = (features: Iterable<string>, reshaped: boolean) => void;
+export type SketchesListener = (targets: readonly HeldTarget[], reshaped: boolean) => void;
 
 /**
  * Whether a sketch may draw shapes of another number of positions: a vertex added, or a geometry
@@ -188,17 +171,6 @@ function samePlace(a: VertexPlace, b: VertexPlace): boolean {
   );
 }
 
-/** The IDs of two sets, each once */
-function* bothOf(a: TargetSet, b: TargetSet): IterableIterator<string> {
-  yield* a.iterate();
-  for (const id of b.iterate()) if (!a.has(id)) yield id;
-}
-
-/** The IDs of a set but those of another */
-function* exceptOf(ids: TargetSet, except: ReadonlySet<string>): IterableIterator<string> {
-  for (const id of ids.iterate()) if (!except.has(id)) yield id;
-}
-
 /**
  * The sketches of one instance
  *
@@ -208,14 +180,7 @@ export class Sketches {
   /** The sketches, in the order they were added */
   readonly #entries: Entry[] = [];
   readonly #listeners = new Set<SketchesListener>();
-  /** What reads the members of the groups and the layers a target selects */
-  readonly #members: SketchMembers;
   #revision = 0;
-
-  /** @param members - What reads the features of the groups and the layers of a selection */
-  constructor(members: SketchMembers) {
-    this.#members = members;
-  }
 
   /** Changes with every change of what the sketches draw */
   get revision(): number {
@@ -250,7 +215,11 @@ export class Sketches {
    * marked as being written
    */
   put(input: SketchInput): Sketch {
-    const sketch: Sketch = { id: input.id, edit: input.edit, isBeingWritten: false };
+    const sketch: Sketch = {
+      id: input.id,
+      edit: input.edit,
+      isBeingWritten: false,
+    };
     const kind = kindOf(input.edit);
     const given = kind.given(input.edit);
     const entry = this.#entryOf(input.id);
@@ -263,7 +232,7 @@ export class Sketches {
         writtenBy: input.writtenBy,
         written: new Set(),
       });
-      this.#changed(() => read.ids.iterate(), reshapes(input.edit));
+      this.#changed([{ set: read.ids, except: null }], reshapes(input.edit));
       return sketch;
     }
     const before = entry.ids;
@@ -278,7 +247,15 @@ export class Sketches {
     entry.writtenBy = input.writtenBy;
     entry.written.clear();
     const after = entry.ids;
-    this.#changed(() => (before === after ? before.iterate() : bothOf(before, after)), reshaped);
+    this.#changed(
+      before === after
+        ? [{ set: after, except: null }]
+        : [
+            { set: before, except: null },
+            { set: after, except: null },
+          ],
+      reshaped,
+    );
     return sketch;
   }
 
@@ -292,7 +269,7 @@ export class Sketches {
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
     // The features written since the mark are drawn as the document holds them already
-    this.#changed(() => exceptOf(entry.ids, entry.written), reshapes(entry.sketch.edit));
+    this.#changed([Sketches.#heldOf(entry)], reshapes(entry.sketch.edit));
     return true;
   }
 
@@ -391,6 +368,19 @@ export class Sketches {
   }
 
   /**
+   * The targets of the sketches as they hold them, those the write of each wrote left out: what a
+   * change that may change how any of their features is drawn tells
+   */
+  held(): HeldTarget[] {
+    return this.#entries.map((entry) => Sketches.#heldOf(entry));
+  }
+
+  /** The target of a sketch as it holds it: its set, but the features its write wrote */
+  static #heldOf({ ids, written }: Entry): HeldTarget {
+    return { set: ids, except: written.size === 0 ? null : idSetView(written) };
+  }
+
+  /**
    * The features the sketches name, each once (with the last sketch that names it), read from
    * their sets as they are iterated
    */
@@ -432,14 +422,12 @@ export class Sketches {
 
   /** The IDs of the features an edit draws, and its placements by their features */
   #read(edit: SketchEdit): ReadSketch {
-    return kindOf(edit).read(edit, this.#members);
+    return kindOf(edit).read(edit);
   }
 
-  /** Tells the listeners the features `features` lists (read anew by each, no copy is made) */
-  #changed(features: () => Iterator<string>, reshaped: boolean): void {
+  /** Tells the listeners the targets whose drawing changed (the sets themselves, not copied) */
+  #changed(targets: readonly HeldTarget[], reshaped: boolean): void {
     this.#revision++;
-    if (this.#listeners.size === 0) return;
-    const ids: Iterable<string> = { [Symbol.iterator]: features };
-    for (const listener of this.#listeners) listener(ids, reshaped);
+    for (const listener of this.#listeners) listener(targets, reshaped);
   }
 }

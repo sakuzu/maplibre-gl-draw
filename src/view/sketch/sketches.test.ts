@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeIdSet } from '../../api/impl/id-set.js';
 import type { TransformOperation } from '../../shared/types/model.js';
-import { NO_LOCKS } from '../../test-utils.js';
+import { idsOfTargets } from '../../test-utils.js';
 import { Sketches } from './sketches.js';
 
 const move = (x: number): TransformOperation => ({ kind: 'translate', from: [0, 0], to: [x, 0] });
@@ -17,13 +17,13 @@ const move = (x: number): TransformOperation => ({ kind: 'translate', from: [0, 
 /** The features each change told, in order */
 function told(sketches: Sketches): string[][] {
   const out: string[][] = [];
-  sketches.subscribe((features) => out.push([...features]));
+  sketches.subscribe((targets) => out.push(idsOfTargets(targets)));
   return out;
 }
 
 describe('the sketches', () => {
   it('draw a feature with the sketch added last that names it', () => {
-    const sketches = new Sketches(NO_LOCKS.membersOf);
+    const sketches = new Sketches();
     sketches.put({ id: 's1', edit: { kind: 'transform', target: ['a', 'b'], operation: move(1) } });
     sketches.put({ id: 's2', edit: { kind: 'transform', target: ['b'], operation: move(2) } });
 
@@ -33,7 +33,7 @@ describe('the sketches', () => {
   });
 
   it('keep the place of a sketch added again with its ID', () => {
-    const sketches = new Sketches(NO_LOCKS.membersOf);
+    const sketches = new Sketches();
     sketches.put({ id: 's1', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
     sketches.put({ id: 's2', edit: { kind: 'transform', target: ['a'], operation: move(2) } });
     sketches.put({ id: 's1', edit: { kind: 'transform', target: ['a'], operation: move(3) } });
@@ -43,7 +43,7 @@ describe('the sketches', () => {
   });
 
   it('take a set of IDs as their target', () => {
-    const sketches = new Sketches(NO_LOCKS.membersOf);
+    const sketches = new Sketches();
     const target = makeIdSet(['a', 'b']);
     sketches.put({ id: 's', edit: { kind: 'transform', target, operation: move(1) } });
 
@@ -53,7 +53,7 @@ describe('the sketches', () => {
   });
 
   it('tell the features whose drawing changed, those of the target before included', () => {
-    const sketches = new Sketches(NO_LOCKS.membersOf);
+    const sketches = new Sketches();
     const changes = told(sketches);
     const target = ['a', 'b'];
     sketches.put({ id: 's', edit: { kind: 'transform', target, operation: move(1) } });
@@ -72,7 +72,7 @@ describe('the sketches', () => {
   });
 
   it('draw a feature a change of the operation that writes them updated as the document holds it, once marked', () => {
-    const sketches = new Sketches(NO_LOCKS.membersOf);
+    const sketches = new Sketches();
     sketches.put({
       id: 's',
       edit: { kind: 'transform', target: ['a', 'b'], operation: move(1) },
@@ -99,7 +99,7 @@ describe('the sketches', () => {
   });
 
   it('change their revision with every change of what they draw', () => {
-    const sketches = new Sketches(NO_LOCKS.membersOf);
+    const sketches = new Sketches();
     const before = sketches.revision;
     sketches.put({
       id: 's',

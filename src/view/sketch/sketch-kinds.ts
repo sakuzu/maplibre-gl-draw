@@ -33,6 +33,7 @@ import {
   withField,
 } from '../../shared/transform-fields.js';
 import { patchUpdates } from '../../shared/utils/feature-patch.js';
+import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import {
   placeVertices,
   type VertexPlace,
@@ -47,14 +48,7 @@ import {
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
 import type { Feature, TransformOperation } from '../../store/types.js';
-import type {
-  DrawnEdit,
-  SelectedTarget,
-  SketchEdit,
-  SketchMembers,
-  SketchTarget,
-  TargetSet,
-} from './sketches.js';
+import type { DrawnEdit, SketchEdit, SketchTarget } from './sketches.js';
 
 /**
  * A shape moved by an operation with the built-in computation: the positions moved, and the
@@ -256,7 +250,7 @@ export type Given = SketchTarget | readonly VertexPlacement[] | string;
 /** What is read of a sketch when it is added: the IDs it names, and its placements by feature */
 export interface ReadSketch {
   /** The IDs of the features it names */
-  readonly ids: TargetSet;
+  readonly ids: IdSet;
   /** The placements of a sketch of vertices, by their features (null for another sketch) */
   readonly places: ReadonlyMap<string, readonly VertexPlace[]> | null;
 }
@@ -298,7 +292,7 @@ export interface SketchKind<E extends SketchEdit, D extends DrawnEdit> {
   /** Whether it may draw shapes of another number of positions */
   reshapes(edit: E): boolean;
   /** The IDs it names, and its placements */
-  read(edit: E, members: SketchMembers): ReadSketch;
+  read(edit: E): ReadSketch;
   /**
    * How a feature it names is drawn, when it is the sketch added last that names it
    *
@@ -315,26 +309,9 @@ export interface SketchKind<E extends SketchEdit, D extends DrawnEdit> {
   indexedBox(at: RowAt, out: Float64Array, drawn: D, tools: RowTools): boolean;
 }
 
-/** No feature */
-const NO_FEATURES: TargetSet = Object.freeze({
-  has: () => false,
-  iterate: () => [][Symbol.iterator](),
-});
-
-/**
- * The IDs of a target as a set: the set given, a set of the IDs of an array, the set of the
- * features of a selection of features, or the members `members` reads of its groups or its layers
- */
-function setOf(target: SketchTarget, members: SketchMembers): TargetSet {
-  if (Array.isArray(target)) {
-    const ids = new Set(target as readonly string[]);
-    return { has: (id) => ids.has(id), iterate: () => ids.values() };
-  }
-  if (!('selected' in target)) return target as IdSet;
-  const { selected } = target as SelectedTarget;
-  if (selected.type === 'feature') return selected.ids;
-  if (selected.type === null) return NO_FEATURES;
-  return members(selected.type, selected.ids);
+/** The IDs of a target as a set: the set given, or a set of the IDs of an array */
+function setOf(target: SketchTarget): IdSet {
+  return Array.isArray(target) ? idSetOfIds(target as readonly string[]) : (target as IdSet);
 }
 
 /** The placements of a sketch of vertices by their features */
@@ -369,7 +346,9 @@ const TRANSFORM = Object.freeze<
 >({
   given: (edit) => edit.target,
   reshapes: () => false,
-  read: (edit, members) => ({ ids: setOf(edit.target, members), places: null }),
+  // A set given is kept as it is (the features it names are read when it is read); an array is
+  // read as a set of its IDs
+  read: (edit) => ({ ids: setOf(edit.target), places: null }),
   drawnEdit: (edit) => ({ kind: 'transform', operation: edit.operation }),
   feature: (feature, drawn, fieldsOf, counts) =>
     movedFeature(feature, drawn.operation, fieldsOf(feature.type, feature.id), counts),
@@ -400,9 +379,12 @@ const PLACEMENT = Object.freeze<
   reshapes: (edit) => edit.vertices.some((placement) => placement.added),
   read(edit) {
     const places = placesByFeature(edit.vertices);
-    return { ids: { has: (id) => places.has(id), iterate: () => places.keys() }, places };
+    return { ids: idSetOfIds(places.keys()), places };
   },
-  drawnEdit: (_edit, placesOf) => ({ kind: 'placeVertices', places: placesOf() }),
+  drawnEdit: (_edit, placesOf) => ({
+    kind: 'placeVertices',
+    places: placesOf(),
+  }),
   feature: (feature, drawn, _fieldsOf, counts) => placedFeature(feature, drawn.places, counts),
   geometry: (_at, geometry, drawn, tools) =>
     placedRowGeometry(geometry, drawn.places, tools.counts),
@@ -425,10 +407,7 @@ const UPDATE = Object.freeze<SketchKind<UpdateEdit, Extract<DrawnEdit, { kind: '
   reshapes: (edit) => edit.patch.geometry !== undefined,
   read(edit) {
     const { featureId } = edit;
-    return {
-      ids: { has: (id) => id === featureId, iterate: () => [featureId][Symbol.iterator]() },
-      places: null,
-    };
+    return { ids: idSetOfIds([featureId]), places: null };
   },
   drawnEdit: (edit) => ({ kind: 'update', patch: edit.patch }),
   feature: (feature, drawn, _fieldsOf, counts) => patchedFeature(feature, drawn.patch, counts),

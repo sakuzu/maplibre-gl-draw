@@ -4,8 +4,8 @@
 /**
  * The features of groups or of layers (those of a selection), read from the document: the one
  * place this is decided, which the reading of the selection of this client
- * (`getSelectedFeatureIdSet`), the sketches and the shapes as they are drawn read. No array of
- * the IDs of all of them is made, and no feature.
+ * (`getSelectedFeatureIdSet`) and the rows a drag of the selection starts with (`memberRunsOf`)
+ * read. No array of the IDs of all of them is made, and no feature.
  *
  * - A feature is one of them by its place now (its group, or its layer when that layer is
  *   there), read from its row.
@@ -23,7 +23,6 @@
 
 import type { IdSet } from '../../api/model.js';
 import type { InstanceDocument, LayerRun } from '../../store/document-access.js';
-import type { SketchMembers, TargetSet } from './sketches.js';
 
 /**
  * What the members are read from: the place of a feature, the groups and the layers, their
@@ -191,14 +190,4 @@ export function memberRunsOf(
     at += rows.length;
   }
   return { refs, runs };
-}
-
-/**
- * Makes what the sketches and the shapes as they are drawn read the features of groups or of
- * layers with
- *
- * @internal
- */
-export function selectedMembersOf(document: MembersDocument): SketchMembers {
-  return (type, ids): TargetSet => membersOf(document, type, ids);
 }

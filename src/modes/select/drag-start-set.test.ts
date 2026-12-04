@@ -173,3 +173,47 @@ describe('the features drawn moved, told and written by a drag of the selection'
     }
   }
 });
+
+describe('the selection a drag of the selection starts with', () => {
+  // The drags above start with one kind of selection each: a selection holds features, groups or
+  // layers, never a mix of them. Every way to mix them is tried, and each is refused
+  const IDS = { feature: 'p1', group: 'g1', layer: 'la' } as const;
+  type Kind = keyof typeof IDS;
+  for (const held of Object.keys(IDS) as Kind[]) {
+    for (const added of Object.keys(IDS) as Kind[]) {
+      if (added === held) continue;
+      it(`of the kind ${held} takes no ${added}`, () => {
+        const instance = createCountedInstance();
+        const { draw } = instance;
+        try {
+          fillDragRowDocument(draw, SIZE);
+          draw.selection.set(held, [held === 'feature' ? 'p2' : IDS[held]]);
+          const before = draw.selection.get();
+          expect(() => draw.selection.add([IDS[added]])).toThrow(
+            expect.objectContaining({ code: 'notFound' }),
+          );
+          const after = draw.selection.get();
+          expect(after.type).toBe(held);
+          expect(after.ids.toArray()).toEqual(before.ids.toArray());
+        } finally {
+          draw.destroy();
+        }
+      });
+    }
+  }
+
+  it('of the features of layers holds features, not the layers', () => {
+    const instance = createCountedInstance();
+    const { draw } = instance;
+    try {
+      fillDragRowDocument(draw, SIZE);
+      draw.selection.set('feature', { layerIds: ['la'] });
+      expect(draw.selection.get().type).toBe('feature');
+      expect(() => draw.selection.set('layer', { layerIds: ['la'] })).toThrow(
+        expect.objectContaining({ code: 'invalidInput' }),
+      );
+    } finally {
+      draw.destroy();
+    }
+  });
+});

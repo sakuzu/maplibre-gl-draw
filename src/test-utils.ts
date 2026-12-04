@@ -98,8 +98,7 @@ import type {
   SelectionType as StoreSelectionType,
 } from './store/types.js';
 import { createDrawnShapes } from './view/sketch/drawn-shapes.js';
-import { selectedMembersOf } from './view/sketch/selected-members.js';
-import { Sketches } from './view/sketch/sketches.js';
+import { type HeldTarget, Sketches } from './view/sketch/sketches.js';
 import type { TerrainContext } from './view/terrain/context.js';
 import type { HandleHitResult } from './view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from './view/ui/helper.js';
@@ -310,8 +309,7 @@ export function testFeatureBulk(edits: BulkEdits) {
  */
 export function selectDragParts(store: InstanceDocument, rows: RowStore) {
   const bulkEdits = createBulkEdits(store, rows);
-  const members = selectedMembersOf(store);
-  const sketches = new Sketches(members);
+  const sketches = new Sketches();
   // The shapes as they are drawn, with the locks of the document
   const drawn = createDrawnShapes({
     sketches,
@@ -319,7 +317,7 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
     isRowLocked: (ref) => store.isRowLocked(ref),
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
-    membersOf: members,
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
     featureOf: (id) => store.getFeature(id),
     indexedBoxOf: (feature) => getBoundingBox(feature),
   });
@@ -350,17 +348,38 @@ export const NO_LOCKS = Object.freeze({
   isRowLocked: (): boolean => false,
   isFeatureLocked: (): boolean => false,
   rowOf: (): number | undefined => undefined,
-  membersOf: () => ({ has: () => false, iterate: () => [][Symbol.iterator]() }),
+  rowsOf: (): Int32Array => new Int32Array(0),
   featureOf: (): Feature | undefined => undefined,
   indexedBoxOf: (feature: Feature) => getBoundingBox(feature),
 });
 
 /**
- * The shapes as they are drawn with the sketches given, for the features of the built-in types
- * (no feature type registered), none of them locked
+ * The IDs of the features of targets a sketch or a lock told, in order, each once: those of each
+ * set but those it leaves out
  */
-export function testDrawnShapes(sketches = new Sketches(NO_LOCKS.membersOf)) {
-  return createDrawnShapes({ sketches, fieldsOf: builtInFields, ...NO_LOCKS });
+export function idsOfTargets(targets: readonly HeldTarget[]): string[] {
+  const out = new Set<string>();
+  for (const { set, except } of targets) {
+    for (const id of set.iterate()) if (!except?.has(id)) out.add(id);
+  }
+  return [...out];
+}
+
+/**
+ * The shapes as they are drawn with the sketches given, for the features of the built-in types
+ * (no feature type registered), none of them locked: the rows of a set read from the document
+ * given (none without it)
+ */
+export function testDrawnShapes(
+  sketches = new Sketches(),
+  document?: Pick<InstanceDocument, 'rowsOfFeatureSet'>,
+) {
+  return createDrawnShapes({
+    sketches,
+    fieldsOf: builtInFields,
+    ...NO_LOCKS,
+    ...(document && { rowsOf: (ids: IdSet) => document.rowsOfFeatureSet(ids) }),
+  });
 }
 
 /**

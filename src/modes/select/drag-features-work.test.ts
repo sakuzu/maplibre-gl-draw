@@ -6,13 +6,21 @@
  *
  * - When it starts, the drag copies the references of the rows of the layer once, into the one
  *   set it makes of them, and makes no feature and no array of IDs
- * - While the pointer moves, it makes no set: each drag.changed carries the set drag.started gave
+ * - While the pointer moves, it makes no set and reads no ID: each drag.changed carries the set
+ *   drag.started gave, and its sketch tells the drawing the set itself
+ * - The IDs read are counted by the counting Store under the instance (each method of the Store
+ *   and of its tables the instance calls), not by spies on the objects it wraps
  */
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IdSet } from '../../api/model.js';
 import type { InstanceDocument } from '../../store/document-access.js';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  type StoreWork,
+} from '../../test-utils.js';
 
 /** The number of points of the layer */
 const SIZE = 100_000;
@@ -34,15 +42,14 @@ interface Made {
  * rows), and the calls of the entries of the document that make a set of features, a feature or
  * the IDs of rows
  */
-function madeDuring(store: InstanceDocument, fn: () => void): Made {
+function madeDuring(store: InstanceDocument, work: StoreWork, fn: () => void): Made {
   const spies = (names: readonly string[], on: object = store) =>
     names.map((name) => vi.spyOn(on as Record<string, () => unknown>, name));
   const sets = spies(['featureSetOfRows', 'featureSetOf', 'shownFeatureSetOf']);
   const features = spies(['getFeature', 'listFeatures', 'listFeaturesInOrder', 'iterateFeatures']);
-  const ids = [
-    ...spies(['listGroupFeatureIds', 'findFeatureIdsInBox']),
-    ...spies(['getRowId'], store.getTables()),
-  ];
+  const ids = spies(['listGroupFeatureIds', 'findFeatureIdsInBox']);
+  const rowIds = () => work.calls.get('getRowId') ?? 0;
+  const rowIdsBefore = rowIds();
   const Int32 = globalThis.Int32Array;
   const { slice } = Int32.prototype;
   const from = Int32.from.bind(Int32);
@@ -68,7 +75,12 @@ function madeDuring(store: InstanceDocument, fn: () => void): Made {
   }
   const calls = (list: { mock: { calls: unknown[] } }[]) =>
     list.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
-  const made = { arrays, sets: calls(sets), features: calls(features), ids: calls(ids) };
+  const made = {
+    arrays,
+    sets: calls(sets),
+    features: calls(features),
+    ids: calls(ids) + rowIds() - rowIdsBefore,
+  };
   vi.restoreAllMocks();
   return made;
 }
@@ -100,8 +112,8 @@ describe('the set of features a drag of a layer of 100,000 points names', () => 
     });
     const store = instance.engine.context.store;
     const drag = createSyntheticDrag(instance.engine);
-    start = madeDuring(store, () => drag.start(at));
-    moves = madeDuring(store, () => {
+    start = madeDuring(store, instance.storeWork, () => drag.start(at));
+    moves = madeDuring(store, instance.storeWork, () => {
       for (let i = 1; i <= 100; i++) drag.move([at[0] + i / 1000, at[1]]);
     });
     drag.end([at[0] + 0.1, at[1]]);

@@ -10,6 +10,7 @@
  *   one layer of its rows come from the reading of the selection, and their locks are read once a
  *   run); a drag of features named by their IDs reads the layer of each row once, as many reads of
  *   one row as there are features, and no ID
+ * - Over the moves of the pointer, whatever the selection, it reads no ID and no row one by one
  * - After each change of the list of the changes that may change its rows, whatever the selection,
  *   the reads the drag adds do not grow with the rows (the same at twice the rows): it reads no ID
  *   and no row one by one, but the rows a restore brings back. The reads it adds are those of the
@@ -141,6 +142,18 @@ describe('the reads of the rows a drag of the selection starts with', () => {
       expect(start.ids).toBe(0);
       // The layer of each row, read once, for a selection of features by their IDs
       expect(start.rows).toBe(selection === 'features by their IDs' ? SIZE - 1 : 0);
+    });
+
+    it(`of ${selection}, over 100 moves of the pointer`, async () => {
+      const { draw, reads, at, drag } = scene(selection, SIZE);
+      drag.start(at);
+      const moves = await readsDuring(reads, () => {
+        for (let i = 1; i <= 100; i++) drag.move([at[0] + i / 1000, at[1]]);
+      });
+      drag.end([at[0] + 0.2, at[1]]);
+      draw.destroy();
+      // Its sketch names the set it started with, which the drawing reads the rows of as they are
+      expect(moves).toEqual({ ids: 0, rows: 0 });
     });
 
     for (const change of Object.keys(DRAG_ROW_CHANGES) as DragRowChange[]) {

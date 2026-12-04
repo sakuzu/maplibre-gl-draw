@@ -29,9 +29,10 @@
  * When a sketch changes, and when a change of the document may lock or unlock features a sketch
  * names (it updates one of them, which may take its own lock or move to or out of a locked group
  * or layer, or it locks or unlocks a group or a layer of them; read from the changes of the
- * document given to `readChange` after the sketches read them), the features whose drawing
- * changed are told once (`subscribe`); the
- * reader of the rows as drawn tells them to the listeners of the rows written in place, as rows
+ * document given to `readChange` after the sketches read them), the targets whose drawing changed
+ * are told once (`subscribe`), as the sketches hold them (`HeldTarget`: a set of rows is told as
+ * it is, and its rows are read without an ID read; a lock of a group or of a layer tells every
+ * target, so that its members are not listed); the reader of the rows as drawn tells them to the listeners of the rows written in place, as rows
  * whose positions were written, so that the drawing takes them on the path of the rows the
  * document writes in place. Nothing is told per kind of drag. The chunks of the groups of a next
  * version are built before it is swapped in: once it is, the rows of them a sketch draws are told
@@ -40,8 +41,9 @@
  * @internal
  */
 
-import type { FeaturePatch } from '../../api/model.js';
+import type { FeaturePatch, IdSet } from '../../api/model.js';
 import type { Fields, FieldsResolver } from '../../shared/transform-fields.js';
+import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import { setView } from '../../shared/utils/set-view.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import {
@@ -55,7 +57,7 @@ import {
 } from '../../store/built-in/drawn-rows.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { kindOf, type Moved, moveShape, type RowAt, type RowTools } from './sketch-kinds.js';
-import type { DrawnEdit, Sketches, SketchMembers } from './sketches.js';
+import type { DrawnEdit, HeldTarget, Sketches } from './sketches.js';
 
 /**
  * The shapes as they are drawn, for one instance
@@ -85,10 +87,10 @@ export interface DrawnShapes {
    */
   placed(): Iterable<string>;
   /**
-   * Tells `listener` the features whose drawing a sketch changed, and whether their shapes may
-   * have changed (the number of their positions)
+   * Tells `listener` the targets whose drawing a sketch or a lock changed, and whether their shapes
+   * may have changed (the number of their positions)
    */
-  subscribe(listener: (features: Iterable<string>, reshaped: boolean) => void): () => void;
+  subscribe(listener: ShapesListener): () => void;
   /**
    * Reads a change of the document, once the sketches have read what their writes wrote in it
    * (`connectSketchWrites` calls both, in this order): the features a sketch names whose locks it
@@ -97,6 +99,13 @@ export interface DrawnShapes {
    */
   readChange(change: StoreChange): void;
 }
+
+/**
+ * Who is told the targets whose drawing changed, and whether their shapes may have changed
+ *
+ * @internal
+ */
+export type ShapesListener = (targets: readonly HeldTarget[], reshaped: boolean) => void;
 
 /**
  * What the shapes as they are drawn read
@@ -116,8 +125,11 @@ export interface DrawnShapesDeps {
   readonly isFeatureLocked: (feature: Feature) => boolean;
   /** The reference of the row of a feature (undefined for none) */
   readonly rowOf: (id: string) => number | undefined;
-  /** The features of groups or of layers, read from the document */
-  readonly membersOf: SketchMembers;
+  /**
+   * The references of the rows of the features of a set, in its order (`rowsOfFeatureSet`: a set of
+   * rows the document made is read without an ID read)
+   */
+  readonly rowsOf: (ids: IdSet) => Int32Array;
   /** A feature as the document holds it (undefined for none) */
   readonly featureOf: (id: string) => Feature | undefined;
   /**
@@ -164,72 +176,58 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const { sketches, fieldsOf, counts, isRowLocked, isFeatureLocked, rowOf } = deps;
   /** The features as drawn, kept while the sketches draw as they did */
   const drawnFeatures = new WeakMap<Feature, { revision: number; feature: Feature }>();
-  /** Who is told the features whose drawing changed */
-  const listeners = new Set<(features: Iterable<string>, reshaped: boolean) => void>();
+  /** Who is told the targets whose drawing changed */
+  const listeners = new Set<ShapesListener>();
   /** Stops listening to the sketches (null while no one listens) */
   let stopListening: (() => void) | null = null;
   /** Changes with every change of the document that may change the locks of what they name */
   let lockChanges = 0;
 
-  /** Tells the listeners the features `features` lists (read anew by each, no copy is made) */
-  const told = (features: () => Iterator<string>, reshaped: boolean): void => {
-    const ids: Iterable<string> = { [Symbol.iterator]: features };
-    for (const listener of listeners) listener(ids, reshaped);
+  /** Tells the listeners the targets whose drawing changed (the sets themselves, not copied) */
+  const told = (targets: readonly HeldTarget[], reshaped: boolean): void => {
+    for (const listener of listeners) listener(targets, reshaped);
   };
 
   /**
-   * The features a sketch names (and its write did not write) whose locks a change of the
-   * document may have changed: every feature it updated (its own lock, or its group or its layer
-   * it was moved to or out of), and the features of the groups and of the layers it locked or
-   * unlocked
+   * The targets whose features a change of the document may have locked or unlocked: every
+   * target, for a lock of a group or of a layer changed (so that their members are not listed);
+   * the features a sketch draws that it updated otherwise (their own locks, or the group or the
+   * layer they were moved to or out of), as one set; none when it changed neither
    */
-  function* lockedBy(change: StoreChange): IterableIterator<string> {
-    for (const { id } of change.features?.updated ?? []) {
-      if (sketches.draws(id)) yield id;
-    }
-    for (const { id, group, previous } of change.groups?.updated ?? []) {
-      if (group.locked !== previous.locked) yield* namedOf('group', id);
-    }
-    for (const { id, layer, previous } of change.layers?.updated ?? []) {
-      if (layer.locked !== previous.locked) yield* namedOf('layer', id);
-    }
-  }
-
-  /** The features of a group or of a layer a sketch names */
-  function* namedOf(type: 'group' | 'layer', id: string): IterableIterator<string> {
-    const members = deps.membersOf(type, {
-      has: (other) => other === id,
-      iterate: () => [id][Symbol.iterator](),
-    });
-    for (const feature of members.iterate()) if (sketches.draws(feature)) yield feature;
-  }
+  const lockTargetsOf = (change: StoreChange): readonly HeldTarget[] => {
+    const placeLocked =
+      (change.groups?.updated?.some(({ group, previous }) => group.locked !== previous.locked) ??
+        false) ||
+      (change.layers?.updated?.some(({ layer, previous }) => layer.locked !== previous.locked) ??
+        false);
+    if (placeLocked) return sketches.held();
+    const ids: string[] = [];
+    for (const { id } of change.features?.updated ?? []) if (sketches.draws(id)) ids.push(id);
+    return ids.length > 0 ? [{ set: idSetOfIds(ids), except: null }] : [];
+  };
 
   /**
-   * Reads a change of the document: the features a sketch names whose locks it may have changed
+   * Reads a change of the document: the targets whose features it may have locked or unlocked
    * are told. The sketches have read the change first (`connectSketchWrites`), so that the
    * features the write of a sketch wrote in it are drawn as the document holds them, and are not
    * told again
    */
   const readChange = (change: StoreChange): void => {
     if (sketches.empty) return;
-    const first = lockedBy(change).next();
-    if (first.done) return;
+    const targets = lockTargetsOf(change);
+    if (targets.length === 0) return;
     lockChanges++;
     // A feature drawn with a vertex added has another number of positions locked
-    told(() => lockedBy(change), sketches.reshapes);
+    told(targets, sketches.reshapes);
   };
 
   /**
-   * Tells `listener` the features whose drawing changed: listens to the sketches while someone
+   * Tells `listener` the targets whose drawing changed: listens to the sketches while someone
    * listens (the changes of the document are given to `readChange`)
    */
-  const subscribe = (
-    listener: (features: Iterable<string>, reshaped: boolean) => void,
-  ): (() => void) => {
+  const subscribe = (listener: ShapesListener): (() => void) => {
     listeners.add(listener);
-    stopListening ??= sketches.subscribe((features, reshaped) =>
-      told(() => features[Symbol.iterator](), reshaped),
-    );
+    stopListening ??= sketches.subscribe(told);
     return () => {
       listeners.delete(listener);
       if (listeners.size > 0 || !stopListening) return;
@@ -356,20 +354,31 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     countWork(counts, 'objectsCreated', 1);
   };
 
-  /** The rows of features as rows whose positions were written, by the layer of their tables */
+  /**
+   * The rows of targets as rows whose positions were written, by the layer of their tables: the
+   * rows of each set read without an ID read (`rowsOf`), but those of the features it leaves out,
+   * and each row once when several targets are told
+   */
   const rowWritesOf = (
     reader: DrawnRows,
-    features: Iterable<string>,
+    targets: readonly HeldTarget[],
     reshaped: boolean,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
     countWork(counts, 'objectsCreated', 1);
-    for (const id of features) {
-      const ref = reader.refOfId(id);
-      const place = ref === undefined ? undefined : reader.placeOf(ref);
-      if (!place) continue;
-      const write = rowWriteOf(reader, place.group, place.row, reshaped);
-      if (write) addWrite(out, place.layerId, write);
+    const seen = targets.length > 1 ? new Set<number>() : null;
+    for (const { set, except } of targets) {
+      const rows = deps.rowsOf(set);
+      const left = except && except.count() > 0 ? new Set(deps.rowsOf(except)) : null;
+      for (let i = 0; i < rows.length; i++) {
+        const ref = rows[i];
+        if (left?.has(ref) || seen?.has(ref)) continue;
+        seen?.add(ref);
+        const place = reader.placeOf(ref);
+        if (!place) continue;
+        const write = rowWriteOf(reader, place.group, place.row, reshaped);
+        if (write) addWrite(out, place.layerId, write);
+      }
     }
     return out;
   };
@@ -491,8 +500,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       onRowsWritten(listener) {
         const stopWrites = reader.onRowsWritten(listener);
         rowListeners.add(listener);
-        stopShapes ??= subscribe((features, reshaped) =>
-          tell(rowWritesOf(reader, features, reshaped)),
+        stopShapes ??= subscribe((targets, reshaped) =>
+          tell(rowWritesOf(reader, targets, reshaped)),
         );
         return () => {
           stopWrites();

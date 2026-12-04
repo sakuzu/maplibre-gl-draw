@@ -28,7 +28,12 @@ import { createStore } from '../../store/built-in/create-store.js';
 import type { Store as RowStore } from '../../store/built-in/types.js';
 import { FEATURES_KEPT, type InstanceDocument } from '../../store/document-access.js';
 import type { Coordinate, Feature, Layer } from '../../store/types.js';
-import { createResourceDeps, selectDragParts, testFeatureBulk } from '../../test-utils.js';
+import {
+  createResourceDeps,
+  idsOfTargets,
+  selectDragParts,
+  testFeatureBulk,
+} from '../../test-utils.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
@@ -598,7 +603,7 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
   /** The features the shapes as they are drawn tell, from now on */
   const toldFrom = (): string[] => {
     const told: string[] = [];
-    parts.drawn.subscribe((features) => told.push(...features));
+    parts.drawn.subscribe((targets) => told.push(...idsOfTargets(targets)));
     return told;
   };
 
@@ -616,8 +621,10 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
         expect(parts.drawn.over(store.getFeature('f3'))?.geometry).not.toEqual(before);
         const told = toldFrom();
         lock(true);
-        // Told without a move of the pointer, and drawn as the document holds it
-        expect(told).toEqual(['f3']);
+        // Told without a move of the pointer, and drawn as the document holds it (a lock of a
+        // group or of a layer tells every target of the sketches, so that its members are not
+        // listed)
+        expect(told).toEqual(name === 'itself' ? ['f3'] : ['f1', 'f3']);
         expect(parts.drawn.isMoving('f3')).toBe(false);
         expect(parts.drawn.over(store.getFeature('f3'))?.geometry).toEqual(before);
         writes.length = 0;
@@ -635,7 +642,7 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
         expect(parts.drawn.isMoving('f3')).toBe(false);
         const told = toldFrom();
         lock(false);
-        expect(told).toEqual(['f3']);
+        expect(told).toEqual(name === 'itself' ? ['f3'] : ['f1', 'f3']);
         expect(parts.drawn.isMoving('f3')).toBe(true);
         const drawn = parts.drawn.over(store.getFeature('f3'))?.geometry;
         expect(drawn).not.toEqual(before);
@@ -738,7 +745,7 @@ describe('the parts of the write of a drag let go of', () => {
     start({ type: 'move' }, ids, [0.5, 0.5]);
     handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
     const told: string[] = [];
-    parts.drawn.subscribe((features) => told.push(...features));
+    parts.drawn.subscribe((targets) => told.push(...idsOfTargets(targets)));
     writes.length = 0;
     handler.endDrag(context);
     while (queued.length > 0) queued.shift()?.();

@@ -29,7 +29,7 @@ import { RBushSpatialIndex } from '../store/spatial/spatial-index.js';
 import type { Feature, Layer } from '../store/types.js';
 import { builtInFields, createTestDocument } from '../test-utils.js';
 import { createDrawnShapes } from '../view/sketch/drawn-shapes.js';
-import { selectedMembersOf } from '../view/sketch/selected-members.js';
+import { memberRowsOf } from '../view/sketch/selected-members.js';
 import { Sketches } from '../view/sketch/sketches.js';
 import { createInputRouter } from './input-router.js';
 import type {
@@ -208,7 +208,7 @@ function startRouter(
       isRowLocked: (ref) => store.isRowLocked(ref),
       isFeatureLocked: (feature) => isFeatureLocked(feature, store),
       rowOf: (id) => store.getTables().getRowRef(id),
-      membersOf: selectedMembersOf(store),
+      rowsOf: (ids) => store.rowsOfFeatureSet(ids),
       featureOf: (id) => store.getFeature(id),
       indexedBoxOf: (feature) => getBoundingBox(feature),
     }),
@@ -253,7 +253,7 @@ function emit<K extends keyof NormalizedEventMap>(event: NormalizedEventMap[K]):
 
 beforeEach(() => {
   store = createTestDocument();
-  sketches = new Sketches(selectedMembersOf(store));
+  sketches = new Sketches();
   spatialIndex = new RBushSpatialIndex();
   const layer: Layer = {
     id: 'l1',
@@ -355,7 +355,8 @@ describe('Snapping of InputRouter', () => {
       id: 'drag',
       edit: {
         kind: 'transform',
-        target: { selected: store.getSelection() },
+        // The rows of the layer the drag started with, as the drag of the select mode holds them
+        target: store.featureSetOfRows(memberRowsOf(store, 'layer', store.getSelection().ids)),
         operation: { kind: 'translate', from: [0, 0], to: [0, 0] },
       },
     });

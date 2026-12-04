@@ -12,6 +12,8 @@
  * the generation changes, and records from a different generation do not match.
  */
 
+import type { IdSet } from '../../api/model.js';
+
 /** Contents of a cache entry */
 interface TerrainFillEntry {
   flatCoords: number[];
@@ -83,6 +85,19 @@ export class TerrainFillCache {
    */
   delete(featureId: string): void {
     this.cache.delete(featureId);
+  }
+
+  /**
+   * Deletes the cache entries of the features of a set: the smaller of the entries and the set is
+   * walked, so that a large set costs nothing when little is kept
+   */
+  deleteIn(ids: Pick<IdSet, 'count' | 'has' | 'iterate'>): void {
+    if (this.cache.size === 0) return;
+    if (ids.count() < this.cache.size) {
+      for (const id of ids.iterate()) this.cache.delete(id);
+      return;
+    }
+    for (const id of this.cache.keys()) if (ids.has(id)) this.cache.delete(id);
   }
 
   /**

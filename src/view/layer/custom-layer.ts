@@ -55,6 +55,7 @@ import { updateGlobeSubdivision } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import { beginRenderFrame } from '../shaders/frame.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
+import type { HeldTarget } from '../sketch/sketches.js';
 import { createAnchorProjector } from '../terrain/anchor.js';
 import {
   releaseTerrainContext,
@@ -407,6 +408,14 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       }
       drape.invalidate();
     };
+    /** The targets a sketch or a lock changed the drawing of, read as sets (no ID listed) */
+    const targetsChanged = (targets: readonly HeldTarget[]): void => {
+      for (const { set } of targets) {
+        renderScope.earcut.deleteIn(set);
+        terrainContext.fillCache.deleteIn(set);
+      }
+      drape.invalidate();
+    };
     const stopStore = store.subscribe((changes) => {
       // A replacement of the whole document drops every cache of the features, whatever the
       // notification lists (the new document can reuse an ID with another shape)
@@ -453,8 +462,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       // and arrives here)
       if (changes.layers !== undefined) slots.sync();
     });
-    const stopDrawn = drawn.subscribe((features) => {
-      shapesChanged(features);
+    const stopDrawn = drawn.subscribe((targets) => {
+      targetsChanged(targets);
       mapInstance.triggerRepaint();
     });
     engine.unsubscribeStore = () => {
