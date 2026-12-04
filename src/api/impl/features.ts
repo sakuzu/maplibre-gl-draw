@@ -5,7 +5,6 @@
  * `draw.features`: the features of the document
  */
 
-import type { Position } from 'geojson';
 import { differenceAll, intersectionAll, unionAll } from '../../geometry/boolean.js';
 import type { AreaCoordinates, MultiPolygonCoordinates } from '../../geometry/types.js';
 import { startFeatureDeletion } from '../../operations/bulk-deletion.js';
@@ -93,6 +92,7 @@ import {
   requireIds,
   requireRecord,
 } from './shared.js';
+import { readRotation, readScaling, readTranslation, requirePosition } from './transform-inputs.js';
 import type { ValuesKeeper } from './values-keeper.js';
 
 const INPUT_KEYS = [
@@ -626,40 +626,13 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     },
 
     translate: (target, translation, options) =>
-      startTransform(target, options, () => {
-        requireRecord(translation, 'The translation');
-        return {
-          kind: 'translate',
-          from: requirePosition(translation.from, 'from'),
-          to: requirePosition(translation.to, 'to'),
-        };
-      }),
+      startTransform(target, options, () => readTranslation(translation)),
 
     rotate: (target, rotation, options) =>
-      startTransform(target, options, () => {
-        requireRecord(rotation, 'The rotation');
-        const center = requirePosition(rotation.center, 'center');
-        const { counterclockwiseDegrees } = rotation;
-        if (
-          typeof counterclockwiseDegrees !== 'number' ||
-          !Number.isFinite(counterclockwiseDegrees)
-        ) {
-          throw invalidInput('counterclockwiseDegrees must be a finite number');
-        }
-        return { kind: 'rotate', center, counterclockwiseDegrees };
-      }),
+      startTransform(target, options, () => readRotation(rotation)),
 
     scale: (target, scaling, options) =>
-      startTransform(target, options, () => {
-        requireRecord(scaling, 'The scaling');
-        return {
-          kind: 'scale',
-          center: requirePosition(scaling.center, 'center'),
-          eastFactor: requireFactor(scaling.eastFactor, 'eastFactor'),
-          northFactor: requireFactor(scaling.northFactor, 'northFactor'),
-          sizeFactor: requireFactor(scaling.sizeFactor, 'sizeFactor'),
-        };
-      }),
+      startTransform(target, options, () => readScaling(scaling)),
 
     buffer(ids, options) {
       const inputs = inStackingOrder(requireAllToWrite(ids));
@@ -739,40 +712,6 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     if (resultId === null) return null;
     return store.getFeature(resultId) ?? null;
   }
-}
-
-// ============================================================================
-// The moves, rotations and scalings
-// ============================================================================
-
-/**
- * A point of a move, a rotation or a scaling, copied (the edit reads it while it writes): a
- * longitude and a latitude, finite, the latitude from -90 to 90 (what follows them is copied)
- */
-function requirePosition(value: unknown, name: string): Position {
-  if (
-    !Array.isArray(value) ||
-    value.length < 2 ||
-    typeof value[0] !== 'number' ||
-    !Number.isFinite(value[0]) ||
-    typeof value[1] !== 'number' ||
-    !Number.isFinite(value[1])
-  ) {
-    throw invalidInput(`${name} must be [longitude, latitude] in degrees, finite numbers`);
-  }
-  const latitude = value[1];
-  if (latitude < -90 || latitude > 90) {
-    throw invalidInput(`The latitude of ${name} must be from -90 to 90`);
-  }
-  return [...(value as number[])];
-}
-
-/** A factor of a scaling: a finite number above 0 */
-function requireFactor(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || !(value > 0)) {
-    throw invalidInput(`${name} must be a finite number above 0`);
-  }
-  return value;
 }
 
 // ============================================================================
