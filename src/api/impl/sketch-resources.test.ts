@@ -715,3 +715,92 @@ describe('draw.drag.remove', () => {
     });
   }
 });
+
+describe('a sketch over a locked feature', () => {
+  const LOCKS = {
+    'the feature': (draw: Draw) => draw.features.update('a', { locked: true }),
+    'its group': (draw: Draw) => {
+      draw.groups.create({ id: 'g', featureIds: ['a'] });
+      draw.groups.update('g', { locked: true });
+    },
+    'its layer': (draw: Draw) => draw.layers.update('L', { locked: true }),
+  };
+  const EDITS: Record<string, SketchEdit> = {
+    'a move': { kind: 'transform', target: ['a'], operation: translate },
+    'vertices placed': {
+      kind: 'placeVertices',
+      vertices: [{ featureId: 'a', vertex: { ring: 0, index: 0 }, position: [5, 5] }],
+    },
+    'a patch': {
+      kind: 'update',
+      featureId: 'a',
+      patch: {
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [5, 5],
+            [6, 6],
+          ],
+        },
+      },
+    },
+  };
+  for (const adder of ['the select mode', 'the code outside'] as const) {
+    for (const [lockName, lock] of Object.entries(LOCKS)) {
+      for (const [editName, edit] of Object.entries(EDITS)) {
+        it(`draws it as the document holds it: ${adder}, ${lockName} locked, ${editName}`, () => {
+          const { draw, engine } = instance();
+          const add = () =>
+            adder === 'the code outside'
+              ? draw.sketches.add({ id: 's', edit })
+              : engine.sketches.put({
+                  id: 'maplibre-gl-draw:drag',
+                  edit,
+                  drag: { operationId: 1, rows: null },
+                });
+          // Locked before the sketch is added, and after
+          lock(draw);
+          add();
+          const drawn = draw.rendered.get('a');
+          expect(drawn, 'drawn, not hidden').toBeDefined();
+          expect(drawn).toEqual(draw.features.get('a'));
+          expect(engine.drawn.isMoving('a')).toBe(false);
+        });
+      }
+    }
+  }
+});
+
+describe('the features a sketch names that are not drawn', () => {
+  const add = (draw: Draw) =>
+    draw.sketches.add({
+      id: 's',
+      edit: { kind: 'transform', target: ['a', 'later'], operation: translate },
+    });
+  it('leave out a feature deleted, hidden or not there, and draw it once it is there', () => {
+    const { draw } = instance();
+    add(draw);
+    draw.features.delete('b');
+    draw.features.update('a', { visible: false });
+    expect(draw.rendered.getMany(['a', 'b', 'later'])).toEqual([undefined, undefined, undefined]);
+    draw.features.update('a', { visible: true });
+    draw.features.create({
+      id: 'later',
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [0, 0] },
+    });
+    const [x, y] = (draw.rendered.get('later')?.geometry as GeoJSON.Point).coordinates;
+    expect(x).toBeCloseTo(1, 6);
+    expect(y).toBeCloseTo(0, 6);
+    expect(draw.rendered.get('a')?.geometry).not.toEqual(LINE);
+  });
+
+  it('draw their features moved while the document is read-only', () => {
+    const { draw } = instance();
+    draw.setReadOnly(true);
+    add(draw);
+    const [first] = (draw.rendered.get('a')?.geometry as GeoJSON.LineString).coordinates;
+    expect(first[0]).toBeCloseTo(1, 6);
+    expect(first[1]).toBeCloseTo(0, 6);
+  });
+});
