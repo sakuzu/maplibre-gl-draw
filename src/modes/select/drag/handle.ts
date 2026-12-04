@@ -26,7 +26,7 @@ import { coordinatesOf } from '../../../shared/utils/coordinates.js';
 import type { Coordinate, Feature } from '../../../store/types.js';
 import type { AuxiliaryHandleProvider, HandleGrip } from '../../../view/ui/auxiliary-handles.js';
 import type { EngineModeContext } from '../../handler.js';
-import type { DragShown, SketchDrag } from './operation.js';
+import type { DragFollow, DragLeave, DragShown, SketchDrag } from './operation.js';
 
 /** The patch a handle gives at a frame of its drag, for its feature as it is drawn */
 type PatchOf = (feature: Feature, event: DragNormalizedEvent) => FeaturePatch | null;
@@ -90,6 +90,11 @@ export class HandleDrag implements SketchDrag {
 
   shown(): DragShown {
     return this.#shown;
+  }
+
+  /** Its feature taken out leaves nothing: it ends (vertices are not what it moves) */
+  leave(target: DragLeave): DragFollow {
+    return 'ids' in target && target.ids.has(this.featureId) ? 'empty' : 'same';
   }
 
   /**

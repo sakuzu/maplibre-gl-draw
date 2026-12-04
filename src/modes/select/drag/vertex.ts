@@ -36,7 +36,7 @@ import { hasVertexRef, isSameVertexRef } from '../../../shared/utils/vertex-ref.
 import { isFeatureLocked } from '../../../store/lock.js';
 import type { Feature, StoreChange, VertexRef } from '../../../store/types.js';
 import type { EngineModeContext } from '../../handler.js';
-import type { DragFollow, DragShown, SketchDrag } from './operation.js';
+import type { DragFollow, DragLeave, DragShown, SketchDrag } from './operation.js';
 import { dragStartLngLat } from './operation.js';
 
 /**
@@ -171,6 +171,38 @@ export class VertexDrag implements SketchDrag {
   /** Whether a feature still has a vertex in the drag */
   keeps(featureId: string): boolean {
     return this.#features.some((entry) => entry.featureId === featureId);
+  }
+
+  /**
+   * Takes features out of it (every vertex of theirs), or vertices of one feature: the other
+   * vertices go on, and a feature left without a vertex leaves it
+   */
+  leave(target: DragLeave): DragFollow {
+    let followed = false;
+    const kept: DraggedFeature[] = [];
+    for (const entry of this.#features) {
+      if ('ids' in target) {
+        if (target.ids.has(entry.featureId)) {
+          followed = true;
+          continue;
+        }
+      } else if (target.featureId === entry.featureId) {
+        const vertices = entry.vertices.filter(
+          (dragged) => !target.vertices.some((vertex) => isSameVertexRef(vertex, dragged.vertex)),
+        );
+        if (vertices.length !== entry.vertices.length) {
+          entry.vertices = vertices;
+          followed = true;
+        }
+        if (vertices.length === 0) continue;
+      }
+      kept.push(entry);
+    }
+    if (!followed) return 'same';
+    this.#features = kept;
+    if (kept.length === 0) return 'empty';
+    this.#shown = this.#showing(this.#stateOf(), this.#followedOf());
+    return 'followed';
   }
 
   /**

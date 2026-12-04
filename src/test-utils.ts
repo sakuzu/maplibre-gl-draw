@@ -98,7 +98,7 @@ import type {
   SelectionType as StoreSelectionType,
 } from './store/types.js';
 import { createDrawnShapes } from './view/sketch/drawn-shapes.js';
-import { type HeldTarget, Sketches } from './view/sketch/sketches.js';
+import { type HeldTarget, type SketchChange, Sketches } from './view/sketch/sketches.js';
 import type { TerrainContext } from './view/terrain/context.js';
 import type { HandleHitResult } from './view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from './view/ui/helper.js';
@@ -321,7 +321,7 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
     featureOf: (id) => store.getFeature(id),
     indexedBoxOf: (feature) => getBoundingBox(feature),
   });
-  connectSketchWrites(store, sketches, drawn);
+  connectSketchWrites(store, sketches, drawn, builtInFields);
   return {
     bulkEdits,
     transforms: testFeatureBulk(bulkEdits).transforms,
@@ -352,6 +352,20 @@ export const NO_LOCKS = Object.freeze({
   featureOf: (): Feature | undefined => undefined,
   indexedBoxOf: (feature: Feature) => getBoundingBox(feature),
 });
+
+/**
+ * A change of the document as the sketches read it: of an operation, updating features (their
+ * shapes written), deleting none
+ */
+export function changeOf(operationId: number, updated: readonly string[] = []): SketchChange {
+  return {
+    operationId,
+    reset: false,
+    updated: () => updated,
+    deleted: () => [],
+    wroteShape: () => true,
+  };
+}
 
 /**
  * The IDs of the features of targets a sketch or a lock told, in order, each once: those of each

@@ -42,6 +42,7 @@ import type { EngineModeContext, EngineModeHandler, SnapInputKind } from '../han
 import { selectFeaturesInBox } from './box-selection.js';
 import { handleSelectClick, handleSelectDoubleClick } from './click-handler.js';
 import { updateCursorForSelection } from './cursor-handler.js';
+import type { DragLeave } from './drag/operation.js';
 import { SelectModeDragHandler } from './drag-handler.js';
 import {
   getAdditionalResizeHandlesCallback,
@@ -97,6 +98,11 @@ export class SelectMode implements EngineModeHandler {
       }
       context.store.endEditing([...editingIds]);
     }
+  }
+
+  /** Takes features, or vertices of a feature, out of the drag going on (`draw.drag.remove`) */
+  takeOutOfDrag(target: DragLeave): boolean {
+    return this.#dragHandler.takeOut(target);
   }
 
   onStop(): void {

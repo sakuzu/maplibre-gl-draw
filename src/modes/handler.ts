@@ -10,7 +10,6 @@
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
-
 import type { IdSet } from '../api/model.js';
 import type {
   DragNormalizedEvent,
@@ -18,6 +17,7 @@ import type {
   MouseNormalizedEvent,
 } from '../dispatcher/types.js';
 import type { Mode } from '../store/types.js';
+import type { DragLeave } from './select/drag/operation.js';
 
 /**
  * An input whose coordinates go through snapping, as asked about by
@@ -260,6 +260,14 @@ export interface EngineModeHandler {
 
   /** Called when another mode replaces it or the draw instance is destroyed */
   onStop?(): void;
+
+  /**
+   * Takes features, or vertices of a feature, out of the drag of the mode going on
+   * (`draw.drag.remove`); a mode without such drags leaves it out
+   *
+   * @returns False when no drag goes on, or none of them is in it
+   */
+  takeOutOfDrag?(target: DragLeave): boolean;
 
   /** Called on a click */
   onClick?(event: MouseNormalizedEvent): void;

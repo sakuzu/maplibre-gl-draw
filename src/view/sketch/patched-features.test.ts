@@ -20,7 +20,7 @@ import {
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
-import { builtInFields, createTestEdits } from '../../test-utils.js';
+import { builtInFields, changeOf, createTestEdits } from '../../test-utils.js';
 import { createDrawnShapes } from './drawn-shapes.js';
 import { Sketches } from './sketches.js';
 
@@ -239,11 +239,11 @@ describe('the shapes as they are drawn with a sketch of a patch', () => {
     sketches.put({
       id: 's',
       edit: { kind: 'update', featureId: 'ln', patch: LINE_PATCH },
-      writtenBy: 7,
+      drag: { operationId: 7, rows: null },
     });
     sketches.markBeingWritten('s');
     store.updateFeature('ln', { properties: { name: 'written' } });
-    sketches.noteChange(7, () => ['ln']);
+    sketches.noteChange(changeOf(7, ['ln']));
 
     const ln = store.getFeature('ln');
     expect(shapes.over(ln)).toBe(ln);

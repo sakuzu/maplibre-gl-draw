@@ -52,6 +52,11 @@ export interface ChangeSummary {
    * (empty otherwise): those are taken back whole, the others vertex by vertex
    */
   readonly wholeRows: readonly Int32Array[];
+  /**
+   * The fields the change wrote to the rows it updated, by the layer of those rows (the Store
+   * tells them by layer, not by row)
+   */
+  readonly fieldsWritten: ReadonlyMap<string, ReadonlySet<string>>;
   /** The groups the change deleted, with the layer and the key of the place each had */
   readonly groupsDeleted: ReadonlyMap<string, { readonly layerId: string; readonly key: string }>;
   /**

@@ -28,6 +28,7 @@ import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature, Layer } from '../../store/types.js';
 import {
   builtInFields,
+  changeOf,
   createResourceDeps,
   createTestEdits,
   NO_LOCKS,
@@ -257,10 +258,10 @@ describe('the shapes as they are drawn', () => {
     sketches.put({
       id: 's',
       edit: { kind: 'transform', target: ['pt', 'ln'], operation: MOVE },
-      writtenBy: 5,
+      drag: { operationId: 5, rows: null },
     });
     sketches.markBeingWritten('s');
-    sketches.noteChange(5, () => ['pt']);
+    sketches.noteChange(changeOf(5, ['pt']));
 
     expect(positionsOf(drawn, 'pt')).toEqual(positionsOf(reader, 'pt'));
     expect(positionsOf(drawn, 'ln')).not.toEqual(positionsOf(reader, 'ln'));
@@ -321,7 +322,7 @@ describe('the shapes as they are drawn', () => {
       featureOf: (id) => store.getFeature(id),
       indexedBoxOf: (feature) => getBoundingBox(feature),
     });
-    connectSketchWrites(store, sketches, shapes);
+    connectSketchWrites(store, sketches, shapes, builtInFields);
     const drawn = shapes.rows(reader);
     const told: number[] = [];
     drawn.onRowsWritten((_layerId, writes) => told.push(...writes.map((w) => w.handle)));

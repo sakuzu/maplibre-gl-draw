@@ -34,11 +34,13 @@ import type {
 import type {
   DragState,
   TransformOperation,
+  VertexRef,
   VertexSelection,
 } from '../../../shared/types/model.js';
+import { idSetOfIds } from '../../../shared/utils/id-set-view.js';
 import type { VertexPlacement } from '../../../shared/utils/vertex-placements.js';
 import type { DragOperationType, StoreChange } from '../../../store/types.js';
-import type { SketchEdit } from '../../../view/sketch/sketches.js';
+import type { SketchEdit, SketchTarget } from '../../../view/sketch/sketches.js';
 import type { EngineModeContext } from '../../handler.js';
 
 /** The Store a drag reads */
@@ -104,6 +106,23 @@ export interface DragShown {
 }
 
 /**
+ * What a drag is told to take out (`draw.drag.remove`): features, or vertices of one feature
+ *
+ * @internal
+ */
+export type DragLeave =
+  | { readonly ids: IdSet }
+  | { readonly featureId: string; readonly vertices: readonly VertexRef[] };
+
+/**
+ * What a drag of the selection reads the features it moves through: the set of a target without
+ * some features, made of the references of their rows (no ID read per row)
+ *
+ * @internal
+ */
+export type SetWithout = (set: IdSet, without: IdSet) => IdSet;
+
+/**
  * What a drag is written with, when it is let go of
  *
  * @internal
@@ -151,6 +170,20 @@ export interface SketchDrag {
   /** Follows a change of the document (read-only gives the drag up before) */
   follow?(change: StoreChange): DragFollow;
   /**
+   * Takes features, or vertices of a feature, out of it (`draw.drag.remove`): what it shows then
+   * leaves them out, and its write leaves them as they are
+   *
+   * @returns `same` when none of them is in it, `followed` when some were taken out, `empty` when
+   *   nothing is left
+   */
+  leave(target: DragLeave): DragFollow;
+  /**
+   * The features it took out of the features it started with, for a drag of the selection (the
+   * handler leaves their rows out of the features it changes, by their references); none for the
+   * others, which tell it with `keeps`
+   */
+  leftOut?(): IdSet | null;
+  /**
    * Writes what it shows, when it is let go of, as the operation of the number given
    *
    * @param event - Where the pointer was let go of
@@ -195,16 +228,21 @@ export interface TransformDrag {
 /**
  * The drag shown with a sketch of a drag of the selection: its sketch moves the features it
  * started with (the same target every frame; a locked feature of them is drawn as the document
- * holds it), and its write writes the operation shown last to the features it changes
+ * holds it), and its write writes the operation shown last to the features it changes. Features
+ * taken out of it are left out of its target: for a target of layers, by the IDs it leaves out
+ * (`exceptIds`, no set of the IDs of the layers made); for a set of rows, by a new set of the rows
+ * but theirs, made once each time some are taken out
  *
  * @param transforms - What writes the operation
- * @param target - The features it started with, as a set of their rows
+ * @param target - The features it started with: a set of their rows, or the layers selected
+ * @param without - What makes the set of rows of a target without some features
  * @internal
  */
 export function sketchOfTransform(
   drag: TransformDrag,
   transforms: TransformStarter,
-  target: IdSet,
+  target: SketchTarget,
+  without: SetWithout,
 ): SketchDrag {
   let shown: DragShown = {
     edit: null,
@@ -214,20 +252,48 @@ export function sketchOfTransform(
     state: drag.stateOf(null),
     followed: null,
   };
+  /** The features taken out of it, each once (none before any) */
+  const left = new Set<string>();
+  let leftSet: IdSet | null = null;
+  let held = target;
+  /** Whether the target it started with names a feature (a set, or the layers' features) */
+  const named = (id: string): boolean =>
+    isIdSet(target) ? target.has(id) : !Array.isArray(target);
+  const showing = (operation: TransformOperation): DragShown => ({
+    edit: { kind: 'transform', target: held, operation },
+    operation,
+    vertices: null,
+    patch: null,
+    state: drag.stateOf(operation),
+    followed: null,
+  });
   return {
     moveTo(event) {
-      const operation = drag.operationAt(event);
-      shown = {
-        edit: { kind: 'transform', target, operation },
-        operation,
-        vertices: null,
-        patch: null,
-        state: drag.stateOf(operation),
-        followed: null,
-      };
+      shown = showing(drag.operationAt(event));
       return true;
     },
     shown: () => shown,
+    leave(leave) {
+      // The vertices of a feature are not what it moves: nothing of it is taken out
+      if (!('ids' in leave)) return 'same';
+      let taken = false;
+      for (const id of leave.ids.iterate()) {
+        if (left.has(id) || !named(id)) continue;
+        left.add(id);
+        taken = true;
+      }
+      if (!taken) return 'same';
+      leftSet = idSetOfIds(left);
+      held = isIdSet(target)
+        ? without(target, leftSet)
+        : {
+            layerIds: (target as { readonly layerIds: readonly string[] }).layerIds,
+            exceptIds: leftSet,
+          };
+      if (shown.operation) shown = showing(shown.operation);
+      return 'followed';
+    },
+    leftOut: () => leftSet,
     write({ operationId, featureIds }) {
       if (!shown.operation) return null;
       // It writes what it showed: a rotation turns about the center it decided when it started
@@ -237,6 +303,11 @@ export function sketchOfTransform(
       });
     },
   };
+}
+
+/** Whether a target is a set of IDs (not an array, nor layers) */
+function isIdSet(target: SketchTarget): target is IdSet {
+  return typeof (target as Partial<IdSet>).iterate === 'function' && !Array.isArray(target);
 }
 
 /**

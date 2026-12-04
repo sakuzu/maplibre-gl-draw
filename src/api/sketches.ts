@@ -6,6 +6,8 @@
  */
 
 import type { Position } from 'geojson';
+import type { TransformOperation } from '../shared/types/model.js';
+import type { DRAW_PROPERTY_PREFIX, Feature, FeaturePatch, FeatureStyle, IdSet } from './model.js';
 import type { VertexRef } from './state.js';
 
 /**
@@ -32,4 +34,244 @@ export interface VertexPlacement {
    * just before `vertex`, and the vertex named stays where it is. False when it is left out
    */
   readonly added?: boolean;
+}
+
+/**
+ * The sketches: features of the document drawn moved, turned or scaled, or with some of their
+ * vertices moved (the features themselves, not a copy nor a shape drawn beside them),
+ * without the document changing. A sketch names features and says how to draw them; the features
+ * themselves are drawn so, in their place in the stacking order (no copy of them is drawn beside
+ * them), until the sketch is removed. Nothing is written, so a sketch is shown whatever the state
+ * of this client, also while the document is read-only.
+ *
+ * What uses the shapes the sketches give, and what uses the document, is written here only:
+ *
+ * - What is drawn uses the features as the sketches draw them: the built-in drawing, the
+ *   renderers of the feature types (`FeatureRenderer.draw`), the companions
+ *   (`CompanionProvider.draw`), and the box and the handles of the selection
+ *   (`ScreenContext.bounds` and `outline`, `FeatureTypeDefinition.bounds`, `outline` and
+ *   `handles`).
+ * - What hits uses them too: the hit test (`ModeContext.hitTest`, `FeatureTypeDefinition.hitTest`,
+ *   `CompanionProvider.hitTest`), the box selection (`FeatureTypeDefinition.boxSelect`) and
+ *   snapping (`ModeContext.snap`, `FeatureTypeDefinition.snapCandidates`), so that a click on a
+ *   feature drawn moved hits it where it is drawn.
+ * - What writes, and `draw.features`, use the document. `draw.rendered` reads the features as
+ *   they are drawn.
+ *
+ * The select mode shows its own drags so, under an ID that starts with
+ * {@link DRAW_PROPERTY_PREFIX} (`maplibre-gl-draw:`): a drag of the selection adds a sketch that
+ * moves the features dragged, and a drag of vertices one that places those vertices
+ * (`placeVertices`, with an entry for each vertex dragged, those of the other features that
+ * follow a shared vertex included, or an entry `added` for the vertex a drag of a midpoint
+ * handle adds), and a drag of a handle that gives a patch one that draws the feature with it
+ * (`update`). It changes the sketch before every `drag.changed`, and follows the
+ * vertices as their features change (see {@link VertexRef}). When the pointer is let go of, it
+ * marks the sketch `isBeingWritten`, counting only the changes of the operation of the drag; it
+ * removes the sketch once the last change of that operation has arrived, and at once when the
+ * write is refused or writes nothing.
+ *
+ * An extension adds sketches of its own, for instance to show features as another program moves
+ * them. They are not removed by themselves: the extension removes them, in its `onRemove` at the
+ * latest. An ID that starts with `maplibre-gl-draw:` belongs to the select mode, and an extension
+ * cannot give one.
+ *
+ * Several sketches can be shown at once. When two name the same feature, the one added last is
+ * applied to it and the other is not (adding a sketch again with its own ID keeps its place in
+ * that order), with one exception: vertex placements (`placeVertices`) of different vertices of
+ * one feature are all applied, whatever sketches they come from (for one vertex, the one added
+ * last).
+ *
+ * Once a sketch is marked `isBeingWritten` (the moves it shows are being written), a feature whose
+ * geometry is written after that is drawn as the document holds it, without the sketch, so that
+ * it neither moves twice nor goes back to where it was while the parts of the write arrive. The
+ * sketches of the select mode count only the changes of the operation of their drag. A sketch so
+ * marked that is left shown does no harm to the features already written.
+ *
+ * A sketch costs nothing per feature: its features are named by a set of IDs or by layers, and
+ * the move by its values, so a sketch of 100,000 features makes no array nor object per feature.
+ */
+export interface SketchesCollection {
+  /**
+   * Gets a sketch by ID.
+   *
+   * @returns The sketch, or `undefined` when there is none with this ID
+   */
+  get(id: string): Sketch | undefined;
+  /** Lists the sketches shown, in the order they were added, those of the select mode included. */
+  list(): Sketch[];
+  /**
+   * Adds a sketch and returns it. A sketch with the ID of one shown takes its place: it is how
+   * a sketch follows a move as it goes on (once per frame, say).
+   *
+   * A key of the look (`style`) that the library does not know is kept and handed to the
+   * renderers, as the keys of an extension are.
+   *
+   * @returns The sketch
+   * @throws `DrawError` with the code `invalidInput` when the input has the wrong shape (a
+   *   position that is not finite, a factor that is not above 0, a value of the look of the
+   *   wrong kind, such as a number that is not finite), or its ID starts with
+   *   `maplibre-gl-draw:`
+   */
+  add(input: SketchInput): Sketch;
+  /**
+   * Removes a sketch: its features are drawn as the document holds them again.
+   *
+   * @returns False when there is no sketch with this ID
+   */
+  remove(id: string): boolean;
+}
+
+/**
+ * How a sketch draws its features:
+ *
+ * - `transform` moves, turns or scales the features of `target` as `operation` says, as
+ *   `features.translate`, `rotate` and `scale` would write them, drawn with the built-in
+ *   computation
+ * - `placeVertices` puts vertices of features at other positions, or adds vertices to them:
+ *   each entry names a feature, one of its vertices and a position. The vertex named is drawn
+ *   at the position, or, for an entry `added`, a new vertex is drawn at the position just
+ *   before the vertex named
+ * - `update` draws one feature with a patch put over it, as `features.update` would write it
+ *   (its geometry, its attributes, its look): what a drag of a handle that gives a patch (the
+ *   radius handle of a circle, a handle of a feature type or of a handle provider) looks like
+ *   while it goes on. The patch is put over the feature as the document holds it at every
+ *   draw, so a key the patch does not give is drawn as it is now
+ *
+ * A feature of the target that is deleted, hidden or not there is left out. The features of
+ * `{ layerIds }` are those of the layers when a sketch of this ID was first added: a feature
+ * created in them afterwards is not drawn moved, as it is not part of a bulk edit started then.
+ *
+ * The vertices are placed on the geometry the feature has in the document at every draw, and
+ * only the vertices named are put elsewhere or added: a vertex that another edit moves
+ * meanwhile is drawn where it goes. An entry whose feature or vertex is not there is left out.
+ */
+export type SketchEdit =
+  | {
+      kind: 'transform';
+      /**
+       * The features: IDs, a set of IDs, or every feature of the layers (those of their groups
+       * too) but those of `exceptIds`
+       */
+      target:
+        | readonly string[]
+        | IdSet
+        | {
+            readonly layerIds: readonly string[];
+            /**
+             * Features of the layers that the sketch leaves out, such as those another drag took
+             * over, so that a sketch of whole layers but a few makes no set of the IDs of the
+             * layers; none when it is left out
+             */
+            readonly exceptIds?: readonly string[] | IdSet;
+          };
+      /** The move, the rotation or the scaling */
+      operation: TransformOperation;
+    }
+  | {
+      kind: 'placeVertices';
+      /** The vertices, and the positions they are drawn at */
+      vertices: readonly VertexPlacement[];
+    }
+  | {
+      kind: 'update';
+      /** The feature */
+      featureId: string;
+      /**
+       * The keys it is drawn with, as `features.update` would write them: its geometry too, so that
+       * the radius of a circle or the size of a box changes as the handle is dragged
+       */
+      patch: FeaturePatch;
+    };
+
+/**
+ * A sketch shown: how features of the document are drawn moved, without the document changing
+ * and without a copy of them (see {@link SketchesCollection}).
+ */
+export interface Sketch {
+  /** The ID */
+  readonly id: string;
+  /** How it draws its features */
+  readonly edit: SketchEdit;
+  /**
+   * The keys of the look put over the look of the features it draws, as `style` of a feature
+   * is put over a layer rule (to show features moved by another program in another color, say);
+   * none when it is left out
+   */
+  readonly style?: Readonly<Partial<FeatureStyle>>;
+  /**
+   * True once the moves it shows are being written: a feature whose geometry is written after
+   * it was marked is drawn as the document holds it (see {@link SketchesCollection})
+   */
+  readonly isBeingWritten: boolean;
+}
+
+/** What `sketches.add` takes. */
+export interface SketchInput {
+  /** The ID; one is generated when it is left out. It cannot start with `maplibre-gl-draw:` */
+  id?: string;
+  /** How it draws its features */
+  edit: SketchEdit;
+  /**
+   * The keys of the look put over the look of the features it draws
+   * (`{ strokeColor: '#e11d48', lineStyle: 'dashed' }`, say)
+   */
+  style?: Partial<FeatureStyle>;
+  /**
+   * Whether the moves it shows are being written, as another program that let go of its drag
+   * writes them (see {@link SketchesCollection}); false when it is left out
+   */
+  isBeingWritten?: boolean;
+}
+
+/**
+ * The features as this client draws them, read as features of the document (not the layers the
+ * map draws, as `queryRenderedFeatures` reads them): the document with the sketches applied over
+ * it (see {@link SketchesCollection}). What is drawn with a feature (a label beside it, a box of
+ * HTML over it) reads its shape here, so that it follows the feature as it is drawn while it is
+ * dragged and not written yet; what writes reads the document (`draw.features`).
+ */
+export interface RenderedResource {
+  /**
+   * A feature as it is drawn: the feature of the document, moved, or with vertices moved, by
+   * the sketches applied to it.
+   *
+   * @returns The feature, or `undefined` when there is none with this ID or it is not drawn
+   *   (hidden)
+   */
+  get(id: string): Feature | undefined;
+  /**
+   * Features as they are drawn, in the order of the IDs.
+   *
+   * @returns One entry per ID: the feature, or `undefined` when there is none with that ID
+   */
+  getMany(ids: readonly string[]): (Feature | undefined)[];
+}
+
+/**
+ * The drag of the select mode going on in this client (see `drag.started`), to take features out
+ * of it: for an extension that hands a feature over to another drag, such as one another program
+ * started on it later. Which drag gets a feature is for the extension to decide.
+ */
+export interface DragResource {
+  /**
+   * Takes features, or vertices of a feature, out of the drag going on; nothing is deleted, and
+   * they stay in the document as they are. A feature taken out is
+   * drawn as the document holds it again, or as another sketch draws it, and the write of the
+   * drag leaves it as it is; the drag goes on with the others, and its `drag.changed` and
+   * `drag.ended` no longer name it. Vertices taken out are left so, and the other vertices of
+   * the drag go on. A drag left with nothing ends as cancelled (`drag.ended` with
+   * `cancelled: true`).
+   *
+   * @param target - The features, as IDs or a set of IDs, or vertices of one feature
+   * @returns False when no drag is going on, or none of them is in it
+   */
+  remove(
+    target:
+      | readonly string[]
+      | IdSet
+      | {
+          readonly featureId: string;
+          readonly vertices: readonly VertexRef[];
+        },
+  ): boolean;
 }

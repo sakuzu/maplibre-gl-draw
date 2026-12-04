@@ -309,9 +309,15 @@ export interface SketchKind<E extends SketchEdit, D extends DrawnEdit> {
   indexedBox(at: RowAt, out: Float64Array, drawn: D, tools: RowTools): boolean;
 }
 
-/** The IDs of a target as a set: the set given, or a set of the IDs of an array */
+/**
+ * The IDs of a target as a set: the set given, or a set of the IDs of an array (the sketches read
+ * a target of layers themselves, from the rows of the layers: none here)
+ */
 function setOf(target: SketchTarget): IdSet {
-  return Array.isArray(target) ? idSetOfIds(target as readonly string[]) : (target as IdSet);
+  if (Array.isArray(target)) return idSetOfIds(target as readonly string[]);
+  return typeof (target as Partial<IdSet>).iterate === 'function'
+    ? (target as IdSet)
+    : idSetOfIds([]);
 }
 
 /** The placements of a sketch of vertices by their features */

@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeIdSet } from '../../api/impl/id-set.js';
 import type { TransformOperation } from '../../shared/types/model.js';
-import { idsOfTargets } from '../../test-utils.js';
+import { changeOf, idsOfTargets } from '../../test-utils.js';
 import { Sketches } from './sketches.js';
 
 const move = (x: number): TransformOperation => ({ kind: 'translate', from: [0, 0], to: [x, 0] });
@@ -76,19 +76,19 @@ describe('the sketches', () => {
     sketches.put({
       id: 's',
       edit: { kind: 'transform', target: ['a', 'b'], operation: move(1) },
-      writtenBy: 7,
+      drag: { operationId: 7, rows: null },
     });
     // Before the mark, a change is not the write of the sketch
-    sketches.noteChange(7, () => ['a']);
+    sketches.noteChange(changeOf(7, ['a']));
     expect(sketches.transformOf('a')).toEqual(move(1));
 
     sketches.markBeingWritten('s');
     expect(sketches.get('s')?.isBeingWritten).toBe(true);
     const changes = told(sketches);
     // A change of another operation is not its write
-    sketches.noteChange(8, () => ['a', 'b']);
+    sketches.noteChange(changeOf(8, ['a', 'b']));
     expect(sketches.transformOf('a')).toEqual(move(1));
-    sketches.noteChange(7, () => ['a', 'c']);
+    sketches.noteChange(changeOf(7, ['a', 'c']));
 
     expect(sketches.transformOf('a')).toBeNull();
     expect(sketches.transformOf('b')).toEqual(move(1));
@@ -104,11 +104,11 @@ describe('the sketches', () => {
     sketches.put({
       id: 's',
       edit: { kind: 'transform', target: ['a'], operation: move(1) },
-      writtenBy: 3,
+      drag: { operationId: 3, rows: null },
     });
     const put = sketches.revision;
     sketches.markBeingWritten('s');
-    sketches.noteChange(3, () => ['a']);
+    sketches.noteChange(changeOf(3, ['a']));
     const written = sketches.revision;
 
     expect(put).toBeGreaterThan(before);

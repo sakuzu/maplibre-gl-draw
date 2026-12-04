@@ -448,13 +448,13 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
     const { store, reader, edits } = documentOf();
     const sketches = new Sketches();
     const shapes = testDrawnShapes(sketches);
-    connectSketchWrites(store, sketches, shapes);
+    connectSketchWrites(store, sketches, shapes, builtInFields);
     const drawn = shapes.rows(reader);
     const operationId = edits.takeOperationId();
     sketches.put({
       id: 's',
       edit: { kind: 'placeVertices', vertices: PLACEMENTS },
-      writtenBy: operationId,
+      drag: { operationId: operationId, rows: null },
     });
     sketches.markBeingWritten('s');
     const geometry = placeVertices(store.getFeature('ln')?.geometry as Feature['geometry'], [

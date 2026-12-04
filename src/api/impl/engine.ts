@@ -47,6 +47,7 @@ import { attachSlotLayers } from '../../view/layer/attach.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import { createCustomLayer } from '../../view/layer/index.js';
 import { createDrawnShapes, type DrawnShapes } from '../../view/sketch/drawn-shapes.js';
+import { memberRowsOf } from '../../view/sketch/selected-members.js';
 import { Sketches } from '../../view/sketch/sketches.js';
 import {
   DEFAULT_VIEWPORT_EXPANSION_FACTOR,
@@ -164,7 +165,8 @@ export interface Engine {
 /**
  * Has the sketches and the shapes as they are drawn of an instance read the changes of its
  * document, in this order, from one listener: the sketches read what the write of a sketch wrote
- * (with the number of its operation) first, so that the shapes as they are drawn, which then read
+ * first (the features a change updated, with the number of its operation and whether it wrote
+ * their shapes: the geometry, or a field their types move, as the fields written by layer say), so that the shapes as they are drawn, which then read
  * the locks the change may have changed, draw the features written as the document holds them
  * and do not tell them again
  *
@@ -175,10 +177,28 @@ export function connectSketchWrites(
   store: InstanceDocument,
   sketches: Sketches,
   drawn: Pick<DrawnShapes, 'readChange'>,
+  fieldsOf: FieldsResolver,
 ): () => void {
   return store.subscribe((changes) => {
     const summary = summaryOfChange(changes);
-    if (summary) sketches.noteChange(summary.operationId, () => summary.ids().updated.iterate());
+    if (summary) {
+      sketches.noteChange({
+        operationId: summary.operationId,
+        reset: changes.reset === true,
+        updated: () => summary.ids().updated.iterate(),
+        deleted: () => summary.ids().deleted.iterate(),
+        // The geometry, or a field the type of the feature moves, written to its layer
+        wroteShape(id) {
+          const layerId = store.getFeaturePlace(id)?.layerId;
+          const fields = layerId === undefined ? undefined : summary.fieldsWritten.get(layerId);
+          if (!fields) return false;
+          if (fields.has('geometry')) return true;
+          const type = store.getFeature(id)?.type;
+          if (type === undefined) return false;
+          return fieldsOf(type, id).keys.some((key) => fields.has(`properties:${key}`));
+        },
+      });
+    }
     drawn.readChange(changes);
   });
 }
@@ -218,7 +238,11 @@ export function createEngine(
   const edits = createBulkEdits(store, context.exposedStore);
   // The sketches of the instance (features drawn moved without the document changing), and the
   // shapes as they are drawn with them, which the drawing reads
-  const sketches = new Sketches();
+  const sketches = new Sketches({
+    // The features of layers named by a sketch, read once as a copy of the references of their rows
+    captureLayers: (layerIds) =>
+      store.featureSetOfRows(memberRowsOf(store, 'layer', { iterate: () => layerIds.values() })),
+  });
   // The feature types of the instance, read once a feature is moved or drawn moved (after the
   // extensions are made)
   let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
@@ -246,7 +270,7 @@ export function createEngine(
 
   // Everything acquired below is released by destroy, in the reverse order
   const teardown = createTeardown();
-  teardown.add(connectSketchWrites(store, sketches, drawn));
+  teardown.add(connectSketchWrites(store, sketches, drawn, fieldsOf));
   // The registrations of the extension points belong to this instance and end with it
   teardown.add(() => {
     context.selectionScope.clear();

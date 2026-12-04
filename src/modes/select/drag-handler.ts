@@ -71,6 +71,7 @@ import { type LayerRun, ROW_FREE, ROW_GONE } from '../../store/document-access.j
 import { isInteractionBlocked } from '../../store/lock.js';
 import type { Feature, StoreChange } from '../../store/types.js';
 import { memberRunsOf } from '../../view/sketch/selected-members.js';
+import type { SketchTarget } from '../../view/sketch/sketches.js';
 import type { ManySelection } from '../../view/ui/bulk-selection.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { getSelectedFeatureIds, getSelectedFeatures } from '../../view/ui/helper.js';
@@ -81,6 +82,8 @@ import { acceptingProviderOf, GlobalHandleDrag } from './drag/auxiliary.js';
 import { startProvidedHandleDrag, startRadiusDrag } from './drag/handle.js';
 import { startMoveDrag } from './drag/move.js';
 import {
+  type DragFollow,
+  type DragLeave,
   type DragShown,
   type SketchDrag,
   sketchOfTransform,
@@ -121,10 +124,11 @@ interface RunningDrag {
   /** The services of the instance it runs in */
   readonly context: EngineModeContext;
   /**
-   * What was last written of what it shows (the values the part gave): its sketch, the drag state
-   * and the vertices that follow it, each written again only when the part gives another
+   * What was last written of the state of this client it shows (the values the part gave): the
+   * drag state and the vertices that follow it, each written again only when the part gives
+   * another (its sketch is read from the sketches)
    */
-  written: Pick<DragShown, 'edit' | 'state' | 'followed'> | null;
+  written: Pick<DragShown, 'state' | 'followed'> | null;
   /** Stops watching the document */
   unwatch: () => void;
   /** Whether drag.started told it (a drag given up before that tells no drag.ended) */
@@ -370,8 +374,11 @@ export class SelectModeDragHandler {
     // meanwhile
     if (!this.#mayGoOn(context, null)) return;
 
-    // The features it started with, read before its parts are made: the target of its sketch
+    // The features it started with, read before its parts are made: the target of its sketch is
+    // the set of their rows, or the layers selected (with the rows read once, `#present`)
     const start = this.#rowsOfSelection(store, selection);
+    const target: SketchTarget =
+      selection.type === 'layer' ? { layerIds: [...selection.ids.iterate()] } : start.set;
     let transform: TransformDrag;
     switch (hitResult.type) {
       case 'move':
@@ -392,7 +399,11 @@ export class SelectModeDragHandler {
         break;
     }
     this.#run(
-      sketchOfTransform(transform, context.transforms, start.set),
+      sketchOfTransform(transform, context.transforms, target, (set, without) => {
+        // The rows of the set but those of the features taken out, compared by their references
+        const gone = new Set(store.rowsOfFeatureSet(without));
+        return store.featureSetOfRows(store.rowsOfFeatureSet(set).filter((ref) => !gone.has(ref)));
+      }),
       hitResult.type === 'move' ? 'feature' : 'handle',
       selection,
       start,
@@ -476,9 +487,14 @@ export class SelectModeDragHandler {
     const { edit, state, followed } = running.part.shown();
     const { store, sketches } = running.context;
     const written = running.written;
-    running.written = { edit, state, followed };
-    if (edit && edit !== written?.edit) {
-      sketches.put({ id: running.sketchId, edit, writtenBy: running.operationId });
+    running.written = { state, followed };
+    // The sketch shown is read from the sketches: one an extension removed is added again
+    if (edit && sketches.get(running.sketchId)?.edit !== edit) {
+      sketches.put({
+        id: running.sketchId,
+        edit,
+        drag: { operationId: running.operationId, rows: running.start },
+      });
     }
     if (!written || written.state !== state || written.followed !== followed) {
       store.setDrag(state, followed);
@@ -616,10 +632,15 @@ export class SelectModeDragHandler {
   #featuresOf(running: RunningDrag, locks: readonly Uint8Array[]): IdSet {
     const { store } = running.context;
     const keeps = running.part.keeps?.bind(running.part);
+    const leftOut = running.part.leftOut?.() ?? null;
+    // The rows of the features taken out of a drag of the selection, by their references
+    const gone = leftOut ? new Set(store.rowsOfFeatureSet(leftOut)) : null;
     const tables = store.getTables();
     const { runs } = running;
     const changes = (r: number, i: number): boolean =>
-      locks[r][i] === ROW_FREE && (!keeps || keeps(tables.getRowId(runs[r].rows[i]) as string));
+      locks[r][i] === ROW_FREE &&
+      !gone?.has(runs[r].rows[i]) &&
+      (!keeps || keeps(tables.getRowId(runs[r].rows[i]) as string));
     let count = 0;
     for (let r = 0; r < runs.length; r++) {
       for (let i = 0; i < runs[r].rows.length; i++) if (changes(r, i)) count += 1;
@@ -655,14 +676,43 @@ export class SelectModeDragHandler {
       this.#stop(running, false);
       return;
     }
-    const followed = running.part.follow?.(change) ?? 'same';
+    this.#afterFollow(running, running.part.follow?.(change) ?? 'same', change);
+  }
+
+  /**
+   * Takes features, or vertices of a feature, out of the drag going on (`draw.drag.remove`): its
+   * part leaves them out, and the drag goes on as after a change it followed
+   *
+   * @returns False when no drag shown with a sketch goes on, or none of them is in it
+   */
+  takeOut(target: DragLeave): boolean {
+    const running = this.#running;
+    if (!running || 'operation' in running) return false;
+    const followed = running.part.leave(target);
+    if (followed === 'same') return false;
+    this.#afterFollow(running, followed, null);
+    return true;
+  }
+
+  /**
+   * What follows a change the part of a drag followed, or features taken out of it, the one place
+   * it is done: a drag left with nothing gives up; the features it changes are made again when
+   * the part changed, or when the change may change them (their runs read again from the change,
+   * or, with no change, the locks of the runs it has); a drag that changed is shown and told
+   */
+  #afterFollow(running: RunningDrag, followed: DragFollow, change: StoreChange | null): void {
     if (followed === 'empty') {
       this.#stop(running, false);
       return;
     }
     let changed = followed === 'followed';
-    if (changed || mayChangeFeatures(change) || mayRestore(running, change)) {
-      const featureIds = this.#featuresOf(running, this.#runsOf(running, change));
+    const reads = change !== null && (mayChangeFeatures(change) || mayRestore(running, change));
+    if (changed || reads) {
+      const locks =
+        change === null
+          ? running.context.store.lockedRowsOf(running.runs)
+          : this.#runsOf(running, change);
+      const featureIds = this.#featuresOf(running, locks);
       if (featureIds.count() === 0) {
         this.#stop(running, false);
         return;
