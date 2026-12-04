@@ -284,6 +284,8 @@ describe('an input of the wrong shape given to sketches.add', () => {
       style: { strokeColor: '#ff0000', glow: 3 },
     } as unknown as SketchInput);
     expect(sketch.style).toEqual({ strokeColor: '#ff0000', glow: 3 });
+    // Handed to the renderers with the feature as drawn
+    expect(draw.rendered.get('a')?.style).toEqual({ strokeColor: '#ff0000', glow: 3 });
   });
 
   it('is not refused for a patch of a feature that is not there, which it draws nothing for', () => {
@@ -421,6 +423,22 @@ describe('the three kinds of sketches', () => {
       ],
     });
     expect(draw.rendered.get('b')).toEqual(draw.features.get('b'));
+  });
+
+  it('leave out a placement of a vertex or a feature that is not there', () => {
+    const { draw } = instance();
+    draw.sketches.add({
+      id: 's',
+      edit: {
+        kind: 'placeVertices',
+        vertices: [
+          { featureId: 'a', vertex: { ring: 0, index: 99 }, position: [1, 5] },
+          { featureId: 'none', vertex: { ring: 0, index: 0 }, position: [1, 5] },
+        ],
+      },
+    });
+    expect(draw.rendered.get('a')).toEqual(draw.features.get('a'));
+    expect(draw.rendered.get('none')).toBeUndefined();
   });
 
   it('draw a patch put over the feature as features.update writes it', () => {
