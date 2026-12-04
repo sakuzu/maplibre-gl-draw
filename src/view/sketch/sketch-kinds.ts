@@ -44,6 +44,9 @@ import {
   type DrawnRows,
   patchedRowGeometry,
   placedRowGeometry,
+  ROW_WRITE_GEOMETRY,
+  ROW_WRITE_STATE,
+  ROW_WRITE_STYLE,
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
@@ -291,6 +294,11 @@ export interface SketchKind<E extends SketchEdit, D extends DrawnEdit> {
   given(edit: E): Given;
   /** Whether it may draw shapes of another number of positions */
   reshapes(edit: E): boolean;
+  /**
+   * What of its rows it may draw otherwise (`ROW_WRITE_GEOMETRY`, `ROW_WRITE_STYLE`,
+   * `ROW_WRITE_STATE`): the bits the rows it names are told with when it changes
+   */
+  what(edit: E): number;
   /** The IDs it names, and its placements */
   read(edit: E): ReadSketch;
   /**
@@ -352,6 +360,7 @@ const TRANSFORM = Object.freeze<
 >({
   given: (edit) => edit.target,
   reshapes: () => false,
+  what: () => ROW_WRITE_GEOMETRY,
   // A set given is kept as it is (the features it names are read when it is read); an array is
   // read as a set of its IDs
   read: (edit) => ({ ids: setOf(edit.target), places: null }),
@@ -383,6 +392,7 @@ const PLACEMENT = Object.freeze<
 >({
   given: (edit) => edit.vertices,
   reshapes: (edit) => edit.vertices.some((placement) => placement.added),
+  what: () => ROW_WRITE_GEOMETRY,
   read(edit) {
     const places = placesByFeature(edit.vertices);
     return { ids: idSetOfIds(places.keys()), places };
@@ -411,6 +421,11 @@ const PLACEMENT = Object.freeze<
 const UPDATE = Object.freeze<SketchKind<UpdateEdit, Extract<DrawnEdit, { kind: 'update' }>>>({
   given: (edit) => edit.featureId,
   reshapes: (edit) => edit.patch.geometry !== undefined,
+  // Its geometry and its attributes, its look, its visibility and its lock, as the patch gives them
+  what: ({ patch }) =>
+    (patch.geometry !== undefined || patch.properties !== undefined ? ROW_WRITE_GEOMETRY : 0) |
+    (patch.style !== undefined ? ROW_WRITE_STYLE : 0) |
+    (patch.visible !== undefined || patch.locked !== undefined ? ROW_WRITE_STATE : 0),
   read(edit) {
     const { featureId } = edit;
     return { ids: idSetOfIds([featureId]), places: null };

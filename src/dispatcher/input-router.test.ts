@@ -27,10 +27,10 @@ import { FEATURES_KEPT, type InstanceDocument } from '../store/document-access.j
 import { isFeatureLocked } from '../store/lock.js';
 import { RBushSpatialIndex } from '../store/spatial/spatial-index.js';
 import type { Feature, Layer } from '../store/types.js';
-import { builtInFields, createTestDocument } from '../test-utils.js';
+import { builtInFields, createTestDocument, testSketches } from '../test-utils.js';
 import { createDrawnShapes } from '../view/sketch/drawn-shapes.js';
 import { memberRowsOf } from '../view/sketch/selected-members.js';
-import { Sketches } from '../view/sketch/sketches.js';
+import type { Sketches } from '../view/sketch/sketches.js';
 import { createInputRouter } from './input-router.js';
 import type {
   DragNormalizedEvent,
@@ -253,7 +253,7 @@ function emit<K extends keyof NormalizedEventMap>(event: NormalizedEventMap[K]):
 
 beforeEach(() => {
   store = createTestDocument();
-  sketches = new Sketches();
+  sketches = testSketches();
   spatialIndex = new RBushSpatialIndex();
   const layer: Layer = {
     id: 'l1',

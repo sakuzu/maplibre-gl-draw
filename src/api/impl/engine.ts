@@ -165,10 +165,11 @@ export interface Engine {
 /**
  * Has the sketches and the shapes as they are drawn of an instance read the changes of its
  * document, in this order, from one listener: the sketches read what the write of a sketch wrote
- * first (the features a change updated, with the number of its operation and whether it wrote
- * their shapes: the geometry, or a field their types move, as the fields written by layer say), so that the shapes as they are drawn, which then read
- * the locks the change may have changed, draw the features written as the document holds them
- * and do not tell them again
+ * first (the rows each transaction of a change wrote, by layer, with the number of its operation
+ * and whether it wrote their shapes: the geometry, or a field the type of a row moves, as the
+ * fields written to the layer say), so that the shapes as they are drawn, which then read the
+ * locks the change may have changed, draw the features written as the document holds them and do
+ * not tell them again
  *
  * @returns The function that stops
  * @internal
@@ -179,23 +180,32 @@ export function connectSketchWrites(
   drawn: Pick<DrawnShapes, 'readChange'>,
   fieldsOf: FieldsResolver,
 ): () => void {
+  /** Whether a write of fields of a layer wrote the shape of a row: the type of the row moves one */
+  const wroteShapeOf =
+    (layerId: string, fields: ReadonlySet<string>) =>
+    (ref: number): boolean => {
+      if (fields.has('geometry')) return true;
+      const table = store.getTables().get(layerId);
+      const type = table?.getRowType(ref);
+      if (!type) return false;
+      const id = store.getTables().getRowId(ref) ?? '';
+      return fieldsOf(type, id).keys.some((key) => fields.has(`properties:${key}`));
+    };
   return store.subscribe((changes) => {
     const summary = summaryOfChange(changes);
     if (summary) {
       sketches.noteChange({
         operationId: summary.operationId,
         reset: changes.reset === true,
-        updated: () => summary.ids().updated.iterate(),
-        deleted: () => summary.ids().deleted.iterate(),
-        // The geometry, or a field the type of the feature moves, written to its layer
-        wroteShape(id) {
-          const layerId = store.getFeaturePlace(id)?.layerId;
-          const fields = layerId === undefined ? undefined : summary.fieldsWritten.get(layerId);
-          if (!fields) return false;
-          if (fields.has('geometry')) return true;
-          const type = store.getFeature(id)?.type;
-          if (type === undefined) return false;
-          return fieldsOf(type, id).keys.some((key) => fields.has(`properties:${key}`));
+        *layers() {
+          for (const { layerId, rows } of summary.rowsWritten) {
+            yield {
+              created: rows.created,
+              updated: rows.updated,
+              deleted: rows.deleted,
+              wroteShape: wroteShapeOf(layerId, rows.fields),
+            };
+          }
         },
       });
     }
@@ -242,6 +252,9 @@ export function createEngine(
     // The features of layers named by a sketch, read once as a copy of the references of their rows
     captureLayers: (layerIds) =>
       store.featureSetOfRows(memberRowsOf(store, 'layer', { iterate: () => layerIds.values() })),
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
+    setOfRows: (refs) => store.featureSetOfRows(refs),
+    rowOf: (id) => store.getTables().getRowRef(id),
   });
   // The feature types of the instance, read once a feature is moved or drawn moved (after the
   // extensions are made)

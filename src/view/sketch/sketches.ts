@@ -49,9 +49,11 @@
 import type { FeaturePatch, FeatureStyle, IdSet } from '../../api/model.js';
 import type { Sketch, SketchEdit } from '../../api/sketches.js';
 import type { TransformOperation } from '../../shared/types/model.js';
-import { idSetOfIds, idSetView } from '../../shared/utils/id-set-view.js';
+import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import type { VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
+import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
+import type { StyleOverlays } from './drawn-styles.js';
 import { type Given, kindOf } from './sketch-kinds.js';
 
 export type { Sketch, SketchEdit } from '../../api/sketches.js';
@@ -119,7 +121,8 @@ export interface SketchInput {
 }
 
 /**
- * What the sketches read of the document: the rows of layers, read once when a sketch names them
+ * What the sketches read of the document: the rows of layers, read once when a sketch names
+ * them, and the references of the rows of features, which what was written is kept by
  *
  * @internal
  */
@@ -129,6 +132,35 @@ export interface SketchesDeps {
    * rows now: a copy of the references, no array of IDs
    */
   readonly captureLayers: (layerIds: readonly string[]) => IdSet;
+  /**
+   * The references of the rows of the features of a set (`rowsOfFeatureSet`: a set of rows the
+   * document made is read without an ID read)
+   */
+  readonly rowsOf: (ids: IdSet) => Int32Array;
+  /** The features of rows, as a set of their references (`featureSetOfRows`) */
+  readonly setOfRows: (refs: Int32Array) => IdSet;
+  /** The reference of the row of a feature (undefined for none) */
+  readonly rowOf: (id: string) => number | undefined;
+}
+
+/**
+ * The rows of one layer a change of the document wrote, as the sketches read them
+ *
+ * @internal
+ */
+export interface SketchLayerChange {
+  /** The references of the rows it created */
+  readonly created: Int32Array;
+  /** The references of the rows it updated */
+  readonly updated: Int32Array;
+  /** The references of the rows it deleted */
+  readonly deleted: Int32Array;
+  /**
+   * Whether it wrote the shape of a row it updated: the geometry, or a field the type of the row
+   * moves, written to the layer (the Store tells the fields written by layer, so a field written
+   * to another row of the layer counts)
+   */
+  wroteShape(ref: number): boolean;
 }
 
 /**
@@ -141,16 +173,8 @@ export interface SketchChange {
   readonly operationId: number;
   /** Whether it replaced the whole document */
   readonly reset: boolean;
-  /** The features it updated, read when a sketch is marked as being written */
-  updated(): Iterable<string>;
-  /** The features it deleted */
-  deleted(): Iterable<string>;
-  /**
-   * Whether it wrote the shape of a feature it updated: its geometry, or a field its type moves
-   * (the Store tells the fields written by layer, so a field written to another row of the layer
-   * counts)
-   */
-  wroteShape(id: string): boolean;
+  /** The rows it wrote, by layer */
+  layers(): Iterable<SketchLayerChange>;
 }
 
 /** A sketch with what is read of it */
@@ -168,17 +192,35 @@ interface Entry {
   except: IdSet | null;
   /** That a drag of the select mode added it (null for an extension) */
   drag: SketchDrag | null;
-  /** The features whose shape a change wrote since the sketch was marked */
-  readonly written: Set<string>;
+  /**
+   * The looks it puts over its features, in order (that of its patch, then its own): the same list
+   * while they hold the same values
+   */
+  overlays: StyleOverlays;
+  /** The rows whose shape a change wrote since the sketch was marked, by their references */
+  readonly written: Set<number>;
+  /** The rows written as a set of features, made when it is asked (null until then) */
+  writtenSet: IdSet | null;
+  /**
+   * The references of the rows it names, read when a change is read after it is marked (null
+   * until then, and once its target or the rows of the document may have changed)
+   */
+  named: Set<number> | null;
 }
 
 /**
- * Who is told the targets whose drawing changed, and whether their shapes may have changed (the
- * number of their positions: a vertex added drawn, or no longer drawn)
+ * Who is told the targets whose drawing changed: what of them may have changed
+ * (`ROW_WRITE_GEOMETRY`, `ROW_WRITE_STYLE`, `ROW_WRITE_STATE`, which the kinds give), and whether
+ * their shapes may have changed (the number of their positions: a vertex added drawn, or no
+ * longer drawn)
  *
  * @internal
  */
-export type SketchesListener = (targets: readonly HeldTarget[], reshaped: boolean) => void;
+export type SketchesListener = (
+  targets: readonly HeldTarget[],
+  what: number,
+  reshaped: boolean,
+) => void;
 
 /**
  * Whether a sketch may draw shapes of another number of positions: a vertex added, or a geometry
@@ -267,6 +309,36 @@ function eitherOf(a: IdSet | null, b: IdSet | null): IdSet | null {
   };
 }
 
+/** No look put over a feature */
+const NO_OVERLAYS: StyleOverlays = Object.freeze([]);
+
+/**
+ * The looks a sketch puts over its features, in order: those of its patch, then its own (the
+ * list before when they hold the same values)
+ */
+function overlaysOf(sketch: Sketch, before: StyleOverlays | null): StyleOverlays {
+  const patch = patchStyleOf(sketch.edit);
+  const list = [patch, sketch.style].filter((style) => style !== undefined);
+  if (list.length === 0) return NO_OVERLAYS;
+  const same =
+    before !== null &&
+    before.length === list.length &&
+    before.every((overlay, i) => sameStyle(overlay, list[i]));
+  return same ? before : Object.freeze(list);
+}
+
+/** What of the rows of a sketch it may draw otherwise: its kind, and its look */
+function whatOf(sketch: Sketch): number {
+  return kindOf(sketch.edit).what(sketch.edit) | (sketch.style ? ROW_WRITE_STYLE : 0);
+}
+
+/** The look a patch puts over a feature (undefined for none) */
+function patchStyleOf(edit: SketchEdit): Readonly<Partial<FeatureStyle>> | undefined {
+  return edit.kind === 'update'
+    ? (edit.patch.style as Partial<FeatureStyle> | undefined)
+    : undefined;
+}
+
 /**
  * The sketches of one instance
  *
@@ -279,9 +351,8 @@ export class Sketches {
   readonly #deps: SketchesDeps;
   #revision = 0;
 
-  /** @param deps - What reads the rows of layers (none: a target of layers names no feature) */
-  constructor(deps?: SketchesDeps) {
-    this.#deps = deps ?? { captureLayers: () => idSetOfIds([]) };
+  constructor(deps: SketchesDeps) {
+    this.#deps = deps;
   }
 
   /** Changes with every change of what the sketches draw */
@@ -302,6 +373,16 @@ export class Sketches {
     return this.#entries.some((entry) => reshapes(entry.sketch.edit));
   }
 
+  /** Whether a sketch puts a look over its features (its own, or that of a patch) */
+  get styles(): boolean {
+    return this.#entries.some((entry) => (whatOf(entry.sketch) & ROW_WRITE_STYLE) !== 0);
+  }
+
+  /** Whether a sketch puts a visibility or a lock over a feature (that of a patch) */
+  get states(): boolean {
+    return this.#entries.some((entry) => (whatOf(entry.sketch) & ROW_WRITE_STATE) !== 0);
+  }
+
   /** A sketch by its ID (undefined for none) */
   get(id: string): Sketch | undefined {
     return this.#entryOf(id)?.sketch;
@@ -314,15 +395,20 @@ export class Sketches {
 
   /**
    * Shows a sketch: a sketch with the ID of one shown takes its place in the order. It is marked
-   * as being written when the input says so; added again marked, it keeps what was written
+   * as being written when the input says so; added again marked, it keeps what was written. A
+   * look of the same values as the one before is kept as it was (nothing of the looks is told)
    */
   put(input: SketchInput): Sketch {
     const entry = this.#entryOf(input.id);
     const marked = input.isBeingWritten === true;
+    const style =
+      entry?.sketch.style && sameStyle(entry.sketch.style, input.style)
+        ? entry.sketch.style
+        : input.style;
     const sketch: Sketch = {
       id: input.id,
       edit: input.edit,
-      ...(input.style !== undefined && { style: input.style }),
+      ...(style !== undefined && { style }),
       isBeingWritten: marked,
     };
     const given = kindOf(input.edit).given(input.edit);
@@ -335,21 +421,30 @@ export class Sketches {
         set: idSetOfIds([]),
         except: null,
         drag: input.drag ?? null,
+        overlays: overlaysOf(sketch, null),
         written: new Set(),
+        writtenSet: null,
+        named: null,
       };
       this.#read(added, input);
       this.#entries.push(added);
-      this.#changed([this.#heldOf(added)], reshapes(input.edit));
+      this.#changed([this.#heldOf(added)], whatOf(sketch), reshapes(input.edit));
       return sketch;
     }
     const before = this.#heldOf(entry);
     const reshaped = reshapes(entry.sketch.edit) || reshapes(input.edit);
+    // Looks of the same values tell nothing of the looks
+    const overlays = overlaysOf(sketch, entry.overlays);
+    const looks = overlays === entry.overlays ? ~ROW_WRITE_STYLE : ~0;
+    const what = (whatOf(entry.sketch) | whatOf(sketch)) & looks;
+    entry.overlays = overlays;
     const exceptBefore = entry.except;
     if (!this.#sameTarget(entry, given)) this.#read(entry, input);
     else if (input.edit.kind === 'transform') entry.except = this.#sameExcept(entry, input.edit);
+    if (entry.set !== before.set || entry.except !== exceptBefore) entry.named = null;
     entry.given = given;
     entry.drag = input.drag ?? null;
-    if (!marked || !entry.sketch.isBeingWritten) entry.written.clear();
+    if (!marked || !entry.sketch.isBeingWritten) this.#forget(entry);
     entry.sketch = sketch;
     const after = this.#heldOf(entry);
     // Another set, or other features left out: every feature of both is told
@@ -360,7 +455,7 @@ export class Sketches {
             { set: after.set, except: null },
           ]
         : [exceptBefore === entry.except ? after : { set: after.set, except: null }];
-    this.#changed(targets, reshaped);
+    this.#changed(targets, what, reshaped);
     return sketch;
   }
 
@@ -374,7 +469,7 @@ export class Sketches {
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
     // The features written since the mark are drawn as the document holds them already
-    this.#changed([this.#heldOf(entry)], reshapes(entry.sketch.edit));
+    this.#changed([this.#heldOf(entry)], whatOf(entry.sketch), reshapes(entry.sketch.edit));
     return true;
   }
 
@@ -386,35 +481,53 @@ export class Sketches {
   }
 
   /**
-   * Reads a change of the document: the features whose shape it wrote are drawn as the document
-   * holds them from then on, for each sketch marked as being written (for a sketch of a drag, the
-   * features the changes of its operation updated). A change that replaces the document forgets
-   * what was written, and one that deletes features forgets them. The change itself tells what it
-   * changed in the document, so the listeners are not told
+   * Reads a change of the document: the rows whose shape it wrote are drawn as the document holds
+   * them from then on, for each sketch marked as being written (for a sketch of a drag, the rows
+   * the changes of its operation updated that it names). What was written is kept by the
+   * references of the rows: a change that replaces the document forgets it, and the rows a change
+   * deletes are taken out of it, so that a reference taken again by another feature is not read
+   * as the feature written. The change itself tells what it changed in the document, so the
+   * listeners are not told
    */
   noteChange(change: SketchChange): void {
     let read = false;
+    const entries = this.#entries;
     if (change.reset) {
-      for (const entry of this.#entries) {
+      for (const entry of entries) {
         if (entry.written.size > 0) read = true;
-        entry.written.clear();
-      }
-    } else if (this.#entries.some((entry) => entry.written.size > 0)) {
-      for (const id of change.deleted()) {
-        for (const entry of this.#entries) if (entry.written.delete(id)) read = true;
+        this.#forget(entry);
+        entry.named = null;
       }
     }
-    const marked = this.#entries.filter(
+    const marked = entries.filter(
       (entry) =>
         entry.sketch.isBeingWritten &&
         (entry.drag === null || entry.drag.operationId === change.operationId),
     );
-    if (marked.length > 0) {
+    for (const layer of change.layers()) {
+      if (!change.reset && (layer.deleted.length > 0 || layer.created.length > 0)) {
+        for (const entry of entries) {
+          // The rows of the document changed: what is named is read again when it is asked
+          entry.named = null;
+          for (const ref of layer.deleted) {
+            if (entry.written.delete(ref)) {
+              entry.writtenSet = null;
+              read = true;
+            }
+          }
+        }
+      }
+      if (marked.length === 0 || layer.updated.length === 0) continue;
       read = true;
-      for (const id of change.updated()) {
-        for (const entry of marked) {
-          if (!Sketches.#names(entry, id)) continue;
-          if (entry.drag !== null || change.wroteShape(id)) entry.written.add(id);
+      for (const entry of marked) {
+        const named = this.#namedOf(entry);
+        const any = entry.drag !== null;
+        for (const ref of layer.updated) {
+          if (!named.has(ref) || entry.written.has(ref)) continue;
+          if (any || layer.wroteShape(ref)) {
+            entry.written.add(ref);
+            entry.writtenSet = null;
+          }
         }
       }
     }
@@ -424,9 +537,11 @@ export class Sketches {
   /**
    * The operation a feature is drawn with: that of the sketch added last that names it, null when
    * none does or when the write of that sketch wrote its shape
+   *
+   * @param ref - The reference of its row, when the caller has it (read from the ID otherwise)
    */
-  transformOf(featureId: string): TransformOperation | null {
-    const edit = this.#editOf(featureId);
+  transformOf(featureId: string, ref?: number): TransformOperation | null {
+    const edit = this.#editOf(featureId, ref);
     return edit?.kind === 'transform' ? edit.operation : null;
   }
 
@@ -436,9 +551,9 @@ export class Sketches {
    * of vertices; null when it is not, when none names it, or when the write of that sketch wrote
    * its shape
    */
-  placesOf(featureId: string): readonly VertexPlace[] | null {
-    const edit = this.#editOf(featureId);
-    return edit?.kind === 'placeVertices' ? this.#placesOf(featureId) : null;
+  placesOf(featureId: string, ref?: number): readonly VertexPlace[] | null {
+    const edit = this.#editOf(featureId, ref);
+    return edit?.kind === 'placeVertices' ? this.#placesOf(featureId, ref) : null;
   }
 
   /**
@@ -446,18 +561,39 @@ export class Sketches {
    * the vertices placed (`placesOf`), or the patch of that sketch; null when none names it, or
    * when the write of that sketch wrote it
    */
-  drawnEditOf(featureId: string): DrawnEdit | null {
-    const edit = this.#editOf(featureId);
-    return edit && kindOf(edit).drawnEdit(edit, () => this.#placesOf(featureId));
+  drawnEditOf(featureId: string, ref?: number): DrawnEdit | null {
+    const edit = this.#editOf(featureId, ref);
+    return edit && kindOf(edit).drawnEdit(edit, () => this.#placesOf(featureId, ref));
+  }
+
+  /**
+   * The looks the sketch a feature is drawn with puts over it (`drawnEditOf`), in order: none
+   * when it gives none, when none names it, or when its write wrote it
+   */
+  overlaysOf(featureId: string, ref?: number): StyleOverlays {
+    return this.#drawing(featureId, ref)?.overlays ?? NO_OVERLAYS;
+  }
+
+  /**
+   * The look of its own the sketch a feature is drawn with puts over it (`drawnEditOf`): undefined
+   * when it gives none, when none names it, or when its write wrote it
+   */
+  styleOf(featureId: string, ref?: number): Readonly<Partial<FeatureStyle>> | undefined {
+    return this.#drawing(featureId, ref)?.sketch.style;
+  }
+
+  /** The looks the sketches put over their features, each list once */
+  *overlays(): IterableIterator<StyleOverlays> {
+    for (const entry of this.#entries) if (entry.overlays.length > 0) yield entry.overlays;
   }
 
   /** The vertices of a feature placed by every sketch of vertices that names it */
-  #placesOf(featureId: string): readonly VertexPlace[] {
+  #placesOf(featureId: string, ref: number | undefined): readonly VertexPlace[] {
     let out: VertexPlace[] | null = null;
     let only: readonly VertexPlace[] | null = null;
     for (const entry of this.#entries) {
       const places = entry.places?.get(featureId);
-      if (!places || entry.written.has(featureId)) continue;
+      if (!places || this.#wrote(entry, featureId, ref)) continue;
       if (!only) {
         only = places;
         continue;
@@ -476,34 +612,61 @@ export class Sketches {
    * Whether a sketch draws a feature: one names it, and the write of the sketch added last that
    * names it did not write its shape
    */
-  draws(featureId: string): boolean {
-    return this.#editOf(featureId) !== null;
+  draws(featureId: string, ref?: number): boolean {
+    return this.#drawing(featureId, ref) !== null;
   }
 
   /** Whether the sketch a feature is drawn with is one a drag of the select mode added */
-  drawnByDrag(featureId: string): boolean {
-    const entry = this.#lastNaming(featureId);
-    return entry !== null && entry.drag !== null && !entry.written.has(featureId);
+  drawnByDrag(featureId: string, ref?: number): boolean {
+    return this.#drawing(featureId, ref)?.drag != null;
   }
 
-  /** The sketch added last that names a feature (null for none) */
-  #lastNaming(featureId: string): Entry | null {
+  /**
+   * The sketch a feature is drawn with: the one added last that names it, null for none and when
+   * its write wrote the feature
+   */
+  #drawing(featureId: string, ref: number | undefined): Entry | null {
     for (let i = this.#entries.length - 1; i >= 0; i--) {
       const entry = this.#entries[i];
-      if (Sketches.#names(entry, featureId)) return entry;
+      if (!Sketches.#names(entry, featureId)) continue;
+      return this.#wrote(entry, featureId, ref) ? null : entry;
     }
     return null;
   }
 
-  /** The edit a feature is drawn with: that of the sketch added last that names it, if any */
-  #editOf(featureId: string): SketchEdit | null {
-    const entry = this.#lastNaming(featureId);
-    return entry === null || entry.written.has(featureId) ? null : entry.sketch.edit;
+  /** The edit a feature is drawn with: that of the sketch it is drawn with, if any */
+  #editOf(featureId: string, ref: number | undefined): SketchEdit | null {
+    return this.#drawing(featureId, ref)?.sketch.edit ?? null;
+  }
+
+  /** Whether the write of a sketch wrote the row of a feature */
+  #wrote(entry: Entry, featureId: string, ref: number | undefined): boolean {
+    if (entry.written.size === 0) return false;
+    const row = ref ?? this.#deps.rowOf(featureId);
+    return row !== undefined && entry.written.has(row);
   }
 
   /** Whether a sketch names a feature: its set holds it, and it does not leave it out */
   static #names(entry: Entry, featureId: string): boolean {
     return entry.set.has(featureId) && !entry.except?.has(featureId);
+  }
+
+  /**
+   * The references of the rows a sketch names, read once from its sets (`rowsOf`, without an ID
+   * read for a set of rows) until its target or the rows of the document change
+   */
+  #namedOf(entry: Entry): Set<number> {
+    if (entry.named) return entry.named;
+    const named = new Set(this.#deps.rowsOf(entry.set));
+    if (entry.except) for (const ref of this.#deps.rowsOf(entry.except)) named.delete(ref);
+    entry.named = named;
+    return named;
+  }
+
+  /** Forgets what the write of a sketch wrote */
+  #forget(entry: Entry): void {
+    entry.written.clear();
+    entry.writtenSet = null;
   }
 
   /**
@@ -514,11 +677,17 @@ export class Sketches {
     return this.#entries.map((entry) => this.#heldOf(entry));
   }
 
-  /** The target of a sketch as it holds it: its set, but the features left out or written */
+  /**
+   * The target of a sketch as it holds it: its set, but the features left out or written (the
+   * rows written as a set of their references, made once until they change)
+   */
   #heldOf(entry: Entry): HeldTarget {
+    if (entry.written.size > 0) {
+      entry.writtenSet ??= this.#deps.setOfRows(Int32Array.from(entry.written));
+    }
     return {
       set: entry.set,
-      except: eitherOf(entry.except, entry.written.size === 0 ? null : idSetView(entry.written)),
+      except: eitherOf(entry.except, entry.written.size === 0 ? null : entry.writtenSet),
     };
   }
 
@@ -615,8 +784,8 @@ export class Sketches {
   }
 
   /** Tells the listeners the targets whose drawing changed (the sets themselves, not copied) */
-  #changed(targets: readonly HeldTarget[], reshaped: boolean): void {
+  #changed(targets: readonly HeldTarget[], what: number, reshaped: boolean): void {
     this.#revision++;
-    for (const listener of this.#listeners) listener(targets, reshaped);
+    for (const listener of this.#listeners) listener(targets, what, reshaped);
   }
 }

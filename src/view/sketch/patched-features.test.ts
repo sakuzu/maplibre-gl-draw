@@ -20,9 +20,8 @@ import {
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
-import { builtInFields, changeOf, createTestEdits } from '../../test-utils.js';
+import { builtInFields, changeOf, createTestEdits, testSketches } from '../../test-utils.js';
 import { createDrawnShapes } from './drawn-shapes.js';
-import { Sketches } from './sketches.js';
 
 const LAYER = 'l1';
 const RADIUS = 'maplibre-gl-draw:radiusMeters';
@@ -75,7 +74,7 @@ function documentOf() {
   for (const f of [LINE, CIRCLE]) store.createFeature(structuredClone(f));
   const reader = drawnRowsOf(store.getTables());
   if (!reader) throw new Error('the document has no rows');
-  const sketches = new Sketches();
+  const sketches = testSketches();
   const shapes = createDrawnShapes({
     sketches,
     fieldsOf: builtInFields,

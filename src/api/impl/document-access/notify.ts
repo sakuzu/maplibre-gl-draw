@@ -200,7 +200,7 @@ export function createNotify(
       },
       wholeGeometry: notes.wholeGeometry,
       wholeRows: notes.wholeRows,
-      fieldsWritten: notes.fieldsWritten,
+      rowsWritten: notes.rowsWritten,
       groupsDeleted: notes.groupsDeleted,
       positionAfter(id: string) {
         const fixed = notes.fixedMoves;
@@ -247,9 +247,8 @@ export function createNotify(
     askedNow = null;
     if (storeEntry.takeWholeGeometry()) notes.wholeGeometry = true;
     for (const rows of storeEntry.takeWholeRows()) notes.wholeRows.push(rows);
-    for (const [layerId, rows] of change.rows?.layers ?? []) {
-      if (rows.updated.length > 0) notes.fieldsWritten.set(layerId, new Set(rows.fields));
-    }
+    for (const [layerId, rows] of change.rows?.layers ?? [])
+      notes.rowsWritten.push({ layerId, rows });
     return notes;
   };
 

@@ -3,7 +3,7 @@
 
 /** The summary of a change told by the layer over the Store, and who reads it */
 
-import type { RowValues } from '../../../store/built-in/types.js';
+import type { LayerRowsChange, RowValues } from '../../../store/built-in/types.js';
 import type { ItemPosition } from '../../../store/document-access.js';
 import type { StoreChange, UpdateSource } from '../../../store/types.js';
 import type { ChangedIds } from '../../model.js';
@@ -53,10 +53,11 @@ export interface ChangeSummary {
    */
   readonly wholeRows: readonly Int32Array[];
   /**
-   * The fields the change wrote to the rows it updated, by the layer of those rows (the Store
-   * tells them by layer, not by row)
+   * The rows each transaction of the change wrote, by layer, as the Store told them: the
+   * references of the rows created, updated and deleted, and the fields written (by layer, not by
+   * row)
    */
-  readonly fieldsWritten: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly rowsWritten: readonly { readonly layerId: string; readonly rows: LayerRowsChange }[];
   /** The groups the change deleted, with the layer and the key of the place each had */
   readonly groupsDeleted: ReadonlyMap<string, { readonly layerId: string; readonly key: string }>;
   /**

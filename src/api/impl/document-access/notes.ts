@@ -5,7 +5,7 @@
 
 import type {
   DeletedRowsToken,
-  FeatureRowField,
+  LayerRowsChange,
   RowValues,
 } from '../../../store/built-in/types.js';
 import type { Feature, StoreChange } from '../../../store/types.js';
@@ -54,8 +54,11 @@ export interface Notes {
   wholeGeometry: boolean;
   /** The rows the change wrote whole geometries of, when not every geometry it wrote */
   wholeRows: Int32Array[];
-  /** The fields the change wrote to the rows it updated, by the layer of those rows */
-  readonly fieldsWritten: Map<string, Set<FeatureRowField>>;
+  /**
+   * The rows each transaction of the change wrote, by layer, as the Store told them (the
+   * references of the rows created, updated and deleted, and the fields written)
+   */
+  readonly rowsWritten: { readonly layerId: string; readonly rows: LayerRowsChange }[];
   /** The groups deleted, with the layer and the key of the place each had */
   readonly groupsDeleted: Map<string, { layerId: string; key: string }>;
   /** The groups created (null for none) */
@@ -94,7 +97,7 @@ export function newNotes(): Notes {
     claimed: false,
     wholeGeometry: false,
     wholeRows: [],
-    fieldsWritten: new Map(),
+    rowsWritten: [],
     groupsDeleted: new Map(),
     groupsCreated: null,
     places: null,
@@ -186,11 +189,7 @@ export function mergeNotes(target: Notes, from: Notes): void {
   for (const token of from.tokens.splice(0)) target.tokens.push(token);
   if (from.wholeGeometry) target.wholeGeometry = true;
   for (const rows of from.wholeRows.splice(0)) target.wholeRows.push(rows);
-  for (const [layerId, fields] of from.fieldsWritten) {
-    const into = target.fieldsWritten.get(layerId);
-    if (into) for (const field of fields) into.add(field);
-    else target.fieldsWritten.set(layerId, new Set(fields));
-  }
+  for (const rows of from.rowsWritten.splice(0)) target.rowsWritten.push(rows);
   for (const [id, place] of from.groupsDeleted) {
     if (!target.groupsDeleted.has(id)) target.groupsDeleted.set(id, place);
   }

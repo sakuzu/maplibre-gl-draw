@@ -789,7 +789,8 @@ describe('the features a sketch names that are not drawn', () => {
       type: 'Point',
       geometry: { type: 'Point', coordinates: [0, 0] },
     });
-    const [x, y] = (draw.rendered.get('later')?.geometry as GeoJSON.Point).coordinates;
+    const later = draw.rendered.get('later')?.geometry as GeoJSON.Point;
+    const [x, y] = later.coordinates;
     expect(x).toBeCloseTo(1, 6);
     expect(y).toBeCloseTo(0, 6);
     expect(draw.rendered.get('a')?.geometry).not.toEqual(LINE);
@@ -799,7 +800,8 @@ describe('the features a sketch names that are not drawn', () => {
     const { draw } = instance();
     draw.setReadOnly(true);
     add(draw);
-    const [first] = (draw.rendered.get('a')?.geometry as GeoJSON.LineString).coordinates;
+    const line = draw.rendered.get('a')?.geometry as GeoJSON.LineString;
+    const [first] = line.coordinates;
     expect(first[0]).toBeCloseTo(1, 6);
     expect(first[1]).toBeCloseTo(0, 6);
   });

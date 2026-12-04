@@ -43,6 +43,7 @@
 
 import type { FeaturePatch, IdSet } from '../../api/model.js';
 import type { Fields, FieldsResolver } from '../../shared/transform-fields.js';
+import { mergedRecord } from '../../shared/utils/feature-patch.js';
 import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import { setView } from '../../shared/utils/set-view.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
@@ -52,10 +53,13 @@ import {
   type InPlaceRowWrite,
   movedRowGeometry,
   ROW_WRITE_GEOMETRY,
+  ROW_WRITE_STATE,
+  ROW_WRITE_STYLE,
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
+import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
 import { kindOf, type Moved, moveShape, type RowAt, type RowTools } from './sketch-kinds.js';
 import type { DrawnEdit, HeldTarget, Sketches } from './sketches.js';
 
@@ -74,6 +78,11 @@ export interface DrawnShapes {
   /** A feature as it is drawn (the same object when no sketch moves it) */
   over<F extends Feature | undefined>(feature: F): F;
   /**
+   * A feature of the document by its ID, as it is drawn (`over`): undefined when the document has
+   * none
+   */
+  feature(id: string): Feature | undefined;
+  /**
    * Whether a sketch draws a feature moved: a sketch names it, its write did not write it, and it
    * is not locked
    */
@@ -87,8 +96,8 @@ export interface DrawnShapes {
    */
   placed(): Iterable<string>;
   /**
-   * Tells `listener` the targets whose drawing a sketch or a lock changed, and whether their shapes
-   * may have changed (the number of their positions)
+   * Tells `listener` the targets whose drawing a sketch or a lock changed, what of them may have
+   * changed, and whether their shapes may have changed (the number of their positions)
    */
   subscribe(listener: ShapesListener): () => void;
   /**
@@ -101,11 +110,17 @@ export interface DrawnShapes {
 }
 
 /**
- * Who is told the targets whose drawing changed, and whether their shapes may have changed
+ * Who is told the targets whose drawing changed, what of them may have changed
+ * (`ROW_WRITE_GEOMETRY`, `ROW_WRITE_STYLE`, `ROW_WRITE_STATE`), and whether their shapes may have
+ * changed
  *
  * @internal
  */
-export type ShapesListener = (targets: readonly HeldTarget[], reshaped: boolean) => void;
+export type ShapesListener = (
+  targets: readonly HeldTarget[],
+  what: number,
+  reshaped: boolean,
+) => void;
 
 /**
  * What the shapes as they are drawn read
@@ -184,8 +199,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   let lockChanges = 0;
 
   /** Tells the listeners the targets whose drawing changed (the sets themselves, not copied) */
-  const told = (targets: readonly HeldTarget[], reshaped: boolean): void => {
-    for (const listener of listeners) listener(targets, reshaped);
+  const told = (targets: readonly HeldTarget[], what: number, reshaped: boolean): void => {
+    for (const listener of listeners) listener(targets, what, reshaped);
   };
 
   /**
@@ -217,8 +232,13 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     const targets = lockTargetsOf(change);
     if (targets.length === 0) return;
     lockChanges++;
-    // A feature drawn with a vertex added has another number of positions locked
-    told(targets, sketches.reshapes);
+    // A locked feature is drawn as the document holds it: whatever the sketches draw of it
+    // changes (a feature drawn with a vertex added has another number of positions locked)
+    const what =
+      ROW_WRITE_GEOMETRY |
+      (sketches.styles ? ROW_WRITE_STYLE : 0) |
+      (sketches.states ? ROW_WRITE_STATE : 0);
+    told(targets, what, sketches.reshapes);
   };
 
   /**
@@ -249,8 +269,30 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     if (sketches.empty) return null;
     const ref = reader.refOf(group, row);
     const id = reader.idOf(ref);
-    const edit = id === undefined ? null : sketches.drawnEditOf(id);
+    const edit = id === undefined ? null : sketches.drawnEditOf(id, ref);
     return edit && !isRowLocked(ref) ? edit : null;
+  };
+
+  /**
+   * The looks a sketch puts over a row (none for a locked row): read only while a sketch puts
+   * looks
+   */
+  const overlaysOfRow = (reader: DrawnRows, group: RowGroup, row: number): StyleOverlays | null => {
+    if (!sketches.styles) return null;
+    const ref = reader.refOf(group, row);
+    const id = reader.idOf(ref);
+    const overlays = id === undefined ? null : sketches.overlaysOf(id, ref);
+    return overlays && overlays.length > 0 && !isRowLocked(ref) ? overlays : null;
+  };
+
+  /**
+   * The patch drawn over a row that gives its visibility or its lock (null for none): read only
+   * while a sketch gives them
+   */
+  const statePatchOf = (reader: DrawnRows, group: RowGroup, row: number): FeaturePatch | null => {
+    if (!sketches.states) return null;
+    const edit = editOfRow(reader, group, row);
+    return edit?.kind === 'update' ? edit.patch : null;
   };
 
   /** How a feature is drawn (null for none, and for a locked feature) */
@@ -317,6 +359,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     reader: DrawnRows,
     group: RowGroup,
     row: number,
+    what: number,
     reshaped: boolean,
   ): InPlaceRowWrite | null => {
     const geometry = reader.geometryOf(group, row);
@@ -330,7 +373,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       // The fields are told by their keys, which the drawing reads; the writes of attributes
       // (`ROW_WRITE_VALUES`) are counted from the writes of the rows of the document alone
       // (`DrawnRows.valueWrites`), and what a sketch draws changes `revision`
-      what: ROW_WRITE_GEOMETRY,
+      what,
       sameShape: !reshaped,
       from: 0,
       to: positionCount(geometry),
@@ -362,6 +405,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const rowWritesOf = (
     reader: DrawnRows,
     targets: readonly HeldTarget[],
+    what: number,
     reshaped: boolean,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
@@ -376,7 +420,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         seen?.add(ref);
         const place = reader.placeOf(ref);
         if (!place) continue;
-        const write = rowWriteOf(reader, place.group, place.row, reshaped);
+        const write = rowWriteOf(reader, place.group, place.row, what, reshaped);
         if (write) addWrite(out, place.layerId, write);
       }
     }
@@ -399,7 +443,11 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       for (let row = 0; row < group.data.length; row++) {
         if (!editOfRow(reader, group, row)) continue;
         const place = reader.placeOf(reader.refOf(group, row));
-        const write = place && rowWriteOf(reader, group, row, sketches.reshapes);
+        const what =
+          ROW_WRITE_GEOMETRY |
+          (sketches.styles ? ROW_WRITE_STYLE : 0) |
+          (sketches.states ? ROW_WRITE_STATE : 0);
+        const write = place && rowWriteOf(reader, group, row, what, sketches.reshapes);
         if (write) addWrite(out, place.layerId, write);
       }
     }
@@ -423,7 +471,20 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     if (!edit) return feature;
     const kept = drawnFeatures.get(feature);
     if (kept?.revision === revision()) return kept.feature as F;
-    const drawn = kindOf(edit).feature(feature, edit, fieldsOf, counts);
+    let drawn = kindOf(edit).feature(feature, edit, fieldsOf, counts);
+    // The look of the sketch put over it, after that of its patch
+    const style = sketches.styleOf(feature.id);
+    if (style) {
+      drawn = {
+        ...drawn,
+        style: mergedRecord(
+          drawn.style as Record<string, unknown>,
+          style as Record<string, unknown>,
+        ),
+      };
+      // The feature and its look
+      countWork(counts, 'objectsCreated', 2);
+    }
     drawnFeatures.set(feature, { revision: revision(), feature: drawn });
     return drawn as F;
   }
@@ -471,9 +532,26 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         for (const listener of rowListeners) listener(layerId, rows);
       }
     };
+    // The numbers of the looks the sketches put over rows, over those of the document; the
+    // numbers of looks no sketch shows any more are let go of once the sketches changed
+    const styles = createDrawnStyles({
+      styleOf: (number) => reader.styleOf(number),
+      epochOf: (number) => reader.styleEpochOf(number),
+    });
+    let stylesAt = sketches.revision;
     const overrides: Pick<
       DrawnRows,
-      'geometryOf' | 'numberOf' | 'boxOf' | 'indexedBox' | 'onRowsWritten' | 'attachReceiver'
+      | 'geometryOf'
+      | 'numberOf'
+      | 'boxOf'
+      | 'indexedBox'
+      | 'styleNumberOf'
+      | 'styleOf'
+      | 'styleEpochOf'
+      | 'notDrawn'
+      | 'lockedOf'
+      | 'onRowsWritten'
+      | 'attachReceiver'
     > = {
       geometryOf(group, row) {
         const geometry = reader.geometryOf(group, row);
@@ -491,6 +569,32 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         const geometry = drawn.geometryOf(group, row);
         return geometry !== undefined && boxOfGeometry(geometry, out);
       },
+      // The number of the look of the row with the looks a sketch puts over it
+      styleNumberOf(group, row) {
+        const number = reader.styleNumberOf(group, row);
+        const overlays = overlaysOfRow(reader, group, row);
+        if (!overlays) return number;
+        if (stylesAt !== sketches.revision) {
+          stylesAt = sketches.revision;
+          styles.retain(sketches.overlays());
+        }
+        return styles.numberOf(number, overlays);
+      },
+      styleOf: (number) => (styles.owns(number) ? styles.styleOf(number) : reader.styleOf(number)),
+      styleEpochOf: (number) =>
+        styles.owns(number) ? styles.epochOf(number) : reader.styleEpochOf(number),
+      // A patch that hides the row leaves it out; one that shows it draws a row hidden by its own
+      // flag alone
+      notDrawn(group, row) {
+        const patch = statePatchOf(reader, group, row);
+        if (patch?.visible === false) return true;
+        if (patch?.visible === true && reader.ownHiddenOf(group, row)) return false;
+        return reader.notDrawn(group, row);
+      },
+      lockedOf(group, row) {
+        const patch = statePatchOf(reader, group, row);
+        return patch?.locked ?? reader.lockedOf(group, row);
+      },
       // The box of the index of the row drawn as it is drawn
       indexedBox(group, row, out) {
         if (!reader.indexedBox(group, row, out)) return false;
@@ -500,8 +604,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       onRowsWritten(listener) {
         const stopWrites = reader.onRowsWritten(listener);
         rowListeners.add(listener);
-        stopShapes ??= subscribe((targets, reshaped) =>
-          tell(rowWritesOf(reader, targets, reshaped)),
+        stopShapes ??= subscribe((targets, what, reshaped) =>
+          tell(rowWritesOf(reader, targets, what, reshaped)),
         );
         return () => {
           stopWrites();
@@ -542,6 +646,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       return drawn;
     },
     over,
+    feature: (id) => over(deps.featureOf(id)),
     subscribe,
     readChange,
     isMoving,

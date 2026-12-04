@@ -75,6 +75,7 @@ import { createFieldsResolver, type FieldsResolver } from './shared/transform-fi
 import type { Feature } from './shared/types/model.js';
 import { type EngineSignals, EventEmitterImpl } from './shared/utils/event-emitter.js';
 import { getBoundingBox } from './shared/utils/feature-bbox.js';
+import { idSetOfIds } from './shared/utils/id-set-view.js';
 import { AutoNameGenerator } from './shared/utils/name-generator.js';
 import { type WorkCounts, workCountsOf } from './shared/work-counts.js';
 import type { SnapResult } from './snapping/types.js';
@@ -98,7 +99,13 @@ import type {
   SelectionType as StoreSelectionType,
 } from './store/types.js';
 import { createDrawnShapes } from './view/sketch/drawn-shapes.js';
-import { type HeldTarget, type SketchChange, Sketches } from './view/sketch/sketches.js';
+import { memberRowsOf } from './view/sketch/selected-members.js';
+import {
+  type HeldTarget,
+  type SketchChange,
+  Sketches,
+  type SketchesDeps,
+} from './view/sketch/sketches.js';
 import type { TerrainContext } from './view/terrain/context.js';
 import type { HandleHitResult } from './view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from './view/ui/helper.js';
@@ -309,7 +316,13 @@ export function testFeatureBulk(edits: BulkEdits) {
  */
 export function selectDragParts(store: InstanceDocument, rows: RowStore) {
   const bulkEdits = createBulkEdits(store, rows);
-  const sketches = new Sketches();
+  const sketches = new Sketches({
+    captureLayers: (layerIds) =>
+      store.featureSetOfRows(memberRowsOf(store, 'layer', { iterate: () => layerIds.values() })),
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
+    setOfRows: (refs) => store.featureSetOfRows(refs),
+    rowOf: (id) => store.getTables().getRowRef(id),
+  });
   // The shapes as they are drawn, with the locks of the document
   const drawn = createDrawnShapes({
     sketches,
@@ -354,16 +367,55 @@ export const NO_LOCKS = Object.freeze({
 });
 
 /**
- * A change of the document as the sketches read it: of an operation, updating features (their
- * shapes written), deleting none
+ * The rows of the sketches made by `testSketches`, for a document that holds none: each ID given
+ * a reference of its own the first time it is asked
+ */
+const TEST_ROWS = (() => {
+  const refs = new Map<string, number>();
+  const ids: string[] = [];
+  const refOf = (id: string): number => {
+    let ref = refs.get(id);
+    if (ref === undefined) {
+      ref = ids.length;
+      refs.set(id, ref);
+      ids.push(id);
+    }
+    return ref;
+  };
+  return { refOf, idOf: (ref: number): string => ids[ref] };
+})();
+
+/**
+ * Sketches over a document that holds no row (the references of `TEST_ROWS`), with what is given
+ * of their dependencies: a target of layers names no feature unless `captureLayers` is given
+ */
+export function testSketches(deps: Partial<SketchesDeps> = {}): Sketches {
+  return new Sketches({
+    captureLayers: () => idSetOfIds([]),
+    rowsOf: (ids) => Int32Array.from([...ids.iterate()].map(TEST_ROWS.refOf)),
+    setOfRows: (refs) => idSetOfIds(Array.from(refs, TEST_ROWS.idOf)),
+    rowOf: TEST_ROWS.refOf,
+    ...deps,
+  });
+}
+
+/**
+ * A change of the document as the sketches of `testSketches` read it: of an operation, updating
+ * features of one layer (their shapes written), deleting none
  */
 export function changeOf(operationId: number, updated: readonly string[] = []): SketchChange {
+  const none = new Int32Array(0);
   return {
     operationId,
     reset: false,
-    updated: () => updated,
-    deleted: () => [],
-    wroteShape: () => true,
+    layers: () => [
+      {
+        created: none,
+        updated: Int32Array.from(updated.map(TEST_ROWS.refOf)),
+        deleted: none,
+        wroteShape: () => true,
+      },
+    ],
   };
 }
 
@@ -385,7 +437,7 @@ export function idsOfTargets(targets: readonly HeldTarget[]): string[] {
  * given (none without it)
  */
 export function testDrawnShapes(
-  sketches = new Sketches(),
+  sketches = testSketches(),
   document?: Pick<InstanceDocument, 'rowsOfFeatureSet'>,
 ) {
   return createDrawnShapes({
