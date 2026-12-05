@@ -651,6 +651,8 @@ export interface Draw {
     readonly sketches: SketchesCollection;
     /** The features as this client draws them, with the sketches applied over them */
     readonly rendered: RenderedResource;
+    /** Sets of features, each feature in a frame of the color of its set */
+    readonly highlights: HighlightsCollection;
     /** The drag of the select mode going on in this client, to take features out of it */
     readonly drag: DragResource;
     /** The shape the current drawing mode is drawing, to drive it from code */
@@ -2961,6 +2963,42 @@ export interface DragResource {
         readonly featureId: string;
         readonly vertices: readonly VertexRef[];
     }): boolean;
+}
+
+/**
+ * A set of features, each drawn with a frame in the color of the set,
+ * outside the frame of the selection. It changes neither the document nor
+ * the selection, and is not saved. A feature of the target that is not
+ * drawn (deleted, hidden, or not yet in the document) is left out until it
+ * is drawn. Features drawn one at a time (images, custom types) get frames
+ * only up to a number the core holds, over every set.
+ */
+export interface Highlight {
+    readonly id: string;
+    /** The features: IDs, a set of IDs, or every feature of some layers */
+    readonly target: FeatureTarget;
+    /** A hex color (#rrggbb) */
+    readonly color: string;
+}
+
+/** The sets of features drawn with a frame in a color: {@link Highlight} */
+export interface HighlightsCollection {
+    /** How many sets can be drawn at once */
+    readonly capacity: number;
+    /** The sets drawn, the set most recently set last */
+    list(): Highlight[];
+    /**
+     * Draws a set, or replaces the set of the same ID. A feature in several
+     * sets takes the color of the set most recently set.
+     *
+     * @throws `DrawError` `invalidInput` for a wrong target or color, a
+     *   target `{ selection: true }`, or an ID that starts with
+     *   `maplibre-gl-draw:`; `tooManyItems` when `capacity` sets are drawn
+     *   and none of them has this ID
+     */
+    set(input: Highlight): Highlight;
+    /** Stops drawing a set; false when there is no set of this ID */
+    remove(id: string): boolean;
 }
 
 // =============================================================================
@@ -5784,8 +5822,9 @@ export declare function deriveLegend(rule: StyleRule, messages?: Partial<Message
 // =============================================================================
 
 /**
- * The error a method throws when an argument is wrong, or when a read would return more than
- * it returns at once; the method has changed nothing.
+ * The error a method throws when an argument is wrong, when a read would return more than it
+ * returns at once, or when no more sets of features can be drawn in a color; the method has
+ * changed nothing.
  */
 export declare class DrawError extends Error {
     /** Why it was thrown */
@@ -5812,7 +5851,8 @@ export declare class DrawError extends Error {
  * - `invalidState`: a call that is not possible in the current situation, such as deleting
  *   a feature while it is being drawn, or any call on an instance that was destroyed
  * - `tooManyItems`: a read that would return more than 10,000 features, groups or IDs in one
- *   array; they are read with an `iterate` method, `IdSet.iterate` or a range instead
+ *   array, which are read with an `iterate` method, `IdSet.iterate` or a range instead; or a set
+ *   given to `highlights.set` while as many sets as its `capacity` are drawn
  */
 export type DrawErrorCode = 'notFound' | 'alreadyExists' | 'invalidInput' | 'unsupportedFormat' | 'invalidState' | 'tooManyItems';
 

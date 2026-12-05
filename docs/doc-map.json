@@ -88,6 +88,8 @@
       "src/api/extension/mode.ts",
       "src/api/impl/extension-host.ts",
       "src/api/impl/input.ts",
+      "src/api/highlights.ts",
+      "src/api/impl/highlights.ts",
       "examples/plugins/**"
     ],
     "docs/guides/custom-types.md": [

@@ -22,6 +22,7 @@ import { createEngine } from './engine.js';
 import { createFeatures } from './features.js';
 import { createGroups } from './groups.js';
 import { createHidden } from './hidden.js';
+import { createHighlights } from './highlights.js';
 import { createLayers } from './layers.js';
 import { createMetadata } from './metadata.js';
 import { checkDrawOptions, createOptions, toEngineOptions } from './options.js';
@@ -99,6 +100,7 @@ export function createDrawOnEngine(
     groups,
     datasets: createDatasets(engine.datasets, events, context.eventEmitter),
     hidden: createHidden(deps),
+    highlights: createHighlights(engine.highlights, deps),
     selection: createSelection(deps, { features, groups, edits }),
     vertexSelection: createVertexSelection(deps),
     editingFeatures: createEditingFeatures(deps),

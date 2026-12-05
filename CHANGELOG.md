@@ -27,6 +27,11 @@ features, groups, files and layers without writing it.
   per kind, so that an application or an extension rewrites the references
   it keeps in `properties`, which the library leaves as they are
   ([#36](https://github.com/sakuzu/maplibre-gl-draw/issues/36)).
+- `draw.highlights` draws sets of features, each feature in a frame of
+  the color of its set, outside the frame of the selection, without
+  changing the document or the selection. As many sets as its `capacity`
+  are drawn at once; one more throws a `DrawError` with the code
+  `tooManyItems`.
 
 ### Fixed in 2.3.0
 

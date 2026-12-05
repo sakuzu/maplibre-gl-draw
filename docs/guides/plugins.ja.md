@@ -221,6 +221,54 @@ ctx.on('dataset.added', ({ dataset }) => follow(dataset.id));
 ctx.on('dataset.removed', ({ datasetId }) => forget(datasetId));
 ```
 
+### 地物の組に色の枠を描く
+
+プラグインは、地物に独自の色の枠を描けます。選択とは別の何かが指して
+いる地物、たとえば検査で見つかった地物や、案内の手順の地物を示すときに
+使います。組のそれぞれの地物に、組の色の枠が、選択の枠の外側に描かれ
+ます。`ctx.draw.highlights.set` は組を描くか、同じ ID の組を置き換え
+ます。`remove` は組を描くのをやめます。
+
+<!-- docs-check:
+declare const ctx: import('@sakuzu/maplibre-gl-draw').PluginContext;
+declare const found: string[];
+-->
+
+```ts
+ctx.draw.highlights.set({
+  id: 'my-plugin:found',
+  target: found,
+  color: '#ff8800',
+});
+// Later, when the features no longer need the frames
+ctx.draw.highlights.remove('my-plugin:found');
+```
+
+枠は選択の枠と同じ幅の実線で、選択の枠の 2 ピクセル外側に描かれます。
+地形と地球儀の上でも同じです。いくつかの組に入っている地物は、最後に
+置いた組の色になります。その組を消すと、残る組のうち最後に置いた組の
+色になります。対象は組を置いたときに一度だけ読みます。`{ layerIds }`
+の対象のレイヤーに後で足した地物には枠が付きません。まだ地物の無い ID
+は、その地物が描かれたときに枠が付きます。消した地物と隠した地物は、
+また描かれるまで枠が付きません。
+
+注意することがあります。
+
+- 一度に描ける組は `capacity` までです。それを超える新しい組は、
+  コード `tooManyItems` の `DrawError` を投げます。先に組を消すか、
+  その地物を別の方法で示します
+- 1 件ずつ描く地物 (画像、独自の種類、付き物を持つ地物) は、全部の組を
+  合わせてインスタンスが持つ数までしか枠が付きません。点、線、面は、
+  数によらず枠が付きます
+- 組は文書も選択も変えず、イベントを出さず、保存されません。消すか、
+  インスタンスを壊すまで続きます
+- `{ selection: true }` は組の対象になりません。代わりに選択の ID を
+  渡します
+
+型はリファレンスにあります。
+[HighlightsCollection](../api/maplibre-gl-draw/interfaces/HighlightsCollection.md)
+と [Highlight](../api/maplibre-gl-draw/interfaces/Highlight.md) です。
+
 ## 入力
 
 `input` は、どのモードのときでも、モードより先にポインターとキーを

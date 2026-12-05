@@ -222,6 +222,58 @@ ctx.on('dataset.added', ({ dataset }) => follow(dataset.id));
 ctx.on('dataset.removed', ({ datasetId }) => forget(datasetId));
 ```
 
+### Framing sets of features in a color
+
+A plugin can frame features in a color of its own, to show which
+features something outside the selection points at, such as the
+features a check found or the features of a step of a guide. Each
+feature of a set gets a frame of the color of the set, outside the
+frame of the selection. `ctx.draw.highlights.set` draws a set, or
+replaces the set of the same ID, and `remove` stops drawing it:
+
+<!-- docs-check:
+declare const ctx: import('@sakuzu/maplibre-gl-draw').PluginContext;
+declare const found: string[];
+-->
+
+```ts
+ctx.draw.highlights.set({
+  id: 'my-plugin:found',
+  target: found,
+  color: '#ff8800',
+});
+// Later, when the features no longer need the frames
+ctx.draw.highlights.remove('my-plugin:found');
+```
+
+The frames have the width of the frame of the selection and are drawn
+2 pixels outside it, solid, on the terrain and on the globe too. A
+feature in several sets takes the color of the set set last. Once that
+set is removed, the feature takes the color of the set left that was
+set last. The target is read once, when the set is set: a feature added
+afterwards to a layer of a `{ layerIds }` target is not framed, while an
+ID that names no feature yet is framed once its feature is drawn. A
+feature deleted or hidden gets no frame until it is drawn again.
+
+Some things to know:
+
+- At most `capacity` sets are drawn at once. A new set beyond them
+  throws a `DrawError` with the code `tooManyItems`: remove a set
+  first, or show those features another way
+- The features drawn one at a time (images, custom types, features
+  with companions) get frames only up to a number the instance holds,
+  over every set. Points, lines and areas get theirs whatever their
+  number
+- A set changes neither the document nor the selection, fires no
+  event, and is not saved. It lasts until it is removed or the instance
+  is destroyed
+- `{ selection: true }` is not a target of a set: give the IDs of the
+  selection instead
+
+The types are in the reference:
+[HighlightsCollection](../api/maplibre-gl-draw/interfaces/HighlightsCollection.md)
+and [Highlight](../api/maplibre-gl-draw/interfaces/Highlight.md).
+
 ## Input
 
 `input` receives the pointer and the keys before the mode does, in

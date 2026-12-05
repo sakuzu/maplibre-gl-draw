@@ -54,9 +54,8 @@ export function createHighlights(
     Object.freeze({ id: set.id, target: set.target as FeatureTarget, color: set.color });
 
   return {
-    get capacity() {
-      return sets.capacity;
-    },
+    // A value, not a getter: the instance's methods are what throw once it is destroyed
+    capacity: sets.capacity,
     list: () => sets.list().map(frozen),
     set(input) {
       requireRecord(input, 'The set');

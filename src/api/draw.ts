@@ -16,6 +16,7 @@ import type { ExtensionsCollections } from './extensions.js';
 import type { FeaturesCollection } from './features.js';
 import type { GroupsCollection } from './groups.js';
 import type { HiddenCollection } from './hidden.js';
+import type { HighlightsCollection } from './highlights.js';
 import { createDraw as createDrawInstance } from './impl/create-draw.js';
 import type { LayersCollection } from './layers.js';
 import type { MetadataResource } from './metadata.js';
@@ -61,6 +62,8 @@ export interface Draw {
   readonly vertexSelection: VertexSelectionResource;
   /** The features this client marks as being edited in a field of an extension */
   readonly editingFeatures: EditingFeaturesResource;
+  /** Sets of features, each feature in a frame of the color of its set */
+  readonly highlights: HighlightsCollection;
   /** The shape the current drawing mode is drawing, to drive it from code */
   readonly drawing: DrawingResource;
   /** The title and the description of the document */

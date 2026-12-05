@@ -19,7 +19,8 @@
  * - `invalidState`: a call that is not possible in the current situation, such as deleting
  *   a feature while it is being drawn, or any call on an instance that was destroyed
  * - `tooManyItems`: a read that would return more than 10,000 features, groups or IDs in one
- *   array; they are read with an `iterate` method, `IdSet.iterate` or a range instead
+ *   array, which are read with an `iterate` method, `IdSet.iterate` or a range instead; or a set
+ *   given to `highlights.set` while as many sets as its `capacity` are drawn
  */
 export type DrawErrorCode =
   | 'notFound'
@@ -30,8 +31,9 @@ export type DrawErrorCode =
   | 'tooManyItems';
 
 /**
- * The error a method throws when an argument is wrong, or when a read would return more than
- * it returns at once; the method has changed nothing.
+ * The error a method throws when an argument is wrong, when a read would return more than it
+ * returns at once, or when no more sets of features can be drawn in a color; the method has
+ * changed nothing.
  */
 export class DrawError extends Error {
   /** Why it was thrown */
