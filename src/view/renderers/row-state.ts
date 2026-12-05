@@ -18,6 +18,9 @@
  *   yet: the drawing writes 0
  * - bit 4: the row is selected (the drawing of the rows draws it as it draws any row; the frames
  *   of a selection of many features are drawn for the rows with it, `ui/bulk-frames.ts`)
+ * - bits 5 to 7: the number of the set of features framed in a color the row is in (0 for none;
+ *   the drawing of the rows draws it as it draws any row, and the frames of the sets are drawn for
+ *   the rows with a number, `ui/bulk-frames.ts`)
  */
 
 import type { GpuLedger } from '../gpu-ledger.js';
@@ -41,6 +44,10 @@ export const ROW_STATE_MOVE_SHIFT = 1;
 export const ROW_STATE_MOVE_MASK = 7 << ROW_STATE_MOVE_SHIFT;
 /** The bit of a row selected */
 export const ROW_STATE_SELECTED = 1 << 4;
+/** The first bit of the number of the set framed in a color a row is in */
+export const ROW_STATE_HIGHLIGHT_SHIFT = 5;
+/** The bits of the number of the set framed in a color a row is in */
+export const ROW_STATE_HIGHLIGHT_MASK = 7 << ROW_STATE_HIGHLIGHT_SHIFT;
 
 /** The part the textures of the state are recorded under in the ledger (row data) */
 export const ROW_STATE_PART = 'rowState';
@@ -68,6 +75,16 @@ bool rowStateHidden(uint state) {
 export const ROW_STATE_SELECTED_GLSL = `
 bool rowStateSelected(uint state) {
     return (state & ${ROW_STATE_SELECTED}u) != 0u;
+}
+`;
+
+/**
+ * The GLSL that reads the number of the set framed in a color a row is in from its byte (0 for
+ * none): `rowStateHighlight(state)` (after {@link ROW_STATE_GLSL})
+ */
+export const ROW_STATE_HIGHLIGHT_GLSL = `
+uint rowStateHighlight(uint state) {
+    return (state >> ${ROW_STATE_HIGHLIGHT_SHIFT}u) & 7u;
 }
 `;
 
