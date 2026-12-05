@@ -10,7 +10,9 @@
  * their frames from their features, up to the number the sets hold over every set. A feature in
  * several sets takes the color of the set set last. A feature of a set not in the document is
  * framed once it comes, and one deleted and restored is framed again; a feature added to a layer
- * after a set of the layer was set is not.
+ * after a set of the layer was set is not, nor is a feature given the reference of the row of a
+ * feature deleted. With a selection of many features, the sets are framed from the row groups read
+ * for it.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -81,6 +83,11 @@ function numberOf(instance: Instance, id: string): number {
   const ref = reader.refOfId(id);
   const place = ref === undefined ? undefined : reader.placeOf(ref);
   return place ? table.rowHighlight(place.group, place.row) : 0;
+}
+
+/** What reads the rows of the sets of the drawing of the rows */
+function litOf(table: TableLayerRenderer): { numberOf(ref: number): number } {
+  return (table as unknown as { lit: { numberOf(ref: number): number } }).lit;
 }
 
 /** What the frames of the sets are drawn with */
@@ -159,7 +166,12 @@ describe('a set', () => {
     const highlights = highlightsOf(instance);
     // Another set, so that the frames of the sets are drawn whatever happens to the first
     highlights.set({ id: 'other', target: ids.slice(20, 25), color: '#0000ff' });
-    highlights.set({ id: 'a', target: [ids[0]], color: '#ff0000' });
+    // The feature of the first set is made after: a part of the delta, a row group of its own
+    const [id] = idsOf(instance.draw.features.createMany(gridPoints(1) as never));
+    instance.map.render();
+    const others = () => new Set(ids.slice(20, 25).map((each) => groupOf(instance, each)));
+    expect(others().has(groupOf(instance, id))).toBe(false);
+    highlights.set({ id: 'a', target: [id], color: '#ff0000' });
     const values: FeatureValues[] = [];
     instance.draw.document.subscribe(
       (change) => {
@@ -169,30 +181,55 @@ describe('a set', () => {
     );
     const watch = watchSets();
     instance.map.render();
-    const before = groupOf(instance, ids[0]) as RowGroup;
+    const table = tableOf(instance);
+    const ref = table.rowsRead.refOfId(id) as number;
+    const before = groupOf(instance, id) as RowGroup;
+    expect(numberOf(instance, id)).toBe(2);
+    expect(litOf(table).numberOf(ref)).toBe(2);
     expect(watch.lit().has(before)).toBe(true);
-    instance.draw.features.delete(ids[0]);
-    settle(instance);
-    expect(groupOf(instance, ids[0])).toBeUndefined();
+    instance.draw.features.delete(id);
+    instance.map.render();
+    expect(groupOf(instance, id)).toBeUndefined();
     expect(highlights.list().map((set) => set.id)).toEqual(['other', 'a']);
-    // No row of the first set is framed: the groups lit are those of the other set
-    const lit = watch.lit();
-    for (const group of lit) {
-      expect(ids.slice(20, 25).some((id) => groupOf(instance, id) === group)).toBe(true);
-    }
+    // The row deleted leaves the set: it frames nothing, and its group is drawn for no set
+    expect(litOf(table).numberOf(ref)).toBe(0);
+    expect(watch.lit().has(before)).toBe(false);
+    for (const group of watch.lit()) expect(others().has(group)).toBe(true);
     await instance.draw.features.restore(values);
     const draws = watch.draws();
     instance.map.render();
-    expect(numberOf(instance, ids[0])).toBe(2);
-    const restored = groupOf(instance, ids[0]) as RowGroup;
+    expect(numberOf(instance, id)).toBe(2);
+    const restored = groupOf(instance, id) as RowGroup;
+    expect(others().has(restored)).toBe(false);
     expect(watch.lit().has(restored)).toBe(true);
     expect(watch.draws()).toBeGreaterThan(draws);
     // Removed after: the row is 0 and its group is not drawn for it
     highlights.remove('a');
     instance.map.render();
-    expect(numberOf(instance, ids[0])).toBe(0);
-    const others = new Set(ids.slice(20, 25).map((id) => groupOf(instance, id)));
-    if (!others.has(restored)) expect(watch.lit().has(restored)).toBe(false);
+    expect(numberOf(instance, id)).toBe(0);
+    expect(watch.lit().has(restored)).toBe(false);
+  });
+
+  it('frames no other feature given the reference of the row of a feature deleted', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(30) as never));
+    settle(instance);
+    const highlights = highlightsOf(instance);
+    highlights.set({ id: 'a', target: [ids[0]], color: '#ff0000' });
+    instance.map.render();
+    const table = tableOf(instance);
+    const ref = table.rowsRead.refOfId(ids[0]) as number;
+    expect(numberOf(instance, ids[0])).toBe(1);
+    // Nothing keeps the row deleted: its reference is let go of once the change is told
+    instance.draw.features.delete(ids[0]);
+    settle(instance);
+    const [taken] = idsOf(instance.draw.features.createMany(gridPoints(1) as never));
+    instance.map.render();
+    // The new feature has the reference of the row deleted, and is in no set
+    expect(table.rowsRead.refOfId(taken)).toBe(ref);
+    expect(numberOf(instance, taken)).toBe(0);
+    expect(litOf(table).numberOf(ref)).toBe(0);
+    expect(highlights.list().map((set) => set.id)).toEqual(['a']);
   });
 
   it('frames a feature of an ID that was not in the document once it comes, in a part of the delta', () => {
@@ -360,6 +397,28 @@ describe('a set', () => {
     expect(view.config.boundingBox.stroke.lineStyle).toBe('solid');
     expect(corners).toHaveBeenCalled();
     for (const call of corners.mock.calls) expect(call[2]).toBe(style.margin);
+  });
+
+  it('is framed from the row groups read for a selection of many features drawn with it', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(1_200) as never));
+    settle(instance);
+    // More features selected than the layer keeps: the selection is framed from its row groups
+    instance.draw.selection.set('feature', ids);
+    highlightsOf(instance).set({ id: 'a', target: ids.slice(0, 10), color: '#ff0000' });
+    const selection = vi.spyOn(BulkFramesRenderer.prototype, 'drawGroups');
+    const watch = watchSets();
+    instance.map.render();
+    expect(selection).toHaveBeenCalled();
+    expect(watch.gpu).toHaveBeenCalled();
+    // The same row groups are read for both
+    const [, , groups] = watch.gpu.mock.calls[watch.gpu.mock.calls.length - 1];
+    expect(groups).toBe(selection.mock.calls[selection.mock.calls.length - 1][2]);
+    const group = groupOf(instance, ids[0]) as RowGroup;
+    expect(watch.lit().has(group)).toBe(true);
+    expect(numberOf(instance, ids[0])).toBe(1);
+    expect(numberOf(instance, ids[10])).toBe(0);
+    expect(watch.draws()).toBeGreaterThan(0);
   });
 
   it('makes no chunk drawn by kind again when it is set or removed', () => {
