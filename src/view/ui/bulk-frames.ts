@@ -36,11 +36,21 @@
  * with it here too: the vertex shader makes the test the points drawn from their rows make
  * (`rows-occlusion.ts`), and the frame is drawn as faint as the frame of its feature.
  *
+ * The frames of the sets of features framed in a color (`draw.highlights`, `highlight-sets.ts`)
+ * are drawn from the same instances, by the same program, in one draw per row group that holds a
+ * row in a set: the vertex shader reads the number of the set in the byte of the state of the row
+ * and draws its frame in the color of that number (given in a uniform), with the width of the
+ * frame of the selection, solid, outside it; a row in no set, or hidden, gets none. No GL object is
+ * made for the sets: the instances of a group are those of the selection, made for every row of the
+ * group with a frame, so what the sets hold is at most that of a selection of every feature of the
+ * groups they are drawn in, however many sets there are.
+ *
  * The instances of a group are made from its rows when it is first drawn, and again when the rows
  * of the Store change, or a style or an attribute is written in place where they were made from
  * the styles or the attributes of their rows (the extents of the markers, the boxes of the
  * circles); the instances of the groups not drawn in a frame are released at its end,
- * and everything (the program too) when no selection of many features is drawn. Every buffer, vertex
+ * and everything (the program too) when no selection of many features and no set is drawn. Every
+ * buffer, vertex
  * array and program is recorded in the ledger of the instance under `frames`, a part of the rows:
  * the instances grow with the rows of the groups selected, as the rows themselves do.
  *
@@ -56,11 +66,13 @@ import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Feature } from '../../store/types.js';
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import { GpuLedger } from '../gpu-ledger.js';
+import { HIGHLIGHT_CAPACITY } from '../highlight-sets.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
 import {
   ROW_HIDDEN_POSITION_GLSL,
   ROW_STATE_GLSL,
+  ROW_STATE_HIGHLIGHT_GLSL,
   ROW_STATE_SELECTED_GLSL,
   RowStateUniforms,
 } from '../renderers/row-state.js';
@@ -218,7 +230,9 @@ type UniformName =
   | 'u_flat_surface'
   | 'u_color'
   | 'u_dash_array'
-  | 'u_dash_enabled';
+  | 'u_dash_enabled'
+  | 'u_sets'
+  | 'u_set_colors';
 
 /** The uniforms whose locations are looked up */
 const UNIFORMS: readonly UniformName[] = [
@@ -238,6 +252,8 @@ const UNIFORMS: readonly UniformName[] = [
   'u_color',
   'u_dash_array',
   'u_dash_enabled',
+  'u_sets',
+  'u_set_colors',
 ];
 
 /**
@@ -355,8 +371,12 @@ export class BulkFramesRenderer {
   private readonly drawn = new Set<RowGroup>();
   /** The projection takes the offsets from the camera as they are given (the shifts are added) */
   private readonly noShift: [number, number] = [0, 0];
-  /** The draw calls made, counted for the tests */
+  /** The colors of the numbers of the sets while their frames are drawn (null for the selection) */
+  private setColors: Float32Array | null = null;
+  /** The draw calls made for the selection, counted for the tests */
   draws = 0;
+  /** The draw calls made for the sets framed in a color, counted for the tests */
+  setDraws = 0;
 
   constructor(gl: WebGL2RenderingContext, ledger?: GpuLedger, pixelRatio?: PixelRatioInput) {
     this.gl = gl;
@@ -383,6 +403,44 @@ export class BulkFramesRenderer {
    * @returns The draws made
    */
   drawGroups(
+    view: BulkFramesView,
+    rows: BulkFrameRows,
+    groups: Iterable<DrawnRowGroup>,
+    selected: ReadonlySet<RowGroup>,
+  ): number {
+    return this.drawEach(view, rows, groups, selected);
+  }
+
+  /**
+   * Draws the frames of the rows of the sets framed in a color of the groups given, on one copy of
+   * the world: one draw per group that holds a row in a set (`lit`) and whose texture of the state
+   * is written, each row in the color of the number of its set, with the width and the margin of
+   * `style` (CSS px), solid
+   *
+   * @param colors - The colors of the numbers, three floats a number from 1
+   * @returns The draws made
+   */
+  drawSets(
+    view: BulkFramesView,
+    rows: BulkFrameRows,
+    groups: Iterable<DrawnRowGroup>,
+    lit: ReadonlySet<RowGroup>,
+    colors: Float32Array,
+    style: { readonly width: number; readonly margin: number },
+  ): number {
+    const box = view.config.boundingBox;
+    const stroke = { ...box.stroke, width: style.width, lineStyle: 'solid' as const };
+    const config = { ...view.config, boundingBox: { margin: style.margin, stroke } };
+    this.setColors = colors;
+    try {
+      return this.drawEach({ ...view, config }, rows, groups, lit);
+    } finally {
+      this.setColors = null;
+    }
+  }
+
+  /** Draws the frames of the groups given that are in `selected`, one draw per group */
+  private drawEach(
     view: BulkFramesView,
     rows: BulkFrameRows,
     groups: Iterable<DrawnRowGroup>,
@@ -420,7 +478,8 @@ export class BulkFramesRenderer {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 4 * segments * VERTICES_PER_SIDE, frames.count);
       gl.bindVertexArray(null);
       made++;
-      this.draws++;
+      if (this.setColors) this.setDraws++;
+      else this.draws++;
     }
     return made;
   }
@@ -497,6 +556,8 @@ export class BulkFramesRenderer {
     if (loc.u_dash_enabled) gl.uniform1f(loc.u_dash_enabled, dashed ? 1 : 0);
     if (dashed && loc.u_dash_array)
       gl.uniform4f(loc.u_dash_array, dash[0], dash[1], dash[0] + dash[1], 0);
+    if (loc.u_sets) gl.uniform1f(loc.u_sets, this.setColors ? 1 : 0);
+    if (this.setColors && loc.u_set_colors) gl.uniform3fv(loc.u_set_colors, this.setColors);
     return true;
   }
 
@@ -661,7 +722,8 @@ function mercatorY(lat: number): number {
  * point) lay them in their triangle strips, so that the same triangles are drawn: for the side
  * from the point `k` of the outline to the next, the vertices `(k, +)`, `(k, -)`, `(k + 1, +)`,
  * `(k, -)`, `(k + 1, +)`, `(k + 1, -)`. The vertices of the segments a row does not need are
- * moved out of the clip space, as are those of a row not selected or hidden.
+ * moved out of the clip space, as are those of a row not selected or hidden (of a row in no set or
+ * hidden, for the frames of the sets, which take the color of the number of the set of the row).
  *
  * @internal
  */
@@ -669,7 +731,7 @@ export function buildBulkFramesVertexSource(prelude: string, define: string): st
   return `#version 300 es
 ${prelude}
 ${define}
-${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${TERRAIN_OCCLUSION_GLSL}
+${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${TERRAIN_OCCLUSION_GLSL}
 
 // The box of the row from the origin of its group: west, south, east, north
 layout(location = 0) in vec4 a_bounds;
@@ -698,6 +760,11 @@ uniform float u_ratio;
 uniform vec2 u_pixel_to_clip;
 // 1 when the frame lays the surfaces flat on the terrain (the frames with an extent are flat then)
 uniform float u_flat_surface;
+// The color of the frames of the selection; 1 when the frames of the sets are drawn, and the
+// colors of the numbers of the sets
+uniform vec4 u_color;
+uniform float u_sets;
+uniform vec3 u_set_colors[${HIGHLIGHT_CAPACITY}];
 
 out float v_dist;
 out float v_width;
@@ -705,6 +772,8 @@ out float v_distance;
 out float v_point;
 // The faintness of the frame of a point the terrain hides (1 for every other frame)
 flat out float v_ghost;
+// The color of the frame
+flat out vec4 v_color;
 
 // The corners of the outline: from the origin of the group (a frame with an extent) or on the
 // screen around the point (CSS px, y down); top left, top right, bottom right, bottom left
@@ -774,7 +843,16 @@ void main() {
     float expanded = halfWidth + 1.0;
     v_width = halfWidth;
     uint state = readRowState(int(a_meta.x));
-    if (rowStateHidden(state) || !rowStateSelected(state)) {
+    v_color = u_color;
+    if (u_sets > 0.5) {
+        // The frame of a set: in the color of the number of the set of the row, none for no set
+        uint setNumber = rowStateHighlight(state);
+        if (rowStateHidden(state) || setNumber == 0u) {
+            gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
+            return;
+        }
+        v_color = vec4(u_set_colors[int(setNumber) - 1], 1.0);
+    } else if (rowStateHidden(state) || !rowStateSelected(state)) {
         gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
         return;
     }
@@ -924,7 +1002,6 @@ void main() {
 export const BULK_FRAMES_FRAGMENT_SOURCE = `#version 300 es
 precision highp float;
 
-uniform vec4 u_color;
 uniform vec4 u_dash_array;
 uniform float u_dash_enabled;
 
@@ -933,6 +1010,7 @@ in float v_width;
 in float v_distance;
 in float v_point;
 flat in float v_ghost;
+flat in vec4 v_color;
 
 out vec4 fragColor;
 
@@ -946,7 +1024,7 @@ void main() {
         if (patternLength > 0.0 && mod(v_distance, patternLength) > u_dash_array.x) discard;
     }
     float coverage = pixelLine(v_dist + v_width) - pixelLine(v_dist - v_width);
-    fragColor = v_point > 0.5 ? vec4(u_color.rgb, u_color.a * coverage * v_ghost) : u_color * coverage;
+    fragColor = v_point > 0.5 ? vec4(v_color.rgb, v_color.a * coverage * v_ghost) : v_color * coverage;
 }`;
 
 /**

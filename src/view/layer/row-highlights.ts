@@ -3,14 +3,32 @@
 
 /**
  * What the drawing of the rows (`table-retained.ts`) reads of this client to write the bytes of
- * the state of the rows: what it hides and what it selects, read in every frame, and the rows whose
- * bytes that changed
+ * the state of the rows: what it hides and what it selects, read in every frame, the sets of
+ * features framed in a color (`RowHighlights`), and the rows whose bytes that changed
+ *
+ * The rows of a set are read when it is set, and again only when the rows drawn changed (the
+ * revision of the rows) and it may have lost or gained a row: a set keeps the rows of its IDs that
+ * have one, as a set of rows the layer over the Store tells the rows it deletes, and the IDs that
+ * have none (not in the document when it was set, or deleted since). It is read again when the
+ * rows it keeps are fewer than they were, or one of the IDs without a row has one: every ID of the
+ * set is then looked up again. So a feature that comes into the document after its set was set,
+ * or that is deleted and restored, is framed, whether a set of rows gives back the rows restored
+ * or not. The number of a row is read from the bits of the rows of the sets, never from its ID.
  *
  * @internal
  */
 
+import type { IdSet } from '../../api/model.js';
+import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { SelectionType } from '../../store/types.js';
+import type { HighlightSet, HighlightSets } from '../highlight-sets.js';
+import {
+  ROW_STATE_HIDDEN,
+  ROW_STATE_HIGHLIGHT_MASK,
+  ROW_STATE_HIGHLIGHT_SHIFT,
+  ROW_STATE_SELECTED,
+} from '../renderers/row-state.js';
 
 /**
  * The rows of references, with one bit per reference, to tell whether a row is among them
@@ -176,9 +194,192 @@ export function forEachRowChanged(
   }
 }
 
+/**
+ * The byte of the state of a row, from the state of its copy and from this client: whether it is
+ * not drawn, whether it is selected, and the number of the set framed in a color it is in
+ *
+ * @param gone - Whether the row is of a part of the delta marked gone (read elsewhere now)
+ * @internal
+ */
+export function rowByte(
+  reader: DrawnRows,
+  client: ClientState,
+  lit: RowHighlights,
+  layerId: string,
+  group: RowGroup,
+  row: number,
+  gone: boolean,
+): number {
+  let byte = 0;
+  let hidden = reader.notDrawn(group, row) || gone;
+  let selected = client.selectedLayers.has(layerId);
+  const needsId =
+    client.hiddenFeatures.size > 0 ||
+    client.selectedRows.count > 0 ||
+    client.hiddenGroups.size > 0 ||
+    client.selectedGroups.size > 0;
+  if (needsId && (!hidden || !selected)) {
+    if (client.hiddenFeatures.size > 0 || client.selectedRows.count > 0) {
+      const ref = reader.refOf(group, row);
+      if (client.selectedRows.has(ref)) selected = true;
+      if (client.hiddenFeatures.size > 0) {
+        const id = reader.idOf(ref);
+        if (id !== undefined && client.hiddenFeatures.has(id)) hidden = true;
+      }
+    }
+    if (client.hiddenGroups.size > 0 || client.selectedGroups.size > 0) {
+      const groupId = reader.groupIdOf(group, row);
+      if (groupId !== undefined) {
+        if (client.hiddenGroups.has(groupId)) hidden = true;
+        if (client.selectedGroups.has(groupId)) selected = true;
+      }
+    }
+  }
+  if (hidden) byte |= ROW_STATE_HIDDEN;
+  if (selected) byte |= ROW_STATE_SELECTED;
+  if (!lit.active) return byte;
+  return byte | (lit.numberOf(reader.refOf(group, row)) << ROW_STATE_HIGHLIGHT_SHIFT);
+}
+
 /** Whether two sets hold the same values */
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false;
   for (const value of a) if (!b.has(value)) return false;
+  return true;
+}
+
+/** The rows of a set framed in a color, as last read */
+interface SetRows {
+  readonly set: HighlightSet;
+  /** The rows of its IDs that have one, as a set the layer tells the rows it deletes */
+  readonly rows: IdSet;
+  /** The references of those rows, as the layer gave them when they were read */
+  readonly refs: Int32Array;
+  readonly bits: RowBits;
+  /** Its IDs that had no row when it was read */
+  readonly missing: readonly string[];
+}
+
+/**
+ * The rows of the sets framed in a color, and the number of the set a row is framed by
+ *
+ * @internal
+ */
+export class RowHighlights {
+  readonly #store: Pick<DocumentAccess, 'featureSetOfRows' | 'rowsOfFeatureSet'>;
+  readonly #reader: DrawnRows;
+  readonly #sets: HighlightSets | undefined;
+  /** The rows of the sets, in the order of the sets */
+  #read: SetRows[] = [];
+  /** The version of the sets and the revision of the rows they were read at */
+  #version = 0;
+  #revision = -1;
+  /** The rows with a number of the bytes of the state of each group, by the bytes */
+  readonly #lit = new WeakMap<Uint8Array, number>();
+
+  constructor(
+    store: Pick<DocumentAccess, 'featureSetOfRows' | 'rowsOfFeatureSet'>,
+    reader: DrawnRows,
+    sets: HighlightSets | undefined,
+  ) {
+    this.#store = store;
+    this.#reader = reader;
+    this.#sets = sets;
+  }
+
+  /** Whether a set holds a row */
+  get active(): boolean {
+    return this.#read.length > 0;
+  }
+
+  /**
+   * Reads the rows of the sets again when the sets or the rows changed, and calls `write` with
+   * every row whose number may have changed (once the new rows are read)
+   */
+  read(write: (ref: number) => void): void {
+    const sets = this.#sets;
+    const revision = this.#reader.revision;
+    if (!sets || (sets.version === this.#version && revision === this.#revision)) return;
+    const rowsChanged = revision !== this.#revision;
+    this.#version = sets.version;
+    this.#revision = revision;
+    const before = new Map(this.#read.map((read) => [read.set, read]));
+    const next: SetRows[] = [];
+    const changed: Int32Array[] = [];
+    for (const set of sets.list()) {
+      const known = before.get(set);
+      before.delete(set);
+      if (known && !(rowsChanged && this.#stale(known))) {
+        next.push(known);
+        continue;
+      }
+      const read = this.#rowsOf(set);
+      next.push(read);
+      if (!known) changed.push(read.refs);
+      else changed.push(onlyIn(known.refs, read.bits), onlyIn(read.refs, known.bits));
+    }
+    for (const gone of before.values()) changed.push(gone.refs);
+    this.#read = next;
+    for (const refs of changed) for (let i = 0; i < refs.length; i++) write(refs[i]);
+  }
+
+  /** The number of the set a row is framed by: that of the last set that holds it (0 for none) */
+  numberOf(ref: number): number {
+    const read = this.#read;
+    for (let i = read.length - 1; i >= 0; i--) {
+      if (read[i].bits.has(ref)) return read[i].set.number;
+    }
+    return 0;
+  }
+
+  /** Counts a byte of the bytes of a group written: whether it has a number before and after */
+  written(bytes: Uint8Array, before: number, after: number): void {
+    const was = (before & ROW_STATE_HIGHLIGHT_MASK) !== 0;
+    const now = (after & ROW_STATE_HIGHLIGHT_MASK) !== 0;
+    if (was !== now) this.#lit.set(bytes, (this.#lit.get(bytes) ?? 0) + (now ? 1 : -1));
+  }
+
+  /** Whether the bytes of a group mark a row with a number */
+  holds(bytes: Uint8Array): boolean {
+    return (this.#lit.get(bytes) ?? 0) > 0;
+  }
+
+  /**
+   * Whether the rows of a set may have changed: the rows it keeps are other than they were (one
+   * deleted), or an ID without a row has one now
+   */
+  #stale(read: SetRows): boolean {
+    const now = this.#store.rowsOfFeatureSet(read.rows);
+    if (now !== read.refs && !sameRefs(now, read.refs)) return true;
+    for (const id of read.missing) if (this.#reader.refOfId(id) !== undefined) return true;
+    return false;
+  }
+
+  /** Reads the rows of a set: every ID of it looked up */
+  #rowsOf(set: HighlightSet): SetRows {
+    const found: number[] = [];
+    const missing: string[] = [];
+    for (const id of set.ids.iterate()) {
+      const ref = this.#reader.refOfId(id);
+      if (ref === undefined) missing.push(id);
+      else found.push(ref);
+    }
+    const rows = this.#store.featureSetOfRows(Int32Array.from(found));
+    const refs = this.#store.rowsOfFeatureSet(rows);
+    return { set, rows, refs, bits: new RowBits(refs), missing };
+  }
+}
+
+/** The references of one list that the bits of another do not hold */
+function onlyIn(refs: Int32Array, other: RowBits): Int32Array {
+  const out: number[] = [];
+  for (let i = 0; i < refs.length; i++) if (!other.has(refs[i])) out.push(refs[i]);
+  return Int32Array.from(out);
+}
+
+/** Whether two lists of references are the same */
+function sameRefs(a: Int32Array, b: Int32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }

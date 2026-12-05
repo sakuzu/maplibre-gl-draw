@@ -13,11 +13,12 @@
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { FeatureTypeHandler } from '../../extension/index.js';
-import type { AnchorProjector } from '../../shared/math/index.js';
-import type { DrawnRows } from '../../store/built-in/drawn-rows.js';
+import { type AnchorProjector, createCoordinateTransform } from '../../shared/math/index.js';
+import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { BoundingBox, Feature } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';
+import { type HighlightSets, highlightFrameStyle } from '../highlight-sets.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { TerrainContext } from '../terrain/context.js';
 import {
@@ -79,6 +80,8 @@ export interface FrameRenderDeps {
   anchorProjector: AnchorProjector;
   /** The features as they are drawn (with the sketches) */
   drawn: Pick<DrawnShapes, 'over'>;
+  /** The sets of features framed in a color (none when omitted) */
+  highlights?: HighlightSets;
 }
 
 /** Makes the renderers draw on one copy of the world */
@@ -280,6 +283,10 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // A selection of many features is drawn from its rows: the frames of its rows on the GPU, and
   // the frame of all of them with its handles from what is read of the rows selected
   const many = f.manySelected ? manySelectionOf(deps, f, f.manySelected) : null;
+  // The frames of the sets framed in a color: of their rows on the GPU, of the features drawn one
+  // at a time from those features, up to the number the sets hold over every set
+  const sets = setFramesOf(deps, f, many);
+  let oneAtATime = sets?.oneAtATime.length ?? 0;
   const selectionLocked = !selectionDragOf(
     store,
     many ? { many: many.selection } : { features: f.selectedFeatures },
@@ -303,6 +310,38 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // antimeridian is drawn on the copy the feature is drawn on)
   for (const copy of f.copies) {
     applyCopy(deps, copy);
+    // Drawn before the selection, which is drawn over them
+    if (sets) {
+      const view = {
+        shaderData: f.shaderData,
+        projectionData: copy.projectionData,
+        offsetUniforms: copy.offsetUniforms,
+        zoom: f.zoom,
+        config: r.selectionUIRenderer.config,
+        terrain: terrainContext,
+        ghosts: f.drapeUsable,
+      };
+      if (sets.gpu) {
+        const { rows, groups, lit } = sets.gpu;
+        r.bulkFramesRenderer.drawSets(view, rows, groups, lit, sets.colors, sets.style);
+        f.restoreBlendState();
+      }
+      // From the rows: on each of two copies, the features in its range; else the features of
+      // the copy, as many as are left to draw
+      const ranges = f.copies.length > 1 && copy.view ? [copy.view.bounds] : undefined;
+      let entries = sets.oneAtATime;
+      if (sets.gpu && ranges) {
+        const { reader } = sets.gpu.rows;
+        entries = entries.filter((e) => featureInRanges(reader, e.feature.id, ranges, scratch));
+      } else if (!sets.gpu && copy !== f.copies[0]) {
+        entries = framedOneAtATime(deps.highlights, copy.features, [], oneAtATime);
+        oneAtATime += entries.length;
+      }
+      const renderer = r.selectionUIRenderer;
+      renderer.setTransform(createCoordinateTransform(map, deps.anchorProjector));
+      renderer.setProjectionData(copy.projectionData);
+      renderer.drawSetFrames(entries, sets.style, f.zoom);
+    }
     if (many) {
       r.bulkFramesRenderer.drawGroups(
         {
@@ -405,7 +444,8 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   }
   applyCopy(deps, f.baseCopy);
   // The frames of the rows of the groups not drawn go; everything goes with no selection of many
-  if (many) r.bulkFramesRenderer.endFrame();
+  // and no set drawn on the GPU
+  if (many || sets?.gpu) r.bulkFramesRenderer.endFrame();
   else r.bulkFramesRenderer.releaseAll();
 
   restoreSegmentGlState(gl, f);
@@ -462,9 +502,37 @@ export function readManySelection(
   >,
   reader: DrawnRows,
 ): ManySelectionRead | null {
+  const drawnGroups = readDrawnGroups(deps, reader);
+  if (!drawnGroups) return null;
+  const { rows, groups, classification } = drawnGroups;
+  const { store, selectionScope } = deps;
+  const extensions = selectionScope.extensions;
+  // The selection of a group or a layer is read with the reads by position of the layer
+  const selection = deps.renderers.bulkFramesRenderer.selection.read(store as SelectionDocument, {
+    reader,
+    featureOf: (id) => deps.drawn.over(store.getFeature(id)),
+    boxedByFeature: (type) => boxedByFeature(rows, type),
+    classification,
+    extensions,
+  });
+  return { selection, rows, groups };
+}
+
+/**
+ * Reads the row groups drawn in the last frame and how the frames of their rows are read (null
+ * without the drawing of the rows): what the frames of the selection and of the sets framed in a
+ * color are drawn from
+ */
+function readDrawnGroups(
+  deps: Pick<
+    FrameRenderDeps,
+    'tableRetained' | 'customRenderers' | 'featureCompanions' | 'selectionScope'
+  >,
+  reader: DrawnRows,
+): { rows: BulkFrameRows; groups: DrawnRowGroup[]; classification: string } | null {
   const table = deps.tableRetained;
   if (!table) return null;
-  const { store, customRenderers, featureCompanions, selectionScope } = deps;
+  const { customRenderers, featureCompanions, selectionScope } = deps;
   const extensions = selectionScope.extensions;
   const groups: DrawnRowGroup[] = [];
   const generations = new Map<string, number>();
@@ -501,15 +569,87 @@ export function readManySelection(
       return [extent.halfWidth, extent.halfHeight];
     },
   };
-  // The selection of a group or a layer is read with the reads by position of the layer
-  const selection = deps.renderers.bulkFramesRenderer.selection.read(store as SelectionDocument, {
-    reader,
-    featureOf: (id) => deps.drawn.over(store.getFeature(id)),
-    boxedByFeature: (type) => boxedByFeature(rows, type),
-    classification,
-    extensions,
+  return { rows, groups, classification };
+}
+
+/** A feature framed one at a time in the color of its set */
+interface SetFrame {
+  readonly feature: Feature;
+  readonly color: readonly number[];
+}
+
+/** What the frames of the sets framed in a color are drawn with in a frame */
+interface SetFramesFrame {
+  /** The rows framed on the GPU: the row groups drawn, and those with a row in a set */
+  readonly gpu: {
+    readonly rows: BulkFrameRows;
+    readonly groups: readonly DrawnRowGroup[];
+    readonly lit: ReadonlySet<RowGroup>;
+  } | null;
+  /** The features framed one at a time (on the first copy without the drawing of the rows) */
+  readonly oneAtATime: readonly SetFrame[];
+  readonly colors: Float32Array;
+  readonly style: { readonly width: number; readonly margin: number };
+}
+
+/**
+ * Reads what the frames of the sets framed in a color are drawn with in a frame (null for no set):
+ * the row groups with a row in a set, drawn on the GPU, and the features drawn one at a time in
+ * the frame that are in a set (in the order they are drawn, up to the number the sets hold over
+ * every set); without the drawing of the rows, the features drawn in the frame that are in a set
+ */
+function setFramesOf(
+  deps: FrameRenderDeps,
+  f: FrameState,
+  many: ManySelectionFrame | null,
+): SetFramesFrame | null {
+  const sets = deps.highlights;
+  if (!sets || sets.size === 0) return null;
+  const quads = [...f.pendingQuads.map((quad) => quad.feature), ...f.drapeFallbackQuads];
+  const colors = sets.colors();
+  const style = highlightFrameStyle(deps.renderers.selectionUIRenderer.config);
+  const table = deps.tableRetained;
+  const drawnGroups = f.highlighted ? (many ?? readDrawnGroups(deps, f.highlighted)) : null;
+  if (!table || !drawnGroups) {
+    const oneAtATime = framedOneAtATime(sets, f.copies[0]?.features ?? [], quads, 0);
+    return { gpu: null, oneAtATime, colors, style };
+  }
+  const lit = new Set<RowGroup>();
+  for (const entry of drawnGroups.groups) if (entry.highlighted) lit.add(entry.group);
+  const most = sets.framesOneAtATime;
+  const oneAtATime: SetFrame[] = [];
+  table.forEachDrawnAtOnce((feature, _group, _row, _selected, number) => {
+    const set = number > 0 && oneAtATime.length < most ? sets.byNumber(number) : undefined;
+    if (set) oneAtATime.push({ feature, color: set.rgb });
   });
-  return { selection, rows, groups };
+  oneAtATime.push(...framedOneAtATime(sets, [], quads, oneAtATime.length));
+  return {
+    gpu: { rows: drawnGroups.rows, groups: drawnGroups.groups, lit },
+    oneAtATime,
+    colors,
+    style,
+  };
+}
+
+/**
+ * The features of a list that are in a set, each with the color of its set, as many as are left
+ * to draw after `drawn`
+ */
+function framedOneAtATime(
+  sets: HighlightSets | undefined,
+  features: readonly Feature[],
+  quads: readonly Feature[],
+  drawn: number,
+): SetFrame[] {
+  const out: SetFrame[] = [];
+  if (!sets) return out;
+  const left = sets.framesOneAtATime - drawn;
+  for (const feature of [...features, ...quads]) {
+    if (out.length >= left) break;
+    const set = sets.setOf(feature.id);
+    if (set) out.push({ feature, color: set.rgb });
+  }
+  return out;
 }
 
 /**

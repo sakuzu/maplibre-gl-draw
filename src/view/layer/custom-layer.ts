@@ -53,6 +53,7 @@ import type { SpatialIndex } from '../../store/spatial/spatial-index.js';
 import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-companion.js';
 import { updateGlobeSubdivision } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
+import type { HighlightSets } from '../highlight-sets.js';
 import { beginRenderFrame } from '../shaders/frame.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import { createAnchorProjector } from '../terrain/anchor.js';
@@ -164,6 +165,8 @@ export interface CustomLayerDeps {
    * fails; the draw instance turns it into the load.error event)
    */
   onImageError?: (featureId: string, error: Error) => void;
+  /** The sets of features framed in a color of this draw instance (none when omitted) */
+  highlights?: HighlightSets;
 }
 
 /**
@@ -296,6 +299,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     datasets,
     pixelRatio,
     drawn,
+    highlights,
   } = deps;
 
   // The providers of companion drawing are dedicated to this instance
@@ -549,6 +553,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
           requestRepaint: () => engine.mapInstance?.triggerRepaint(),
           timeSlicing: () => renderingConfig.timeSlicing !== false,
           drawnByKind: tellDrawnByKind,
+          highlights,
         });
       }
     }
@@ -728,6 +733,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       terrainState,
       drawn,
       rowsAvailable: engine.tableRetained !== null,
+      highlights,
       overlayRenderers: dynamicOverlayRenderers,
       segments: slots.segments,
     });
@@ -767,6 +773,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       selectionScope: renderScope.selection,
       anchorProjector,
       drawn,
+      highlights,
     };
     renderSegment(renderDeps, frame, index);
     frame.lastIndex = index;

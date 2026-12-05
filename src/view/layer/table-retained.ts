@@ -52,11 +52,12 @@
  * groups wait until their chunks in view are built (`GroupVersionReceiver`), so a group is drawn
  * from the chunks of its version from the frame the version is swapped in.
  *
- * The state of the rows (not drawn, selected, moving) is not in the chunks: every row group has a
- * texture of one byte per row (`renderers/row-state.ts`), made by the drawing from the state of
- * the copies of the rows and from the state of this client (what it hides, what it selects), and
- * written again when it changes. A row hidden or selected on this client writes the bytes of its
- * rows only; the chunks are never made again for it.
+ * The state of the rows (not drawn, selected, moving, the number of the set framed in a color) is
+ * not in the chunks: every row group has a texture of one byte per row (`renderers/row-state.ts`),
+ * made by the drawing from the state of the copies of the rows and from the state of this client
+ * (what it hides, what it selects, the sets it frames: `row-highlights.ts`), and written again when
+ * it changes. A row hidden, selected or framed on this client writes the bytes of its rows only;
+ * the chunks are never made again for it (nor those drawn by kind, for a set).
  *
  * A row written in place is written into the chunk that draws it (its coordinates, its style, or
  * the row packed again into its place); a row that does not fit its place is put into the delta of
@@ -65,10 +66,11 @@
  * For tests and measurements it can record the ranges it draws in order (`recordDraws`) and counts
  * its work (`stats`).
  *
- * The frames of a selection of many features (`ui/bulk-frames.ts`) read what it drew in a frame
- * (`forEachDrawnGroup`, `forEachDrawnAtOnce`, `rowDrawnAtOnce`, `rowSelected`): the row groups with
- * the textures of the state of their rows, the features drawn at once, and the mark of a row
- * selected. These reads change nothing.
+ * The frames of a selection of many features and of the sets framed in a color
+ * (`ui/bulk-frames.ts`) read what it drew in a frame (`forEachDrawnGroup`, `forEachDrawnAtOnce`,
+ * `rowDrawnAtOnce`, `rowSelected`): the row groups with the textures of the state of their rows and
+ * whether one of their rows is in a set, the features drawn at once, the mark of a row selected and
+ * the number of its set. These reads change nothing.
  */
 
 import type { ProjectionData } from 'maplibre-gl';
@@ -101,11 +103,14 @@ import {
 } from '../feature-companion.js';
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
+import type { HighlightSets } from '../highlight-sets.js';
 import { layerDrawFactors, type RetainedDrawFactors } from '../renderers/draw-factors.js';
 import type { RetainedRendererSet } from '../renderers/retained.js';
 import {
   createRowStateTexture,
   ROW_STATE_HIDDEN,
+  ROW_STATE_HIGHLIGHT_MASK,
+  ROW_STATE_HIGHLIGHT_SHIFT,
   ROW_STATE_SELECTED,
   type RowStateTexture,
   releaseRowStateTexture,
@@ -138,7 +143,9 @@ import {
   type ClientState,
   emptyClientState,
   forEachRowChanged,
+  RowHighlights,
   readClientState,
+  rowByte,
   type SelectionRead,
 } from './row-highlights.js';
 import { AtOnceFeatures } from './table-at-once.js';
@@ -309,6 +316,8 @@ export interface TableLayerRendererOptions {
   readonly drawnByKind?: () => void;
   /** The terrain state of the instance (its changes make the chunks drawn by kind again) */
   readonly terrain?: TerrainContext;
+  /** The sets of features framed in a color of the instance (none when omitted) */
+  readonly highlights?: HighlightSets;
 }
 
 /** A chunk of rows of every kind drawn in one draw */
@@ -519,6 +528,8 @@ export class TableLayerRenderer {
   private selectionRead: SelectionRead = null;
   /** Advances whenever what this client hides or selects of a group or a layer changes */
   private clientGeneration = 0;
+  /** The rows of the sets framed in a color, and the rows with a number of each group */
+  private readonly lit: RowHighlights;
   /** Whether bytes of the state of rows were written since their textures were */
   private statesWritten = false;
   /** The rows written in place since the last pass before the main one, by layer and group */
@@ -591,6 +602,7 @@ export class TableLayerRenderer {
     this.reader = options.reader;
     this.store = options.store;
     const reader = this.reader;
+    this.lit = new RowHighlights(options.store, reader, options.highlights);
     this.drapedRows = withoutDrapedRows(reader);
     this.detach.push(reader.attachReceiver(this.receiver));
     this.detach.push(reader.onPendingWork(() => options.requestRepaint()));
@@ -828,6 +840,7 @@ export class TableLayerRenderer {
       (id) => this.writeRowOf(id),
       (ref) => this.writeRowOfRef(ref),
     );
+    this.lit.read((ref) => this.writeRowOfRef(ref));
   }
 
   /** Writes the byte of the row of the feature of an id (in the group it is read from) */
@@ -857,52 +870,19 @@ export class TableLayerRenderer {
 
   /** The byte of the state of a row, from the state of its copy and from this client */
   private byteOf(layerId: string, groupCache: GroupCache, row: number): number {
-    const reader = this.reader;
-    const client = this.client;
-    const group = groupCache.group;
     this.stats.stateRowsRead++;
-    let byte = 0;
     // A row of a part of the delta marked gone is read elsewhere now
-    let hidden = reader.notDrawn(group, row) || groupCache.part?.gone[row] === 1;
-    let selected = client.selectedLayers.has(layerId);
-    const needsId =
-      client.hiddenFeatures.size > 0 ||
-      client.selectedRows.count > 0 ||
-      client.hiddenGroups.size > 0 ||
-      client.selectedGroups.size > 0;
-    if (needsId && (!hidden || !selected)) {
-      if (client.hiddenFeatures.size > 0 || client.selectedRows.count > 0) {
-        const ref = reader.refOf(group, row);
-        if (client.selectedRows.has(ref)) selected = true;
-        if (client.hiddenFeatures.size > 0) {
-          const id = reader.idOf(ref);
-          if (id !== undefined && client.hiddenFeatures.has(id)) hidden = true;
-        }
-      }
-      if (client.hiddenGroups.size > 0 || client.selectedGroups.size > 0) {
-        const groupId = reader.groupIdOf(group, row);
-        if (groupId !== undefined) {
-          if (client.hiddenGroups.has(groupId)) hidden = true;
-          if (client.selectedGroups.has(groupId)) selected = true;
-        }
-      }
-    }
-    if (hidden) byte |= ROW_STATE_HIDDEN;
-    if (selected) byte |= ROW_STATE_SELECTED;
-    return byte;
+    const gone = groupCache.part?.gone[row] === 1;
+    return rowByte(this.reader, this.client, this.lit, layerId, groupCache.group, row, gone);
   }
 
   /** Writes the byte of one row of a group again */
   private writeByte(groupCache: GroupCache, row: number): void {
     const layerId = this.layerOf(groupCache);
     if (layerId === undefined || row >= groupCache.bytes.length) return;
-    const byte = this.byteOf(layerId, groupCache, row);
-    if (groupCache.bytes[row] === byte) return;
-    groupCache.bytes[row] = byte;
+    if (!this.setByte(groupCache, row, this.byteOf(layerId, groupCache, row))) return;
     groupCache.dirty = true;
     this.statesWritten = true;
-    this.stats.stateRowsWritten++;
-    this.stateChanged(groupCache, row);
     this.options.requestRepaint();
   }
 
@@ -913,6 +893,22 @@ export class TableLayerRenderer {
       if (cache.extras.get(groupCache.group) === groupCache) return layerId;
     }
     return undefined;
+  }
+
+  /**
+   * Writes the byte of a row of a group, and tells what reads the bytes; a byte that changed but
+   * for the number of its set builds again a chunk drawn by kind holding it
+   *
+   * @returns Whether the byte changed
+   */
+  private setByte(groupCache: GroupCache, row: number, byte: number): boolean {
+    const before = groupCache.bytes[row];
+    if (before === byte) return false;
+    this.lit.written(groupCache.bytes, before, byte);
+    groupCache.bytes[row] = byte;
+    this.stats.stateRowsWritten++;
+    if (((before ^ byte) & ~ROW_STATE_HIGHLIGHT_MASK) !== 0) this.stateChanged(groupCache, row);
+    return true;
   }
 
   /**
@@ -938,12 +934,7 @@ export class TableLayerRenderer {
     const n = groupCache.bytes.length;
     let changed = false;
     for (let row = 0; row < n; row++) {
-      const byte = this.byteOf(layerId, groupCache, row);
-      if (groupCache.bytes[row] === byte) continue;
-      groupCache.bytes[row] = byte;
-      this.stats.stateRowsWritten++;
-      changed = true;
-      this.stateChanged(groupCache, row);
+      if (this.setByte(groupCache, row, this.byteOf(layerId, groupCache, row))) changed = true;
     }
     groupCache.stateVersion = group.stateVersion;
     groupCache.clientGeneration = this.clientGeneration;
@@ -1116,6 +1107,7 @@ export class TableLayerRenderer {
           group: groupCache.group,
           texture: groupCache.texture,
           generation: cache.generation + this.atOnceRevision,
+          highlighted: this.lit.holds(groupCache.bytes),
           drawnAtOnce: (row) => this.drawnAtOnceIn(groupCache, row),
         });
       }
@@ -1153,13 +1145,21 @@ export class TableLayerRenderer {
     return (byte & ROW_STATE_SELECTED) !== 0 && (byte & ROW_STATE_HIDDEN) === 0;
   }
 
+  /** The number of the set framed in a color the byte of a row marks (0 for none, or not drawn) */
+  rowHighlight(group: RowGroup, row: number): number {
+    const groupCache = this.cacheOfGroup(group);
+    if (!groupCache || groupCache.stateVersion < 0 || row >= groupCache.bytes.length) return 0;
+    return (groupCache.bytes[row] & ROW_STATE_HIGHLIGHT_MASK) >> ROW_STATE_HIGHLIGHT_SHIFT;
+  }
+
   /**
    * Calls `fn` with every feature drawn at once in the last frame (the features the drawing
-   * keeps of the rows drawn at once), with the row it was drawn from and whether the byte of the
-   * state of the row marks it as selected. Nothing is changed, and no feature is made
+   * keeps of the rows drawn at once), with the row it was drawn from, whether the byte of the
+   * state of the row marks it as selected, and the number of the set framed in a color it marks
+   * (0 for none). Nothing is changed, and no feature is made
    */
   forEachDrawnAtOnce(
-    fn: (feature: Feature, group: RowGroup, row: number, selected: boolean) => void,
+    fn: (feature: Feature, group: RowGroup, row: number, selected: boolean, set: number) => void,
   ): void {
     if (this.atOnce.size === 0) return;
     const reader = this.reader;
@@ -1168,11 +1168,16 @@ export class TableLayerRenderer {
       const place = ref === undefined ? undefined : reader.placeOf(ref);
       if (!place) return;
       const groupCache = this.cacheOfGroup(place.group);
-      const selected =
-        groupCache !== undefined &&
-        groupCache.stateVersion >= 0 &&
-        (groupCache.bytes[place.row] & ROW_STATE_SELECTED) !== 0;
-      fn(this.options.drawn.over(feature), place.group, place.row, selected);
+      const byte =
+        groupCache !== undefined && groupCache.stateVersion >= 0 ? groupCache.bytes[place.row] : 0;
+      const set = (byte & ROW_STATE_HIGHLIGHT_MASK) >> ROW_STATE_HIGHLIGHT_SHIFT;
+      fn(
+        this.options.drawn.over(feature),
+        place.group,
+        place.row,
+        (byte & ROW_STATE_SELECTED) !== 0,
+        set,
+      );
     });
   }
 
@@ -2539,6 +2544,8 @@ export interface DrawnRowGroup {
   readonly texture: RowStateTexture | null;
   /** Advances whenever the rows of its layer are classified again */
   readonly generation: number;
+  /** Whether the bytes of the state of its rows mark a row in a set framed in a color */
+  readonly highlighted?: boolean;
   /** Whether a row of it is drawn at once from its feature */
   drawnAtOnce(row: number): boolean;
 }

@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * `draw.highlights`: sets of features, each feature in a frame of the color of its set
+ *
+ * The target of a set is read once, when it is set, into a set of IDs the drawing reads: an array
+ * of IDs is copied, a set of IDs is kept as it is (it does not change), and the features of layers
+ * are the rows the layers hold then. An ID that names nothing is kept: its feature is framed once
+ * it is drawn. The shape of a target is checked as the target of a bulk edit is
+ * (`bulk-target.ts`). Nothing of the document nor of the selection changes, no event is sent, and
+ * nothing is saved.
+ */
+
+import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
+import type { HighlightSets } from '../../view/highlight-sets.js';
+import { DrawError } from '../errors.js';
+import type { FeatureTarget } from '../features.js';
+import type { Highlight, HighlightsCollection } from '../highlights.js';
+import type { IdSet } from '../model.js';
+import { createTargetReader } from './bulk-target.js';
+import { makeIdSet } from './id-set.js';
+import type { ResourceDeps } from './shared.js';
+import { invalidInput, isRecord, requireIds, requireRecord } from './shared.js';
+
+/** A color `#rrggbb` */
+const COLOR = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * Creates `draw.highlights` over the sets of the instance
+ *
+ * @internal
+ */
+export function createHighlights(
+  sets: HighlightSets,
+  deps: Pick<ResourceDeps, 'store'>,
+): HighlightsCollection {
+  const { store } = deps;
+  const targets = createTargetReader(store, undefined);
+
+  /** Reads a target once into a set of IDs (throws `invalidInput` for a wrong one) */
+  const idsOf = (target: unknown): IdSet => {
+    if (isRecord(target) && Object.keys(target).length === 1 && 'selection' in target) {
+      throw invalidInput('The target of a set cannot be { selection: true }');
+    }
+    if (Array.isArray(target)) return makeIdSet(requireIds(target, 'The target'));
+    // Throws for a target of a wrong shape; the selection is never read (refused above)
+    const { refs } = targets.readTarget(target as FeatureTarget, undefined);
+    if (isRecord(target) && 'layerIds' in target) return store.featureSetOfRows(refs);
+    return target as IdSet;
+  };
+
+  const frozen = (set: { id: string; target: unknown; color: string }): Highlight =>
+    Object.freeze({ id: set.id, target: set.target as FeatureTarget, color: set.color });
+
+  return {
+    get capacity() {
+      return sets.capacity;
+    },
+    list: () => sets.list().map(frozen),
+    set(input) {
+      requireRecord(input, 'The set');
+      const { id, target, color } = input as unknown as Record<string, unknown>;
+      if (typeof id !== 'string' || id === '') {
+        throw invalidInput('The ID of a set must be a string that is not empty');
+      }
+      if (id.startsWith(DRAW_PROPERTY_PREFIX)) {
+        throw invalidInput(`The ID of a set cannot start with ${DRAW_PROPERTY_PREFIX}`);
+      }
+      if (typeof color !== 'string' || !COLOR.test(color)) {
+        throw invalidInput('The color of a set must be a hex color #rrggbb');
+      }
+      const ids = idsOf(target);
+      const set = sets.set({ id, target, color, ids });
+      if (!set) {
+        throw new DrawError(
+          'tooManyItems',
+          `${sets.capacity} sets are drawn and none of them has the ID ${JSON.stringify(id)}`,
+        );
+      }
+      return frozen(set);
+    },
+    remove(id) {
+      if (typeof id !== 'string') return false;
+      return sets.remove(id);
+    },
+  };
+}
