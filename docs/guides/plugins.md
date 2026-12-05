@@ -263,7 +263,9 @@ Some things to know:
 - The features drawn one at a time (images, custom types, features
   with companions) get frames only up to a number the instance holds,
   over every set. Points, lines and areas get theirs whatever their
-  number
+  number when the layers are drawn from their rows (the default, with
+  `rendering.cacheGeometry` on and a Store that hands out rows);
+  otherwise every feature counts toward that number
 - A set changes neither the document nor the selection, fires no
   event, and is not saved. It lasts until it is removed or the instance
   is destroyed
