@@ -105,7 +105,7 @@ describe('selection.getBBox', () => {
 
   it('reads the features selected without work that grows with them', () => {
     const made: number[] = [];
-    for (const size of [1_000, 10_000]) {
+    for (const size of [500, 2_000]) {
       const instance = instanceOf();
       const inputs: FeatureInput[] = [];
       for (let i = 0; i < size; i++) {

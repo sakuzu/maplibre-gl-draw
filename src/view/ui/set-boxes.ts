@@ -134,7 +134,8 @@ export class SetBoxes {
     for (const entry of this.#entries.values()) {
       if (entry.set.id !== id) continue;
       this.#readIfStale(entry);
-      return entry.box;
+      // A copy: the box kept is the one drawn
+      return entry.box ? [...entry.box] : null;
     }
     return null;
   }
@@ -169,6 +170,12 @@ export class SetBoxes {
     }
     // Without the rows, a change of the features reads every box again
     if (!this.#followed && change.features) this.#allStale = true;
+  }
+
+  /** Whether a row written may change a box (a set whose box is not to be read again already) */
+  #followsRows(): boolean {
+    for (const entry of this.#entries.values()) if (!entry.stale) return true;
+    return false;
   }
 
   /** Marks the boxes of the sets that hold one of the rows written */
@@ -234,9 +241,10 @@ export class SetBoxes {
     if (!reader) return;
     this.#detachRows.push(
       reader.onRowsWritten((_layerId, writes) => {
-        this.#rowsTouched(writes.map((write) => write.handle));
+        if (this.#followsRows()) this.#rowsTouched(writes.map((write) => write.handle));
       }),
       reader.onDeltaChanged((_layerId, change) => {
+        if (!this.#followsRows()) return;
         this.#rowsTouched([...change.leaving, ...change.coming.map((row) => row.handle)]);
       }),
     );

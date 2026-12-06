@@ -20,7 +20,9 @@
  * of the rows whose number may have changed, and by the boxes of the sets (`ui/set-boxes.ts`),
  * which read the rows of each set: either may read them again first. The rows whose number may
  * have changed are kept for the drawing of the rows only while one is attached; one attached later
- * makes the bytes of every row.
+ * makes the bytes of every row. Read again before the drawing of the rows takes them (a box read
+ * between two frames, or frames not drawn in a tab in the background), they are kept once each, so
+ * that they never outnumber the rows.
  *
  * @internal
  */
@@ -289,8 +291,12 @@ export class RowHighlights {
   #numbers = new Map<number, number>();
   /** The rows with a number of the state of each group, by the values of the state */
   readonly #lit = new WeakMap<Uint16Array, number>();
-  /** The rows whose number may have changed since the drawing of the rows last wrote them */
+  /**
+   * The rows whose number may have changed since the drawing of the rows last wrote them: as read
+   * once, or each once when they were read again before they were written
+   */
   #pending: Int32Array[] = [];
+  #pendingOnce: Set<number> | null = null;
   /** The drawings of the rows attached (the rows are kept for them only while there is one) */
   #attached = 0;
 
@@ -321,7 +327,10 @@ export class RowHighlights {
       if (!attached) return;
       attached = false;
       this.#attached--;
-      if (this.#attached === 0) this.#pending = [];
+      if (this.#attached === 0) {
+        this.#pending = [];
+        this.#pendingOnce = null;
+      }
     };
   }
 
@@ -332,8 +341,11 @@ export class RowHighlights {
   read(write: (ref: number) => void): void {
     this.refresh();
     const pending = this.#pending;
+    const once = this.#pendingOnce;
     this.#pending = [];
+    this.#pendingOnce = null;
     for (const refs of pending) for (let i = 0; i < refs.length; i++) write(refs[i]);
+    if (once) for (const ref of once) write(ref);
   }
 
   /**
@@ -374,7 +386,22 @@ export class RowHighlights {
     const same = next.length === this.#read.length && next.every((r, i) => r === this.#read[i]);
     this.#read = next;
     if (!same) this.#numbers = numbersOf(next);
-    if (this.#attached > 0) this.#pending.push(...changed);
+    if (this.#attached > 0) this.#keep(changed);
+  }
+
+  /** Keeps rows for the drawing of the rows: each once when some are kept already */
+  #keep(changed: Int32Array[]): void {
+    if (changed.every((refs) => refs.length === 0)) return;
+    if (!this.#pendingOnce && this.#pending.length === 0) {
+      this.#pending = changed;
+      return;
+    }
+    const once = this.#pendingOnce ?? new Set<number>();
+    for (const refs of [...this.#pending, ...changed]) {
+      for (let i = 0; i < refs.length; i++) once.add(refs[i]);
+    }
+    this.#pending = [];
+    this.#pendingOnce = once;
   }
 
   /** The number of the set a row is framed by: the last set with frames of it (0 for none) */

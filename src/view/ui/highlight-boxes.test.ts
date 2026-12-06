@@ -445,6 +445,54 @@ describe('the box of a large set', () => {
   });
 });
 
+describe('the box of a set read between frames', () => {
+  it('is a copy: changed by the caller, neither the next box nor the box drawn changes', () => {
+    const instance = instanceOf();
+    const points = gridPoints(9);
+    const ids = idsOf(instance.draw.features.createMany(points as never));
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: ids, color: '#ff0000' });
+    const box = boxOf(instance, 'a') as Box;
+    box[0] = 100;
+    expectBox(boxOf(instance, 'a'), boxOfPoints(points));
+    const watch = watchBoxes();
+    const [drawn] = watch.during(() => instance.map.render());
+    expectBox(drawn.box as Box, boxOfPoints(points));
+  });
+
+  it('keeps no more rows to write than the rows, however often the sets change between frames', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(400) as never));
+    settle(instance);
+    const highlights = highlightsOf(instance);
+    const original = RowHighlights.prototype.read;
+    let written = 0;
+    vi.spyOn(RowHighlights.prototype, 'read').mockImplementation(function (
+      this: RowHighlights,
+      write,
+    ) {
+      return original.call(this, (ref) => {
+        written++;
+        write(ref);
+      });
+    });
+    // As in a tab in the background: no frame is drawn
+    for (let round = 0; round < 200; round++) {
+      highlights.set({
+        id: 'a',
+        target: round % 2 === 0 ? ids.slice(0, 200) : ids,
+        color: '#ff0000',
+      });
+      boxOf(instance, 'a');
+    }
+    instance.map.render();
+    expect(written).toBeGreaterThan(0);
+    expect(written).toBeLessThanOrEqual(ids.length);
+    // The last set is framed: the rows of the whole target
+    expect(numberOf(instance, ids[399])).toBe(instance.engine.highlights.list()[0].number);
+  });
+});
+
 describe('the box of a set without the drawing of the rows', () => {
   it('is read before the map draws, and with the geometry not kept', () => {
     const instance = instanceOf({ rendering: { cacheGeometry: false } });
