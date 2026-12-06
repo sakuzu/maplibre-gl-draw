@@ -19,6 +19,7 @@ import { createHighlights } from '../../api/impl/highlights.js';
 import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import { createCountingGL, createDrawingMapStub, gridPoints } from '../../test-utils.js';
+import { HIGHLIGHT_CAPACITY } from '../highlight-sets.js';
 import { BulkFramesRenderer } from './bulk-frames.js';
 
 /** The bytes of the instance of a row */
@@ -29,7 +30,7 @@ function trackedInstance() {
   const counting = createCountingGL();
   const live = new Map<object, string>();
   const bytes = new Map<object, number>();
-  const vectors: number[][] = [];
+  const colors: number[][] = [];
   let bound: object | null = null;
   const gl = new Proxy(counting.gl, {
     get(target, prop) {
@@ -47,8 +48,8 @@ function trackedInstance() {
         } else if (prop === 'bufferData' && bound) {
           const data = args[1] as { byteLength?: number } | number;
           bytes.set(bound, typeof data === 'number' ? data : (data.byteLength ?? 0));
-        } else if (prop === 'uniform3fv') {
-          vectors.push(Array.from(args[1] as Float32Array));
+        } else if (prop === 'texSubImage2D' && args[6] === target.RGBA) {
+          colors.push(Array.from(args[8] as Uint8Array));
         }
         return result;
       };
@@ -68,7 +69,7 @@ function trackedInstance() {
   engine.enterDefaultMode();
   const highlights = createHighlights(engine.highlights, { store: engine.context.store });
   const ledger = engine.customLayer.getGpuLedger();
-  return { gl, live, bytes, vectors, map, draw, engine, highlights, ledger };
+  return { gl, live, bytes, colors, map, draw, engine, highlights, ledger };
 }
 
 type Tracked = ReturnType<typeof trackedInstance>;
@@ -124,11 +125,8 @@ describe('the frames of the sets on the GPU', () => {
     for (const object of made) expect(ledger.partOf(object)).toBe('frames');
     expect(ledger.snapshot().byPart.frames).toBeGreaterThan(0);
     expect(ledger.snapshot().objects).toBeGreaterThan(held.objects);
-    // The color of its number is given to the program
-    const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-    expect(instance.vectors.some((v) => v[0] === 1 && near(v[1], 128 / 255) && v[2] === 0)).toBe(
-      true,
-    );
+    // The color of its number is written to the texture of the colors
+    expect(instance.colors.some((c) => c[0] === 255 && c[1] === 128 && c[2] === 0)).toBe(true);
     expect(ledger.audit()).toBe(true);
     instance.highlights.remove('a');
     instance.map.render();
@@ -166,7 +164,7 @@ describe('the frames of the sets on the GPU', () => {
     instance.map.render();
     const one = ledger.snapshot();
     const renderers = vi.spyOn(BulkFramesRenderer.prototype, 'drawSets');
-    for (let i = 1; i < instance.highlights.capacity; i++) {
+    for (let i = 1; i < 7; i++) {
       instance.highlights.set({ id: `s${i}`, target: ids, color: '#00ff00' });
     }
     instance.map.render();
@@ -207,7 +205,11 @@ describe('the frames of the sets on the GPU', () => {
       const bytes = instance.bytes.get(buffers[0]) ?? 0;
       expect(bytes).toBeGreaterThan(0);
       expect(bytes).toBeLessThanOrEqual(ROW_BYTES * rows);
-      expect(instance.ledger.snapshot().byPart.frames).toBeLessThanOrEqual(ROW_BYTES * rows);
+      // And the texture of the colors of the sets (four bytes a set it can hold)
+      const colors = 4 * HIGHLIGHT_CAPACITY;
+      expect(instance.ledger.snapshot().byPart.frames).toBeLessThanOrEqual(
+        ROW_BYTES * rows + colors,
+      );
       instance.highlights.remove('a');
       instance.map.render();
       expect(instance.ledger.snapshot().byPart.frames).toBeUndefined();

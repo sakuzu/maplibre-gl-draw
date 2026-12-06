@@ -143,14 +143,14 @@ describe('a set', () => {
     expect(watch.lit().has(group)).toBe(true);
     expect(watch.draws()).toBe(1);
     const colors = watch.gpu.mock.calls[0][4];
-    expect(Array.from(colors.subarray(0, 3))).toEqual([1, 0, 0]);
+    expect(Array.from(colors.colors.subarray(0, 4))).toEqual([255, 0, 0, 255]);
     // Replaced: the rows of the features no longer in it are 0
     highlights.set({ id: 'a', target: ids.slice(5, 15), color: '#00ff00' });
     instance.map.render();
     expect(numberOf(instance, ids[0])).toBe(0);
     expect(numberOf(instance, ids[12])).toBe(1);
     const replaced = watch.gpu.mock.calls[watch.gpu.mock.calls.length - 1][4];
-    expect(Array.from(replaced.subarray(0, 3))).toEqual([0, 1, 0]);
+    expect(Array.from(replaced.colors.subarray(0, 4))).toEqual([0, 255, 0, 255]);
     // Removed: every row is 0, and nothing is drawn for it
     watch.gpu.mockClear();
     expect(highlights.remove('a')).toBe(true);

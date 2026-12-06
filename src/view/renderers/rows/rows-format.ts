@@ -14,7 +14,7 @@
  * - the style of each row of the chunk (`RGBA32F`, one texel per row): the number of its
  *   resolved style, its created zoom and whether it has one
  * - the values of the resolved styles of the layer (`RGBA32F`, four texels per style)
- * - the state of the rows of the group (`R8UI`, `row-state.ts`)
+ * - the state of the rows of the group (`R16UI`, `row-state.ts`)
  *
  * The instances of a row are contiguous and in the order the rows are drawn in, so one draw
  * draws the rows in their order (the primitives of one draw are blended in the order they are

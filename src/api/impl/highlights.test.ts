@@ -66,27 +66,30 @@ describe('draw.highlights', () => {
     expect(idsOfList(highlights.list())).toEqual(['a']);
   });
 
-  it(`draws as many sets as its capacity, 7`, () => {
+  it(`draws as many sets as its capacity, 255`, () => {
     const { instance, ids } = instanceOf();
     const { highlights } = instance.draw;
-    expect(highlights.capacity).toBe(7);
-    for (let i = 0; i < 7; i++) highlights.set({ id: `s${i}`, target: [ids[i]], color: '#123456' });
+    expect(highlights.capacity).toBe(255);
+    const target = (i: number) => [ids[i % ids.length]];
+    for (let i = 0; i < 255; i++)
+      highlights.set({ id: `s${i}`, target: target(i), color: '#123456' });
+    expect(highlights.list()).toHaveLength(255);
     const before = highlights.list();
-    expect(codeOf(() => highlights.set({ id: 's7', target: [ids[7]], color: '#123456' }))).toBe(
+    expect(codeOf(() => highlights.set({ id: 's255', target: target(0), color: '#123456' }))).toBe(
       'tooManyItems',
     );
     expect(highlights.list()).toEqual(before);
     // The ID of a set drawn is set again
-    expect(codeOf(() => highlights.set({ id: 's0', target: [ids[8]], color: '#654321' }))).toBe(
+    expect(codeOf(() => highlights.set({ id: 's0', target: target(8), color: '#654321' }))).toBe(
       undefined,
     );
-    expect(idsOfList(highlights.list())[6]).toBe('s0');
+    expect(idsOfList(highlights.list())[254]).toBe('s0');
     // One removed, a new one is set
     highlights.remove('s3');
-    expect(codeOf(() => highlights.set({ id: 's7', target: [ids[7]], color: '#123456' }))).toBe(
+    expect(codeOf(() => highlights.set({ id: 's255', target: target(7), color: '#123456' }))).toBe(
       undefined,
     );
-    expect(highlights.list()).toHaveLength(7);
+    expect(highlights.list()).toHaveLength(255);
   });
 
   it('refuses the selection as a target', () => {
@@ -125,7 +128,9 @@ describe('draw.highlights', () => {
       ).toBe('invalidInput');
     }
     // The capacity is told after the other errors
-    for (let i = 1; i < 7; i++) highlights.set({ id: `s${i}`, target: [ids[i]], color: '#123456' });
+    for (let i = 1; i < 255; i++) {
+      highlights.set({ id: `s${i}`, target: [ids[i % ids.length]], color: '#123456' });
+    }
     expect(codeOf(() => highlights.set({ id: 'x', target: [ids[0]], color: 'red' }))).toBe(
       'invalidInput',
     );
@@ -182,6 +187,6 @@ describe('draw.highlights', () => {
     expect(codeOf(() => highlights.list())).toBe('invalidState');
     expect(codeOf(() => highlights.remove('a'))).toBe('invalidState');
     // The capacity is a value, read as it was
-    expect(highlights.capacity).toBe(7);
+    expect(highlights.capacity).toBe(255);
   });
 });

@@ -21,6 +21,7 @@ import { LngLatBounds } from 'maplibre-gl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DocumentLayer, DrawDocument, Feature } from '../../index.js';
 import { createCountedInstance } from '../../test-utils.js';
+import { ROW_STATE_WIDTH } from '../renderers/row-state.js';
 import {
   ROWS_INSTANCE_FLOATS,
   ROWS_ROW_STYLE_FLOATS,
@@ -659,7 +660,9 @@ describe('the bytes of the rows on the GPU', () => {
     const chunks = chunksOf(instance).length;
     expect(chunks).toBe(200);
     expect(held).toBeGreaterThanOrEqual(BEFORE.layers200);
-    expect(held).toBeLessThanOrEqual(BEFORE.layers200 + 64 * chunks);
+    // The state of the rows takes two bytes a row since it holds the number of a set framed in a
+    // color in a byte of its own: one more byte a row of a line of its texture, in every group
+    expect(held).toBeLessThanOrEqual(BEFORE.layers200 + (ROW_STATE_WIDTH + 64) * chunks);
     await load(instance, noLayerDocument(), false);
     settle(instance);
     expect(rowBytesOf(instance)).toBe(empty);

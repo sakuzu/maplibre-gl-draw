@@ -53,7 +53,7 @@
  * from the chunks of its version from the frame the version is swapped in.
  *
  * The state of the rows (not drawn, selected, moving, the number of the set framed in a color) is
- * not in the chunks: every row group has a texture of one byte per row (`renderers/row-state.ts`),
+ * not in the chunks: every row group has a texture of two bytes per row (`renderers/row-state.ts`),
  * made by the drawing from the state of the copies of the rows and from the state of this client
  * (what it hides, what it selects, the sets it frames: `row-highlights.ts`), and written again when
  * it changes. A row hidden, selected or framed on this client writes the bytes of its rows only;
@@ -435,8 +435,8 @@ interface GroupCache extends GroupSide {
   retiring: TableChunk[] | null;
   /** The generation of the styles of the layer the styles of its rows were resolved with */
   styleGeneration: number;
-  /** The byte of the state of each row, as the texture holds it once written */
-  readonly bytes: Uint8Array;
+  /** The state of each row (two bytes), as the texture holds it once written */
+  readonly bytes: Uint16Array;
   /** The version of the state of the copies the bytes were made from (-1 before) */
   stateVersion: number;
   /** The generation of the state of this client the bytes were made with */
@@ -2586,7 +2586,7 @@ function newGroupCache(
     generation: -1,
     retiring: null,
     styleGeneration,
-    bytes: new Uint8Array(group.data.length),
+    bytes: new Uint16Array(group.data.length),
     stateVersion: -1,
     clientGeneration: -1,
     dirty: true,

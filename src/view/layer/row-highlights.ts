@@ -274,8 +274,14 @@ export class RowHighlights {
   /** The version of the sets and the revision of the rows they were read at */
   #version = 0;
   #revision = -1;
-  /** The rows with a number of the bytes of the state of each group, by the bytes */
-  readonly #lit = new WeakMap<Uint8Array, number>();
+  /**
+   * The number of the set each row of a set is framed by, by the reference of the row: made again
+   * whenever the sets read change, so that `numberOf` looks a row up once, whatever the number of
+   * the sets
+   */
+  #numbers = new Map<number, number>();
+  /** The rows with a number of the state of each group, by the values of the state */
+  readonly #lit = new WeakMap<Uint16Array, number>();
 
   constructor(
     store: Pick<DocumentAccess, 'featureSetOfRows' | 'rowsOfFeatureSet'>,
@@ -319,28 +325,26 @@ export class RowHighlights {
       else changed.push(onlyIn(known.refs, read.bits), onlyIn(read.refs, known.bits));
     }
     for (const gone of before.values()) changed.push(gone.refs);
+    const same = next.length === this.#read.length && next.every((r, i) => r === this.#read[i]);
     this.#read = next;
+    if (!same) this.#numbers = numbersOf(next);
     for (const refs of changed) for (let i = 0; i < refs.length; i++) write(refs[i]);
   }
 
   /** The number of the set a row is framed by: that of the last set that holds it (0 for none) */
   numberOf(ref: number): number {
-    const read = this.#read;
-    for (let i = read.length - 1; i >= 0; i--) {
-      if (read[i].bits.has(ref)) return read[i].set.number;
-    }
-    return 0;
+    return this.#numbers.get(ref) ?? 0;
   }
 
-  /** Counts a byte of the bytes of a group written: whether it has a number before and after */
-  written(bytes: Uint8Array, before: number, after: number): void {
+  /** Counts a value of the state of a group written: whether it has a number before and after */
+  written(bytes: Uint16Array, before: number, after: number): void {
     const was = (before & ROW_STATE_HIGHLIGHT_MASK) !== 0;
     const now = (after & ROW_STATE_HIGHLIGHT_MASK) !== 0;
     if (was !== now) this.#lit.set(bytes, (this.#lit.get(bytes) ?? 0) + (now ? 1 : -1));
   }
 
-  /** Whether the bytes of a group mark a row with a number */
-  holds(bytes: Uint8Array): boolean {
+  /** Whether the state of a group marks a row with a number */
+  holds(bytes: Uint16Array): boolean {
     return (this.#lit.get(bytes) ?? 0) > 0;
   }
 
@@ -368,6 +372,15 @@ export class RowHighlights {
     const refs = this.#store.rowsOfFeatureSet(rows);
     return { set, rows, refs, bits: new RowBits(refs), missing };
   }
+}
+
+/** The number of the set each row of the sets read is framed by: that of the last set of it */
+function numbersOf(read: readonly SetRows[]): Map<number, number> {
+  const numbers = new Map<number, number>();
+  for (const { set, refs } of read) {
+    for (let i = 0; i < refs.length; i++) numbers.set(refs[i], set.number);
+  }
+  return numbers;
 }
 
 /** The references of one list that the bits of another do not hold */

@@ -40,6 +40,7 @@ import {
   renderManySelectionUI,
   renderSelectionUI,
 } from '../ui/selection-ui-drawer.js';
+import type { SetColors } from '../ui/set-colors.js';
 import { featureInRanges } from '../viewport.js';
 import type { DrapePlanner } from './drape-planner.js';
 import type { CopyPass, FrameState } from './frame-state.js';
@@ -588,7 +589,7 @@ interface SetFramesFrame {
   } | null;
   /** The features framed one at a time (on the first copy without the drawing of the rows) */
   readonly oneAtATime: readonly SetFrame[];
-  readonly colors: Float32Array;
+  readonly colors: SetColors;
   readonly style: { readonly width: number; readonly margin: number };
 }
 
@@ -606,7 +607,7 @@ function setFramesOf(
   const sets = deps.highlights;
   if (!sets || sets.size === 0) return null;
   const quads = [...f.pendingQuads.map((quad) => quad.feature), ...f.drapeFallbackQuads];
-  const colors = sets.colors();
+  const colors = { colors: sets.colors(), version: sets.version };
   const style = highlightFrameStyle(deps.renderers.selectionUIRenderer.config);
   const table = deps.tableRetained;
   const drawnGroups = f.highlighted ? (many ?? readDrawnGroups(deps, f.highlighted)) : null;

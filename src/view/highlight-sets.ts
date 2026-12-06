@@ -21,8 +21,8 @@
 import type { IdSet } from '../api/model.js';
 import type { SelectionUIConfig } from '../shared/config/selection.js';
 
-/** How many sets can be drawn at once (the values of the three bits of a row but 0) */
-export const HIGHLIGHT_CAPACITY = 7;
+/** How many sets can be drawn at once (the values of the byte of the number of a row but 0) */
+export const HIGHLIGHT_CAPACITY = 255;
 
 /**
  * The most frames of features drawn one at a time (the images, the custom types, the features
@@ -78,6 +78,8 @@ export class HighlightSets {
   version = 0;
   /** The sets, the one set last at the end */
   #sets: HighlightSet[] = [];
+  /** The colors as last made, and the version of the sets they were made at */
+  #colors: { readonly version: number; readonly bytes: Uint8Array } | null = null;
   readonly #changed: () => void;
 
   /**
@@ -158,10 +160,19 @@ export class HighlightSets {
     return this.#sets.find((set) => set.number === number);
   }
 
-  /** The colors of the numbers, three floats a number from 1 (black for a number no set has) */
-  colors(): Float32Array {
-    const out = new Float32Array(3 * this.capacity);
-    for (const set of this.#sets) out.set(set.rgb, 3 * (set.number - 1));
+  /**
+   * The colors of the numbers as a texture holds them: four bytes a number from 1, the alpha 255
+   * (black for a number no set has), made again only when the sets changed
+   */
+  colors(): Uint8Array {
+    if (this.#colors?.version === this.version) return this.#colors.bytes;
+    const out = new Uint8Array(4 * this.capacity);
+    for (const set of this.#sets) {
+      const at = 4 * (set.number - 1);
+      for (let i = 0; i < 3; i++) out[at + i] = Math.round(set.rgb[i] * 255);
+      out[at + 3] = 255;
+    }
+    this.#colors = { version: this.version, bytes: out };
     return out;
   }
 
