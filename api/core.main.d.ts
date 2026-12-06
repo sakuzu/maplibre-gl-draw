@@ -2566,6 +2566,12 @@ export interface SelectionResource {
      */
     features(): Feature[];
     /**
+     * The box of the features selected, each over the extent it is drawn
+     * over, read without the features being made; null when nothing is
+     * selected or nothing selected has a position
+     */
+    getBBox(): BBox | null;
+    /**
      * Deletes what is selected: the selected features, or the selected groups with their
      * features, or the selected layers with their features and groups. Features and groups are
      * deleted as `features.deleteMany({ selection: true })` deletes them, and layers as
@@ -2967,11 +2973,14 @@ export interface DragResource {
 
 /**
  * A set of features, each drawn with a frame in the color of the set,
- * outside the frame of the selection. It changes neither the document nor
- * the selection, and is not saved. A feature of the target that is not
- * drawn (deleted, hidden, or not yet in the document) is left out until it
- * is drawn. Features drawn one at a time (images, custom types) get frames
- * only up to a number the core holds, over every set.
+ * outside the frame of the selection, and the set in a dashed box of that
+ * color when two of its features or more are drawn (or one, without
+ * frames). The frames and the box are drawn where the features are drawn,
+ * a drag included. It changes neither the document nor the selection, and
+ * is not saved. A feature of the target that is not drawn (deleted, hidden,
+ * or not yet in the document) is left out until it is drawn. Features drawn
+ * one at a time (images, custom types) get frames only up to a number the
+ * core holds, over every set.
  */
 export interface Highlight {
     readonly id: string;
@@ -2979,6 +2988,11 @@ export interface Highlight {
     readonly target: FeatureTarget;
     /** A hex color (#rrggbb) */
     readonly color: string;
+    /**
+     * Whether each feature gets a frame (true when left out); false draws
+     * the box only
+     */
+    readonly frames?: boolean;
 }
 
 /** The sets of features drawn with a frame in a color: {@link Highlight} */
@@ -2999,6 +3013,13 @@ export interface HighlightsCollection {
     set(input: Highlight): Highlight;
     /** Stops drawing a set; false when there is no set of this ID */
     remove(id: string): boolean;
+    /**
+     * The box of a set as it is drawn now, as `[west, south, east, north]` in
+     * degrees (where its features are drawn, a drag included), also when no
+     * box is drawn for it; null when no feature of the set is drawn, or there
+     * is no set of this ID
+     */
+    getBox(id: string): BBox | null;
 }
 
 // =============================================================================

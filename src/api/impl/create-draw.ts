@@ -100,7 +100,7 @@ export function createDrawOnEngine(
     groups,
     datasets: createDatasets(engine.datasets, events, context.eventEmitter),
     hidden: createHidden(deps),
-    highlights: createHighlights(engine.highlights, deps),
+    highlights: createHighlights(engine.highlights, deps, (id) => engine.highlightBox(id)),
     selection: createSelection(deps, { features, groups, edits }),
     vertexSelection: createVertexSelection(deps),
     editingFeatures: createEditingFeatures(deps),

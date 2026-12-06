@@ -385,6 +385,11 @@ export interface DocumentPlaces {
    */
   boxOfFeatures(match?: FeatureMatch): [number, number, number, number] | null;
   /**
+   * The box `[west, south, east, north]` of the features of a set, read as `boxOfFeatures` reads
+   * it, from their rows only (not by looking at every row); null when none of them has a position
+   */
+  boxOfFeatureSet(ids: IdSet): [number, number, number, number] | null;
+  /**
    * The features that match when it starts, in stacking order from the back, each made as the
    * iterator reaches it; a feature deleted meanwhile is skipped
    */

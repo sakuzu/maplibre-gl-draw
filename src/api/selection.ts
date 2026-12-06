@@ -5,6 +5,7 @@
  * `draw.selection` and `draw.vertexSelection`: what this client has selected
  */
 
+import type { BBox } from '../geometry/types.js';
 import type { EditCounts, FeatureTarget } from './features.js';
 import type { Feature, Group, IdSet, MoveTarget } from './model.js';
 import type { Selection, SelectionType, VertexRef, VertexSelection } from './state.js';
@@ -63,6 +64,12 @@ export interface SelectionResource {
    *   or `get().ids.iterate()`, reads any number of them
    */
   features(): Feature[];
+  /**
+   * The box of the features selected, each over the extent it is drawn
+   * over, read without the features being made; null when nothing is
+   * selected or nothing selected has a position
+   */
+  getBBox(): BBox | null;
   /**
    * Deletes what is selected: the selected features, or the selected groups with their
    * features, or the selected layers with their features and groups. Features and groups are

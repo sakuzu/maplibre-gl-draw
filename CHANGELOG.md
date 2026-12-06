@@ -29,9 +29,16 @@ features, groups, files and layers without writing it.
   ([#36](https://github.com/sakuzu/maplibre-gl-draw/issues/36)).
 - `draw.highlights` draws sets of features, each feature in a frame of
   the color of its set, outside the frame of the selection, without
-  changing the document or the selection. As many sets as its `capacity`
-  are drawn at once; one more throws a `DrawError` with the code
-  `tooManyItems`.
+  changing the document or the selection. A set of two features drawn or
+  more is also drawn in a dashed box of its color, and `frames: false`
+  draws a set in its box only. The frames and the box follow the features
+  during a drag. `getBox` gives the box of a set as it is drawn now. As
+  many sets as its `capacity` (255) are drawn at once; one more throws a
+  `DrawError` with the code `tooManyItems`.
+- `draw.selection.getBBox()` gives the box of the features selected, as
+  `features.getBBox` gives it (the circle of a `Circle`, the picture of an
+  `Image`), read without the features being made; null when nothing is
+  selected.
 
 ### Fixed in 2.3.0
 

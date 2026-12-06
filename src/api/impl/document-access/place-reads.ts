@@ -211,6 +211,7 @@ export function createPlaceReads(
   };
 
   return {
+    writePendingPlaces,
     layerOfGroup,
     rowsOfLayer,
     layerIdsInOrder,

@@ -285,6 +285,7 @@ export function createDocumentAccess(
     getItemPosition: (id: string) => order.getItemPosition(id),
     countFeatures: (match?: FeatureMatch) => matching.countMatching(match),
     boxOfFeatures: (match?: FeatureMatch) => matching.boxOfMatching(match),
+    boxOfFeatureSet: (ids: IdSet) => matching.boxOfRows(sets.rowsOfFeatureSet(ids)),
     iterateFeatures: (match?: FeatureMatch) => matching.iterateMatching(match),
     getItemPositionBefore: (id: string) => notify.getItemPositionBefore(id),
 

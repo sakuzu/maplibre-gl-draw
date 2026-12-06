@@ -61,6 +61,8 @@ export interface HighlightSet {
   readonly ids: IdSet;
   /** Whether each feature gets a frame (false: the set is drawn in its box only) */
   readonly frames: boolean;
+  /** `frames` as it was given (undefined when left out), which the set is given back with */
+  readonly framesGiven?: boolean;
 }
 
 /**

@@ -127,6 +127,11 @@ export interface Engine {
   readonly customLayer: CustomLayerInterface;
   /** The sets of features framed in a color (`draw.highlights`), which the custom layer draws */
   readonly highlights: HighlightSets;
+  /**
+   * The box of a set of `highlights` as it is drawn now, `[west, south, east, north]` (null for no
+   * set of the ID, or none of its features drawn)
+   */
+  highlightBox(id: string): [number, number, number, number] | null;
   /** The modes */
   readonly modeManager: ModeManager;
   /** The datasets */
@@ -599,6 +604,7 @@ export function createEngine(
     fieldsOf,
     customLayer,
     highlights,
+    highlightBox: (id: string) => customLayer.getHighlightBox(id),
     modeManager,
     datasets,
     inputRouter,

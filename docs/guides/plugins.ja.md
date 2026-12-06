@@ -252,6 +252,29 @@ ctx.draw.highlights.remove('my-plugin:found');
 は、その地物が描かれたときに枠が付きます。消した地物と隠した地物は、
 また描かれるまで枠が付きません。
 
+描かれている地物が 2 件以上の組は、その地物を囲む組の色の点線の箱でも
+描かれます。箱の線は選択の枠と同じ幅で、組の枠の 2 ピクセル外側に
+描かれます。枠と箱は、ドラッグの間も、地物が描かれている所について
+行きます。`frames: false` の組は箱だけを描き、描かれている地物が 1 件
+でも箱を描きます。その組の地物は、ほかの組の枠を保ちます。`getBox` は、
+組の今の箱を、度の `[west, south, east, north]` で返します。箱を描か
+ない組でも返し、組の地物が 1 件も描かれていない時は null を返します。
+
+<!-- docs-check:
+declare const ctx: import('@sakuzu/maplibre-gl-draw').PluginContext;
+declare const found: string[];
+-->
+
+```ts
+ctx.draw.highlights.set({
+  id: 'my-plugin:area',
+  target: found,
+  color: '#0088ff',
+  frames: false,
+});
+const box = ctx.draw.highlights.getBox('my-plugin:area');
+```
+
 注意することがあります。
 
 - 一度に描ける組は `capacity` までです。それを超える新しい組は、

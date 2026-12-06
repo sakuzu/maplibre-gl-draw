@@ -184,6 +184,38 @@ export function createMatchingRows(
     return west <= east ? [west, south, east, north] : null;
   }
 
+  /**
+   * The box of rows (the features of a set), read as {@link boxOfMatching} reads it: from the
+   * boxes of the rows, without the features being made; null when none of them has one
+   */
+  function boxOfRows(refs: Int32Array): [number, number, number, number] | null {
+    if (refs.length === 0) return null;
+    places.writePendingPlaces();
+    const parents = places.readPlaces(refs).get('parent') ?? [];
+    /** The rows of the layer of each parent, read once */
+    const views = new Map<unknown, ReturnType<FeatureTables['get']>>();
+    let west = Number.POSITIVE_INFINITY;
+    let south = Number.POSITIVE_INFINITY;
+    let east = Number.NEGATIVE_INFINITY;
+    let north = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < refs.length; i++) {
+      const parent = parents[i];
+      if (parent === undefined || tables.getRowId(refs[i]) === undefined) continue;
+      let view = views.get(parent);
+      if (!views.has(parent)) {
+        view = tables.get(features.placeOf(parent).layerId);
+        views.set(parent, view);
+      }
+      const box = view?.getRowBBox(refs[i]);
+      if (!box) continue;
+      if (box[0] < west) west = box[0];
+      if (box[1] < south) south = box[1];
+      if (box[2] > east) east = box[2];
+      if (box[3] > north) north = box[3];
+    }
+    return west <= east ? [west, south, east, north] : null;
+  }
+
   function* iterateMatching(match: FeatureMatch | undefined): IterableIterator<Feature> {
     const batches = matchingRows(match);
     const state: IteratorState = { gone: new Set() };
@@ -212,6 +244,7 @@ export function createMatchingRows(
     listFeatureNames,
     countMatching,
     boxOfMatching,
+    boxOfRows,
     iterateMatching,
   };
 }

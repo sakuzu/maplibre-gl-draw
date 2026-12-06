@@ -255,6 +255,30 @@ afterwards to a layer of a `{ layerIds }` target is not framed, while an
 ID that names no feature yet is framed once its feature is drawn. A
 feature deleted or hidden gets no frame until it is drawn again.
 
+A set of two features drawn or more is also drawn in a dashed box of
+its color around them, as wide as the frame of the selection and 2
+pixels outside the frames of the set. The frames and the box follow the
+features where they are drawn, during a drag too. With `frames: false`,
+a set gets its box only, for one feature drawn too, and a feature in it
+keeps the frame of another set. `getBox` gives the box of a set as it
+is drawn now, `[west, south, east, north]` in degrees, also when no box
+is drawn for it, and null when none of its features is drawn:
+
+<!-- docs-check:
+declare const ctx: import('@sakuzu/maplibre-gl-draw').PluginContext;
+declare const found: string[];
+-->
+
+```ts
+ctx.draw.highlights.set({
+  id: 'my-plugin:area',
+  target: found,
+  color: '#0088ff',
+  frames: false,
+});
+const box = ctx.draw.highlights.getBox('my-plugin:area');
+```
+
 Some things to know:
 
 - At most `capacity` sets are drawn at once. A new set beyond them

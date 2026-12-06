@@ -92,6 +92,59 @@ describe('draw.highlights', () => {
     expect(highlights.list()).toHaveLength(255);
   });
 
+  it('gives back frames as it was given, and refuses frames that is not true or false', () => {
+    const { instance, ids } = instanceOf();
+    const { highlights } = instance.draw;
+    const off = highlights.set({ id: 'a', target: ids, color: '#ff0000', frames: false });
+    expect(off).toEqual({ id: 'a', target: ids, color: '#ff0000', frames: false });
+    const on = highlights.set({ id: 'b', target: ids, color: '#ff0000', frames: true });
+    expect(on.frames).toBe(true);
+    const left = highlights.set({ id: 'c', target: ids, color: '#ff0000' });
+    expect('frames' in left).toBe(false);
+    expect(highlights.list().map((set) => set.frames)).toEqual([false, true, undefined]);
+    const before = highlights.list();
+    for (const frames of ['no', 0, null, {}]) {
+      expect(
+        codeOf(() =>
+          highlights.set({
+            id: 'd',
+            target: ids,
+            color: '#ff0000',
+            frames,
+          } as unknown as Highlight),
+        ),
+      ).toBe('invalidInput');
+    }
+    expect(highlights.list()).toEqual(before);
+  });
+
+  it('gives the box of a set as it is drawn, or null for no set or no feature drawn', () => {
+    const { instance, ids } = instanceOf();
+    const { highlights } = instance.draw;
+    highlights.set({ id: 'a', target: [ids[0], ids[9]], color: '#ff0000' });
+    const box = highlights.getBox('a');
+    const first = instance.draw.features.get(ids[0])?.geometry as GeoJSON.Point;
+    const last = instance.draw.features.get(ids[9])?.geometry as GeoJSON.Point;
+    expect(box).toEqual([
+      Math.min(first.coordinates[0], last.coordinates[0]),
+      Math.min(first.coordinates[1], last.coordinates[1]),
+      Math.max(first.coordinates[0], last.coordinates[0]),
+      Math.max(first.coordinates[1], last.coordinates[1]),
+    ]);
+    // The box of one feature, though no box is drawn for it
+    highlights.set({ id: 'one', target: [ids[3]], color: '#ff0000' });
+    const point = instance.draw.features.get(ids[3])?.geometry as GeoJSON.Point;
+    const [x, y] = point.coordinates;
+    expect(highlights.getBox('one')).toEqual([x, y, x, y]);
+    // None drawn yet
+    highlights.set({ id: 'later', target: ['not-yet'], color: '#ff0000' });
+    expect(highlights.getBox('later')).toBeNull();
+    expect(highlights.getBox('none')).toBeNull();
+    expect(highlights.getBox(3 as unknown as string)).toBeNull();
+    highlights.remove('a');
+    expect(highlights.getBox('a')).toBeNull();
+  });
+
   it('refuses the selection as a target', () => {
     const { instance, ids } = instanceOf();
     instance.draw.selection.set('feature', ids);
@@ -186,6 +239,7 @@ describe('draw.highlights', () => {
     );
     expect(codeOf(() => highlights.list())).toBe('invalidState');
     expect(codeOf(() => highlights.remove('a'))).toBe('invalidState');
+    expect(codeOf(() => highlights.getBox('a'))).toBe('invalidState');
     // The capacity is a value, read as it was
     expect(highlights.capacity).toBe(255);
   });

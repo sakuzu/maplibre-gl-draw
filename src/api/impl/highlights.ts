@@ -12,6 +12,7 @@
  * nothing is saved.
  */
 
+import type { BBox } from '../../geometry/types.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { HighlightSets } from '../../view/highlight-sets.js';
 import { DrawError } from '../errors.js';
@@ -34,6 +35,7 @@ const COLOR = /^#[0-9a-fA-F]{6}$/;
 export function createHighlights(
   sets: HighlightSets,
   deps: Pick<ResourceDeps, 'store'>,
+  boxOf: (id: string) => BBox | null = () => null,
 ): HighlightsCollection {
   const { store } = deps;
   const targets = createTargetReader(store, undefined);
@@ -50,8 +52,19 @@ export function createHighlights(
     return target as IdSet;
   };
 
-  const frozen = (set: { id: string; target: unknown; color: string }): Highlight =>
-    Object.freeze({ id: set.id, target: set.target as FeatureTarget, color: set.color });
+  /** A set as it is given back: `frames` only when it was given */
+  const frozen = (set: {
+    id: string;
+    target: unknown;
+    color: string;
+    framesGiven?: boolean;
+  }): Highlight =>
+    Object.freeze({
+      id: set.id,
+      target: set.target as FeatureTarget,
+      color: set.color,
+      ...(set.framesGiven === undefined ? {} : { frames: set.framesGiven }),
+    });
 
   return {
     // A value, not a getter: the instance's methods are what throw once it is destroyed
@@ -59,7 +72,7 @@ export function createHighlights(
     list: () => sets.list().map(frozen),
     set(input) {
       requireRecord(input, 'The set');
-      const { id, target, color } = input as unknown as Record<string, unknown>;
+      const { id, target, color, frames } = input as unknown as Record<string, unknown>;
       if (typeof id !== 'string' || id === '') {
         throw invalidInput('The ID of a set must be a string that is not empty');
       }
@@ -69,8 +82,12 @@ export function createHighlights(
       if (typeof color !== 'string' || !COLOR.test(color)) {
         throw invalidInput('The color of a set must be a hex color #rrggbb');
       }
+      if (frames !== undefined && typeof frames !== 'boolean') {
+        throw invalidInput('frames of a set must be true or false');
+      }
       const ids = idsOf(target);
-      const set = sets.set({ id, target, color, ids });
+      const given = frames as boolean | undefined;
+      const set = sets.set({ id, target, color, ids, frames: given, framesGiven: given });
       if (!set) {
         throw new DrawError(
           'tooManyItems',
@@ -82,6 +99,10 @@ export function createHighlights(
     remove(id) {
       if (typeof id !== 'string') return false;
       return sets.remove(id);
+    },
+    getBox(id) {
+      if (typeof id !== 'string' || !sets.has(id)) return null;
+      return boxOf(id);
     },
   };
 }
