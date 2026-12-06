@@ -13,7 +13,14 @@
  * rows it keeps are fewer than they were, or one of the IDs without a row has one: every ID of the
  * set is then looked up again. So a feature that comes into the document after its set was set,
  * or that is deleted and restored, is framed, whether a set of rows gives back the rows restored
- * or not. The number of a row is read from the bits of the rows of the sets, never from its ID.
+ * or not. The number of a row is read from the rows of the sets, never from its ID: that of the
+ * set with frames set last that holds it (a set without frames gives its rows no number).
+ *
+ * One reading of the rows of the sets is shared by the drawing of the rows, which writes the bytes
+ * of the rows whose number may have changed, and by the boxes of the sets (`ui/set-boxes.ts`),
+ * which read the rows of each set: either may read them again first. The rows whose number may
+ * have changed are kept for the drawing of the rows only while one is attached; one attached later
+ * makes the bytes of every row.
  *
  * @internal
  */
@@ -282,6 +289,10 @@ export class RowHighlights {
   #numbers = new Map<number, number>();
   /** The rows with a number of the state of each group, by the values of the state */
   readonly #lit = new WeakMap<Uint16Array, number>();
+  /** The rows whose number may have changed since the drawing of the rows last wrote them */
+  #pending: Int32Array[] = [];
+  /** The drawings of the rows attached (the rows are kept for them only while there is one) */
+  #attached = 0;
 
   constructor(
     store: Pick<DocumentAccess, 'featureSetOfRows' | 'rowsOfFeatureSet'>,
@@ -299,10 +310,45 @@ export class RowHighlights {
   }
 
   /**
+   * Attaches a drawing of the rows: the rows whose number may change are kept for it from now on
+   *
+   * @returns What detaches it
+   */
+  attach(): () => void {
+    this.#attached++;
+    let attached = true;
+    return () => {
+      if (!attached) return;
+      attached = false;
+      this.#attached--;
+      if (this.#attached === 0) this.#pending = [];
+    };
+  }
+
+  /**
    * Reads the rows of the sets again when the sets or the rows changed, and calls `write` with
-   * every row whose number may have changed (once the new rows are read)
+   * every row whose number may have changed since it was last called (once the new rows are read)
    */
   read(write: (ref: number) => void): void {
+    this.refresh();
+    const pending = this.#pending;
+    this.#pending = [];
+    for (const refs of pending) for (let i = 0; i < refs.length; i++) write(refs[i]);
+  }
+
+  /**
+   * The rows of a set as last read (undefined for a set not read): the same object until the rows
+   * of the set are read again
+   */
+  rowsOf(set: HighlightSet): Readonly<Pick<SetRows, 'refs' | 'bits'>> | undefined {
+    return this.#read.find((read) => read.set === set);
+  }
+
+  /**
+   * Reads the rows of the sets again when the sets or the rows changed, and keeps the rows whose
+   * number may have changed for the drawing of the rows attached
+   */
+  refresh(): void {
     const sets = this.#sets;
     const revision = this.#reader.revision;
     if (!sets || (sets.version === this.#version && revision === this.#revision)) return;
@@ -328,10 +374,10 @@ export class RowHighlights {
     const same = next.length === this.#read.length && next.every((r, i) => r === this.#read[i]);
     this.#read = next;
     if (!same) this.#numbers = numbersOf(next);
-    for (const refs of changed) for (let i = 0; i < refs.length; i++) write(refs[i]);
+    if (this.#attached > 0) this.#pending.push(...changed);
   }
 
-  /** The number of the set a row is framed by: that of the last set that holds it (0 for none) */
+  /** The number of the set a row is framed by: the last set with frames of it (0 for none) */
   numberOf(ref: number): number {
     return this.#numbers.get(ref) ?? 0;
   }
@@ -374,10 +420,11 @@ export class RowHighlights {
   }
 }
 
-/** The number of the set each row of the sets read is framed by: that of the last set of it */
+/** The number of the set each row of the sets read is framed by: the last set with frames of it */
 function numbersOf(read: readonly SetRows[]): Map<number, number> {
   const numbers = new Map<number, number>();
   for (const { set, refs } of read) {
+    if (!set.frames) continue;
     for (let i = 0; i < refs.length; i++) numbers.set(refs[i], set.number);
   }
   return numbers;

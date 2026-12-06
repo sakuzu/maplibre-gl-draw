@@ -103,7 +103,6 @@ import {
 } from '../feature-companion.js';
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
-import type { HighlightSets } from '../highlight-sets.js';
 import { layerDrawFactors, type RetainedDrawFactors } from '../renderers/draw-factors.js';
 import type { RetainedRendererSet } from '../renderers/retained.js';
 import {
@@ -316,8 +315,8 @@ export interface TableLayerRendererOptions {
   readonly drawnByKind?: () => void;
   /** The terrain state of the instance (its changes make the chunks drawn by kind again) */
   readonly terrain?: TerrainContext;
-  /** The sets of features framed in a color of the instance (none when omitted) */
-  readonly highlights?: HighlightSets;
+  /** The rows of the sets framed in a color, shared with their boxes (none when omitted) */
+  readonly highlights?: RowHighlights;
 }
 
 /** A chunk of rows of every kind drawn in one draw */
@@ -602,7 +601,8 @@ export class TableLayerRenderer {
     this.reader = options.reader;
     this.store = options.store;
     const reader = this.reader;
-    this.lit = new RowHighlights(options.store, reader, options.highlights);
+    this.lit = options.highlights ?? new RowHighlights(options.store, reader, undefined);
+    this.detach.push(this.lit.attach());
     this.drapedRows = withoutDrapedRows(reader);
     this.detach.push(reader.attachReceiver(this.receiver));
     this.detach.push(reader.onPendingWork(() => options.requestRepaint()));

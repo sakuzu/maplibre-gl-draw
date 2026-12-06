@@ -18,7 +18,7 @@ import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { BoundingBox, Feature } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';
-import { type HighlightSets, highlightFrameStyle } from '../highlight-sets.js';
+import { type HighlightSets, highlightBoxStyle, highlightFrameStyle } from '../highlight-sets.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { TerrainContext } from '../terrain/context.js';
 import {
@@ -40,6 +40,7 @@ import {
   renderManySelectionUI,
   renderSelectionUI,
 } from '../ui/selection-ui-drawer.js';
+import type { SetBoxes } from '../ui/set-boxes.js';
 import type { SetColors } from '../ui/set-colors.js';
 import { featureInRanges } from '../viewport.js';
 import type { DrapePlanner } from './drape-planner.js';
@@ -83,6 +84,8 @@ export interface FrameRenderDeps {
   drawn: Pick<DrawnShapes, 'over'>;
   /** The sets of features framed in a color (none when omitted) */
   highlights?: HighlightSets;
+  /** The boxes of those sets (none when omitted) */
+  setBoxes?: SetBoxes;
 }
 
 /** Makes the renderers draw on one copy of the world */
@@ -287,6 +290,9 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // The frames of the sets framed in a color: of their rows on the GPU, of the features drawn one
   // at a time from those features, up to the number the sets hold over every set
   const sets = setFramesOf(deps, f, many);
+  // The boxes of the sets, read once a frame and drawn on each copy over the frames
+  const boxes = deps.setBoxes?.drawn() ?? [];
+  const boxStyle = boxes.length > 0 ? highlightBoxStyle(r.selectionUIRenderer.config) : null;
   let oneAtATime = sets?.oneAtATime.length ?? 0;
   const selectionLocked = !selectionDragOf(
     store,
@@ -342,6 +348,12 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
       renderer.setTransform(createCoordinateTransform(map, deps.anchorProjector));
       renderer.setProjectionData(copy.projectionData);
       renderer.drawSetFrames(entries, sets.style, f.zoom);
+    }
+    if (boxStyle) {
+      const renderer = r.selectionUIRenderer;
+      renderer.setTransform(createCoordinateTransform(map, deps.anchorProjector));
+      renderer.setProjectionData(copy.projectionData);
+      for (const { set, box } of boxes) renderer.drawSetBox(box, set.rgb, boxStyle, f.zoom);
     }
     if (many) {
       r.bulkFramesRenderer.drawGroups(

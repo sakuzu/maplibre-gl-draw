@@ -1,0 +1,503 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The boxes of the sets of features framed in a color
+ *
+ * The box of a set is that of its features drawn, where they are drawn (a drag included), a
+ * feature not drawn left out (hidden by itself, by its group or by its layer, in the document or
+ * on this client). It is drawn for two features drawn or more, or for one of a set without frames,
+ * always in dashes of the color of the set, outside the frames of the features. A set without
+ * frames marks no row with its number. A box is read again only when something it was read from
+ * may have changed, and the same box is read from the rows of a large set as from its features.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHighlights } from '../../api/impl/highlights.js';
+import { FEATURES_KEPT } from '../../store/document-access.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  workDuring,
+} from '../../test-utils.js';
+import {
+  HIGHLIGHT_BOX_DASH,
+  HighlightSets,
+  highlightBoxStyle,
+  highlightFrameStyle,
+} from '../highlight-sets.js';
+import { RowHighlights } from '../layer/row-highlights.js';
+import type { TableLayerRenderer } from '../layer/table-retained.js';
+import { StrokeRenderer } from '../renderers/stroke.js';
+import { SelectionUIRenderer } from './selection-ui/renderer.js';
+import type { SetBoxes } from './set-boxes.js';
+
+type Instance = ReturnType<typeof createCountedInstance>;
+type Box = [number, number, number, number];
+
+const instances: Instance[] = [];
+
+afterEach(() => {
+  for (const instance of instances.splice(0)) {
+    if (!instance.engine.isDestroyed()) instance.draw.destroy();
+  }
+  vi.restoreAllMocks();
+});
+
+function instanceOf(options: Parameters<typeof createCountedInstance>[0] = {}): Instance {
+  const instance = createCountedInstance(options);
+  instances.push(instance);
+  return instance;
+}
+
+function highlightsOf(instance: Instance) {
+  return createHighlights(instance.engine.highlights, { store: instance.engine.context.store });
+}
+
+/** Sets again the set of an ID with frames or without (the public input comes with 10.13 step 3) */
+function setFrames(instance: Instance, id: string, frames: boolean): void {
+  const set = instance.engine.highlights.list().find((each) => each.id === id);
+  if (!set) throw new Error(`no set ${id}`);
+  instance.engine.highlights.set({ ...set, frames });
+}
+
+/** Draws frames until the drawing has no work left */
+function settle(instance: Instance): void {
+  for (let frame = 0; frame < 30; frame++) {
+    instance.map.render();
+    if (!instance.draw.hasPendingWork()) return;
+  }
+  throw new Error('the drawing still has work after 30 frames');
+}
+
+function idsOf(made: unknown): string[] {
+  return (made as Array<{ id: string }>).map((feature) => feature.id);
+}
+
+function tableOf(instance: Instance): TableLayerRenderer {
+  const table = instance.engine.customLayer.getTableRenderer();
+  if (!table) throw new Error('the instance draws no rows');
+  return table;
+}
+
+function boxesOf(instance: Instance): SetBoxes {
+  const boxes = instance.engine.customLayer.getSetBoxes();
+  if (!boxes) throw new Error('the instance has no sets');
+  return boxes;
+}
+
+function boxOf(instance: Instance, id: string): Box | null {
+  return instance.engine.customLayer.getHighlightBox(id);
+}
+
+/** The number of the set the state of the row of a feature marks (0 for none or no row) */
+function numberOf(instance: Instance, id: string): number {
+  const table = tableOf(instance);
+  const reader = table.rowsRead;
+  const ref = reader.refOfId(id);
+  const place = ref === undefined ? undefined : reader.placeOf(ref);
+  return place ? table.rowHighlight(place.group, place.row) : 0;
+}
+
+/** The boxes drawn in the last frame, by the ID of their set */
+function watchBoxes() {
+  const spy = vi.spyOn(SelectionUIRenderer.prototype, 'drawSetBox');
+  return {
+    spy,
+    /** The boxes drawn by the frame `render` draws */
+    during(render: () => void) {
+      spy.mockClear();
+      render();
+      return spy.mock.calls.map(([box, color, style]) => ({ box, color, style }));
+    },
+  };
+}
+
+/** The box of points, as `[west, south, east, north]` */
+function boxOfPoints(points: ReturnType<typeof gridPoints>): Box {
+  const xs = points.map((p) => p.geometry.coordinates[0]);
+  const ys = points.map((p) => p.geometry.coordinates[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+function expectBox(actual: Readonly<Box> | null, expected: Readonly<Box>): void {
+  expect(actual).not.toBeNull();
+  for (let i = 0; i < 4; i++) expect(actual?.[i]).toBeCloseTo(expected[i], 9);
+}
+
+describe('the box of a set', () => {
+  it('is drawn for two features drawn or more, or one of a set without frames', () => {
+    const instance = instanceOf();
+    const points = gridPoints(9);
+    const ids = idsOf(instance.draw.features.createMany(points as never));
+    settle(instance);
+    const highlights = highlightsOf(instance);
+    highlights.set({ id: 'two', target: [ids[0], ids[8]], color: '#ff0000' });
+    highlights.set({ id: 'one', target: [ids[4]], color: '#00ff00' });
+    const watch = watchBoxes();
+    let drawn = watch.during(() => instance.map.render());
+    expect(drawn).toHaveLength(1);
+    expectBox(drawn[0].box, boxOfPoints([points[0], points[8]]));
+    expect(drawn[0].color).toEqual([1, 0, 0]);
+    // The box of a set of one feature is read, though not drawn
+    expectBox(boxOf(instance, 'one'), boxOfPoints([points[4]]));
+    // Without frames, the box of one feature is drawn
+    setFrames(instance, 'one', false);
+    drawn = watch.during(() => instance.map.render());
+    expect(drawn.map((d) => d.color)).toEqual([
+      [1, 0, 0],
+      [0, 1, 0],
+    ]);
+    expect(boxOf(instance, 'none')).toBeNull();
+  });
+
+  it('is drawn in dashes as wide as the line of the selection, outside the frames of the features', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(4) as never));
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: ids, color: '#0000ff' });
+    const watch = watchBoxes();
+    const [{ style }] = watch.during(() => instance.map.render());
+    const frames = highlightFrameStyle((watch.spy.mock.contexts[0] as SelectionUIRenderer).config);
+    expect(style).toEqual({ width: 2, margin: 18, dash: [6, 4] });
+    expect(HIGHLIGHT_BOX_DASH).toEqual([6, 4]);
+    // Outside the frames: their margin, their width and a gap of 2 px
+    expect(style.margin).toBe(frames.margin + frames.width + 2);
+    expect(style.width).toBe(frames.width);
+  });
+
+  it('follows the line and the margin of the box of the selection', () => {
+    const instance = instanceOf({
+      selectionStyle: {
+        boundingBox: {
+          stroke: { width: 3, color: '#000000', opacity: 1, lineStyle: 'solid' },
+          margin: 20,
+        },
+      },
+    });
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(4) as never));
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: ids, color: '#0000ff' });
+    const watch = watchBoxes();
+    const [{ style }] = watch.during(() => instance.map.render());
+    // The frames 20 + 3 + 2 out, 3 wide; the box 3 + 2 beyond them
+    expect(style).toEqual({ width: 3, margin: 30, dash: [6, 4] });
+    const config = (watch.spy.mock.contexts[0] as SelectionUIRenderer).config;
+    expect(highlightBoxStyle(config)).toEqual(style);
+  });
+
+  it('is stroked in dashes of its color, 18 px out, though the box of the selection is solid', () => {
+    const instance = instanceOf();
+    const points = gridPoints(4);
+    const ids = idsOf(instance.draw.features.createMany(points as never));
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: ids, color: '#0000ff' });
+    const draw = vi.spyOn(StrokeRenderer.prototype, 'draw');
+    instance.map.render();
+    const dashed = draw.mock.calls.filter(([, stroke]) => stroke.lineStyle === 'dashed');
+    expect(dashed).toHaveLength(1);
+    const [coords, stroke] = dashed[0];
+    expect(stroke).toEqual({
+      width: 2,
+      color: [0, 0, 1, 1],
+      opacity: 1,
+      lineStyle: 'dashed',
+      dashArray: [6, 4],
+    });
+    // 18 px out: as far again as nine tenths of the 10 px of the box of the selection
+    instance.draw.selection.set('feature', ids);
+    draw.mockClear();
+    instance.map.render();
+    const solid = draw.mock.calls.filter(([, each]) => each.lineStyle === 'solid');
+    const [west, south, east, north] = boxOfPoints(points);
+    const out = (path: readonly (readonly number[])[]) => {
+      const xs = path.map((c) => c[0]);
+      const ys = path.map((c) => c[1]);
+      return [
+        west - Math.min(...xs),
+        south - Math.min(...ys),
+        Math.max(...xs) - east,
+        Math.max(...ys) - north,
+      ];
+    };
+    const selection = solid.map(([path]) => out(path)).sort((a, b) => b[0] - a[0])[0];
+    const box = out(coords);
+    for (let i = 0; i < 4; i++) expect(box[i] / selection[i]).toBeCloseTo(1.8, 2);
+  });
+});
+
+describe('a set without frames', () => {
+  it('marks no row with its number: a row in it keeps that of a set with frames', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(20) as never));
+    settle(instance);
+    const highlights = highlightsOf(instance);
+    highlights.set({ id: 'a', target: ids.slice(0, 6), color: '#ff0000' });
+    highlights.set({ id: 'b', target: ids.slice(3, 9), color: '#00ff00' });
+    setFrames(instance, 'b', false);
+    instance.map.render();
+    const numbers = new Map(instance.engine.highlights.list().map((s) => [s.id, s.number]));
+    expect(numberOf(instance, ids[4])).toBe(numbers.get('a'));
+    expect(numberOf(instance, ids[7])).toBe(0);
+  });
+
+  it('keeps its number when its frames are turned off and on again', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(20) as never));
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: ids.slice(0, 1), color: '#ff0000' });
+    instance.map.render();
+    const number = instance.engine.highlights.list()[0].number;
+    expect(numberOf(instance, ids[0])).toBe(number);
+    const watch = watchBoxes();
+    setFrames(instance, 'a', false);
+    let drawn = watch.during(() => instance.map.render());
+    expect(instance.engine.highlights.list()[0].number).toBe(number);
+    expect(numberOf(instance, ids[0])).toBe(0);
+    expect(drawn).toHaveLength(1);
+    setFrames(instance, 'a', true);
+    drawn = watch.during(() => instance.map.render());
+    expect(numberOf(instance, ids[0])).toBe(number);
+    expect(drawn).toHaveLength(0);
+  });
+});
+
+describe('the box of a set as the features change', () => {
+  it('follows a drag of a feature of it, and the document once it is written', async () => {
+    const instance = instanceOf();
+    const { draw } = instance;
+    const points = gridPoints(9);
+    const ids = idsOf(draw.features.createMany(points as never));
+    draw.options.update({ snapping: { enabled: false } });
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: [ids[0], ids[4]], color: '#ff0000' });
+    const at = points[4].geometry.coordinates;
+    draw.selection.set('feature', [ids[4]]);
+    settle(instance);
+    instance.input.move(at);
+    const drag = createSyntheticDrag(instance.engine);
+    drag.start(at);
+    const to: [number, number] = [at[0] + 0.5, at[1] + 0.5];
+    drag.move(to);
+    instance.map.render();
+    expectBox(boxOf(instance, 'a'), [points[0].geometry.coordinates[0], -1, to[0], to[1]]);
+    drag.end(to);
+    await draw.waitForWrites();
+    settle(instance);
+    expectBox(boxOf(instance, 'a'), [-1, -1, to[0], to[1]]);
+    draw.features.update(ids[4], { geometry: { type: 'Point', coordinates: [2, 3] } } as never);
+    expectBox(boxOf(instance, 'a'), [-1, -1, 2, 3]);
+  });
+
+  it('leaves out a feature deleted, and follows a feature translated', async () => {
+    const instance = instanceOf();
+    const { draw } = instance;
+    const points = gridPoints(9);
+    const ids = idsOf(draw.features.createMany(points as never));
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: [ids[0], ids[4], ids[8]], color: '#ff0000' });
+    expectBox(boxOf(instance, 'a'), boxOfPoints([points[0], points[8]]));
+    draw.features.delete(ids[8]);
+    expectBox(boxOf(instance, 'a'), boxOfPoints([points[0], points[4]]));
+    const from = points[0].geometry.coordinates;
+    const counts = await draw.features.translate([ids[0]], { from, to: [-2, -3] });
+    expect(counts).not.toBeNull();
+    settle(instance);
+    const moved = draw.features.get(ids[0])?.geometry as GeoJSON.Point;
+    expect(moved.coordinates[0]).toBeCloseTo(-2, 6);
+    const at = points[4].geometry.coordinates;
+    expectBox(boxOf(instance, 'a'), [moved.coordinates[0], moved.coordinates[1], at[0], at[1]]);
+  });
+
+  it('reads again only the boxes of the sets a change touches', () => {
+    const instance = instanceOf();
+    const { draw } = instance;
+    const ids = idsOf(draw.features.createMany(gridPoints(30) as never));
+    settle(instance);
+    const highlights = highlightsOf(instance);
+    highlights.set({ id: 'a', target: ids.slice(0, 5), color: '#ff0000' });
+    highlights.set({ id: 'b', target: ids.slice(10, 15), color: '#00ff00' });
+    instance.map.render();
+    const readings = boxesOf(instance).readings;
+    const a = readings.get('a') ?? 0;
+    const b = readings.get('b') ?? 0;
+    expect(a).toBeGreaterThan(0);
+    // A feature of a
+    draw.features.update(ids[2], { geometry: { type: 'Point', coordinates: [3, 3] } } as never);
+    instance.map.render();
+    expect(readings.get('a')).toBe(a + 1);
+    expect(readings.get('b')).toBe(b);
+    // A feature of neither
+    draw.features.update(ids[20], { geometry: { type: 'Point', coordinates: [4, 4] } } as never);
+    instance.map.render();
+    instance.map.render();
+    expect(readings.get('a')).toBe(a + 1);
+    expect(readings.get('b')).toBe(b);
+    // Another set
+    highlights.set({ id: 'c', target: ids.slice(20, 25), color: '#0000ff' });
+    instance.map.render();
+    expect(readings.get('a')).toBe(a + 1);
+    expect(readings.get('b')).toBe(b);
+    expectBox(boxOf(instance, 'a'), [-1, -1, 3, 3]);
+  });
+});
+
+for (const size of [20, FEATURES_KEPT + 100]) {
+  const path = size > FEATURES_KEPT ? 'its rows' : 'its features';
+  describe(`the box of a set of ${size} features, read from ${path}`, () => {
+    /** An instance with a set of every feature, and the IDs of the bottom line of the grid */
+    function made() {
+      const instance = instanceOf();
+      const points = gridPoints(size);
+      const ids = idsOf(instance.draw.features.createMany(points as never));
+      settle(instance);
+      highlightsOf(instance).set({ id: 'a', target: ids, color: '#ff0000' });
+      const side = Math.ceil(Math.sqrt(size));
+      const bottom = ids.slice(0, side);
+      const full = boxOfPoints(points);
+      const above = boxOfPoints(points.slice(side));
+      expectBox(boxOf(instance, 'a'), full);
+      return { instance, ids, bottom, full, above };
+    }
+
+    it('leaves out the features hidden by themselves', () => {
+      const { instance, bottom, above } = made();
+      instance.draw.features.updateMany(bottom.map((id) => ({ id, patch: { visible: false } })));
+      expectBox(boxOf(instance, 'a'), above);
+    });
+
+    it('leaves out the features of a group hidden', () => {
+      const { instance, bottom, above } = made();
+      const group = instance.draw.groups.create({ featureIds: bottom }) as { id: string };
+      instance.draw.groups.update(group.id, { visible: false });
+      expectBox(boxOf(instance, 'a'), above);
+    });
+
+    it('leaves out the features of a layer hidden', () => {
+      const { instance, ids } = made();
+      const layerId = instance.draw.features.get(ids[0])?.layerId as string;
+      instance.draw.layers.update(layerId, { visible: false });
+      expect(boxOf(instance, 'a')).toBeNull();
+      instance.draw.layers.update(layerId, { visible: true });
+      expect(boxOf(instance, 'a')).not.toBeNull();
+    });
+
+    it('leaves out what this client hides: features, a group, a layer', () => {
+      const { instance, ids, bottom, full, above } = made();
+      instance.draw.hidden.addMany(bottom);
+      expectBox(boxOf(instance, 'a'), above);
+      instance.draw.hidden.clear();
+      expectBox(boxOf(instance, 'a'), full);
+      const group = instance.draw.groups.create({ featureIds: bottom }) as { id: string };
+      instance.draw.hidden.add(group.id);
+      expectBox(boxOf(instance, 'a'), above);
+      instance.draw.hidden.clear();
+      const layerId = instance.draw.features.get(ids[0])?.layerId as string;
+      instance.draw.hidden.add(layerId);
+      expect(boxOf(instance, 'a')).toBeNull();
+    });
+  });
+}
+
+describe('the box of a large set', () => {
+  it('is the same read from its rows as from its features', () => {
+    const shapes = [
+      ...gridPoints(FEATURES_KEPT + 100),
+      {
+        type: 'Polygon',
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [1.5, 1.5],
+              [2.5, 1.5],
+              [2.5, 2.25],
+              [1.5, 1.5],
+            ],
+          ],
+        },
+      },
+      {
+        type: 'LineString',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [-2, 0],
+            [-1.5, -1.75],
+          ],
+        },
+      },
+    ];
+    const boxes: Array<Box | null> = [];
+    for (const cacheGeometry of [true, false]) {
+      const instance = instanceOf({ rendering: { cacheGeometry } });
+      const ids = idsOf(instance.draw.features.createMany(shapes as never));
+      settle(instance);
+      highlightsOf(instance).set({ id: 'a', target: ids, color: '#ff0000' });
+      const work = workDuring(instance.counts, () => boxes.push(boxOf(instance, 'a')));
+      // From the rows, no feature is made per row: only those of the types framed by feature
+      if (cacheGeometry) expect(work.objectsCreated).toBeLessThan(10);
+      else expect(work.objectsCreated).toBeGreaterThan(FEATURES_KEPT);
+    }
+    expectBox(boxes[0], [-2, -1.75, 2.5, 2.25]);
+    expectBox(boxes[1], boxes[0] as Box);
+  });
+});
+
+describe('the box of a set without the drawing of the rows', () => {
+  it('is read before the map draws, and with the geometry not kept', () => {
+    const instance = instanceOf({ rendering: { cacheGeometry: false } });
+    expect(instance.engine.customLayer.getTableRenderer()).toBeNull();
+    const points = gridPoints(9);
+    const ids = idsOf(instance.draw.features.createMany(points as never));
+    highlightsOf(instance).set({ id: 'a', target: ids, color: '#ff0000' });
+    expectBox(boxOf(instance, 'a'), boxOfPoints(points));
+    instance.draw.features.update(ids[0], {
+      geometry: { type: 'Point', coordinates: [-3, -3] },
+    } as never);
+    expectBox(boxOf(instance, 'a'), [-3, -3, 1 - 2 / 3, 1 - 2 / 3]);
+  });
+
+  it('keeps no rows for a drawing of the rows while none is attached', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(20) as never));
+    settle(instance);
+    const reader = tableOf(instance).rowsRead;
+    const sets = new HighlightSets(() => {});
+    const lit = new RowHighlights(instance.engine.context.store, reader, sets);
+    const written: number[] = [];
+    // Read with nothing attached: nothing is kept
+    for (let i = 0; i < 10; i++) {
+      sets.set({ ...setInput(instance, `s${i}`, ids.slice(i, i + 5)) });
+      lit.refresh();
+    }
+    const detach = lit.attach();
+    lit.read((ref) => written.push(ref));
+    expect(written).toHaveLength(0);
+    // Attached, the rows of a set changed are kept until they are read
+    sets.remove('s0');
+    lit.refresh();
+    lit.read((ref) => written.push(ref));
+    expect(written).toHaveLength(5);
+    // Detached, what is kept is dropped
+    sets.remove('s1');
+    lit.refresh();
+    detach();
+    const again = lit.attach();
+    written.length = 0;
+    lit.read((ref) => written.push(ref));
+    expect(written).toHaveLength(0);
+    again();
+  });
+});
+
+/** The input of a set of features, as the public set makes it */
+function setInput(instance: Instance, id: string, target: string[]) {
+  const probe = highlightsOf(instance);
+  probe.set({ id: '__probe', target, color: '#000000' });
+  const set = instance.engine.highlights.list().find((each) => each.id === '__probe');
+  instance.engine.highlights.remove('__probe');
+  if (!set) throw new Error('no probe');
+  return { id, color: '#000000', target: set.target, ids: set.ids };
+}

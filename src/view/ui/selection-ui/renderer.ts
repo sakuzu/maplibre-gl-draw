@@ -180,6 +180,34 @@ export class SelectionUIRenderer {
     }
   }
 
+  /**
+   * Draw the box of a set framed in a color: a box `[west, south, east, north]` with the margin
+   * given (CSS px), in the color given, with the width and the dashes given, and no handle
+   */
+  drawSetBox(
+    box: readonly [number, number, number, number],
+    color: readonly number[],
+    style: { readonly width: number; readonly margin: number; readonly dash: readonly number[] },
+    zoom: number,
+  ): void {
+    const [west, south, east, north] = box;
+    const bbox: BoundingBoxCoords = {
+      topLeft: [west, north],
+      topRight: [east, north],
+      bottomRight: [east, south],
+      bottomLeft: [west, south],
+      center: [(west + east) / 2, (south + north) / 2],
+    };
+    const stroke: StrokeStyle = {
+      width: style.width,
+      color: [color[0], color[1], color[2], 1],
+      opacity: 1,
+      lineStyle: 'dashed',
+      dashArray: [...style.dash],
+    };
+    this.#strokeBoundingBox(this.#applyMargin(bbox, zoom, style.margin), zoom, stroke);
+  }
+
   /** The configuration the frames are drawn with */
   get config(): SelectionUIConfig {
     return this.#config;

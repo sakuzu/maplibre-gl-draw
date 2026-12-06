@@ -48,6 +48,7 @@ import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import type { AnchorProjector } from '../../shared/math/index.js';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolveContentPixelRatio, resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
+import type { DrawnRows } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess, DocumentTables } from '../../store/document-access.js';
 import type { SpatialIndex } from '../../store/spatial/spatial-index.js';
 import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-companion.js';
@@ -68,8 +69,10 @@ import {
   setTerrainCameraMoving,
   setTerrainRenderState,
 } from '../terrain/state.js';
+import { boxedByFeature } from '../ui/bulk-frames.js';
 import type { ManySelection } from '../ui/bulk-selection.js';
 import type { SelectionScope } from '../ui/selection-scope.js';
+import { SetBoxes } from '../ui/set-boxes.js';
 import { DisplayListCache } from './display-list.js';
 import { DrapePlanner, isOpacityOnlyLayersChange } from './drape-planner.js';
 import {
@@ -87,6 +90,7 @@ import {
 } from './frame-state.js';
 import { createRenderScope } from './render-scope.js';
 import { disposeRenderers, initRenderers, type Renderers } from './renderers.js';
+import { RowHighlights } from './row-highlights.js';
 import { SlotManager } from './slot-manager.js';
 import { type StackSlot, slotLayerId } from './slots.js';
 import { drapeRowsOf } from './table-drape-rows.js';
@@ -224,6 +228,13 @@ export interface CustomLayerInterface extends BaseCustomLayerInterface {
    * and the layers are drawn from their rows (null otherwise: the features selected are read then)
    */
   getManySelection(): ManySelection | null;
+  /**
+   * The box of a set of features framed in a color as it is drawn now, `[west, south, east,
+   * north]` (null for no set of the ID, or none of its features drawn)
+   */
+  getHighlightBox(id: string): [number, number, number, number] | null;
+  /** The boxes of the sets framed in a color (null for an instance without the sets), for the tests */
+  getSetBoxes(): SetBoxes | null;
   /**
    * The instance is gone: the GPU side is dropped if it is still there, and what is still in the
    * ledger was left behind. It is deleted and counted (`leakedBytes` of the ledger)
@@ -376,6 +387,36 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     rowsRevision: () =>
       renderingConfig.storeRetained === false ? 0 : (drawnRowsIn(store, drawn)?.revision ?? 0),
   });
+  // The rows of the sets framed in a color, read once for the drawing of the rows (the bytes of
+  // the state of the rows) and for the boxes of the sets, which either may read again first
+  let setRows: { reader: DrawnRows; lit: RowHighlights } | null = null;
+  const rowsOfSets = (): { reader: DrawnRows; lit: RowHighlights } | null => {
+    if (!highlights || renderingConfig.storeRetained === false) return null;
+    const reader = drawnRowsIn(store, drawn);
+    if (!reader) return null;
+    if (setRows?.reader !== reader) {
+      setRows = { reader, lit: new RowHighlights(store, reader, highlights) };
+    }
+    return setRows;
+  };
+  const extensions = renderScope.selection.extensions;
+  const framing = {
+    framedByFeature: (type: string) =>
+      type === 'Image' ||
+      customRenderers.has(type) ||
+      extensions.getBoundingBoxCalculator(type) !== undefined,
+  };
+  const setBoxes = highlights
+    ? new SetBoxes({
+        sets: highlights,
+        store,
+        drawn,
+        rows: rowsOfSets,
+        extensions,
+        boxedByFeature: (type) => boxedByFeature(framing, type),
+        classification: () => `${customRenderers.size},${featureCompanions.generation()}`,
+      })
+    : null;
   const styleZoom = new StyleZoom();
   const slots = new SlotManager({
     map,
@@ -553,7 +594,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
           requestRepaint: () => engine.mapInstance?.triggerRepaint(),
           timeSlicing: () => renderingConfig.timeSlicing !== false,
           drawnByKind: tellDrawnByKind,
-          highlights,
+          highlights: rowsOfSets()?.lit,
         });
       }
     }
@@ -774,6 +815,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       anchorProjector,
       drawn,
       highlights,
+      setBoxes: setBoxes ?? undefined,
     };
     renderSegment(renderDeps, frame, index);
     frame.lastIndex = index;
@@ -930,9 +972,18 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       return readManySelection(deps, reader)?.selection ?? null;
     },
 
+    getHighlightBox(id: string): [number, number, number, number] | null {
+      return setBoxes?.boxOf(id) ?? null;
+    },
+
+    getSetBoxes(): SetBoxes | null {
+      return setBoxes;
+    },
+
     destroyGpu(): void {
       releaseGpuResources();
       drainGpu();
+      setBoxes?.dispose();
     },
 
     hasPendingWork(): boolean {

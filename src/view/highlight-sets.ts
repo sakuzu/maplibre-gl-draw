@@ -13,7 +13,11 @@
  *
  * The frames are drawn by the drawing of the frame: those of the rows drawn by the drawing of the
  * rows on the GPU (`ui/bulk-frames.ts`), the others one at a time from their features, up to
- * {@link HighlightSets.framesOneAtATime} in a frame over every set.
+ * {@link HighlightSets.framesOneAtATime} in a frame over every set. A set without frames
+ * (`frames` false) frames none of its features: a feature takes the color of the set with frames
+ * listed last that holds it. A set is also drawn in a dashed box of its color, around the features
+ * of it drawn, when two of them or more are drawn, or one of a set without frames
+ * (`ui/set-boxes.ts`).
  *
  * @internal
  */
@@ -35,6 +39,9 @@ export const HIGHLIGHT_FRAMES_ONE_AT_A_TIME = 1_024;
 /** The CSS px between the outer edge of the frame of the selection and the inner edge of a set's */
 const HIGHLIGHT_GAP = 2;
 
+/** The dashes of the box of a set, `[dash, gap]` in CSS px (as those of a box selection) */
+export const HIGHLIGHT_BOX_DASH: readonly [number, number] = [6, 4];
+
 /**
  * A set of features framed in a color
  *
@@ -52,6 +59,8 @@ export interface HighlightSet {
   readonly number: number;
   /** The IDs of its features, read once when it was set */
   readonly ids: IdSet;
+  /** Whether each feature gets a frame (false: the set is drawn in its box only) */
+  readonly frames: boolean;
 }
 
 /**
@@ -59,7 +68,9 @@ export interface HighlightSet {
  *
  * @internal
  */
-export type HighlightInput = Omit<HighlightSet, 'number' | 'rgb'>;
+export type HighlightInput = Omit<HighlightSet, 'number' | 'rgb' | 'frames'> & {
+  readonly frames?: boolean;
+};
 
 /**
  * The sets of features framed in a color of an instance
@@ -120,7 +131,12 @@ export class HighlightSets {
       number = 1;
       while (taken.has(number)) number++;
     }
-    const set: HighlightSet = { ...input, rgb: rgbOf(input.color), number };
+    const set: HighlightSet = {
+      ...input,
+      rgb: rgbOf(input.color),
+      number,
+      frames: input.frames !== false,
+    };
     const sets = this.#sets.filter((_, i) => i !== at);
     sets.push(set);
     this.#sets = sets;
@@ -145,12 +161,12 @@ export class HighlightSets {
   }
 
   /**
-   * The set a feature is framed by: the one listed last among the sets that hold its ID (none for
-   * a feature in no set)
+   * The set a feature is framed by: the one listed last among the sets with frames that hold its
+   * ID (none for a feature in no such set)
    */
   setOf(id: string): HighlightSet | undefined {
     for (let i = this.#sets.length - 1; i >= 0; i--) {
-      if (this.#sets[i].ids.has(id)) return this.#sets[i];
+      if (this.#sets[i].frames && this.#sets[i].ids.has(id)) return this.#sets[i];
     }
     return undefined;
   }
@@ -192,6 +208,27 @@ export class HighlightSets {
 export function highlightFrameStyle(config: SelectionUIConfig): { width: number; margin: number } {
   const { margin, stroke } = config.boundingBox;
   return { width: stroke.width, margin: margin + stroke.width + HIGHLIGHT_GAP };
+}
+
+/**
+ * How the box of a set is drawn: dashed ({@link HIGHLIGHT_BOX_DASH}), whatever the line of the
+ * frame of the selection is, with its width, outside the frames of the sets as those are outside
+ * the frame of the selection ({@link HIGHLIGHT_GAP} CSS px from their outer edge to its inner
+ * edge), the width and the margin in CSS px
+ *
+ * @internal
+ */
+export function highlightBoxStyle(config: SelectionUIConfig): {
+  width: number;
+  margin: number;
+  dash: readonly [number, number];
+} {
+  const frames = highlightFrameStyle(config);
+  return {
+    width: frames.width,
+    margin: frames.margin + frames.width + HIGHLIGHT_GAP,
+    dash: HIGHLIGHT_BOX_DASH,
+  };
 }
 
 /** The parts of a color `#rrggbb`, each from 0 to 1 */

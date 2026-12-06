@@ -23,6 +23,7 @@ import {
   ROW_STATE_WIDTH,
 } from '../renderers/row-state.js';
 import { BulkFramesRenderer } from './bulk-frames.js';
+import { SelectionUIRenderer } from './selection-ui/renderer.js';
 import { type SetColors, SetColorsTexture } from './set-colors.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -36,8 +37,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function instanceOf(): Instance {
-  const instance = createCountedInstance();
+function instanceOf(options: Parameters<typeof createCountedInstance>[0] = {}): Instance {
+  const instance = createCountedInstance(options);
   instances.push(instance);
   return instance;
 }
@@ -242,5 +243,95 @@ describe('the state of the rows on the GPU', () => {
     renderer.releaseAll();
     expect(ledger.snapshot().byPart.frames).toBeUndefined();
     expect(ledger.audit()).toBe(true);
+  });
+
+  it('frames the sets in their colors after the GPU side is dropped and built again', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(200) as never));
+    settle(instance);
+    const gpu = vi.spyOn(BulkFramesRenderer.prototype, 'drawSets');
+    highlightsOf(instance).set({ id: 'a', target: ids, color: '#ff8000' });
+    instance.map.render();
+    const version = instance.engine.highlights.version;
+    // As a lost context and its restore, or draw.refresh, drop the renderers and make them again
+    instance.engine.customLayer.refresh();
+    gpu.mockClear();
+    instance.map.render();
+    expect(instance.engine.highlights.version).toBe(version);
+    const [renderer] = gpu.mock.contexts as BulkFramesRenderer[];
+    const palette = paletteOf(renderer);
+    expect(palette.held).toBe(true);
+    expect(palette.writes).toBe(1);
+    const colors = gpu.mock.calls[0][4].colors;
+    expect(Array.from(colors.subarray(0, 4))).toEqual([255, 128, 0, 255]);
+    // One texture of the colors in the ledger
+    const ledger = instance.engine.customLayer.getGpuLedger();
+    expect(ledger.audit()).toBe(true);
+  });
+
+  it('gives back the texture of the colors once no set and no selection of many is drawn', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(200) as never));
+    settle(instance);
+    const highlights = highlightsOf(instance);
+    highlights.set({ id: 'a', target: ids, color: '#ff8000' });
+    instance.map.render();
+    const ledger = instance.engine.customLayer.getGpuLedger();
+    expect(ledger.snapshot().byPart.frames ?? 0).toBeGreaterThanOrEqual(4 * HIGHLIGHT_CAPACITY);
+    highlights.remove('a');
+    instance.map.render();
+    expect(ledger.snapshot().byPart.frames).toBeUndefined();
+  });
+});
+
+/** The last of the calls of a mock */
+function last<T>(calls: readonly T[]): T | undefined {
+  return calls[calls.length - 1];
+}
+
+describe('the frames of a set turned off and on again', () => {
+  function setFrames(instance: Instance, id: string, frames: boolean): void {
+    const set = instance.engine.highlights.list().find((each) => each.id === id);
+    if (!set) throw new Error(`no set ${id}`);
+    instance.engine.highlights.set({ ...set, frames });
+  }
+
+  it('draws no frame of its rows while off, its number kept, and its box for one feature', () => {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(200) as never));
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: ids.slice(0, 1), color: '#ff0000' });
+    instance.map.render();
+    const number = instance.engine.highlights.list()[0].number;
+    const gpu = vi.spyOn(BulkFramesRenderer.prototype, 'drawSets');
+    const box = vi.spyOn(SelectionUIRenderer.prototype, 'drawSetBox');
+    setFrames(instance, 'a', false);
+    instance.map.render();
+    expect(instance.engine.highlights.list()[0].number).toBe(number);
+    expect(numberOf(instance, ids[0])).toBe(0);
+    const lit = last(gpu.mock.calls)?.[3];
+    expect(lit?.size ?? 0).toBe(0);
+    expect(box).toHaveBeenCalledTimes(1);
+    gpu.mockClear();
+    box.mockClear();
+    setFrames(instance, 'a', true);
+    instance.map.render();
+    expect(numberOf(instance, ids[0])).toBe(number);
+    expect(last(gpu.mock.calls)?.[3].size).toBe(1);
+    expect(box).not.toHaveBeenCalled();
+  });
+
+  it('frames none of its features one at a time while off', () => {
+    const instance = instanceOf({ rendering: { cacheGeometry: false } });
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(20) as never));
+    settle(instance);
+    highlightsOf(instance).set({ id: 'a', target: ids.slice(0, 5), color: '#ff0000' });
+    const one = vi.spyOn(SelectionUIRenderer.prototype, 'drawSetFrames');
+    instance.map.render();
+    expect(last(one.mock.calls)?.[0]).toHaveLength(5);
+    setFrames(instance, 'a', false);
+    one.mockClear();
+    instance.map.render();
+    expect(last(one.mock.calls)?.[0] ?? []).toHaveLength(0);
   });
 });
