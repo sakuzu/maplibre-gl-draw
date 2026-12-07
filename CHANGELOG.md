@@ -45,6 +45,12 @@ features, groups, files and layers without writing it.
 - Reading the box of a layer or a group (`features.getBBox`) is faster
   for many features: the rows are read a batch at a time instead of one at
   a time. `createIdSet` keeps one copy of the IDs.
+- The published code is ES2022 instead of ES2020, so the private fields
+  and methods of its classes run as the engine's own and not through
+  helpers over a `WeakMap`. Reading the frames and the boxes of
+  `draw.highlights` after a feature is deleted is several times faster.
+  maplibre-gl v6 already ships ES2022 (static blocks in its classes), so
+  the browsers it supports with WebGL2 are the same.
 
 ### Fixed in 2.3.0
 

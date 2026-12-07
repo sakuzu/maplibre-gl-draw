@@ -22,7 +22,7 @@ uses the maplibre-gl your application already has, and npm 7 and later
 install it along if it is not there yet. Version
 `~6.11.1` (a patch release of 6.11) is required; 6.12 and later are
 supported once their coupling points are checked, and v5 is not
-supported. The published code is ES2020, and the browser needs WebGL2:
+supported. The published code is ES2022, and the browser needs WebGL2:
 the browsers that maplibre-gl v6 supports with WebGL2.
 
 maplibre-gl v6 ships its worker as a separate file and finds it relative
