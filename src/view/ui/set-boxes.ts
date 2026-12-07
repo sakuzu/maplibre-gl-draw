@@ -227,19 +227,14 @@ export class SetBoxes {
 
   /** Marks the boxes a change of the document may have changed */
   #storeChanged(change: StoreChange): void {
-    if (change.reset || change.groups) {
+    // The items of a layer change with every feature made or deleted: the rows tell those
+    const same =
+      !change.layers ||
+      (this.#followed && onlyItemsChanged(change.layers) && this.#sameShown(change.layers));
+    if (change.layers) this.#keepShown(change.layers);
+    if (change.reset || change.groups || !same) {
       this.#allStale = true;
       return;
-    }
-    // The items of a layer change with every feature made or deleted: the rows tell those
-    if (change.layers) {
-      const same =
-        this.#followed && onlyItemsChanged(change.layers) && this.#sameShown(change.layers);
-      this.#keepShown(change.layers);
-      if (!same) {
-        this.#allStale = true;
-        return;
-      }
     }
     // Without the rows, a change of the features reads every box again
     if (!this.#followed && change.features) this.#allStale = true;
