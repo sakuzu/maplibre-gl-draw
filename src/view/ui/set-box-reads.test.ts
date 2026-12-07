@@ -282,6 +282,37 @@ describe('the box of a large set as features change', () => {
     expect(read).toBeLessThan(SIZE / 4);
   });
 
+  it('gives, for several features of it deleted at once and an ID of it made later, the rows looked up again', async () => {
+    const { instance, members, highlights } = made();
+    // The set with an ID that has no feature yet
+    const late = 'late-feature';
+    highlights.set({ id: 'a', target: [...members, late], color: '#ff0000' });
+    settle(instance);
+    const all = [...members, late];
+    expectSame(drawnOf(instance), wholeOf(instance, all));
+    const changes: DocumentChange[] = [];
+    instance.draw.document.subscribe((change) => changes.push(change), { previousValues: true });
+    await instance.draw.features.deleteMany([members[300], members[400], members[500]]);
+    await instance.draw.waitForWrites();
+    settle(instance);
+    expectSame(drawnOf(instance), wholeOf(instance, all));
+    expect(drawnOf(instance).count).toBe(SIZE - 3);
+    const removal = changes[changes.length - 1]?.previousValues;
+    if (!removal) throw new Error('no values of the deletion');
+    instance.draw.features.create({
+      id: late,
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [0.123, 0.456] },
+    } as never);
+    settle(instance);
+    expectSame(drawnOf(instance), wholeOf(instance, all));
+    expect(drawnOf(instance).count).toBe(SIZE - 2);
+    await instance.draw.features.restore([removal]);
+    settle(instance);
+    expectSame(drawnOf(instance), wholeOf(instance, all));
+    expect(drawnOf(instance).count).toBe(SIZE + 1);
+  });
+
   it('follows a drag of a feature of it without reading the whole set again', async () => {
     const { instance, members } = made();
     const id = members[500];
@@ -298,13 +329,65 @@ describe('the box of a large set as features change', () => {
       const to: [number, number] = [at[0] + k * 0.6, at[1]];
       drag.move(to);
       instance.map.render();
-      expect(drawnOf(instance).box?.[2]).toBeCloseTo(Math.max(1, to[0]), 9);
+      // The box of the set with the feature where it is dragged to (the document is not written)
+      const rest = wholeOf(
+        instance,
+        members.filter((other) => other !== id),
+      );
+      const box = rest.box as Box;
+      expectSame(drawnOf(instance), {
+        box: [
+          Math.min(box[0], to[0]),
+          Math.min(box[1], to[1]),
+          Math.max(box[2], to[0]),
+          Math.max(box[3], to[1]),
+        ],
+        count: rest.count + 1,
+      });
     }
     drag.end([at[0] + 3, at[1]]);
     await instance.draw.waitForWrites();
     settle(instance);
     expectSame(drawnOf(instance), wholeOf(instance, members));
     expect(readingsOf(instance)).toBe(readings);
+  });
+
+  it('reads a small set again when its layer is hidden from elsewhere, the values before read already', () => {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const made = instance.draw.features.createMany(gridPoints(100) as never) as Array<{
+      id: string;
+    }>;
+    const ids = made.map((feature) => feature.id);
+    settle(instance);
+    const layerId = instance.draw.features.get(ids[0])?.layerId ?? '';
+    const highlights = createHighlights(instance.engine.highlights, {
+      store: instance.engine.context.store,
+    });
+    highlights.set({ id: 'a', target: ids.slice(0, 50), color: '#ff0000' });
+    settle(instance);
+    expect(drawnOf(instance).count).toBe(50);
+    // The layer read between the write and the change: the values before are the new ones
+    instance.store.transact(() => {
+      instance.store.updateLayer(layerId, { visible: false });
+      instance.draw.layers.get(layerId);
+    }, 'remote');
+    drawFrames(instance);
+    expect(drawnOf(instance)).toEqual({ box: null, count: 0 });
+  });
+
+  it('reads a large set again when its layer is hidden from elsewhere, the values before read already', () => {
+    const { instance, members } = made();
+    const layerId = instance.draw.features.get(members[0])?.layerId ?? '';
+    expect(drawnOf(instance).count).toBe(SIZE);
+    const readings = readingsOf(instance);
+    instance.store.transact(() => {
+      instance.store.updateLayer(layerId, { visible: false });
+      instance.draw.layers.get(layerId);
+    }, 'remote');
+    drawFrames(instance);
+    expect(drawnOf(instance)).toEqual({ box: null, count: 0 });
+    expect(readingsOf(instance)).toBe(readings + 1);
   });
 
   it('is read again whole when too many rows of it are written at once', () => {

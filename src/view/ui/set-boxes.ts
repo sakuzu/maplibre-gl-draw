@@ -323,7 +323,11 @@ export class SetBoxes {
       }
       next.set(set, entry);
     }
-    for (const set of this.#entries.keys()) if (!next.has(set)) this.readings.delete(set.id);
+    for (const set of this.#entries.keys()) {
+      if (next.has(set)) continue;
+      this.readings.delete(set.id);
+      this.partReadings.delete(set.id);
+    }
     this.#entries = next;
   }
 
@@ -421,7 +425,10 @@ export class SetBoxes {
     let count = 0;
     for (const id of ids) {
       const feature = drawn.over(store.getFeature(id));
-      if (!feature || !shown(feature, store)) continue;
+      if (!feature) continue;
+      // The layers read are kept as shown then, as the rows read keep them (`#sameShown`)
+      this.#layersShown.set(feature.layerId, store.getLayer(feature.layerId)?.visible !== false);
+      if (!shown(feature, store)) continue;
       const bbox = computeBoundingBox(feature, extensions);
       if (!bbox) continue;
       for (const [x, y] of [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]) {
