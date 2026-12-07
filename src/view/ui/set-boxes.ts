@@ -232,12 +232,14 @@ export class SetBoxes {
       return;
     }
     // The items of a layer change with every feature made or deleted: the rows tell those
-    if (
-      change.layers &&
-      !(this.#followed && onlyItemsChanged(change.layers) && this.#sameShown(change.layers))
-    ) {
-      this.#allStale = true;
-      return;
+    if (change.layers) {
+      const same =
+        this.#followed && onlyItemsChanged(change.layers) && this.#sameShown(change.layers);
+      this.#keepShown(change.layers);
+      if (!same) {
+        this.#allStale = true;
+        return;
+      }
     }
     // Without the rows, a change of the features reads every box again
     if (!this.#followed && change.features) this.#allStale = true;
@@ -253,6 +255,29 @@ export class SetBoxes {
       if (shown !== undefined && shown !== (layer.visible !== false)) return false;
     }
     return true;
+  }
+
+  /**
+   * Keeps the layers a change updated or made as they are shown now, and forgets those it deleted,
+   * so that a layer the boxes no longer read is compared with what it is
+   */
+  #keepShown(layers: NonNullable<StoreChange['layers']>): void {
+    for (const { id, layer } of layers.updated ?? []) {
+      this.#layersShown.set(id, layer.visible !== false);
+    }
+    for (const layer of layers.created ?? [])
+      this.#layersShown.set(layer.id, layer.visible !== false);
+    for (const layer of layers.deleted ?? []) this.#layersShown.delete(layer.id);
+  }
+
+  /**
+   * Keeps a layer as a box read it: shown otherwise than kept, it was changed after the boxes read
+   * before were read (from elsewhere, read before the change is told), and every box is read again
+   */
+  #noteShown(layerId: string, visible: boolean): void {
+    const kept = this.#layersShown.get(layerId);
+    if (kept !== undefined && kept !== visible) this.#allStale = true;
+    this.#layersShown.set(layerId, visible);
   }
 
   /** Whether a row written may change a box (a set whose box is not to be read again already) */
@@ -427,7 +452,7 @@ export class SetBoxes {
       const feature = drawn.over(store.getFeature(id));
       if (!feature) continue;
       // The layers read are kept as shown then, as the rows read keep them (`#sameShown`)
-      this.#layersShown.set(feature.layerId, store.getLayer(feature.layerId)?.visible !== false);
+      this.#noteShown(feature.layerId, store.getLayer(feature.layerId)?.visible !== false);
       if (!shown(feature, store)) continue;
       const bbox = computeBoundingBox(feature, extensions);
       if (!bbox) continue;
@@ -453,7 +478,7 @@ export class SetBoxes {
       let value = layers.get(layerId);
       if (value === undefined) {
         const visible = store.getLayer(layerId)?.visible !== false;
-        this.#layersShown.set(layerId, visible);
+        this.#noteShown(layerId, visible);
         value = visible && !hidden.has(layerId);
         layers.set(layerId, value);
       }

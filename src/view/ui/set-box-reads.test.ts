@@ -390,6 +390,74 @@ describe('the box of a large set as features change', () => {
     expect(readingsOf(instance)).toBe(readings + 1);
   });
 
+  it('reads no set again for features made in a layer hidden after the set left it', () => {
+    for (const size of [50, SIZE]) {
+      const instance = createCountedInstance();
+      instances.push(instance);
+      const made = instance.draw.features.createMany(gridPoints(size + 10) as never) as Array<{
+        id: string;
+      }>;
+      const ids = made.map((feature) => feature.id);
+      settle(instance);
+      const home = instance.draw.features.get(ids[0])?.layerId ?? '';
+      const highlights = createHighlights(instance.engine.highlights, {
+        store: instance.engine.context.store,
+      });
+      highlights.set({ id: 'a', target: ids.slice(0, size), color: '#ff0000' });
+      settle(instance);
+      drawnOf(instance);
+      const other = instance.draw.layers.create({ name: 'other' })?.id ?? '';
+      instance.draw.features.move(ids[3], { layerId: other });
+      drawFrames(instance);
+      drawnOf(instance);
+      instance.draw.features.move(ids[3], { layerId: home });
+      drawFrames(instance);
+      drawnOf(instance);
+      instance.draw.layers.update(other, { visible: false });
+      drawFrames(instance);
+      drawnOf(instance);
+      const readings = readingsOf(instance);
+      for (let k = 0; k < 3; k++) {
+        instance.draw.features.create({
+          type: 'Point',
+          geometry: { type: 'Point', coordinates: [k * 0.01, 0.3] },
+          layerId: other,
+        } as never);
+        drawFrames(instance);
+        drawnOf(instance);
+      }
+      expect(readingsOf(instance)).toBe(readings);
+    }
+  });
+
+  it('reads the sets again when a set is read between a write from elsewhere and its change', () => {
+    for (const size of [50, SIZE]) {
+      const instance = createCountedInstance();
+      instances.push(instance);
+      const made = instance.draw.features.createMany(gridPoints(size + 60) as never) as Array<{
+        id: string;
+      }>;
+      const ids = made.map((feature) => feature.id);
+      settle(instance);
+      const layerId = instance.draw.features.get(ids[0])?.layerId ?? '';
+      const highlights = createHighlights(instance.engine.highlights, {
+        store: instance.engine.context.store,
+      });
+      highlights.set({ id: 'a', target: ids.slice(0, size), color: '#ff0000' });
+      settle(instance);
+      expect(drawnOf(instance).count).toBe(size);
+      // The set `b`, not read yet, read inside the write: it sees the layer hidden already
+      highlights.set({ id: 'b', target: ids.slice(size, size + 20), color: '#00ff00' });
+      instance.store.transact(() => {
+        instance.store.updateLayer(layerId, { visible: false });
+        instance.draw.layers.get(layerId);
+        instance.engine.customLayer.getHighlightBox('b');
+      }, 'remote');
+      drawFrames(instance);
+      expect(drawnOf(instance)).toEqual({ box: null, count: 0 });
+    }
+  });
+
   it('is read again whole when too many rows of it are written at once', () => {
     const { instance, members } = made();
     drawnOf(instance);
