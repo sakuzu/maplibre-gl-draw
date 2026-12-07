@@ -6,8 +6,10 @@
 // helper over a WeakMap or a WeakSet (`__classPrivateFieldGet` and the others), several times
 // slower than the engine's own: reading the frames and the boxes of the highlighted sets after a
 // delete was about six times slower in dist than in src. The gate reads every `.js` file of
-// dist/ and fails when one calls a helper, so a lower target or another build tool is noticed. A
-// missing dist/, and a dist/ without a `.js` file, fail too.
+// dist/ and fails when one calls a helper of TypeScript, so a lower target is noticed (another
+// build tool names its helpers otherwise and is not looked for). A missing dist/, and a dist/
+// without a `.js` file, fail too. CI runs this gate after the build, before the package is
+// published.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

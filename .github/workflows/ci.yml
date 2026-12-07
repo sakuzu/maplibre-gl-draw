@@ -48,6 +48,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # The published code must not make the # members helpers over a WeakMap (target ES2022)
+      - run: node scripts/gates/run.mjs private-helpers
       - run: npm run check:package
       # The standard UI (ui/) takes core from its build, so these come after npm run build.
       # Its lint (biome and the import check) is part of npm run lint above
