@@ -69,6 +69,7 @@ import {
 } from '../../store/built-in/drawn-rows.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import type { DrawnEdit, Sketches, SketchMembers } from './sketches.js';
+import { createTargetRows } from './target-rows.js';
 
 /**
  * The shapes as they are drawn, for one instance
@@ -463,6 +464,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const revision = (): number => sketches.revision + lockChanges;
   /** The readers of the rows as drawn, one per reader of the rows */
   const readers = new WeakMap<DrawnRows, DrawnRows>();
+  /** The rows of the features the sketches name, so that the others are passed by reference */
+  const targetRows = createTargetRows(sketches);
 
   /**
    * How a row is drawn: moved by the operation of a sketch, or with vertices placed (null for
@@ -471,6 +474,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const editOfRow = (reader: DrawnRows, group: RowGroup, row: number): DrawnEdit | null => {
     if (sketches.empty) return null;
     const ref = reader.refOf(group, row);
+    if (!targetRows.mayName(reader, ref)) return null;
     const id = reader.idOf(ref);
     const edit = id === undefined ? null : sketches.drawnEditOf(id);
     return edit && !isRowLocked(ref) ? edit : null;
