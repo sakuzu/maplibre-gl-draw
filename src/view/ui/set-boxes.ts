@@ -16,8 +16,12 @@
  * replaced), its rows (read again by the reading of the rows of the sets, `row-highlights.ts`), a
  * row of it written in place or moved in or out of a part of the delta of its layer (which is how
  * the rows a sketch draws are told too, so a box follows a drag), and, for every set at once, what
- * changes seldom: a layer or a group, the whole document, what this client hides, which rows are
- * framed from their features. The revision of the rows, which changes with any row of the
+ * changes seldom: a layer (other than the list of its items, which changes with every feature
+ * made or deleted) or a group, the whole document, what this client hides, which rows are framed
+ * from their features. The box of a set read from its rows is not read again for a few rows of it
+ * written, moved, or come in or gone out of it: those rows alone are read, the box widened by them
+ * and the features counted again, as long as none of them is a row that set a side of the box and
+ * moved that side in or is no longer drawn (then the whole set is read again). The revision of the rows, which changes with any row of the
  * document, reads no box again: a change of the rows of other features reads nothing. Without the
  * rows (a Store that gives none, or with `rendering.cacheGeometry` off), every box is read again
  * when the document, a sketch or a set changes, from the features of the sets.
@@ -84,6 +88,58 @@ interface Entry {
   rows: Readonly<{ refs: Int32Array; bits: RowBits }> | undefined;
   box: Box | null;
   count: number;
+  /**
+   * The rows of the set counted in the box, when it was read from its rows (null when it was read
+   * from its features, or not yet)
+   */
+  counted: CountedRows | null;
+  /** The rows that set the west, south, east and north of the box (-1 for none) */
+  readonly edges: Int32Array;
+  /** The rows of the set written, moved or come in since the box was read, to be read alone */
+  readonly pending: Set<number>;
+}
+
+/** The most rows of a set read alone instead of the whole set: an eighth of it, or 64 */
+function pendingLimit(rows: number): number {
+  return Math.max(64, rows >>> 3);
+}
+
+/**
+ * The rows of a set counted in its box, as bits from the least reference of the set to the largest
+ * (a row outside them is never counted)
+ */
+class CountedRows {
+  readonly #bits: Uint32Array;
+  readonly #least: number;
+
+  constructor(refs: Int32Array) {
+    let least = refs.length > 0 ? refs[0] : 0;
+    let most = least;
+    for (let i = 1; i < refs.length; i++) {
+      if (refs[i] < least) least = refs[i];
+      else if (refs[i] > most) most = refs[i];
+    }
+    this.#least = least;
+    this.#bits = new Uint32Array(refs.length > 0 ? ((most - least) >>> 5) + 1 : 0);
+  }
+
+  has(ref: number): boolean {
+    const at = ref - this.#least;
+    if (at < 0 || at >>> 5 >= this.#bits.length) return false;
+    return (this.#bits[at >>> 5] & (1 << (at & 31))) !== 0;
+  }
+
+  add(ref: number): void {
+    const at = ref - this.#least;
+    if (at < 0 || at >>> 5 >= this.#bits.length) return;
+    this.#bits[at >>> 5] |= 1 << (at & 31);
+  }
+
+  delete(ref: number): void {
+    const at = ref - this.#least;
+    if (at < 0 || at >>> 5 >= this.#bits.length) return;
+    this.#bits[at >>> 5] &= ~(1 << (at & 31));
+  }
 }
 
 /** A box as `[west, south, east, north]` in degrees */
@@ -104,12 +160,19 @@ interface Extent {
  * @internal
  */
 export class SetBoxes {
-  /** The readings of the box of each set, by the ID of the set, counted for the tests */
+  /** The readings of the whole box of each set, by the ID of the set, counted for the tests */
   readonly readings = new Map<string, number>();
+  /**
+   * The times the box of each set was kept from the few rows of it read alone, by the ID of the
+   * set, counted for the tests
+   */
+  readonly partReadings = new Map<string, number>();
   readonly #deps: SetBoxesDeps;
   #entries = new Map<HighlightSet, Entry>();
   /** Whether every box is to be read again */
   #allStale = false;
+  /** Whether each layer was shown when the rows of a box were last read, by its ID */
+  readonly #layersShown = new Map<string, boolean>();
   /** What this client hides, as last read */
   #hidden: ReadonlySet<string> = new Set();
   #classification: string | null = null;
@@ -164,12 +227,32 @@ export class SetBoxes {
 
   /** Marks the boxes a change of the document may have changed */
   #storeChanged(change: StoreChange): void {
-    if (change.reset || change.layers || change.groups) {
+    if (change.reset || change.groups) {
+      this.#allStale = true;
+      return;
+    }
+    // The items of a layer change with every feature made or deleted: the rows tell those
+    if (
+      change.layers &&
+      !(this.#followed && onlyItemsChanged(change.layers) && this.#sameShown(change.layers))
+    ) {
       this.#allStale = true;
       return;
     }
     // Without the rows, a change of the features reads every box again
     if (!this.#followed && change.features) this.#allStale = true;
+  }
+
+  /**
+   * Whether the layers updated are shown as they were when the rows of the boxes were read: the
+   * values before a change from elsewhere may already be the new ones
+   */
+  #sameShown(layers: NonNullable<StoreChange['layers']>): boolean {
+    for (const { id, layer } of layers.updated ?? []) {
+      const shown = this.#layersShown.get(id);
+      if (shown !== undefined && shown !== (layer.visible !== false)) return false;
+    }
+    return true;
   }
 
   /** Whether a row written may change a box (a set whose box is not to be read again already) */
@@ -178,7 +261,10 @@ export class SetBoxes {
     return false;
   }
 
-  /** Marks the boxes of the sets that hold one of the rows written */
+  /**
+   * Keeps the rows written of each set read from its rows to be read alone, and marks the boxes of
+   * the other sets that hold one of them
+   */
   #rowsTouched(refs: readonly number[]): void {
     if (refs.length === 0) return;
     for (const entry of this.#entries.values()) {
@@ -186,12 +272,19 @@ export class SetBoxes {
       const rows = entry.rows;
       // More rows told than the set has: reading it again costs less than looking them up
       if (!rows || refs.length > rows.refs.length) {
-        entry.stale = true;
+        markStale(entry);
         continue;
       }
+      const limit = entry.counted ? pendingLimit(rows.refs.length) : -1;
       for (const ref of refs) {
-        if (rows.bits.has(ref)) {
-          entry.stale = true;
+        if (!rows.bits.has(ref)) continue;
+        if (limit < 0) {
+          markStale(entry);
+          break;
+        }
+        entry.pending.add(ref);
+        if (entry.pending.size > limit) {
+          markStale(entry);
           break;
         }
       }
@@ -219,12 +312,14 @@ export class SetBoxes {
     const next = new Map<HighlightSet, Entry>();
     for (const set of deps.sets.list()) {
       let entry = this.#entries.get(set);
-      if (!entry) entry = { set, stale: true, rows: undefined, box: null, count: 0 };
-      if (all) entry.stale = true;
+      if (!entry) entry = newEntry(set);
+      if (all) markStale(entry);
       const now = rows?.lit.rowsOf(set);
       if (now !== entry.rows) {
-        entry.rows = now;
-        entry.stale = true;
+        if (!(now && takeNewRows(entry, now))) {
+          entry.rows = now;
+          markStale(entry);
+        }
       }
       next.set(set, entry);
     }
@@ -251,6 +346,8 @@ export class SetBoxes {
   }
 
   #readIfStale(entry: Entry): void {
+    if (!entry.stale && entry.pending.size > 0 && !this.#readPending(entry)) markStale(entry);
+    entry.pending.clear();
     if (!entry.stale) return;
     entry.stale = false;
     this.readings.set(entry.set.id, (this.readings.get(entry.set.id) ?? 0) + 1);
@@ -258,17 +355,64 @@ export class SetBoxes {
     const reader = this.#followed;
     const rows = entry.rows;
     let count = 0;
+    entry.edges.fill(-1);
+    entry.counted = null;
     if (reader && rows && rows.refs.length > FEATURES_KEPT) {
-      count = this.#readRows(reader, rows.refs, extent);
+      const counted = new CountedRows(rows.refs);
+      const read = this.#rowReading(reader);
+      for (let i = 0; i < rows.refs.length; i++) {
+        const ref = rows.refs[i];
+        if (!read(ref)) continue;
+        counted.add(ref);
+        widenBy(extent, entry.edges, ref, read.box);
+        count++;
+      }
+      entry.counted = counted;
     } else {
       const ids = reader && rows ? idsOfRows(reader, rows.refs) : entry.set.ids.iterate();
       count = this.#readFeatures(ids, extent);
     }
     entry.count = count;
-    entry.box =
-      count > 0 && Number.isFinite(extent.minX)
-        ? [extent.minX, extent.minY, extent.maxX, extent.maxY]
-        : null;
+    entry.box = boxOfExtent(extent, count);
+  }
+
+  /**
+   * Reads the rows kept of a set read from its rows alone, and widens its box by them and counts
+   * them again; false when the whole set is to be read again (a row that set a side of the box
+   * moved it in or is no longer drawn)
+   */
+  #readPending(entry: Entry): boolean {
+    const reader = this.#followed;
+    const rows = entry.rows;
+    const counted = entry.counted;
+    if (!reader || !rows || !counted) return false;
+    const { edges } = entry;
+    const extent = extentOfBox(entry.box);
+    const read = this.#rowReading(reader);
+    let count = entry.count;
+    for (const ref of entry.pending) {
+      if (!rows.bits.has(ref)) continue;
+      const drawn = read(ref);
+      const was = counted.has(ref);
+      if (!drawn) {
+        if (was) {
+          counted.delete(ref);
+          count--;
+        }
+        if (isEdge(edges, ref)) return false;
+        continue;
+      }
+      if (!was) {
+        counted.add(ref);
+        count++;
+      }
+      if (movesSideIn(extent, edges, ref, read.box)) return false;
+      widenBy(extent, edges, ref, read.box);
+    }
+    entry.count = count;
+    entry.box = boxOfExtent(extent, count);
+    this.partReadings.set(entry.set.id, (this.partReadings.get(entry.set.id) ?? 0) + 1);
+    return true;
   }
 
   /** Widens an extent by the features of IDs drawn, as they are drawn; the features counted */
@@ -288,8 +432,12 @@ export class SetBoxes {
     return count;
   }
 
-  /** Widens an extent by the rows drawn of references, as they are drawn; the rows counted */
-  #readRows(reader: DrawnRows, refs: Int32Array, extent: Extent): number {
+  /**
+   * A reading of the rows drawn, one at a time: true when the row of a reference is drawn, with its
+   * box as it is drawn in `box` (`[west, south, east, north]`), false when it is not (gone, not
+   * drawn, without a geometry, or hidden in the document or on this client)
+   */
+  #rowReading(reader: DrawnRows): ((ref: number) => boolean) & { readonly box: Float64Array } {
     const deps = this.#deps;
     const { store } = deps;
     const hidden = this.#hidden;
@@ -297,45 +445,53 @@ export class SetBoxes {
     const layerShown = (layerId: string): boolean => {
       let value = layers.get(layerId);
       if (value === undefined) {
-        value = store.getLayer(layerId)?.visible !== false && !hidden.has(layerId);
+        const visible = store.getLayer(layerId)?.visible !== false;
+        this.#layersShown.set(layerId, visible);
+        value = visible && !hidden.has(layerId);
         layers.set(layerId, value);
       }
       return value;
     };
     const box = new Float64Array(4);
+    const rowBox = new Float64Array(4);
     const read = newRowBoxRead();
     const rows = {
       boxedByFeature: (type: string) => deps.boxedByFeature(type),
       featureOf: (id: string) => deps.drawn.over(store.getFeature(id)),
       extensions: deps.extensions,
     };
-    let count = 0;
-    for (let i = 0; i < refs.length; i++) {
-      const place = reader.placeOf(refs[i]);
-      if (!place) continue;
+    const reading = (ref: number): boolean => {
+      const place = reader.placeOf(ref);
+      if (!place) return false;
       const { group, row, layerId } = place;
-      if (reader.notDrawn(group, row) || !reader.hasGeometry(group, row)) continue;
-      if (!layerShown(layerId)) continue;
+      if (reader.notDrawn(group, row) || !reader.hasGeometry(group, row)) return false;
+      if (!layerShown(layerId)) return false;
       if (hidden.size > 0) {
-        const id = reader.idOf(refs[i]);
+        const id = reader.idOf(ref);
         const groupId = reader.groupIdOf(group, row);
-        if (id !== undefined && hidden.has(id)) continue;
-        if (groupId !== undefined && hidden.has(groupId)) continue;
+        if (id !== undefined && hidden.has(id)) return false;
+        if (groupId !== undefined && hidden.has(groupId)) return false;
       }
-      readRowBox(reader, group, row, rows, box, read);
+      readRowBox(reader, group, row, rows, rowBox, read);
       const bbox = read.feature;
       if (bbox) {
+        box[0] = Number.POSITIVE_INFINITY;
+        box[1] = Number.POSITIVE_INFINITY;
+        box[2] = Number.NEGATIVE_INFINITY;
+        box[3] = Number.NEGATIVE_INFINITY;
         for (const [x, y] of [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]) {
-          widen(extent, x, y, x, y);
+          if (x < box[0]) box[0] = x;
+          if (y < box[1]) box[1] = y;
+          if (x > box[2]) box[2] = x;
+          if (y > box[3]) box[3] = y;
         }
-      } else if (read.row) {
-        widen(extent, box[0], box[1], box[2], box[3]);
-      } else {
-        continue;
+        return true;
       }
-      count++;
-    }
-    return count;
+      if (!read.row) return false;
+      box.set(rowBox);
+      return true;
+    };
+    return Object.assign(reading, { box });
   }
 }
 
@@ -382,4 +538,130 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false;
   for (const value of a) if (!b.has(value)) return false;
   return true;
+}
+
+/** A set as first kept: to be read */
+function newEntry(set: HighlightSet): Entry {
+  return {
+    set,
+    stale: true,
+    rows: undefined,
+    box: null,
+    count: 0,
+    counted: null,
+    edges: new Int32Array([-1, -1, -1, -1]),
+    pending: new Set(),
+  };
+}
+
+/** Marks a set to be read again whole, with nothing kept to read alone */
+function markStale(entry: Entry): void {
+  entry.stale = true;
+  entry.pending.clear();
+}
+
+/**
+ * Takes in new rows of a set read from its rows that differ from the rows it was read from by a few
+ * rows: the rows gone are counted out (false when one of them set a side of the box: the set is to
+ * be read whole), the rows come in are kept to be read alone; false too when too many rows differ
+ */
+function takeNewRows(entry: Entry, now: Readonly<{ refs: Int32Array; bits: RowBits }>): boolean {
+  const before = entry.rows;
+  const counted = entry.counted;
+  if (entry.stale || !before || !counted) return false;
+  if (before.refs.length <= FEATURES_KEPT || now.refs.length <= FEATURES_KEPT) return false;
+  const limit = pendingLimit(now.refs.length);
+  const gone: number[] = [];
+  for (let i = 0; i < before.refs.length; i++) {
+    if (now.bits.has(before.refs[i])) continue;
+    gone.push(before.refs[i]);
+    if (gone.length > limit) return false;
+  }
+  const come: number[] = [];
+  for (let i = 0; i < now.refs.length; i++) {
+    if (before.bits.has(now.refs[i])) continue;
+    come.push(now.refs[i]);
+    if (gone.length + come.length + entry.pending.size > limit) return false;
+  }
+  for (const ref of gone) if (isEdge(entry.edges, ref) && counted.has(ref)) return false;
+  const next = new CountedRows(now.refs);
+  let count = entry.count;
+  for (const ref of gone) if (counted.has(ref)) count--;
+  for (let i = 0; i < now.refs.length; i++) if (counted.has(now.refs[i])) next.add(now.refs[i]);
+  // Only rows of the set now are read alone, and counted
+  for (const ref of entry.pending) if (!now.bits.has(ref)) entry.pending.delete(ref);
+  for (const ref of come) entry.pending.add(ref);
+  entry.rows = now;
+  entry.counted = next;
+  entry.count = count;
+  if (count === 0) {
+    entry.box = null;
+    entry.edges.fill(-1);
+  }
+  return true;
+}
+
+/**
+ * Whether a change of the layers changed only the lists of their items: no layer made or deleted,
+ * no change of their order, and every other value of each layer updated the same (`metadata` and
+ * the style compared by reference)
+ */
+function onlyItemsChanged(layers: NonNullable<StoreChange['layers']>): boolean {
+  if (layers.created?.length || layers.deleted?.length || layers.orderChanged) return false;
+  for (const { layer, previous } of layers.updated ?? []) {
+    const now = layer as unknown as Record<string, unknown>;
+    const before = previous as unknown as Record<string, unknown>;
+    for (const key of new Set([...Object.keys(now), ...Object.keys(before)])) {
+      if (key !== 'items' && now[key] !== before[key]) return false;
+    }
+  }
+  return true;
+}
+
+/** Whether a row set a side of a box */
+function isEdge(edges: Int32Array, ref: number): boolean {
+  return edges[0] === ref || edges[1] === ref || edges[2] === ref || edges[3] === ref;
+}
+
+/** Whether a row that set a side of an extent moved that side in, with its box now */
+function movesSideIn(extent: Extent, edges: Int32Array, ref: number, box: Float64Array): boolean {
+  return (
+    (edges[0] === ref && box[0] > extent.minX) ||
+    (edges[1] === ref && box[1] > extent.minY) ||
+    (edges[2] === ref && box[2] < extent.maxX) ||
+    (edges[3] === ref && box[3] < extent.maxY)
+  );
+}
+
+/** Widens an extent by the box of a row, and takes the row for each side it moved out */
+function widenBy(extent: Extent, edges: Int32Array, ref: number, box: Float64Array): void {
+  if (box[0] < extent.minX) {
+    extent.minX = box[0];
+    edges[0] = ref;
+  }
+  if (box[1] < extent.minY) {
+    extent.minY = box[1];
+    edges[1] = ref;
+  }
+  if (box[2] > extent.maxX) {
+    extent.maxX = box[2];
+    edges[2] = ref;
+  }
+  if (box[3] > extent.maxY) {
+    extent.maxY = box[3];
+    edges[3] = ref;
+  }
+}
+
+/** The extent of a box kept (an empty extent for none) */
+function extentOfBox(box: Box | null): Extent {
+  if (!box) return newExtent();
+  return { minX: box[0], minY: box[1], maxX: box[2], maxY: box[3] };
+}
+
+/** The box of an extent widened by features counted (null for none) */
+function boxOfExtent(extent: Extent, count: number): Box | null {
+  return count > 0 && Number.isFinite(extent.minX)
+    ? [extent.minX, extent.minY, extent.maxX, extent.maxY]
+    : null;
 }
