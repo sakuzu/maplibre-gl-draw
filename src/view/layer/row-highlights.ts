@@ -269,13 +269,31 @@ interface SetRows {
   readonly missing: readonly string[];
 }
 
+/** What the rows of the sets are read through */
+type SetRowsStore = Pick<
+  DocumentAccess,
+  'featureSetOfRows' | 'rowsOfFeatureSet' | 'rowsOfOwnFeatureSet'
+>;
+
+/**
+ * The number of the set each row of the sets read is framed by: one byte per reference from the
+ * least reference of the rows of the sets (a number is 1 to 255), 0 for none
+ */
+interface SetNumbers {
+  readonly least: number;
+  readonly numbers: Uint8Array;
+}
+
+/** No number for any row (the array is empty: nothing is written to it) */
+const NO_NUMBERS: SetNumbers = Object.freeze({ least: 0, numbers: new Uint8Array(0) });
+
 /**
  * The rows of the sets framed in a color, and the number of the set a row is framed by
  *
  * @internal
  */
 export class RowHighlights {
-  readonly #store: Pick<DocumentAccess, 'featureSetOfRows' | 'rowsOfFeatureSet'>;
+  readonly #store: SetRowsStore;
   readonly #reader: DrawnRows;
   readonly #sets: HighlightSets | undefined;
   /** The rows of the sets, in the order of the sets */
@@ -288,7 +306,7 @@ export class RowHighlights {
    * whenever the sets read change, so that `numberOf` looks a row up once, whatever the number of
    * the sets
    */
-  #numbers = new Map<number, number>();
+  #numbers: SetNumbers = NO_NUMBERS;
   /** The rows with a number of the state of each group, by the values of the state */
   readonly #lit = new WeakMap<Uint16Array, number>();
   /**
@@ -300,11 +318,7 @@ export class RowHighlights {
   /** The drawings of the rows attached (the rows are kept for them only while there is one) */
   #attached = 0;
 
-  constructor(
-    store: Pick<DocumentAccess, 'featureSetOfRows' | 'rowsOfFeatureSet'>,
-    reader: DrawnRows,
-    sets: HighlightSets | undefined,
-  ) {
+  constructor(store: SetRowsStore, reader: DrawnRows, sets: HighlightSets | undefined) {
     this.#store = store;
     this.#reader = reader;
     this.#sets = sets;
@@ -406,7 +420,9 @@ export class RowHighlights {
 
   /** The number of the set a row is framed by: the last set with frames of it (0 for none) */
   numberOf(ref: number): number {
-    return this.#numbers.get(ref) ?? 0;
+    const { least, numbers } = this.#numbers;
+    const at = ref - least;
+    return at >= 0 && at < numbers.length ? numbers[at] : 0;
   }
 
   /** Counts a value of the state of a group written: whether it has a number before and after */
@@ -432,29 +448,60 @@ export class RowHighlights {
     return false;
   }
 
-  /** Reads the rows of a set: every ID of it looked up */
+  /**
+   * Reads the rows of a set: those of a set of rows the layer made as it holds them, with the IDs
+   * of its rows deleted since it was made looked up again; every ID of another set looked up
+   */
   #rowsOf(set: HighlightSet): SetRows {
-    const found: number[] = [];
     const missing: string[] = [];
-    for (const id of set.ids.iterate()) {
-      const ref = this.#reader.refOfId(id);
-      if (ref === undefined) missing.push(id);
-      else found.push(ref);
+    let found: Int32Array;
+    const own = this.#store.rowsOfOwnFeatureSet(set.ids);
+    if (own) {
+      const back: number[] = [];
+      for (const id of own.copied) {
+        const ref = this.#reader.refOfId(id);
+        if (ref === undefined) missing.push(id);
+        else back.push(ref);
+      }
+      found = own.refs;
+      if (back.length > 0) {
+        found = new Int32Array(own.refs.length + back.length);
+        found.set(own.refs);
+        found.set(back, own.refs.length);
+      }
+    } else {
+      const refs: number[] = [];
+      for (const id of set.ids.iterate()) {
+        const ref = this.#reader.refOfId(id);
+        if (ref === undefined) missing.push(id);
+        else refs.push(ref);
+      }
+      found = Int32Array.from(refs);
     }
-    const rows = this.#store.featureSetOfRows(Int32Array.from(found));
+    const rows = this.#store.featureSetOfRows(found);
     const refs = this.#store.rowsOfFeatureSet(rows);
     return { set, rows, refs, bits: new RowBits(refs), missing };
   }
 }
 
 /** The number of the set each row of the sets read is framed by: the last set with frames of it */
-function numbersOf(read: readonly SetRows[]): Map<number, number> {
-  const numbers = new Map<number, number>();
+function numbersOf(read: readonly SetRows[]): SetNumbers {
+  let least = Number.POSITIVE_INFINITY;
+  let most = Number.NEGATIVE_INFINITY;
   for (const { set, refs } of read) {
     if (!set.frames) continue;
-    for (let i = 0; i < refs.length; i++) numbers.set(refs[i], set.number);
+    for (let i = 0; i < refs.length; i++) {
+      if (refs[i] < least) least = refs[i];
+      if (refs[i] > most) most = refs[i];
+    }
   }
-  return numbers;
+  if (least > most) return NO_NUMBERS;
+  const numbers = new Uint8Array(most - least + 1);
+  for (const { set, refs } of read) {
+    if (!set.frames) continue;
+    for (let i = 0; i < refs.length; i++) numbers[refs[i] - least] = set.number;
+  }
+  return { least, numbers };
 }
 
 /** The references of one list that the bits of another do not hold */

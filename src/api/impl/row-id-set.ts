@@ -136,6 +136,8 @@ export class RowIdSet implements IdSet {
 
   #idAt(at: number): string | undefined {
     const ref = this.#refs[at];
+    // No ID is copied until a row of the set is deleted
+    if (this.#copied.size === 0) return this.#rows.getRowId(ref);
     return this.#copied.get(ref) ?? this.#rows.getRowId(ref);
   }
 
@@ -176,6 +178,11 @@ export class RowIdSet implements IdSet {
     let bytes = this.#refs.byteLength + (this.#bits?.byteLength ?? 0);
     for (const id of this.#copiedIds) bytes += 2 * id.length;
     return bytes;
+  }
+
+  /** The IDs of the rows of the set deleted since it was given, which it copied */
+  copiedIds(): string[] {
+    return [...this.#copied.values()];
   }
 
   /** Whether the set reads the IDs of its rows from these (it was made by their layer) */

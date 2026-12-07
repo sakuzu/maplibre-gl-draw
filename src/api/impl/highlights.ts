@@ -40,12 +40,21 @@ export function createHighlights(
   const { store } = deps;
   const targets = createTargetReader(store, undefined);
 
+  /** Whether a target is a set of IDs read through its methods */
+  const isIdSet = (target: unknown): target is IdSet =>
+    isRecord(target) &&
+    typeof target.count === 'function' &&
+    typeof target.has === 'function' &&
+    typeof target.iterate === 'function';
+
   /** Reads a target once into a set of IDs (throws `invalidInput` for a wrong one) */
   const idsOf = (target: unknown): IdSet => {
     if (isRecord(target) && Object.keys(target).length === 1 && 'selection' in target) {
       throw invalidInput('The target of a set cannot be { selection: true }');
     }
     if (Array.isArray(target)) return makeIdSet(requireIds(target, 'The target'));
+    // A set of IDs is kept as it is: its rows are looked up when the set is read
+    if (isIdSet(target)) return target;
     // Throws for a target of a wrong shape; the selection is never read (refused above)
     const { refs } = targets.readTarget(target as FeatureTarget, undefined);
     if (isRecord(target) && 'layerIds' in target) return store.featureSetOfRows(refs);

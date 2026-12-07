@@ -40,6 +40,15 @@ features, groups, files and layers without writing it.
   `Image`), read without the features being made; null when nothing is
   selected.
 
+### Changed in 2.3.0
+
+- Reading the box of the selection (`selection.getBBox`), the box of a
+  layer or a group (`features.getBBox`), and the rows and the box of a set
+  of `draw.highlights` is faster for many features: the rows are read a
+  batch at a time instead of one at a time, and a set given as a set of
+  IDs the library made is read without its IDs being looked up again.
+  `createIdSet` keeps one copy of the IDs.
+
 ### Fixed in 2.3.0
 
 - An embedded image that has to be scaled down and that the browser

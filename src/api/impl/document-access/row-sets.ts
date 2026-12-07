@@ -162,6 +162,17 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     ids instanceof RowIdSet && ids.readsFrom(rowIds) ? ids.rowRefs() : featureRowsOf(ids.iterate());
 
   /**
+   * For a set of rows this layer made, the references of its rows that are there now and the IDs
+   * of its rows deleted since it was made; undefined for any other set
+   */
+  const rowsOfOwnFeatureSet = (
+    ids: IdSet,
+  ): { refs: Int32Array; copied: readonly string[] } | undefined =>
+    ids instanceof RowIdSet && ids.readsFrom(rowIds)
+      ? { refs: ids.rowRefs(), copied: ids.copiedIds() }
+      : undefined;
+
+  /**
    * The features of IDs as a set of their rows, in the order given, each once (an ID that names no
    * feature is left out); a set of rows this layer made whose rows are all there is given back
    */
@@ -211,6 +222,7 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     featureSetOfRows,
     featureRowsOf,
     rowsOfFeatureSet,
+    rowsOfOwnFeatureSet,
     featureSetOf,
     featureSetWithout,
   };

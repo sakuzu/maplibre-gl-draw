@@ -321,6 +321,7 @@ export function createDocumentAccess(
     shownFeatureSetOfLayers: (layerIds: readonly string[]) =>
       shown.shownFeatureSetOfLayers(layerIds),
     rowsOfFeatureSet: (ids: IdSet) => sets.rowsOfFeatureSet(ids),
+    rowsOfOwnFeatureSet: (ids: IdSet) => sets.rowsOfOwnFeatureSet(ids),
     getEditingIds: () => client.getEditingIds(),
     startEditing: (ids: string[]) => client.startEditing(ids),
     endEditing: (ids: string[]) => client.endEditing(ids),

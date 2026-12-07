@@ -184,6 +184,14 @@ export interface ClientStateAccess {
    * deleted since the set was made is left out); not to be written
    */
   rowsOfFeatureSet(ids: IdSet): Int32Array;
+  /**
+   * For a set of rows this layer made, the references of its rows that are there now (as
+   * `rowsOfFeatureSet` gives them) and the IDs of its rows deleted since it was made, without the
+   * IDs of the rows being read; undefined for any other set
+   */
+  rowsOfOwnFeatureSet(
+    ids: IdSet,
+  ): { readonly refs: Int32Array; readonly copied: readonly string[] } | undefined;
   /** The IDs of the features being edited */
   getEditingIds(): readonly string[];
   /** Marks features as being edited */

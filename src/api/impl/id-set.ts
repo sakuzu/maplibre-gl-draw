@@ -19,36 +19,36 @@ const ARRAY_LIMIT = 10_000;
 
 /** A set of IDs over a copy of them, in order, each once */
 class CopiedIdSet implements IdSet {
-  /** The IDs, in the order of the set; never changed */
-  readonly #ids: readonly string[];
-  /** The same IDs for `has`, made at the first call */
-  #lookup: Set<string> | null = null;
+  /**
+   * The IDs, in the order of the set; never changed. A `Set` keeps the order the IDs were added
+   * in, so the one copy is read in order and answers `has`
+   */
+  readonly #ids: ReadonlySet<string>;
 
-  constructor(ids: readonly string[]) {
+  constructor(ids: ReadonlySet<string>) {
     this.#ids = ids;
   }
 
   count(): number {
-    return this.#ids.length;
+    return this.#ids.size;
   }
 
   has(id: string): boolean {
-    this.#lookup ??= new Set(this.#ids);
-    return this.#lookup.has(id);
+    return this.#ids.has(id);
   }
 
   iterate(): IterableIterator<string> {
-    return this.#ids[Symbol.iterator]();
+    return this.#ids.values();
   }
 
   toArray(): string[] {
-    if (this.#ids.length > ARRAY_LIMIT) {
+    if (this.#ids.size > ARRAY_LIMIT) {
       throw new DrawError(
         'tooManyItems',
-        `The set holds ${this.#ids.length} IDs, more than ${ARRAY_LIMIT} for one array; read them with iterate`,
+        `The set holds ${this.#ids.size} IDs, more than ${ARRAY_LIMIT} for one array; read them with iterate`,
       );
     }
-    return [...this.#ids];
+    return Array.from(this.#ids);
   }
 }
 
@@ -59,5 +59,5 @@ class CopiedIdSet implements IdSet {
  * @internal
  */
 export function makeIdSet(ids: Iterable<string>): IdSet {
-  return new CopiedIdSet([...new Set(ids)]);
+  return new CopiedIdSet(new Set(ids));
 }
