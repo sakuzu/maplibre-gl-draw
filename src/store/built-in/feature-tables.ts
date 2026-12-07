@@ -434,15 +434,14 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
   const readValues: FeatureTables['readValues'] = (refs, fields, options) =>
     read(() => readRowValues(document, refs, fields, options ?? {}, [counts]));
 
-  /** Widens a box by the box of a row of a table; whether it had one */
-  const widen = (view: TableView, ref: RowRef, box: Box): boolean => {
+  /** Widens a box by the box of a row of a table, when it has one */
+  const widen = (view: TableView, ref: RowRef, box: Box): void => {
     const row = view.getRowBBox(ref);
-    if (!row) return false;
+    if (!row) return;
     if (row[0] < box[0]) box[0] = row[0];
     if (row[1] < box[1]) box[1] = row[1];
     if (row[2] > box[2]) box[2] = row[2];
     if (row[3] > box[3]) box[3] = row[3];
-    return true;
   };
 
   const tableReads: TableReads = {

@@ -121,21 +121,10 @@ export function createMatchingRows(
     for (const layerId of layerIds) {
       let refs = ofLayer ? rowsOfLayer(layerId) : memberRefsOf(match.groupId as string);
       if (refs.length === 0) continue;
-      if (match && filters(match)) refs = filterRows(layerId, refs, match);
+      if (match) refs = filterRows(layerId, refs, match);
       if (refs.length > 0) out.push({ layerId, refs, ofLayer });
     }
     return out;
-  }
-
-  /** Whether a match has keys the rows are compared with, besides the layer and the group */
-  function filters(match: FeatureMatch): boolean {
-    return (
-      match.type !== undefined ||
-      match.visible !== undefined ||
-      match.shown !== undefined ||
-      match.locked !== undefined ||
-      match.ids !== undefined
-    );
   }
 
   /** The rows of a layer that match the keys of a match other than the layer and the group */
@@ -145,6 +134,8 @@ export function createMatchingRows(
     if (match.visible !== undefined || match.shown !== undefined) fields.push('visible');
     if (match.locked !== undefined) fields.push('locked');
     if (match.shown !== undefined) fields.push('parent');
+    // Nothing to compare the rows with: every row matches
+    if (fields.length === 0 && match.ids === undefined) return refs;
     let values: ReadonlyMap<FeatureRowField, readonly unknown[]> | undefined;
     if (fields.length > 0) values = tables.readValues(refs, fields).fields;
     const layerShown = store.getLayer(layerId)?.visible !== false;
