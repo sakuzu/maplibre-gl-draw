@@ -391,7 +391,7 @@ export class RowHighlights {
         next.push(known);
         continue;
       }
-      const read = this.#rowsOf(set);
+      const read = this.#rowsOf(set, known);
       next.push(read);
       if (!known) changed.push(read.refs);
       else changed.push(onlyIn(known.refs, read.bits), onlyIn(read.refs, known.bits));
@@ -450,15 +450,18 @@ export class RowHighlights {
 
   /**
    * Reads the rows of a set: those of a set of rows the layer made as it holds them, with the IDs
-   * of its rows deleted since it was made looked up again; every ID of another set looked up
+   * of its rows deleted since it was made looked up again; every ID of another set looked up. A
+   * set read before is read from the rows it was read as (a set of rows the layer made, which
+   * keeps the IDs of its rows deleted) and the IDs it had no row for, so that a row deleted from a
+   * large set of IDs looks up the IDs of the rows deleted and not every ID of the set
    */
-  #rowsOf(set: HighlightSet): SetRows {
+  #rowsOf(set: HighlightSet, known?: SetRows): SetRows {
     const missing: string[] = [];
     let found: Int32Array;
-    const own = this.#store.rowsOfOwnFeatureSet(set.ids);
+    const own = this.#store.rowsOfOwnFeatureSet(known ? known.rows : set.ids);
     if (own) {
       const back: number[] = [];
-      for (const id of own.copied) {
+      for (const id of known ? [...own.copied, ...known.missing] : own.copied) {
         const ref = this.#reader.refOfId(id);
         if (ref === undefined) missing.push(id);
         else back.push(ref);

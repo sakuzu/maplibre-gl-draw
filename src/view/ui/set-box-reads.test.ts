@@ -245,6 +245,43 @@ describe('the box of a large set as features change', () => {
     expect(readingsOf(instance)).toBe(readings + 1);
   });
 
+  it('looks up, for a feature of it deleted and brought back, the IDs of the rows deleted and not every ID of it', async () => {
+    const { instance, members, highlights } = made();
+    // A set of IDs that counts the IDs read from it
+    let read = 0;
+    const kept = new Set(members);
+    highlights.set({
+      id: 'a',
+      target: {
+        count: () => kept.size,
+        has: (id: string) => kept.has(id),
+        *iterate() {
+          for (const id of kept) {
+            read++;
+            yield id;
+          }
+        },
+      } as never,
+      color: '#ff0000',
+    });
+    settle(instance);
+    const changes: DocumentChange[] = [];
+    instance.draw.document.subscribe((change) => changes.push(change), { previousValues: true });
+    drawnOf(instance);
+    read = 0;
+    instance.draw.features.delete(members[700]);
+    settle(instance);
+    expectSame(drawnOf(instance), wholeOf(instance, members));
+    expect(read).toBeLessThan(SIZE / 4);
+    const removal = changes[changes.length - 1]?.previousValues;
+    if (!removal) throw new Error('no values of the deletion');
+    await instance.draw.features.restore([removal]);
+    settle(instance);
+    expectSame(drawnOf(instance), wholeOf(instance, members));
+    expect(drawnOf(instance).count).toBe(SIZE);
+    expect(read).toBeLessThan(SIZE / 4);
+  });
+
   it('follows a drag of a feature of it without reading the whole set again', async () => {
     const { instance, members } = made();
     const id = members[500];
