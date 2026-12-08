@@ -74,6 +74,7 @@ import { createRowSets, uniqueRefs } from './document-access/row-sets.js';
 import { createShownRows } from './document-access/shown-rows.js';
 import { StoreEntry } from './document-access/store-entry.js';
 import type { ChangeWatch } from './document-access/summary.js';
+import type { RowRefBits } from './row-id-set.js';
 
 export {
   type ChangeSummary,
@@ -316,7 +317,9 @@ export function createDocumentAccess(
     setSelection: (type: SelectionType | null, ids: readonly string[] | IdSet) =>
       client.setSelection(type, ids),
     featureSetOf: (ids: Iterable<string> | IdSet) => sets.featureSetOf(ids),
-    featureSetOfRows: (refs: Int32Array) => sets.featureSetOfRows(uniqueRefs(refs)),
+    // References that repeat are the same references once: the bits given are still theirs
+    featureSetOfRows: (refs: Int32Array, bits?: RowRefBits) =>
+      sets.featureSetOfRows(uniqueRefs(refs), bits),
     shownFeatureSetOf: (ids: IdSet) => shown.shownFeatureSetOf(ids),
     shownFeatureSetOfLayers: (layerIds: readonly string[]) =>
       shown.shownFeatureSetOfLayers(layerIds),

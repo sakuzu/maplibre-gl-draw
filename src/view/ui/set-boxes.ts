@@ -36,7 +36,7 @@ import { type DocumentAccess, FEATURES_KEPT } from '../../store/document-access.
 import { isLocallyHidden } from '../../store/local-visibility.js';
 import type { Feature, StoreChange } from '../../store/types.js';
 import type { HighlightSet, HighlightSets } from '../highlight-sets.js';
-import type { RowBits, RowHighlights } from '../layer/row-highlights.js';
+import type { RowHighlights, SetRowsRead } from '../layer/row-highlights.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import { newRowBoxRead, readRowBox } from './bulk-selection.js';
 import { computeBoundingBox, type SelectionExtensionRegistry } from './selection-ui/index.js';
@@ -85,7 +85,7 @@ interface Entry {
   /** Whether it is to be read again */
   stale: boolean;
   /** The rows of the set it was read from (undefined without the rows, or for none read) */
-  rows: Readonly<{ refs: Int32Array; bits: RowBits }> | undefined;
+  rows: SetRowsRead | undefined;
   box: Box | null;
   count: number;
   /**
@@ -167,6 +167,12 @@ export class SetBoxes {
    * set, counted for the tests
    */
   readonly partReadings = new Map<string, number>();
+  /**
+   * The times new rows of each set were taken in from the rows deleted the reading of the rows of
+   * the sets gave with them, without the rows being compared, by the ID of the set, counted for
+   * the tests
+   */
+  readonly quickTakes = new Map<string, number>();
   readonly #deps: SetBoxesDeps;
   #entries = new Map<HighlightSet, Entry>();
   /** Whether every box is to be read again */
@@ -336,9 +342,12 @@ export class SetBoxes {
       if (all) markStale(entry);
       const now = rows?.lit.rowsOf(set);
       if (now !== entry.rows) {
-        if (!(now && takeNewRows(entry, now))) {
+        const took = now ? takeNewRows(entry, now) : null;
+        if (!took) {
           entry.rows = now;
           markStale(entry);
+        } else if (took === 'gone') {
+          this.quickTakes.set(set.id, (this.quickTakes.get(set.id) ?? 0) + 1);
         }
       }
       next.set(set, entry);
@@ -347,6 +356,7 @@ export class SetBoxes {
       if (next.has(set)) continue;
       this.readings.delete(set.id);
       this.partReadings.delete(set.id);
+      this.quickTakes.delete(set.id);
     }
     this.#entries = next;
   }
@@ -589,28 +599,33 @@ function markStale(entry: Entry): void {
 
 /**
  * Takes in new rows of a set read from its rows that differ from the rows it was read from by a few
- * rows: the rows gone are counted out (false when one of them set a side of the box: the set is to
- * be read whole), the rows come in are kept to be read alone; false too when too many rows differ
+ * rows: the rows gone are counted out (null when one of them set a side of the box: the set is to
+ * be read whole), the rows come in are kept to be read alone; null too when too many rows differ.
+ * New rows read from the rows taken in with rows deleted only give the rows gone with them
+ * (`'gone'`): the two lists are not compared then
  */
-function takeNewRows(entry: Entry, now: Readonly<{ refs: Int32Array; bits: RowBits }>): boolean {
+function takeNewRows(entry: Entry, now: SetRowsRead): 'gone' | 'compared' | null {
   const before = entry.rows;
   const counted = entry.counted;
-  if (entry.stale || !before || !counted) return false;
-  if (before.refs.length <= FEATURES_KEPT || now.refs.length <= FEATURES_KEPT) return false;
+  if (entry.stale || !before || !counted) return null;
+  if (before.refs.length <= FEATURES_KEPT || now.refs.length <= FEATURES_KEPT) return null;
   const limit = pendingLimit(now.refs.length);
+  if (now.previous === before && now.gone) {
+    return takeRowsGone(entry, counted, now, now.gone, limit) ? 'gone' : null;
+  }
   const gone: number[] = [];
   for (let i = 0; i < before.refs.length; i++) {
     if (now.bits.has(before.refs[i])) continue;
     gone.push(before.refs[i]);
-    if (gone.length > limit) return false;
+    if (gone.length > limit) return null;
   }
   const come: number[] = [];
   for (let i = 0; i < now.refs.length; i++) {
     if (before.bits.has(now.refs[i])) continue;
     come.push(now.refs[i]);
-    if (gone.length + come.length + entry.pending.size > limit) return false;
+    if (gone.length + come.length + entry.pending.size > limit) return null;
   }
-  for (const ref of gone) if (isEdge(entry.edges, ref) && counted.has(ref)) return false;
+  for (const ref of gone) if (isEdge(entry.edges, ref) && counted.has(ref)) return null;
   const next = new CountedRows(now.refs);
   let count = entry.count;
   for (const ref of gone) if (counted.has(ref)) count--;
@@ -620,6 +635,39 @@ function takeNewRows(entry: Entry, now: Readonly<{ refs: Int32Array; bits: RowBi
   for (const ref of come) entry.pending.add(ref);
   entry.rows = now;
   entry.counted = next;
+  entry.count = count;
+  if (count === 0) {
+    entry.box = null;
+    entry.edges.fill(-1);
+  }
+  return 'compared';
+}
+
+/**
+ * Takes in new rows that are the rows taken in without the rows gone: those counted are counted
+ * out of the rows counted as they are (false when one of them set a side of the box, or too many
+ * are gone); the rows not counted (not drawn when the box was read) change no count
+ */
+function takeRowsGone(
+  entry: Entry,
+  counted: CountedRows,
+  now: SetRowsRead,
+  gone: Int32Array,
+  limit: number,
+): boolean {
+  if (gone.length > limit) return false;
+  for (let i = 0; i < gone.length; i++) {
+    if (isEdge(entry.edges, gone[i]) && counted.has(gone[i])) return false;
+  }
+  let count = entry.count;
+  for (let i = 0; i < gone.length; i++) {
+    if (!counted.has(gone[i])) continue;
+    counted.delete(gone[i]);
+    count--;
+  }
+  // Only rows of the set now are read alone
+  for (const ref of entry.pending) if (!now.bits.has(ref)) entry.pending.delete(ref);
+  entry.rows = now;
   entry.count = count;
   if (count === 0) {
     entry.box = null;

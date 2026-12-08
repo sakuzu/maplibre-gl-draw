@@ -23,6 +23,17 @@ const ARRAY_LIMIT = 10_000;
 /** The most rows a set looks through one by one to find a row, without its bits */
 const LOOKED_THROUGH = 16;
 
+/**
+ * The bits of references: one bit per reference from the least one (`least`), the bit of a
+ * reference at `ref - least`
+ *
+ * @internal
+ */
+export interface RowRefBits {
+  readonly least: number;
+  readonly bits: Uint32Array;
+}
+
 /** What a set reads the IDs of its rows from */
 export interface RowIds {
   /** The ID of the row of a reference (undefined for none) */
@@ -51,11 +62,21 @@ export class RowIdSet implements IdSet {
   readonly #copied = new Map<number, string>();
   /** The same IDs, for `has` */
   readonly #copiedIds = new Set<string>();
+  /** The references of `rowRefs` as last made, until an ID is copied (null for none made) */
+  #rowRefs: Int32Array | null = null;
 
-  /** @param refs - The references of the rows, each once (the set keeps them as they are) */
-  constructor(rows: RowIds, refs: Int32Array) {
+  /**
+   * @param refs - The references of the rows, each once (the set keeps them as they are)
+   * @param bits - The bits of those references made already (see `#bits`), kept as they are and
+   *   never written: so that a set made again and again for the same rows makes none of its own
+   */
+  constructor(rows: RowIds, refs: Int32Array, bits?: RowRefBits) {
     this.#rows = rows;
     this.#refs = refs;
+    if (bits) {
+      this.#bits = bits.bits;
+      this.#least = bits.least;
+    }
   }
 
   count(): number {
@@ -132,6 +153,7 @@ export class RowIdSet implements IdSet {
   #copy(ref: number, id: string): void {
     this.#copied.set(ref, id);
     this.#copiedIds.add(id);
+    this.#rowRefs = null;
   }
 
   #idAt(at: number): string | undefined {
@@ -185,6 +207,11 @@ export class RowIdSet implements IdSet {
     return [...this.#copied.values()];
   }
 
+  /** The references of the rows of the set deleted since it was given, which it copied */
+  copiedRefs(): Int32Array {
+    return Int32Array.from(this.#copied.keys());
+  }
+
   /** Whether the set reads the IDs of its rows from these (it was made by their layer) */
   readsFrom(rows: RowIds): boolean {
     return this.#rows === rows;
@@ -194,16 +221,19 @@ export class RowIdSet implements IdSet {
    * The references of the rows of the set that are still there, in the order of the set: a row
    * deleted since the set was given is left out (its reference may be another row's now)
    *
-   * @returns The references the set holds, as they are when none is deleted (not to be written)
+   * @returns The references the set holds, as they are when none is deleted, or the same array
+   *   until another ID is copied (not to be written)
    */
   rowRefs(): Int32Array {
     if (this.#copied.size === 0) return this.#refs;
+    if (this.#rowRefs) return this.#rowRefs;
     const refs = this.#refs;
     const out = new Int32Array(refs.length - this.#copied.size);
     let at = 0;
     for (let i = 0; i < refs.length; i++) {
       if (!this.#copied.has(refs[i]) && at < out.length) out[at++] = refs[i];
     }
-    return at === out.length ? out : out.subarray(0, at);
+    this.#rowRefs = at === out.length ? out : out.subarray(0, at);
+    return this.#rowRefs;
   }
 }

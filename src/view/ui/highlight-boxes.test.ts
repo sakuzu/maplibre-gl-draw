@@ -13,6 +13,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DocumentChange } from '../../api/events.js';
 import { createHighlights } from '../../api/impl/highlights.js';
 import { FEATURES_KEPT } from '../../store/document-access.js';
 import {
@@ -27,7 +28,7 @@ import {
   highlightBoxStyle,
   highlightFrameStyle,
 } from '../highlight-sets.js';
-import { RowHighlights } from '../layer/row-highlights.js';
+import { emptyClientState, RowHighlights, readClientState } from '../layer/row-highlights.js';
 import type { TableLayerRenderer } from '../layer/table-retained.js';
 import { StrokeRenderer } from '../renderers/stroke.js';
 import { SelectionUIRenderer } from './selection-ui/renderer.js';
@@ -537,6 +538,170 @@ describe('the box of a set without the drawing of the rows', () => {
     lit.read((ref) => written.push(ref));
     expect(written).toHaveLength(0);
     again();
+  });
+});
+
+describe('the rows of the sets read again after features are deleted', () => {
+  /** An instance with points, sets of them read by a reading of its own, and one read anew */
+  function readingOf(count = 60) {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(count) as never));
+    settle(instance);
+    const store = instance.engine.context.store;
+    const reader = tableOf(instance).rowsRead;
+    const sets = new HighlightSets(() => {});
+    const lit = new RowHighlights(store, reader, sets);
+    const detach = lit.attach();
+    const changes: DocumentChange[] = [];
+    instance.draw.document.subscribe((change) => changes.push(change), { previousValues: true });
+    /** The rows `read` gives the drawing of the rows, as a set */
+    const written = (): Set<number> => {
+      const out = new Set<number>();
+      lit.read((ref) => out.add(ref));
+      return out;
+    };
+    /** Compares every set read with what a reading made now reads, row by row */
+    const expectAsNew = (): void => {
+      const fresh = new RowHighlights(store, reader, sets);
+      fresh.refresh();
+      lit.refresh();
+      for (const set of sets.list()) {
+        const kept = lit.rowsOf(set);
+        const anew = fresh.rowsOf(set);
+        expect([...(kept?.refs ?? [])].sort((a, b) => a - b)).toEqual(
+          [...(anew?.refs ?? [])].sort((a, b) => a - b),
+        );
+        for (const ref of new Set([...(kept?.refs ?? []), ...(kept?.gone ?? [])])) {
+          expect(kept?.bits.has(ref)).toBe(anew?.bits.has(ref) ?? false);
+          expect(lit.numberOf(ref)).toBe(fresh.numberOf(ref));
+        }
+      }
+    };
+    /** Deletes a feature, and gives the values that bring it back */
+    const remove = (id: string) => {
+      instance.draw.features.delete(id);
+      const removal = changes[changes.length - 1]?.previousValues;
+      if (!removal) throw new Error(`no values kept for ${id}`);
+      return removal;
+    };
+    return { instance, ids, store, reader, sets, lit, detach, written, expectAsNew, remove };
+  }
+
+  it('reads, for a feature of several sets deleted, the rows read before without it', () => {
+    const { instance, ids, sets, lit, written, expectAsNew, remove } = readingOf();
+    sets.set(setInput(instance, 'a', ids.slice(0, 20)));
+    sets.set(setInput(instance, 'b', ids.slice(10, 30)));
+    sets.set(setInput(instance, 'c', ids.slice(40, 50)));
+    lit.refresh();
+    written();
+    const [a, b, c] = sets.list();
+    const before = [lit.rowsOf(a), lit.rowsOf(b), lit.rowsOf(c)];
+    const ref = tableOf(instance).rowsRead.refOfId(ids[15]) as number;
+    remove(ids[15]);
+    expectAsNew();
+    // Read from the rows read before: the rows deleted only, which are those written again
+    expect(lit.rowsOf(a)?.previous).toBe(before[0]);
+    expect(lit.rowsOf(b)?.previous).toBe(before[1]);
+    expect([...(lit.rowsOf(a)?.gone ?? [])]).toEqual([ref]);
+    expect(lit.rowsOf(c)).toBe(before[2]);
+    expect([...written()]).toEqual([ref]);
+  });
+
+  it('reads anew a feature brought back, and lets go of the rows read before', async () => {
+    const { instance, ids, sets, lit, expectAsNew, remove } = readingOf();
+    sets.set(setInput(instance, 'a', ids.slice(0, 20)));
+    sets.set(setInput(instance, 'b', ids.slice(20, 40)));
+    lit.refresh();
+    const [a, b] = sets.list();
+    const removal = remove(ids[5]);
+    expectAsNew();
+    expect(lit.rowsOf(a)?.previous).toBeDefined();
+    // Another feature deleted: the set not read again lets go of the rows read before it
+    remove(ids[25]);
+    expectAsNew();
+    expect(lit.rowsOf(a)?.previous).toBeUndefined();
+    expect(lit.rowsOf(b)?.previous).toBeDefined();
+    await instance.draw.features.restore([removal]);
+    settle(instance);
+    expectAsNew();
+    expect(lit.rowsOf(a)?.previous).toBeUndefined();
+    expect(lit.rowsOf(a)?.refs).toHaveLength(20);
+  });
+
+  it('frames no new feature that takes the row of a feature deleted, and frames it brought back', async () => {
+    const { instance, ids, sets, lit, expectAsNew, remove } = readingOf();
+    sets.set(setInput(instance, 'a', ids.slice(0, 20)));
+    lit.refresh();
+    const [a] = sets.list();
+    const removal = remove(ids[3]);
+    expectAsNew();
+    settle(instance);
+    // New features may take the rows let go of: none of them is framed by the set
+    instance.draw.features.createMany(gridPoints(8) as never);
+    settle(instance);
+    expectAsNew();
+    expect(lit.rowsOf(a)?.refs).toHaveLength(19);
+    await instance.draw.features.restore([removal]);
+    settle(instance);
+    expectAsNew();
+    expect(lit.rowsOf(a)?.refs).toHaveLength(20);
+  });
+
+  it('reads, after each of deletions, restorations and sets changed at random, the rows read anew', async () => {
+    const { instance, ids, sets, lit, written, expectAsNew, remove } = readingOf(120);
+    let seed = 11;
+    const random = () => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return seed / 4294967296;
+    };
+    const pick = (n: number) => ids.filter(() => random() < n / ids.length);
+    for (let s = 0; s < 4; s++) sets.set(setInput(instance, `s${s}`, pick(40)));
+    lit.refresh();
+    written();
+    const removals: ReturnType<typeof remove>[] = [];
+    let quick = 0;
+    for (let step = 0; step < 40; step++) {
+      const kind = Math.floor(random() * 6);
+      const before = new Map(sets.list().map((set) => [set, lit.rowsOf(set)]));
+      const there = ids.filter((id) => instance.draw.features.get(id) !== undefined);
+      if (kind <= 2 && there.length > 0) {
+        removals.push(remove(there[Math.floor(random() * there.length)]));
+      } else if (kind === 3 && removals.length > 0) {
+        await instance.draw.features.restore([removals.pop() as (typeof removals)[number]]);
+        settle(instance);
+      } else if (kind === 4) {
+        sets.set(setInput(instance, `s${Math.floor(random() * 5)}`, pick(40)));
+      } else if (sets.list().length > 1) {
+        sets.remove(sets.list()[Math.floor(random() * sets.list().length)].id);
+      }
+      expectAsNew();
+      for (const set of sets.list()) {
+        const now = lit.rowsOf(set);
+        if (now?.previous !== undefined && now.previous === before.get(set)) quick++;
+      }
+      written();
+    }
+    expect(quick).toBeGreaterThan(0);
+  });
+
+  it('keeps the rows selected on this client when a feature selected is deleted', () => {
+    const { instance, ids, store, reader } = readingOf();
+    const selected = store.featureSetOfRows(
+      Int32Array.from(ids.slice(0, 20).map((id) => reader.refOfId(id) as number)),
+    );
+    instance.draw.features.delete(ids[4]);
+    const local = {
+      listHidden: () => [] as string[],
+      getLayer: store.getLayer,
+      getGroup: store.getGroup,
+      getSelection: () => ({ type: 'feature' as const, ids: selected }),
+      rowsOfFeatureSet: store.rowsOfFeatureSet,
+    };
+    const first = readClientState(local as never, emptyClientState(), null);
+    const second = readClientState(local as never, first.next, first.read);
+    expect(first.next.selectedRows.count).toBe(19);
+    // The same rows, the same array: the rows selected are not made again in every frame
+    expect(second.next.selectedRows).toBe(first.next.selectedRows);
   });
 });
 

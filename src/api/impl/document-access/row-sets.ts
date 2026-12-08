@@ -8,7 +8,7 @@ import type { FeatureTables, StoreChange as RowChange } from '../../../store/bui
 import type { SelectionType } from '../../../store/types.js';
 import type { IdSet } from '../../model.js';
 import { makeIdSet } from '../id-set.js';
-import { RowIdSet, type RowIds } from '../row-id-set.js';
+import { RowIdSet, type RowIds, type RowRefBits } from '../row-id-set.js';
 import type { NotedRows } from './notes.js';
 
 /** A weak reference to an object: it does not keep the object from being collected */
@@ -124,9 +124,10 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
    * change deletes, so that it keeps the IDs it was given
    *
    * @param refs - The references of the rows, each once (the set keeps them as they are)
+   * @param bits - The bits of those references made already, which the set keeps as they are
    */
-  const featureSetOfRows = (refs: Int32Array): IdSet => {
-    const set = new RowIdSet(rowIds, refs);
+  const featureSetOfRows = (refs: Int32Array, bits?: RowRefBits): IdSet => {
+    const set = new RowIdSet(rowIds, refs, bits);
     countWork(counts, 'objectsCreated');
     if (refs.length > 0) {
       setsMade += 1;
@@ -162,14 +163,14 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     ids instanceof RowIdSet && ids.readsFrom(rowIds) ? ids.rowRefs() : featureRowsOf(ids.iterate());
 
   /**
-   * For a set of rows this layer made, the references of its rows that are there now and the IDs
-   * of its rows deleted since it was made; undefined for any other set
+   * For a set of rows this layer made, the references of its rows that are there now, and the IDs
+   * and the references of its rows deleted since it was made; undefined for any other set
    */
   const rowsOfOwnFeatureSet = (
     ids: IdSet,
-  ): { refs: Int32Array; copied: readonly string[] } | undefined =>
+  ): { refs: Int32Array; copied: readonly string[]; copiedRefs: Int32Array } | undefined =>
     ids instanceof RowIdSet && ids.readsFrom(rowIds)
-      ? { refs: ids.rowRefs(), copied: ids.copiedIds() }
+      ? { refs: ids.rowRefs(), copied: ids.copiedIds(), copiedRefs: ids.copiedRefs() }
       : undefined;
 
   /**

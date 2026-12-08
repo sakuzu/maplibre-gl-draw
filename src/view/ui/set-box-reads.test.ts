@@ -18,6 +18,7 @@ import type { DocumentChange } from '../../api/events.js';
 import { createHighlights } from '../../api/impl/highlights.js';
 import { FEATURES_KEPT } from '../../store/document-access.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import type { RowHighlights } from '../layer/row-highlights.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 type Box = [number, number, number, number];
@@ -85,6 +86,17 @@ function readingsOf(instance: Instance, id = 'a'): number {
 /** The times the box of a set was kept from rows of it read alone */
 function partsOf(instance: Instance, id = 'a'): number {
   return instance.engine.customLayer.getSetBoxes()?.partReadings.get(id) ?? 0;
+}
+
+/** The times new rows of a set were taken in from the rows deleted, without comparing its rows */
+function quickOf(instance: Instance, id = 'a'): number {
+  return instance.engine.customLayer.getSetBoxes()?.quickTakes.get(id) ?? 0;
+}
+
+/** Reads the rows of the sets again as the drawing of the rows does, the boxes not read */
+function readSetRows(instance: Instance): void {
+  const table = instance.engine.customLayer.getTableRenderer();
+  (table as unknown as { lit: RowHighlights }).lit.refresh();
 }
 
 /** The box and the count of the features of IDs drawn, from the features and their layers */
@@ -241,6 +253,62 @@ describe('the box of a large set as features change', () => {
     // The feature at the south west deleted: the whole set read again
     instance.draw.features.delete(members[0]);
     settle(instance);
+    expectSame(drawnOf(instance), whole());
+    expect(readingsOf(instance)).toBe(readings + 1);
+  });
+
+  it('takes in a feature of it deleted from the rows deleted, without comparing its rows', () => {
+    const { instance, members } = made();
+    const whole = () => wholeOf(instance, members);
+    drawnOf(instance);
+    const readings = readingsOf(instance);
+    const quick = quickOf(instance);
+    instance.draw.features.delete(members[700]);
+    expectSame(drawnOf(instance), whole());
+    expect(quickOf(instance)).toBe(quick + 1);
+    expect(readingsOf(instance)).toBe(readings);
+    settle(instance);
+    expectSame(drawnOf(instance), whole());
+  });
+
+  it('counts out no feature not drawn when it is deleted', () => {
+    const { instance, members } = made();
+    const whole = () => wholeOf(instance, members);
+    instance.draw.features.update(members[701], { visible: false } as never);
+    settle(instance);
+    expectSame(drawnOf(instance), whole());
+    const count = drawnOf(instance).count;
+    const quick = quickOf(instance);
+    instance.draw.features.delete(members[701]);
+    expectSame(drawnOf(instance), whole());
+    expect(drawnOf(instance).count).toBe(count);
+    expect(quickOf(instance)).toBe(quick + 1);
+  });
+
+  it('compares its rows again when they were read twice between two boxes, or a feature came back', async () => {
+    const { instance, members } = made();
+    const whole = () => wholeOf(instance, members);
+    const changes: DocumentChange[] = [];
+    instance.draw.document.subscribe((change) => changes.push(change), { previousValues: true });
+    drawnOf(instance);
+    const quick = quickOf(instance);
+    // The rows read again after each deletion, the box after the second only
+    instance.draw.features.delete(members[700]);
+    readSetRows(instance);
+    instance.draw.features.delete(members[702]);
+    readSetRows(instance);
+    expectSame(drawnOf(instance), whole());
+    expect(quickOf(instance)).toBe(quick);
+    // A deletion and a feature brought back between two boxes
+    const removal = changes[changes.length - 1]?.previousValues;
+    if (!removal) throw new Error('no values of the deletion');
+    instance.draw.features.delete(members[704]);
+    await instance.draw.features.restore([removal]);
+    expectSame(drawnOf(instance), whole());
+    expect(quickOf(instance)).toBe(quick);
+    // The feature at the south west deleted: the whole set read again
+    const readings = readingsOf(instance);
+    instance.draw.features.delete(members[0]);
     expectSame(drawnOf(instance), whole());
     expect(readingsOf(instance)).toBe(readings + 1);
   });

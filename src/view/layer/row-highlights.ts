@@ -50,8 +50,17 @@ export class RowBits {
   readonly #bits: Uint32Array;
   readonly #least: number;
 
-  constructor(refs: Int32Array) {
+  /**
+   * @param made - The bits of the references made already, kept as they are (never written): the
+   *   bits are made from the references when it is left out
+   */
+  constructor(refs: Int32Array, made?: RefBits) {
     this.refs = refs;
+    if (made) {
+      this.#least = made.least;
+      this.#bits = made.bits;
+      return;
+    }
     let least = refs.length > 0 ? refs[0] : 0;
     let most = least;
     for (let i = 1; i < refs.length; i++) {
@@ -77,6 +86,31 @@ export class RowBits {
     if (at < 0 || at >>> 5 >= this.#bits.length) return false;
     return (this.#bits[at >>> 5] & (1 << (at & 31))) !== 0;
   }
+
+  /**
+   * The bits of some rows without others: a copy of their bits with those of the rows gone cleared,
+   * over the same span of references (wider than the rows left need: only `has` reads it)
+   */
+  static bitsWithout(rows: RowBits, gone: Int32Array): RefBits {
+    const least = rows.#least;
+    const bits = rows.#bits.slice();
+    for (let i = 0; i < gone.length; i++) {
+      const at = gone[i] - least;
+      if (at >= 0 && at >>> 5 < bits.length) bits[at >>> 5] &= ~(1 << (at & 31));
+    }
+    return { least, bits };
+  }
+}
+
+/**
+ * Bits of references: one bit per reference from the least one, that of a reference at
+ * `ref - least`
+ *
+ * @internal
+ */
+export interface RefBits {
+  readonly least: number;
+  readonly bits: Uint32Array;
 }
 
 /**
@@ -267,7 +301,23 @@ interface SetRows {
   readonly bits: RowBits;
   /** Its IDs that had no row when it was read */
   readonly missing: readonly string[];
+  /**
+   * When it was read from the rows read before it with rows deleted only: the rows read before
+   * (until the rows of the sets are read again, so that no older rows are kept alive)
+   */
+  previous: SetRows | undefined;
+  /** With `previous`: the rows of `previous` deleted since (undefined without it) */
+  readonly gone: Int32Array | undefined;
 }
+
+/**
+ * The rows of a set as last read, as the boxes of the sets take them in
+ *
+ * @internal
+ */
+export type SetRowsRead = Readonly<Pick<SetRows, 'refs' | 'bits' | 'gone'>> & {
+  readonly previous: SetRowsRead | undefined;
+};
 
 /** What the rows of the sets are read through */
 type SetRowsStore = Pick<
@@ -366,7 +416,7 @@ export class RowHighlights {
    * The rows of a set as last read (undefined for a set not read): the same object until the rows
    * of the set are read again
    */
-  rowsOf(set: HighlightSet): Readonly<Pick<SetRows, 'refs' | 'bits'>> | undefined {
+  rowsOf(set: HighlightSet): SetRowsRead | undefined {
     return this.#read.find((read) => read.set === set);
   }
 
@@ -381,6 +431,9 @@ export class RowHighlights {
     const rowsChanged = revision !== this.#revision;
     this.#version = sets.version;
     this.#revision = revision;
+    // The rows read before the last reading are let go of: a box not taken in since reads its
+    // rows again whole
+    for (const read of this.#read) read.previous = undefined;
     const before = new Map(this.#read.map((read) => [read.set, read]));
     const next: SetRows[] = [];
     const changed: Int32Array[] = [];
@@ -394,6 +447,8 @@ export class RowHighlights {
       const read = this.#rowsOf(set, known);
       next.push(read);
       if (!known) changed.push(read.refs);
+      // Rows deleted only: the rows whose number may change are those deleted
+      else if (read.previous === known && read.gone) changed.push(read.gone);
       else changed.push(onlyIn(known.refs, read.bits), onlyIn(read.refs, known.bits));
     }
     for (const gone of before.values()) changed.push(gone.refs);
@@ -453,7 +508,9 @@ export class RowHighlights {
    * of its rows deleted since it was made looked up again; every ID of another set looked up. A
    * set read before is read from the rows it was read as (a set of rows the layer made, which
    * keeps the IDs of its rows deleted) and the IDs it had no row for, so that a row deleted from a
-   * large set of IDs looks up the IDs of the rows deleted and not every ID of the set
+   * large set of IDs looks up the IDs of the rows deleted and not every ID of the set. When none of
+   * those IDs has a row (rows deleted only), the rows left are those read before without the rows
+   * deleted, and their bits those read before with the bits of the rows deleted cleared
    */
   #rowsOf(set: HighlightSet, known?: SetRows): SetRows {
     const missing: string[] = [];
@@ -465,6 +522,13 @@ export class RowHighlights {
         const ref = this.#reader.refOfId(id);
         if (ref === undefined) missing.push(id);
         else back.push(ref);
+      }
+      if (known && back.length === 0) {
+        const gone = own.copiedRefs;
+        const kept = RowBits.bitsWithout(known.bits, gone);
+        const rows = this.#store.featureSetOfRows(own.refs, kept);
+        const refs = this.#store.rowsOfFeatureSet(rows);
+        return { set, rows, refs, bits: new RowBits(refs, kept), missing, previous: known, gone };
       }
       found = own.refs;
       if (back.length > 0) {
@@ -483,7 +547,15 @@ export class RowHighlights {
     }
     const rows = this.#store.featureSetOfRows(found);
     const refs = this.#store.rowsOfFeatureSet(rows);
-    return { set, rows, refs, bits: new RowBits(refs), missing };
+    return {
+      set,
+      rows,
+      refs,
+      bits: new RowBits(refs),
+      missing,
+      previous: undefined,
+      gone: undefined,
+    };
   }
 }
 

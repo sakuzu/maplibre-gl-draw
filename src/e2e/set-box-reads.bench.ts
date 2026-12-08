@@ -5,10 +5,12 @@
  * The boxes of many large sets as features change, run by hand
  * (`npx vitest bench --run src/e2e/set-box-reads.bench.ts`; it is here, with the tests run apart, so
  * that it is neither built nor run by `npm test`): a layer of 100,000 squares, 30 sets of 10,000 of
- * them at random, one square in every set. For each change, the time of the write, of the frames
+ * them at random, five squares in every set. For each change, the time of the write, of the frames
  * drawn after it and of the boxes read, and the boxes read whole and kept from rows read alone
- * (`readings` and `partReadings` of the boxes) are written to the console. The numbers are not
- * checked: they are read and reported by hand.
+ * (`readings` and `partReadings` of the boxes) are written to the console. Last, a listener reads
+ * every box in each `document.changed`, as an extension drawing the boxes may: one square in every
+ * set deleted, then three deleted one after another before a frame. The numbers are not checked:
+ * they are read and reported by hand.
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
@@ -77,11 +79,13 @@ const random = (): number => {
   seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
   return seed / 4294967296;
 };
-/** The square in every set, and the squares of a set */
+/** The squares in every set, and the squares of a set */
 const shared = SIZE / 2;
-const inSets = new Set<number>([shared]);
+/** Squares in every set too, deleted with a listener reading the boxes */
+const sharedMore = [shared + 1, shared + 2, shared + 3, shared + 4];
+const inSets = new Set<number>([shared, ...sharedMore]);
 for (let s = 0; s < SETS; s++) {
-  const ids = new Set<string>([idOf(shared)]);
+  const ids = new Set<string>([shared, ...sharedMore].map(idOf));
   while (ids.size < EACH) {
     const i = Math.floor(random() * SIZE);
     ids.add(idOf(i));
@@ -179,6 +183,34 @@ for (const [label, change] of changes) {
     `${label}: write ${(t1 - t0).toFixed(1)} ms, frames ${(t2 - t1).toFixed(1)} ms, boxes ${(t3 - t2).toFixed(1)} ms; boxes read whole ${after.whole - before.whole}, kept ${after.part - before.part}`,
   );
 }
+
+/** A listener that reads every box in each change of the document */
+let listening = 0;
+draw.on('document.changed', () => {
+  const t = performance.now();
+  readBoxes();
+  listening += performance.now() - t;
+});
+/** Deletes squares one change after another, then draws the frames and reads the boxes */
+const deleteWithListener = (indices: number[], label: string): void => {
+  render();
+  readBoxes();
+  const before = counted();
+  listening = 0;
+  const t0 = performance.now();
+  for (const index of indices) draw.features.delete(idOf(index));
+  const t1 = performance.now();
+  render();
+  const t2 = performance.now();
+  readBoxes();
+  const t3 = performance.now();
+  const after = counted();
+  lines.push(
+    `${label}, a listener reading the boxes: write ${(t1 - t0).toFixed(1)} ms (listener ${listening.toFixed(1)} ms), frames ${(t2 - t1).toFixed(1)} ms, boxes ${(t3 - t2).toFixed(1)} ms; boxes read whole ${after.whole - before.whole}, kept ${after.part - before.part}`,
+  );
+};
+deleteWithListener([sharedMore[0]], 'a square in every set deleted');
+deleteWithListener(sharedMore.slice(1), 'three squares in every set deleted one after another');
 console.log(lines.join('\n'));
 
 describe('the boxes of many large sets as features change', () => {
