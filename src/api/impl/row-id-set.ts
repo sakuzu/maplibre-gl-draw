@@ -14,6 +14,7 @@
  * when it was given.
  */
 
+import type { RowRefBits } from '../../store/document-access.js';
 import { DrawError } from '../errors.js';
 import type { IdSet } from '../model.js';
 
@@ -22,17 +23,6 @@ const ARRAY_LIMIT = 10_000;
 
 /** The most rows a set looks through one by one to find a row, without its bits */
 const LOOKED_THROUGH = 16;
-
-/**
- * The bits of references: one bit per reference from the least one (`least`), the bit of a
- * reference at `ref - least`
- *
- * @internal
- */
-export interface RowRefBits {
-  readonly least: number;
-  readonly bits: Uint32Array;
-}
 
 /** What a set reads the IDs of its rows from */
 export interface RowIds {

@@ -169,10 +169,7 @@ export interface ClientStateAccess {
    * references given made already: the set keeps them instead of making its own, and they are
    * not to be written afterwards either
    */
-  featureSetOfRows(
-    refs: Int32Array,
-    bits?: { readonly least: number; readonly bits: Uint32Array },
-  ): IdSet;
+  featureSetOfRows(refs: Int32Array, bits?: RowRefBits): IdSet;
   /**
    * The set of features without those that cannot be seen (their own visible flag, that of their
    * group or their layer, or this client hiding one of them), read from the rows without the
@@ -256,6 +253,17 @@ export interface DrawingStateAccess {
    * what the progress of a drag writes
    */
   setDrag(state: DragState | null, followed: VertexSelection[] | null): void;
+}
+
+/**
+ * The bits of references: one bit per reference from the least one (`least`), the bit of a
+ * reference at `ref - least`
+ *
+ * @internal
+ */
+export interface RowRefBits {
+  readonly least: number;
+  readonly bits: Uint32Array;
 }
 
 /** The layer over the Store, as one object: the four parts together */

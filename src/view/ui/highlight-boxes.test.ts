@@ -542,8 +542,12 @@ describe('the box of a set without the drawing of the rows', () => {
 });
 
 describe('the rows of the sets read again after features are deleted', () => {
-  /** An instance with points, sets of them read by a reading of its own, and one read anew */
-  function readingOf(count = 60) {
+  /**
+   * An instance with points, sets of them read by a reading of its own, and one read anew. The
+   * values of the features deleted are kept to bring them back, unless `keep` is false: their
+   * rows are let go of then, and their references may be given to other rows
+   */
+  function readingOf(count = 60, keep = true) {
     const instance = instanceOf();
     const ids = idsOf(instance.draw.features.createMany(gridPoints(count) as never));
     settle(instance);
@@ -553,7 +557,11 @@ describe('the rows of the sets read again after features are deleted', () => {
     const lit = new RowHighlights(store, reader, sets);
     const detach = lit.attach();
     const changes: DocumentChange[] = [];
-    instance.draw.document.subscribe((change) => changes.push(change), { previousValues: true });
+    if (keep) {
+      instance.draw.document.subscribe((change) => changes.push(change), {
+        previousValues: true,
+      });
+    }
     /** The rows `read` gives the drawing of the rows, as a set */
     const written = (): Set<number> => {
       const out = new Set<number>();
@@ -588,7 +596,7 @@ describe('the rows of the sets read again after features are deleted', () => {
   }
 
   it('reads, for a feature of several sets deleted, the rows read before without it', () => {
-    const { instance, ids, sets, lit, written, expectAsNew, remove } = readingOf();
+    const { instance, ids, store, sets, lit, written, expectAsNew, remove } = readingOf();
     sets.set(setInput(instance, 'a', ids.slice(0, 20)));
     sets.set(setInput(instance, 'b', ids.slice(10, 30)));
     sets.set(setInput(instance, 'c', ids.slice(40, 50)));
@@ -598,6 +606,15 @@ describe('the rows of the sets read again after features are deleted', () => {
     const before = [lit.rowsOf(a), lit.rowsOf(b), lit.rowsOf(c)];
     const ref = tableOf(instance).rowsRead.refOfId(ids[15]) as number;
     remove(ids[15]);
+    // The sets of the rows are made with the bits read before, without the row deleted
+    const made = vi.spyOn(store, 'featureSetOfRows');
+    lit.refresh();
+    expect(made.mock.calls).toHaveLength(2);
+    for (const [refs, bits] of made.mock.calls) {
+      expect(bits).toBeDefined();
+      expect([...refs].filter((each) => each === ref)).toEqual([]);
+    }
+    made.mockRestore();
     expectAsNew();
     // Read from the rows read before: the rows deleted only, which are those written again
     expect(lit.rowsOf(a)?.previous).toBe(before[0]);
@@ -628,23 +645,34 @@ describe('the rows of the sets read again after features are deleted', () => {
     expect(lit.rowsOf(a)?.refs).toHaveLength(20);
   });
 
-  it('frames no new feature that takes the row of a feature deleted, and frames it brought back', async () => {
-    const { instance, ids, sets, lit, expectAsNew, remove } = readingOf();
+  it('frames no new feature that takes the row of a feature deleted, and frames a feature it names taking one', () => {
+    const { instance, ids, sets, lit, expectAsNew } = readingOf(60, false);
+    const rows = tableOf(instance).rowsRead;
     sets.set(setInput(instance, 'a', ids.slice(0, 20)));
     lit.refresh();
     const [a] = sets.list();
-    const removal = remove(ids[3]);
-    expectAsNew();
+    // A new feature takes the row let go of before the set is read again: it is not framed
+    const first = rows.refOfId(ids[3]);
+    instance.draw.features.delete(ids[3]);
     settle(instance);
-    // New features may take the rows let go of: none of them is framed by the set
-    instance.draw.features.createMany(gridPoints(8) as never);
+    const [taker] = idsOf(instance.draw.features.createMany(gridPoints(1) as never));
     settle(instance);
+    expect(rows.refOfId(taker)).toBe(first);
     expectAsNew();
+    expect(lit.rowsOf(a)?.previous).toBeDefined();
     expect(lit.rowsOf(a)?.refs).toHaveLength(19);
-    await instance.draw.features.restore([removal]);
+    // A feature of an ID the set names, made again, takes the row of another deleted: it is framed
+    const second = rows.refOfId(ids[4]);
+    instance.draw.features.delete(ids[4]);
     settle(instance);
     expectAsNew();
-    expect(lit.rowsOf(a)?.refs).toHaveLength(20);
+    expect(lit.rowsOf(a)?.refs).toHaveLength(18);
+    instance.draw.features.create({ ...gridPoints(1)[0], id: ids[3] } as never);
+    settle(instance);
+    expect(rows.refOfId(ids[3])).toBe(second);
+    expectAsNew();
+    expect(lit.rowsOf(a)?.previous).toBeUndefined();
+    expect(lit.rowsOf(a)?.refs).toHaveLength(19);
   });
 
   it('reads, after each of deletions, restorations and sets changed at random, the rows read anew', async () => {

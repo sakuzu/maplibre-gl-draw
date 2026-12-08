@@ -40,6 +40,7 @@ import type {
   FeatureMatch,
   InstanceDocument,
   MoveDestination,
+  RowRefBits,
 } from '../../store/document-access.js';
 import { ClientState } from '../../store/memory/ui-state.js';
 import type {
@@ -74,7 +75,6 @@ import { createRowSets, uniqueRefs } from './document-access/row-sets.js';
 import { createShownRows } from './document-access/shown-rows.js';
 import { StoreEntry } from './document-access/store-entry.js';
 import type { ChangeWatch } from './document-access/summary.js';
-import type { RowRefBits } from './row-id-set.js';
 
 export {
   type ChangeSummary,

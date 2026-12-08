@@ -29,7 +29,7 @@
 
 import type { IdSet } from '../../api/model.js';
 import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
-import type { DocumentAccess } from '../../store/document-access.js';
+import type { DocumentAccess, RowRefBits } from '../../store/document-access.js';
 import type { SelectionType } from '../../store/types.js';
 import type { HighlightSet, HighlightSets } from '../highlight-sets.js';
 import {
@@ -54,7 +54,7 @@ export class RowBits {
    * @param made - The bits of the references made already, kept as they are (never written): the
    *   bits are made from the references when it is left out
    */
-  constructor(refs: Int32Array, made?: RefBits) {
+  constructor(refs: Int32Array, made?: RowRefBits) {
     this.refs = refs;
     if (made) {
       this.#least = made.least;
@@ -91,7 +91,7 @@ export class RowBits {
    * The bits of some rows without others: a copy of their bits with those of the rows gone cleared,
    * over the same span of references (wider than the rows left need: only `has` reads it)
    */
-  static bitsWithout(rows: RowBits, gone: Int32Array): RefBits {
+  static bitsWithout(rows: RowBits, gone: Int32Array): RowRefBits {
     const least = rows.#least;
     const bits = rows.#bits.slice();
     for (let i = 0; i < gone.length; i++) {
@@ -100,17 +100,6 @@ export class RowBits {
     }
     return { least, bits };
   }
-}
-
-/**
- * Bits of references: one bit per reference from the least one, that of a reference at
- * `ref - least`
- *
- * @internal
- */
-export interface RefBits {
-  readonly least: number;
-  readonly bits: Uint32Array;
 }
 
 /**

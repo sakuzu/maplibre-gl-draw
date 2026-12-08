@@ -105,7 +105,8 @@ function wholeOf(instance: Instance, ids: readonly string[]): { box: Box | null;
   let count = 0;
   for (const id of ids) {
     const feature = instance.draw.features.get(id);
-    if (!feature || feature.visible === false) continue;
+    if (!feature || feature.visible === false || instance.draw.hidden.has(id)) continue;
+    if (instance.draw.hidden.has(feature.layerId)) continue;
     if (instance.draw.layers.get(feature.layerId)?.visible === false) continue;
     const [x, y] = (feature.geometry as GeoJSON.Point).coordinates;
     box = box
@@ -271,11 +272,17 @@ describe('the box of a large set as features change', () => {
     expectSame(drawnOf(instance), whole());
   });
 
-  it('counts out no feature not drawn when it is deleted', () => {
+  it('counts out no feature not drawn when it is deleted, hidden itself or its layer by this client', () => {
     const { instance, members } = made();
     const whole = () => wholeOf(instance, members);
     instance.draw.features.update(members[701], { visible: false } as never);
-    settle(instance);
+    // Hidden on this client by its layer. The IDs this client hides stay as they are when it is
+    // deleted: a feature hidden itself leaves them, and a feature of a group changes the group,
+    // and every box is read again then
+    const layer = instance.draw.layers.create({ name: 'hidden here' });
+    instance.draw.features.move(members[703], { layerId: layer?.id ?? '' });
+    instance.draw.hidden.add(layer?.id ?? '');
+    drawFrames(instance);
     expectSame(drawnOf(instance), whole());
     const count = drawnOf(instance).count;
     const quick = quickOf(instance);
@@ -283,13 +290,19 @@ describe('the box of a large set as features change', () => {
     expectSame(drawnOf(instance), whole());
     expect(drawnOf(instance).count).toBe(count);
     expect(quickOf(instance)).toBe(quick + 1);
+    instance.draw.features.delete(members[703]);
+    expectSame(drawnOf(instance), whole());
+    expect(drawnOf(instance).count).toBe(count);
+    expect(quickOf(instance)).toBe(quick + 2);
   });
 
-  it('compares its rows again when they were read twice between two boxes, or a feature came back', async () => {
-    const { instance, members } = made();
-    const whole = () => wholeOf(instance, members);
-    const changes: DocumentChange[] = [];
-    instance.draw.document.subscribe((change) => changes.push(change), { previousValues: true });
+  it('compares its rows again when they were read twice between two boxes, or a feature came in', () => {
+    const { instance, members, highlights, points } = made();
+    // The set names an ID of no feature yet
+    const named = [...members, 'later'];
+    highlights.set({ id: 'a', target: named, color: '#ff0000' });
+    settle(instance);
+    const whole = () => wholeOf(instance, named);
     drawnOf(instance);
     const quick = quickOf(instance);
     // The rows read again after each deletion, the box after the second only
@@ -299,12 +312,17 @@ describe('the box of a large set as features change', () => {
     readSetRows(instance);
     expectSame(drawnOf(instance), whole());
     expect(quickOf(instance)).toBe(quick);
-    // A deletion and a feature brought back between two boxes
-    const removal = changes[changes.length - 1]?.previousValues;
-    if (!removal) throw new Error('no values of the deletion');
-    instance.draw.features.delete(members[704]);
-    await instance.draw.features.restore([removal]);
+    // A deletion and the feature of the ID named made in one change, between two boxes
+    const changes: DocumentChange[] = [];
+    const stop = instance.draw.document.subscribe((change) => changes.push(change));
+    instance.draw.transact(() => {
+      instance.draw.features.delete(members[704]);
+      instance.draw.features.create({ ...(points[SIZE] as object), id: 'later' } as never);
+    });
+    stop();
+    expect(changes).toHaveLength(1);
     expectSame(drawnOf(instance), whole());
+    expect(drawnOf(instance).count).toBe(SIZE - 2);
     expect(quickOf(instance)).toBe(quick);
     // The feature at the south west deleted: the whole set read again
     const readings = readingsOf(instance);

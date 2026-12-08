@@ -5,10 +5,11 @@
 
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
 import type { FeatureTables, StoreChange as RowChange } from '../../../store/built-in/types.js';
+import type { RowRefBits } from '../../../store/document-access.js';
 import type { SelectionType } from '../../../store/types.js';
 import type { IdSet } from '../../model.js';
 import { makeIdSet } from '../id-set.js';
-import { RowIdSet, type RowIds, type RowRefBits } from '../row-id-set.js';
+import { RowIdSet, type RowIds } from '../row-id-set.js';
 import type { NotedRows } from './notes.js';
 
 /** A weak reference to an object: it does not keep the object from being collected */
