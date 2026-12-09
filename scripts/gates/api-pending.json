@@ -80,18 +80,8 @@
       "geometry:doc:(entry)": "e42eb927943dc75ea11870c70074a18bec6b289c51f6626cf0524746ec9cfdf7"
     },
     "158": {
-      "main:doc:CompanionProvider.draw": "b126c6263e97534f0ee4ff62725cbe26165f95bcfd074ef90283a048f3af3fa1",
-      "main:doc:FeatureRenderer.draw": "f0da635993c2626f987fb9d9d27feb54fced1d503faa3d90edc97db23844fd20",
-      "main:doc:FeatureTypeDefinition.bounds": "c37bf13f0f126017e5ecd10295b45b8ac58d6238abfb041c035855a8d539053e",
-      "main:doc:FeatureTypeDefinition.boxSelect": "b89f2bb08fed711c9e26575e9366802a1cc60a90b3c304b3b18152dd158ab192",
-      "main:doc:FeatureTypeDefinition.handles": "d6b9237ff6886c01bc1ce44d7bb26423c86d77a874b23c3000c7d879f5363458",
-      "main:doc:FeatureTypeDefinition.hitTest": "303041e3ce73c235450812ed54ab497279688e9db0b30e288e86dcd49d6a3871",
-      "main:doc:FeatureTypeDefinition.outline": "1b6995cb919f4194741ba090d5250e1c46f882ea19374bdf2fd4b9250b256f2b",
-      "main:doc:FeatureTypeDefinition.snapCandidates": "a84339ef5315ff0ffdac5ae9a168a2a50cc2df4df0b0ba391d8885c69b21d245",
       "main:doc:ModeContext.hitTest": "8227ea0be60d234129c99c0aef3b6ace4e752cc41d53d49c331f3710ec484887",
-      "main:doc:ModeContext.snap": "9bad42aa55b213e2388387e1d8c608be30cb8634a256654eea0eef6f78483fe1",
-      "main:doc:ScreenContext.bounds": "a990f54c719a7f39a05d8675ae586fa3853fbe3a26e97a0a5a404d90e2a38311",
-      "main:doc:ScreenContext.outline": "1f834ad50703e47d718cdcb7cd47e75b5abf22e714fdb386dc110f4e30df4673"
+      "main:doc:ModeContext.snap": "9bad42aa55b213e2388387e1d8c608be30cb8634a256654eea0eef6f78483fe1"
     },
     "160": {
       "main:added:DocumentResource.stringify": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"

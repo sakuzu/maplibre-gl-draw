@@ -152,7 +152,7 @@ export interface RenderContext {
 export interface FeatureRenderer {
   /** Called when the renderer is added to the map; create the programs and buffers here. */
   onAdd(map: MaplibreMap, gl: WebGL2RenderingContext): void;
-  /** Draws one feature. */
+  /** Draws one feature, given as it is drawn: with the sketches (see {@link SketchesCollection}). */
   draw(feature: Feature, ctx: RenderContext): void;
   /** Called when the renderer is removed; release what `onAdd` created. */
   onRemove(map: MaplibreMap, gl: WebGL2RenderingContext): void;

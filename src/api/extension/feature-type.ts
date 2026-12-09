@@ -122,13 +122,15 @@ export interface FeatureTypeDefinition {
    */
   bbox?(feature: Feature): BBox;
   /**
-   * Hit tests a feature of this type; the geometry is hit tested when it is left out.
+   * Hit tests a feature of this type, given as it is drawn (see {@link SketchesCollection});
+   * the geometry is hit tested when it is left out.
    *
    * @returns What was hit, or `null`
    */
   hitTest?(feature: Feature, ctx: HitTestContext): Hit | null;
   /**
-   * Whether a box selection takes a feature of this type.
+   * Whether a box selection takes a feature of this type, given as it is drawn (see
+   * {@link SketchesCollection}).
    *
    * @param box - The corners of the box on the screen, in pixels
    */
@@ -138,14 +140,16 @@ export interface FeatureTypeDefinition {
     ctx: HitTestContext,
   ): boolean;
   /**
-   * The extent of the selection box of a feature on the screen, in pixels.
+   * The extent of the selection box of a feature on the screen, in pixels, given as it is
+   * drawn (see {@link SketchesCollection}).
    *
    * @returns The corners of the extent, or `null` when the feature has nothing to draw
    */
   bounds?(feature: Feature, ctx: ScreenContext): { min: ScreenPoint; max: ScreenPoint } | null;
   /**
-   * The outline of the selection frame of a feature on the screen, in pixels, for a type whose
-   * shape turns: its four corners in the order top left, top right, bottom right, bottom left
+   * The outline of the selection frame of a feature on the screen, in pixels, given as it is
+   * drawn (see {@link SketchesCollection}), for a type whose shape turns: its four corners in
+   * the order top left, top right, bottom right, bottom left
    * of the shape as it stands unturned, without the margin of the frame
    * (`selectionStyle.boundingBox.margin`). The engine draws the selection frame along it when
    * it is given, and from `bounds` otherwise, with every edge moved the margin outward. For a
@@ -156,7 +160,8 @@ export interface FeatureTypeDefinition {
    */
   outline?(feature: Feature, ctx: ScreenContext): ScreenPoint[];
   /**
-   * The handles that resize or reshape a selected feature. The engine draws them with the
+   * The handles that resize or reshape a selected feature, given as it is drawn (see
+   * {@link SketchesCollection}). The engine draws them with the
    * look of the vertex handles, hit tests them at the same size, and gives their drags to
    * `onHandleDrag`.
    */
@@ -187,7 +192,10 @@ export interface FeatureTypeDefinition {
    * @param feature - The feature as it is now, or `null` when it is gone
    */
   onHandleDragEnd?(feature: Feature | null, handle: Handle, event: DrawPointerEvent): void;
-  /** The snapping candidates a feature of this type offers. */
+  /**
+   * The snapping candidates a feature of this type offers, given as it is drawn (see
+   * {@link SketchesCollection}).
+   */
   snapCandidates?(feature: Feature, ctx: SnapContext): SnapCandidate[];
 }
 

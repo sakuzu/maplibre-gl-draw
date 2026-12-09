@@ -109,7 +109,7 @@ export interface CompanionProvider {
    * still has the answer from before.
    */
   has(feature: Feature): boolean;
-  /** Draws the companion of a feature. */
+  /** Draws the companion of a feature, given as it is drawn (see {@link SketchesCollection}). */
   draw(feature: Feature, ctx: RenderContext): void;
   /**
    * Hit tests the companion of a feature.
