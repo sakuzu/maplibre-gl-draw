@@ -113,9 +113,19 @@ export interface DrawnIndexDeps {
 /** Whether the feature of point `k` of `points`, of a type and a row, keeps its shape */
 type KeepsShape = (type: string, ref: number, k: number, points: ShownPoints) => boolean;
 
-/** Whether two boxes meet (closed) */
+/** Whether two boxes meet (closed), the first shifted east by `shift` degrees */
+function meetsAt(a: BoundingBox, b: BoundingBox, shift: number): boolean {
+  return (
+    a.minX + shift <= b.maxX && a.maxX + shift >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY
+  );
+}
+
+/**
+ * Whether two boxes meet (closed), the first also tried a turn east and a turn west: a feature
+ * drawn beyond ±180 degrees (a rotation near the antimeridian) meets a query within them
+ */
 function meets(a: BoundingBox, b: BoundingBox): boolean {
-  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+  return meetsAt(a, b, 0) || meetsAt(a, b, 360) || meetsAt(a, b, -360);
 }
 
 /**

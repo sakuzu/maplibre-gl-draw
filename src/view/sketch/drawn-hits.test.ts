@@ -721,3 +721,67 @@ describe('a box selection does not take a row wholly in the box where the docume
     }
   }
 });
+
+describe('a feature a sketch draws beyond ±180 degrees', () => {
+  /** Where the line is drawn, a turn away from where a query within ±180 degrees asks */
+  const BEYOND: Record<'east' | 'west', [number, number][]> = {
+    east: [
+      [180.2, 0],
+      [180.6, 0.2],
+    ],
+    west: [
+      [-180.6, 0],
+      [-180.2, 0.2],
+    ],
+  };
+  for (const side of ['east', 'west'] as const) {
+    for (const kind of ['update', 'placeVertices'] as const) {
+      it(`is a candidate of a query a turn away: ${side}, ${kind}`, () => {
+        const instance = createCountedInstance();
+        instances.push(instance);
+        const { draw, engine } = instance;
+        draw.features.create({
+          id: 'f',
+          type: 'LineString',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [10, 0],
+              [10.4, 0.2],
+            ],
+          },
+        });
+        const drawn = BEYOND[side];
+        const edit: SketchEdit =
+          kind === 'update'
+            ? {
+                kind,
+                featureId: 'f',
+                patch: { geometry: { type: 'LineString', coordinates: drawn } },
+              }
+            : {
+                kind,
+                vertices: drawn.map((position, index) => ({
+                  featureId: 'f',
+                  vertex: { ring: 0, index },
+                  position,
+                })),
+              };
+        draw.sketches.add({ id: 'beyond', edit });
+        // The query a turn away, within ±180 degrees
+        const shift = side === 'east' ? -360 : 360;
+        const box = {
+          minX: drawn[0][0] + shift - 0.01,
+          minY: -0.01,
+          maxX: drawn[1][0] + shift + 0.01,
+          maxY: 0.21,
+        };
+        expect(engine.context.drawnIndex.findInBounds(box)).toContain('f');
+        // Not where the document holds it
+        expect(
+          engine.context.drawnIndex.findInBounds({ minX: 9.9, minY: -0.1, maxX: 10.5, maxY: 0.3 }),
+        ).not.toContain('f');
+      });
+    }
+  }
+});
