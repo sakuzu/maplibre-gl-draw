@@ -635,5 +635,24 @@ describe('the sizes of the features a sketch moves', () => {
       scene.away();
       expect(scene.index.work.sizesCounted).toBe(2);
     });
+
+    it(`puts a row written since in its size without an ID read, not counting again: ${target}`, () => {
+      const scene = sizedScene(1_000, target);
+      scene.away();
+      // A line of the target written much longer while the sketch is shown
+      const line = scene.made[2].id;
+      scene.draw.features.update(line, {
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [3, 3],
+          ],
+        },
+      });
+      const reads = scene.idReads(() => scene.away());
+      expect(reads, 'the IDs read by a query').toBe(0);
+      expect(scene.index.work.sizesCounted).toBe(1);
+    });
   }
 });

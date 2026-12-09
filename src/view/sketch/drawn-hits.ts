@@ -10,9 +10,11 @@
  * Its queries (`findInBounds`, `findNear`, `feature`) are answered from the spatial index of the
  * document, with each feature once in the candidates. What they keep is the sizes of the features
  * of each sketch that moves them (`drawn-bend.ts`): counted once, when the sketch is first queried
- * after it is added or after the rows it names are read again (its target changed), and not when
- * its edit alone changes. Besides, the points of the hit on the ground (`shownPoints`) are kept, as
- * they are drawn, until a change.
+ * after it is added, after the rows it names are read again (its target changed), or after the
+ * spatial index makes the boxes of the types again (`StoreSpatialIndex.boxEpoch`), and not when its
+ * edit alone changes. The rows its target names that a change created or updated since
+ * (`TargetRows.since`) are put in their sizes again at each query, as they are then. Besides, the
+ * points of the hit on the ground (`shownPoints`) are kept, as they are drawn, until a change.
  *
  * 1. The features the index of the document finds, but those a sketch draws elsewhere, or in
  *    another shape (`DrawnShapes.drawsElsewhereRow`), and those the patch of a sketch hides
@@ -29,10 +31,11 @@
  *    sketch names is a candidate. The edges of a feature are drawn straight between its vertices
  *    moved, and a long one, written back, bends out of the box of the feature: the region is
  *    widened for each size of the features by the bound of that bend (`drawn-bend.ts`). The index
- *    of the document is queried once, in the region widened for the largest size the sketch moves,
- *    and each feature found is kept when its box meets the region widened for its own size. Every
- *    feature of a size whose bend has no bound for the query is a candidate (the sizes keep the
- *    rows of each)
+ *    of the document is queried once, in the region widened for the largest size the sketch moves
+ *    (those counted, and those of the rows created or updated since), and each feature found is
+ *    kept when its box meets the region widened for its own size, as its box is now. Every feature
+ *    of a size whose bend has no bound for the query is a candidate (the sizes keep the rows of
+ *    each, and the rows created or updated since are read in their sizes as they are now)
  *
  * The test of a candidate is that of what queries it, on the feature as it is drawn (`feature`).
  * The points of the hit on the ground are read as they are drawn too (`shownPoints`): made once
@@ -41,6 +44,7 @@
  * @internal
  */
 
+import { pixelsToDegreesLng } from '../../shared/math/distance.js';
 import { drawPropertyKey } from '../../shared/properties.js';
 import type { FieldsReader, FieldsResolver } from '../../shared/transform-fields.js';
 import { boxRects } from '../../shared/utils/box-rects.js';
@@ -59,6 +63,7 @@ import type { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.
 import type { BoundingBox, Coordinate, Feature, TransformOperation } from '../../store/types.js';
 import {
   circleSizeOf,
+  imageSizeOf,
   SIZE_COUNT,
   SIZE_NONE,
   SIZE_UNBOUNDED,
@@ -112,7 +117,10 @@ export interface DrawnIndex extends SpatialIndex {
  */
 export interface DrawnIndexDeps {
   /** The spatial index of the document */
-  readonly index: Pick<StoreSpatialIndex, 'findInBounds' | 'boxOfFeature' | 'boxSourceOf'>;
+  readonly index: Pick<
+    StoreSpatialIndex,
+    'findInBounds' | 'boxOfFeature' | 'boxSourceOf' | 'tileSize' | 'boxEpoch'
+  >;
   readonly sketches: Sketches;
   readonly drawn: Pick<
     DrawnShapes,
@@ -166,14 +174,28 @@ function variantsOf(operation: TransformOperation): readonly (boolean | null)[] 
 
 /** The key of the radius of a circle */
 const RADIUS_KEY = drawPropertyKey('radiusMeters');
+/** The keys of the size of an image, in pixels, its scale and the zoom it was made at */
+const IMAGE_WIDTH_KEY = drawPropertyKey('imageWidth');
+const IMAGE_HEIGHT_KEY = drawPropertyKey('imageHeight');
+const IMAGE_SCALE_KEY = drawPropertyKey('scale');
+const IMAGE_ZOOM_KEY = drawPropertyKey('createdZoom');
+/**
+ * The size of an image in pixels, its zoom and its scale, when its row holds none, as its box takes
+ * them (`shared/utils/feature-bbox.ts`)
+ */
+const IMAGE_PIXELS = 100;
+const IMAGE_ZOOM = 14;
+const IMAGE_SCALE = 1;
 
 /**
  * The rows of the target of a sketch that moves features, by the sizes of their features
- * (`drawn-bend.ts`): the rows of size `s` are `refs[starts[s]]` to `refs[starts[s + 1] - 1]`
+ * (`drawn-bend.ts`): the rows of size `s` are `refs[starts[s]]` to `refs[starts[s + 1] - 1]`,
+ * counted while the spatial index made the boxes of the types `epoch` times
  */
 interface Sizes {
   readonly starts: Int32Array;
   readonly refs: Int32Array;
+  readonly epoch: number;
 }
 
 /**
@@ -232,12 +254,30 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
   };
 
   /**
+   * How far the box of the image of a row may reach from its position, in degrees of longitude
+   * (`imageSizeOf`): half its width and its height in pixels added, times its scale, at the zoom it
+   * was made at, read from its row (no ID read)
+   */
+  const imageReachOf = (
+    reader: DrawnRows,
+    group: Parameters<DrawnRows['typeOf']>[0],
+    row: number,
+  ) => {
+    const number = (key: string) => reader.numberOf(group, row, key);
+    const width = number(IMAGE_WIDTH_KEY) || IMAGE_PIXELS;
+    const height = number(IMAGE_HEIGHT_KEY) || IMAGE_PIXELS;
+    const scale = Math.abs(number(IMAGE_SCALE_KEY) ?? IMAGE_SCALE);
+    const zoom = number(IMAGE_ZOOM_KEY) ?? IMAGE_ZOOM;
+    const pixels = ((Math.abs(width) + Math.abs(height)) / 2) * scale;
+    return pixelsToDegreesLng(pixels, 0, zoom, index.tileSize);
+  };
+
+  /**
    * The size of the feature of a row (`drawn-bend.ts`), its box written to `box` when it is read:
    * by its type for a type whose box is not that of its positions, whose box is read only when
    * `read` is true (reading it makes its feature, and reads its ID); by the box of its positions
-   * otherwise. A Circle is put by its radius (read from its row), an Image needs no widening (it
-   * is drawn from its one position moved), and a type of a calculator has no bound. Without the
-   * rows of a built-in Store, no size has a bound
+   * otherwise. A Circle is put by its radius and an Image by its size in pixels (read from its
+   * row), and a type of a calculator has no bound
    *
    * @returns The size, or -1 for a row without a box when its box is to be read
    */
@@ -248,15 +288,18 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     read: boolean,
   ): number => {
     const place = reader?.placeOf(ref);
+    // No rows of a built-in Store (no instance has another): all targets, IDs read per query
     if (!reader || !place) return SIZE_UNBOUNDED;
     const type = reader.typeOf(place.group, place.row);
     const source = index.boxSourceOf(type);
     if (source === 'calculator') return SIZE_UNBOUNDED;
     if (source === 'sized') {
       if (read && !reader.indexedBox(place.group, place.row, box)) return -1;
-      return type === 'Circle'
-        ? circleSizeOf(reader.numberOf(place.group, place.row, RADIUS_KEY))
-        : SIZE_NONE;
+      if (type === 'Circle')
+        return circleSizeOf(reader.numberOf(place.group, place.row, RADIUS_KEY));
+      return type === 'Image'
+        ? imageSizeOf(imageReachOf(reader, place.group, place.row))
+        : SIZE_UNBOUNDED;
     }
     if (!reader.indexedBox(place.group, place.row, box)) return read ? -1 : SIZE_NONE;
     return sizeOf(box);
@@ -269,13 +312,24 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
   const sizesKept = new WeakMap<object, Sizes>();
   /** How many times the sizes of a sketch were counted, for the tests */
   const work = { pointsMade: 0, sizesCounted: 0 };
+  /** The sizes of no row, and no row */
+  const noSizes: Sizes = {
+    starts: new Int32Array(SIZE_COUNT + 1),
+    refs: new Int32Array(0),
+    epoch: -1,
+  };
+  const noRows: ReadonlySet<number> = new Set();
 
-  /** The rows of the target of a sketch that moves features, by sizes: counted once (no ID read) */
-  const sizesOf = (sketch: Sketch): Sizes => {
+  /**
+   * The rows of the target of a sketch that moves features, by sizes: counted once (no ID read);
+   * and the rows it names that a change created or updated since
+   */
+  const sizesOf = (sketch: Sketch): { sizes: Sizes; since: ReadonlySet<number> } => {
     const rows = sketches.targetRows(sketch.id);
-    if (!rows) return { starts: new Int32Array(SIZE_COUNT + 1), refs: new Int32Array(0) };
+    if (!rows) return { sizes: noSizes, since: noRows };
+    const epoch = index.boxEpoch;
     const kept = sizesKept.get(rows);
-    if (kept) return kept;
+    if (kept?.epoch === epoch) return { sizes: kept, since: rows.since };
     work.sizesCounted++;
     const { refs } = rows;
     const of = new Uint8Array(refs.length);
@@ -290,9 +344,9 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     const sorted = new Int32Array(refs.length);
     const at = starts.slice(0, SIZE_COUNT);
     for (let i = 0; i < refs.length; i++) sorted[at[of[i]]++] = refs[i];
-    const sizes = { starts, refs: sorted };
+    const sizes = { starts, refs: sorted, epoch };
     sizesKept.set(rows, sizes);
-    return sizes;
+    return { sizes, since: rows.since };
   };
 
   /**
@@ -355,8 +409,14 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
         }
         continue;
       }
-      const sizes = sizesOf(sketch);
+      const { sizes, since } = sizesOf(sketch);
       const widthOf = widthsOf(operation, box, region, uniform === true);
+      /** A row of a size whose bend has no bound: a candidate */
+      const takeRow = (ref: number): void => {
+        const id = tables.getRowId(ref);
+        if (id === undefined || seen.has(id) || shaped.has(id)) return;
+        if (ofVariant(id, ref, uniform)) take(id);
+      };
       // The sizes whose bend has no bound: every feature of them; the others widen the query
       let widest = 0;
       for (let size = 0; size < SIZE_COUNT; size++) {
@@ -367,12 +427,16 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
           widest = Math.max(widest, width);
           continue;
         }
-        for (let i = starts[size]; i < starts[size + 1]; i++) {
-          if (!movesRow(refs[i])) continue;
-          const id = tables.getRowId(refs[i]);
-          if (id === undefined || seen.has(id) || shaped.has(id)) continue;
-          if (ofVariant(id, refs[i], uniform)) take(id);
-        }
+        for (let i = starts[size]; i < starts[size + 1]; i++)
+          if (movesRow(refs[i])) takeRow(refs[i]);
+      }
+      // The rows created or updated since the sizes were counted, in their sizes as they are now:
+      // a box a write made larger widens the query as much, whether the sketch moves the row or not
+      // (asking that reads its ID, and a row it does not move is not taken from the query)
+      for (const ref of since) {
+        const width = widthOf(sizeOfRow(reader, ref, scratch, false));
+        if (!Number.isNaN(width)) widest = Math.max(widest, width);
+        else if (movesRow(ref)) takeRow(ref);
       }
       const { minX, minY, maxX, maxY } = region.box;
       const rects = boxRects([minX - widest, minY - widest], [maxX + widest, maxY + widest]);
