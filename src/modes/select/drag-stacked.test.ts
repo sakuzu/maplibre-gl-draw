@@ -336,7 +336,7 @@ const EVENTS = [
   'the other sketch changes while the pointer stays',
   'the other sketch is removed',
   'the write of the other program arrives',
-  'the pointer snaps to a vertex where it is drawn',
+  'the pointer moves to where a vertex of another feature is drawn',
 ] as const;
 
 /** The move of the pointer from where it was pressed */
@@ -507,7 +507,7 @@ describe('a drag of vertices on a feature another sketch moves', () => {
               }
               break;
             }
-            case 'the pointer snaps to a vertex where it is drawn': {
+            case 'the pointer moves to where a vertex of another feature is drawn': {
               const target = ringOf(built.drawn.over(store.getFeature('q'))?.geometry)[2];
               handler.updateDrag(dragEvent(target[0], target[1], pressed));
               move = [target[0] - pressed[0], target[1] - pressed[1]];

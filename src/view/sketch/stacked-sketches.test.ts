@@ -45,9 +45,24 @@ const COMBINATIONS: readonly (readonly Kind[])[] = [
   ['update', 'placeVertices', 'transform'],
 ];
 
-/** Who adds the sketches: a drag of the select mode (with an operation of its own), or an extension */
-const ADDERS = ['drag', 'extension'] as const;
+/**
+ * Who adds the sketches: a drag of the select mode (with an operation of its own), an extension,
+ * or both on one feature (`mixed`: the sketch of the last kind put together by a drag of the select
+ * mode, the others by extensions)
+ */
+const ADDERS = ['drag', 'extension', 'mixed'] as const;
 type Adder = (typeof ADDERS)[number];
+
+/** Who adds the sketch of a kind, of the kinds put together */
+function adderOf(adder: Adder, kind: Kind, kinds: readonly Kind[]): 'drag' | 'extension' {
+  if (adder !== 'mixed') return adder;
+  return kind === kinds[kinds.length - 1] ? 'drag' : 'extension';
+}
+
+/** The ID of the sketch of a kind a drag or an extension adds (`early`: one added before) */
+function idOf(by: 'drag' | 'extension', kind: Kind, early = false): string {
+  return `${by === 'drag' ? 'maplibre-gl-draw:' : ''}${kind}${early ? '-early' : ''}`;
+}
 
 /**
  * The states of the feature: as it is, locked, its geometry written once the sketch of a kind is
@@ -252,7 +267,13 @@ const CASES: readonly Case[] = COMBINATIONS.flatMap((kinds) =>
 );
 
 /** Builds the instance of a case, with the sketches added in an order */
-function sketched(name: FeatureName, adder: Adder, state: State, marked: Kind | null) {
+function sketched(
+  name: FeatureName,
+  adder: Adder,
+  kinds: readonly Kind[],
+  state: State,
+  marked: Kind | null,
+) {
   const instance = createCountedInstance();
   instances.push(instance);
   const { draw, engine, store } = instance;
@@ -263,12 +284,13 @@ function sketched(name: FeatureName, adder: Adder, state: State, marked: Kind | 
   const inputOf_ = (kind: Kind, early: boolean): SketchInput => {
     const operationId = store.newOperationId();
     if (!early) operations.set(kind, operationId);
+    const by = adderOf(adder, kind, kinds);
     // The select mode gives the set of the rows of its features
-    const target = adder === 'drag' ? document.featureSetOf(['f']) : ['f'];
+    const target = by === 'drag' ? document.featureSetOf(['f']) : ['f'];
     return {
-      id: `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${kind}${early ? '-early' : ''}`,
+      id: idOf(by, kind, early),
       edit: editOf(kind, name, { fewer, early, target }),
-      ...(adder === 'drag' && {
+      ...(by === 'drag' && {
         drag: { operationId, rows: null },
       }),
     };
@@ -285,8 +307,7 @@ function sketched(name: FeatureName, adder: Adder, state: State, marked: Kind | 
     settle(): void {
       if (state === 'locked') draw.features.update('f', { locked: true });
       if (marked) {
-        const id = `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${marked}`;
-        engine.sketches.markBeingWritten(id);
+        engine.sketches.markBeingWritten(idOf(adderOf(adder, marked, kinds), marked));
         // The write of its own operation, as a part of the write of the drag (any for another)
         store.transact(
           () => document.updateFeature('f', { geometry: geometryOf(name, true) }),
@@ -316,7 +337,7 @@ describe('sketches of several kinds on one feature', () => {
             written: marked !== null,
           });
           for (const order of orders(kinds)) {
-            const scene = sketched(name, adder, state, marked);
+            const scene = sketched(name, adder, kinds, state, marked);
             scene.add(order);
             scene.settle();
             const drawn = drawnOf(scene.instance);
@@ -361,18 +382,19 @@ describe('the looks of sketches of several kinds on one feature', () => {
           });
           const document = engine.context.store;
           for (const kind of order) {
+            const by = adderOf(adder, kind, kinds);
             const edit = editOf(kind, 'polygon', {
               fewer: false,
-              target: adder === 'drag' ? document.featureSetOf(['f']) : ['f'],
+              target: by === 'drag' ? document.featureSetOf(['f']) : ['f'],
             });
             engine.sketches.put({
-              id: `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${kind}`,
+              id: idOf(by, kind),
               edit:
                 edit.kind === 'update'
                   ? { ...edit, patch: { ...edit.patch, style: PATCH_LOOK } }
                   : edit,
               style: LOOKS[kind],
-              ...(adder === 'drag' && {
+              ...(by === 'drag' && {
                 drag: { operationId: store.newOperationId(), rows: null },
               }),
             });
@@ -390,18 +412,21 @@ describe('the looks of sketches of several kinds on one feature', () => {
           // The same number while the looks are kept, a sketch added again with the same looks
           // in new objects included
           const first = order[0];
+          const firstBy = adderOf(adder, first, kinds);
           const again = editOf(first, 'polygon', {
             fewer: false,
-            target: adder === 'drag' ? document.featureSetOf(['f']) : ['f'],
+            target: firstBy === 'drag' ? document.featureSetOf(['f']) : ['f'],
           });
           engine.sketches.put({
-            id: `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${first}`,
+            id: idOf(firstBy, first),
             edit:
               again.kind === 'update'
                 ? { ...again, patch: { ...again.patch, style: { ...PATCH_LOOK } } }
                 : again,
             style: { ...LOOKS[first] },
-            ...(adder === 'drag' && { drag: { operationId: store.newOperationId(), rows: null } }),
+            ...(firstBy === 'drag' && {
+              drag: { operationId: store.newOperationId(), rows: null },
+            }),
           });
           const after = reader.styleNumberOf(place.group, place.row);
           expect(after, what).toBe(number);
