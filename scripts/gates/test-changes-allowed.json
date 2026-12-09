@@ -1329,7 +1329,12 @@
     {
       "path": "src/snapping/indicator.test.ts",
       "change": "CHANGES 188 (ctx.snap asks the snapping service without keeping the result, so query is no longer optional: the stand-in service gains query; the assertions do not change)",
-      "unit": "the hit test and the snapping moved to the context of every extension (C6-6, step 10.6)"
+      "unit": "the hit test and the snapping moved to the context of every extension"
+    },
+    {
+      "path": "src/api/impl/extensions.test.ts",
+      "change": "CHANGES 188 (ctx.snap asks the snapping service without keeping the result: the test of the kind a snap provider gives sees that snap.changed is not sent, instead of the kind it carried)",
+      "unit": "the hit test and the snapping moved to the context of every extension"
     }
   ]
 }

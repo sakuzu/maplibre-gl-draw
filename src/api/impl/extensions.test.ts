@@ -798,7 +798,8 @@ describe('the providers and the cursor of a mode', () => {
     const result = ctx.snap([x, y]);
     expect(result.lngLat).toEqual([1, 1]);
     expect(result.target).toMatchObject({ kind: 'grid-node', description: 'grid' });
-    expect(changes).toContain('grid-node');
+    // ctx.snap only asks: the snapping result, and so snap.changed, stay as they were
+    expect(changes).toEqual([]);
   });
 
   it('goes back to the cursor the mode set when it was entered, and takes it back on leaving', () => {
