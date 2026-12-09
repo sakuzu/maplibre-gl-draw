@@ -92,6 +92,12 @@ export interface HeldTarget {
   readonly set: IdSet;
   /** The features of the set left out (null for none) */
   readonly except: IdSet | null;
+  /**
+   * Whether the set names its features by their rows, a set of rows the document made (the set a
+   * drag of the select mode gives, the rows of `{ layerIds }`, the rows a write wrote): read by the
+   * references of its rows then; by its IDs otherwise (false when left out)
+   */
+  readonly byRows?: boolean;
 }
 
 /**
@@ -557,10 +563,14 @@ export class Sketches {
     const targets: HeldTarget[] =
       before.set !== after.set
         ? [
-            { set: before.set, except: null },
-            { set: after.set, except: null },
+            { set: before.set, except: null, byRows: before.byRows },
+            { set: after.set, except: null, byRows: after.byRows },
           ]
-        : [exceptBefore === entry.except ? after : { set: after.set, except: null }];
+        : [
+            exceptBefore === entry.except
+              ? after
+              : { set: after.set, except: null, byRows: after.byRows },
+          ];
     this.#changed(targets, what, reshaped);
     return sketch;
   }
@@ -648,7 +658,7 @@ export class Sketches {
       // The rows written are drawn as the document holds them, or by the sketch before: the change
       // tells their shapes, and their looks and states are told here
       this.#changed(
-        [{ set: this.#deps.setOfRows(Int32Array.from(written)), except: null }],
+        [{ set: this.#deps.setOfRows(Int32Array.from(written)), except: null, byRows: true }],
         over,
         false,
       );
@@ -942,6 +952,7 @@ export class Sketches {
     return {
       set: entry.set,
       except: eitherOf(entry.except, entry.written.size === 0 ? null : entry.writtenSet),
+      byRows: entry.member !== null,
     };
   }
 

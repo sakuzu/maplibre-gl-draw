@@ -454,13 +454,13 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       drape.invalidate();
     };
     /**
-     * The targets a sketch or a lock changed the drawing of, read as sets: a set of rows by the
-     * references of its rows (no ID listed), another by its IDs, each the smaller of it and what
-     * is kept
+     * The targets a sketch or a lock changed the drawing of, read as sets: a set the sketches name
+     * by its rows by the references of its rows (no ID listed), another by its IDs (a feature made
+     * again with an ID of the set is one of it), each the smaller of it and what is kept
      */
     const targetsChanged = (targets: readonly HeldTarget[]): void => {
-      for (const { set } of targets) {
-        const refs = store.rowMembershipOf(set) ? store.rowsOfFeatureSet(set) : null;
+      for (const { set, byRows } of targets) {
+        const refs = byRows && store.rowMembershipOf(set) ? store.rowsOfFeatureSet(set) : null;
         renderScope.earcut.deleteIn(set, refs);
         terrainContext.fillCache.deleteIn(set, refs);
       }

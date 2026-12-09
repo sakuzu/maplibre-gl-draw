@@ -657,6 +657,29 @@ describe('the rows the sketches name', () => {
     expect(sketches.drawnEditOf('a', 8)).toEqual({ kind: 'transform', operation: move(1) });
   });
 
+  it('tell a set of rows as named by its rows only for a drag of the select mode', () => {
+    const set = makeIdSet(['a', 'b']);
+    const other = makeIdSet(['a']);
+    const sketches = testSketches({
+      rowMembership: (ids) => (ids === set || ids === other ? () => true : null),
+    });
+    const told: boolean[] = [];
+    sketches.subscribe((targets) => {
+      for (const target of targets) told.push(target.byRows === true);
+    });
+    sketches.put({
+      id: 'drag',
+      edit: { kind: 'transform', target: set, operation: move(1) },
+      drag: { operationId: 1, rows: null },
+    });
+    sketches.put({
+      id: 'extension',
+      edit: { kind: 'transform', target: other, operation: move(1) },
+    });
+    expect(told).toEqual([true, false]);
+    expect(sketches.held().map((target) => target.byRows)).toEqual([true, false]);
+  });
+
   it('read again a row a restore brings back after more rows were deleted than are kept', () => {
     const { refs, reads, sketches, change } = overRows({ a: 3, b: 5 });
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
