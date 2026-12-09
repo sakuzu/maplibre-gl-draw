@@ -187,7 +187,7 @@ interface Stretch {
 }
 
 /** A translation and a rotation keep the lengths and the great circles */
-const RIGID: Stretch = { sigma: 1, lambda: 1, bend: 0 };
+const RIGID: Stretch = Object.freeze({ sigma: 1, lambda: 1, bend: 0 });
 
 /** How a scaling stretches and bends (null where it has no bound) */
 function stretchOf(
