@@ -1,0 +1,300 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Where a box of the screen comes from, before the move of a sketch: the box written back by the
+ * inverse of the built-in computation, so that the features a move draws in a box are found in
+ * the spatial index of the document where they are held (`drawn-hits.ts`)
+ *
+ * The built-in computation (`shared/math/enu-transform.ts`) moves positions in the earth-centred
+ * coordinates and the east, north and up frame of a point, not as a shift of longitudes and
+ * latitudes, so its inverse is not one of its operations. The inverse of a position starts from
+ * the opposite operation (a move from `to` back to `from`, a rotation by the opposite angle about
+ * the same center, a scaling by the inverse factors about the same center), and is then corrected
+ * by the computation itself: the position is moved, and the difference between where it lands and
+ * the position given is added to it, three times. Its error is then that of the floating point.
+ *
+ * A box is written back by its outline: points along its four sides, each written back, and the
+ * ring they make (`InverseRegion`). The ring is followed across the ±180 degree meridian (each
+ * longitude the nearest to the one before), and its box is split there as a box of the selection
+ * is (`shared/utils/box-rects.ts`). Between two points the outline written back may bend away from
+ * the straight line: the most it bends between the points of a ring twice as coarse is measured,
+ * and is the margin the ring is widened by, with a small constant for the floating point. A box
+ * whose outline, written back, goes round a pole or comes beyond 85 degrees of latitude has no
+ * region (null): what reads it takes every feature the sketch names then.
+ *
+ * @internal
+ */
+
+import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
+import type { TransformOperation } from '../../shared/types/model.js';
+import { boxRects } from '../../shared/utils/box-rects.js';
+import type { BoundingBox } from '../../store/types.js';
+
+/** The latitude beyond which a box written back has no region */
+const POLE_LATITUDE = 85;
+/** The number of steps of each side of a box, in the ring written back */
+const SIDE_STEPS = 16;
+/** How many times a position written back is corrected by the computation */
+const CORRECTIONS = 3;
+/**
+ * The margin of a ring for the floating point, in degrees: far above the error of a position
+ * written back (about 1e-12 degrees), far below a pixel at any zoom the map shows
+ */
+const MARGIN_DEGREES = 1e-9;
+
+/**
+ * A box of the screen written back by the inverse of a move: the ring of its outline, the margin
+ * the ring is widened by, and the boxes of the spatial index that hold the ring and its margin
+ *
+ * @internal
+ */
+export interface InverseRegion {
+  /** The longitudes and the latitudes of the ring, one pair after the other, in order */
+  readonly ring: Float64Array;
+  /** How far the ring is widened, in degrees */
+  readonly margin: number;
+  /** The box of the ring and its margin, in the longitudes the ring is followed in */
+  readonly box: BoundingBox;
+  /** The parts of that box within [-180, 180], and the box itself when it goes beyond */
+  readonly rects: readonly BoundingBox[];
+}
+
+/** The opposite of an operation: the start of its inverse */
+function oppositeOf(operation: TransformOperation): TransformOperation {
+  switch (operation.kind) {
+    case 'translate':
+      return { kind: 'translate', from: operation.to, to: operation.from };
+    case 'rotate':
+      return {
+        kind: 'rotate',
+        center: operation.center,
+        counterclockwiseDegrees: -operation.counterclockwiseDegrees,
+      };
+    case 'scale':
+      return {
+        kind: 'scale',
+        center: operation.center,
+        eastFactor: 1 / operation.eastFactor,
+        northFactor: 1 / operation.northFactor,
+        sizeFactor: 1 / operation.sizeFactor,
+      };
+  }
+}
+
+/**
+ * Positions moved by an operation with the built-in computation, as the positions of one feature
+ *
+ * @param positions - Longitudes and latitudes, one pair after the other
+ * @param uniform - Whether the feature keeps its shape (a scaling moves it by `sizeFactor`)
+ * @internal
+ */
+export function movedPositions(
+  operation: TransformOperation,
+  positions: Float64Array,
+  uniform: boolean,
+): Float64Array {
+  const output = new Float64Array(positions.length);
+  applyBuiltInTransform(
+    operation,
+    {
+      operationId: 0,
+      featureCount: 1,
+      coordinates: positions,
+      valuesPerPosition: 2,
+      positionStarts: Int32Array.of(0, positions.length / 2),
+      rotationDegrees: null,
+      bearingDegrees: null,
+      size: null,
+      isScaledUniformly: uniform ? Uint8Array.of(1) : null,
+    },
+    { coordinates: output, rotationDegrees: null, bearingDegrees: null, size: null },
+  );
+  return output;
+}
+
+/** A difference of longitudes within [-180, 180] */
+function lngDifference(a: number, b: number): number {
+  const d = a - b;
+  return d - 360 * Math.round(d / 360);
+}
+
+/**
+ * The positions an operation moves to the positions given (its inverse), each corrected by the
+ * computation `CORRECTIONS` times
+ *
+ * @internal
+ */
+export function inversePositions(
+  operation: TransformOperation,
+  positions: Float64Array,
+  uniform: boolean,
+): Float64Array {
+  const back = movedPositions(oppositeOf(operation), positions, uniform);
+  for (let pass = 0; pass < CORRECTIONS; pass++) {
+    const moved = movedPositions(operation, back, uniform);
+    for (let i = 0; i < back.length; i += 2) {
+      back[i] += lngDifference(positions[i], moved[i]);
+      back[i + 1] = Math.max(-90, Math.min(90, back[i + 1] + positions[i + 1] - moved[i + 1]));
+    }
+  }
+  return back;
+}
+
+/** The outline of a box: `SIDE_STEPS` points along each side, counterclockwise from its corner */
+function outlineOf(box: BoundingBox): Float64Array {
+  const ring = new Float64Array(SIDE_STEPS * 8);
+  const corners = [
+    [box.minX, box.minY],
+    [box.maxX, box.minY],
+    [box.maxX, box.maxY],
+    [box.minX, box.maxY],
+  ];
+  let at = 0;
+  for (let side = 0; side < 4; side++) {
+    const [x0, y0] = corners[side];
+    const [x1, y1] = corners[(side + 1) % 4];
+    for (let step = 0; step < SIDE_STEPS; step++) {
+      const t = step / SIDE_STEPS;
+      ring[at++] = x0 + (x1 - x0) * t;
+      ring[at++] = y0 + (y1 - y0) * t;
+    }
+  }
+  return ring;
+}
+
+/** The distance of a point from the middle of two others, in degrees (longitudes as they are) */
+function bendOf(ring: Float64Array, before: number, at: number, after: number): number {
+  const midX = (ring[before * 2] + ring[after * 2]) / 2;
+  const midY = (ring[before * 2 + 1] + ring[after * 2 + 1]) / 2;
+  return Math.hypot(ring[at * 2] - midX, ring[at * 2 + 1] - midY);
+}
+
+/**
+ * A box of the screen written back by the inverse of an operation (see the module); null when the
+ * box or its outline written back comes beyond `POLE_LATITUDE`, or the outline goes round a pole
+ *
+ * @param uniform - Whether it is written back for the features that keep their shape
+ * @internal
+ */
+export function inverseRegion(
+  operation: TransformOperation,
+  box: BoundingBox,
+  uniform: boolean,
+): InverseRegion | null {
+  if (Math.max(Math.abs(box.minY), Math.abs(box.maxY)) > POLE_LATITUDE) return null;
+  const ring = inversePositions(operation, outlineOf(box), uniform);
+  const count = ring.length / 2;
+  // Followed across the ±180 degree meridian: each longitude the nearest to the one before
+  for (let i = 1; i < count; i++) {
+    ring[i * 2] = ring[(i - 1) * 2] + lngDifference(ring[i * 2], ring[(i - 1) * 2]);
+  }
+  // Back to the first point: a ring that goes round a pole comes back a turn away
+  if (Math.abs(ring[(count - 1) * 2] + lngDifference(ring[0], ring[(count - 1) * 2]) - ring[0]) > 1)
+    return null;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let bend = 0;
+  for (let i = 0; i < count; i++) {
+    const x = ring[i * 2];
+    const y = ring[i * 2 + 1];
+    if (Math.abs(y) > POLE_LATITUDE) return null;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+    // How far the outline bends between the points of a ring twice as coarse
+    if (i % 2 === 1) bend = Math.max(bend, bendOf(ring, i - 1, i, (i + 1) % count));
+  }
+  const margin = bend + MARGIN_DEGREES;
+  const grown: BoundingBox = {
+    minX: minX - margin,
+    minY: minY - margin,
+    maxX: maxX + margin,
+    maxY: maxY + margin,
+  };
+  const rects = boxRects([grown.minX, grown.minY], [grown.maxX, grown.maxY]);
+  return { ring, margin, box: grown, rects };
+}
+
+/** Whether a point is inside a ring (the even-odd rule) */
+function inside(ring: Float64Array, x: number, y: number): boolean {
+  let within = false;
+  const count = ring.length / 2;
+  for (let i = 0, j = count - 1; i < count; j = i++) {
+    const xi = ring[i * 2];
+    const yi = ring[i * 2 + 1];
+    const xj = ring[j * 2];
+    const yj = ring[j * 2 + 1];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) within = !within;
+  }
+  return within;
+}
+
+/** Whether a segment meets a box (the box closed) */
+function segmentMeets(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): boolean {
+  // Clipped to the box along the segment (Liang and Barsky)
+  let low = 0;
+  let high = 1;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const sides: [number, number][] = [
+    [-dx, x0 - minX],
+    [dx, maxX - x0],
+    [-dy, y0 - minY],
+    [dy, maxY - y0],
+  ];
+  for (const [p, q] of sides) {
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) low = Math.max(low, t);
+    else high = Math.min(high, t);
+    if (low > high) return false;
+  }
+  return true;
+}
+
+/** Whether a box, in the longitudes of a ring, meets the ring and what it holds, widened */
+function meetsAt(region: InverseRegion, box: Float64Array, shift: number): boolean {
+  const { ring, margin } = region;
+  const minX = box[0] + shift - margin;
+  const minY = box[1] - margin;
+  const maxX = box[2] + shift + margin;
+  const maxY = box[3] + margin;
+  if (maxX < region.box.minX || minX > region.box.maxX) return false;
+  if (maxY < region.box.minY || minY > region.box.maxY) return false;
+  if (inside(ring, minX, minY)) return true;
+  const count = ring.length / 2;
+  for (let i = 0, j = count - 1; i < count; j = i++) {
+    const x0 = ring[j * 2];
+    const y0 = ring[j * 2 + 1];
+    const x1 = ring[i * 2];
+    const y1 = ring[i * 2 + 1];
+    if (segmentMeets(x0, y0, x1, y1, minX, minY, maxX, maxY)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a box of the spatial index, `[minX, minY, maxX, maxY]`, meets a region: the ring widened
+ * by its margin, or what it holds, the box taken a turn east or west too
+ *
+ * @internal
+ */
+export function regionMeets(region: InverseRegion, box: Float64Array): boolean {
+  return meetsAt(region, box, 0) || meetsAt(region, box, 360) || meetsAt(region, box, -360);
+}
