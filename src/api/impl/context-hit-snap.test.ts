@@ -7,8 +7,8 @@
  *
  * - The context of a mode, the context of a plugin, and the context of that plugin read from the
  *   `onDrag` of a handle it added, while the handle is dragged, give one answer for one point
- * - The context of a plugin removed hits nothing and snaps to nothing (the point as it is), and
- *   does not throw
+ * - The context of a plugin removed, and that of a mode left and removed, hit nothing and snap to
+ *   nothing (the point as it is), and do not throw
  * - A hit leaves out the features `excludeIds` names and their companions, and hits what lies
  *   under them; with `datasets: false` it hits no row of a dataset but the feature under it
  * - A snap asked through a context changes neither the mark of the snap nor `snap.changed`
@@ -233,6 +233,36 @@ describe('the contexts of a mode, a plugin and a plugin removed', () => {
     }
     // The context of the mode still answers
     expect(contexts.mode().hitTest(pointOf([-0.5, 0]))?.featureId).toBe('a');
+  });
+
+  it('hits nothing and snaps to nothing once the mode is left and removed, and does not throw', () => {
+    const contexts = scene();
+    const { draw } = contexts.instance;
+    const mode = contexts.mode();
+    expect(mode.hitTest(pointOf([-0.5, 0]))?.featureId).toBe('a');
+    expect(mode.snap(pointOf([-0.598, 0.098])).target?.featureId).toBe('a');
+    /** The context of the mode kept, asked at every probe */
+    const expectNothing = () => {
+      for (const at of PROBES) {
+        let hit: Hit | null | undefined;
+        let snap: SnapResult | undefined;
+        expect(() => {
+          hit = mode.hitTest(pointOf(at), { tolerancePx: 4 });
+          snap = mode.snap(pointOf(at));
+        }).not.toThrow();
+        expect(hit).toBeNull();
+        // The point as it is, and nothing snapped to
+        expect(Object.keys(snap ?? {})).toEqual(['lngLat']);
+        expect(snap?.lngLat[0]).toBeCloseTo(at[0], 9);
+        expect(snap?.lngLat[1]).toBeCloseTo(at[1], 9);
+      }
+    };
+    draw.setMode('select');
+    expectNothing();
+    draw.extensions.modes.remove('probe');
+    expectNothing();
+    // The context of the plugin still answers
+    expect(contexts.plugin().hitTest(pointOf([-0.5, 0]))?.featureId).toBe('a');
   });
 });
 

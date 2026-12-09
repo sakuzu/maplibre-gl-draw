@@ -333,8 +333,8 @@ export function createSubscriptions(): Subscriptions {
  * Builds the part every context of an extension has
  *
  * @param subscriptions - Where the subscriptions of the extension are kept
- * @param isRemoved - Whether the extension was removed: its hit test then hits nothing, and its
- *   snap gives the point as it is (never removed when omitted)
+ * @param isRemoved - Whether the extension was removed (a mode: left or removed): its hit test
+ *   then hits nothing, and its snap gives the point as it is (never removed when omitted)
  * @internal
  */
 export function createExtensionContext(
@@ -498,7 +498,10 @@ export interface ModeContextHandle {
    * which `cursor.reset` goes back to
    */
   entering(run: () => void): void;
-  /** Ends the subscriptions of the mode and takes back the cursor it set */
+  /**
+   * Ends the subscriptions of the mode and takes back the cursor it set; its context then hits
+   * nothing and snaps to nothing (the point as it is)
+   */
   dispose(): void;
 }
 
@@ -514,7 +517,9 @@ export function createModeContext(
 ): ModeContextHandle {
   const { store, map } = services;
   const subscriptions = createSubscriptions();
-  const base = createExtensionContext(services, screen, subscriptions);
+  /** Whether the mode was left or removed: its context then hits nothing and snaps to nothing */
+  let disposed = false;
+  const base = createExtensionContext(services, screen, subscriptions, () => disposed);
   /** The ID the shape being drawn will have once it is committed */
   let pendingId: string | null = null;
   /** The cursor the mode set while it was entered, which `cursor.reset` goes back to */
@@ -639,6 +644,7 @@ export function createModeContext(
       }
     },
     dispose() {
+      disposed = true;
       subscriptions.endAll();
       if (cursorSet) map.getCanvas().style.cursor = '';
       cursorSet = false;
