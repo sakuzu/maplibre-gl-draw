@@ -13,9 +13,14 @@
  * through `draw.sketches` alike, in one order.
  *
  * - The sketches are kept in the order they were added. A sketch added again with its own ID
- *   takes the place of the one before, and keeps its place in that order. When two name the same
- *   feature, the one added last is applied to it. A feature a sketch leaves out (`exceptIds`) is
- *   drawn by the one before that names it, or as the document holds it.
+ *   takes the place of the one before, and keeps its place in that order. When several name the
+ *   same feature, one of each kind is applied to it (`DrawnEdit`): of the sketches of a kind, the
+ *   one added last that names it. A feature a sketch leaves out (`exceptIds`) is drawn by the one
+ *   of its kind before that names it, or as the document holds it. The kinds are applied in one
+ *   order, whatever the order they were added in: the patch, then the vertices placed, then the
+ *   move (`sketch-kinds.ts` applies them). A feature one sketch alone names reads that sketch
+ *   alone, as it would if no other sketch were shown: the work of the kinds put together is that
+ *   of the features named by sketches of several kinds.
  * - The features are held as one set (`HeldTarget`): the set given, a set of the IDs of an array
  *   given, or a set of the rows of layers. The rows of `{ layerIds }` are read once, when a sketch
  *   of this ID is first added with those layers (`SketchesDeps.captureLayers`); the drag of the
@@ -36,19 +41,25 @@
  *   taken again by another feature is read so too). Those rows are kept up to `ROWS_KEPT` (see
  *   there for what is read again past it). Nothing else of the document is read here.
  * - Once a sketch is marked as being written, a feature whose shape a change of the document
- *   wrote is drawn as the document holds it, so that it neither moves twice nor goes back while
- *   the parts of the write arrive: for a sketch of a drag, the features the changes of its
- *   operation updated; for another, the features any change updated whose geometry or a field its
- *   type moves it wrote (`noteChange`). A sketch added again still marked keeps what was written;
- *   unmarked, it forgets it. A change that replaces the document, or deletes a feature, takes it
- *   out of what was written.
+ *   wrote is drawn without that sketch, so that it neither moves twice nor goes back while the
+ *   parts of the write arrive: for a sketch of a drag, the features the changes of its operation
+ *   updated; for another, the features any change updated whose geometry or a field its type moves
+ *   it wrote (`noteChange`). The sketches of the other kinds that name it are still applied, and a
+ *   sketch of its kind added before it is not applied in its place. A sketch added again still
+ *   marked keeps what was written; unmarked, it forgets it. A change that replaces the document,
+ *   or deletes a feature, takes it out of what was written.
  *
  * - A sketch of vertices places vertices of features (`placeVertices`): its features are those
- *   its placements name. When the sketch added last that names a feature places vertices, every
- *   placement of the sketches of vertices that name it is applied (for one vertex, the one added
- *   last), whatever sketches they come from.
+ *   its placements name. Every placement of the sketches of vertices that name a feature is
+ *   applied (for one vertex, the one added last), whatever sketches they come from; a sketch of
+ *   vertices whose write wrote the feature places none of its vertices, nor lets one added before
+ *   it place them. No vertex is placed on a feature the patch applied to it gives a geometry: the
+ *   vertices are named on the geometry the document holds.
  * - A sketch of a patch draws one feature with a patch put over it (`update`), as
  *   `features.update` would write it, on the feature the document holds at every draw.
+ * - The looks of the sketches applied to a feature are put over it in the order of their kinds
+ *   (the patch, the vertices placed, the move), and in the order they were added within a kind
+ *   (`overlaysOf`): one list per set of sketches put together, kept while their looks are kept.
  *
  * The listeners are told the targets whose drawing changed (`HeldTarget`: the sets themselves, so
  * that a listener reads the rows of a set of rows without an ID read), each time a sketch is
@@ -101,15 +112,42 @@ export interface HeldTarget {
 }
 
 /**
- * How a feature is drawn: moved by the operation of a sketch, with vertices placed by the
- * sketches of vertices, or with the patch of a sketch put over it
+ * How a feature is drawn: one of each kind of sketch that names it, applied in this order (the
+ * patch put over the feature the document holds, then the vertices placed, then the move over all
+ * of it), a kind that does not apply left out
  *
  * @internal
  */
-export type DrawnEdit =
-  | { readonly kind: 'transform'; readonly operation: TransformOperation }
-  | { readonly kind: 'placeVertices'; readonly places: readonly VertexPlace[] }
-  | { readonly kind: 'update'; readonly patch: FeaturePatch };
+export interface DrawnEdit {
+  /** The patch of the sketch of a patch applied to it */
+  readonly update?: FeaturePatch;
+  /** The vertices placed by the sketches of vertices applied to it */
+  readonly places?: readonly VertexPlace[];
+  /** The operation of the sketch that moves it applied to it */
+  readonly transform?: TransformOperation;
+}
+
+/**
+ * The sketches applied to a feature, one of each kind (every sketch of vertices that places a
+ * vertex of it), and the sketches of vertices that name it in the order they were added, those
+ * whose write wrote it included (they keep the sketches before from placing the vertices they
+ * place)
+ */
+interface Drawing {
+  readonly update: Entry | null;
+  readonly transform: Entry | null;
+  /** The sketches of vertices that name it, in the order they were added (none: empty) */
+  readonly placing: readonly { readonly entry: Entry; readonly wrote: boolean }[];
+}
+
+/** The looks of several sketches put together, and the looks of each it was made of */
+interface StackedOverlays {
+  /** The IDs of the sketches, in the order their looks are put */
+  readonly ids: readonly string[];
+  /** The looks of each, as they were when the list was made */
+  readonly parts: readonly StyleOverlays[];
+  readonly list: StyleOverlays;
+}
 
 /**
  * That a drag of the select mode added a sketch: the number of the operation that writes it, and,
@@ -366,6 +404,12 @@ const ROWS_KEPT = 4_096;
 /** No look put over a feature */
 const NO_OVERLAYS: StyleOverlays = Object.freeze([]);
 
+/** No sketch of vertices that names a feature */
+const NO_PLACING: Drawing['placing'] = Object.freeze([]);
+
+type TransformEdit = Extract<SketchEdit, { kind: 'transform' }>;
+type UpdateEdit = Extract<SketchEdit, { kind: 'update' }>;
+
 /**
  * The looks a sketch puts over its features, in order: those of its patch, then its own (the
  * list before when they hold the same values)
@@ -424,6 +468,8 @@ export class Sketches {
   #whatAny = 0;
   /** Whether any sketch shown may draw shapes of another number of positions */
   #reshapesAny = false;
+  /** The looks of sketches put together over a feature, by the IDs of the sketches */
+  readonly #stacked = new Map<string, StackedOverlays>();
 
   constructor(deps: SketchesDeps) {
     this.#deps = deps;
@@ -769,110 +815,197 @@ export class Sketches {
   }
 
   /**
-   * The operation a feature is drawn with: that of the sketch added last that names it, null when
-   * none does or when the write of that sketch wrote its shape
+   * The operation a feature is drawn with: that of the sketch that moves it added last that names
+   * it, null when none does or when the write of that sketch wrote its shape
    *
    * @param ref - The reference of its row, when the caller has it (read from the ID otherwise)
    */
   transformOf(featureId: string, ref?: number): TransformOperation | null {
-    const edit = this.#editOf(featureId, ref);
-    return edit?.kind === 'transform' ? edit.operation : null;
+    const transform = this.#drawing(featureId, ref)?.transform;
+    return transform ? (transform.sketch.edit as TransformEdit).operation : null;
   }
 
   /**
    * The vertices of a feature placed: those of every sketch of vertices that names it (for one
-   * vertex, that of the sketch added last), when the sketch added last that names it is a sketch
-   * of vertices; null when it is not, when none names it, or when the write of that sketch wrote
-   * its shape
+   * vertex, that of the sketch added last; none of a sketch whose write wrote it, nor of a sketch
+   * before it for the vertices it places); null when none is placed, and when the patch applied to
+   * it gives a geometry
    */
   placesOf(featureId: string, ref?: number): readonly VertexPlace[] | null {
-    const edit = this.#editOf(featureId, ref);
-    return edit?.kind === 'placeVertices' ? this.#placesOf(featureId, ref) : null;
+    const drawing = this.#drawing(featureId, ref);
+    return drawing ? this.#placesOf(featureId, drawing) : null;
   }
 
   /**
-   * How a feature is drawn: the operation of the sketch added last that names it (`transformOf`),
-   * the vertices placed (`placesOf`), or the patch of that sketch; null when none names it, or
-   * when the write of that sketch wrote it
+   * How a feature is drawn: the patch, the vertices placed (`placesOf`) and the operation
+   * (`transformOf`) applied to it, one of each kind; null when none applies
    */
   drawnEditOf(featureId: string, ref?: number): DrawnEdit | null {
-    const edit = this.#editOf(featureId, ref);
-    return edit && kindOf(edit).drawnEdit(edit, () => this.#placesOf(featureId, ref));
+    const drawing = this.#drawing(featureId, ref);
+    if (!drawing) return null;
+    const { update, transform } = drawing;
+    const places = this.#placesOf(featureId, drawing);
+    if (!update && !transform) return places ? { places } : null;
+    return {
+      ...(update && { update: (update.sketch.edit as UpdateEdit).patch }),
+      ...(places && { places }),
+      ...(transform && { transform: (transform.sketch.edit as TransformEdit).operation }),
+    };
   }
 
   /**
-   * The looks the sketch a feature is drawn with puts over it (`drawnEditOf`), in order: none
-   * when it gives none, when none names it, or when its write wrote it
+   * The looks the sketches applied to a feature put over it, in order (`drawnEditOf`): those of
+   * the sketch of a patch, of the sketches of vertices in the order they were added, then of the
+   * sketch that moves it; the list of a sketch itself when one alone gives looks, one list per set
+   * of sketches otherwise, kept while their looks are kept; none when none gives any
    */
   overlaysOf(featureId: string, ref?: number): StyleOverlays {
-    return this.#drawing(featureId, ref)?.overlays ?? NO_OVERLAYS;
+    const drawing = this.#drawing(featureId, ref);
+    if (!drawing) return NO_OVERLAYS;
+    const giving = this.#applied(featureId, drawing).filter((entry) => entry.overlays.length > 0);
+    if (giving.length === 0) return NO_OVERLAYS;
+    if (giving.length === 1) return giving[0].overlays;
+    const ids = giving.map((entry) => entry.sketch.id);
+    const key = ids.join('\u0000');
+    const known = this.#stacked.get(key);
+    if (known?.parts.every((part, i) => part === giving[i].overlays)) return known.list;
+    const parts = giving.map((entry) => entry.overlays);
+    const list = Object.freeze(parts.flat());
+    this.#stacked.set(key, { ids, parts, list });
+    return list;
   }
 
   /**
-   * The look of its own the sketch a feature is drawn with puts over it (`drawnEditOf`): undefined
-   * when it gives none, when none names it, or when its write wrote it
+   * The looks of their own the sketches applied to a feature put over it (`drawnEditOf`), in the
+   * order of `overlaysOf`, merged (a key given as undefined kept): undefined when none gives one,
+   * the look of a sketch itself when one alone gives one
    */
   styleOf(featureId: string, ref?: number): Readonly<Partial<FeatureStyle>> | undefined {
-    return this.#drawing(featureId, ref)?.sketch.style;
-  }
-
-  /** The looks the sketches put over their features, each list once */
-  *overlays(): IterableIterator<StyleOverlays> {
-    for (const entry of this.#entries) if (entry.overlays.length > 0) yield entry.overlays;
-  }
-
-  /** The vertices of a feature placed by every sketch of vertices that names it */
-  #placesOf(featureId: string, ref: number | undefined): readonly VertexPlace[] {
-    let out: VertexPlace[] | null = null;
-    let only: readonly VertexPlace[] | null = null;
-    for (const entry of this.#entries) {
-      const places = entry.places?.get(featureId);
-      if (!places || this.#wrote(entry, featureId, ref)) continue;
-      if (!only) {
-        only = places;
-        continue;
-      }
-      out ??= only.slice();
-      for (const place of places) {
-        const at = out.findIndex((other) => samePlace(other, place));
-        if (at >= 0) out.splice(at, 1);
-        out.push(place);
-      }
+    const drawing = this.#drawing(featureId, ref);
+    if (!drawing) return undefined;
+    let style: Readonly<Partial<FeatureStyle>> | undefined;
+    for (const entry of this.#applied(featureId, drawing)) {
+      const own = entry.sketch.style;
+      // A key a later look gives as undefined stays, so that it removes the key of the document
+      if (own) style = style ? { ...style, ...own } : own;
     }
-    return out ?? only ?? [];
+    return style;
   }
 
   /**
-   * Whether a sketch draws a feature: one names it, and the write of the sketch added last that
-   * names it did not write its shape
+   * The looks the sketches put over their features, each list once: those of each sketch, and those
+   * of the sketches put together that are kept (a list made of looks no longer shown is let go of)
+   */
+  *overlays(): IterableIterator<StyleOverlays> {
+    for (const entry of this.#entries) if (entry.overlays.length > 0) yield entry.overlays;
+    for (const [key, stacked] of this.#stacked) {
+      const current = stacked.ids.every(
+        (id, i) => this.#entryOf(id)?.overlays === stacked.parts[i],
+      );
+      if (current) yield stacked.list;
+      else this.#stacked.delete(key);
+    }
+  }
+
+  /**
+   * The sketches applied to a feature, in the order of their kinds (the patch, the vertices placed,
+   * the move) and within a kind in the order they were added: those of vertices whose write did
+   * not write it, unless the patch gives a geometry
+   */
+  #applied(featureId: string, drawing: Drawing): Entry[] {
+    const out: Entry[] = [];
+    if (drawing.update) out.push(drawing.update);
+    if (this.#placesOf(featureId, drawing)) {
+      for (const { entry, wrote } of drawing.placing) if (!wrote) out.push(entry);
+    }
+    if (drawing.transform) out.push(drawing.transform);
+    return out;
+  }
+
+  /**
+   * The vertices of a feature placed by the sketches of vertices that name it, in the order they
+   * were added (for one vertex, that of the sketch added last): a sketch whose write wrote the
+   * feature places none, and takes the vertices it places from the sketches before it. The list of
+   * the sketch itself when one alone names it; null when none is placed, and when the patch applied
+   * to it gives a geometry (the vertices are named on the geometry the document holds)
+   */
+  #placesOf(featureId: string, drawing: Drawing): readonly VertexPlace[] | null {
+    const { placing, update } = drawing;
+    if (placing.length === 0) return null;
+    if (update && (update.sketch.edit as UpdateEdit).patch.geometry !== undefined) return null;
+    if (placing.length === 1) {
+      return placing[0].wrote ? null : (placing[0].entry.places?.get(featureId) ?? null);
+    }
+    const out: VertexPlace[] = [];
+    for (const { entry, wrote } of placing) {
+      for (const place of entry.places?.get(featureId) ?? []) {
+        const at = out.findIndex((other) => samePlace(other, place));
+        if (at >= 0) out.splice(at, 1);
+        if (!wrote) out.push(place);
+      }
+    }
+    return out.length > 0 ? out : null;
+  }
+
+  /**
+   * Whether a sketch draws a feature: a sketch of one kind at least is applied to it (one names it,
+   * and the write of the sketch of its kind added last that names it did not write its shape)
    */
   draws(featureId: string, ref?: number): boolean {
     return this.#drawing(featureId, ref) !== null;
   }
 
   /**
-   * The sketch a feature is drawn with: the one added last that names it, null for none and when
-   * its write wrote the feature
+   * Whether the patch applied to a feature gives it a geometry, the patch of a sketch other than
+   * that of a drag of the select mode that goes on (one not marked as being written): the vertices
+   * of the feature are not named on the geometry the document holds then
    */
-  #drawing(featureId: string, ref: number | undefined): Entry | null {
-    for (let i = this.#entries.length - 1; i >= 0; i--) {
-      const entry = this.#entries[i];
-      if (!this.#names(entry, featureId, ref)) continue;
-      return this.#wrote(entry, featureId, ref) ? null : entry;
+  patchesGeometry(featureId: string, ref?: number): boolean {
+    const update = this.#drawing(featureId, ref)?.update;
+    if (!update || (update.sketch.edit as UpdateEdit).patch.geometry === undefined) return false;
+    return update.drag === null || update.sketch.isBeingWritten;
+  }
+
+  /**
+   * The sketches applied to a feature: of each kind, the one added last that names it, none of a
+   * kind whose sketch added last that names it wrote it (one added before is not applied in its
+   * place); every sketch of vertices that names it. Null when none is applied. The reference of
+   * its row is read once, when a sketch asks it
+   */
+  #drawing(featureId: string, ref: number | undefined): Drawing | null {
+    const entries = this.#entries;
+    let row = ref;
+    let rowRead = ref !== undefined;
+    let update: Entry | null | undefined;
+    let transform: Entry | null | undefined;
+    let placing: { entry: Entry; wrote: boolean }[] | null = null;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
+      const { kind } = entry.sketch.edit;
+      if (
+        kind === 'update' ? update !== undefined : kind === 'transform' && transform !== undefined
+      )
+        continue;
+      if (kind === 'placeVertices' && !entry.places?.has(featureId)) continue;
+      if (!rowRead && (entry.member || entry.written.size > 0)) {
+        row = this.#deps.rowOf(featureId);
+        rowRead = true;
+      }
+      if (!this.#namesAt(entry, featureId, row)) continue;
+      const wrote = row !== undefined && entry.written.has(row);
+      if (kind === 'update') update = wrote ? null : entry;
+      else if (kind === 'transform') transform = wrote ? null : entry;
+      else {
+        placing ??= [];
+        placing.push({ entry, wrote });
+      }
     }
-    return null;
-  }
-
-  /** The edit a feature is drawn with: that of the sketch it is drawn with, if any */
-  #editOf(featureId: string, ref: number | undefined): SketchEdit | null {
-    return this.#drawing(featureId, ref)?.sketch.edit ?? null;
-  }
-
-  /** Whether the write of a sketch wrote the row of a feature */
-  #wrote(entry: Entry, featureId: string, ref: number | undefined): boolean {
-    if (entry.written.size === 0) return false;
-    const row = ref ?? this.#deps.rowOf(featureId);
-    return row !== undefined && entry.written.has(row);
+    if (!update && !transform && !placing?.some(({ wrote }) => !wrote)) return null;
+    return {
+      update: update ?? null,
+      transform: transform ?? null,
+      placing: placing ? placing.reverse() : NO_PLACING,
+    };
   }
 
   /**
@@ -903,10 +1036,16 @@ export class Sketches {
    * @param ref - The reference of its row, when the caller has it (read from the ID otherwise)
    */
   #names(entry: Entry, featureId: string, ref?: number): boolean {
-    if (entry.member) {
-      const row = ref ?? this.#deps.rowOf(featureId);
-      return row !== undefined && this.#namedOf(entry).has(row);
-    }
+    return this.#namesAt(
+      entry,
+      featureId,
+      entry.member ? (ref ?? this.#deps.rowOf(featureId)) : ref,
+    );
+  }
+
+  /** Whether a sketch names a feature, the reference of its row given (undefined for none) */
+  #namesAt(entry: Entry, featureId: string, row: number | undefined): boolean {
+    if (entry.member) return row !== undefined && this.#namedOf(entry).has(row);
     return entry.set.has(featureId) && !entry.except?.has(featureId);
   }
 

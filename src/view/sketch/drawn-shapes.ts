@@ -16,13 +16,17 @@
  * of: a field is drawn with its value after when the write would write it, and a feature the
  * write would leave as it is (a value after that is not a finite number, or a feature locked by
  * itself, by its group or by its layer) is drawn as the document holds it. Whether a feature a
- * sketch names is drawn moved (`isMoving`: not written yet, nor locked) is answered here and
- * nowhere else: snapping leaves those features out by it. A feature a sketch of vertices names is
- * drawn with the geometry the document holds, its vertices placed as the placements say
- * (`shared/utils/vertex-placements.ts`, the rules the drag of the vertices writes them with), and
- * as the document holds it when it is locked; it is not drawn moved (`isMoving`), so snapping
- * keeps it, its vertices and its edges read where they are drawn (`placed` names those features,
- * which the spatial index of the document may not find where they are drawn). The locks are read
+ * sketch names is drawn moved (`isMoving`: a move is applied to it, not written yet, nor locked)
+ * is answered here and nowhere else: snapping leaves those features out by it. A feature a sketch
+ * of vertices names is drawn with the geometry the document holds, its vertices placed as the
+ * placements say (`shared/utils/vertex-placements.ts`, the rules the drag of the vertices writes
+ * them with), and as the document holds it when it is locked; it is drawn moved only when a move
+ * is applied to it too (`isMoving`), so snapping keeps a feature with vertices placed alone, its
+ * vertices and its edges read where they are drawn (`placed` names the features vertices are
+ * placed on, which the spatial index of the document may not find where they are drawn). A
+ * feature named by sketches of several kinds is drawn with one of each kind, applied in the order
+ * of `sketch-kinds.ts` (the patch, the vertices placed, the move), its looks put in that order
+ * too; a locked feature takes none of them. The locks are read
  * from the document as the assembly gives them (by the reference of a row, or of a feature), and
  * the sketches do not know them. What writes reads the document.
  *
@@ -60,7 +64,16 @@ import {
 } from '../../store/built-in/drawn-rows.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
-import { kindOf, type Moved, moveShape, type RowAt, type RowTools } from './sketch-kinds.js';
+import {
+  drawnFeature,
+  drawnIndexedBox,
+  drawnRowGeometry,
+  drawnRowNumber,
+  type Moved,
+  moveShape,
+  type RowAt,
+  type RowTools,
+} from './sketch-kinds.js';
 import type { DrawnEdit, HeldTarget, Sketches } from './sketches.js';
 
 /**
@@ -84,6 +97,13 @@ export interface DrawnShapes {
   isMoving(id: string): boolean;
   /** The features a sketch draws moved (`isMoving`), read as a set when it is asked */
   readonly moving: ReadonlySet<string>;
+  /**
+   * Whether a sketch other than that of a drag of the select mode that goes on draws a feature with
+   * a geometry its patch gives (not written, not locked): the vertices of the feature are not named
+   * on the geometry the document holds then, so the select mode shows no handle of them and drags
+   * none of them
+   */
+  givesGeometry(id: string): boolean;
   /**
    * The features a sketch of vertices draws with vertices placed (not written, not locked), each
    * once, read when they are iterated: where they are drawn, the spatial index of the document
@@ -257,9 +277,9 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const readers = new WeakMap<DrawnRows, DrawnRows>();
 
   /**
-   * How a row is drawn: moved by the operation of a sketch, or with vertices placed (null for
-   * none, and for a locked row). A row no sketch names is told by its reference, without its ID
-   * being read (`Sketches.namesRow`)
+   * How a row is drawn: the patch, the vertices placed and the move applied to it (null for none,
+   * and for a locked row). A row no sketch names is told by its reference, without its ID being
+   * read (`Sketches.namesRow`)
    */
   const editOfRow = (reader: DrawnRows, group: RowGroup, row: number): DrawnEdit | null => {
     if (sketches.empty) return null;
@@ -289,8 +309,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
    */
   const statePatchOf = (reader: DrawnRows, group: RowGroup, row: number): FeaturePatch | null => {
     if (!sketches.states) return null;
-    const edit = editOfRow(reader, group, row);
-    return edit?.kind === 'update' ? edit.patch : null;
+    return editOfRow(reader, group, row)?.update ?? null;
   };
 
   /** How a feature is drawn (null for none, and for a locked feature) */
@@ -299,16 +318,23 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return edit && !isFeatureLocked(feature) ? edit : null;
   };
 
-  /** Whether a sketch draws a feature with vertices placed */
+  /** Whether a sketch draws a feature with vertices placed (vertices placed are applied to it) */
   const isPlaced = (id: string): boolean => {
     if (sketches.empty || !sketches.placesOf(id)) return false;
     const ref = rowOf(id);
     return ref === undefined || !isRowLocked(ref);
   };
 
-  /** Whether a sketch draws a feature moved */
+  /** Whether a sketch draws a feature moved (a move is applied to it) */
   const isMoving = (id: string): boolean => {
     if (sketches.empty || !sketches.transformOf(id)) return false;
+    const ref = rowOf(id);
+    return ref === undefined || !isRowLocked(ref);
+  };
+
+  /** Whether a sketch other than that of a drag that goes on draws a feature with a geometry */
+  const givesGeometry = (id: string): boolean => {
+    if (sketches.empty || !sketches.patchesGeometry(id)) return false;
     const ref = rowOf(id);
     return ref === undefined || !isRowLocked(ref);
   };
@@ -319,7 +345,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
 
   /**
    * A row moved by an operation as the write would write it: its geometry moved (a form of its
-   * own) and its fields, or null for a row the write would leave as it is
+   * own) and its fields, from their values in the document or those given (the values a patch
+   * applied before the move gives), or null for a row the write would leave as it is
    */
   const movedRow = (
     reader: DrawnRows,
@@ -327,20 +354,14 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     row: number,
     geometry: RowGeometryAt,
     operation: TransformOperation,
+    numberOf: (key: string) => number | undefined = (key) => reader.numberOf(group, row, key),
   ): { geometry: RowGeometryAt; moved: Moved } | null => {
     const fields = fieldsOfRow(reader, group, row);
     let moved: Moved | null = null;
     const drawn = movedRowGeometry(
       geometry,
       (coords, stride) => {
-        moved = moveShape(
-          operation,
-          fields,
-          coords,
-          stride,
-          (key) => reader.numberOf(group, row, key),
-          counts,
-        );
+        moved = moveShape(operation, fields, coords, stride, numberOf, counts);
       },
       counts,
     );
@@ -471,8 +492,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     if (!edit) return feature;
     const kept = drawnFeatures.get(feature);
     if (kept?.revision === revision()) return kept.feature as F;
-    let drawn = kindOf(edit).feature(feature, edit, fieldsOf, counts);
-    // The look of the sketch put over it, after that of its patch
+    let drawn = drawnFeature(feature, edit, fieldsOf, counts);
+    // The looks of the sketches put over it, after that of its patch
     const style = sketches.styleOf(feature.id);
     if (style) {
       drawn = {
@@ -516,8 +537,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const tools: RowTools = {
     counts,
     fieldsOfRow: ({ reader, group, row }) => fieldsOfRow(reader, group, row),
-    movedRow: ({ reader, group, row }, geometry, operation) =>
-      movedRow(reader, group, row, geometry, operation),
+    movedRow: ({ reader, group, row }, geometry, operation, numberOf) =>
+      movedRow(reader, group, row, geometry, operation, numberOf),
     patchedIndexedBox,
   };
 
@@ -557,12 +578,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         const geometry = reader.geometryOf(group, row);
         const edit = geometry ? editOfRow(reader, group, row) : null;
         if (!geometry || !edit) return geometry;
-        return kindOf(edit).geometry({ reader, group, row }, geometry, edit, tools);
+        return drawnRowGeometry({ reader, group, row }, geometry, edit, tools);
       },
       numberOf(group, row, key) {
         const edit = editOfRow(reader, group, row);
         if (!edit) return reader.numberOf(group, row, key);
-        return kindOf(edit).numberOf({ reader, group, row }, key, edit, tools);
+        return drawnRowNumber({ reader, group, row }, key, edit, tools);
       },
       boxOf(group, row, out) {
         if (!editOfRow(reader, group, row)) return reader.boxOf(group, row, out);
@@ -597,7 +618,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       indexedBox(group, row, out) {
         if (!reader.indexedBox(group, row, out)) return false;
         const edit = editOfRow(reader, group, row);
-        return edit ? kindOf(edit).indexedBox({ reader, group, row }, out, edit, tools) : true;
+        return edit ? drawnIndexedBox({ reader, group, row }, out, edit, tools) : true;
       },
       onRowsWritten(listener) {
         const stopWrites = reader.onRowsWritten(listener);
@@ -647,6 +668,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     subscribe,
     readChange,
     isMoving,
+    givesGeometry,
     moving: setView(isMoving, drawnTargets),
     placed: () => ({ [Symbol.iterator]: placedTargets }),
   };

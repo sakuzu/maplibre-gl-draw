@@ -8,11 +8,12 @@
  * The rows of one look share a number of it (`DrawnRows.styleNumberOf`), which the drawing keeps
  * what it made of until the number is given to another look (`styleEpochOf`). A row a sketch puts
  * a look over is drawn with a number of its own here: one per pair of the number of the look of
- * the row and the looks put over it (compared by their values), taken from -2 down (-1 is the
- * number of no look, which the built-in Store uses). What a number holds is the pair alone: its
- * look and its epoch are made when they are read, from the look and the epoch the number of the
- * document has now and the times the number was taken again, so that no path of the writes of
- * the document moves them on by hand. A number no sketch uses any more is let go of
+ * the row and the list of the looks put over it (`StyleOverlays`, compared by their values),
+ * taken from -2 down (-1 is the number of no look, which the built-in Store uses). What a number
+ * holds is the pair alone: its look and its epoch are made when they are read, from the look and
+ * the epoch the number of the document has now and the times the number was taken again, so that
+ * no path of the writes of the document moves them on by hand. A number no sketch uses any more
+ * is let go of
  * (`retain`), and taken again by another pair with another epoch. The look of a number is merged
  * once, and again only when the epoch of its number of the document or the times it was taken
  * change.
@@ -33,7 +34,13 @@ import { mergedRecord } from '../../shared/utils/feature-patch.js';
 /** A look put over a row: the keys it gives, a key given as undefined removed */
 export type StyleOverlay = Readonly<Partial<FeatureStyle>>;
 
-/** The looks put over a row, in the order they are put (that of a patch, then that of a sketch) */
+/**
+ * The looks put over a row, in the order they are put, a later one over an earlier: those of the
+ * sketches applied to the row in the order of their kinds (the sketch of a patch, the sketches of
+ * vertices in the order they were added, then the sketch that moves it), and for each sketch that
+ * of its patch, then its own. The list is the key of the table: the sketches give one list per set
+ * of sketches applied to rows, kept while their looks are kept
+ */
 export type StyleOverlays = readonly StyleOverlay[];
 
 /**
@@ -63,8 +70,9 @@ export interface DrawnStyles {
   /** The epoch of a number of this table, made from that of its number of the document */
   epochOf(number: number): number;
   /**
-   * Lets go of the numbers of the looks that are none of those given (the looks of the sketches
-   * shown): they are taken again by other pairs
+   * Lets go of the numbers of the lists of looks that are none of those given (the lists of the
+   * sketches shown, and of the sketches put together over rows): they are taken again by other
+   * pairs
    */
   retain(overlays: Iterable<StyleOverlays>): void;
 }
@@ -94,7 +102,7 @@ function pair(a: number, b: number): number {
 interface Slot {
   /** The number of the document */
   base: number;
-  /** The looks put over it (the list a sketch gave first) */
+  /** The looks put over it (the list the sketches gave first) */
   overlays: StyleOverlays;
   /** The times the number was taken */
   taken: number;

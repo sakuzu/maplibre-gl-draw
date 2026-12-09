@@ -136,14 +136,18 @@ const FEATURES = ['a', 'b', 'c', 'd', 'e'];
 /**
  * A sketch as the naive table keeps it, from the text of the declaration alone: the features it
  * names (for `{ layerIds }`, the features of the layers when it was first added with them), those
- * it leaves out, what it draws, and the features whose shape was written once it was marked
+ * it leaves out, what it draws, and the features whose shape was written once it was marked. One
+ * of each kind is applied to a feature (every sketch of vertices that places one of its vertices)
  */
 interface NaiveSketch {
   id: string;
   layers: string | null;
   names: Set<string>;
   except: Set<string>;
-  drawn: { kind: 'transform'; x: number } | { kind: 'update'; x: number } | { kind: 'place' };
+  drawn:
+    | { kind: 'transform'; x: number }
+    | { kind: 'update'; x: number; geometry: boolean }
+    | { kind: 'place' };
   places: Map<string, number>;
   marked: boolean;
   written: Set<string>;
@@ -243,19 +247,27 @@ describe('the sketches against a naive table, for operations drawn at random', (
             sketches.put({ id, edit: { kind, vertices }, isBeingWritten: marked });
           } else {
             const featureId = pick(FEATURES);
+            // A patch that gives a geometry, or attributes alone
+            const geometry = random() < 0.3;
             naive = {
               id,
               layers: null,
               names: new Set([featureId]),
               except: new Set(),
-              drawn: { kind: 'update', x },
+              drawn: { kind: 'update', x, geometry },
               places: new Map(),
               marked,
               written: new Set(),
             };
             sketches.put({
               id,
-              edit: { kind, featureId, patch: { properties: { x } } },
+              edit: {
+                kind,
+                featureId,
+                patch: geometry
+                  ? { properties: { x }, geometry: { type: 'Point', coordinates: [x, 0] } }
+                  : { properties: { x } },
+              },
               isBeingWritten: marked,
             });
           }
@@ -293,45 +305,64 @@ describe('the sketches against a naive table, for operations drawn at random', (
 
         expect(sketches.list().map((sketch) => sketch.id)).toEqual(table.map((entry) => entry.id));
         for (const featureId of [...FEATURES, ...Array.from({ length: made }, (_, i) => `n${i}`)]) {
-          let last: NaiveSketch | null = null;
-          for (let i = table.length - 1; i >= 0 && !last; i--) {
-            const entry = table[i];
-            if (entry.names.has(featureId) && !entry.except.has(featureId)) last = entry;
-          }
+          const names = (entry: NaiveSketch) =>
+            entry.names.has(featureId) && !entry.except.has(featureId);
           // Its row is named while a sketch names it, written or not
-          expect(sketches.namesRow(refOf(featureId)), featureId).toBe(last !== null);
-          const drawn = last && !last.written.has(featureId) ? last.drawn : null;
-          const edit = sketches.drawnEditOf(featureId);
-          if (drawn === null) {
-            expect(edit, featureId).toBeNull();
-          } else if (drawn.kind === 'transform') {
-            expect(edit, featureId).toEqual({ kind: 'transform', operation: move(drawn.x) });
-          } else if (drawn.kind === 'update') {
-            expect(edit, featureId).toEqual({
-              kind: 'update',
-              patch: { properties: { x: drawn.x } },
-            });
-          } else {
-            // Every vertex placed by the sketches of vertices that name the feature, unwritten,
-            // that of the sketch added last for one vertex
-            const placed = new Map<string, number>();
-            for (const entry of table) {
-              if (entry.written.has(featureId)) continue;
-              for (const [key, x] of entry.places) {
-                if (key.startsWith(`${featureId}/`)) placed.set(key, x);
-              }
+          expect(sketches.namesRow(refOf(featureId)), featureId).toBe(table.some(names));
+          // Of each kind, the sketch added last that names it, none when its write wrote it (one
+          // added before is not applied in its place)
+          const lastOf = (kind: NaiveSketch['drawn']['kind']) => {
+            const last = [...table]
+              .reverse()
+              .find((entry) => entry.drawn.kind === kind && names(entry));
+            return last && !last.written.has(featureId) ? last : null;
+          };
+          const update = lastOf('update');
+          const transform = lastOf('transform');
+          // Every vertex placed by the sketches of vertices that name the feature, that of the
+          // sketch added last for one vertex: a sketch whose write wrote it places none, nor lets
+          // one before it place the vertices it places
+          const placed = new Map<string, number>();
+          for (const entry of table) {
+            if (entry.drawn.kind !== 'place') continue;
+            for (const [key, x] of entry.places) {
+              if (!key.startsWith(`${featureId}/`)) continue;
+              placed.delete(key);
+              if (!entry.written.has(featureId)) placed.set(key, x);
             }
-            expect(edit?.kind, featureId).toBe('placeVertices');
-            const got =
-              edit?.kind === 'placeVertices'
-                ? edit.places.map((place) => [
-                    `${featureId}/${place.vertex.index}`,
-                    place.position[0],
-                  ])
-                : [];
-            expect(new Map(got as [string, number][]), featureId).toEqual(placed);
-            expect(got.length, featureId).toBe(placed.size);
           }
+          // No vertex is placed on a feature whose patch gives a geometry
+          if (update?.drawn.kind === 'update' && update.drawn.geometry) placed.clear();
+          const expected: Record<string, unknown> = {};
+          if (update?.drawn.kind === 'update') {
+            expected.update = update.drawn.geometry
+              ? {
+                  properties: { x: update.drawn.x },
+                  geometry: { type: 'Point', coordinates: [update.drawn.x, 0] },
+                }
+              : { properties: { x: update.drawn.x } };
+          }
+          if (transform?.drawn.kind === 'transform') {
+            expected.transform = move(transform.drawn.x);
+          }
+          const edit = sketches.drawnEditOf(featureId);
+          const got = (edit?.places ?? []).map(
+            (place) =>
+              [`${featureId}/${place.vertex.index}`, place.position[0]] as [string, number],
+          );
+          expect(new Map(got), featureId).toEqual(placed);
+          expect(got.length, featureId).toBe(placed.size);
+          if (placed.size === 0 && Object.keys(expected).length === 0) {
+            expect(edit, featureId).toBeNull();
+            continue;
+          }
+          const { places: _places, ...rest } = edit ?? {};
+          expect(rest, featureId).toEqual(expected);
+          expect(edit?.places === undefined, featureId).toBe(placed.size === 0);
+          // The operation, the vertices placed and whether a sketch draws it say the same
+          expect(sketches.transformOf(featureId), featureId).toEqual(expected.transform ?? null);
+          expect(sketches.placesOf(featureId), featureId).toEqual(edit?.places ?? null);
+          expect(sketches.draws(featureId), featureId).toBe(true);
         }
       }
     });
@@ -551,7 +582,7 @@ describe('the rows the sketches name', () => {
     sketches.noteChange(change([4]));
     expect(namedOf(sketches, 20)).toEqual([4]);
     expect(reads.ids).toBe(2);
-    expect(sketches.drawnEditOf('later')).toEqual({ kind: 'transform', operation: move(1) });
+    expect(sketches.drawnEditOf('later')).toEqual({ transform: move(1) });
     expect(sketches.drawnEditOf('other')).toBeNull();
   });
 
@@ -656,7 +687,7 @@ describe('the rows the sketches name', () => {
       ],
     });
     expect(namedOf(sketches, 20)).toEqual([5, 8]);
-    expect(sketches.drawnEditOf('a', 8)).toEqual({ kind: 'transform', operation: move(1) });
+    expect(sketches.drawnEditOf('a', 8)).toEqual({ transform: move(1) });
   });
 
   it('tell a set of rows as named by its rows only for a drag of the select mode', () => {
