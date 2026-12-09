@@ -412,3 +412,51 @@ describe('the looks of sketches of several kinds on one feature', () => {
     }
   }
 });
+
+/**
+ * How the vertex the first sketch of vertices places fares beside a second one added after it,
+ * which may be marked and its write written, and whether a vertex is placed then (by the
+ * declaration: for one vertex, the placement added last; none of a sketch whose write wrote the
+ * feature)
+ */
+const OVERRIDES = [
+  { name: 'another vertex placed after it, written', same: false, written: true, placed: true },
+  { name: 'the same vertex placed after it', same: true, written: false, placed: true },
+  { name: 'the same vertex placed after it, written', same: true, written: true, placed: false },
+] as const;
+
+describe('a feature the sketches of vertices name', () => {
+  for (const { name, same, written, placed } of OVERRIDES) {
+    it(`is told on a change of its lock or its place only while a vertex of it is placed: ${name}`, () => {
+      const instance = createCountedInstance();
+      instances.push(instance);
+      const { draw, engine } = instance;
+      draw.features.create(inputOf('polygon'));
+      draw.sketches.add({
+        id: 'first',
+        edit: {
+          kind: 'placeVertices',
+          vertices: [{ featureId: 'f', vertex: { ring: 0, index: 1 }, position: [3, 0.5] }],
+        },
+      });
+      draw.sketches.add({
+        id: 'second',
+        edit: {
+          kind: 'placeVertices',
+          vertices: [
+            { featureId: 'f', vertex: { ring: 0, index: same ? 1 : 2 }, position: [4, 4] },
+          ],
+        },
+        isBeingWritten: written,
+      });
+      if (written) draw.features.update('f', { geometry: geometryOf('polygon', true) });
+      const told: boolean[] = [];
+      const stop = engine.drawn.subscribe((targets) =>
+        told.push(targets.some(({ set, except }) => set.has('f') && !except?.has('f'))),
+      );
+      draw.features.update('f', { properties: { note: 5 } });
+      stop();
+      expect(told).toEqual(placed ? [true] : []);
+    });
+  }
+});

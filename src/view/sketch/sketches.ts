@@ -1032,10 +1032,18 @@ export class Sketches {
 
   /**
    * Whether a sketch draws a feature: a sketch of one kind at least is applied to it (one names it,
-   * and the write of the sketch of its kind added last that names it did not write its shape)
+   * and the write of the sketch of its kind added last that names it did not write its shape), a
+   * sketch of vertices only when a vertex is placed (`placesOf`: not when the sketches after it
+   * place all its vertices, nor under a patch that gives a geometry)
    */
   draws(featureId: string, ref?: number): boolean {
-    return this.#drawing(featureId, ref) !== null;
+    const drawing = this.#drawing(featureId, ref);
+    if (!drawing) return false;
+    return (
+      drawing.update !== null ||
+      drawing.transform !== null ||
+      this.#placesOf(featureId, drawing) !== null
+    );
   }
 
   /**
