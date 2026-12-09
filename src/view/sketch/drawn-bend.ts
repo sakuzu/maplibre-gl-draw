@@ -30,7 +30,10 @@
  *
  * The features are put in sizes (`sizeOf`): powers of two of the most length in meters of an edge
  * the box of a feature may hold, so that the bend is worked out for each size and not for each
- * feature.
+ * feature. A circle is put by its radius (`circleSizeOf`), and an image by how far its box may
+ * reach from its position at any latitude (`imageSizeOf`): both are drawn about their one position
+ * moved, not by positions moved, and an image moved to another latitude is drawn of another size in
+ * meters (its size is in pixels at the zoom it was made at).
  *
  * @internal
  */
@@ -68,8 +71,10 @@ const CIRCLE_SIDES = 32;
 export const SIZE_NONE = 0;
 /** The first size of the circles: by their radius, as the sizes of the edges are by their length */
 export const SIZE_CIRCLE = MOST_EXPONENT + 2;
+/** The first size of the images: by how far their box may reach from their position */
+export const SIZE_IMAGE = SIZE_CIRCLE + MOST_EXPONENT + 1;
 /** The size of the features whose bend has no bound: every one is a candidate */
-export const SIZE_UNBOUNDED = SIZE_CIRCLE + MOST_EXPONENT + 1;
+export const SIZE_UNBOUNDED = SIZE_IMAGE + MOST_EXPONENT + 1;
 /** The number of the sizes */
 export const SIZE_COUNT = SIZE_UNBOUNDED + 1;
 
@@ -105,18 +110,38 @@ export function sizeOf(box: ArrayLike<number>): number {
  * @internal
  */
 export function circleSizeOf(radius: number | undefined): number {
-  return radius !== undefined && radius > 0 ? SIZE_CIRCLE + exponentOf(radius) : SIZE_NONE;
+  if (radius === undefined || !(radius > 0)) return SIZE_NONE;
+  return radius > 2 ** MOST_EXPONENT ? SIZE_UNBOUNDED : SIZE_CIRCLE + exponentOf(radius);
 }
 
 /**
- * The most length of an edge of the features of a size of edges, or the most radius of a size of
- * circles, in meters (0 for `SIZE_NONE`, infinite for `SIZE_UNBOUNDED`)
+ * The size of an image by how far its box may reach from its position, in degrees of longitude
+ * (which do not change with its latitude; `SIZE_UNBOUNDED` for a reach not finite or beyond the
+ * earth): `SIZE_IMAGE` + the power of two at or above that reach in meters at the equator, where a
+ * degree is the longest. Moved to another latitude, the image is drawn of another size in meters,
+ * but never farther from its position than that
+ *
+ * @param reach - How far its box may reach from its position, in degrees of longitude: half the
+ *   width and the height of the image added, in pixels at the zoom it was made at, as degrees
+ * @internal
+ */
+export function imageSizeOf(reach: number): number {
+  const meters = reach * METERS_PER_DEGREE_MOST;
+  if (!(meters > 0)) return meters === 0 ? SIZE_NONE : SIZE_UNBOUNDED;
+  return meters > 2 ** MOST_EXPONENT ? SIZE_UNBOUNDED : SIZE_IMAGE + exponentOf(meters);
+}
+
+/**
+ * The most length of an edge of the features of a size of edges, the most radius of a size of
+ * circles, or the most reach of a size of images, in meters (0 for `SIZE_NONE`, infinite for
+ * `SIZE_UNBOUNDED`)
  *
  * @internal
  */
 export function lengthOf(size: number): number {
   if (size === SIZE_NONE) return 0;
-  if (size === SIZE_UNBOUNDED) return Number.POSITIVE_INFINITY;
+  if (size >= SIZE_UNBOUNDED) return Number.POSITIVE_INFINITY;
+  if (size >= SIZE_IMAGE) return 2 ** (size - SIZE_IMAGE);
   return size >= SIZE_CIRCLE ? 2 ** (size - SIZE_CIRCLE) : 2 ** (size - 1);
 }
 
@@ -230,7 +255,7 @@ function stretchOf(
 /**
  * How far the features of a size a move draws in a query may be, written back, from the box the
  * document holds each by, in degrees (null when it has no bound): `bendOf` for a size of edges,
- * `circleBendOf` for a size of circles
+ * `circleBendOf` for a size of circles, `imageBendOf` for a size of images
  *
  * @internal
  */
@@ -242,9 +267,10 @@ export function widthOf(
   size: number,
 ): number | null {
   const length = lengthOf(size);
-  return size >= SIZE_CIRCLE && size !== SIZE_UNBOUNDED
-    ? circleBendOf(operation, query, region, uniform, length)
-    : bendOf(operation, query, region, uniform, length);
+  if (size >= SIZE_UNBOUNDED) return null;
+  if (size >= SIZE_IMAGE) return imageBendOf(operation, query, region, uniform, length);
+  if (size >= SIZE_CIRCLE) return circleBendOf(operation, query, region, uniform, length);
+  return bendOf(operation, query, region, uniform, length);
 }
 
 /**
@@ -315,6 +341,50 @@ export function circleBendOf(
   uniform: boolean,
   radius: number,
 ): number | null {
+  return aroundBendOf(operation, query, region, uniform, radius, radius, CIRCLE_SIDES);
+}
+
+/**
+ * How far an image whose box reaches a length from its position, a move draws in a query, may be,
+ * written back, from the box the document holds it by, in degrees (null when it has no bound, as
+ * `circleBendOf`)
+ *
+ * It is drawn about its position moved, of its size in pixels times `sizeFactor` for a scaling
+ * (`s`), its box reaching no farther than s r from there at any latitude (`imageSizeOf`). Written
+ * back, it is no farther than Λ s r from its position, which the box held holds: it may come Λ s r
+ * out of the box (the box held may be smaller than r at its latitude), with the sag of a side of
+ * the box drawn, the term of the ellipsoid and the factor of the bound, as a circle
+ *
+ * @param reach - The most reach of an image (`lengthOf`), in meters
+ * @internal
+ */
+export function imageBendOf(
+  operation: TransformOperation,
+  query: BoundingBox,
+  region: BoundingBox,
+  uniform: boolean,
+  reach: number,
+): number | null {
+  return aroundBendOf(operation, query, region, uniform, reach, 0, 4);
+}
+
+/**
+ * How far a feature drawn about its one position moved, reaching `radius` from there (times the
+ * factor of a scaling), may be, written back, from the box the document holds it by, in degrees
+ * (see `circleBendOf`)
+ *
+ * @param held - How far the box held reaches from its position, at the least, in meters
+ * @param sides - The sides of the polygon it is drawn as, at the least, for the sag of a side
+ */
+function aroundBendOf(
+  operation: TransformOperation,
+  query: BoundingBox,
+  region: BoundingBox,
+  uniform: boolean,
+  radius: number,
+  held: number,
+  sides: number,
+): number | null {
   if (radius === 0) return 0;
   if (!Number.isFinite(radius)) return null;
   let factor = 1;
@@ -339,8 +409,8 @@ export function circleBendOf(
   const drawnRadius = factor * radius;
   const drawnLatitude = latitudeOf(query) + (2 * drawnRadius) / METERS_PER_DEGREE_LEAST;
   if (drawnLatitude > BEND_LATITUDE) return null;
-  const side = (2 * Math.PI * drawnRadius) / CIRCLE_SIDES;
-  const out = Math.max(0, lambda * drawnRadius - radius);
+  const side = (2 * Math.PI * drawnRadius) / sides;
+  const out = Math.max(0, lambda * drawnRadius - held);
   const sag = lambda * sagOf(curvatureAt(drawnLatitude), side);
   const ellipsoid = (ELLIPSOID * (lambda * drawnRadius) ** 2) / RADIUS;
   const meters = SAFETY * (out + sag + ellipsoid);

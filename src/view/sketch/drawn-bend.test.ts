@@ -20,13 +20,27 @@
  * `sizeFactor` for a scaling, so each point of it drawn, written back, comes no farther from the
  * box of the circle held than the bound for its radius (1 km to 300 km), over the same operations
  * (those of the features that keep their shape), latitudes and centers.
+ *
+ * The images likewise (`imageBendOf`): an image is drawn about its position moved, of its size in
+ * pixels at the zoom it was made at (times `sizeFactor` for a scaling), turned by a rotation, so
+ * each corner of it drawn and each point of the outline of its box drawn, written back, comes no
+ * farther from the box of the image held than the bound for its reach (some hundred meters to some
+ * hundred kilometers), over the same operations, latitudes and centers.
  */
 
 import { describe, expect, it } from 'vitest';
 import { circleBoundingBox } from '../../geometry/circle.js';
 import { destinationPoint } from '../../geometry/distance.js';
-import type { TransformOperation } from '../../shared/types/model.js';
-import { bendOf, circleBendOf, lengthOf, sizeOf } from './drawn-bend.js';
+import { pixelsToDegreesLng } from '../../shared/math/distance.js';
+import {
+  getMetersPerPixel,
+  metersToDegreesLat,
+  metersToDegreesLng,
+} from '../../shared/math/index.js';
+import type { Feature, TransformOperation } from '../../shared/types/model.js';
+import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
+import { computeQuadVertices } from '../shaders/quad.js';
+import { bendOf, circleBendOf, imageBendOf, lengthOf, sizeOf } from './drawn-bend.js';
 import { inversePositions, movedPositions } from './drawn-inverse.js';
 
 /** Meters per degree of latitude, about */
@@ -277,6 +291,163 @@ describe('the bound of the circles drawn', () => {
           }
         }
         // Many of the cases have a bound, and many circles come out of their box
+        expect(compared).toBeGreaterThan(20);
+        expect(out).toBeGreaterThan(compared / 10);
+        expect(worst, worstCase).toBeLessThanOrEqual(1);
+      });
+    }
+  }
+});
+
+/** The images: their size in pixels, the zoom they were made at, their scale and their turn */
+const IMAGES = [
+  { width: 100, height: 100, zoom: 14, scale: 1, rotation: 0 },
+  { width: 400, height: 100, zoom: 9, scale: 1.5, rotation: 30 },
+  { width: 100, height: 100, zoom: 4, scale: 1, rotation: 0 },
+] as const;
+type Image = (typeof IMAGES)[number];
+/** The tile size the images are sized by */
+const TILE_SIZE = 512;
+/** The most meters of a degree, as the reach of an image is told in meters (`imageSizeOf`) */
+const METERS_PER_DEGREE_MOST = 111_700;
+
+/** An image feature at a position */
+function imageAt(
+  image: Image,
+  [x, y]: readonly number[],
+  scale: number,
+  rotation: number,
+): Feature {
+  return {
+    id: 'image',
+    type: 'Image',
+    geometry: { type: 'Point', coordinates: [x, y] },
+    layerId: 'layer',
+    properties: {
+      'maplibre-gl-draw:imageFileId': 'file',
+      'maplibre-gl-draw:imageWidth': image.width,
+      'maplibre-gl-draw:imageHeight': image.height,
+      'maplibre-gl-draw:createdZoom': image.zoom,
+      'maplibre-gl-draw:scale': scale,
+      'maplibre-gl-draw:rotation': rotation,
+    },
+    locked: false,
+    visible: true,
+    style: {},
+  } as unknown as Feature;
+}
+
+/**
+ * The points of an image as it is drawn: its corners (`computeQuadVertices`, as the layer draws it
+ * and the hit test reads it) and points along the outline of its box (as the spatial index boxes it)
+ */
+function imagePoints(
+  image: Image,
+  at: readonly number[],
+  scale: number,
+  rotation: number,
+): number[] {
+  const [x, y] = at;
+  const metersPerPixel = getMetersPerPixel(y, image.zoom, TILE_SIZE);
+  const width = metersToDegreesLng(metersPerPixel * image.width * scale, y);
+  const height = metersToDegreesLat(metersPerPixel * image.height * scale);
+  const quad = computeQuadVertices(x, y, width, height, (rotation * Math.PI) / 180);
+  const out = [quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft].flat();
+  const box = getBoundingBox(imageAt(image, at, scale, rotation), TILE_SIZE);
+  for (let k = 0; k < 16; k++) {
+    const t = k / 16;
+    const across = box.minX + (box.maxX - box.minX) * t;
+    const up = box.minY + (box.maxY - box.minY) * t;
+    out.push(across, box.minY, across, box.maxY, box.minX, up, box.maxX, up);
+  }
+  return out;
+}
+
+/**
+ * The image of an operation, measured, and its bound: each point of it drawn (`imagePoints`),
+ * written back, comes no farther from the box of the image held than the bound; null as `measure`
+ * gives it. A rotation turns the image too, either way (the bound does not depend on the turn)
+ */
+function measureImage(
+  operation: TransformOperation,
+  at: [number, number],
+  image: Image,
+): { ratio: number; most: number; bounded: number } | null {
+  const held = getBoundingBox(imageAt(image, at, image.scale, image.rotation), TILE_SIZE);
+  const moved = Array.from(movedPositions(operation, Float64Array.of(...at), true));
+  const scale = operation.kind === 'scale' ? image.scale * operation.sizeFactor : image.scale;
+  const turns =
+    operation.kind === 'rotate'
+      ? [operation.counterclockwiseDegrees, -operation.counterclockwiseDegrees]
+      : [0];
+  const pixels = ((image.width + image.height) / 2) * image.scale;
+  const reach = pixelsToDegreesLng(pixels, 0, image.zoom, TILE_SIZE) * METERS_PER_DEGREE_MOST;
+  let ratio = 0;
+  let most = 0;
+  let bounded = 0;
+  for (const turn of turns) {
+    const drawn = Float64Array.from(imagePoints(image, moved, scale, image.rotation + turn));
+    for (let k = 1; k < drawn.length; k += 2) if (Math.abs(drawn[k]) > 85) return null;
+    const back = inversePositions(operation, drawn, true);
+    for (let k = 0; k < drawn.length / 2; k++) {
+      const middle = (held.minX + held.maxX) / 2;
+      const x = middle + lngDifference(back[k * 2], middle);
+      const y = back[k * 2 + 1];
+      if (Math.abs(y) > 85) return null;
+      const off = Math.max(held.minX - x, x - held.maxX, held.minY - y, y - held.maxY, 0);
+      most = Math.max(most, off);
+      const point = {
+        minX: drawn[k * 2],
+        minY: drawn[k * 2 + 1],
+        maxX: drawn[k * 2],
+        maxY: drawn[k * 2 + 1],
+      };
+      const bound = imageBendOf(
+        operation,
+        point,
+        { minX: x, minY: y, maxX: x, maxY: y },
+        true,
+        reach,
+      );
+      if (bound === null) continue;
+      bounded++;
+      ratio = Math.max(ratio, off === 0 ? 0 : off / bound);
+    }
+  }
+  return { ratio, most, bounded };
+}
+
+describe('the bound of the images drawn', () => {
+  for (const latitude of LATITUDES) {
+    for (const image of IMAGES) {
+      it(`is not below how far they come out: latitude ${latitude}, ${image.width} by ${image.height} pixels at zoom ${image.zoom}`, () => {
+        let worst = 0;
+        let worstCase = '';
+        let compared = 0;
+        let out = 0;
+        const middle: [number, number] = [10, latitude];
+        for (const distance of CENTERS) {
+          const center = positionFrom(middle, distance, 45) as [number, number];
+          for (const { name, of, uniform } of OPERATIONS) {
+            if (!uniform && of(center).kind === 'scale') continue;
+            const measured = measureImage(of(center), middle, image);
+            if (!measured || measured.bounded === 0) continue;
+            compared++;
+            if (measured.most > 1e-9) out++;
+            if (measured.ratio > worst) {
+              worst = measured.ratio;
+              worstCase = `${name}, center ${distance} m away`;
+            }
+          }
+        }
+        // Many of the cases have a bound, and many images come out of their box; but an image that
+        // reaches beyond 87 degrees has none (every image of its size is a candidate)
+        const pixels = ((image.width + image.height) / 2) * image.scale;
+        const reach = pixelsToDegreesLng(pixels, 0, image.zoom, TILE_SIZE) * METERS_PER_DEGREE_MOST;
+        if (latitude + (2 * reach) / 110_570 > 87) {
+          expect(compared, 'no bound beyond 87 degrees').toBe(0);
+          return;
+        }
         expect(compared).toBeGreaterThan(20);
         expect(out).toBeGreaterThan(compared / 10);
         expect(worst, worstCase).toBeLessThanOrEqual(1);
