@@ -24,6 +24,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { PointBoxSelectionStrategy } from '../../dispatcher/hit-test/box-strategies.js';
 import type {
   Feature,
   FeatureTypeDefinition,
@@ -33,7 +34,11 @@ import type {
   SketchEdit,
   SnapResult,
 } from '../../index.js';
-import { createCountedInstance } from '../../test-utils.js';
+import type { EngineModeContext } from '../../modes/handler.js';
+import { queryFeaturesInBox } from '../../modes/select/box-selection.js';
+import type { BoxSelection } from '../../store/types.js';
+import { createCountedInstance, createTestDocument } from '../../test-utils.js';
+import type { DrawnIndex } from './drawn-hits.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -784,4 +789,73 @@ describe('a feature a sketch draws beyond ±180 degrees', () => {
       });
     }
   }
+});
+
+describe('the shortcut of a box selection over an index that does not leave out what sketches draw', () => {
+  /**
+   * What a box about (0, 0) selects of a point there, wholly inside the box, with an index of the
+   * shapes as drawn that gives it as a candidate whatever the sketches do (as the index of the
+   * document would), and says what a sketch does to it
+   */
+  function selected(sketch: { elsewhere: boolean; hides: boolean }): string[] {
+    const store = createTestDocument();
+    store.createLayer({
+      id: 'l1',
+      name: 'l1',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      styleRule: undefined,
+      metadata: undefined,
+    });
+    store.createFeature({
+      groupId: undefined,
+      id: 'f',
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [0, 0] },
+      layerId: 'l1',
+      properties: {},
+      locked: false,
+      visible: true,
+      style: {},
+    });
+    const drawnIndex: Pick<
+      DrawnIndex,
+      'findInBounds' | 'drawsElsewhereRow' | 'hidesRow' | 'feature'
+    > = {
+      findInBounds: () => ['f'],
+      drawsElsewhereRow: () => sketch.elsewhere,
+      hidesRow: () => sketch.hides,
+      // Drawn far from the box, or hidden
+      feature: (id) => {
+        const held = store.getFeature(id);
+        if (!held || sketch.hides) return undefined;
+        return sketch.elsewhere
+          ? { ...held, geometry: { type: 'Point', coordinates: [50, 50] } }
+          : held;
+      },
+    };
+    const context = {
+      store,
+      spatialIndex: { findInBounds: () => ['f'] },
+      drawnIndex,
+      boxSelectionRegistry: {
+        get: (type: string) => (type === 'Point' ? new PointBoxSelectionStrategy() : undefined),
+      },
+    } as unknown as EngineModeContext;
+    const box = { startPoint: [-1, -1], endPoint: [1, 1] } as unknown as BoxSelection;
+    return queryFeaturesInBox(box, context);
+  }
+
+  it('takes the row wholly inside when no sketch draws it otherwise', () => {
+    expect(selected({ elsewhere: false, hides: false })).toEqual(['f']);
+  });
+
+  it('tests the row a sketch draws elsewhere on its feature as drawn', () => {
+    expect(selected({ elsewhere: true, hides: false })).toEqual([]);
+  });
+
+  it('does not take the row the patch of a sketch hides', () => {
+    expect(selected({ elsewhere: false, hides: true })).toEqual([]);
+  });
 });
