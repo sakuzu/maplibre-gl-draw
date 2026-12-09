@@ -296,6 +296,80 @@ describe('an input of the wrong shape given to sketches.add', () => {
     });
     expect(draw.rendered.get('none')).toBeUndefined();
   });
+
+  const WRONG_ABSENT_GEOMETRIES = {
+    'a position that is not finite': {
+      type: 'LineString',
+      coordinates: [
+        [Number.NaN, 0],
+        [1, 0],
+      ],
+    },
+    'a number in place of a geometry': 3,
+    'a geometry of an unknown kind': { type: 'Curve', coordinates: [0, 0] },
+    'positions of different numbers of values': {
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [1, 0, 2],
+      ],
+    },
+    'a ring that is not closed': {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ],
+      ],
+    },
+  };
+  for (const [name, geometry] of Object.entries(WRONG_ABSENT_GEOMETRIES)) {
+    it(`is refused for a patch of a feature that is not there: ${name}`, () => {
+      refuses(instance().draw, {
+        id: 's',
+        edit: { kind: 'update', featureId: 'later', patch: { geometry } },
+      });
+    });
+  }
+
+  it('draws the geometry of a patch of a feature not there yet only when it fits the feature that comes', () => {
+    const { draw } = instance();
+    const line = {
+      type: 'LineString' as const,
+      coordinates: [
+        [5, 5],
+        [6, 6],
+      ],
+    };
+    draw.sketches.add({
+      id: 'line',
+      edit: { kind: 'update', featureId: 'later', patch: { geometry: line } },
+    });
+    draw.sketches.add({
+      id: 'point',
+      edit: {
+        kind: 'update',
+        featureId: 'other',
+        patch: { geometry: { type: 'Point', coordinates: [7, 7] } },
+      },
+    });
+    // A point comes for the line given, and a point for the point given
+    draw.features.create({
+      id: 'later',
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [1, 1] },
+    });
+    draw.features.create({
+      id: 'other',
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [1, 1] },
+    });
+    expect(draw.rendered.get('later')?.geometry).toEqual({ type: 'Point', coordinates: [1, 1] });
+    expect(draw.rendered.get('other')?.geometry).toEqual({ type: 'Point', coordinates: [7, 7] });
+  });
 });
 
 describe('the sketches of draw.sketches', () => {

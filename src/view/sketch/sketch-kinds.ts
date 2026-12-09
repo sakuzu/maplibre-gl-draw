@@ -32,6 +32,7 @@ import {
   transformOne,
   withField,
 } from '../../shared/transform-fields.js';
+import { builtInGeometryKind } from '../../shared/utils/coordinates.js';
 import { patchUpdates } from '../../shared/utils/feature-patch.js';
 import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import {
@@ -236,11 +237,43 @@ function placedFeature(
   return { ...feature, geometry };
 }
 
+/** The number of values of the first position of nested positions (0 for none) */
+function valuesOfFirst(positions: unknown): number {
+  let at = positions;
+  while (Array.isArray(at) && Array.isArray(at[0])) at = at[0];
+  return Array.isArray(at) ? at.length : 0;
+}
+
+/**
+ * Whether the geometry of a patch fits a feature as it is now: of the kind of geometry of its type
+ * (any for a custom type), its positions of as many values as those of its layer. A patch of a
+ * feature that was not there when its sketch was added was checked without them, so its geometry
+ * is drawn only once it fits the feature that came
+ *
+ * @param valuesPerPosition - The number of values of the positions of the feature's layer
+ */
+function patchGeometryFits(type: string, valuesPerPosition: number, patch: FeaturePatch): boolean {
+  const geometry = patch.geometry as { type?: unknown; coordinates?: unknown } | undefined;
+  if (!geometry) return true;
+  const kind = builtInGeometryKind(type);
+  if (kind !== undefined && geometry.type !== kind) return false;
+  return valuesOfFirst(geometry.coordinates) === valuesPerPosition;
+}
+
+/** A patch without its geometry when its geometry does not fit the feature (`patchGeometryFits`) */
+function fittingPatch(type: string, valuesPerPosition: number, patch: FeaturePatch): FeaturePatch {
+  if (patchGeometryFits(type, valuesPerPosition, patch)) return patch;
+  const { geometry: _geometry, ...rest } = patch;
+  return rest;
+}
+
 /**
  * A feature with a patch put over it, as `features.update` would write it
- * (`shared/utils/feature-patch.ts`)
+ * (`shared/utils/feature-patch.ts`), the geometry of the patch left out when it does not fit it
  */
-function patchedFeature(feature: Feature, patch: FeaturePatch, counts?: WorkCounts): Feature {
+function patchedFeature(feature: Feature, given: FeaturePatch, counts?: WorkCounts): Feature {
+  const coordinates = (feature.geometry as { coordinates?: unknown }).coordinates;
+  const patch = fittingPatch(feature.type, valuesOfFirst(coordinates), given);
   const updates = patchUpdates(feature, patch);
   // The feature, its values, and the records merged
   countWork(counts, 'objectsCreated', 4);
@@ -432,9 +465,13 @@ const UPDATE = Object.freeze<SketchKind<UpdateEdit, Extract<DrawnEdit, { kind: '
   },
   drawnEdit: (edit) => ({ kind: 'update', patch: edit.patch }),
   feature: (feature, drawn, _fieldsOf, counts) => patchedFeature(feature, drawn.patch, counts),
-  geometry(_at, geometry, drawn, tools) {
+  // The geometry the patch gives, when it fits the row (`patchGeometryFits`)
+  geometry({ reader, group, row }, geometry, drawn, tools) {
     const patched = drawn.patch.geometry;
-    return patched ? patchedRowGeometry(geometry, patched, tools.counts) : geometry;
+    if (!patched) return geometry;
+    const values = geometry.reader.dimensions.length;
+    if (!patchGeometryFits(reader.typeOf(group, row), values, drawn.patch)) return geometry;
+    return patchedRowGeometry(geometry, patched, tools.counts);
   },
   // A key the patch gives, with the value it gives
   numberOf: (at, key, drawn) => patchedNumberOf(drawn.patch, key, at),

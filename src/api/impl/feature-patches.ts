@@ -82,6 +82,30 @@ export function checkPatch(
 }
 
 /**
+ * Checks a patch for a feature that is not there, making nothing; throws DrawError on a wrong
+ * patch. Its geometry is checked as a geometry of its own kind, with positions of 2, 3 or 4 values
+ * (those a layer takes): its shape and its values, without the type and the layer of a feature
+ *
+ * @internal
+ */
+export function checkPatchOfNoFeature(patch: FeaturePatch): void {
+  checkPatchFields(patch);
+  if (patch.geometry === undefined) return;
+  const geometry = patch.geometry as unknown;
+  const kind =
+    typeof geometry === 'object' && geometry !== null
+      ? (geometry as { type?: unknown }).type
+      : undefined;
+  const type = typeof kind === 'string' ? kind : '';
+  let problem: string | null = null;
+  for (const values of [2, 3, 4]) {
+    problem = describeGeometryProblem(type, geometry, values);
+    if (!problem) return;
+  }
+  throw invalidInput(`The patch has ${problem}`);
+}
+
+/**
  * Checks a patch (`checkPatch`) and builds the updates of the Store; throws DrawError on a wrong
  * patch
  *

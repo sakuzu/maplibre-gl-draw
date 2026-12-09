@@ -32,7 +32,7 @@ import type {
   VertexPlacement,
 } from '../sketches.js';
 import { isIdSet } from './bulk-target.js';
-import { checkPatch, checkPatchFields, valuesPerPositionOf } from './feature-patches.js';
+import { checkPatch, checkPatchOfNoFeature, valuesPerPositionOf } from './feature-patches.js';
 import { describeStyleProblem } from './import-export/style-validation.js';
 import { isVertexRef } from './selection.js';
 import {
@@ -118,7 +118,7 @@ function requireEdit(store: InstanceDocument, value: unknown): SketchEdit {
       const patch = record.patch as FeaturePatch;
       const feature = store.getFeature(record.featureId);
       if (feature) checkPatch(feature, patch, valuesPerPositionOf(store, feature.layerId));
-      else checkPatchFields(patch);
+      else checkPatchOfNoFeature(patch);
       return { kind: 'update', featureId: record.featureId, patch };
     }
     default:
