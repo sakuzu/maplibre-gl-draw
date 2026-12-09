@@ -7,9 +7,12 @@
  * a feature a sketch draws elsewhere is found where it is drawn and not where the document holds
  * it
  *
- * Its queries (`findInBounds`, `findNear`, `feature`) keep no state: each is answered from the
- * spatial index of the document, with each feature once in the candidates. Only the points of the
- * hit on the ground (`shownPoints`) are kept, as they are drawn, until a change.
+ * Its queries (`findInBounds`, `findNear`, `feature`) are answered from the spatial index of the
+ * document, with each feature once in the candidates. What they keep is the sizes of the features
+ * of each sketch that moves them (`drawn-bend.ts`): counted once, when the sketch is first queried
+ * after it is added or after the rows it names are read again (its target changed), and not when
+ * its edit alone changes. Besides, the points of the hit on the ground (`shownPoints`) are kept, as
+ * they are drawn, until a change.
  *
  * 1. The features the index of the document finds, but those a sketch draws elsewhere, or in
  *    another shape (`DrawnShapes.drawsElsewhereRow`), and those the patch of a sketch hides
@@ -23,7 +26,13 @@
  *    not of 2. A scaling is written back twice when its factors differ: by the factors along the
  *    east and the north, for the features that do not keep their shape, and by `sizeFactor` along
  *    both, for those that do. Where the query written back comes near a pole, every feature the
- *    sketch names is a candidate
+ *    sketch names is a candidate. The edges of a feature are drawn straight between its vertices
+ *    moved, and a long one, written back, bends out of the box of the feature: the region is
+ *    widened for each size of the features by the bound of that bend (`drawn-bend.ts`). The index
+ *    of the document is queried once, in the region widened for the largest size the sketch moves,
+ *    and each feature found is kept when its box meets the region widened for its own size. Every
+ *    feature of a size whose bend has no bound for the query is a candidate (the sizes keep the
+ *    rows of each)
  *
  * The test of a candidate is that of what queries it, on the feature as it is drawn (`feature`).
  * The points of the hit on the ground are read as they are drawn too (`shownPoints`): made once
@@ -32,9 +41,11 @@
  * @internal
  */
 
+import { drawPropertyKey } from '../../shared/properties.js';
 import type { FieldsReader, FieldsResolver } from '../../shared/transform-fields.js';
+import { boxRects } from '../../shared/utils/box-rects.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
-import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
+import { type DrawnRows, drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import type {
   DocumentBoxes,
   DocumentPlaces,
@@ -46,7 +57,15 @@ import { ROW_FREE } from '../../store/document-access.js';
 import type { SpatialIndex } from '../../store/spatial/spatial-index.js';
 import type { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { BoundingBox, Coordinate, Feature, TransformOperation } from '../../store/types.js';
-import { inverseRegion, movedFeatures, regionMeets } from './drawn-inverse.js';
+import {
+  circleSizeOf,
+  SIZE_COUNT,
+  SIZE_NONE,
+  SIZE_UNBOUNDED,
+  sizeOf,
+  widthOf as widthOfSize,
+} from './drawn-bend.js';
+import { type InverseRegion, inverseRegion, movedFeatures, regionMeets } from './drawn-inverse.js';
 import { type DrawnShapes, SKETCH_DRAWS_ELSEWHERE, SKETCH_HIDES } from './drawn-shapes.js';
 import type { Sketch, Sketches } from './sketches.js';
 
@@ -79,8 +98,11 @@ export interface DrawnIndex extends SpatialIndex {
   drawsElsewhereRow(ref: number): boolean;
   /** Whether the patch of a sketch hides the feature of a row (no ID read) */
   hidesRow(ref: number): boolean;
-  /** The work of the index, counted for the tests: how many times the points shown were made */
-  readonly work: { readonly pointsMade: number };
+  /**
+   * The work of the index, counted for the tests: how many times the points shown were made, and
+   * how many times the sizes of the features of a sketch that moves them were counted
+   */
+  readonly work: { readonly pointsMade: number; readonly sizesCounted: number };
 }
 
 /**
@@ -90,7 +112,7 @@ export interface DrawnIndex extends SpatialIndex {
  */
 export interface DrawnIndexDeps {
   /** The spatial index of the document */
-  readonly index: Pick<StoreSpatialIndex, 'findInBounds' | 'boxOfFeature'>;
+  readonly index: Pick<StoreSpatialIndex, 'findInBounds' | 'boxOfFeature' | 'boxSourceOf'>;
   readonly sketches: Sketches;
   readonly drawn: Pick<
     DrawnShapes,
@@ -140,6 +162,18 @@ function variantsOf(operation: TransformOperation): readonly (boolean | null)[] 
   if (operation.kind !== 'scale') return [null];
   const { eastFactor, northFactor, sizeFactor } = operation;
   return eastFactor === sizeFactor && northFactor === sizeFactor ? [null] : [false, true];
+}
+
+/** The key of the radius of a circle */
+const RADIUS_KEY = drawPropertyKey('radiusMeters');
+
+/**
+ * The rows of the target of a sketch that moves features, by the sizes of their features
+ * (`drawn-bend.ts`): the rows of size `s` are `refs[starts[s]]` to `refs[starts[s + 1] - 1]`
+ */
+interface Sizes {
+  readonly starts: Int32Array;
+  readonly refs: Int32Array;
 }
 
 /**
@@ -198,6 +232,90 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
   };
 
   /**
+   * The size of the feature of a row (`drawn-bend.ts`), its box written to `box` when it is read:
+   * by its type for a type whose box is not that of its positions, whose box is read only when
+   * `read` is true (reading it makes its feature, and reads its ID); by the box of its positions
+   * otherwise. A Circle is put by its radius (read from its row), an Image needs no widening (it
+   * is drawn from its one position moved), and a type of a calculator has no bound. Without the
+   * rows of a built-in Store, no size has a bound
+   *
+   * @returns The size, or -1 for a row without a box when its box is to be read
+   */
+  const sizeOfRow = (
+    reader: DrawnRows | undefined,
+    ref: number,
+    box: Float64Array,
+    read: boolean,
+  ): number => {
+    const place = reader?.placeOf(ref);
+    if (!reader || !place) return SIZE_UNBOUNDED;
+    const type = reader.typeOf(place.group, place.row);
+    const source = index.boxSourceOf(type);
+    if (source === 'calculator') return SIZE_UNBOUNDED;
+    if (source === 'sized') {
+      if (read && !reader.indexedBox(place.group, place.row, box)) return -1;
+      return type === 'Circle'
+        ? circleSizeOf(reader.numberOf(place.group, place.row, RADIUS_KEY))
+        : SIZE_NONE;
+    }
+    if (!reader.indexedBox(place.group, place.row, box)) return read ? -1 : SIZE_NONE;
+    return sizeOf(box);
+  };
+
+  /**
+   * The sizes of the features of each sketch that moves them, by the rows of its target
+   * (`Sketches.targetRows`, the same object until they are read again)
+   */
+  const sizesKept = new WeakMap<object, Sizes>();
+  /** How many times the sizes of a sketch were counted, for the tests */
+  const work = { pointsMade: 0, sizesCounted: 0 };
+
+  /** The rows of the target of a sketch that moves features, by sizes: counted once (no ID read) */
+  const sizesOf = (sketch: Sketch): Sizes => {
+    const rows = sketches.targetRows(sketch.id);
+    if (!rows) return { starts: new Int32Array(SIZE_COUNT + 1), refs: new Int32Array(0) };
+    const kept = sizesKept.get(rows);
+    if (kept) return kept;
+    work.sizesCounted++;
+    const { refs } = rows;
+    const of = new Uint8Array(refs.length);
+    const starts = new Int32Array(SIZE_COUNT + 1);
+    const box = new Float64Array(4);
+    const reader = drawnRowsOf(document.getTables());
+    for (let i = 0; i < refs.length; i++) {
+      of[i] = sizeOfRow(reader, refs[i], box, false);
+      starts[of[i] + 1]++;
+    }
+    for (let size = 0; size < SIZE_COUNT; size++) starts[size + 1] += starts[size];
+    const sorted = new Int32Array(refs.length);
+    const at = starts.slice(0, SIZE_COUNT);
+    for (let i = 0; i < refs.length; i++) sorted[at[of[i]]++] = refs[i];
+    const sizes = { starts, refs: sorted };
+    sizesKept.set(rows, sizes);
+    return sizes;
+  };
+
+  /**
+   * How far the region of a query is widened for each size of a sketch, in degrees (NaN for a size
+   * whose bend has no bound for the query), worked out when it is first asked
+   */
+  const widthsOf = (
+    operation: TransformOperation,
+    box: BoundingBox,
+    region: InverseRegion,
+    uniform: boolean,
+  ): ((size: number) => number) => {
+    const widths = new Float64Array(SIZE_COUNT).fill(-1);
+    return (size) => {
+      if (widths[size] < 0) {
+        const bend = widthOfSize(operation, box, region.box, uniform, size);
+        widths[size] = bend ?? Number.NaN;
+      }
+      return widths[size];
+    };
+  };
+
+  /**
    * The features a sketch that moves them draws in a box (3. of the module), pushed to `out`, but
    * those of `shaped` and those already there (`seen`)
    */
@@ -211,24 +329,63 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
   ): void => {
     if (sketch.edit.kind !== 'transform') return;
     const { operation } = sketch.edit;
-    const reader = drawnRowsOf(document.getTables());
+    const tables = document.getTables();
+    const reader = drawnRowsOf(tables);
     const scratch = new Float64Array(4);
+    /** Whether the sketch draws the feature of a row elsewhere with its move */
+    const movesRow = (ref: number): boolean =>
+      sketches.atRow(ref).transform?.id === sketch.id &&
+      drawn.drawsElsewhereRow(ref) &&
+      !drawn.hidesRow(ref);
+    /** Whether a feature is of the features a variant is written back for */
+    const ofVariant = (id: string, ref: number, uniform: boolean | null): boolean =>
+      uniform === null || keepsShape(id, ref) === uniform;
+    const take = (id: string): void => {
+      seen.add(id);
+      out.push(id);
+    };
     for (const uniform of variantsOf(operation)) {
       const region = inverseRegion(operation, box, uniform === true);
-      const found = region ? region.rects.flatMap((rect) => index.findInBounds(rect)) : null;
-      for (const id of found ?? targetsOf(at)) {
+      if (!region) {
+        // Near a pole: every feature the sketch names
+        for (const id of targetsOf(at)) {
+          if (seen.has(id) || shaped.has(id)) continue;
+          const ref = rowOf(id);
+          if (ref !== undefined && movesRow(ref) && ofVariant(id, ref, uniform)) take(id);
+        }
+        continue;
+      }
+      const sizes = sizesOf(sketch);
+      const widthOf = widthsOf(operation, box, region, uniform === true);
+      // The sizes whose bend has no bound: every feature of them; the others widen the query
+      let widest = 0;
+      for (let size = 0; size < SIZE_COUNT; size++) {
+        const { starts, refs } = sizes;
+        if (starts[size] === starts[size + 1]) continue;
+        const width = widthOf(size);
+        if (!Number.isNaN(width)) {
+          widest = Math.max(widest, width);
+          continue;
+        }
+        for (let i = starts[size]; i < starts[size + 1]; i++) {
+          if (!movesRow(refs[i])) continue;
+          const id = tables.getRowId(refs[i]);
+          if (id === undefined || seen.has(id) || shaped.has(id)) continue;
+          if (ofVariant(id, refs[i], uniform)) take(id);
+        }
+      }
+      const { minX, minY, maxX, maxY } = region.box;
+      const rects = boxRects([minX - widest, minY - widest], [maxX + widest, maxY + widest]);
+      for (const id of rects.flatMap((rect) => index.findInBounds(rect))) {
         if (seen.has(id) || shaped.has(id)) continue;
         const ref = rowOf(id);
-        if (ref === undefined || sketches.atRow(ref).transform?.id !== sketch.id) continue;
-        if (!drawn.drawsElsewhereRow(ref) || drawn.hidesRow(ref)) continue;
-        if (uniform !== null && keepsShape(id, ref) !== uniform) continue;
-        const place = region && reader?.placeOf(ref);
-        if (place && reader) {
-          if (!reader.indexedBox(place.group, place.row, scratch)) continue;
-          if (!regionMeets(region, scratch)) continue;
-        }
-        seen.add(id);
-        out.push(id);
+        if (ref === undefined || !movesRow(ref) || !ofVariant(id, ref, uniform)) continue;
+        // Its box meets the region widened for its size (every feature of a size without a bound)
+        const size = sizeOfRow(reader, ref, scratch, true);
+        if (size < 0) continue;
+        const width = widthOf(size);
+        if (!Number.isNaN(width) && !regionMeets(region, scratch, width)) continue;
+        take(id);
       }
     }
   };
@@ -426,8 +583,6 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     readonly base: ShownPoints;
     readonly coordinates: Float64Array | null;
   } | null = null;
-  /** How many times the points as they are drawn were made, for the tests */
-  const work = { pointsMade: 0 };
 
   const shownPoints = (): ShownPoints => {
     const points = document.listShownPoints();

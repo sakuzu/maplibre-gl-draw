@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Feature, TransformOperation } from '../../index.js';
 import type { BoundingBox } from '../../store/types.js';
 import { createCountedInstance } from '../../test-utils.js';
+import { circleSizeOf, sizeOf, widthOf } from './drawn-bend.js';
 import { inversePositions, inverseRegion } from './drawn-inverse.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -144,9 +145,6 @@ function featureAt(k: number, [x, y]: [number, number]) {
   };
 }
 
-/** Meters per degree of latitude, as the circles of this file are read */
-const METERS_PER_DEGREE = 111_320;
-
 /** Whether a position lies in a box */
 function inBox([x, y]: readonly number[], box: BoundingBox): boolean {
   return x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY;
@@ -170,32 +168,65 @@ function inRing([x, y]: readonly number[], ring: readonly number[][]): boolean {
   return within;
 }
 
+/** The radius of the earth the circles are drawn on, in meters */
+const EARTH_RADIUS = 6_371_008.8;
+
+/** The angle between two positions, in radians (the haversine) */
+function angleBetween([x0, y0]: readonly number[], [x1, y1]: readonly number[]): number {
+  const r = Math.PI / 180;
+  const a =
+    Math.sin(((y1 - y0) * r) / 2) ** 2 +
+    Math.cos(y0 * r) * Math.cos(y1 * r) * Math.sin(((x1 - x0) * r) / 2) ** 2;
+  return 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/** The position at a distance and a bearing (degrees clockwise from the north) from another */
+function destination([x, y]: readonly number[], meters: number, bearing: number): number[] {
+  const r = Math.PI / 180;
+  const d = meters / EARTH_RADIUS;
+  const lat = Math.asin(
+    Math.sin(y * r) * Math.cos(d) + Math.cos(y * r) * Math.sin(d) * Math.cos(bearing * r),
+  );
+  const lng =
+    x * r +
+    Math.atan2(
+      Math.sin(bearing * r) * Math.sin(d) * Math.cos(y * r),
+      Math.cos(d) - Math.sin(y * r) * Math.sin(lat),
+    );
+  return [wrap(lng / r), lat / r];
+}
+
 /**
- * Whether the naive answer hits a feature in a box: a point in it, a ring that meets it, a circle
- * whose radius (taken one percent short, so that the reading of the meters does not decide) comes
- * within it
+ * Whether the naive answer hits a feature in a box: a point in it, a line or a ring that meets it,
+ * a circle whose radius (taken three percent short, so that the reading of the meters and the
+ * sides of the polygon it is drawn as do not decide) comes to the point of the box nearest its
+ * center in longitudes and latitudes
  */
 function hitIn(feature: Feature, box: BoundingBox): boolean {
   const coordinates = (feature.geometry as { coordinates: unknown }).coordinates;
   if (feature.type === 'Point') return inBox(coordinates as number[], box);
   if (feature.type === 'Circle') {
     const [x, y] = coordinates as number[];
-    const radius = ((feature.properties[RADIUS] as number) * 0.99) / METERS_PER_DEGREE;
-    const dx = Math.max(box.minX - x, 0, x - box.maxX) * Math.cos((y * Math.PI) / 180);
-    const dy = Math.max(box.minY - y, 0, y - box.maxY);
-    return Math.hypot(dx, dy) <= radius;
+    const nearest = [
+      Math.max(box.minX, Math.min(box.maxX, x)),
+      Math.max(box.minY, Math.min(box.maxY, y)),
+    ];
+    const radius = (feature.properties[RADIUS] as number) * 0.97;
+    return angleBetween([x, y], nearest) * EARTH_RADIUS <= radius;
   }
-  const ring = (coordinates as number[][][])[0];
   const corners = [
     [box.minX, box.minY],
     [box.maxX, box.minY],
     [box.maxX, box.maxY],
     [box.minX, box.maxY],
   ];
-  if (ring.some((p) => inBox(p, box)) || corners.some((p) => inRing(p, ring))) return true;
-  for (let i = 0; i + 1 < ring.length; i++) {
+  const path =
+    feature.type === 'LineString' ? (coordinates as number[][]) : (coordinates as number[][][])[0];
+  if (path.some((p) => inBox(p, box))) return true;
+  if (feature.type !== 'LineString' && corners.some((p) => inRing(p, path))) return true;
+  for (let i = 0; i + 1 < path.length; i++) {
     for (let j = 0; j < 4; j++) {
-      if (crosses(ring[i], ring[i + 1], corners[j], corners[(j + 1) % 4])) return true;
+      if (crosses(path[i], path[i + 1], corners[j], corners[(j + 1) % 4])) return true;
     }
   }
   return false;
@@ -249,8 +280,7 @@ function queriesOf(query: Query, place: Place, drawnBoxes: readonly BoundingBox[
  * features that keep their shape or for the others, and every feature the sketch names is a
  * candidate then
  */
-function nearAPole(place: Place, move: Move, box: BoundingBox): boolean {
-  const operation = operationOf(move, place);
+function nearAPole(operation: TransformOperation, box: BoundingBox): boolean {
   return [false, true].some((uniform) => inverseRegion(operation, box, uniform) === null);
 }
 
@@ -270,7 +300,7 @@ describe('the candidates of the shapes as they are drawn', () => {
             expect(candidates.size, 'each once').toBe(found.length);
             const missed = naive.filter((id) => !candidates.has(id));
             expect(missed, `missed in ${JSON.stringify(box)}`).toEqual([]);
-            if (!nearAPole(place, move, box)) {
+            if (!nearAPole(operationOf(move, place), box)) {
               expect(found.length, `candidates in ${JSON.stringify(box)}`).toBeLessThanOrEqual(
                 2 * naive.length + 64,
               );
@@ -340,5 +370,220 @@ describe('the candidates of the shapes as they are drawn, at the sides of a quer
       const candidates = new Set(engine.context.drawnIndex.findInBounds(query));
       expect(naive.filter((id) => !candidates.has(id))).toEqual([]);
     });
+  }
+});
+
+describe('the candidates of the shapes as they are drawn, with long edges', () => {
+  /**
+   * The long features of each scene, at the center of its place: lines of each length in two
+   * bearings (south west and south south east, away from the pole and the antimeridian), squares of each side whose
+   * north east corner is the center, and a large circle south of it
+   */
+  const LONG_SHAPES = [
+    { kind: 'line', meters: 800 },
+    { kind: 'line', meters: 10_000 },
+    { kind: 'line', meters: 100_000 },
+    { kind: 'line', meters: 400_000 },
+    { kind: 'square', degrees: 4 },
+    { kind: 'square', degrees: 12 },
+    { kind: 'square', degrees: 40 },
+    { kind: 'circle', meters: 300_000 },
+  ] as const;
+  /** The bearings of the lines, in degrees clockwise from the north */
+  const LINE_BEARINGS = [210, 150] as const;
+  /**
+   * The moves: those of the table above, and scalings about a center 100 km and 1,000 km poleward
+   * of the center of the place (so that the features 100 km and 1,000 km from it are moved away
+   * from the pole), by 10 and by 2
+   */
+  const LONG_MOVES = [
+    ...MOVES,
+    'scaling by 10 about a center 100 km away',
+    'scaling by 2 about a center 100 km away',
+    'scaling by 10 about a center 1,000 km away',
+    'scaling by 2 about a center 1,000 km away',
+  ] as const;
+  type LongMove = (typeof LONG_MOVES)[number];
+  /** Where along each edge drawn a probe is, from its start to its end */
+  const ALONG = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1] as const;
+  /** How far a probe reaches, in degrees (some meters) */
+  const PROBE = 0.0005;
+
+  /** The operation of a move at a place */
+  function longOperationOf(move: LongMove, place: Place): TransformOperation {
+    const far = /^scaling by (\d+) about a center ([\d,]+) km away$/.exec(move);
+    if (!far) return operationOf(move as Move, place);
+    const factor = Number(far[1]);
+    const meters = Number(far[2].replace(',', '')) * 1000;
+    const center = destination(PLACES[place].center, meters, 0) as [number, number];
+    return { kind: 'scale', center, eastFactor: factor, northFactor: factor, sizeFactor: factor };
+  }
+
+  /** The long features of a place */
+  function longFeaturesOf(place: Place) {
+    const [cx, cy] = PLACES[place].center;
+    const features = [];
+    for (const shape of LONG_SHAPES) {
+      if (shape.kind === 'line') {
+        for (const bearing of LINE_BEARINGS) {
+          features.push({
+            id: `line ${shape.meters} ${bearing}`,
+            type: 'LineString' as const,
+            geometry: {
+              type: 'LineString' as const,
+              coordinates: [[cx, cy], destination([cx, cy], shape.meters, bearing)],
+            },
+          });
+        }
+      } else if (shape.kind === 'square') {
+        const side = shape.degrees;
+        const x0 = cx - side;
+        const y0 = Math.max(-89, cy - side);
+        features.push({
+          id: `square ${side}`,
+          type: 'Polygon' as const,
+          geometry: {
+            type: 'Polygon' as const,
+            coordinates: [
+              [
+                [x0, y0],
+                [cx, y0],
+                [cx, cy],
+                [x0, cy],
+                [x0, y0],
+              ],
+            ],
+          },
+        });
+      } else {
+        features.push({
+          id: `circle ${shape.meters}`,
+          type: 'Circle' as const,
+          geometry: { type: 'Point' as const, coordinates: [cx, cy - 3] },
+          properties: { [RADIUS]: shape.meters },
+        });
+      }
+    }
+    return features;
+  }
+
+  /**
+   * The probes of a feature as it is drawn: points along each edge of a line or a ring, the middle
+   * included; the center of a circle and points nine tenths of its radius from it
+   */
+  function probesOf(feature: Feature): number[][] {
+    const coordinates = (feature.geometry as { coordinates: unknown }).coordinates;
+    if (feature.type === 'Circle') {
+      const center = coordinates as number[];
+      const reach = (feature.properties[RADIUS] as number) * 0.9;
+      return [center, ...[0, 90, 180, 270].map((bearing) => destination(center, reach, bearing))];
+    }
+    const path =
+      feature.type === 'LineString'
+        ? (coordinates as number[][])
+        : (coordinates as number[][][])[0];
+    const out: number[][] = [];
+    for (let i = 0; i + 1 < path.length; i++) {
+      const [x0, y0] = path[i];
+      const [x1, y1] = path[i + 1];
+      for (const t of ALONG) out.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]);
+    }
+    return out;
+  }
+
+  /** Whether the drawn vertices of a feature are a turn of longitude apart (carried over a pole) */
+  function overAPole(feature: Feature): boolean {
+    if (feature.type === 'Circle' || feature.type === 'Point') return false;
+    const coordinates = (feature.geometry as { coordinates: unknown }).coordinates;
+    const path =
+      feature.type === 'LineString'
+        ? (coordinates as number[][])
+        : (coordinates as number[][][])[0];
+    for (let i = 0; i + 1 < path.length; i++) {
+      if (Math.abs(path[i + 1][0] - path[i][0]) > 180) return true;
+    }
+    return false;
+  }
+
+  /**
+   * How many of the features moved are of a size whose bend has no bound for a query, for the
+   * features that keep their shape or for the others (every feature of such a size is a candidate)
+   */
+  function unboundedIn(
+    operation: TransformOperation,
+    sizes: readonly number[],
+    box: BoundingBox,
+  ): number {
+    const regions = [false, true].map((uniform) => inverseRegion(operation, box, uniform));
+    return sizes.filter((size) =>
+      [false, true].some((uniform) => {
+        const region = regions[Number(uniform)];
+        return region !== null && widthOf(operation, box, region.box, uniform, size) === null;
+      }),
+    ).length;
+  }
+
+  for (const place of PLACE_NAMES) {
+    for (const move of LONG_MOVES) {
+      it(`hold every feature drawn by its long edges: ${move}, ${place}`, () => {
+        const instance = createCountedInstance();
+        instances.push(instance);
+        const { draw, engine } = instance;
+        const positions = positionsOf(place);
+        const long = longFeaturesOf(place);
+        draw.features.createMany([...positions.map((p, k) => featureAt(k, p)), ...long]);
+        const ids = [...positions.map((_, k) => `f${k}`), ...long.map(({ id }) => id)];
+        const operation = longOperationOf(move, place);
+        draw.sketches.add({ id: 'move', edit: { kind: 'transform', target: ids, operation } });
+        const { drawnIndex, spatialIndex } = engine.context;
+        const drawn = ids.map((id) => draw.rendered.get(id) as Feature);
+        // The size of each feature moved, by the box the document holds it by (a circle by its
+        // radius)
+        const sizes = ids.map((id) => {
+          const held = draw.features.get(id) as Feature;
+          if (held.type === 'Circle') return circleSizeOf(held.properties[RADIUS] as number);
+          const box = spatialIndex.boxOfFeature(held);
+          return sizeOf([box.minX, box.minY, box.maxX, box.maxY]);
+        });
+        // The features carried over a pole are left out: their shape drawn is broken (out of scope)
+        const broken = new Set(ids.filter((_, k) => overAPole(drawn[k])));
+        const queries: { box: BoundingBox; point: boolean }[] = [];
+        for (const feature of drawn.slice(positions.length)) {
+          if (broken.has(feature.id)) continue;
+          for (const [x, y] of probesOf(feature)) {
+            queries.push({
+              box: { minX: x - PROBE, minY: y - PROBE, maxX: x + PROBE, maxY: y + PROBE },
+              point: true,
+            });
+          }
+        }
+        const drawnBoxes = drawn.map((feature) => spatialIndex.boxOfFeature(feature));
+        for (const query of QUERIES) {
+          for (const box of queriesOf(query, place, drawnBoxes))
+            queries.push({ box, point: false });
+        }
+        let probed = 0;
+        for (const { box, point } of queries) {
+          const naive = ids.filter((id, k) => !broken.has(id) && hits(drawn[k], box));
+          const found = point
+            ? drawnIndex.findNear([(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2], PROBE)
+            : drawnIndex.findInBounds(box);
+          const candidates = new Set(found);
+          expect(candidates.size, 'each once').toBe(found.length);
+          const missed = naive.filter((id) => !candidates.has(id));
+          expect(missed, `missed in ${JSON.stringify(box)}`).toEqual([]);
+          if (point && naive.length > 0) probed++;
+          // But near a pole, at most twice the naive answer and 64, and the features of the sizes
+          // whose bend has no bound
+          if (!nearAPole(operation, box)) {
+            expect(found.length, `candidates in ${JSON.stringify(box)}`).toBeLessThanOrEqual(
+              2 * naive.length + 64 + unboundedIn(operation, sizes, box),
+            );
+          }
+        }
+        // Most of the probes hit the feature they were put on
+        expect(probed).toBeGreaterThan(queries.filter(({ point }) => point).length * 0.8);
+      });
+    }
   }
 });

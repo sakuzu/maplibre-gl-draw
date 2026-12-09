@@ -537,3 +537,103 @@ describe('the features with companions of a hit', () => {
     expect(edits.filter((id) => id !== first)).toEqual([]);
   });
 });
+
+describe('the sizes of the features a sketch moves', () => {
+  /** The targets of the sketches: the features of a layer, and an array of their IDs */
+  const TARGETS = ['layer', 'IDs'] as const;
+
+  /**
+   * `count` features about (0, 0): points, circles and lines of 1 to 100 km in turn, all moved by a
+   * sketch of `target`
+   */
+  function sizedScene(count: number, target: (typeof TARGETS)[number]) {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw, engine } = instance;
+    const inputs = pointsAbout(count).map(
+      (
+        {
+          geometry: {
+            coordinates: [x, y],
+          },
+        },
+        k,
+      ) => {
+        if (k % 3 === 0)
+          return {
+            type: 'Point' as const,
+            geometry: { type: 'Point' as const, coordinates: [x, y] },
+          };
+        if (k % 3 === 1) {
+          return {
+            type: 'Circle' as const,
+            geometry: { type: 'Point' as const, coordinates: [x, y] },
+            properties: { 'maplibre-gl-draw:radiusMeters': 500 },
+          };
+        }
+        const length = 0.01 * 10 ** ((k % 7) % 3);
+        return {
+          type: 'LineString' as const,
+          geometry: {
+            type: 'LineString' as const,
+            coordinates: [
+              [x, y],
+              [x + length, y + length],
+            ],
+          },
+        };
+      },
+    );
+    const made = draw.features.createMany(inputs) as unknown as Array<{
+      id: string;
+      layerId: string;
+    }>;
+    const given = target === 'layer' ? { layerIds: [made[0].layerId] } : made.map(({ id }) => id);
+    const put = (operation: TransformOperation) =>
+      draw.sketches.add({ id: 'move', edit: { kind: 'transform', target: given, operation } });
+    put(TRANSLATION);
+    // The spatial index of the document reads the boxes of the circles once, at its first query
+    engine.context.spatialIndex.findInBounds({ minX: 30, minY: 30, maxX: 31, maxY: 31 });
+    const index = engine.context.drawnIndex;
+    /** A query away from every feature, as drawn and as held */
+    const away = () => index.findInBounds({ minX: 30, minY: 30, maxX: 31, maxY: 31 });
+    /** The IDs read while `fn` runs */
+    const idReads = (fn: () => void): number => {
+      const before = instance.storeWork.calls.get('getRowId') ?? 0;
+      fn();
+      return (instance.storeWork.calls.get('getRowId') ?? 0) - before;
+    };
+    return { draw, index, put, away, idReads, made };
+  }
+
+  for (const target of TARGETS) {
+    it(`counts the sizes without an ID read, circles among the features: ${target}`, () => {
+      const scene = sizedScene(10_000, target);
+      expect(scene.index.work.sizesCounted).toBe(0);
+      const reads = scene.idReads(() => scene.away());
+      // Counted once, at the first query, for the 10,000 features and their circles
+      expect(scene.index.work.sizesCounted).toBe(1);
+      expect(reads, 'the IDs read counting the sizes').toBe(0);
+    });
+
+    it(`does not count the sizes again when the move alone changes: ${target}`, () => {
+      const scene = sizedScene(1_000, target);
+      scene.away();
+      expect(scene.index.work.sizesCounted).toBe(1);
+      for (const operation of [SCALING, { ...TRANSLATION, to: [1, 1] as [number, number] }]) {
+        scene.put(operation);
+        scene.away();
+        scene.away();
+      }
+      expect(scene.index.work.sizesCounted).toBe(1);
+      // Another target counts them again, once
+      scene.draw.sketches.add({
+        id: 'move',
+        edit: { kind: 'transform', target: [scene.made[0].id], operation: TRANSLATION },
+      });
+      scene.away();
+      scene.away();
+      expect(scene.index.work.sizesCounted).toBe(2);
+    });
+  }
+});
