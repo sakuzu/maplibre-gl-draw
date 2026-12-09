@@ -11,10 +11,15 @@
  * latitudes, so its inverse is not one of its operations. The inverse of a position starts from
  * the opposite operation (a move from `to` back to `from`, a rotation by the opposite angle about
  * the same center, a scaling by the inverse factors about the same center), and is then corrected
- * by the computation itself, three times: the position is moved, where it lands is taken back by
- * the opposite operation, and the difference between that and the start is added to it. The
- * difference is taken back by the opposite, and not as it is, so that the correction does not grow
- * with the factors of a scaling or the angle of a rotation.
+ * by the computation itself until it lands where it is asked for: the position is moved, where it
+ * lands is taken back by the opposite operation, and the difference between that and the start is
+ * added to it. The difference is taken back by the opposite, and not as it is, so that the
+ * correction does not grow with the factors of a scaling or the angle of a rotation. Each
+ * correction takes the error down by about thirty times at the worst (a scaling by ten about a
+ * center a hundred kilometers away is off by some hundred meters after three), so the corrections
+ * go on until the position moved lands within `RESIDUAL_DEGREES` of the one asked for, up to
+ * `MOST_CORRECTIONS`. What is left then, taken back to where the document holds the features
+ * (divided by the smaller factor of a scaling and by the cosine of the latitude), widens the ring.
  *
  * A box is written back by its outline: points along its four sides, each written back, and the
  * ring they make (`InverseRegion`). The ring is followed across the ±180 degree meridian (each
@@ -37,11 +42,16 @@ import type { BoundingBox } from '../../store/types.js';
 const POLE_LATITUDE = 85;
 /** The number of steps of each side of a box, in the ring written back */
 const SIDE_STEPS = 16;
-/** How many times a position written back is corrected by the computation */
-const CORRECTIONS = 3;
+/** The most times a position written back is corrected by the computation */
+const MOST_CORRECTIONS = 16;
 /**
- * The margin of a ring for the floating point, in degrees: far above the error of a position
- * written back (about 1e-12 degrees), far below a pixel at any zoom the map shows
+ * How near a position written back, moved, lands to the one asked for when the corrections stop,
+ * in degrees (about a micrometer)
+ */
+const RESIDUAL_DEGREES = 1e-11;
+/**
+ * The margin of a ring for the floating point, in degrees: far above what is left of a position
+ * written back once corrected (`RESIDUAL_DEGREES`), far below a pixel at any zoom the map shows
  */
 const MARGIN_DEGREES = 1e-9;
 
@@ -145,9 +155,53 @@ function lngDifference(a: number, b: number): number {
   return d - 360 * Math.round(d / 360);
 }
 
+/** Positions written back by the inverse of an operation, and how far from them they land */
+interface Inverse {
+  /** The positions written back, longitudes and latitudes one pair after the other */
+  readonly positions: Float64Array;
+  /**
+   * How far the farthest of them, moved by the operation, lands from the position it was asked
+   * for, in degrees (the larger of the longitude and the latitude)
+   */
+  readonly residual: number;
+}
+
 /**
- * The positions an operation moves to the positions given (its inverse), each corrected by the
- * computation `CORRECTIONS` times
+ * The positions an operation moves to the positions given (its inverse), corrected by the
+ * computation until they land within `RESIDUAL_DEGREES` of them, at most `MOST_CORRECTIONS` times
+ */
+function inverseOf(
+  operation: TransformOperation,
+  positions: Float64Array,
+  uniform: boolean,
+): Inverse {
+  const opposite = oppositeOf(operation);
+  const start = movedPositions(opposite, positions, uniform);
+  const back = start.slice();
+  let residual = Number.POSITIVE_INFINITY;
+  for (let pass = 0; ; pass++) {
+    const moved = movedPositions(operation, back, uniform);
+    residual = 0;
+    for (let i = 0; i < back.length; i += 2) {
+      const dx = Math.abs(lngDifference(moved[i], positions[i]));
+      const dy = Math.abs(moved[i + 1] - positions[i + 1]);
+      residual = Math.max(residual, dx, dy);
+    }
+    if (!(residual > RESIDUAL_DEGREES) || pass === MOST_CORRECTIONS) break;
+    // Where the position lands, taken back by the opposite: how far that is from the start is
+    // how far the position is from its inverse, near enough (the opposite is near the inverse)
+    const landed = movedPositions(opposite, moved, uniform);
+    for (let i = 0; i < back.length; i += 2) {
+      back[i] += lngDifference(start[i], landed[i]);
+      back[i + 1] = Math.max(-90, Math.min(90, back[i + 1] + start[i + 1] - landed[i + 1]));
+    }
+  }
+  return { positions: back, residual };
+}
+
+/**
+ * The positions an operation moves to the positions given (its inverse), corrected by the
+ * computation until they land within `RESIDUAL_DEGREES` of them (see the module)
  *
  * @internal
  */
@@ -156,19 +210,29 @@ export function inversePositions(
   positions: Float64Array,
   uniform: boolean,
 ): Float64Array {
-  const opposite = oppositeOf(operation);
-  const start = movedPositions(opposite, positions, uniform);
-  const back = start.slice();
-  for (let pass = 0; pass < CORRECTIONS; pass++) {
-    // Where the position lands, taken back by the opposite: how far that is from the start is
-    // how far the position is from its inverse, near enough (the opposite is near the inverse)
-    const landed = movedPositions(opposite, movedPositions(operation, back, uniform), uniform);
-    for (let i = 0; i < back.length; i += 2) {
-      back[i] += lngDifference(start[i], landed[i]);
-      back[i + 1] = Math.max(-90, Math.min(90, back[i + 1] + start[i + 1] - landed[i + 1]));
-    }
+  return inverseOf(operation, positions, uniform).positions;
+}
+
+/**
+ * How far a position written back may be from the inverse, in degrees, when it lands `residual`
+ * degrees from the one asked for: what is left taken back by the smaller factor of a scaling (one
+ * for a factor above one, and for another move), and from the degrees of longitude of where it was
+ * asked for to those of a latitude up to `latitude`
+ */
+function residualMargin(
+  operation: TransformOperation,
+  uniform: boolean,
+  residual: number,
+  latitude: number,
+): number {
+  let factor = 1;
+  if (operation.kind === 'scale') {
+    const { eastFactor, northFactor, sizeFactor } = operation;
+    factor = uniform ? sizeFactor : Math.min(eastFactor, northFactor);
   }
-  return back;
+  return (
+    residual / Math.min(1, factor) / Math.cos((Math.min(latitude, POLE_LATITUDE) * Math.PI) / 180)
+  );
 }
 
 /** The outline of a box: `SIDE_STEPS` points along each side, counterclockwise from its corner */
@@ -213,7 +277,8 @@ export function inverseRegion(
   uniform: boolean,
 ): InverseRegion | null {
   if (Math.max(Math.abs(box.minY), Math.abs(box.maxY)) > POLE_LATITUDE) return null;
-  const ring = inversePositions(operation, outlineOf(box), uniform);
+  const inverse = inverseOf(operation, outlineOf(box), uniform);
+  const ring = inverse.positions;
   const count = ring.length / 2;
   // Followed across the ±180 degree meridian: each longitude the nearest to the one before
   for (let i = 1; i < count; i++) {
@@ -238,7 +303,9 @@ export function inverseRegion(
     // How far the outline bends between the points of a ring twice as coarse
     if (i % 2 === 1) bend = Math.max(bend, bendOf(ring, i - 1, i, (i + 1) % count));
   }
-  const margin = bend + MARGIN_DEGREES;
+  const latitude = Math.max(Math.abs(minY), Math.abs(maxY));
+  const margin =
+    bend + MARGIN_DEGREES + residualMargin(operation, uniform, inverse.residual, latitude);
   const grown: BoundingBox = {
     minX: minX - margin,
     minY: minY - margin,
@@ -298,15 +365,19 @@ function segmentMeets(
   return true;
 }
 
-/** Whether a box, in the longitudes of a ring, meets the ring and what it holds, widened */
-function meetsAt(region: InverseRegion, box: Float64Array, shift: number): boolean {
-  const { ring, margin } = region;
+/**
+ * Whether a box, in the longitudes of a ring, meets the ring and what it holds, widened by its
+ * margin and by `extra` degrees more
+ */
+function meetsAt(region: InverseRegion, box: Float64Array, shift: number, extra: number): boolean {
+  const { ring } = region;
+  const margin = region.margin + extra;
   const minX = box[0] + shift - margin;
   const minY = box[1] - margin;
   const maxX = box[2] + shift + margin;
   const maxY = box[3] + margin;
-  if (maxX < region.box.minX || minX > region.box.maxX) return false;
-  if (maxY < region.box.minY || minY > region.box.maxY) return false;
+  if (maxX < region.box.minX - extra || minX > region.box.maxX + extra) return false;
+  if (maxY < region.box.minY - extra || minY > region.box.maxY + extra) return false;
   if (inside(ring, minX, minY)) return true;
   const count = ring.length / 2;
   for (let i = 0, j = count - 1; i < count; j = i++) {
@@ -323,8 +394,14 @@ function meetsAt(region: InverseRegion, box: Float64Array, shift: number): boole
  * Whether a box of the spatial index, `[minX, minY, maxX, maxY]`, meets a region: the ring widened
  * by its margin, or what it holds, the box taken a turn east or west too
  *
+ * @param extra - How much more the ring is widened, in degrees (the bend of the long edges of the
+ *   features of a size, `drawn-bend.ts`)
  * @internal
  */
-export function regionMeets(region: InverseRegion, box: Float64Array): boolean {
-  return meetsAt(region, box, 0) || meetsAt(region, box, 360) || meetsAt(region, box, -360);
+export function regionMeets(region: InverseRegion, box: Float64Array, extra = 0): boolean {
+  return (
+    meetsAt(region, box, 0, extra) ||
+    meetsAt(region, box, 360, extra) ||
+    meetsAt(region, box, -360, extra)
+  );
 }
