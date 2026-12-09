@@ -122,7 +122,8 @@ export interface SketchesCollection {
    */
   add(input: SketchInput): Sketch;
   /**
-   * Removes a sketch: its features are drawn as the document holds them again.
+   * Removes a sketch: its features are drawn without it (see
+   * {@link SketchesCollection}).
    *
    * @returns False when there is no sketch with this ID
    */
