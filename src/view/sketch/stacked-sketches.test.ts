@@ -1,0 +1,414 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Sketches of several kinds that name one feature, on a real instance: one table of the kinds put
+ * together, the order they are added in, who adds them and the state of the feature
+ *
+ * The expectations come from the text of the declaration (change 200): one sketch of each kind is
+ * applied, in the order the patch, the vertices placed, the move, whatever the order they were
+ * added in, all in the coordinates of the document. The shape expected is the one the document
+ * holds once the same edits are written in that order on another instance (`features.update` with
+ * the patch, the vertices written where the placements put them, then `features.scale`): the
+ * features as the sketches draw them are the features those writes would write. A locked feature
+ * takes no sketch. Once a sketch is marked `isBeingWritten`, a feature whose geometry is written
+ * after that is drawn without it (the sketches of the other kinds still apply, and one of its kind
+ * added before it does not apply in its place). No vertex is placed on a feature a patch gives a
+ * geometry to. The rows as drawn and `draw.rendered.get` give the same shape.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Feature, FeaturePatch, IdSet, SketchEdit } from '../../index.js';
+import { placeVertices, type VertexPlace } from '../../shared/utils/vertex-placements.js';
+import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
+import { createCountedInstance } from '../../test-utils.js';
+import type { SketchInput } from './sketches.js';
+
+type Instance = ReturnType<typeof createCountedInstance>;
+
+const instances: Instance[] = [];
+
+afterEach(() => {
+  for (const instance of instances.splice(0)) instance.draw.destroy();
+});
+
+const RADIUS = 'maplibre-gl-draw:radiusMeters';
+
+/** The kinds of sketches */
+type Kind = 'update' | 'placeVertices' | 'transform';
+
+/** The kinds put together on one feature */
+const COMBINATIONS: readonly (readonly Kind[])[] = [
+  ['update', 'transform'],
+  ['transform', 'placeVertices'],
+  ['update', 'placeVertices'],
+  ['update', 'placeVertices', 'transform'],
+];
+
+/** Who adds the sketches: a drag of the select mode (with an operation of its own), or an extension */
+const ADDERS = ['drag', 'extension'] as const;
+type Adder = (typeof ADDERS)[number];
+
+/**
+ * The states of the feature: as it is, locked, its geometry written once the sketch of a kind is
+ * marked (`written: <kind>`), or the patch, when there is one, giving a geometry of fewer vertices
+ */
+const STATES = ['as it is', 'locked', 'written', 'a patch gives fewer vertices'] as const;
+type State = (typeof STATES)[number];
+
+/** The features the sketches are put on: a square, and a circle */
+const FEATURES = ['polygon', 'circle'] as const;
+type FeatureName = (typeof FEATURES)[number];
+
+/** A square ring from a corner */
+function ring(x: number, y: number, size = 1): [number, number][] {
+  return [
+    [x, y],
+    [x + size, y],
+    [x + size, y + size],
+    [x, y + size],
+    [x, y],
+  ];
+}
+
+/** The geometry of the feature in the document */
+function geometryOf(name: FeatureName, written: boolean): Feature['geometry'] {
+  if (name === 'circle') return { type: 'Point', coordinates: written ? [1.5, 1] : [1, 1] };
+  return { type: 'Polygon', coordinates: [ring(written ? 1.5 : 1, 1)] };
+}
+
+/** The feature of the scene, as `features.create` takes it */
+function inputOf(name: FeatureName) {
+  return name === 'circle'
+    ? {
+        id: 'f',
+        type: 'Circle' as const,
+        geometry: geometryOf(name, false),
+        properties: { [RADIUS]: 1000 },
+      }
+    : { id: 'f', type: 'Polygon' as const, geometry: geometryOf(name, false), properties: {} };
+}
+
+/** The patch of a sketch of a patch (`fewer`: one that gives a geometry of fewer vertices) */
+function patchOf(name: FeatureName, fewer: boolean, early = false): FeaturePatch {
+  const properties =
+    name === 'circle' ? { [RADIUS]: early ? 3000 : 2000 } : { note: early ? 2 : 1 };
+  if (!fewer) return { properties };
+  const geometry: Feature['geometry'] =
+    name === 'circle'
+      ? { type: 'Point', coordinates: [0.5, 0.5] }
+      : {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [0.5, 0.5],
+              [2, 0.5],
+              [0.5, 2],
+              [0.5, 0.5],
+            ],
+          ],
+        };
+  return { properties, geometry };
+}
+
+/** The vertices a sketch of vertices places (`early`: the one added before, of the same vertex) */
+function placesOf(name: FeatureName, early = false): VertexPlace[] {
+  if (name === 'circle')
+    return [{ vertex: { ring: 0, index: 0 }, position: early ? [9, 9] : [2, 3] }];
+  return early
+    ? [{ vertex: { ring: 0, index: 1 }, position: [9, 9] }]
+    : [
+        { vertex: { ring: 0, index: 1 }, position: [3, 0.5] },
+        { vertex: { ring: 0, index: 3 }, position: [0.5, 2.5], added: true },
+      ];
+}
+
+/** The move of a sketch that moves (`early`: the one added before) */
+function scalingOf(early = false) {
+  return {
+    center: [0, 0] as [number, number],
+    eastFactor: early ? 3 : 2,
+    northFactor: early ? 3 : 1.5,
+    sizeFactor: early ? 3 : 1.7,
+  };
+}
+
+/** The edit of a sketch of a kind on the feature */
+function editOf(
+  kind: Kind,
+  name: FeatureName,
+  options: { fewer: boolean; early?: boolean; target: readonly string[] | IdSet },
+): SketchEdit {
+  const early = options.early === true;
+  switch (kind) {
+    case 'update':
+      return { kind, featureId: 'f', patch: patchOf(name, options.fewer, early) };
+    case 'placeVertices':
+      return {
+        kind,
+        vertices: placesOf(name, early).map((place) => ({
+          featureId: 'f',
+          ...place,
+          position: [...place.position],
+        })),
+      };
+    case 'transform':
+      return {
+        kind,
+        target: options.target,
+        operation: { kind: 'scale', ...scalingOf(early) },
+      };
+  }
+}
+
+/** All the orders of a list */
+function orders<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]];
+  return items.flatMap((item, i) =>
+    orders([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]),
+  );
+}
+
+/** A number to 9 places, so that the same computation reads the same */
+const round = (value: number): number => Math.round(value * 1e9) / 1e9 + 0;
+
+/** A value with its numbers to 9 places */
+function rounded<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value, (_key, v: unknown) => (typeof v === 'number' ? round(v) : v)),
+  ) as T;
+}
+
+/**
+ * The feature the document holds once the kinds given are written in the order of the
+ * declaration, on another instance: the patch, the vertices placed, the move
+ */
+async function writtenInOrder(
+  name: FeatureName,
+  applied: readonly Kind[],
+  options: { fewer: boolean; written: boolean },
+): Promise<Pick<Feature, 'geometry' | 'properties'>> {
+  const instance = createCountedInstance();
+  instances.push(instance);
+  const { draw } = instance;
+  draw.features.create(inputOf(name));
+  if (options.written) draw.features.update('f', { geometry: geometryOf(name, true) });
+  if (applied.includes('update')) draw.features.update('f', patchOf(name, options.fewer));
+  if (applied.includes('placeVertices')) {
+    const feature = draw.features.get('f') as Feature;
+    draw.features.update('f', { geometry: placeVertices(feature.geometry, placesOf(name)) });
+  }
+  if (applied.includes('transform')) await draw.features.scale(['f'], scalingOf());
+  const feature = draw.features.get('f') as Feature;
+  return rounded({ geometry: feature.geometry, properties: feature.properties });
+}
+
+/** What is drawn of the feature: by `draw.rendered`, and through the reader of its rows */
+function drawnOf(instance: Instance) {
+  const { draw, engine } = instance;
+  const rendered = draw.rendered.get('f') as Feature;
+  const document = drawnRowsOf(engine.context.store.getTables());
+  if (!document) throw new Error('no rows');
+  const reader = engine.drawn.rows(document);
+  const place = reader.placeOf(reader.refOfId('f') as number);
+  if (!place) throw new Error('no row');
+  const geometry = reader.geometryOf(place.group, place.row);
+  const coords: number[] = [];
+  if (geometry) {
+    const g = geometry.reader;
+    const first = g.vertexStart(geometry.at);
+    const end = g.depth === 0 ? first + 1 : g.vertexStart(geometry.at + 1);
+    for (let v = first; v < end; v++) {
+      coords.push(round(g.coords[v * g.stride]), round(g.coords[v * g.stride + 1]));
+    }
+  }
+  return {
+    rendered: rounded({ geometry: rendered.geometry, properties: rendered.properties }),
+    row: { coords, radius: round(reader.numberOf(place.group, place.row, RADIUS) ?? 0) },
+  };
+}
+
+/** The positions of a geometry, flat, and the radius of a feature (0 for none) */
+function rowOf(feature: Pick<Feature, 'geometry' | 'properties'>) {
+  const coords: number[] = [];
+  const visit = (value: unknown): void => {
+    if (typeof (value as number[])[0] === 'number') {
+      coords.push((value as number[])[0], (value as number[])[1]);
+    } else for (const child of value as unknown[]) visit(child);
+  };
+  visit((feature.geometry as { coordinates: unknown }).coordinates);
+  const radius = (feature.properties as Record<string, unknown>)[RADIUS];
+  return rounded({ coords, radius: typeof radius === 'number' ? radius : 0 });
+}
+
+/** The cases of the table: each kind put together, the state and the kind marked when written */
+type Case = { kinds: readonly Kind[]; state: State; marked: Kind | null };
+const CASES: readonly Case[] = COMBINATIONS.flatMap((kinds) =>
+  STATES.flatMap((state): Case[] =>
+    state === 'written'
+      ? kinds.map((marked) => ({ kinds, state, marked }))
+      : [{ kinds, state, marked: null }],
+  ),
+);
+
+/** Builds the instance of a case, with the sketches added in an order */
+function sketched(name: FeatureName, adder: Adder, state: State, marked: Kind | null) {
+  const instance = createCountedInstance();
+  instances.push(instance);
+  const { draw, engine, store } = instance;
+  draw.features.create(inputOf(name));
+  const document = engine.context.store;
+  const fewer = state === 'a patch gives fewer vertices';
+  const operations = new Map<Kind, number>();
+  const inputOf_ = (kind: Kind, early: boolean): SketchInput => {
+    const operationId = store.newOperationId();
+    if (!early) operations.set(kind, operationId);
+    // The select mode gives the set of the rows of its features
+    const target = adder === 'drag' ? document.featureSetOf(['f']) : ['f'];
+    return {
+      id: `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${kind}${early ? '-early' : ''}`,
+      edit: editOf(kind, name, { fewer, early, target }),
+      ...(adder === 'drag' && {
+        drag: { operationId, rows: null },
+      }),
+    };
+  };
+  return {
+    instance,
+    draw,
+    /** Adds the sketches in an order (the sketch of the kind marked after one of its kind) */
+    add(order: readonly Kind[]): void {
+      if (marked) engine.sketches.put(inputOf_(marked, true));
+      for (const kind of order) engine.sketches.put(inputOf_(kind, false));
+    },
+    /** Puts the feature in its state */
+    settle(): void {
+      if (state === 'locked') draw.features.update('f', { locked: true });
+      if (marked) {
+        const id = `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${marked}`;
+        engine.sketches.markBeingWritten(id);
+        // The write of its own operation, as a part of the write of the drag (any for another)
+        store.transact(
+          () => document.updateFeature('f', { geometry: geometryOf(name, true) }),
+          'remote',
+          { operationId: operations.get(marked) as number },
+        );
+      }
+    },
+  };
+}
+
+describe('sketches of several kinds on one feature', () => {
+  for (const name of FEATURES) {
+    for (const adder of ADDERS) {
+      for (const { kinds, state, marked } of CASES) {
+        const title = `${name}, ${adder}: ${kinds.join(' and ')}, ${state}${marked ? ` (${marked} marked)` : ''}`;
+        it(`are applied in the order of the declaration, whatever the order they were added in: ${title}`, async () => {
+          const fewer = state === 'a patch gives fewer vertices';
+          // The kinds applied: none on a locked feature; not the one marked once written; no
+          // vertex placed when the patch gives a geometry
+          let applied: Kind[] = state === 'locked' ? [] : kinds.filter((kind) => kind !== marked);
+          if (fewer && applied.includes('update')) {
+            applied = applied.filter((kind) => kind !== 'placeVertices');
+          }
+          const expected = await writtenInOrder(name, applied, {
+            fewer,
+            written: marked !== null,
+          });
+          for (const order of orders(kinds)) {
+            const scene = sketched(name, adder, state, marked);
+            scene.add(order);
+            scene.settle();
+            const drawn = drawnOf(scene.instance);
+            const what = `${title}, added ${order.join(', ')}`;
+            expect(drawn.rendered, what).toEqual(expected);
+            expect(drawn.row, what).toEqual(rowOf(expected));
+          }
+        });
+      }
+    }
+  }
+});
+
+/** The look each kind of sketch gives (a key of each of its own, and one key all give) */
+const LOOKS: Record<Kind, Record<string, unknown>> = {
+  update: { strokeColor: '#110000', fillOpacity: 0.1 },
+  placeVertices: { strokeColor: '#002200', strokeWidth: 4 },
+  transform: { strokeColor: '#000033', lineStyle: 'dashed' },
+};
+
+/** The look the patch gives */
+const PATCH_LOOK = { strokeColor: '#440000', fillColor: '#00ff00', strokeWidth: 9 };
+
+describe('the looks of sketches of several kinds on one feature', () => {
+  for (const adder of ADDERS) {
+    for (const kinds of COMBINATIONS) {
+      it(`are put over it in the order of their kinds, whatever the order they were added in: ${adder}, ${kinds.join(' and ')}`, () => {
+        // The look of the document, then that of the patch, then those of the sketches in the
+        // order the patch, the vertices placed, the move
+        let expected: Record<string, unknown> = { strokeColor: '#999999', pointColor: '#888888' };
+        if (kinds.includes('update')) expected = { ...expected, ...PATCH_LOOK };
+        for (const kind of ['update', 'placeVertices', 'transform'] as const) {
+          if (kinds.includes(kind)) expected = { ...expected, ...LOOKS[kind] };
+        }
+        for (const order of orders(kinds)) {
+          const instance = createCountedInstance();
+          instances.push(instance);
+          const { draw, engine, store } = instance;
+          draw.features.create({
+            ...inputOf('polygon'),
+            style: { strokeColor: '#999999', pointColor: '#888888' },
+          });
+          const document = engine.context.store;
+          for (const kind of order) {
+            const edit = editOf(kind, 'polygon', {
+              fewer: false,
+              target: adder === 'drag' ? document.featureSetOf(['f']) : ['f'],
+            });
+            engine.sketches.put({
+              id: `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${kind}`,
+              edit:
+                edit.kind === 'update'
+                  ? { ...edit, patch: { ...edit.patch, style: PATCH_LOOK } }
+                  : edit,
+              style: LOOKS[kind],
+              ...(adder === 'drag' && {
+                drag: { operationId: store.newOperationId(), rows: null },
+              }),
+            });
+          }
+          const rows = drawnRowsOf(document.getTables());
+          if (!rows) throw new Error('no rows');
+          const reader = engine.drawn.rows(rows);
+          const place = reader.placeOf(reader.refOfId('f') as number);
+          if (!place) throw new Error('no row');
+          const what = `added ${order.join(', ')}`;
+          const number = reader.styleNumberOf(place.group, place.row);
+          const epoch = reader.styleEpochOf(number);
+          expect(reader.styleOf(number), what).toEqual(expected);
+          expect(draw.rendered.get('f')?.style, what).toEqual(expected);
+          // The same number while the looks are kept, a sketch added again with the same looks
+          // in new objects included
+          const first = order[0];
+          const again = editOf(first, 'polygon', {
+            fewer: false,
+            target: adder === 'drag' ? document.featureSetOf(['f']) : ['f'],
+          });
+          engine.sketches.put({
+            id: `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${first}`,
+            edit:
+              again.kind === 'update'
+                ? { ...again, patch: { ...again.patch, style: { ...PATCH_LOOK } } }
+                : again,
+            style: { ...LOOKS[first] },
+            ...(adder === 'drag' && { drag: { operationId: store.newOperationId(), rows: null } }),
+          });
+          const after = reader.styleNumberOf(place.group, place.row);
+          expect(after, what).toBe(number);
+          expect(reader.styleEpochOf(after), what).toBe(epoch);
+          expect(reader.styleOf(after), what).toEqual(expected);
+        }
+      });
+    }
+  }
+});

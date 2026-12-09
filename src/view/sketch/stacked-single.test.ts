@@ -7,12 +7,13 @@
  *
  * - Its shape as drawn is the shape of that one sketch, as it was before sketches of several
  *   kinds were stacked on one feature
- * - The work of reading it (the work counted by the Store, the IDs of rows read, the features
- *   read) is the same with or without a feature named by sketches of several kinds beside it, and
- *   the same as it was then (the numbers below were read before the stacking was made)
+ * - The work of reading it (the work counted by the Store, the IDs of rows read through the Store
+ *   and through the reader of its rows, the features read) is the same with or without a feature
+ *   named by sketches of several kinds beside it, and the same as it was then (the numbers below
+ *   were read with the modules of the sketches as they were before the stacking was made)
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SketchEdit } from '../../index.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, workDuring } from '../../test-utils.js';
@@ -104,7 +105,7 @@ function scene() {
   const document = drawnRowsOf(engine.context.store.getTables());
   if (!document) throw new Error('no rows');
   const reader = engine.drawn.rows(document);
-  return { instance, draw, reader };
+  return { instance, draw, reader, document };
 }
 
 /** What is read of a feature as drawn: its row (none for a type drawn one at a time) and itself */
@@ -162,17 +163,21 @@ function workOf(made: ReturnType<typeof scene>, id: string) {
   const ids = () => storeWork.calls.get('getRowId') ?? 0;
   const features = () => storeWork.calls.get('getFeature') ?? 0;
   const before = { ids: ids(), features: features() };
+  // The IDs of rows read through the reader of the rows of the document
+  const idOf = vi.spyOn(made.document, 'idOf');
   const shapes: ReturnType<typeof read>[] = [];
   const work = workDuring(counts, () => {
     shapes.push(read());
     read();
   });
+  const rowIds = idOf.mock.calls.length;
+  idOf.mockRestore();
   return {
     shape: shapes[0],
     work: {
       rowsTouched: work.rowsTouched,
       objectsCreated: work.objectsCreated,
-      ids: ids() - before.ids,
+      ids: ids() - before.ids + rowIds,
       features: features() - before.features,
     },
   };
@@ -191,10 +196,10 @@ function readAlone(stacked: boolean) {
  * kinds were stacked (with the three sketches of `SINGLE` and the one of `STACKED` shown)
  */
 const WORK_BEFORE: Record<string, Record<string, number>> = {
-  line: { rowsTouched: 10, objectsCreated: 131, ids: 10, features: 0 },
-  pin: { rowsTouched: 10, objectsCreated: 124, ids: 10, features: 0 },
-  area: { rowsTouched: 10, objectsCreated: 79, ids: 10, features: 0 },
-  circle: { rowsTouched: 13, objectsCreated: 68, ids: 11, features: 0 },
+  line: { rowsTouched: 10, objectsCreated: 131, ids: 28, features: 0 },
+  pin: { rowsTouched: 10, objectsCreated: 124, ids: 28, features: 0 },
+  area: { rowsTouched: 10, objectsCreated: 79, ids: 20, features: 0 },
+  circle: { rowsTouched: 13, objectsCreated: 68, ids: 23, features: 0 },
 };
 
 describe('a feature one sketch alone names, beside a feature named by sketches of several kinds', () => {
