@@ -191,8 +191,11 @@ candidate features -> per-type strategy -> hits (with distances)
 ### Stage 1: narrowing the candidates
 
 The click is unprojected, the tolerance is converted into degrees (see
-"Tolerance and the local frame"), and the spatial index returns the IDs
-whose bounding boxes touch the square of that radius around the click.
+"Tolerance and the local frame"), and the index of the shapes as they are
+drawn returns the IDs whose bounding boxes, as drawn, touch the square of
+that radius around the click (see "The index of the shapes as they are
+drawn"). With no sketch shown, these are the IDs the spatial index of the
+document returns.
 
 The candidate IDs go to the layer over the Store, which reads their rows
 (`listShownInOrder` in `src/api/impl/document-access.ts`) and returns the
@@ -206,9 +209,11 @@ ones shown, in stacking order, without making a feature of them:
   place), the members of a group by theirs, and equal keys by the IDs, as
   the layer orders its rows
 
-Only those candidates are made into features, for the precise test. A
-pointer event costs the candidates near it, whatever the number of
-features of the document.
+Only those candidates are made into features, for the precise test, and
+each is read as it is drawn (`DrawnIndex.feature`): moved, reshaped or
+restyled by the sketches that apply to it, and none when the patch of a
+sketch hides it. A pointer event costs the candidates near it, whatever
+the number of features of the document.
 
 ### Additional reach for the candidates
 
@@ -383,8 +388,9 @@ tested in screen space by `src/view/ui/handle-test.ts` (see "Handles").
 ## The spatial index
 
 The spatial index wraps rbush (`src/store/spatial/`). Hit testing, box
-selection, snapping, tracing and the viewport filter all read it, and they
-see only its query side, `findNear(coordinate, tolerance)` and
+selection, snapping, tracing and the viewport filter all read it (all but
+tracing through the index of the shapes as they are drawn), and they see
+only its query side, `findNear(coordinate, tolerance)` and
 `findInBounds(bounds)`.
 
 `RBushSpatialIndex` (`src/store/spatial/spatial-index.ts`) holds the tree
@@ -426,6 +432,39 @@ entries within one notification does not matter.
   depends on the tile size
 - `destroy()` of the draw instance stops the subscription and empties the
   index
+
+### The index of the shapes as they are drawn
+
+A sketch draws features elsewhere without writing them, so the spatial
+index of the document holds them where the document holds them. Hit
+testing, box selection, snapping and the viewport filter of the features
+drawn one at a time therefore read the index of the shapes as they are
+drawn (`createDrawnIndex` in `src/view/sketch/drawn-hits.ts`) in place of
+the spatial index. It keeps no state, and answers each query from the
+spatial index of the document, each feature once:
+
+- The IDs the spatial index finds, but those a sketch draws elsewhere or
+  in another shape (`drawsElsewhereRow`) and those the patch of a sketch
+  hides (`hidesRow`). Both are read by the reference of the row, without
+  reading its ID
+- The features a sketch of vertices or a sketch of a patch names, when
+  the box of the feature as it is drawn meets the query. Those sketches
+  name few features
+- For each sketch that moves features, the IDs the spatial index finds in
+  the query written back by the inverse of its move
+  (`src/view/sketch/drawn-inverse.ts`), when the sketch is the move
+  applied to them and their box meets the region written back. The
+  inverse starts from the opposite operation and is corrected by the
+  built-in computation three times. A scaling whose factors differ from
+  `sizeFactor` is written back twice, once for the features that keep
+  their shape. Near a pole, every feature the sketch names is a
+  candidate
+
+So a feature a sketch moved into the query is found, and one it moved
+out is not, at a cost that follows the features near the query and not
+the number the sketch moves. The points hit on the ground are read as
+they are drawn too (`shownPoints`). With no sketch shown, every query
+returns what the spatial index returns.
 
 ### Bounding boxes
 
