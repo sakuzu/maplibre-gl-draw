@@ -20,7 +20,12 @@ import {
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
-import { builtInFields, createTestEdits, testDrawnShapes, testSketches } from '../../test-utils.js';
+import {
+  builtInFields,
+  createTestEdits,
+  documentSketches,
+  testDrawnShapes,
+} from '../../test-utils.js';
 import { createDrawnShapes } from './drawn-shapes.js';
 
 const LAYER = 'l1';
@@ -187,7 +192,7 @@ function positionsOf(reader: DrawnRows, id: string): unknown {
 describe('the shapes as they are drawn with a sketch of vertices', () => {
   it('give the rows and the features with the vertices placed as the drag writes them', () => {
     const { store, reader } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = testDrawnShapes(sketches);
     const drawn = shapes.rows(reader);
     sketches.put({ id: 's', edit: { kind: 'placeVertices', vertices: PLACEMENTS } });
@@ -223,7 +228,7 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
       { vertex: { ring: 0, index: 1 }, position: [139.725, 35.65] },
     ];
     const { store, reader } = documentOf([line], 3);
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = testDrawnShapes(sketches);
     const drawn = shapes.rows(reader);
     sketches.put({
@@ -304,7 +309,7 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
     it(`give the shapes of a layer with ${layer.name} as the drag writes them: a vertex added takes the means of the segment`, () => {
       const features = FEATURES.map((f) => withValues(f, layer.values));
       const { store, reader } = documentOf(features, layer.valuesPerPosition, layer.thirdValue);
-      const sketches = testSketches();
+      const sketches = documentSketches(store);
       const shapes = testDrawnShapes(sketches);
       const drawn = shapes.rows(reader);
       sketches.put({ id: 's', edit: { kind: 'placeVertices', vertices: PLACEMENTS } });
@@ -349,7 +354,7 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
 
   it('place the vertices on the geometry the document holds at every draw', () => {
     const { store, reader } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = testDrawnShapes(sketches);
     const drawn = shapes.rows(reader);
     sketches.put({
@@ -382,7 +387,7 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
 
   it('draw a locked feature as the document holds it, and do not draw it moved', () => {
     const { store, reader } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = createDrawnShapes({
       sketches,
       fieldsOf: builtInFields,
@@ -406,8 +411,8 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
   });
 
   it('give the box of the index with the positions the vertices are placed at', () => {
-    const { reader } = documentOf();
-    const sketches = testSketches();
+    const { store, reader } = documentOf();
+    const sketches = documentSketches(store);
     const drawn = testDrawnShapes(sketches).rows(reader);
     sketches.put({
       id: 's',
@@ -428,7 +433,7 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
 
   it('tell the rows a sketch of vertices draws, of another shape when it adds a vertex', () => {
     const { store, reader } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const drawn = testDrawnShapes(sketches, store).rows(reader);
     const told: InPlaceRowWrite[] = [];
     drawn.onRowsWritten((_layer, rows) => told.push(...rows));
@@ -445,7 +450,7 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
 
   it('draw a feature the write of the sketch wrote as the document holds it', () => {
     const { store, reader, edits } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = testDrawnShapes(sketches);
     connectSketchWrites(store, sketches, shapes, builtInFields);
     const drawn = shapes.rows(reader);

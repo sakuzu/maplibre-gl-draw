@@ -1,0 +1,221 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Whether a sketch names a row, as the drawing asks it of every row it draws
+ * (`Sketches.namesRow`), on an instance
+ *
+ * - The question reads no ID, whether a sketch names the row or not, and holds no limit to the
+ *   features named: over a drag of a layer of 100,000 points, with a sketch of an extension that
+ *   names 3 features by an array of IDs over it too
+ * - The rows a change creates are read by their IDs alone, once each: a sketch of a set of
+ *   100,000 IDs reads, at the next frame, as many IDs as rows were created
+ * - A feature created with an ID a sketch names is drawn moved; a feature created on the
+ *   reference of a feature named and deleted, with an ID no sketch names, is drawn where it is
+ *
+ * The IDs read are counted by the counting Store under the instance.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { makeIdSet } from '../../api/impl/id-set.js';
+import type { Feature } from '../../index.js';
+import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
+import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+
+type Instance = ReturnType<typeof createCountedInstance>;
+
+/** The number of points of the large layers */
+const SIZE = 100_000;
+
+const instances: Instance[] = [];
+
+afterEach(() => {
+  for (const instance of instances.splice(0)) instance.draw.destroy();
+});
+
+function counted(options: Parameters<typeof createCountedInstance>[0] = {}): Instance {
+  const instance = createCountedInstance(options);
+  instances.push(instance);
+  return instance;
+}
+
+/** Draws frames until the drawing has no work left */
+function settle(instance: Instance): void {
+  for (let frame = 0; frame < 200; frame++) {
+    instance.map.render();
+    if (!instance.draw.hasPendingWork()) return;
+  }
+  throw new Error('the drawing still has work after 200 frames');
+}
+
+/** The IDs of rows the counting Store read while `fn` ran */
+function idsReadDuring(instance: Instance, fn: () => void): number {
+  const read = () => instance.storeWork.calls.get('getRowId') ?? 0;
+  const before = read();
+  fn();
+  return read() - before;
+}
+
+/** The references of the rows of the features of the document, read once */
+function refsOf(instance: Instance): Int32Array {
+  const tables = instance.engine.context.store.getTables();
+  const out: number[] = [];
+  for (const feature of instance.draw.features.iterate()) {
+    out.push(tables.getRowRef(feature.id) as number);
+  }
+  return Int32Array.from(out);
+}
+
+/** Asks of every row whether a sketch names it, as a frame does: how many are named */
+function askEveryRow(instance: Instance, refs: Int32Array): number {
+  const { sketches } = instance.engine;
+  let named = 0;
+  for (let i = 0; i < refs.length; i++) if (sketches.namesRow(refs[i])) named += 1;
+  return named;
+}
+
+/** The positions of the row of a feature as the drawing reads them, and as the document holds them */
+function rowPositionsOf(instance: Instance, id: string): { drawn: unknown; held: unknown } {
+  const reader = drawnRowsOf(instance.engine.context.store.getTables());
+  if (!reader) throw new Error('the document has no rows');
+  const drawn = instance.engine.drawn.rows(reader);
+  const place = reader.placeOf(reader.refOfId(id) as number);
+  if (!place) throw new Error(`no row of ${id}`);
+  const positions = (rows: typeof reader) => {
+    const geometry = rows.geometryOf(place.group, place.row);
+    return geometry?.reader.fullCoordinatesOf(geometry.at);
+  };
+  return { drawn: positions(drawn), held: positions(reader) };
+}
+
+const POINT = { type: 'Point' as const, geometry: { type: 'Point' as const, coordinates: [0, 0] } };
+
+describe('the question whether a sketch names a row', () => {
+  it('reads no ID over a drag of a layer of 100,000 points, nor with a sketch of 3 IDs over it', () => {
+    const instance = counted();
+    const { draw } = instance;
+    draw.features.createMany(gridPoints(SIZE));
+    instance.map.render();
+    draw.selection.set('layer', [draw.layers.list()[0].id]);
+    draw.options.update({ snapping: { enabled: false } });
+    settle(instance);
+    const refs = refsOf(instance);
+    const pressed = draw.features.iterate().next().value as Feature;
+    const at = (pressed.geometry as GeoJSON.Point).coordinates as [number, number];
+    instance.input.move(at);
+    const drag = createSyntheticDrag(instance.engine);
+    drag.start(at);
+    drag.move([at[0] + 0.001, at[1]]);
+    instance.map.render();
+    expect(instance.engine.sketches.list()).toHaveLength(1);
+
+    for (let frame = 2; frame <= 4; frame++) {
+      drag.move([at[0] + frame / 1000, at[1]]);
+      instance.map.render();
+      let named = -1;
+      expect(idsReadDuring(instance, () => (named = askEveryRow(instance, refs)))).toBe(0);
+      expect(named).toBe(SIZE);
+    }
+
+    const three = [...draw.features.iterate()].slice(0, 3).map((feature) => feature.id);
+    draw.sketches.add({
+      id: 'ext',
+      edit: {
+        kind: 'transform',
+        target: three,
+        operation: { kind: 'translate', from: [0, 0], to: [0.5, 0] },
+      },
+    });
+    for (let frame = 5; frame <= 7; frame++) {
+      drag.move([at[0] + frame / 1000, at[1]]);
+      instance.map.render();
+      let named = -1;
+      expect(idsReadDuring(instance, () => (named = askEveryRow(instance, refs)))).toBe(0);
+      expect(named).toBe(SIZE);
+    }
+    drag.end([at[0] + 0.01, at[1]]);
+  }, 120_000);
+
+  it('reads, for a sketch of a set of 100,000 IDs, as many IDs as rows a change created', () => {
+    const instance = counted();
+    const { draw } = instance;
+    draw.features.createMany(gridPoints(SIZE));
+    const ids = [...draw.features.iterate()].map((feature) => feature.id);
+    draw.sketches.add({
+      id: 's',
+      edit: {
+        kind: 'transform',
+        target: makeIdSet(ids),
+        operation: { kind: 'translate', from: [0, 0], to: [0.1, 0] },
+      },
+    });
+    settle(instance);
+    const other = draw.layers.create({ id: 'other' })?.id as string;
+    settle(instance);
+    const refs = refsOf(instance);
+    expect(askEveryRow(instance, refs)).toBe(SIZE);
+
+    const made = draw.features.create({ ...POINT, layerId: other }) as Feature;
+    const madeRef = instance.engine.context.store.getTables().getRowRef(made.id) as number;
+    const every = Int32Array.from([...refs, madeRef]);
+    let named = -1;
+    expect(idsReadDuring(instance, () => (named = askEveryRow(instance, every)))).toBe(1);
+    expect(named).toBe(SIZE);
+    // Asked again, nothing changed: no ID
+    expect(idsReadDuring(instance, () => askEveryRow(instance, every))).toBe(0);
+  }, 120_000);
+
+  for (const form of ['an array', 'a set'] as const) {
+    it(`draws moved a feature created with an ID that ${form} of IDs names`, () => {
+      const instance = counted();
+      const { draw } = instance;
+      draw.features.create({ ...POINT, id: 'a' });
+      const named = ['a', 'later'];
+      draw.sketches.add({
+        id: 's',
+        edit: {
+          kind: 'transform',
+          target: form === 'an array' ? named : makeIdSet(named),
+          operation: { kind: 'translate', from: [0, 0], to: [0.5, 0] },
+        },
+      });
+      settle(instance);
+
+      draw.features.create({ ...POINT, id: 'later' });
+      settle(instance);
+      const { drawn, held } = rowPositionsOf(instance, 'later');
+      expect(held).toEqual([0, 0]);
+      expect(drawn).toEqual([0.5, 0]);
+    });
+
+    it(`draws where it is a feature ${form} of IDs does not name, created on the row of one it names deleted`, () => {
+      const instance = counted();
+      const { draw } = instance;
+      draw.features.create({ ...POINT, id: 'a' });
+      const tables = instance.engine.context.store.getTables();
+      const ref = tables.getRowRef('a') as number;
+      draw.sketches.add({
+        id: 's',
+        edit: {
+          kind: 'transform',
+          target: form === 'an array' ? ['a'] : makeIdSet(['a']),
+          operation: { kind: 'translate', from: [0, 0], to: [0.5, 0] },
+        },
+      });
+      settle(instance);
+      expect(rowPositionsOf(instance, 'a').drawn).toEqual([0.5, 0]);
+
+      draw.features.delete('a');
+      // The row deleted is let go of once the change has been told and drawn
+      settle(instance);
+      draw.features.create({ ...POINT, id: 'b' });
+      // The reference of the row deleted is taken again by the feature created
+      expect(tables.getRowRef('b')).toBe(ref);
+      settle(instance);
+      expect(instance.engine.sketches.namesRow(ref)).toBe(false);
+      const { drawn, held } = rowPositionsOf(instance, 'b');
+      expect(drawn).toEqual(held);
+      expect(drawn).toEqual([0, 0]);
+    });
+  }
+});

@@ -62,7 +62,6 @@ import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../.
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
 import { kindOf, type Moved, moveShape, type RowAt, type RowTools } from './sketch-kinds.js';
 import type { DrawnEdit, HeldTarget, Sketches } from './sketches.js';
-import { createTargetRows } from './target-rows.js';
 
 /**
  * The shapes as they are drawn, for one instance
@@ -261,17 +260,16 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const revision = (): number => sketches.revision + lockChanges;
   /** The readers of the rows as drawn, one per reader of the rows */
   const readers = new WeakMap<DrawnRows, DrawnRows>();
-  /** The rows of the features the sketches name, so that the others are passed by reference */
-  const targetRows = createTargetRows(sketches);
 
   /**
    * How a row is drawn: moved by the operation of a sketch, or with vertices placed (null for
-   * none, and for a locked row)
+   * none, and for a locked row). A row no sketch names is told by its reference, without its ID
+   * being read (`Sketches.namesRow`)
    */
   const editOfRow = (reader: DrawnRows, group: RowGroup, row: number): DrawnEdit | null => {
     if (sketches.empty) return null;
     const ref = reader.refOf(group, row);
-    if (!targetRows.mayName(reader, ref)) return null;
+    if (!sketches.namesRow(ref)) return null;
     const id = reader.idOf(ref);
     const edit = id === undefined ? null : sketches.drawnEditOf(id, ref);
     return edit && !isRowLocked(ref) ? edit : null;
@@ -279,11 +277,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
 
   /**
    * The looks a sketch puts over a row (none for a locked row): read only while a sketch puts
-   * looks
+   * looks, and for a row a sketch names (`Sketches.namesRow`, without an ID read)
    */
   const overlaysOfRow = (reader: DrawnRows, group: RowGroup, row: number): StyleOverlays | null => {
     if (!sketches.styles) return null;
     const ref = reader.refOf(group, row);
+    if (!sketches.namesRow(ref)) return null;
     const id = reader.idOf(ref);
     const overlays = id === undefined ? null : sketches.overlaysOf(id, ref);
     return overlays && overlays.length > 0 && !isRowLocked(ref) ? overlays : null;

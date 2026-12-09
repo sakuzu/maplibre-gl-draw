@@ -20,7 +20,7 @@ import {
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
-import { builtInFields, changeOf, createTestEdits, testSketches } from '../../test-utils.js';
+import { builtInFields, changeOf, createTestEdits, documentSketches } from '../../test-utils.js';
 import { createDrawnShapes } from './drawn-shapes.js';
 
 const LAYER = 'l1';
@@ -74,7 +74,7 @@ function documentOf() {
   for (const f of [LINE, CIRCLE]) store.createFeature(structuredClone(f));
   const reader = drawnRowsOf(store.getTables());
   if (!reader) throw new Error('the document has no rows');
-  const sketches = testSketches();
+  const sketches = documentSketches(store);
   const shapes = createDrawnShapes({
     sketches,
     fieldsOf: builtInFields,
@@ -242,7 +242,7 @@ describe('the shapes as they are drawn with a sketch of a patch', () => {
     });
     sketches.markBeingWritten('s');
     store.updateFeature('ln', { properties: { name: 'written' } });
-    sketches.noteChange(changeOf(7, ['ln']));
+    sketches.noteChange(changeOf(7, ['ln'], (id) => store.getTables().getRowRef(id)));
 
     const ln = store.getFeature('ln');
     expect(shapes.over(ln)).toBe(ln);

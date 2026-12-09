@@ -322,6 +322,7 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
     rowsOf: (ids) => store.rowsOfFeatureSet(ids),
     setOfRows: (refs) => store.featureSetOfRows(refs),
     rowOf: (id) => store.getTables().getRowRef(id),
+    idOf: (ref) => store.getTables().getRowId(ref),
   });
   // The shapes as they are drawn, with the locks of the document
   const drawn = createDrawnShapes({
@@ -395,15 +396,38 @@ export function testSketches(deps: Partial<SketchesDeps> = {}): Sketches {
     rowsOf: (ids) => Int32Array.from([...ids.iterate()].map(TEST_ROWS.refOf)),
     setOfRows: (refs) => idSetOfIds(Array.from(refs, TEST_ROWS.idOf)),
     rowOf: TEST_ROWS.refOf,
+    idOf: TEST_ROWS.idOf,
     ...deps,
+  });
+}
+
+/**
+ * Sketches over a document: the rows of their targets are those of its features, read by the
+ * references of its rows, as the instance reads them
+ */
+export function documentSketches(
+  store: Pick<InstanceDocument, 'rowsOfFeatureSet' | 'featureSetOfRows' | 'getTables'>,
+): Sketches {
+  return testSketches({
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
+    setOfRows: (refs) => store.featureSetOfRows(refs),
+    rowOf: (id) => store.getTables().getRowRef(id),
+    idOf: (ref) => store.getTables().getRowId(ref),
   });
 }
 
 /**
  * A change of the document as the sketches of `testSketches` read it: of an operation, updating
  * features of one layer (their shapes written), deleting none
+ *
+ * @param refOf - The reference of the row of a feature (those of `testSketches` when left out;
+ *   those of the document for `documentSketches`)
  */
-export function changeOf(operationId: number, updated: readonly string[] = []): SketchChange {
+export function changeOf(
+  operationId: number,
+  updated: readonly string[] = [],
+  refOf: (id: string) => number | undefined = TEST_ROWS.refOf,
+): SketchChange {
   const none = new Int32Array(0);
   return {
     operationId,
@@ -411,7 +435,7 @@ export function changeOf(operationId: number, updated: readonly string[] = []): 
     layers: () => [
       {
         created: none,
-        updated: Int32Array.from(updated.map(TEST_ROWS.refOf)),
+        updated: Int32Array.from(updated.map((id) => refOf(id) ?? -1)),
         deleted: none,
         wroteShape: () => true,
       },

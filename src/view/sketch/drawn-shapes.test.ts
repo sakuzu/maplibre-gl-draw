@@ -31,10 +31,10 @@ import {
   changeOf,
   createResourceDeps,
   createTestEdits,
+  documentSketches,
   NO_LOCKS,
   testDrawnShapes,
   testFeatureBulk,
-  testSketches,
 } from '../../test-utils.js';
 import { createDrawnShapes } from './drawn-shapes.js';
 
@@ -166,8 +166,8 @@ async function written(): Promise<{ store: InstanceDocument; reader: DrawnRows }
 
 describe('the shapes as they are drawn', () => {
   it('give the rows a sketch moves with the positions features.translate writes', async () => {
-    const { reader } = documentOf();
-    const sketches = testSketches();
+    const { store, reader } = documentOf();
+    const sketches = documentSketches(store);
     const drawn = testDrawnShapes(sketches).rows(reader);
     sketches.put({
       id: 's',
@@ -184,7 +184,7 @@ describe('the shapes as they are drawn', () => {
 
   it('give the features a sketch moves with the geometry features.translate writes', async () => {
     const { store } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = testDrawnShapes(sketches);
     sketches.put({
       id: 's',
@@ -204,7 +204,7 @@ describe('the shapes as they are drawn', () => {
 
   it('keep the values of a position of a feature past its longitude and its latitude', () => {
     const { store } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = testDrawnShapes(sketches);
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['pt'], operation: MOVE } });
     const flat = shapes.over(store.getFeature('pt'))?.geometry as { coordinates: number[] };
@@ -218,7 +218,7 @@ describe('the shapes as they are drawn', () => {
 
   it('give the rows and the features no sketch moves as the document holds them', () => {
     const { store, reader } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = testDrawnShapes(sketches);
     const drawn = shapes.rows(reader);
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['pt'], operation: MOVE } });
@@ -235,8 +235,8 @@ describe('the shapes as they are drawn', () => {
   });
 
   it('give the box of the positions of a row a sketch moves', async () => {
-    const { reader } = documentOf();
-    const sketches = testSketches();
+    const { store, reader } = documentOf();
+    const sketches = documentSketches(store);
     const drawn = testDrawnShapes(sketches).rows(reader);
     sketches.put({ id: 's', edit: { kind: 'transform', target: ['pg'], operation: MOVE } });
     const after = await written();
@@ -252,8 +252,8 @@ describe('the shapes as they are drawn', () => {
   });
 
   it('draw a feature the write of a sketch wrote as the document holds it', () => {
-    const { reader } = documentOf();
-    const sketches = testSketches();
+    const { store, reader } = documentOf();
+    const sketches = documentSketches(store);
     const drawn = testDrawnShapes(sketches).rows(reader);
     sketches.put({
       id: 's',
@@ -261,7 +261,7 @@ describe('the shapes as they are drawn', () => {
       drag: { operationId: 5, rows: null },
     });
     sketches.markBeingWritten('s');
-    sketches.noteChange(changeOf(5, ['pt']));
+    sketches.noteChange(changeOf(5, ['pt'], (id) => store.getTables().getRowRef(id)));
 
     expect(positionsOf(drawn, 'pt')).toEqual(positionsOf(reader, 'pt'));
     expect(positionsOf(drawn, 'ln')).not.toEqual(positionsOf(reader, 'ln'));
@@ -269,7 +269,7 @@ describe('the shapes as they are drawn', () => {
 
   it('tell the rows whose drawing a sketch changed as rows whose positions were written', () => {
     const { store, reader } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const drawn = testDrawnShapes(sketches, store).rows(reader);
     const told: Array<[string, InPlaceRowWrite[]]> = [];
     const stop = drawn.onRowsWritten((layerId, writes) => told.push([layerId, [...writes]]));
@@ -311,7 +311,7 @@ describe('the shapes as they are drawn', () => {
 
   it('draw the rows a sketch names that a lock takes as the document holds them, and tell them at once', () => {
     const { store, reader } = documentOf();
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     const shapes = createDrawnShapes({
       sketches,
       fieldsOf: builtInFields,
@@ -359,7 +359,7 @@ describe('the shapes as they are drawn', () => {
         geometry: { type: 'Point', coordinates: [139 + i * 0.001, 35] },
       });
     }
-    const sketches = testSketches();
+    const sketches = documentSketches(store);
     let attached: GroupVersionReceiver | undefined;
     const base = Object.assign(Object.create(reader) as DrawnRows, {
       attachReceiver: (receiver: GroupVersionReceiver) => {
@@ -399,8 +399,8 @@ describe('the shapes as they are drawn', () => {
   });
 
   it('tell again the rows a sketch draws of the groups a next version puts in', () => {
-    const { reader } = documentOf();
-    const sketches = testSketches();
+    const { store, reader } = documentOf();
+    const sketches = documentSketches(store);
     let attached: GroupVersionReceiver | undefined;
     const base = Object.assign(Object.create(reader) as DrawnRows, {
       attachReceiver: (receiver: GroupVersionReceiver) => {
@@ -557,7 +557,7 @@ describe('the fields of the shapes as they are drawn', () => {
   for (const operation of FIELD_OPERATIONS) {
     it(`give the features a sketch draws the fields features.${operation.kind} writes`, async () => {
       const { store, fieldsOf } = fieldedDocument();
-      const sketches = testSketches();
+      const sketches = documentSketches(store);
       const shapes = createDrawnShapes({ sketches, fieldsOf, ...NO_LOCKS });
       sketches.put({
         id: 's',
@@ -576,8 +576,8 @@ describe('the fields of the shapes as they are drawn', () => {
     });
 
     it(`give the rows a sketch draws the positions and the radius features.${operation.kind} writes`, async () => {
-      const { reader, fieldsOf } = fieldedDocument();
-      const sketches = testSketches();
+      const { store, reader, fieldsOf } = fieldedDocument();
+      const sketches = documentSketches(store);
       const drawn = createDrawnShapes({ sketches, fieldsOf, ...NO_LOCKS }).rows(reader);
       sketches.put({
         id: 's',
@@ -609,8 +609,8 @@ describe('the fields of the shapes as they are drawn', () => {
   }
 
   it('give a row of a field that changes a box that holds it moved both ways', () => {
-    const { reader, fieldsOf } = fieldedDocument();
-    const sketches = testSketches();
+    const { store, reader, fieldsOf } = fieldedDocument();
+    const sketches = documentSketches(store);
     // A size of a type whose positions do not keep its shape
     const loose = (type: string, id: string) => ({
       ...fieldsOf(type, id),

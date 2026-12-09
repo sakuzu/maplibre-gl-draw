@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The sketches of an instance: the order they apply in, the mark of a write, and the features
- * their listeners are told
+ * The sketches of an instance: the order they apply in, the mark of a write, the features their
+ * listeners are told, and the rows they name told apart by their references
  */
 
 import { describe, expect, it } from 'vitest';
 import { makeIdSet } from '../../api/impl/id-set.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { changeOf, idsOfTargets, testSketches } from '../../test-utils.js';
-import type { Sketches } from './sketches.js';
+import type { SketchChange, Sketches } from './sketches.js';
 
 const move = (x: number): TransformOperation => ({ kind: 'translate', from: [0, 0], to: [x, 0] });
 
@@ -155,9 +155,20 @@ describe('the sketches against a naive table, for operations drawn at random', (
         ['L1', ['a', 'b', 'c']],
         ['L2', ['d', 'e']],
       ]);
+      // The references of the rows of the features, given as they are first asked
+      const refs = new Map<string, number>();
+      const ids: string[] = [];
+      const refOf = (id: string): number => {
+        if (!refs.has(id)) refs.set(id, ids.push(id) - 1);
+        return refs.get(id) as number;
+      };
       const sketches = testSketches({
         captureLayers: (layerIds) =>
           makeIdSet([...layerIds.values()].flatMap((id) => layers.get(id) ?? [])),
+        rowsOf: (set) => Int32Array.from([...set.iterate()].map(refOf)),
+        setOfRows: (list) => makeIdSet(Array.from(list, (ref) => ids[ref])),
+        rowOf: refOf,
+        idOf: (ref) => ids[ref],
       });
       // The table: the sketches in the order they were added, the one added last at the end
       const table: NaiveSketch[] = [];
@@ -262,7 +273,7 @@ describe('the sketches against a naive table, for operations drawn at random', (
           if (entry) entry.marked = true;
           sketches.markBeingWritten(id);
           const updated = FEATURES.filter(() => random() < 0.4);
-          sketches.noteChange(changeOf(9, updated));
+          sketches.noteChange(changeOf(9, updated, refOf));
           for (const sketch of table) {
             if (!sketch.marked) continue;
             for (const featureId of updated) {
@@ -284,6 +295,8 @@ describe('the sketches against a naive table, for operations drawn at random', (
             const entry = table[i];
             if (entry.names.has(featureId) && !entry.except.has(featureId)) last = entry;
           }
+          // Its row is named while a sketch names it, written or not
+          expect(sketches.namesRow(refOf(featureId)), featureId).toBe(last !== null);
           const drawn = last && !last.written.has(featureId) ? last.drawn : null;
           const edit = sketches.drawnEditOf(featureId);
           if (drawn === null) {
@@ -409,5 +422,177 @@ describe('a sketch of the features of layers', () => {
 
     expect(sketches.transformOf('a')).toEqual(move(1));
     expect(sketches.transformOf('b')).toBeNull();
+  });
+});
+
+/**
+ * Sketches over rows whose references are given by ID (a map the test changes), counting the
+ * reads of the rows of sets and of the IDs of rows
+ */
+function overRows(rows: Record<string, number>) {
+  const refs = new Map(Object.entries(rows));
+  const reads = { sets: 0, ids: 0 };
+  const idOfRef = (ref: number): string | undefined => {
+    for (const [id, at] of refs) if (at === ref) return id;
+    return undefined;
+  };
+  const sketches = testSketches({
+    rowsOf: (ids) => {
+      reads.sets += 1;
+      const out: number[] = [];
+      for (const id of ids.iterate()) {
+        const ref = refs.get(id);
+        if (ref !== undefined) out.push(ref);
+      }
+      return Int32Array.from(out);
+    },
+    rowOf: (id) => refs.get(id),
+    idOf: (ref) => {
+      reads.ids += 1;
+      return idOfRef(ref);
+    },
+    setOfRows: (list) => makeIdSet(Array.from(list, (ref) => idOfRef(ref) ?? '')),
+  });
+  /** A change of the document that created and deleted rows, or that replaced it */
+  const change = (created: number[], deleted: number[] = [], reset = false): SketchChange => ({
+    operationId: 1,
+    reset,
+    layers: () => [
+      {
+        created: Int32Array.from(created),
+        updated: new Int32Array(0),
+        deleted: Int32Array.from(deleted),
+        wroteShape: () => false,
+      },
+    ],
+  });
+  return { refs, reads, sketches, change };
+}
+
+/** The references of `0` to `count - 1` the sketches name */
+function namedOf(sketches: Sketches, count: number): number[] {
+  return Array.from({ length: count }, (_, ref) => ref).filter((ref) => sketches.namesRow(ref));
+}
+
+describe('the rows the sketches name', () => {
+  it('are told from the others by their references, the targets read once while nothing changes', () => {
+    const { reads, sketches } = overRows({ a: 3, b: 7, c: 9 });
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: ['a', 'b', 'gone'], operation: move(1) },
+    });
+
+    expect(namedOf(sketches, 100)).toEqual([3, 7]);
+    for (let ref = 0; ref < 100; ref++) sketches.namesRow(ref);
+    expect(reads).toEqual({ sets: 1, ids: 0 });
+    // A sketch added again with the same target keeps the rows read
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: ['a', 'b', 'gone'], operation: move(2) },
+    });
+    expect(namedOf(sketches, 100)).toEqual([3, 7]);
+    expect(reads).toEqual({ sets: 1, ids: 0 });
+  });
+
+  it('are read again when a sketch is added, replaced or removed', () => {
+    const { reads, sketches } = overRows({ a: 3, c: 9, d: 11 });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3]);
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a', 'c'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3, 9]);
+    sketches.put({ id: 't', edit: { kind: 'update', featureId: 'd', patch: { properties: {} } } });
+    expect(namedOf(sketches, 20)).toEqual([3, 9, 11]);
+    sketches.remove('s');
+    expect(namedOf(sketches, 20)).toEqual([11]);
+    sketches.remove('t');
+    expect(namedOf(sketches, 20)).toEqual([]);
+    expect(reads.ids).toBe(0);
+  });
+
+  it('are read again from the rows a change creates alone, each by its ID: a feature given back has another row', () => {
+    const { refs, reads, sketches, change } = overRows({ a: 3, b: 5 });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3]);
+    const before = reads.sets;
+
+    refs.delete('a');
+    sketches.noteChange(change([], [3]));
+    refs.set('a', 11);
+    sketches.noteChange(change([11]));
+    expect(namedOf(sketches, 20)).toEqual([11]);
+    expect(sketches.namesRow(3)).toBe(false);
+    expect(reads).toEqual({ sets: before, ids: 1 });
+  });
+
+  it('do not name a feature they do not name created on the reference of a feature deleted', () => {
+    const { refs, reads, sketches, change } = overRows({ a: 3 });
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: makeIdSet(['a', 'later']), operation: move(1) },
+    });
+    expect(namedOf(sketches, 20)).toEqual([3]);
+
+    refs.delete('a');
+    sketches.noteChange(change([], [3]));
+    expect(sketches.namesRow(3)).toBe(false);
+    refs.set('other', 3);
+    sketches.noteChange(change([3]));
+    expect(sketches.namesRow(3)).toBe(false);
+    // A feature created with an ID they name is named
+    refs.set('later', 4);
+    sketches.noteChange(change([4]));
+    expect(namedOf(sketches, 20)).toEqual([4]);
+    expect(reads.ids).toBe(2);
+    expect(sketches.drawnEditOf('later')).toEqual({ kind: 'transform', operation: move(1) });
+    expect(sketches.drawnEditOf('other')).toBeNull();
+  });
+
+  it('are read again from the sets after a change that replaces the document', () => {
+    const { refs, reads, sketches, change } = overRows({ a: 3 });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3]);
+    refs.set('a', 8);
+    sketches.noteChange(change([8], [3], true));
+
+    expect(namedOf(sketches, 20)).toEqual([8]);
+    expect(reads).toEqual({ sets: 2, ids: 0 });
+  });
+
+  it('leave out the rows of exceptIds, read again alone when other exceptIds are given', () => {
+    const ids = ['a', 'b', 'c'];
+    const read: string[][] = [];
+    const sketches = testSketches({
+      captureLayers: () => makeIdSet(ids),
+      rowsOf: (set) => {
+        read.push([...set.iterate()]);
+        return Int32Array.from([...set.iterate()].map((id) => ids.indexOf(id)));
+      },
+    });
+    const put = (exceptIds: readonly string[]) =>
+      sketches.put({
+        id: 's',
+        edit: { kind: 'transform', target: { layerIds: ['L1'], exceptIds }, operation: move(1) },
+      });
+    put(['b']);
+    expect(namedOf(sketches, 3)).toEqual([0, 2]);
+    put(['b']);
+    expect(namedOf(sketches, 3)).toEqual([0, 2]);
+    put(['a']);
+    expect(namedOf(sketches, 3)).toEqual([1, 2]);
+    // The rows of the layers once, those left out once for each other exceptIds
+    expect(read).toEqual([['a', 'b', 'c'], ['b'], ['a']]);
+  });
+
+  it('name any number of features without an ID read', () => {
+    const rows = Object.fromEntries(Array.from({ length: 5_000 }, (_, i) => [`f${i}`, i]));
+    const { reads, sketches } = overRows(rows);
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: Object.keys(rows), operation: move(1) },
+    });
+
+    expect(namedOf(sketches, 5_001)).toHaveLength(5_000);
+    expect(sketches.namesRow(5_000)).toBe(false);
+    expect(reads.ids).toBe(0);
   });
 });
