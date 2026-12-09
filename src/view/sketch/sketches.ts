@@ -78,7 +78,7 @@ import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
 import type { StyleOverlays } from './drawn-styles.js';
 import { NamedRows } from './named-rows.js';
-import { type Given, kindOf } from './sketch-kinds.js';
+import { type Given, kindOf, stackingWork } from './sketch-kinds.js';
 
 export type { Sketch, SketchEdit } from '../../api/sketches.js';
 
@@ -138,6 +138,12 @@ interface Drawing {
   readonly transform: Entry | null;
   /** The sketches of vertices that name it, in the order they were added (none: empty) */
   readonly placing: readonly { readonly entry: Entry; readonly wrote: boolean }[];
+  /**
+   * The sketch that alone names it (its write did not write it), read as it was read before
+   * sketches of several kinds were put together: nothing is made to read it (null when several
+   * name it)
+   */
+  readonly only: Entry | null;
 }
 
 /** The looks of several sketches put together, and the looks of each it was made of */
@@ -284,6 +290,16 @@ interface Entry {
    * since
    */
   named: NamedRows | null;
+  /**
+   * How a feature it alone names is drawn, made once (`Sketches.#aloneOf`; null until it is asked,
+   * and once the sketch is added again)
+   */
+  alone: Drawing | null;
+  /**
+   * How a feature the sketch of a patch or of a move alone names is drawn (`DrawnEdit`), made once
+   * for its edit (null until it is asked)
+   */
+  aloneEdit: { readonly edit: SketchEdit; readonly drawn: DrawnEdit } | null;
 }
 
 /**
@@ -407,6 +423,13 @@ const NO_OVERLAYS: StyleOverlays = Object.freeze([]);
 /** No sketch of vertices that names a feature */
 const NO_PLACING: Drawing['placing'] = Object.freeze([]);
 
+/** The bit of each kind, in the kinds of the sketches up to one (`Sketches.#kindsUpTo`) */
+const KIND_BITS: Readonly<Record<SketchEdit['kind'], number>> = Object.freeze({
+  update: 1,
+  placeVertices: 2,
+  transform: 4,
+});
+
 type TransformEdit = Extract<SketchEdit, { kind: 'transform' }>;
 type UpdateEdit = Extract<SketchEdit, { kind: 'update' }>;
 
@@ -468,6 +491,11 @@ export class Sketches {
   #whatAny = 0;
   /** Whether any sketch shown may draw shapes of another number of positions */
   #reshapesAny = false;
+  /**
+   * The kinds of the sketches up to each, from the first (`KIND_BITS`), read when they change: no
+   * sketch before one is read once the kinds of those up to it are decided for a feature
+   */
+  #kindsUpTo = new Uint8Array(0);
   /** The looks of sketches put together over a feature, by the IDs of the sketches */
   readonly #stacked = new Map<string, StackedOverlays>();
 
@@ -517,12 +545,19 @@ export class Sketches {
   #readKinds(): void {
     let what = 0;
     let reshaped = false;
-    for (const entry of this.#entries) {
+    let kinds = 0;
+    const entries = this.#entries;
+    const upTo = new Uint8Array(entries.length);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
       what |= whatOf(entry.sketch);
       reshaped ||= reshapes(entry.sketch.edit);
+      kinds |= KIND_BITS[entry.sketch.edit.kind];
+      upTo[i] = kinds;
     }
     this.#whatAny = what;
     this.#reshapesAny = reshaped;
+    this.#kindsUpTo = upTo;
   }
 
   /** A sketch by its ID (undefined for none) */
@@ -571,6 +606,8 @@ export class Sketches {
         written: new Set(),
         writtenSet: null,
         named: null,
+        alone: null,
+        aloneEdit: null,
       };
       this.#read(added, input);
       this.#entries.push(added);
@@ -594,6 +631,7 @@ export class Sketches {
     entry.drag = input.drag ?? null;
     if (!marked || !entry.sketch.isBeingWritten) this.#forget(entry);
     entry.sketch = sketch;
+    entry.alone = null;
     this.#readKinds();
     const after = this.#heldOf(entry);
     // The rows it draws changed (another set, other features left out, the rows written
@@ -843,14 +881,39 @@ export class Sketches {
   drawnEditOf(featureId: string, ref?: number): DrawnEdit | null {
     const drawing = this.#drawing(featureId, ref);
     if (!drawing) return null;
+    if (drawing.only) return this.#aloneEditOf(drawing.only, featureId);
     const { update, transform } = drawing;
     const places = this.#placesOf(featureId, drawing);
-    if (!update && !transform) return places ? { places } : null;
-    return {
-      ...(update && { update: (update.sketch.edit as UpdateEdit).patch }),
-      ...(places && { places }),
-      ...(transform && { transform: (transform.sketch.edit as TransformEdit).operation }),
-    };
+    if (!update && !transform && !places) return null;
+    const edit: {
+      update?: FeaturePatch;
+      places?: readonly VertexPlace[];
+      transform?: TransformOperation;
+    } = {};
+    if (update) edit.update = (update.sketch.edit as UpdateEdit).patch;
+    if (places) edit.places = places;
+    if (transform) edit.transform = (transform.sketch.edit as TransformEdit).operation;
+    stackingWork.objectsMade += 1;
+    return edit;
+  }
+
+  /**
+   * How a feature one sketch alone names is drawn: for a sketch of a patch or of a move, one record
+   * made once for its edit; for a sketch of vertices, its placements of the feature (one record, as
+   * before the kinds were put together)
+   */
+  #aloneEditOf(entry: Entry, featureId: string): DrawnEdit | null {
+    const { edit } = entry.sketch;
+    if (edit.kind === 'placeVertices') {
+      const places = entry.places?.get(featureId);
+      return places ? { places } : null;
+    }
+    if (entry.aloneEdit?.edit !== edit) {
+      const drawn: DrawnEdit =
+        edit.kind === 'update' ? { update: edit.patch } : { transform: edit.operation };
+      entry.aloneEdit = { edit, drawn: Object.freeze(drawn) };
+    }
+    return entry.aloneEdit.drawn;
   }
 
   /**
@@ -862,16 +925,22 @@ export class Sketches {
   overlaysOf(featureId: string, ref?: number): StyleOverlays {
     const drawing = this.#drawing(featureId, ref);
     if (!drawing) return NO_OVERLAYS;
+    if (drawing.only) return drawing.only.overlays;
     const giving = this.#applied(featureId, drawing).filter((entry) => entry.overlays.length > 0);
+    // The sketches applied, and those of them that give looks
+    stackingWork.objectsMade += 2;
     if (giving.length === 0) return NO_OVERLAYS;
     if (giving.length === 1) return giving[0].overlays;
     const ids = giving.map((entry) => entry.sketch.id);
     const key = ids.join('\u0000');
+    stackingWork.objectsMade += 1;
     const known = this.#stacked.get(key);
     if (known?.parts.every((part, i) => part === giving[i].overlays)) return known.list;
     const parts = giving.map((entry) => entry.overlays);
     const list = Object.freeze(parts.flat());
     this.#stacked.set(key, { ids, parts, list });
+    // Its parts, the list and what is kept of it
+    stackingWork.objectsMade += 3;
     return list;
   }
 
@@ -883,11 +952,16 @@ export class Sketches {
   styleOf(featureId: string, ref?: number): Readonly<Partial<FeatureStyle>> | undefined {
     const drawing = this.#drawing(featureId, ref);
     if (!drawing) return undefined;
+    if (drawing.only) return drawing.only.sketch.style;
     let style: Readonly<Partial<FeatureStyle>> | undefined;
+    // The sketches applied
+    stackingWork.objectsMade += 1;
     for (const entry of this.#applied(featureId, drawing)) {
       const own = entry.sketch.style;
+      if (!own) continue;
       // A key a later look gives as undefined stays, so that it removes the key of the document
-      if (own) style = style ? { ...style, ...own } : own;
+      if (style) stackingWork.objectsMade += 1;
+      style = style ? { ...style, ...own } : own;
     }
     return style;
   }
@@ -937,6 +1011,7 @@ export class Sketches {
       return placing[0].wrote ? null : (placing[0].entry.places?.get(featureId) ?? null);
     }
     const out: VertexPlace[] = [];
+    stackingWork.objectsMade += 1;
     for (const { entry, wrote } of placing) {
       for (const place of entry.places?.get(featureId) ?? []) {
         const at = out.findIndex((other) => samePlace(other, place));
@@ -974,18 +1049,29 @@ export class Sketches {
    */
   #drawing(featureId: string, ref: number | undefined): Drawing | null {
     const entries = this.#entries;
+    const kindsUpTo = this.#kindsUpTo;
     let row = ref;
     let rowRead = ref !== undefined;
-    let update: Entry | null | undefined;
-    let transform: Entry | null | undefined;
+    /** The kinds decided (`KIND_BITS`): the patch and the move, one sketch of each */
+    let decided = 0;
+    let update: Entry | null = null;
+    let transform: Entry | null = null;
+    /** The sketch of vertices added last that names it, and whether its write wrote it */
+    let placed: Entry | null = null;
+    let placedWrote = false;
+    /** The sketches of vertices that name it, from the last, once two do (null until then) */
     let placing: { entry: Entry; wrote: boolean }[] | null = null;
+    /** The sketch added last that names it, whether its write wrote it, how many name it */
+    let last: Entry | null = null;
+    let lastWrote = false;
+    let named = 0;
     for (let i = entries.length - 1; i >= 0; i--) {
+      // No sketch up to this one is of a kind still to decide (a sketch of vertices never is)
+      if ((kindsUpTo[i] & ~decided) === 0) break;
       const entry = entries[i];
       const { kind } = entry.sketch.edit;
-      if (
-        kind === 'update' ? update !== undefined : kind === 'transform' && transform !== undefined
-      )
-        continue;
+      const bit = KIND_BITS[kind];
+      if ((decided & bit) !== 0) continue;
       if (kind === 'placeVertices' && !entry.places?.has(featureId)) continue;
       if (!rowRead && (entry.member || entry.written.size > 0)) {
         row = this.#deps.rowOf(featureId);
@@ -993,19 +1079,59 @@ export class Sketches {
       }
       if (!this.#namesAt(entry, featureId, row)) continue;
       const wrote = row !== undefined && entry.written.has(row);
-      if (kind === 'update') update = wrote ? null : entry;
-      else if (kind === 'transform') transform = wrote ? null : entry;
-      else {
-        placing ??= [];
+      named += 1;
+      if (named === 1) {
+        last = entry;
+        lastWrote = wrote;
+      }
+      if (kind === 'update') {
+        decided |= bit;
+        if (!wrote) update = entry;
+      } else if (kind === 'transform') {
+        decided |= bit;
+        if (!wrote) transform = entry;
+      } else if (!placed) {
+        placed = entry;
+        placedWrote = wrote;
+      } else {
+        if (!placing) {
+          placing = [{ entry: placed, wrote: placedWrote }];
+          stackingWork.objectsMade += 2;
+        }
         placing.push({ entry, wrote });
+        stackingWork.objectsMade += 1;
       }
     }
+    // One sketch alone names it: read as it was before the kinds were put together
+    if (named <= 1) return last && !lastWrote ? this.#aloneOf(last) : null;
+    if (!placing && placed) {
+      placing = [{ entry: placed, wrote: placedWrote }];
+      stackingWork.objectsMade += 2;
+    }
     if (!update && !transform && !placing?.some(({ wrote }) => !wrote)) return null;
+    stackingWork.objectsMade += 1;
     return {
-      update: update ?? null,
-      transform: transform ?? null,
+      update,
+      transform,
       placing: placing ? placing.reverse() : NO_PLACING,
+      only: null,
     };
+  }
+
+  /** How a feature one sketch alone names is drawn, made once for the sketch */
+  #aloneOf(entry: Entry): Drawing {
+    if (entry.alone) return entry.alone;
+    const { kind } = entry.sketch.edit;
+    entry.alone = Object.freeze({
+      update: kind === 'update' ? entry : null,
+      transform: kind === 'transform' ? entry : null,
+      placing:
+        kind === 'placeVertices'
+          ? Object.freeze([Object.freeze({ entry, wrote: false })])
+          : NO_PLACING,
+      only: entry,
+    });
+    return entry.alone;
   }
 
   /**
