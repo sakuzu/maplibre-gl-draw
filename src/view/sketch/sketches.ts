@@ -287,12 +287,8 @@ function sameLayers(a: readonly string[], b: readonly string[]): boolean {
   return first.size === second.size && [...first].every((id) => second.has(id));
 }
 
-/**
- * Whether two looks hold the same keys with the same values
- *
- * @internal
- */
-export function sameStyle(
+/** Whether two looks hold the same keys with the same values */
+function sameStyle(
   a: Readonly<Partial<FeatureStyle>> | undefined,
   b: Readonly<Partial<FeatureStyle>> | undefined,
 ): boolean {
@@ -615,7 +611,10 @@ export class Sketches {
           if (any || layer.wroteShape(ref)) {
             entry.written.add(ref);
             entry.writtenSet = null;
-            if (over !== 0) (written ??= []).push(ref);
+            if (over !== 0) {
+              written ??= [];
+              written.push(ref);
+            }
           }
         }
       }
@@ -799,11 +798,6 @@ export class Sketches {
    */
   draws(featureId: string, ref?: number): boolean {
     return this.#drawing(featureId, ref) !== null;
-  }
-
-  /** Whether the sketch a feature is drawn with is one a drag of the select mode added */
-  drawnByDrag(featureId: string, ref?: number): boolean {
-    return this.#drawing(featureId, ref)?.drag != null;
   }
 
   /**

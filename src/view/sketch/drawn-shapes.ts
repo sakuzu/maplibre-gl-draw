@@ -78,11 +78,6 @@ export interface DrawnShapes {
   /** A feature as it is drawn (the same object when no sketch moves it) */
   over<F extends Feature | undefined>(feature: F): F;
   /**
-   * A feature of the document by its ID, as it is drawn (`over`): undefined when the document has
-   * none
-   */
-  feature(id: string): Feature | undefined;
-  /**
    * Whether a sketch draws a feature moved: a sketch names it, its write did not write it, and it
    * is not locked
    */
@@ -649,7 +644,6 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       return drawn;
     },
     over,
-    feature: (id) => over(deps.featureOf(id)),
     subscribe,
     readChange,
     isMoving,
