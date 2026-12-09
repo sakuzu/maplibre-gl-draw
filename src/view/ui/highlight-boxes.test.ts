@@ -153,6 +153,22 @@ describe('the box of a set', () => {
     expect(boxOf(instance, 'none')).toBeNull();
   });
 
+  it('leaves out a feature the document hides, though a patch drawn over it shows it', () => {
+    const instance = instanceOf();
+    const points = gridPoints(9);
+    const ids = idsOf(instance.draw.features.createMany(points as never));
+    instance.draw.features.update(ids[8], { visible: false });
+    instance.draw.sketches.add({
+      id: 's',
+      edit: { kind: 'update', featureId: ids[8], patch: { visible: true } },
+    });
+    settle(instance);
+    const highlights = highlightsOf(instance);
+    highlights.set({ id: 'two', target: [ids[0], ids[4], ids[8]], color: '#ff0000' });
+    settle(instance);
+    expectBox(boxOf(instance, 'two'), boxOfPoints([points[0], points[4]]));
+  });
+
   it('is drawn in dashes as wide as the line of the selection, outside the frames of the features', () => {
     const instance = instanceOf();
     const ids = idsOf(instance.draw.features.createMany(gridPoints(4) as never));

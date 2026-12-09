@@ -454,11 +454,14 @@ export class SetBoxes {
     const { store, drawn, extensions } = this.#deps;
     let count = 0;
     for (const id of ids) {
-      const feature = drawn.over(store.getFeature(id));
-      if (!feature) continue;
+      const held = store.getFeature(id);
+      if (!held) continue;
       // The layers read are kept as shown then, as the rows read keep them (`#sameShown`)
-      this.#noteShown(feature.layerId, store.getLayer(feature.layerId)?.visible !== false);
-      if (!shown(feature, store)) continue;
+      this.#noteShown(held.layerId, store.getLayer(held.layerId)?.visible !== false);
+      // A feature the document hides is drawn by no sketch; a patch drawn over it may hide it
+      if (!shown(held, store)) continue;
+      const feature = drawn.over(held);
+      if (feature.visible === false) continue;
       const bbox = computeBoundingBox(feature, extensions);
       if (!bbox) continue;
       for (const [x, y] of [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]) {
