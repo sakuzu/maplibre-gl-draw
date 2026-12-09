@@ -714,6 +714,52 @@ describe('draw.drag.remove', () => {
     }
   }
 
+  for (const kind of ['layer', 'group'] as const) {
+    it(`says false and tells nothing for features a drag of a ${kind} does not change`, () => {
+      const { draw, engine } = instance();
+      draw.layers.create({ id: 'M', name: 'M' });
+      draw.features.create({
+        id: 'x',
+        type: 'Point',
+        layerId: 'M',
+        geometry: { type: 'Point', coordinates: [5, 5] },
+      });
+      draw.features.create({
+        id: 'lk',
+        type: 'Point',
+        layerId: 'L',
+        geometry: { type: 'Point', coordinates: [0.5, 0.5] },
+        locked: true,
+      });
+      draw.groups.create({ id: 'g', featureIds: ['a', 'b', 'lk'] });
+      draw.selection.set(kind, [kind === 'layer' ? 'L' : 'g']);
+      let changes = 0;
+      draw.on('drag.changed', () => {
+        changes += 1;
+      });
+      const drag = createSyntheticDrag(engine);
+      drag.start([1, 0]);
+      drag.move([1.1, 0]);
+      // A feature created in the layer once the drag started is not one it changes either
+      draw.features.create({
+        id: 'later',
+        type: 'Point',
+        layerId: 'L',
+        geometry: { type: 'Point', coordinates: [0.2, 0.2] },
+      });
+      const before = changes;
+      for (const id of ['x', 'lk', 'later', 'none']) {
+        expect(draw.drag.remove([id]), id).toBe(false);
+      }
+      expect(changes).toBe(before);
+      expect(draw.drag.remove(['a'])).toBe(true);
+      expect(changes).toBe(before + 1);
+      // Taken out once: not in it any more
+      expect(draw.drag.remove(['a'])).toBe(false);
+      drag.end([1.2, 0]);
+    });
+  }
+
   it('says false with no drag going on', () => {
     const { draw } = instance();
     expect(draw.drag.remove(['a'])).toBe(false);

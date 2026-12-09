@@ -65,6 +65,7 @@
 import type { IdSet } from '../../api/model.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
+import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import type { Selection } from '../../shared/types/model.js';
 import type { DragSignal, EngineSignals } from '../../shared/utils/event-emitter.js';
 import { type LayerRun, ROW_FREE, ROW_GONE } from '../../store/document-access.js';
@@ -665,9 +666,10 @@ export class SelectModeDragHandler {
 
   /**
    * The features a drag changes now: those of its runs that are not locked and not left out by
-   * the drag, as a set of their rows. The set it started with when none is left out, the set it
-   * carries when the same rows are left out (their references compared), a new one otherwise (no
-   * feature and no array of IDs is made)
+   * the drag, as a set of their rows. The set it started with when none is left out; otherwise the
+   * set it carries, or the set its sketch names (`SketchDrag.heldSet`, made once when features are
+   * taken out), when it holds the same rows (their references told by the set); a new one
+   * otherwise (no feature and no array of IDs is made)
    *
    * @param locks - The locks of the rows of its runs, as `#runsOf` gave them
    */
@@ -688,17 +690,17 @@ export class SelectModeDragHandler {
       for (let i = 0; i < runs[r].rows.length; i++) if (changes(r, i)) count += 1;
     }
     if (count === running.start.count()) return running.start;
-    const now = running.featureIds;
-    if (now !== running.start && count === now.count()) {
-      const nowRows = store.rowsOfFeatureSet(now);
-      let at = 0;
-      let same = nowRows.length === count;
+    for (const set of [running.featureIds, running.part.heldSet?.() ?? null]) {
+      if (!set || set === running.start || set.count() !== count) continue;
+      const holds = store.rowMembershipOf(set);
+      if (!holds || store.rowsOfFeatureSet(set).length !== count) continue;
+      let same = true;
       for (let r = 0; r < runs.length && same; r++) {
         for (let i = 0; i < runs[r].rows.length && same; i++) {
-          if (changes(r, i) && runs[r].rows[i] !== nowRows[at++]) same = false;
+          if (changes(r, i) && !holds(runs[r].rows[i])) same = false;
         }
       }
-      if (same) return now;
+      if (same) return set;
     }
     const kept = new Int32Array(count);
     let at = 0;
@@ -725,15 +727,36 @@ export class SelectModeDragHandler {
    * Takes features, or vertices of a feature, out of the drag going on (`draw.drag.remove`): its
    * part leaves them out, and the drag goes on as after a change it followed
    *
-   * @returns False when no drag shown with a sketch goes on, or none of them is in it
+   * @returns False when no drag shown with a sketch goes on, or none of them is in it (none of
+   *   the features named is one it changes now: a feature it never had, one locked or deleted, one
+   *   taken out before, or one made since with the ID of one of them)
    */
   takeOut(target: DragLeave): boolean {
     const running = this.#running;
     if (!running || 'operation' in running) return false;
-    const followed = running.part.leave(target);
+    const leave = 'ids' in target ? this.#namedIn(running, target.ids) : target;
+    if (!leave) return false;
+    const followed = running.part.leave(leave);
     if (followed === 'same') return false;
     this.#afterFollow(running, followed, null);
     return true;
+  }
+
+  /**
+   * The features named that a drag changes now (`featureIds`), each told by the reference of its
+   * row; null for none of them
+   */
+  #namedIn(running: RunningDrag, ids: IdSet): DragLeave | null {
+    const { store } = running.context;
+    const tables = store.getTables();
+    const holds = store.rowMembershipOf(running.featureIds);
+    const kept: string[] = [];
+    for (const id of ids.iterate()) {
+      if (typeof id !== 'string') continue;
+      const ref = tables.getRowRef(id);
+      if (holds ? ref !== undefined && holds(ref) : running.featureIds.has(id)) kept.push(id);
+    }
+    return kept.length > 0 ? { ids: idSetOfIds(kept) } : null;
   }
 
   /**

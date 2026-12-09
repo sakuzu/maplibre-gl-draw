@@ -11,12 +11,15 @@
  * - A feature taken out of it (`draw.drag.remove`) is left out of the layer its sketch names
  *   (`exceptIds`), with no set of the IDs of the layer: the rows but that one are copied once into
  *   the set its events carry from then on, and the moves after it make nothing
+ * - A feature taken out of a drag of features selected by their IDs makes one array and one set
+ *   too: the set its sketch names from then on is the set its events carry
  * - The IDs read are counted by the counting Store under the instance (each method of the Store
  *   and of its tables the instance calls), not by spies on the objects it wraps
  */
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IdSet } from '../../api/model.js';
+import type { Feature } from '../../index.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import {
   createCountedInstance,
@@ -45,7 +48,7 @@ interface Made {
  * rows), and the calls of the entries of the document that make a set of features, a feature or
  * the IDs of rows
  */
-function madeDuring(store: InstanceDocument, work: StoreWork, fn: () => void): Made {
+function madeDuring(store: InstanceDocument, work: StoreWork, fn: () => void, size = SIZE): Made {
   const spies = (names: readonly string[], on: object = store) =>
     names.map((name) => vi.spyOn(on as Record<string, () => unknown>, name));
   const sets = spies(['featureSetOfRows', 'featureSetOf', 'shownFeatureSetOf']);
@@ -58,7 +61,7 @@ function madeDuring(store: InstanceDocument, work: StoreWork, fn: () => void): M
   const from = Int32.from.bind(Int32);
   let arrays = 0;
   const counted = <T extends Int32Array>(made: T): T => {
-    if (made.length >= SIZE) arrays += 1;
+    if (made.length >= size) arrays += 1;
     return made;
   };
   globalThis.Int32Array = new Proxy(Int32, {
@@ -166,4 +169,48 @@ describe('the set of features a drag of a layer of 100,000 points names', () => 
     for (const featureIds of changed.slice(101)) expect(featureIds).toBe(changed[100]);
     expect({ ...afterRemoval, arrays: undefined }).toEqual({ sets: 0, features: 0, ids: 0 });
   });
+});
+
+describe('the set of features a drag of 20,000 features selected by their IDs names', () => {
+  it('is made once when a feature is taken out of it, for its sketch and its events', () => {
+    const size = 20_000;
+    const instance = createCountedInstance();
+    const { draw } = instance;
+    try {
+      draw.features.createMany(gridPoints(size));
+      instance.map.render();
+      const ids = [...draw.features.iterate()].map((feature) => feature.id);
+      draw.selection.set('feature', ids);
+      draw.options.update({ snapping: { enabled: false } });
+      for (let frame = 0; frame < 20 && draw.hasPendingWork(); frame++) instance.map.render();
+      const pressed = draw.features.get(ids[0]) as Feature;
+      const at = (pressed.geometry as GeoJSON.Point).coordinates as [number, number];
+      instance.input.move(at);
+      const changed: IdSet[] = [];
+      draw.on('drag.changed', ({ featureIds }) => {
+        changed.push(featureIds);
+      });
+      const store = instance.engine.context.store;
+      const drag = createSyntheticDrag(instance.engine);
+      drag.start(at);
+      drag.move([at[0] + 0.001, at[1]]);
+      const removal = madeDuring(
+        store,
+        instance.storeWork,
+        () => {
+          draw.drag.remove([ids[1]]);
+        },
+        size,
+      );
+      const sketch = draw.sketches.list()[0];
+      const target = sketch?.edit.kind === 'transform' ? sketch.edit.target : null;
+      expect(removal).toEqual({ arrays: 1, sets: 1, features: 0, ids: 0 });
+      const last = changed[changed.length - 1];
+      expect(last.count()).toBe(size - 1);
+      expect(target).toBe(last);
+      drag.end([at[0] + 0.01, at[1]]);
+    } finally {
+      draw.destroy();
+    }
+  }, 120_000);
 });

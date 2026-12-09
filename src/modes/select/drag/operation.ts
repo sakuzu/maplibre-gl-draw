@@ -184,6 +184,12 @@ export interface SketchDrag {
    */
   leftOut?(): IdSet | null;
   /**
+   * The set its sketch names when it is a set (null otherwise), for a drag of the selection: once
+   * features are taken out, the set of the rows but theirs, which the handler gives as the features
+   * it changes when it holds the same rows, so that no other set is made of them
+   */
+  heldSet?(): IdSet | null;
+  /**
    * Writes what it shows, when it is let go of, as the operation of the number given
    *
    * @param event - Where the pointer was let go of
@@ -294,6 +300,7 @@ export function sketchOfTransform(
       return 'followed';
     },
     leftOut: () => leftSet,
+    heldSet: () => (isIdSet(held) ? held : null),
     write({ operationId, featureIds }) {
       if (!shown.operation) return null;
       // It writes what it showed: a rotation turns about the center it decided when it started
