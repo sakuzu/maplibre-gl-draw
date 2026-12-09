@@ -608,6 +608,17 @@ function taken(patcher: Patcher, patch: (typeof PATCHES)[number]): boolean {
   return patch === 'a geometry' && patcher !== 'a drag of this client that goes on';
 }
 
+/**
+ * Whether the sketches tell no one when the patch comes, so that a drag going on sees it at the
+ * next change of the sketches (the next move of the pointer): the patch of a drag of this client
+ * let go of is marked, and the mark tells no listener of the sketches. A sketch of a drag of this
+ * client is marked when that drag is let go of, and the select mode runs one drag at a time, so
+ * this does not happen while a drag of vertices goes on; it is run as the other cells are
+ */
+function seenLate(patcher: Patcher): boolean {
+  return patcher === 'a drag of this client let go of';
+}
+
 /** The handles the selection UI draws for a feature selected, by kind */
 function handlesDrawn(built: Scene, featureId: string): { vertex: boolean; midpoint: boolean } {
   const options: { showVertex?: boolean; showMidpoint?: boolean }[] = [];
@@ -687,10 +698,6 @@ describe('a feature another sketch gives a geometry to', () => {
         });
       }
 
-      // A sketch of a drag of this client is marked when that drag is let go of, and the select
-      // mode runs one drag at a time: it is not marked while a drag of vertices goes on
-      if (patcher === 'a drag of this client let go of') continue;
-
       it(`is taken out of a drag of vertices going on when it is added: ${title}`, () => {
         const built = scene();
         const { store, handler, context, told, ended } = built;
@@ -704,6 +711,12 @@ describe('a feature another sketch gives a geometry to', () => {
         patchP(built, patcher, patch);
         const out = taken(patcher, patch);
         expect(handler.isActive()).toBe(true);
+        if (out && seenLate(patcher)) {
+          // The mark tells no one: p is still dragged, and leaves at the next move of the pointer
+          expect(new Set(told.vertices?.map((v) => v.featureId))).toEqual(new Set(['p', 'q']));
+          handler.updateDrag(dragEvent(11, 1, [10, 0]));
+          expect(handler.isActive()).toBe(true);
+        }
         expect(new Set(told.vertices?.map((v) => v.featureId))).toEqual(
           new Set(out ? ['q'] : ['p', 'q']),
         );
@@ -723,6 +736,12 @@ describe('a feature another sketch gives a geometry to', () => {
         handler.updateDrag(dragEvent(11, 1, [10, 0]));
         patchP(built, patcher, patch);
         const out = taken(patcher, patch);
+        if (out && seenLate(patcher)) {
+          // The mark tells no one: the drag goes on, and is given up at the next move of the pointer
+          expect(handler.isActive()).toBe(true);
+          expect(ended).toEqual([]);
+          handler.updateDrag(dragEvent(11, 1, [10, 0]));
+        }
         expect(handler.isActive()).toBe(!out);
         expect(ended).toEqual(out ? [true] : []);
         if (!out) handler.endDrag(context);
