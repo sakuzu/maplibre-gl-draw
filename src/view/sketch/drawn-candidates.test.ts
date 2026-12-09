@@ -11,7 +11,8 @@
  * and the north), the places (the equator, 60 degrees of latitude, beyond 85, across a pole, across
  * the antimeridian) and the queries (a point, a box, a wide box), with features of the types that
  * keep their shape (circles) among the others. The candidates hold every feature of the naive
- * answer; away from the poles they are at most twice as many plus 64. The candidates hold too the
+ * answer; they are at most twice as many plus 64 but where the query written back has no region
+ * (near a pole, as the index reads it). The candidates hold too the
  * points drawn just inside the sides of a query whose outline, written back, bends.
  */
 
@@ -19,7 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Feature, TransformOperation } from '../../index.js';
 import type { BoundingBox } from '../../store/types.js';
 import { createCountedInstance } from '../../test-utils.js';
-import { inversePositions, movedPositions } from './drawn-inverse.js';
+import { inversePositions, inverseRegion } from './drawn-inverse.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -41,9 +42,6 @@ const PLACES = {
 } as const satisfies Record<string, { center: [number, number]; far: [number, number] }>;
 type Place = keyof typeof PLACES;
 const PLACE_NAMES = Object.keys(PLACES) as Place[];
-
-/** The places where the candidates are not bounded (every feature the sketch names may be) */
-const NEAR_A_POLE: readonly Place[] = ['beyond 85', 'across a pole'];
 
 /** The moves, about the center of the place */
 const MOVES = [
@@ -245,48 +243,15 @@ function queriesOf(query: Query, place: Place, drawnBoxes: readonly BoundingBox[
   }));
 }
 
-/** The opposite of an operation: near its inverse */
-function oppositeOf(operation: TransformOperation): TransformOperation {
-  switch (operation.kind) {
-    case 'translate':
-      return { kind: 'translate', from: operation.to, to: operation.from };
-    case 'rotate':
-      return { ...operation, counterclockwiseDegrees: -operation.counterclockwiseDegrees };
-    case 'scale':
-      return {
-        ...operation,
-        eastFactor: 1 / operation.eastFactor,
-        northFactor: 1 / operation.northFactor,
-        sizeFactor: 1 / operation.sizeFactor,
-      };
-  }
-}
-
 /**
- * Whether a query is near a pole: at a place near one, or a box whose points (a grid of 9 by 9 of
- * them), moved back by the opposite of the move, come beyond 80 degrees (the features the move
- * draws in it are held near a pole then)
+ * Whether a query is near a pole as the index reads it: the query written back by the inverse of
+ * the move has no region (`inverseRegion` gives null, beyond 85 degrees or round a pole) for the
+ * features that keep their shape or for the others, and every feature the sketch names is a
+ * candidate then
  */
 function nearAPole(place: Place, move: Move, box: BoundingBox): boolean {
-  if (NEAR_A_POLE.includes(place)) return true;
-  const points: number[] = [];
-  for (let i = 0; i <= 8; i++) {
-    for (let j = 0; j <= 8; j++) {
-      points.push(
-        box.minX + ((box.maxX - box.minX) * i) / 8,
-        box.minY + ((box.maxY - box.minY) * j) / 8,
-      );
-    }
-  }
-  for (const uniform of [false, true]) {
-    const back = movedPositions(
-      oppositeOf(operationOf(move, place)),
-      Float64Array.from(points),
-      uniform,
-    );
-    for (let i = 1; i < back.length; i += 2) if (Math.abs(back[i]) > 80) return true;
-  }
-  return false;
+  const operation = operationOf(move, place);
+  return [false, true].some((uniform) => inverseRegion(operation, box, uniform) === null);
 }
 
 describe('the candidates of the shapes as they are drawn', () => {
