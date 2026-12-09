@@ -114,32 +114,34 @@ function sameVertices(a: readonly DraggedVertex[], b: readonly DraggedVertex[]):
   );
 }
 
-/** The position of the vertex before a vertex in its ring (undefined for none) */
-function positionBefore(
-  geometry: Feature['geometry'],
-  vertex: VertexRef,
-): [number, number] | undefined {
-  return vertex.index > 0
-    ? vertexPositionOf(geometry, { ...vertex, index: vertex.index - 1 })
-    : undefined;
+/** The vertex before a vertex in its ring (null for none: the first) */
+function vertexBefore(vertex: VertexRef): VertexRef | null {
+  return vertex.index > 0 ? { ...vertex, index: vertex.index - 1 } : null;
 }
 
 /**
  * Where a vertex dragged starts on a geometry of its feature it was followed onto: the position
  * of the vertex followed in it; for the vertex a midpoint adds, where it started moved by the mean
- * of the moves of the two ends of its segment (the vertex it holds and the one before). Where it
- * started before when a position is not there
+ * of the moves of the two ends of its segment (the vertex it holds and the one before, each
+ * followed itself, so that a vertex written between them is not read as an end). Where it started
+ * before when a position is not there
+ *
+ * @param follow - Follows a vertex of the geometry it was last followed on onto this one
  */
 function startOn(
   entry: DraggedFeature,
   dragged: DraggedVertex,
   vertex: VertexRef,
   geometry: Feature['geometry'],
+  follow: (vertex: VertexRef) => VertexRef | null,
 ): readonly [number, number] {
   if (!entry.added) return vertexPositionOf(geometry, vertex) ?? dragged.start;
-  const firstBefore = positionBefore(entry.geometry, dragged.vertex);
+  const firstVertex = vertexBefore(dragged.vertex);
+  const firstNow = firstVertex && follow(firstVertex);
+  if (!firstVertex || !firstNow) return dragged.start;
+  const firstBefore = vertexPositionOf(entry.geometry, firstVertex);
   const lastBefore = vertexPositionOf(entry.geometry, dragged.vertex);
-  const first = positionBefore(geometry, vertex);
+  const first = vertexPositionOf(geometry, firstNow);
   const last = vertexPositionOf(geometry, vertex);
   if (!firstBefore || !lastBefore || !first || !last) return dragged.start;
   return [
@@ -159,8 +161,10 @@ function followedOn(entry: DraggedFeature, geometry: Feature['geometry']): Dragg
   const vertices: DraggedVertex[] = [];
   for (const dragged of entry.vertices) {
     const vertex = follow(dragged.vertex, entry.added);
-    if (vertex)
-      vertices.push({ ...dragged, vertex, start: startOn(entry, dragged, vertex, geometry) });
+    if (vertex) {
+      const start = startOn(entry, dragged, vertex, geometry, (other) => follow(other));
+      vertices.push({ ...dragged, vertex, start });
+    }
   }
   return distinctVertices(vertices);
 }

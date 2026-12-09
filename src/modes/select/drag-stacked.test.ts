@@ -853,3 +853,95 @@ describe('the writes of a feature moved whole by one program while another drags
     }
   }
 });
+
+/**
+ * Writes of another program to `p` that reach it while a drag of the midpoint of its first segment
+ * goes on: the ring written, and how far the vertex the midpoint adds starts from where it started
+ * (by the design: by the mean of the moves of the two ends of its segment, each followed itself,
+ * by the rule of `VertexRef`, a vertex written between them being no end of it)
+ */
+const SEGMENT_WRITES = [
+  {
+    name: 'a vertex written into its segment',
+    ring: [
+      [0, 0],
+      [3, -4],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+      [0, 0],
+    ],
+    by: [0, 0],
+  },
+  {
+    // Its first end is in the span the write changed, of a ring whose length changed: it cannot
+    // be followed, and the vertex starts where it started
+    name: 'a vertex written into its segment, its first end moved',
+    ring: [
+      [0, 2],
+      [3, -4],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+      [0, 2],
+    ],
+    by: [0, 0],
+  },
+  {
+    name: 'the ends of its segment written elsewhere',
+    ring: [
+      [0, 2],
+      [10, 4],
+      [10, 10],
+      [0, 10],
+      [0, 2],
+    ],
+    by: [0, 3],
+  },
+] as const;
+
+/** Another sketch that moves `p` while the midpoint is dragged, or none */
+const SEGMENT_MOVES: Record<string, TransformOperation | null> = {
+  'no other sketch': null,
+  'another sketch moves it': { kind: 'translate', from: [0, 0], to: [3, 1] },
+};
+
+describe('the vertex a midpoint adds, when a write of another program reaches its segment', () => {
+  for (const { name, ring, by } of SEGMENT_WRITES) {
+    for (const [moveName, operation] of Object.entries(SEGMENT_MOVES)) {
+      it(`starts where the ends of its segment say: ${name}, ${moveName}`, async () => {
+        const built = scene();
+        const { store, rows, sketches, handler, context } = built;
+        store.createFeature(square('p', 0, 0));
+        if (operation)
+          sketches.put({ id: 'other', edit: { kind: 'transform', target: ['p'], operation } });
+        const pressed = startOn(built, 'a midpoint');
+        const at = (): DragNormalizedEvent =>
+          dragEvent(pressed[0] + DELTA[0], pressed[1] + DELTA[1], pressed);
+        handler.updateDrag(at());
+        // It starts at the middle of the segment in the document
+        const start: Coordinate = [5, 0];
+        expect(rounded(placedOf(built, 'p').map((p) => p.position))).toEqual([
+          [start[0] + DELTA[0], start[1] + DELTA[1]],
+        ]);
+        rows.transact(
+          () =>
+            store.updateFeature('p', {
+              geometry: { type: 'Polygon', coordinates: [ring.map(([x, y]) => [x, y])] },
+            }),
+          'remote',
+        );
+        handler.updateDrag(at());
+        const placed = placedOf(built, 'p');
+        expect(placed.map(({ vertex, added }) => ({ vertex, added }))).toEqual([
+          // Still added just before the vertex that ended its segment
+          { vertex: { ring: 0, index: ring.length === 6 ? 2 : 1 }, added: true },
+        ]);
+        expect(rounded(placed.map((p) => p.position))).toEqual([
+          [start[0] + by[0] + DELTA[0], start[1] + by[1] + DELTA[1]],
+        ]);
+        handler.endDrag(context);
+      });
+    }
+  }
+});
