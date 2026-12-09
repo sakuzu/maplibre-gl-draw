@@ -16,6 +16,10 @@
  * of a point a move alone draws elsewhere, a scaling whose factors differ included: only the point
  * a patch names is read by its ID. They are made once while the sketches do not change, however
  * many hits read them.
+ *
+ * A hit makes no feature with companions that no sketch moves. It asks the sketches nothing of
+ * those no sketch names, and asks no edit as drawn of those a sketch names but does not apply to
+ * (its write wrote them).
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -432,5 +436,104 @@ describe('the features with companions of a hit', () => {
 
   it('makes no feature of those a sketch leaves where the document holds them', () => {
     expect(companionHit(1_000, true)).toBe(0);
+  });
+
+  /**
+   * What a hit away from every feature asks the sketches (`ctx.hitTest` of a mode), with 1,000
+   * points that all have companions: the rows whose sketches are asked (`atRow`) and the features
+   * whose edit as drawn is asked (`drawnEditOf`). A sketch moves the first point alone; when
+   * `written`, a sketch moves them all too, and its write wrote every point (so it names them all
+   * and is applied to none)
+   */
+  function companionAsks(written: boolean) {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw, engine, store } = instance;
+    const document = engine.context.store;
+    draw.extensions.companionProviders.add({
+      name: 'every',
+      has: () => true,
+      draw() {},
+      hitTest: () => null,
+    });
+    const made = draw.features.createMany(pointsAbout(1_000)) as unknown as Array<{
+      id: string;
+      layerId: string;
+    }>;
+    const { sketches } = engine;
+    if (written) {
+      draw.sketches.add({
+        id: 'all',
+        edit: {
+          kind: 'transform',
+          target: { layerIds: [made[0].layerId] },
+          operation: TRANSLATION,
+        },
+      });
+      sketches.markBeingWritten('all');
+      store.transact(
+        () => {
+          for (const { id } of made) {
+            const geometry = document.getFeature(id)?.geometry;
+            if (geometry) document.updateFeature(id, { geometry });
+          }
+        },
+        'remote',
+        { operationId: store.newOperationId() },
+      );
+    }
+    draw.sketches.add({
+      id: 'one',
+      edit: { kind: 'transform', target: [made[0].id], operation: TRANSLATION },
+    });
+    let ctx: ModeContext | null = null;
+    draw.extensions.modes.add('probe', (given) => {
+      ctx = given;
+      return {};
+    });
+    draw.setMode('probe');
+    const probe = ctx as unknown as ModeContext;
+    const away = screenOf([3, 3]);
+    probe.hitTest([away.x, away.y]);
+    const atRow = sketches.atRow.bind(sketches);
+    const drawnEditOf = sketches.drawnEditOf.bind(sketches);
+    const rows: number[] = [];
+    const edits: string[] = [];
+    vi.spyOn(sketches, 'atRow').mockImplementation((ref) => {
+      rows.push(ref);
+      return atRow(ref);
+    });
+    vi.spyOn(sketches, 'drawnEditOf').mockImplementation((id, ref) => {
+      edits.push(id);
+      return drawnEditOf(id, ref);
+    });
+    try {
+      probe.hitTest([away.x, away.y]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const refOf = (id: string): number | undefined => document.getTables().getRowRef(id);
+    return { rows, edits, first: made[0].id, last: made[made.length - 1].id, refOf, sketches };
+  }
+
+  it('asks the sketches nothing of the features with companions no sketch names', () => {
+    const { rows, edits, first, refOf } = companionAsks(false);
+    const named = refOf(first);
+    // The one the sketch names is asked of; none of the other 999 features with companions
+    expect(named).toBeDefined();
+    expect(rows).toContain(named);
+    expect(rows.filter((ref) => ref !== named)).toEqual([]);
+    expect(edits.filter((id) => id !== first)).toEqual([]);
+  });
+
+  it('asks no edit as drawn of the features with companions a sketch names but does not move', () => {
+    const { rows, edits, first, last, refOf, sketches } = companionAsks(true);
+    const ref = refOf(last) as number;
+    // The sketch that moves them all names the last point, and its write wrote it
+    expect(sketches.namesRow(ref)).toBe(true);
+    expect(sketches.atRow(ref).transform).toBeNull();
+    expect(rows).toContain(ref);
+    // The edit as drawn is asked of the first point alone, which the other sketch moves
+    expect(edits.filter((id) => id !== first)).toEqual([]);
   });
 });
