@@ -134,9 +134,14 @@ export interface EngineModeContext {
   sketches: import('../view/sketch/sketches.js').Sketches;
   /**
    * The features as they are drawn, with the sketches applied: a drag of a handle gives the
-   * feature drawn so to the extension that makes its patch
+   * feature drawn so to the extension that makes its patch; a drag of a midpoint starts on the
+   * segment as the document holds it on a feature another sketch moves (`isMoving`); no drag of
+   * vertices takes a feature another sketch gives a geometry to (`givesGeometry`)
    */
-  drawn: Pick<import('../view/sketch/drawn-shapes.js').DrawnShapes, 'over'>;
+  drawn: Pick<
+    import('../view/sketch/drawn-shapes.js').DrawnShapes,
+    'over' | 'isMoving' | 'givesGeometry'
+  >;
   /**
    * The queries of the spatial index (it is derived from the Store, so a mode only reads it)
    */

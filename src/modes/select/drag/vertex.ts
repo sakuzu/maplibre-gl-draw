@@ -5,10 +5,17 @@
  * Vertex drags: move vertices, and insert a vertex by dragging a midpoint
  *
  * Neither writes while it goes on. It shows the vertices it moves with a sketch that places them
- * (`placeVertices`): each vertex dragged at the position it had when the drag started, moved as
- * the pointer moved; for a midpoint, a vertex added just before the vertex after the segment, at
- * the position the pointer was pressed at, moved as the pointer moved. The vertices are placed on
- * the geometry the document holds, so a vertex another edit moves meanwhile is drawn where it
+ * (`placeVertices`): each vertex dragged at the position it has in the document, moved as the
+ * pointer moved (the point it is at now less the point the drag started at); for a midpoint, a
+ * vertex added just before the vertex after the segment, at the position the pointer was pressed
+ * at, moved as the pointer moved. The positions are those of the document: the pointer is not
+ * mapped back through the move of another sketch (`transform`) that draws the feature moved, so
+ * the vertices are drawn moved by it, at the pointer while it does not move after the drag started
+ * and away from it by what it moved since; nothing is computed again when another sketch changes.
+ * When another sketch moves the feature as it is drawn, the vertex a midpoint adds starts at the
+ * middle of the positions of the two ends of the segment in the document, not at the point pressed
+ * (a point where the feature is drawn, which would be drawn moved again). The vertices are placed
+ * on the geometry the document holds, so a vertex another edit moves meanwhile is drawn where it
  * goes. The bulk edit being written in parts reaches the features before where their vertices
  * start is read. When it is let go of, it writes once, as `features.update` writes a geometry, as
  * the operation of the drag: the vertices placed on the geometry each feature has then, by the same
@@ -16,10 +23,16 @@
  * in the same transaction. Nothing else of a feature is written.
  *
  * The vertices are held by their indices, and followed every time the geometry of their feature
- * changes, by the rule of `VertexRef` (`vertexFollower`). A vertex that cannot be followed leaves
- * the drag, as do the vertices of a feature that is deleted or locked (by itself, its group or its
- * layer); the drag goes on with the others, and is given up when none is left. Which features
- * follow a shared vertex is decided when the drag starts and is not searched again.
+ * changes, by the rule of `VertexRef` (`vertexFollower`). Where a vertex starts is read again
+ * then, from the position the vertex followed has in the new geometry (the vertex a midpoint adds
+ * starts moved by the mean of the moves of the two ends of its segment), and the move of the
+ * pointer is added to it as before: a move of the whole feature another program wrote meanwhile
+ * is kept, and so is the shape the vertices selected have after it. A vertex that cannot be
+ * followed leaves the drag, as do the vertices of a feature that is deleted or locked (by itself,
+ * its group or its layer) and those of a feature another sketch gives a geometry to (the handler
+ * of the drag takes them out); the drag goes on with the others, and is given up when none is
+ * left. Which features follow a shared vertex is decided when the drag starts and is not searched
+ * again.
  */
 
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
@@ -88,14 +101,57 @@ function distinctVertices(vertices: DraggedVertex[]): DraggedVertex[] {
   return out;
 }
 
-/** Whether two lists of vertices name the same vertices in the same order */
+/** Whether two lists of vertices name the same vertices in the same order, from the same starts */
 function sameVertices(a: readonly DraggedVertex[], b: readonly DraggedVertex[]): boolean {
-  return a.length === b.length && a.every((v, i) => isSameVertexRef(v.vertex, b[i].vertex));
+  return (
+    a.length === b.length &&
+    a.every(
+      (v, i) =>
+        isSameVertexRef(v.vertex, b[i].vertex) &&
+        v.start[0] === b[i].start[0] &&
+        v.start[1] === b[i].start[1],
+    )
+  );
+}
+
+/** The position of the vertex before a vertex in its ring (undefined for none) */
+function positionBefore(
+  geometry: Feature['geometry'],
+  vertex: VertexRef,
+): [number, number] | undefined {
+  return vertex.index > 0
+    ? vertexPositionOf(geometry, { ...vertex, index: vertex.index - 1 })
+    : undefined;
+}
+
+/**
+ * Where a vertex dragged starts on a geometry of its feature it was followed onto: the position
+ * of the vertex followed in it; for the vertex a midpoint adds, where it started moved by the mean
+ * of the moves of the two ends of its segment (the vertex it holds and the one before). Where it
+ * started before when a position is not there
+ */
+function startOn(
+  entry: DraggedFeature,
+  dragged: DraggedVertex,
+  vertex: VertexRef,
+  geometry: Feature['geometry'],
+): readonly [number, number] {
+  if (!entry.added) return vertexPositionOf(geometry, vertex) ?? dragged.start;
+  const firstBefore = positionBefore(entry.geometry, dragged.vertex);
+  const lastBefore = vertexPositionOf(entry.geometry, dragged.vertex);
+  const first = positionBefore(geometry, vertex);
+  const last = vertexPositionOf(geometry, vertex);
+  if (!firstBefore || !lastBefore || !first || !last) return dragged.start;
+  return [
+    dragged.start[0] + (first[0] - firstBefore[0] + last[0] - lastBefore[0]) / 2,
+    dragged.start[1] + (first[1] - firstBefore[1] + last[1] - lastBefore[1]) / 2,
+  ];
 }
 
 /**
  * The vertices of a feature of a drag followed onto a geometry of the feature from the one they
- * were last followed on, each once: those it cannot follow are left out
+ * were last followed on, each once, with where they start read again on it (`startOn`): those it
+ * cannot follow are left out
  */
 function followedOn(entry: DraggedFeature, geometry: Feature['geometry']): DraggedVertex[] {
   if (geometry === entry.geometry) return entry.vertices;
@@ -103,7 +159,8 @@ function followedOn(entry: DraggedFeature, geometry: Feature['geometry']): Dragg
   const vertices: DraggedVertex[] = [];
   for (const dragged of entry.vertices) {
     const vertex = follow(dragged.vertex, entry.added);
-    if (vertex) vertices.push({ ...dragged, vertex });
+    if (vertex)
+      vertices.push({ ...dragged, vertex, start: startOn(entry, dragged, vertex, geometry) });
   }
   return distinctVertices(vertices);
 }
@@ -121,8 +178,11 @@ function placesOf(
   );
 }
 
-/** What a drag of vertices reads and writes with: the document, the patches */
-type VertexDragDeps = Pick<EngineModeContext, 'store' | 'patches'>;
+/**
+ * What a drag of vertices reads and writes with: the document, the patches, and the shapes as they
+ * are drawn (whether another sketch moves the feature as it is drawn, when a midpoint starts)
+ */
+type VertexDragDeps = Pick<EngineModeContext, 'store' | 'patches' | 'drawn'>;
 
 /**
  * A drag of vertices, or of a midpoint (the vertex it adds)
@@ -403,8 +463,9 @@ export function startVertexDrag(
 
 /**
  * Start a midpoint drag: a vertex added in the segment after `after`, at the position the pointer
- * was pressed at, shown from the start and moved with the pointer. Returns null when the feature
- * is gone, or the segment is not there
+ * was pressed at (at the middle of the positions of the ends of the segment in the document when
+ * another sketch moves the feature as it is drawn), shown from the start and moved with the
+ * pointer. Returns null when the feature is gone, or the segment is not there
  */
 export function startMidpointDrag(
   event: DragNormalizedEvent,
@@ -417,12 +478,17 @@ export function startMidpointDrag(
   if (!feature) return null;
 
   const startLngLat = dragStartLngLat(event);
-  const start: [number, number] = [startLngLat.lng, startLngLat.lat];
+  const pressed: [number, number] = [startLngLat.lng, startLngLat.lat];
   // The vertex is added just before the vertex after the segment
   const before: VertexRef = { ...after, index: after.index + 1 };
-  if (!vertexPositionOf(feature.geometry, after) || !vertexPositionOf(feature.geometry, before)) {
-    return null;
-  }
+  const first = vertexPositionOf(feature.geometry, after);
+  const last = vertexPositionOf(feature.geometry, before);
+  if (!first || !last) return null;
+  // The point pressed is where the feature is drawn: where another sketch moves it, the vertex
+  // starts on the segment as the document holds it, and is drawn moved with it
+  const start: [number, number] = deps.drawn.isMoving(featureId)
+    ? [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2]
+    : pressed;
   const added = placeVertices(feature.geometry, [{ vertex: before, position: start, added: true }]);
   if (added === feature.geometry) return null;
   // The vertices selected of the feature would be drawn on the shape with the vertex added, the
@@ -441,7 +507,7 @@ export function startMidpointDrag(
         added: true,
       },
     ],
-    start,
+    pressed,
     deps,
   );
 }
