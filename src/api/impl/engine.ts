@@ -205,6 +205,7 @@ export function connectSketchWrites(
       sketches.noteChange({
         operationId: summary.operationId,
         reset: changes.reset === true,
+        createsFeatures: (changes.features?.created?.length ?? 0) > 0,
         *layers() {
           for (const { layerId, rows } of summary.rowsWritten) {
             yield {

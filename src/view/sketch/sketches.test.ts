@@ -581,7 +581,12 @@ describe('the rows the sketches name', () => {
       },
       rowMembership: (ids) => (ids === set ? (ref) => held.has(ref) : null),
     });
-    sketches.put({ id: 's', edit: { kind: 'transform', target: set, operation: move(1) } });
+    // The set of rows a drag of the select mode gives
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: set, operation: move(1) },
+      drag: { operationId: 1, rows: null },
+    });
     expect(namedOf(sketches, 20)).toEqual([3, 5]);
     // Deleted, then a feature made with the ID of one of them on another row: none named
     held.delete(3);
@@ -603,6 +608,95 @@ describe('the rows the sketches name', () => {
     held.add(3);
     expect(namedOf(sketches, 20)).toEqual([3, 5]);
     expect(reads.ids).toBe(0);
+  });
+
+  it('name the features of a set of rows an extension gives by their IDs, as its set answers has', () => {
+    const held = new Set([3, 5]);
+    const rows = new Map([
+      ['a', 3],
+      ['b', 5],
+    ]);
+    const set = makeIdSet(['a', 'b']);
+    const sketches = testSketches({
+      rowsOf: (ids) => Int32Array.from([...ids.iterate()].flatMap((id) => rows.get(id) ?? [])),
+      rowOf: (id) => rows.get(id),
+      idOf: (ref) => [...rows].find(([, at]) => at === ref)?.[0],
+      rowMembership: (ids) => (ids === set ? (ref) => held.has(ref) : null),
+    });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: set, operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3, 5]);
+    // Deleted, then made again with its ID on another row: named, as the set has its ID
+    held.delete(3);
+    rows.delete('a');
+    sketches.noteChange({
+      operationId: 1,
+      reset: false,
+      layers: () => [
+        {
+          created: new Int32Array(0),
+          updated: new Int32Array(0),
+          deleted: Int32Array.of(3),
+          wroteShape: () => false,
+        },
+      ],
+    });
+    rows.set('a', 8);
+    sketches.noteChange({
+      operationId: 2,
+      reset: false,
+      layers: () => [
+        {
+          created: Int32Array.of(8),
+          updated: new Int32Array(0),
+          deleted: new Int32Array(0),
+          wroteShape: () => false,
+        },
+      ],
+    });
+    expect(namedOf(sketches, 20)).toEqual([5, 8]);
+    expect(sketches.drawnEditOf('a', 8)).toEqual({ kind: 'transform', operation: move(1) });
+  });
+
+  it('read again a row a restore brings back after more rows were deleted than are kept', () => {
+    const { refs, reads, sketches, change } = overRows({ a: 3, b: 5 });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3]);
+    const others = Array.from({ length: 5_000 }, (_, i) => 100 + i);
+    refs.delete('a');
+    sketches.noteChange(change([], [3, ...others]));
+    // Read again from its set at the next frame, without the row deleted
+    expect(namedOf(sketches, 20)).toEqual([]);
+    // A change that creates no feature brings no row back: no row it updates is read
+    const before = reads.ids;
+    sketches.noteChange({ ...change([], [], false, [5]), createsFeatures: false });
+    expect(reads.ids).toBe(before);
+    // Written back with its reference, told as updated
+    refs.set('a', 3);
+    sketches.noteChange(change([], [], false, [3, 5]));
+    expect(namedOf(sketches, 20)).toEqual([3]);
+  });
+
+  it('read again a row a restore brings back after a frame read the rows without it', () => {
+    const { refs, sketches, change } = overRows({ a: 3, b: 5 });
+    // Its rows are not read before the row is deleted
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    refs.delete('a');
+    sketches.noteChange(change([], [3]));
+    expect(namedOf(sketches, 20)).toEqual([]);
+    refs.set('a', 3);
+    sketches.noteChange(change([], [], false, [3, 5]));
+    expect(namedOf(sketches, 20)).toEqual([3]);
+  });
+
+  it('read again a row a restore brings back of a feature deleted before the sketch was added', () => {
+    const { refs, sketches, change } = overRows({ a: 3, b: 5 });
+    refs.delete('a');
+    sketches.noteChange(change([], [3]));
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([]);
+    refs.set('a', 3);
+    sketches.noteChange(change([], [], false, [3, 5]));
+    expect(namedOf(sketches, 20)).toEqual([3]);
   });
 
   it('read the rows again from the sets once a change made more rows than are kept', () => {

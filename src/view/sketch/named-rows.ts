@@ -47,11 +47,6 @@ export class NamedRows {
     this.#without = NamedRows.#bitsOf(without);
   }
 
-  /** Whether the rows are read from a set of rows, which no change of the document is told to */
-  get byRows(): boolean {
-    return this.#member !== null;
-  }
-
   /** The rows kept of the changes of the document since the rows were read */
   get size(): number {
     return this.#since.size;
