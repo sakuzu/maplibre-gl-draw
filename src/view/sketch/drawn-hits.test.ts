@@ -859,3 +859,64 @@ describe('the shortcut of a box selection over an index that does not leave out 
     expect(selected({ elsewhere: false, hides: true })).toEqual([]);
   });
 });
+
+describe('a companion of a feature a sketch draws with other values', () => {
+  /**
+   * Whether a hit away from the feature hits its companion, whose provider hits only a feature
+   * labelled `drawn` with a green stroke where the sketch puts them (`given`), and not as the
+   * document holds it (labelled `held`, red); the feature is not drawn elsewhere
+   */
+  function companionHit(given: 'properties' | 'style' | 'look of the sketch', locked = false) {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw } = instance;
+    draw.extensions.companionProviders.add({
+      name: 'labelled',
+      has: () => true,
+      draw() {},
+      hitTest: (feature) =>
+        feature.properties.label === 'drawn' && feature.style.strokeColor === '#00ff00'
+          ? { kind: 'companion', id: 'labelled', featureId: feature.id, distancePx: 0 }
+          : null,
+    });
+    draw.features.create({
+      id: 'f',
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [0, 0] },
+      properties: { label: given === 'properties' ? 'held' : 'drawn' },
+      style: { strokeColor: given === 'properties' ? '#00ff00' : '#ff0000' },
+    });
+    if (locked) draw.features.update('f', { locked: true });
+    if (given === 'look of the sketch') {
+      draw.sketches.add({
+        id: 'look',
+        edit: { kind: 'update', featureId: 'f', patch: {} },
+        style: { strokeColor: '#00ff00' },
+      });
+    } else {
+      const patch =
+        given === 'properties'
+          ? { properties: { label: 'drawn' } }
+          : { style: { strokeColor: '#00ff00' } };
+      draw.sketches.add({ id: 'values', edit: { kind: 'update', featureId: 'f', patch } });
+    }
+    let ctx: ModeContext | null = null;
+    draw.extensions.modes.add('probe', (provided) => {
+      ctx = provided;
+      return {};
+    });
+    draw.setMode('probe');
+    const hit = (ctx as unknown as ModeContext).hitTest(pointOf([1, 1]));
+    return hit?.kind === 'companion' && hit.featureId === 'f';
+  }
+
+  for (const given of ['properties', 'style', 'look of the sketch'] as const) {
+    it(`hits the companion on the values as drawn: ${given}`, () => {
+      expect(companionHit(given)).toBe(true);
+    });
+
+    it(`hits the companion of a locked feature on the values the document holds: ${given}`, () => {
+      expect(companionHit(given, true)).toBe(false);
+    });
+  }
+});

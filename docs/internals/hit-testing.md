@@ -120,10 +120,13 @@ here as well.
   features that have companions are walked whether or not the spatial
   index found them. Inside a transaction that wrote a feature, the hit
   test still has the answer from before it, until the change is told
-- The companions are asked of a feature as it is drawn. With no sketch
-  shown, the features kept are given as they are, and none is read.
-  With sketches, only a feature a sketch draws elsewhere is drawn again
-  from the one kept, and one the patch of a sketch hides is left out
+- The companions are asked of a feature as it is drawn, the feature the
+  layer draws them from. With no sketch shown, the features kept are given
+  as they are, and none is read. With sketches, a feature no sketch names
+  is given as it is, with nothing read. A feature a sketch applies to that
+  is not locked is drawn again from the one kept: moved, reshaped, its
+  properties or its look patched, and the look of the sketch put over it.
+  One the patch of a sketch hides is left out
 - The companions of a feature that is not visible are not asked. The
   visibility rule is the same as for the feature itself, read by the same
   stacking order read as the candidates

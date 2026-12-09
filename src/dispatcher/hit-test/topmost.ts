@@ -206,7 +206,9 @@ export function createTopmostHitTester(deps: TopmostHitTestDeps): HitTestTopmost
   /**
    * The features with companions as they are drawn (the same map when none is drawn otherwise),
    * those the patch of a sketch hides left out: with no sketch, the map as it is, nothing read;
-   * with sketches, only a feature a sketch draws elsewhere is made again, from the one in hand
+   * with sketches, each feature a sketch applies to that is not locked is taken as the layer draws
+   * its companions (`DrawnIndex.drawnOf`: moved, reshaped, its properties or its look patched),
+   * from the one in hand, and one no sketch names is read no more
    */
   const drawnHolders = (holders: ReadonlyMap<string, Feature>): ReadonlyMap<string, Feature> => {
     const { drawn } = deps;

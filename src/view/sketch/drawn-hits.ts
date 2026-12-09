@@ -7,8 +7,9 @@
  * a feature a sketch draws elsewhere is found where it is drawn and not where the document holds
  * it
  *
- * It keeps no state: each query is answered from the spatial index of the document, with each
- * feature once in the candidates.
+ * Its queries (`findInBounds`, `findNear`, `feature`) keep no state: each is answered from the
+ * spatial index of the document, with each feature once in the candidates. Only the points of the
+ * hit on the ground (`shownPoints`) are kept, as they are drawn, until a change.
  *
  * 1. The features the index of the document finds, but those a sketch draws elsewhere, or in
  *    another shape (`DrawnShapes.drawsElsewhereRow`), and those the patch of a sketch hides
@@ -62,9 +63,12 @@ export interface DrawnIndex extends SpatialIndex {
    */
   feature(id: string): Feature | undefined;
   /**
-   * A feature of the document already read, as it is drawn: the same object when no sketch draws
-   * it elsewhere or hides it (nothing is read then), undefined when the patch of a sketch hides
-   * it. Its own visibility is not read (what reads it reads that of the document)
+   * A feature of the document already read, as it is drawn (`DrawnShapes.over`, as the layer draws
+   * its companions): moved, reshaped, its properties or its look patched, and the look of a sketch
+   * put over it, for a row a sketch applies to that is not locked; undefined when the patch of a
+   * sketch hides it. The same object when no sketch is shown or none names its row (nothing is
+   * read then), and when it is locked. Its own visibility is not read (what reads it reads that of
+   * the document)
    */
   drawnOf(held: Feature): Feature | undefined;
   /** Whether any sketch is shown: with none, every feature is drawn as the document holds it */
@@ -156,13 +160,15 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
 
   const drawnOf = (held: Feature): Feature | undefined => {
     if (sketches.empty) return held;
+    // A row no sketch names, or none applies to (its write wrote it), is told without a read
     const ref = rowOf(held.id);
-    if (ref === undefined) return held;
-    const what = drawn.sketchedRow(ref, SKETCH_DRAWS_ELSEWHERE | SKETCH_HIDES);
-    if (what === 0) return held;
-    if ((what & SKETCH_HIDES) !== 0 && drawn.hidesRow(ref)) return undefined;
-    if ((what & SKETCH_DRAWS_ELSEWHERE) === 0 || !drawn.drawsElsewhereRow(ref)) return held;
+    if (ref === undefined || !sketches.namesRow(ref)) return held;
+    const { update, transform, places } = sketches.atRow(ref);
+    if (!update && !transform && !places) return held;
+    // As the layer draws it: moved, reshaped, its properties or its look patched, the look of the
+    // sketch over it; the same object when it is locked (its lock read once, by `over`)
     const shown = drawn.over(held);
+    if (shown === held) return held;
     return shown.visible === false ? undefined : shown;
   };
 
