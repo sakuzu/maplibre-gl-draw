@@ -223,12 +223,18 @@ export interface ClientStateAccess {
    */
   rowMembershipOf(ids: IdSet): ((ref: number) => boolean) | null;
   /**
-   * The set of features without the rows of references, in its order. For a set of rows this layer
-   * made, it holds the rows that set was made with but those (`rowMembershipOf`): a row of them
-   * deleted is held when a restore writes it back, as that set holds it, and a reference another
-   * feature took never is. For another set, the rows of its features now
+   * The set of rows of a set this layer made without the rows another set it made was made with,
+   * in its order. It holds a row of the first as that set does (`rowMembershipOf`): a row deleted
+   * is held when a restore writes it back, and a reference another feature took never is. Throws
+   * for a set this layer did not make
    */
-  featureSetWithoutRows(ids: IdSet, leftOut: ReadonlySet<number>): IdSet;
+  featureSetWithoutRows(ids: IdSet, leftOut: IdSet): IdSet;
+  /**
+   * A set of rows this layer made, with the rows of references added (a new set of them for none):
+   * it holds a row of the set it is made from as that set does (`rowMembershipOf`), and a row added
+   * as a set made of it. Throws for a set this layer did not make
+   */
+  featureSetWithRows(ids: IdSet | null, added: Int32Array): IdSet;
   /** The IDs of the features being edited */
   getEditingIds(): readonly string[];
   /** Marks features as being edited */

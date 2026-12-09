@@ -21,6 +21,8 @@
  * - A feature deleted and restored comes back into the features a drag changes, and the rows of
  *   that set are as many as its IDs; restored after another feature was taken out of the drag, it
  *   is drawn moved too
+ * - A feature taken out of a drag, deleted (and another taken out, or not) and restored stays out
+ *   of what its sketch draws moved, of the features it changes and of its write
  * - A selection of features that goes from layer to layer reads the locks of one run of rows per
  *   layer
  * - A feature created while a row of a drag is deleted reads no lock again, unless it brings a row
@@ -353,6 +355,72 @@ describe('the rows of a drag of the selection', () => {
         draw.destroy();
       }
     });
+  }
+
+  for (const selection of Object.keys(SELECTIONS) as SelectionName[]) {
+    for (const again of [false, true]) {
+      const name = again
+        ? 'taken out, deleted, another taken out, then restored'
+        : 'taken out, deleted, then restored';
+      it(`of ${selection} leave out of the sketch, the events and the write a feature ${name}`, async () => {
+        const { instance, draw, at, drag } = scene(selection, 40);
+        let operationId: number | null = null;
+        let now: IdSet | null = null;
+        let ended: IdSet | null = null;
+        draw.on('drag.started', (payload) => {
+          operationId = payload.operationId;
+          now = payload.featureIds;
+        });
+        draw.on('drag.changed', ({ featureIds }) => {
+          now = featureIds;
+        });
+        draw.on('drag.ended', ({ featureIds }) => {
+          ended = featureIds;
+        });
+        const written = new Set<string>();
+        draw.document.subscribe((change) => {
+          if (change.operationId !== operationId) return;
+          for (const id of change.features.updated.iterate()) written.add(id);
+        });
+        try {
+          drag.start(at);
+          drag.move([at[0] + 0.001, at[1]]);
+          expect(draw.drag.remove(['p2'])).toBe(true);
+          const values: FeatureValues[] = [];
+          const stop = draw.document.subscribe(
+            (change) => {
+              if (change.previousValues) values.push(change.previousValues);
+            },
+            { previousValues: true },
+          );
+          draw.features.delete('p2');
+          stop();
+          if (again) expect(draw.drag.remove(['p3'])).toBe(true);
+          // A frame reads the rows its sketch names while the feature is deleted
+          instance.map.render();
+          await draw.features.restore(values);
+          drag.move([at[0] + 0.002, at[1]]);
+          const { drawn } = instance.engine;
+          const featureIds = now as IdSet | null;
+          expect(drawn.isMoving('p2'), 'p2 drawn moved').toBe(false);
+          expect(featureIds?.has('p2'), 'p2 changed').toBe(false);
+          expect(drawn.isMoving('p5'), 'p5 drawn moved').toBe(true);
+          expect(featureIds?.has('p5'), 'p5 changed').toBe(true);
+          if (again) {
+            expect(drawn.isMoving('p3')).toBe(false);
+            expect(featureIds?.has('p3')).toBe(false);
+          }
+          drag.end([at[0] + 0.01, at[1]]);
+          await draw.waitForWrites();
+          const told = (ended as IdSet | null)?.toArray() ?? [];
+          expect([...written].sort(), 'written').toEqual([...told].sort());
+          expect(written.has('p2')).toBe(false);
+          expect(written.has('p5')).toBe(true);
+        } finally {
+          draw.destroy();
+        }
+      });
+    }
   }
 
   it('read no lock again for a feature created while a row of them is deleted', () => {

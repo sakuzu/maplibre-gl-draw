@@ -174,18 +174,34 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
       ? { refs: ids.rowRefs(), copied: ids.copiedIds(), copiedRefs: ids.copiedRefs() }
       : undefined;
 
+  /** A set of rows this layer made (throws for another set) */
+  const ownSet = (ids: IdSet): RowIdSet => {
+    if (ids instanceof RowIdSet && ids.readsFrom(rowIds)) return ids;
+    throw new Error('Not a set of rows this layer made');
+  };
+
   /**
-   * The set of features without the rows of references, in its order: for a set of rows this layer
-   * made, made of the references it was made with (its rows deleted since included, with the IDs
-   * it copied of them), so that it holds a row as that set does, one brought back included; for
-   * another set, of the rows of its features now
+   * The set of rows of a set this layer made without those of another, in its order: made of the
+   * references it was made with (its rows deleted since included, with the IDs it copied of them),
+   * so that it holds a row as that set does, one brought back included
    */
-  const featureSetWithoutRows = (ids: IdSet, leftOut: ReadonlySet<number>): IdSet => {
-    if (!(ids instanceof RowIdSet && ids.readsFrom(rowIds))) {
-      return featureSetOfRows(rowsOfFeatureSet(ids).filter((ref) => !leftOut.has(ref)));
-    }
-    const set = featureSetOfRows(ids.refsWithout(leftOut)) as RowIdSet;
-    set.takeCopiesOf(ids);
+  const featureSetWithoutRows = (ids: IdSet, leftOut: IdSet): IdSet => {
+    const from = ownSet(ids);
+    const set = featureSetOfRows(from.refsWithout(ownSet(leftOut))) as RowIdSet;
+    set.takeCopiesOf(from);
+    return set;
+  };
+
+  /**
+   * A set of rows this layer made with rows added (a new one of the rows added for none): made of
+   * the references it was made with (its rows deleted since included, with the IDs it copied of
+   * them), so that it holds a row as that set does, one brought back included
+   */
+  const featureSetWithRows = (ids: IdSet | null, added: Int32Array): IdSet => {
+    if (!ids) return featureSetOfRows(uniqueRefs(added));
+    const from = ownSet(ids);
+    const set = featureSetOfRows(from.refsWith(added)) as RowIdSet;
+    set.takeCopiesOf(from);
     return set;
   };
 
@@ -246,6 +262,7 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     rowsOfOwnFeatureSet,
     rowMembershipOf,
     featureSetWithoutRows,
+    featureSetWithRows,
     featureSetOf,
     featureSetWithout,
   };

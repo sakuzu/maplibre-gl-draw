@@ -23,8 +23,11 @@ export class NamedRows {
   readonly #rows: RowBits | null;
   /** Whether a set of rows holds the row of a reference (null for a target given by IDs) */
   readonly #member: ((ref: number) => boolean) | null;
-  /** The rows read from the set of the features it leaves out (null for none) */
-  #without: RowBits | null;
+  /**
+   * The rows read from the set of the features it leaves out, or whether a set of rows of them
+   * holds a row (null for none)
+   */
+  #without: RowBits | ((ref: number) => boolean) | null;
   /**
    * The rows created, deleted or brought back since they were read, for a target given by IDs:
    * whether its set names each now (whether it leaves it out is read apart)
@@ -39,9 +42,13 @@ export class NamedRows {
   /**
    * @param rows - The references of the rows of a target given by IDs (not written), or whether a
    *   set of rows the document made holds the row of a reference
-   * @param without - The references of the rows it leaves out (null for none; not written)
+   * @param without - The references of the rows it leaves out (null for none; not written), or
+   *   whether a set of rows of the features it leaves out holds the row of a reference
    */
-  constructor(rows: Int32Array | ((ref: number) => boolean), without: Int32Array | null) {
+  constructor(
+    rows: Int32Array | ((ref: number) => boolean),
+    without: Int32Array | ((ref: number) => boolean) | null,
+  ) {
     this.#rows = typeof rows === 'function' ? null : new RowBits(rows);
     this.#member = typeof rows === 'function' ? rows : null;
     this.#without = NamedRows.#bitsOf(without);
@@ -54,7 +61,10 @@ export class NamedRows {
 
   /** Whether the row of a reference is named */
   has(ref: number): boolean {
-    const left = this.#leftSince.get(ref) ?? this.#without?.has(ref) ?? false;
+    const without = this.#without;
+    const left =
+      this.#leftSince.get(ref) ??
+      (typeof without === 'function' ? without(ref) : (without?.has(ref) ?? false));
     if (left) return false;
     if (this.#member) return this.#member(ref);
     const since = this.#since.get(ref);
@@ -76,14 +86,18 @@ export class NamedRows {
    * they are, in place of those read before and of those read by their IDs since (the work is that
    * of the rows left out)
    *
-   * @param without - The references of the rows it leaves out now (null for none; not written)
+   * @param without - The references of the rows it leaves out now (null for none; not written), or
+   *   whether a set of rows of them holds the row of a reference
    */
-  leaveOut(without: Int32Array | null): void {
+  leaveOut(without: Int32Array | ((ref: number) => boolean) | null): void {
     this.#without = NamedRows.#bitsOf(without);
     this.#leftSince.clear();
   }
 
-  static #bitsOf(refs: Int32Array | null): RowBits | null {
+  static #bitsOf(
+    refs: Int32Array | ((ref: number) => boolean) | null,
+  ): RowBits | ((ref: number) => boolean) | null {
+    if (typeof refs === 'function') return refs;
     return refs && refs.length > 0 ? new RowBits(refs) : null;
   }
 }

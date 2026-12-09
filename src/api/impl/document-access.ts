@@ -328,8 +328,9 @@ export function createDocumentAccess(
     rowsOfFeatureSet: (ids: IdSet) => sets.rowsOfFeatureSet(ids),
     rowsOfOwnFeatureSet: (ids: IdSet) => sets.rowsOfOwnFeatureSet(ids),
     rowMembershipOf: (ids: IdSet) => sets.rowMembershipOf(ids),
-    featureSetWithoutRows: (ids: IdSet, leftOut: ReadonlySet<number>) =>
-      sets.featureSetWithoutRows(ids, leftOut),
+    featureSetWithoutRows: (ids: IdSet, leftOut: IdSet) => sets.featureSetWithoutRows(ids, leftOut),
+    featureSetWithRows: (ids: IdSet | null, added: Int32Array) =>
+      sets.featureSetWithRows(ids, added),
     getEditingIds: () => client.getEditingIds(),
     startEditing: (ids: string[]) => client.startEditing(ids),
     endEditing: (ids: string[]) => client.endEditing(ids),

@@ -867,7 +867,19 @@ export class Sketches {
    * stay, and those created or deleted since are read again by their IDs
    */
   #leaveOut(entry: Entry): void {
-    entry.named?.leaveOut(entry.except ? this.#deps.rowsOf(entry.except) : null);
+    entry.named?.leaveOut(this.#exceptRows(entry));
+  }
+
+  /**
+   * The rows a sketch leaves out: for a sketch named by its rows (a drag of the select mode),
+   * whether the set of rows it leaves out holds a row, by the reference alone (a row taken out,
+   * deleted and restored is left out still); the rows of the features it leaves out otherwise,
+   * read from their set as they are
+   */
+  #exceptRows(entry: Entry): Int32Array | ((ref: number) => boolean) | null {
+    if (!entry.except) return null;
+    const byRows = entry.member ? this.#deps.rowMembership?.(entry.except) : null;
+    return byRows ?? this.#deps.rowsOf(entry.except);
   }
 
   /**
@@ -898,7 +910,7 @@ export class Sketches {
       if (refs.length < entry.set.count()) this.#goneUnknown = true;
       rows = refs;
     }
-    entry.named = new NamedRows(rows, entry.except ? this.#deps.rowsOf(entry.except) : null);
+    entry.named = new NamedRows(rows, this.#exceptRows(entry));
     return entry.named;
   }
 

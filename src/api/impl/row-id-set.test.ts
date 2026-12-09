@@ -133,7 +133,7 @@ describe('RowIdSet', () => {
     deleted.add(6);
     deleted.add(7);
     set.rowsDeleted([Int32Array.of(6, 7)], 2);
-    const without = new RowIdSet(rows, set.refsWithout(new Set([8])));
+    const without = new RowIdSet(rows, set.refsWithout(new RowIdSet(rows, Int32Array.of(8))));
     without.takeCopiesOf(set);
     expect(Array.from(without.rowRefs())).toEqual([5]);
     // 6 restored with its reference and its ID; the reference of 7 taken by another feature
@@ -144,6 +144,48 @@ describe('RowIdSet', () => {
     expect([5, 6, 7, 8].map((ref) => without.holdsRow(ref))).toEqual([true, true, false, false]);
     expect(without.has('r7')).toBe(true);
     expect(without.has('other')).toBe(false);
+  });
+
+  it('reads the ID of a row brought back once, until it is deleted again', () => {
+    const deleted = new Set<number>();
+    const base = rowsOf(deleted);
+    let idsRead = 0;
+    const rows: RowIds = {
+      getRowId: (ref) => {
+        idsRead += 1;
+        return base.getRowId(ref);
+      },
+      getRowRef: (id) => base.getRowRef(id),
+    };
+    const set = new RowIdSet(rows, Int32Array.of(5, 6, 7));
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    deleted.delete(6);
+    expect(set.holdsRow(6)).toBe(true);
+    const read = idsRead;
+    for (let i = 0; i < 10; i++) set.holdsRow(6);
+    set.rowRefs();
+    expect(idsRead).toBe(read);
+    // Deleted again, then brought back again: read once more
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    expect(set.holdsRow(6)).toBe(false);
+    deleted.delete(6);
+    expect(set.holdsRow(6)).toBe(true);
+    expect(idsRead).toBe(read + 1);
+  });
+
+  it('makes a set with rows added that holds a row deleted as it does', () => {
+    const deleted = new Set<number>();
+    const rows = rowsOf(deleted);
+    const set = new RowIdSet(rows, Int32Array.of(5, 6));
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    const added = new RowIdSet(rows, set.refsWith(Int32Array.of(9, 5, 9)));
+    added.takeCopiesOf(set);
+    expect(Array.from(added.rowRefs())).toEqual([5, 9]);
+    deleted.delete(6);
+    expect(Array.from(added.rowRefs())).toEqual([5, 6, 9]);
   });
 
   it('holds its rows by their references alone', () => {

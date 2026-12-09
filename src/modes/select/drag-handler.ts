@@ -450,7 +450,7 @@ export class SelectModeDragHandler {
       sketchOfTransform(transform, context.transforms, target, (set, without) =>
         // The rows the set was made with but those of the features taken out, compared by their
         // references: a row of it deleted now is named again once a restore writes it back
-        store.featureSetWithoutRows(set, new Set(store.rowsOfFeatureSet(without))),
+        store.featureSetWithoutRows(set, without),
       ),
       hitResult.type === 'move' ? 'feature' : 'handle',
       selection,
@@ -711,13 +711,14 @@ export class SelectModeDragHandler {
     const { store } = running.context;
     const keeps = running.part.keeps?.bind(running.part);
     const leftOut = running.part.leftOut?.() ?? null;
-    // The rows of the features taken out of a drag of the selection, by their references
-    const gone = leftOut ? new Set(store.rowsOfFeatureSet(leftOut)) : null;
+    // The rows of the features taken out of a drag of the selection, by their references (a row
+    // taken out, deleted and restored is held still)
+    const gone = leftOut ? store.rowMembershipOf(leftOut) : null;
     const tables = store.getTables();
     const { runs } = running;
     const changes = (r: number, i: number): boolean =>
       locks[r][i] === ROW_FREE &&
-      !gone?.has(runs[r].rows[i]) &&
+      !gone?.(runs[r].rows[i]) &&
       (!keeps || keeps(tables.getRowId(runs[r].rows[i]) as string));
     let count = 0;
     for (let r = 0; r < runs.length; r++) {
@@ -778,19 +779,30 @@ export class SelectModeDragHandler {
 
   /**
    * The features named that a drag changes now (`featureIds`), each told by the reference of its
-   * row; null for none of them
+   * row; null for none of them. For a drag of the selection, they carry the rows of every feature
+   * taken out of it, theirs added once now to those taken out before (`DragLeave.rows`): the one
+   * value its sketch and the features it changes leave out
    */
   #namedIn(running: RunningDrag, ids: IdSet): DragLeave | null {
     const { store } = running.context;
     const tables = store.getTables();
     const holds = store.rowMembershipOf(running.featureIds);
     const kept: string[] = [];
+    const refs: number[] = [];
     for (const id of ids.iterate()) {
       if (typeof id !== 'string') continue;
       const ref = tables.getRowRef(id);
-      if (holds ? ref !== undefined && holds(ref) : running.featureIds.has(id)) kept.push(id);
+      if (ref === undefined || !holds?.(ref)) continue;
+      kept.push(id);
+      refs.push(ref);
     }
-    return kept.length > 0 ? { ids: idSetOfIds(kept) } : null;
+    if (kept.length === 0) return null;
+    if (!running.part.leftOut) return { ids: idSetOfIds(kept) };
+    const before = running.part.leftOut();
+    return {
+      ids: idSetOfIds(kept),
+      rows: store.featureSetWithRows(before, Int32Array.from(refs)),
+    };
   }
 
   /**
