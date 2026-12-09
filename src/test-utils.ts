@@ -3240,7 +3240,8 @@ export type DragRowWrite = <T>(write: () => T) => T;
  * drag follows, then the changes that are none of them, and a feature taken out of the drag with
  * `draw.drag.remove`), each made through the instance on the
  * document of `fillDragRowDocument`, each write through `write` (as it is when left out). A change
- * made of two (a deletion and its restore, a feature hidden then shown) makes both
+ * made of two (a deletion and its restore, a feature hidden then shown, a deletion and a feature
+ * created with the ID deleted) makes both
  */
 export const DRAG_ROW_CHANGES = {
   'replaces the document': (draw: Draw, size: number, write: DragRowWrite = (w) => w()) =>
@@ -3320,6 +3321,21 @@ export const DRAG_ROW_CHANGES = {
     write(() => draw.features.delete('p1'));
     stop();
     await write(() => draw.features.restore(values));
+  },
+  'deletes a feature, then creates one with its ID': (
+    draw: Draw,
+    _size: number,
+    write: DragRowWrite = (w) => w(),
+  ) => {
+    write(() => draw.features.delete('p1'));
+    write(() =>
+      draw.features.create({
+        id: 'p1',
+        type: 'Point',
+        layerId: 'la',
+        geometry: { type: 'Point', coordinates: [0.25, 0.25] },
+      }),
+    );
   },
   'takes a feature out of the drag': (
     draw: Draw,

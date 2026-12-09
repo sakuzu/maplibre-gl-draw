@@ -217,3 +217,48 @@ describe('the selection a drag of the selection starts with', () => {
     }
   });
 });
+
+describe('the write of a drag of the selection', () => {
+  for (const selection of Object.keys(SELECTIONS) as (keyof typeof SELECTIONS)[]) {
+    it(`of ${selection} does not move a feature made with the ID of one deleted in drag.ended`, async () => {
+      const instance = createCountedInstance();
+      const { draw, engine } = instance;
+      try {
+        draw.options.update({ snapping: { enabled: false } });
+        fillDragRowDocument(draw, SIZE);
+        instance.map.render();
+        if (selection === 'features by their IDs') {
+          draw.selection.set(
+            'feature',
+            Array.from({ length: SIZE }, (_, i) => `p${i}`),
+          );
+        } else {
+          SELECTIONS[selection](draw);
+        }
+        let ended: string[] = [];
+        draw.on('drag.ended', ({ featureIds }) => {
+          ended = featureIds.toArray();
+          draw.features.delete('p1');
+          draw.features.create({
+            id: 'p1',
+            type: 'Point',
+            layerId: 'la',
+            geometry: { type: 'Point', coordinates: [0.25, 0.25] },
+          });
+        });
+        const pointer = createSyntheticDrag(engine);
+        pointer.start([-1, -1]);
+        pointer.move([-0.9, -0.9]);
+        pointer.end([-0.8, -0.8]);
+        await draw.waitForWrites();
+        expect(ended).toContain('p1');
+        expect(draw.features.get('p1')?.geometry).toEqual({
+          type: 'Point',
+          coordinates: [0.25, 0.25],
+        });
+      } finally {
+        draw.destroy();
+      }
+    });
+  }
+});

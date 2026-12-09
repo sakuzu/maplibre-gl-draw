@@ -636,6 +636,19 @@ describe('what a drag leaves when the code outside calls back into the instance'
   }
 });
 
+describe('a move pressed on a feature selected that the hit test of its type locks', () => {
+  it('does not start', async () => {
+    const move = KINDS.find((kind) => kind.name === 'a move') as Kind;
+    const seen = await run(
+      move,
+      'the hit test of a feature type',
+      OPERATIONS['locks the feature grabbed'],
+    );
+    expect(seen.done).toBe(true);
+    expect(seen.grabbed).toBeNull();
+  });
+});
+
 describe('a write of a drag refused when it is let go of', () => {
   it('loses its sketch at once, and makes no change of the operation of the drag', async () => {
     const RADIUS = 'maplibre-gl-draw:radiusMeters';

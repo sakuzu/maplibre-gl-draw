@@ -51,10 +51,20 @@ export interface SelectionDrag {
    * null for the reading of the rows selected
    */
   readonly moving: readonly Feature[] | null;
+  /**
+   * The feature selected the pointer is pressed on, when it was asked (it is asked only when a
+   * feature selected is locked; null otherwise): the hit test that read it is code outside, so
+   * the start checks it again afterwards
+   */
+  readonly pressed: string | null;
 }
 
 /** A drag that does not start */
-const STOPPED: SelectionDrag = Object.freeze({ starts: false, moving: Object.freeze([]) });
+const STOPPED: SelectionDrag = Object.freeze({
+  starts: false,
+  moving: Object.freeze([]),
+  pressed: null,
+});
 
 /**
  * Where a drag of the selection is pressed: the feature of the Store the pointer is pressed on
@@ -83,22 +93,26 @@ export function selectionDragOf(
   if ('many' in selected) {
     const { many } = selected;
     if (many.count === 0 || many.allLocked) return STOPPED;
+    let pressed: string | null = null;
     if (many.anyLocked && press) {
       const { document } = press;
       const id = press.featureId();
       const feature = id === undefined ? undefined : document.getFeature(id);
       if (feature && getSelectedFeatureIdSet(document).has(feature.id)) {
         if (isFeatureLocked(feature, store)) return STOPPED;
+        pressed = feature.id;
       }
     }
-    return { starts: true, moving: null };
+    return { starts: true, moving: null, pressed };
   }
   const { features } = selected;
   const moving = features.filter((feature) => !isFeatureLocked(feature, store));
   if (moving.length === 0) return STOPPED;
+  let pressed: string | null = null;
   if (moving.length < features.length && press) {
     const id = press.featureId();
     if (features.some((feature) => feature.id === id && !moving.includes(feature))) return STOPPED;
+    if (id !== undefined && features.some((feature) => feature.id === id)) pressed = id;
   }
-  return { starts: true, moving };
+  return { starts: true, moving, pressed };
 }

@@ -109,6 +109,12 @@ interface RunningDrag {
   /** The features it started with, the locked ones too, as a set of their rows: never grows */
   readonly start: IdSet;
   /**
+   * Whether the set it started with holds the row of a reference, by the reference alone: a row
+   * deleted is held no longer, one a restore wrote back with its reference and its ID is held
+   * again, and the row of another feature (made afterwards, even with an ID of the set) never is
+   */
+  readonly holds: (ref: number) => boolean;
+  /**
    * The rows it started with that are there, as runs of rows of one layer: a part of what it
    * started with, made by `#runsOf` alone, which no other module holds a copy of
    */
@@ -187,11 +193,43 @@ function mayChangeFeatures(change: StoreChange): boolean {
 }
 
 /**
- * Whether a change may bring back rows a drag started with that an earlier change deleted (a
- * restore writes them back with their references): it created rows while some are kept apart
+ * The rows a drag started with that an earlier change deleted and a change brought back (a restore
+ * writes them back with their references and their IDs): read only when the change created
+ * features while some rows are kept apart, each by its reference (`RunningDrag.holds`)
  */
-function mayRestore(running: RunningDrag, change: StoreChange): boolean {
-  return running.gone.length > 0 && (change.features?.created?.length ?? 0) > 0;
+function restoredRows(running: RunningDrag, change: StoreChange | null): number[] {
+  if (change === null || running.gone.length === 0) return [];
+  if ((change.features?.created?.length ?? 0) === 0) return [];
+  return running.gone.filter((ref) => running.holds(ref));
+}
+
+/**
+ * Runs of rows with the rows of one layer in one run, in the order of the first run of each
+ * layer: so that a selection that goes from layer to layer reads the locks of one run per layer
+ */
+function runsByLayer(runs: readonly LayerRun[]): readonly LayerRun[] {
+  const byLayer = new Map<string, LayerRun[]>();
+  for (const run of runs) {
+    const list = byLayer.get(run.layerId);
+    if (list) list.push(run);
+    else byLayer.set(run.layerId, [run]);
+  }
+  if (byLayer.size === runs.length) return runs;
+  const out: LayerRun[] = [];
+  for (const [layerId, list] of byLayer) {
+    if (list.length === 1) {
+      out.push(list[0]);
+      continue;
+    }
+    const rows = new Int32Array(list.reduce((sum, run) => sum + run.rows.length, 0));
+    let at = 0;
+    for (const run of list) {
+      rows.set(run.rows, at);
+      at += run.rows.length;
+    }
+    out.push({ layerId, rows });
+  }
+  return out;
 }
 
 /**
@@ -370,9 +408,9 @@ export class SelectModeDragHandler {
         : undefined,
     );
     if (!drag.starts) return;
-    // The hit test of a feature type may have turned the document read-only, or changed the mode,
-    // meanwhile
-    if (!this.#mayGoOn(context, null)) return;
+    // The hit test of a feature type may have turned the document read-only, changed the mode, or
+    // deleted or locked the feature selected it is pressed on, meanwhile
+    if (!this.#mayGoOn(context, drag.pressed)) return;
 
     // The features it started with, read before its parts are made: the target of its sketch is
     // the set of their rows, or the layers selected (with the rows read once, `#present`)
@@ -439,11 +477,18 @@ export class SelectModeDragHandler {
     start: StartRows,
     context: EngineModeContext,
   ): void {
+    const { store } = context;
     const running: RunningDrag = {
       part,
       kind,
       selection,
       start: start.set,
+      holds:
+        store.rowMembershipOf(start.set) ??
+        ((ref) => {
+          const id = store.getTables().getRowId(ref);
+          return id !== undefined && store.getTables().getRowRef(id) === ref && start.set.has(id);
+        }),
       runs: [],
       gone: [],
       featureIds: start.set,
@@ -454,11 +499,11 @@ export class SelectModeDragHandler {
       unwatch: () => undefined,
       announced: false,
     };
-    running.featureIds = this.#featuresOf(running, this.#runsOf(running, null, start.runs));
+    running.featureIds = this.#featuresOf(running, this.#runsOf(running, null, [], start.runs));
     this.#running = running;
     // Read-only while it goes on gives it up, as Escape does; a change of the document is
     // followed by the drag
-    running.unwatch = context.store.subscribe((change) => this.#follow(running, change));
+    running.unwatch = store.subscribe((change) => this.#follow(running, change));
     context.map.dragPan.disable();
     if (running.featureIds.count() === 0) {
       this.#stop(running, false);
@@ -529,24 +574,27 @@ export class SelectModeDragHandler {
    * (`lockedRowsOf`, one read of each run)
    *
    * When it starts, they are the runs the reading of the selection gave, or the runs read from the
-   * rows (the layer of the first row of each run read). After a change, they are made from the
-   * runs before it: a row the change moved to another layer leaves its run (its reference compared
-   * alone) and goes to a run of that layer, a row it deleted leaves them (kept apart), and a row
-   * kept apart that a restore brought back with its reference and its ID goes back to a run of
-   * its layer; only those rows are read. A change that replaces the document leaves none, so
-   * that a reference given to another row is never read as one of them.
+   * rows (the layer of the first row of each run read), the rows of one layer in one run. After a
+   * change, they are made from the runs before it: a row the change moved to another layer leaves
+   * its run (its reference compared alone) and goes to a run of that layer, a row it deleted leaves
+   * them (kept apart), and a row kept apart that a restore brought back with its reference and its
+   * ID goes back to a run of its layer; only those rows are read, and a row is told one of them by
+   * its reference alone (`RunningDrag.holds`), never by its ID. A change that replaces the document
+   * leaves none, so that a reference given to another row is never read as one of them.
    *
+   * @param back - The rows kept apart the change brought back (`restoredRows`)
    * @param listed - The runs the reading of the selection gave, when it starts
    */
   #runsOf(
     running: RunningDrag,
     change: StoreChange | null,
+    back: readonly number[],
     listed: readonly LayerRun[] | null = null,
   ): Uint8Array[] {
     const { store } = running.context;
     let runs: readonly LayerRun[];
     if (change === null) {
-      runs = listed ?? store.layerRunsOf(store.rowsOfFeatureSet(running.start));
+      runs = runsByLayer(listed ?? store.layerRunsOf(store.rowsOfFeatureSet(running.start)));
     } else if (change.reset) {
       runs = [];
       running.gone = [];
@@ -560,22 +608,16 @@ export class SelectModeDragHandler {
         else arriving.set(layerId, [ref]);
       };
       for (const { feature, previous } of change.features?.updated ?? []) {
-        if (feature.layerId === previous.layerId || !running.start.has(feature.id)) continue;
+        if (feature.layerId === previous.layerId) continue;
         const ref = tables.getRowRef(feature.id);
-        if (ref === undefined) continue;
+        if (ref === undefined || !running.holds(ref) || running.gone.includes(ref)) continue;
         moved.add(ref);
         arrive(feature.layerId, ref);
       }
-      if (running.gone.length > 0 && (change.features?.created?.length ?? 0) > 0) {
-        const back = running.gone.filter((ref) => {
-          const id = tables.getRowId(ref);
-          return id !== undefined && tables.getRowRef(id) === ref && running.start.has(id);
-        });
-        if (back.length > 0) {
-          running.gone = running.gone.filter((ref) => !back.includes(ref));
-          for (const run of store.layerRunsOf(Int32Array.from(back))) {
-            for (const ref of run.rows) arrive(run.layerId, ref);
-          }
+      if (back.length > 0) {
+        running.gone = running.gone.filter((ref) => !back.includes(ref));
+        for (const run of store.layerRunsOf(Int32Array.from(back))) {
+          for (const ref of run.rows) arrive(run.layerId, ref);
         }
       }
       runs = running.runs;
@@ -706,12 +748,14 @@ export class SelectModeDragHandler {
       return;
     }
     let changed = followed === 'followed';
-    const reads = change !== null && (mayChangeFeatures(change) || mayRestore(running, change));
+    // A change that only created features reads nothing unless it brought rows back
+    const back = restoredRows(running, change);
+    const reads = change !== null && (mayChangeFeatures(change) || back.length > 0);
     if (changed || reads) {
       const locks =
-        change === null
+        change === null || !reads
           ? running.context.store.lockedRowsOf(running.runs)
-          : this.#runsOf(running, change);
+          : this.#runsOf(running, change, back);
       const featureIds = this.#featuresOf(running, locks);
       if (featureIds.count() === 0) {
         this.#stop(running, false);
@@ -836,10 +880,10 @@ export class SelectModeDragHandler {
     };
     let writing: Promise<unknown> | null;
     try {
-      writing = running.part.write(
-        { operationId: running.operationId, featureIds: running.featureIds },
-        event,
-      );
+      // The features it changes, read by their rows: a feature deleted since they were given is
+      // left out, and a feature made since with its ID is not written for it
+      const featureIds = running.context.store.featureSetOf(running.featureIds);
+      writing = running.part.write({ operationId: running.operationId, featureIds }, event);
     } catch (error) {
       removeSketch();
       throw error;

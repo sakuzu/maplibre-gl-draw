@@ -16,13 +16,20 @@
  *   and no row one by one, but the rows a restore brings back. The reads it adds are those of the
  *   instance with the drag less those of the same instance without it, and less the IDs the sets
  *   of IDs copy of their rows deleted (the work of the sets, which the change tells)
- * - After a random list of those changes, the features a drag changes are those it started with
- *   that are there and not locked, as the document says
+ * - After a random list of those changes, a restore of a feature deleted among them, the features
+ *   a drag changes are those it started with that are there and not locked, as the document says
+ * - A feature deleted and restored comes back into the features a drag changes, and the rows of
+ *   that set are as many as its IDs
+ * - A selection of features that goes from layer to layer reads the locks of one run of rows per
+ *   layer
+ * - A feature created while a row of a drag is deleted reads no lock again, unless it brings a row
+ *   of the drag back
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RowIdSet } from '../../api/impl/row-id-set.js';
-import type { Draw } from '../../index.js';
+import type { IdSet } from '../../api/model.js';
+import type { Draw, FeatureValues } from '../../index.js';
 import {
   createCountedInstance,
   createSyntheticDrag,
@@ -183,9 +190,32 @@ function mulberry32(seed: number): () => number {
 /** What a step that takes a feature out of the drag returns */
 const TAKEN_OUT = Symbol('taken out');
 
+/** The values the deletions of a random list kept, which a restore gives back */
+type Deleted = FeatureValues[];
+
+/** Deletes a feature, keeping the values a restore gives back */
+function deleteKept(draw: Draw, id: string, deleted: Deleted): void {
+  const stop = draw.document.subscribe(
+    (change) => {
+      if (change.previousValues) deleted.push(change.previousValues);
+    },
+    { previousValues: true },
+  );
+  try {
+    draw.features.delete(id);
+  } finally {
+    stop();
+  }
+}
+
 /** The changes of the random lists, each on a feature drawn at random */
-const STEPS: readonly ((draw: Draw, id: string) => unknown)[] = [
-  (draw, id) => draw.features.delete(id),
+const STEPS: readonly ((draw: Draw, id: string, deleted: Deleted) => unknown)[] = [
+  (draw, id, deleted) => deleteKept(draw, id, deleted),
+  // The feature deleted last given back with its row
+  (draw, _id, deleted) => {
+    const values = deleted.pop();
+    return values && draw.features.restore([values]);
+  },
   (draw, id) => draw.features.update(id, { locked: true }),
   (draw, id) => draw.features.update(id, { locked: false }),
   (draw, id) => draw.features.move(id, { layerId: 'lb' }),
@@ -224,7 +254,7 @@ describe('the features a drag changes after random changes of its rows', () => {
   const size = 40;
   for (const selection of Object.keys(SELECTIONS) as SelectionName[]) {
     for (let seed = 1; seed <= 20; seed++) {
-      it(`of ${selection}, with the seed ${seed}`, () => {
+      it(`of ${selection}, with the seed ${seed}`, async () => {
         const random = mulberry32(seed);
         const { draw, at, drag } = scene(selection, size);
         let started: string[] = [];
@@ -239,11 +269,13 @@ describe('the features a drag changes after random changes of its rows', () => {
         drag.start(at);
         // The features taken out of the drag
         const out = new Set<string>();
+        const deleted: Deleted = [];
         const all = Array.from({ length: size }, (_, i) => `p${i}`).filter((id) => id !== 'p0');
         for (let step = 0; step < 6; step++) {
           const id = all[Math.floor(random() * all.length)];
           try {
-            if (STEPS[Math.floor(random() * STEPS.length)](draw, id) === TAKEN_OUT) out.add(id);
+            const done = await STEPS[Math.floor(random() * STEPS.length)](draw, id, deleted);
+            if (done === TAKEN_OUT) out.add(id);
           } catch {
             // A change refused (a feature already deleted) changes nothing
           }
@@ -257,4 +289,88 @@ describe('the features a drag changes after random changes of its rows', () => {
       });
     }
   }
+});
+
+describe('the rows of a drag of the selection', () => {
+  for (const selection of Object.keys(SELECTIONS) as SelectionName[]) {
+    it(`of ${selection} give back a feature deleted and restored, with as many rows as IDs`, async () => {
+      const { instance, draw, at, drag } = scene(selection, 40);
+      const store = instance.engine.context.store;
+      let now: IdSet | null = null;
+      draw.on('drag.started', ({ featureIds }) => {
+        now = featureIds;
+      });
+      draw.on('drag.changed', ({ featureIds }) => {
+        now = featureIds;
+      });
+      try {
+        drag.start(at);
+        await DRAG_ROW_CHANGES['deletes a feature and restores it'](draw, 40);
+        drag.move([at[0] + 0.001, at[1]]);
+        const featureIds = now as IdSet | null;
+        expect(featureIds?.has('p1')).toBe(true);
+        const rows = store.rowsOfFeatureSet(featureIds as IdSet);
+        expect(rows.length).toBe(featureIds?.count());
+        expect(Array.from(rows)).toContain(store.getTables().getRowRef('p1'));
+        drag.end([at[0] + 0.01, at[1]]);
+      } finally {
+        draw.destroy();
+      }
+    });
+  }
+
+  it('read no lock again for a feature created while a row of them is deleted', () => {
+    const { instance, draw, at, drag } = scene('a layer', 40);
+    try {
+      drag.start(at);
+      draw.features.delete('p1');
+      const store = instance.engine.context.store;
+      const locks = vi.spyOn(store, 'lockedRowsOf');
+      draw.features.create({
+        type: 'Point',
+        layerId: 'lb',
+        geometry: { type: 'Point', coordinates: [0.5, 0.5] },
+      });
+      expect(locks).not.toHaveBeenCalled();
+      drag.end([at[0] + 0.01, at[1]]);
+    } finally {
+      draw.destroy();
+    }
+  });
+
+  it('of features that go from layer to layer read the locks of one run per layer', () => {
+    const size = 400;
+    const instance = createCountedInstance();
+    const { draw } = instance;
+    try {
+      draw.options.update({ snapping: { enabled: false } });
+      fillDragRowDocument(draw, size);
+      // Every other feature in the layer lb: the selection goes from layer to layer
+      for (let i = 1; i < size; i += 2) draw.features.move(`p${i}`, { layerId: 'lb' });
+      instance.map.render();
+      draw.selection.set(
+        'feature',
+        Array.from({ length: size }, (_, i) => `p${i}`),
+      );
+      const store = instance.engine.context.store;
+      const runs: number[] = [];
+      const lockedRowsOf = store.lockedRowsOf.bind(store);
+      vi.spyOn(store, 'lockedRowsOf').mockImplementation((list) => {
+        runs.push(list.length);
+        return lockedRowsOf(list);
+      });
+      let started = 0;
+      draw.on('drag.started', ({ featureIds }) => {
+        started = featureIds.count();
+      });
+      const at = gridPoints(size)[0].geometry.coordinates;
+      const drag = createSyntheticDrag(instance.engine);
+      drag.start(at);
+      drag.end([at[0] + 0.01, at[1]]);
+      expect(started).toBe(size);
+      expect(runs[0]).toBe(2);
+    } finally {
+      draw.destroy();
+    }
+  });
 });
