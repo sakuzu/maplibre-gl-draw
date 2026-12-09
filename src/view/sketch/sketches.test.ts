@@ -7,6 +7,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { SUMMARY } from '../../api/impl/document-access/summary.js';
+import { connectSketchWrites } from '../../api/impl/engine.js';
 import { makeIdSet } from '../../api/impl/id-set.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
@@ -712,6 +714,49 @@ describe('the rows the sketches name', () => {
     );
     expect(namedOf(sketches, 20)).toEqual([3]);
     expect(reads).toEqual({ sets: before + 1, ids: 0 });
+  });
+
+  it('read again a row deleted and brought back in one notification of the instance, past the rows kept', () => {
+    const { sketches } = overRows({ a: 3, x: 4 });
+    // What the instance tells the sketches of a notification (`connectSketchWrites`)
+    let tell: ((change: unknown) => void) | null = null;
+    const store = {
+      subscribe: (listener: (change: unknown) => void) => {
+        tell = listener;
+        return () => undefined;
+      },
+    } as unknown as Parameters<typeof connectSketchWrites>[0];
+    connectSketchWrites(store, sketches, { readChange: () => undefined }, (() => ({
+      keys: [],
+    })) as unknown as Parameters<typeof connectSketchWrites>[3]);
+    const none = new Int32Array(0);
+    const rows = (deleted: number[], updated: number[] = []) => ({
+      layerId: 'L',
+      rows: {
+        created: none,
+        updated: Int32Array.from(updated),
+        deleted: Int32Array.from(deleted),
+        fields: new Set(),
+      },
+    });
+    const notify = (features: object, rowsWritten: object[]) =>
+      (tell as unknown as (change: unknown) => void)({
+        features,
+        [SUMMARY]: { operationId: 1, rowsWritten },
+      });
+    // A sketch given by IDs is shown while 4,000 rows are deleted: they are kept as deleted
+    sketches.put({ id: 'before', edit: { kind: 'transform', target: ['x'], operation: move(1) } });
+    notify({ deleted: [] }, [rows(Array.from({ length: 4_000 }, (_, i) => 100 + i))]);
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(sketches.namesRow(3)).toBe(true);
+    // One notification of two transactions: the first deletes a and 200 others, past the rows
+    // kept; the second brings a back with its reference. The deletion and the creation of a fold
+    // into an update: no feature is told created
+    notify({ updated: [{ id: 'a' }] }, [
+      rows([3, ...Array.from({ length: 200 }, (_, i) => 5_000 + i)]),
+      rows([], [3]),
+    ]);
+    expect(sketches.namesRow(3)).toBe(true);
   });
 
   it('read again a row a restore brings back after a frame read the rows without it', () => {
