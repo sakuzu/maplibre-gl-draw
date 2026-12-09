@@ -293,10 +293,12 @@ interface Entry {
    */
   named: NamedRows | null;
   /**
-   * The references of the rows of its target, read once for the rows it names (`named`), and the
-   * rows named they go with (`Sketches.targetRows`; null until they are asked)
+   * The references of the rows of its target, read once for the rows it names (`named`), the rows
+   * named they go with, and the rows it names that the changes created or updated since
+   * (`Sketches.targetRows`; null until they are asked, and once more rows were created or updated
+   * than `ROWS_KEPT`)
    */
-  rows: { readonly named: NamedRows; readonly refs: Int32Array } | null;
+  rows: TargetRowsOf | null;
   /**
    * How a feature it alone names is drawn, made once (`Sketches.#aloneOf`; null until it is asked,
    * and once the sketch is added again)
@@ -307,6 +309,28 @@ interface Entry {
    * for its edit (null until it is asked)
    */
   aloneEdit: { readonly edit: SketchEdit; readonly drawn: DrawnEdit } | null;
+}
+
+/**
+ * The rows of the target of a sketch, as `Sketches.targetRows` gives them
+ *
+ * @internal
+ */
+export interface TargetRows {
+  /** The references of the rows of its target, read once (not written) */
+  readonly refs: Int32Array;
+  /**
+   * The rows it names that the changes of the document created or updated since `refs` were read,
+   * by their references: a row whose box a write changed, and a row created with an ID of a target
+   * given by IDs (at most `ROWS_KEPT`)
+   */
+  readonly since: ReadonlySet<number>;
+}
+
+/** The rows of the target of a sketch, and the rows named they were read for */
+interface TargetRowsOf extends TargetRows {
+  readonly named: NamedRows;
+  readonly since: Set<number>;
 }
 
 /**
@@ -716,7 +740,11 @@ export class Sketches {
         entry.sketch.isBeingWritten &&
         (entry.drag === null || entry.drag.operationId === change.operationId),
     );
+    // The rows created or updated, for the rows of the targets read (`targetRows`)
+    const touched: Int32Array[] | null =
+      !change.reset && entries.some((entry) => entry.rows !== null) ? [] : null;
     for (const layer of change.layers()) {
+      touched?.push(layer.created, layer.updated);
       if (!change.reset && entries.length > 0 && this.#noteRows(layer, change)) read = true;
       if (marked.length === 0 || layer.updated.length === 0) continue;
       read = true;
@@ -737,6 +765,7 @@ export class Sketches {
         }
       }
     }
+    if (touched) this.#noteTouched(touched);
     if (written) {
       // The rows written are drawn as the document holds them, or by the sketch before: the change
       // tells their shapes, and their looks and states are told here
@@ -802,6 +831,30 @@ export class Sketches {
       this.#toRead = [];
     }
     return read;
+  }
+
+  /**
+   * Notes the rows a change created or updated that the target of each sketch whose rows were read
+   * names (`targetRows`): the work is that of those rows, and the rows created are read by their
+   * IDs as `namesRow` reads them. Past `ROWS_KEPT`, the rows of its target are read again when they
+   * are next asked
+   */
+  #noteTouched(touched: readonly Int32Array[]): void {
+    const read = this.#entries.filter(({ rows, named }) => rows !== null && rows.named === named);
+    if (read.length === 0) return;
+    this.#readCreated();
+    for (const entry of read) {
+      const rows = entry.rows as TargetRowsOf;
+      // The rows named were read again (more were kept than `ROWS_KEPT`): so are the rows
+      if (rows.named !== entry.named) {
+        entry.rows = null;
+        continue;
+      }
+      for (const refs of touched) {
+        for (let i = 0; i < refs.length; i++) if (rows.named.has(refs[i])) rows.since.add(refs[i]);
+      }
+      if (rows.since.size > ROWS_KEPT) entry.rows = null;
+    }
   }
 
   /** Forgets the rows of the changes kept for the sketches given by IDs */
@@ -1307,17 +1360,19 @@ export class Sketches {
 
   /**
    * The references of the rows of the target of a sketch, without an ID read: those read for the
-   * rows it names (`namesRow`) for a target given by IDs, and the rows of its set for a set of rows.
-   * The same object while the rows it names are not read again (its target changed, or a change
-   * replaced the document), however its edit changes; the rows created since and the features it
-   * leaves out are not told (null for no sketch of this ID)
+   * rows it names (`namesRow`) for a target given by IDs, and the rows of its set for a set of rows;
+   * and the rows it names that the changes created or updated since (`TargetRows.since`, kept up to
+   * `ROWS_KEPT`). The same object while the rows it names are not read again (its target changed,
+   * or a change replaced the document) and no more rows than `ROWS_KEPT` were created or updated,
+   * however its edit changes; the features it leaves out are not told (null for no sketch of this
+   * ID)
    */
-  targetRows(id: string): { readonly refs: Int32Array } | null {
+  targetRows(id: string): TargetRows | null {
     const entry = this.#entryOf(id);
     if (!entry) return null;
     const named = this.#namedOf(entry);
     if (entry.rows?.named !== named) {
-      entry.rows = { named, refs: named.refs ?? this.#deps.rowsOf(entry.set) };
+      entry.rows = { named, refs: named.refs ?? this.#deps.rowsOf(entry.set), since: new Set() };
     }
     return entry.rows;
   }
