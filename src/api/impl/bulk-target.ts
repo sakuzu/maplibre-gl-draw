@@ -61,15 +61,10 @@ export function findSorted(sorted: Int32Array, ref: number): number {
  */
 export interface BulkTargetReader {
   /**
-   * Reads a target once (throws `invalidInput` for one of the wrong shape)
-   *
-   * @param selection - The selection `{ selection: true }` names (that of this client now when
-   *   left out)
+   * Reads a target once (throws `invalidInput` for one of the wrong shape): `{ selection: true }`
+   * names the selection of this client when it is read
    */
-  readTarget(
-    target: FeatureTarget,
-    selection: Selection | undefined,
-  ): { refs: Int32Array; missing: number };
+  readTarget(target: FeatureTarget): { refs: Int32Array; missing: number };
   /**
    * The order of the references, with the ones given again marked -1, the references each once
    * in rising order, and the position in the order of each of them
@@ -198,16 +193,8 @@ export function createTargetReader(
     return { refs: layer.rowsOfFeatureSet(selection.ids).slice(), missing: 0 };
   };
 
-  /**
-   * Reads a target once (throws `invalidInput` for one of the wrong shape)
-   *
-   * @param selection - The selection `{ selection: true }` names (that of this client now when
-   *   left out)
-   */
-  const readTarget = (
-    target: FeatureTarget,
-    selection: Selection | undefined,
-  ): { refs: Int32Array; missing: number } => {
+  /** Reads a target once (throws `invalidInput` for one of the wrong shape) */
+  const readTarget = (target: FeatureTarget): { refs: Int32Array; missing: number } => {
     if (Array.isArray(target)) {
       const ids = requireStrings(target, 'The target');
       return refsOfIds(ids, ids.length);
@@ -225,7 +212,7 @@ export function createTargetReader(
       const record: Record<string, unknown> = target;
       const keys = Object.keys(record);
       if (keys.length === 1 && keys[0] === 'selection' && record.selection === true) {
-        return refsOfSelection(selection ?? layer.getSelection());
+        return refsOfSelection(layer.getSelection());
       }
       if (keys.length === 1 && keys[0] === 'layerIds') {
         return refsOfLayers(requireStrings(record.layerIds, 'layerIds'));

@@ -932,7 +932,7 @@ export function createBulkEdits(
     const byRows = startOptions.targetRows !== undefined;
     const { refs, missing } = startOptions.targetRows
       ? { refs: startOptions.targetRows, missing: 0 }
-      : readTarget(target, startOptions.selection);
+      : readTarget(target);
     if (layer.isReadOnly()) return Promise.resolve(null);
     const { order, sorted, places } = indexTarget(refs);
     const ignoreLocks =

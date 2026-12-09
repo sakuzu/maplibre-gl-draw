@@ -56,7 +56,7 @@ export function createHighlights(
     // A set of IDs is kept as it is: its rows are looked up when the set is read
     if (isIdSet(target)) return target;
     // Throws for a target of a wrong shape; the selection is never read (refused above)
-    const { refs } = targets.readTarget(target as FeatureTarget, undefined);
+    const { refs } = targets.readTarget(target as FeatureTarget);
     if (isRecord(target) && 'layerIds' in target) return store.featureSetOfRows(refs);
     return target as IdSet;
   };

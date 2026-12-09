@@ -43,13 +43,14 @@
  * changes without the pointer moving (the vertices of a drag of vertices followed, a feature left
  * out, the features it changes read again).
  *
- * What a drag of the selection draws and writes is the selection read when the drag started (its
- * features, groups or layers), the same value for both and for its events: the selection is not
- * read again when it is let go of, and the locks do not narrow it here. They do not start in
- * read-only, under the interaction lock, when every feature selected is locked, nor when the
- * pointer is pressed on a locked feature (`selectionDragOf`). A locked feature of the selection
- * otherwise stays where it is: the shapes as they are drawn draw it as the document holds it, and
- * the write leaves it as it is (as it does a feature locked or deleted meanwhile).
+ * A drag of the selection is drawn over the selection read when the drag started (its features,
+ * groups or layers, carried as `selection` by its events and not read again when it is let go
+ * of), and writes the features it changes (`featureIds`, below), which the locks narrow. They do
+ * not start in read-only, under the interaction lock, when every feature selected is locked, nor
+ * when the pointer is pressed on a locked feature (`selectionDragOf`). A locked feature of the
+ * selection otherwise stays where it is: the shapes as they are drawn draw it as the document
+ * holds it, and the write, which does not name it, leaves it as it is (as it does a feature locked
+ * or deleted meanwhile).
  *
  * The features a drag started with are held as a set of their rows (the locked ones too), which
  * never grows. The events carry the features it changes (`featureIds`): those it started with that
@@ -65,9 +66,9 @@
 import type { IdSet } from '../../api/model.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
-import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import type { Selection } from '../../shared/types/model.js';
 import type { DragSignal, EngineSignals } from '../../shared/utils/event-emitter.js';
+import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import { type LayerRun, ROW_FREE, ROW_GONE } from '../../store/document-access.js';
 import { isInteractionBlocked } from '../../store/lock.js';
 import type { Feature, StoreChange } from '../../store/types.js';
@@ -105,7 +106,10 @@ interface RunningDrag {
   readonly part: SketchDrag;
   /** What it grabbed, as its events name it */
   readonly kind: DragKind;
-  /** What was selected when it started, read once: its target and what its events carry */
+  /**
+   * What was selected when it started, read once: what its sketch is drawn over and what its
+   * events carry as `selection` (not what it writes, which is `featureIds`)
+   */
   readonly selection: Selection;
   /** The features it started with, the locked ones too, as a set of their rows: never grows */
   readonly start: IdSet;
@@ -387,8 +391,9 @@ export class SelectModeDragHandler {
 
   /**
    * Starts a move, a resize or a rotation of the selection, shown with a sketch: of the
-   * selection as it is now (its features, groups or layers), the target of its sketch and of its
-   * write. Whether it starts is `selectionDragOf`'s (read from the features selected when a few
+   * selection as it is now (its features, groups or layers), the target of its sketch; its write
+   * writes the features it changes (`featureIds`: those of it there, not locked and not left
+   * out). Whether it starts is `selectionDragOf`'s (read from the features selected when a few
    * are, from the reading of the rows selected when many are, without a feature of them made)
    */
   #startSelection(
