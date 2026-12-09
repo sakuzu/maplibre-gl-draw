@@ -9,8 +9,9 @@
  * drawn, so the select mode shows none of its vertex and midpoint handles (change 200). Where such
  * a handle would be drawn, the select mode acts as where no handle is: a click selects no vertex,
  * the cursor is that of moving the feature, and a press moves the feature, as a press elsewhere on
- * it, or, out of the box of the feature, is left to the map. A vertex of it selected stays selected, its mark not drawn, and the Delete key of the select
- * mode deletes nothing then, neither a vertex nor the feature. Once the sketch is removed, the
+ * it, or, out of the box of the feature, is left to the map. A vertex of it selected stays
+ * selected, its mark not drawn, and the Delete key of the select mode deletes nothing then,
+ * neither a vertex nor the feature. Once the sketch is removed, the
  * vertex handles and the mark of the vertex selected are drawn again. Each is read with the sketch
  * there from the start, and with the sketch added after a vertex was selected. The public
  * `draw.vertexSelection.delete()` still deletes the vertices its caller names.
@@ -275,6 +276,9 @@ function vertexHandlesOf(built: ReturnType<typeof scene>): {
     store.getVertexSelection(),
   );
   const shown = options.some((option) => option.showVertex === true);
+  // The drawer still passes the vertices selected while it hides the vertex handles: the marks are
+  // drawn only with the vertex handles (`showVertex`, read in `drawAllHandles` of handles.ts), so
+  // none is read as marked then. This rests on that rule of handles.ts, not checked here
   return {
     shown,
     marked: shown ? options.flatMap((option) => option.selectedVertices ?? []) : [],
