@@ -99,15 +99,12 @@ const GEOMETRY_AT = rowColumnLayoutOf(ROW_COLUMNS).shapes.indexOf('geometry');
 /** The bit of the flag `locked` in the flags of a row of a page */
 const LOCKED_BIT = flagBitOf(rowColumnLayoutOf(ROW_COLUMNS), 'locked');
 
-/** The bit of the copy of the state of a row hidden by its own flag (`document.ts` declares it) */
-const OWN_HIDDEN = 1 << 7;
-
 /**
  * The bits of the copy of the state of a row that leave it out of the rows drawn: hidden by its own
  * flag or by the flag of its group (the bits `document.ts` declares), deleted, or read elsewhere
  * (from the delta of its table, or from the row group it moved into)
  */
-const NOT_DRAWN = OWN_HIDDEN | (1 << 8) | STATE_DELETED | STATE_DELTA | STATE_WAIT;
+const NOT_DRAWN = (1 << 7) | (1 << 8) | STATE_DELETED | STATE_DELTA | STATE_WAIT;
 
 /**
  * Rows of a layer read outside its row groups, drawn at one place among the rows of its row
@@ -148,11 +145,6 @@ export interface DrawnRows {
   table(layerId: string): RowTable | undefined;
   /** Whether a row is left out of the rows drawn (hidden, deleted, read elsewhere) */
   notDrawn(group: RowGroup, row: number): boolean;
-  /**
-   * Whether a row is left out of the rows drawn by its own flag `visible` alone (not by its group,
-   * its deletion, or its being read elsewhere): a patch drawn over it that shows it draws it
-   */
-  ownHiddenOf(group: RowGroup, row: number): boolean;
   /** The type of a row */
   typeOf(group: RowGroup, row: number): string;
   /** The number of the style of a row (the rows of one style share it) */
@@ -352,7 +344,6 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
     },
     table: (layerId) => pages.rowTable(layerId),
     notDrawn: (group, row) => (group.state[row] & NOT_DRAWN) !== 0,
-    ownHiddenOf: (group, row) => (group.state[row] & NOT_DRAWN) === OWN_HIDDEN,
     typeOf,
     styleNumberOf: (group, row) => {
       const column = group.data.wholes[STYLE_AT] as PageDictionary | null;

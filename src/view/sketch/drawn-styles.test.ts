@@ -13,8 +13,8 @@
  *   and the epoch of the number of the row stay those of the document with the looks put over it
  *   (a number read again with the same epoch has the same look)
  * - A patch that hides or shows a row, or locks it, is read in the state of the row
- * - One row of many given a look tells that row alone, and a sketch added again with the same
- *   look in a new object tells nothing of the looks
+ * - One row of 100,000 given a look is the one row the drawing rewrites, and a sketch added again
+ *   with the same look in a new object tells nothing of the looks
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -339,23 +339,55 @@ describe('the look of a row a sketch puts a look over, while the document writes
 describe('a patch that gives the visibility or the lock of a row', () => {
   const STATES = {
     'hides a row shown': { visible: false, patch: { visible: false }, notDrawn: true },
-    'shows a row hidden by itself': { visible: true, patch: { visible: true }, notDrawn: false },
+    // A feature the document hides is drawn by no sketch
+    'does not show a row hidden by itself': {
+      visible: true,
+      patch: { visible: true },
+      notDrawn: true,
+    },
     'locks a row': { visible: true, patch: { locked: true }, notDrawn: false },
   } as const;
   for (const [name, { patch, notDrawn }] of Object.entries(STATES)) {
     it(`is read in the state of the row: ${name}`, () => {
       const { draw, reader } = scene(GEOMETRIES.LineString);
-      if (name === 'shows a row hidden by itself') draw.features.update('f', { visible: false });
+      const hidden = name === 'does not show a row hidden by itself';
+      if (hidden) draw.features.update('f', { visible: false });
       instancesRender(draw);
       const before = lookOf(reader, 'f');
       draw.sketches.add({ id: 's', edit: { kind: 'update', featureId: 'f', patch } });
       const drawn = lookOf(reader, 'f');
       expect(drawn?.notDrawn).toBe(notDrawn);
+      if (notDrawn) expect(draw.rendered.get('f')).toBeUndefined();
       if ('locked' in patch) expect(drawn?.locked).toBe(true);
       draw.sketches.remove('s');
       expect(lookOf(reader, 'f')).toEqual(before);
     });
   }
+
+  it('locks a row and still draws the look and the shape of the patch on it', () => {
+    const { draw, reader } = scene(GEOMETRIES.LineString);
+    const geometry = {
+      type: 'LineString' as const,
+      coordinates: [
+        [0, 0],
+        [3, 3],
+      ],
+    };
+    const look = { strokeColor: '#00ffff', strokeWidth: 6 };
+    draw.sketches.add({
+      id: 's',
+      edit: { kind: 'update', featureId: 'f', patch: { locked: true, style: look, geometry } },
+    });
+    const drawn = lookOf(reader, 'f');
+    // The lock of the patch shows in the state of the row, and is not the lock of the document
+    // that draws a feature as the document holds it
+    expect(drawn?.locked).toBe(true);
+    expect(drawn?.style).toEqual({ strokeColor: '#00ffff', pointColor: '#222222', strokeWidth: 6 });
+    const rendered = draw.rendered.get('f');
+    expect(rendered?.locked).toBe(true);
+    expect(rendered?.style).toEqual(drawn?.style);
+    expect(rendered?.geometry).toEqual(geometry);
+  });
 
   it('does not show a row its group hides', () => {
     const { draw, reader } = scene(GEOMETRIES.LineString);
@@ -375,29 +407,42 @@ function instancesRender(_draw: Draw): void {
 }
 
 describe('the work of a look put over one row of many', () => {
-  /** The rows told written while a sketch puts a look, then is added again with it */
+  /** The rows the drawing packs or writes in place, and the chunks it builds, in one frame */
+  function drawingWork(instance: Instance, write: () => void) {
+    const renderer = instance.engine.customLayer.getTableRenderer();
+    if (!renderer) throw new Error('the instance draws no rows');
+    // Drawn until no work is left, so that the frame counts only what the write changed
+    for (let frame = 0; frame < 30 && instance.draw.hasPendingWork(); frame++) instance.map.render();
+    const before = { ...renderer.stats };
+    write();
+    instance.map.render();
+    return {
+      rows: renderer.stats.rowsPacked - before.rowsPacked,
+      chunks: renderer.stats.chunksBuilt - before.chunksBuilt,
+    };
+  }
+
+  /** The rows told written and the work of the drawing while a sketch puts a look, then again */
   function told(size: number) {
-    const { draw, reader } = scene(GEOMETRIES.Point, size);
+    const { draw, reader, instance } = scene(GEOMETRIES.Point, size);
     const writes: InPlaceRowWrite[] = [];
     const stop = reader.onRowsWritten((_layerId, rows) => writes.push(...rows));
-    draw.sketches.add({
-      id: 's',
-      edit: { kind: 'transform', target: ['f'], operation: zero() },
-      style: { pointRadius: 9 },
-    });
+    const add = () =>
+      draw.sketches.add({
+        id: 's',
+        edit: { kind: 'transform', target: ['f'], operation: zero() },
+        style: { pointRadius: 9 },
+      });
+    const drawn = drawingWork(instance, add);
     const added = writes.length;
     const number = lookOf(reader, 'f')?.number;
     writes.length = 0;
     // Added again with the same look in a new object
-    draw.sketches.add({
-      id: 's',
-      edit: { kind: 'transform', target: ['f'], operation: zero() },
-      style: { pointRadius: 9 },
-    });
+    const drawnAgain = drawingWork(instance, add);
     const again = writes.map((write) => write.what & ROW_WRITE_STYLE);
     const numberAgain = lookOf(reader, 'f')?.number;
     stop();
-    return { added, again, same: number === numberAgain };
+    return { added, drawn, again, drawnAgain, same: number === numberAgain };
   }
   const zero = () => ({
     kind: 'translate' as const,
@@ -405,14 +450,20 @@ describe('the work of a look put over one row of many', () => {
     to: [0, 0] as [number, number],
   });
 
-  it('tells that row alone, and nothing of the looks when the look is the same', () => {
+  it('rewrites that row alone, and nothing of the looks when the look is the same', () => {
     const small = told(1_000);
-    const large = told(10_000);
-    expect(small.added).toBe(1);
-    expect(large.added).toBe(1);
+    const large = told(100_000);
+    for (const work of [small, large]) {
+      expect(work.added).toBe(1);
+      expect(work.drawn).toEqual({ rows: 1, chunks: 0 });
+      expect(work.same).toBe(true);
+    }
     expect(large.again).toEqual([0]);
-    expect(large.same).toBe(true);
-  });
+    expect(large.again).toEqual(small.again);
+    expect(large.drawnAgain).toEqual(small.drawnAgain);
+    // Added again, the sketch writes the shape of its row again (not its look): that row alone
+    expect(large.drawnAgain).toEqual({ rows: 1, chunks: 0 });
+  }, 60_000);
 });
 
 describe('the number of a look put over a row whose number of the document is given again', () => {

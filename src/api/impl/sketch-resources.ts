@@ -176,8 +176,8 @@ export function createSketchesCollection(deps: SketchResourceDeps): SketchesColl
 
 /**
  * Creates `draw.rendered`: a feature of the document with the sketches applied over it, or
- * undefined when it is not there or not drawn (hidden by itself, as a patch drawn over it says,
- * by its group, its layer, or this client)
+ * undefined when it is not there or not drawn (hidden by itself, by its group, its layer, this
+ * client, or a patch drawn over it; a patch does not show a feature the document hides)
  *
  * @internal
  */
@@ -187,8 +187,11 @@ export function createRenderedResource(deps: SketchResourceDeps): RenderedResour
     if (typeof id !== 'string') return undefined;
     const feature = store.getFeature(id);
     if (!feature) return undefined;
+    // Hidden by the document (by itself, its group, its layer or this client), it is drawn by no
+    // sketch; a patch drawn over it may hide it, not show it
+    if (feature.visible === false || store.isHidden(id)) return undefined;
     const shown = drawn.over(feature);
-    if (shown.visible === false || store.isHidden(id)) return undefined;
+    if (shown.visible === false) return undefined;
     const placeShown = feature.groupId
       ? isShown(store, 'group', feature.groupId)
       : isShown(store, 'layer', feature.layerId);

@@ -588,12 +588,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       styleOf: (number) => (styles.owns(number) ? styles.styleOf(number) : reader.styleOf(number)),
       styleEpochOf: (number) =>
         styles.owns(number) ? styles.epochOf(number) : reader.styleEpochOf(number),
-      // A patch that hides the row leaves it out; one that shows it draws a row hidden by its own
-      // flag alone
+      // A patch that hides the row leaves it out; one that shows it draws no row the document
+      // hides (a feature hidden is drawn by no sketch)
       notDrawn(group, row) {
-        const patch = statePatchOf(reader, group, row);
-        if (patch?.visible === false) return true;
-        if (patch?.visible === true && reader.ownHiddenOf(group, row)) return false;
+        if (statePatchOf(reader, group, row)?.visible === false) return true;
         return reader.notDrawn(group, row);
       },
       lockedOf(group, row) {

@@ -603,13 +603,14 @@ describe('draw.rendered', () => {
       });
       return { id: 'a', drawn: false };
     },
-    'a hidden feature a patch drawn over it shows': (draw) => {
+    // A feature the document hides is drawn by no sketch
+    'a hidden feature a patch drawn over it would show': (draw) => {
       draw.features.update('a', { visible: false });
       draw.sketches.add({
         id: 's',
         edit: { kind: 'update', featureId: 'a', patch: { visible: true } },
       });
-      return { id: 'a', drawn: true };
+      return { id: 'a', drawn: false };
     },
     'a locked feature': (draw) => {
       draw.features.update('a', { locked: true });
