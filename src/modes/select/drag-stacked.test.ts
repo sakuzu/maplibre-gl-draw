@@ -20,6 +20,9 @@
  *   nor midpoint handle and starts no drag of them, and a drag of vertices going on when such a
  *   sketch is added takes the feature out, as a lock does. The patch of the drag going on itself,
  *   or a patch that gives no geometry, does neither
+ * - A feature one program moves whole while another drags its vertex, each let go of first, is
+ *   written and drawn the same on every client: the move written first, the drag starts again
+ *   where it put the vertex; the vertex written first, the move takes it along
  */
 
 import type { CustomRenderMethodInput } from 'maplibre-gl';
@@ -724,6 +727,129 @@ describe('a feature another sketch gives a geometry to', () => {
         expect(ended).toEqual(out ? [true] : []);
         if (!out) handler.endDrag(context);
       });
+    }
+  }
+});
+
+/** Which is let go of first: the move of the whole feature, or the drag of its vertex */
+const RELEASES = ['the whole move first', 'the vertex first'] as const;
+
+/** Whose screen is read: the one who drags the vertex, or one who watches both */
+const VIEWERS = ['the one who drags the vertex', 'one who watches'] as const;
+
+/**
+ * Two programs edit one feature at once, each on its own client: one moves the whole feature, the
+ * other drags one of its vertices (on the screen of the one who drags it, the drag of the select
+ * mode). Each client shows what the others do as a sketch an extension adds (the move, the
+ * vertices the drag places, as `drag.changed` tells them), and a write reaches every client
+ * before the next is let go of: the sketch of a program is marked when it is let go of, its write
+ * arrives, and the sketch is removed
+ */
+describe('the writes of a feature moved whole by one program while another drags its vertex', () => {
+  for (const [operationName, { keepsShape, first }] of Object.entries(OPERATIONS)) {
+    for (const release of RELEASES) {
+      for (const viewer of VIEWERS) {
+        it(`draws and writes it as the sketches put together say: ${operationName}, ${release}, read by ${viewer}`, async () => {
+          const mover = scene(keepsShape);
+          const watcher = scene(keepsShape);
+          const screens = [mover, watcher];
+          const original = square('p', 0, 0);
+          for (const { store } of screens) store.createFeature(original);
+          const shown = viewer === 'one who watches' ? watcher : mover;
+          const drawnOn = (built: Scene) =>
+            rounded(built.drawn.over(built.store.getFeature('p'))?.geometry);
+          /** The other programs move the feature whole */
+          const whole = (built: Scene, isBeingWritten = false) =>
+            built.sketches.put({
+              id: 'whole',
+              edit: { kind: 'transform', target: ['p'], operation: first },
+              isBeingWritten,
+            });
+          /** The one who watches shows the vertex dragged where the drag places it */
+          const relayVertex = (isBeingWritten = false) =>
+            watcher.sketches.put({
+              id: 'vertex',
+              edit: { kind: 'placeVertices', vertices: placedOf(mover, 'p') },
+              isBeingWritten,
+            });
+          for (const built of screens) whole(built);
+          const pressed = startOn(mover, 'one vertex');
+          mover.handler.updateDrag(
+            dragEvent(pressed[0] + DELTA[0], pressed[1] + DELTA[1], pressed),
+          );
+          relayVertex();
+          const vertexAt = (geometry: Feature['geometry']): VertexPlacement[] => {
+            const at = ringOf(geometry)[2];
+            return [
+              {
+                featureId: 'p',
+                vertex: { ring: 0, index: 2 },
+                position: [at[0] + DELTA[0], at[1] + DELTA[1]],
+              },
+            ];
+          };
+          // Both are drawn: the vertex placed in the document, all of it moved
+          expect(drawnOn(shown), 'while both go on').toEqual(
+            rounded(
+              await movedBy(
+                placeVertices(original.geometry, vertexAt(original.geometry)),
+                first,
+                keepsShape,
+              ),
+            ),
+          );
+          /** The move of the whole feature is let go of: written on every client */
+          const writeWhole = async () => {
+            for (const built of screens) {
+              whole(built, true);
+              await built.transforms.start(['p'], () => first, { rotationCenter: 'operation' });
+              built.sketches.remove('whole');
+            }
+          };
+          /** The drag of the vertex is let go of: written by its client, then reaching the other */
+          const writeVertex = () => {
+            relayVertex(true);
+            mover.handler.endDrag(mover.context);
+            watcher.store.updateFeature('p', { geometry: mover.store.getFeature('p')?.geometry });
+            watcher.sketches.remove('vertex');
+          };
+          let expected: Feature['geometry'];
+          if (release === 'the whole move first') {
+            await writeWhole();
+            // The drag starts again where the move put the vertex, and the pointer has not moved
+            mover.handler.updateDrag(
+              dragEvent(pressed[0] + DELTA[0], pressed[1] + DELTA[1], pressed),
+            );
+            relayVertex();
+            const moved = mover.store.getFeature('p')?.geometry as Feature['geometry'];
+            expect(drawnOn(shown), 'the move written').toEqual(
+              rounded(placeVertices(moved, vertexAt(moved))),
+            );
+            writeVertex();
+            expected = placeVertices(moved, vertexAt(moved));
+          } else {
+            writeVertex();
+            const placed = placeVertices(original.geometry, vertexAt(original.geometry));
+            expect(rounded(shown.store.getFeature('p')?.geometry), 'the vertex written').toEqual(
+              rounded(placed),
+            );
+            // The vertex written goes along with the move of the whole feature
+            expect(drawnOn(shown), 'the vertex written').toEqual(
+              rounded(await movedBy(placed, first, keepsShape)),
+            );
+            await writeWhole();
+            expected = await movedBy(placed, first, keepsShape);
+          }
+          // Both let go of, it is drawn as written, the same on every client
+          for (const built of screens) {
+            expect(rounded(built.store.getFeature('p')?.geometry), 'written').toEqual(
+              rounded(expected),
+            );
+          }
+          expect(drawnOn(shown), 'drawn as written').toEqual(rounded(expected));
+          expect(mover.handler.isActive()).toBe(false);
+        });
+      }
     }
   }
 });
