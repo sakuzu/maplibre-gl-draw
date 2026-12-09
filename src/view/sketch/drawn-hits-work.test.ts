@@ -325,6 +325,27 @@ describe('the points of the hit on the ground while a sketch moves every point',
     expect(index.shownPoints().coordinates).toEqual(held);
   });
 
+  it('makes the points again when the feature of a point a sketch moves is locked', () => {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw, engine } = instance;
+    const made = draw.features.createMany(pointsAbout(4)) as unknown as Array<{ id: string }>;
+    draw.sketches.add({
+      id: 'one',
+      edit: { kind: 'transform', target: [made[0].id], operation: TRANSLATION },
+    });
+    const index = engine.context.drawnIndex;
+    const held = engine.context.store.listShownPoints().coordinates;
+    expect(index.shownPoints().coordinates).not.toEqual(held);
+    const revision = engine.sketches.revision;
+    draw.features.update(made[0].id, { locked: true });
+    // Neither the sketches nor the points the document shows changed: a locked feature is drawn
+    // where the document holds it
+    expect(engine.sketches.revision).toBe(revision);
+    expect(engine.context.store.listShownPoints().coordinates).toEqual(held);
+    expect(index.shownPoints().coordinates).toEqual(held);
+  });
+
   it('makes the points again when the document changes a point no sketch names', () => {
     const instance = createCountedInstance();
     instances.push(instance);
