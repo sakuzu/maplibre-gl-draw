@@ -52,6 +52,12 @@ export interface SelectionUIDrawerDeps {
   scope: SelectionScope;
   /** The anchor projection of the draw instance (null for none) */
   anchorProjector: AnchorProjector | null;
+  /**
+   * Whether another sketch gives a feature a geometry (`DrawnShapes.givesGeometry`): its vertex and
+   * midpoint handles are not drawn then, its vertices being named on the geometry the document
+   * holds (none when left out)
+   */
+  givesGeometry?: (featureId: string) => boolean;
 }
 
 /**
@@ -129,6 +135,7 @@ export function renderSelectionUI(
       selectedVertexRefs,
       prepareVisibleHandleSet(selectedFeatures[0], map, scope),
       scope,
+      deps.givesGeometry?.(selectedFeatures[0].id) === true,
     );
     // The handles of the extensions, shown as the other handles are (hidden while another
     // operation runs)
@@ -383,6 +390,7 @@ function renderSingleSelectionHandles(
   selectedVertexRefs: readonly VertexRef[] | undefined,
   visibleSet: VisibleHandleSet | undefined,
   scope: SelectionScope,
+  noVertices: boolean,
 ): void {
   // Zero area (a single-coordinate feature) has no resize or rotate handles.
   // But a vertex-editable type (such as a MultiPoint with a single point) still gets its
@@ -390,7 +398,7 @@ function renderSingleSelectionHandles(
   // area, so without drawing them the state would be "grabbable although invisible".
   const featureBbox = computeBoundingBox(feature, scope.extensions);
   if (featureBbox && hasZeroArea(featureBbox)) {
-    if (supportsVertexEditing(feature.type) && operation !== 'move') {
+    if (supportsVertexEditing(feature.type) && operation !== 'move' && !noVertices) {
       selectionHandlesRenderer.drawAllHandles(
         feature,
         featureBbox,
@@ -433,6 +441,7 @@ function renderSingleSelectionHandles(
       selectedVertexRefs,
       visibleSet,
       scope,
+      noVertices,
     );
   }
 }
@@ -483,6 +492,9 @@ function renderCircleHandles(
 
 /**
  * Draw the handles of features other than Circle
+ *
+ * @param noVertices - Whether another sketch gives the feature a geometry: no vertex or midpoint
+ *   handle is drawn then
  */
 function renderNonCircleHandles(
   feature: Feature,
@@ -494,6 +506,7 @@ function renderNonCircleHandles(
   selectedVertexRefs: readonly VertexRef[] | undefined,
   visibleSet: VisibleHandleSet | undefined,
   scope: SelectionScope,
+  noVertices: boolean,
 ): void {
   // The rules for showing handles in a single selection
   // (LineString, Polygon, the Multi kinds, Image, Freehand, custom features)
@@ -507,9 +520,10 @@ function renderNonCircleHandles(
 
   let showResize = true;
   let showRotate = true;
-  // Freehand and custom features do not show vertex handles
-  let showVertex = isVertexEditable;
-  let showMidpoint = isVertexEditable;
+  // Freehand and custom features do not show vertex handles, nor a feature another sketch gives a
+  // geometry to (its vertices are named on the geometry the document holds)
+  let showVertex = isVertexEditable && !noVertices;
+  let showMidpoint = isVertexEditable && !noVertices;
   let activeVertex: VertexRef | undefined;
 
   if (operation === 'move') {

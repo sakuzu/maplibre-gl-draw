@@ -61,6 +61,13 @@
  *
  * A drag of a handle that belongs to no feature has no sketch and no event: its provider is given
  * the moves of the pointer and the end (drag/auxiliary.ts).
+ *
+ * The vertices of a feature another sketch gives a geometry to (`DrawnShapes.givesGeometry`: the
+ * patch of a sketch other than that of the drag going on) are named on the geometry the document
+ * holds, not on the one drawn: no drag of a vertex or of a midpoint starts on it, and a drag of
+ * vertices takes out the vertices of such a feature (one of the features that follow a shared
+ * vertex, when it starts or when such a sketch is added while it goes on), as it does those of a
+ * locked feature.
  */
 
 import type { IdSet } from '../../api/model.js';
@@ -346,6 +353,9 @@ export class SelectModeDragHandler {
 
     const featureId = hitResult.featureId;
     if (featureId === undefined) return;
+    // The vertices of a feature another sketch gives a geometry to are not those drawn
+    const ofVertices = hitResult.type === 'vertex' || hitResult.type === 'midpoint';
+    if (ofVertices && context.drawn.givesGeometry(featureId)) return;
 
     // The bulk edit being written reaches the feature grabbed before the drag reads where it is,
     // as a write of that edit (told with its number): what the drag shows starts from the feature
@@ -377,6 +387,11 @@ export class SelectModeDragHandler {
     // The listeners of the edit applied and the provider that took the drag may have deleted or
     // locked the feature, turned the document read-only, or changed the mode, meanwhile
     if (!this.#mayGoOn(context, featureId)) {
+      part.finish?.(event);
+      return;
+    }
+    // The features that follow a shared vertex another sketch gives a geometry to are left out
+    if (ofVertices && this.#leavePatched(part, context) === 'empty') {
       part.finish?.(event);
       return;
     }
@@ -510,8 +525,17 @@ export class SelectModeDragHandler {
     running.featureIds = this.#featuresOf(running, this.#runsOf(running, null, [], start.runs));
     this.#running = running;
     // Read-only while it goes on gives it up, as Escape does; a change of the document is
-    // followed by the drag
-    running.unwatch = store.subscribe((change) => this.#follow(running, change));
+    // followed by the drag; a drag of vertices follows the sketches, which may give a feature of
+    // it a geometry
+    const unwatchStore = store.subscribe((change) => this.#follow(running, change));
+    const unwatchSketches =
+      kind === 'vertex' && part.features
+        ? context.sketches.subscribe(() => this.#followSketches(running))
+        : null;
+    running.unwatch = () => {
+      unwatchStore();
+      unwatchSketches?.();
+    };
     context.map.dragPan.disable();
     if (running.featureIds.count() === 0) {
       this.#stop(running, false);
@@ -756,6 +780,29 @@ export class SelectModeDragHandler {
       return;
     }
     this.#afterFollow(running, running.part.follow?.(change) ?? 'same', change);
+  }
+
+  /**
+   * Takes out of a drag of vertices the features of it another sketch gives a geometry to
+   * (`DrawnShapes.givesGeometry`), as a lock takes them out
+   *
+   * @returns What the part says of it (`same` when none is taken out)
+   */
+  #leavePatched(part: SketchDrag, context: EngineModeContext): DragFollow {
+    const patched = (part.features ?? []).filter(
+      (id) => (part.keeps?.(id) ?? true) && context.drawn.givesGeometry(id),
+    );
+    return patched.length > 0 ? part.leave({ ids: idSetOfIds(patched) }) : 'same';
+  }
+
+  /**
+   * Follows a change of the sketches while a drag of vertices goes on: the features another
+   * sketch now gives a geometry to leave it, and the drag goes on as after a change it followed
+   */
+  #followSketches(running: RunningDrag): void {
+    if (!this.#isRunning(running)) return;
+    const followed = this.#leavePatched(running.part, running.context);
+    if (followed !== 'same') this.#afterFollow(running, followed, null);
   }
 
   /**

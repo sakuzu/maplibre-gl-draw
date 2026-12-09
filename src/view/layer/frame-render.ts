@@ -80,8 +80,11 @@ export interface FrameRenderDeps {
   selectionScope: SelectionScope;
   /** The anchor projection of this draw instance, which the selection UI projects through */
   anchorProjector: AnchorProjector;
-  /** The features as they are drawn (with the sketches) */
-  drawn: Pick<DrawnShapes, 'over'>;
+  /**
+   * The features as they are drawn (with the sketches), and whether another sketch gives a feature
+   * a geometry (the selection draws no vertex handle of it then)
+   */
+  drawn: Pick<DrawnShapes, 'over' | 'givesGeometry'>;
   /** The sets of features framed in a color (none when omitted) */
   highlights?: HighlightSets;
   /** The boxes of those sets (none when omitted) */
@@ -305,6 +308,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
     map,
     scope: deps.selectionScope,
     anchorProjector: deps.anchorProjector,
+    givesGeometry: (id: string) => deps.drawn.givesGeometry(id),
   };
   const tentative = store.getTentative();
   const boxSelection = store.getBoxSelection();
