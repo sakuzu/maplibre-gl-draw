@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeIdSet } from '../../api/impl/id-set.js';
 import type { TransformOperation } from '../../shared/types/model.js';
+import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
 import { changeOf, idsOfTargets, testSketches } from '../../test-utils.js';
 import type { SketchChange, Sketches } from './sketches.js';
 
@@ -664,5 +665,98 @@ describe('the rows the sketches name', () => {
     expect(namedOf(sketches, 5_001)).toHaveLength(5_000);
     expect(sketches.namesRow(5_000)).toBe(false);
     expect(reads.ids).toBe(0);
+  });
+});
+
+/** The features and the bits of each change told, in order */
+function toldWith(sketches: Sketches): { ids: string[]; what: number }[] {
+  const out: { ids: string[]; what: number }[] = [];
+  sketches.subscribe((targets, what) => out.push({ ids: idsOfTargets(targets), what }));
+  return out;
+}
+
+const RED = { strokeColor: '#ff0000' };
+
+describe('the looks and the states of the rows that change the sketch they are drawn with', () => {
+  it('are told when a sketch added later draws a feature an earlier sketch with a look drew', () => {
+    const sketches = testSketches();
+    sketches.put({
+      id: 'a',
+      edit: { kind: 'transform', target: ['f'], operation: move(1) },
+      style: RED,
+    });
+    const changes = toldWith(sketches);
+    sketches.put({ id: 'b', edit: { kind: 'transform', target: ['f'], operation: move(2) } });
+    expect(changes[0].ids).toEqual(['f']);
+    expect(changes[0].what & ROW_WRITE_STYLE).not.toBe(0);
+    // And when it goes, the earlier one draws it again
+    sketches.remove('b');
+    expect(changes[1].what & ROW_WRITE_STYLE).not.toBe(0);
+  });
+
+  it('are told when a sketch added later draws a feature an earlier patch hid', () => {
+    const sketches = testSketches();
+    sketches.put({
+      id: 'a',
+      edit: { kind: 'update', featureId: 'f', patch: { visible: false } },
+    });
+    const changes = toldWith(sketches);
+    sketches.put({ id: 'b', edit: { kind: 'transform', target: ['f'], operation: move(2) } });
+    expect(changes[0].what & ROW_WRITE_STATE).not.toBe(0);
+  });
+
+  for (const [name, first, second] of [
+    [
+      'other exceptIds',
+      { layerIds: ['L1'], exceptIds: ['a'] },
+      { layerIds: ['L1'], exceptIds: ['b'] },
+    ],
+    ['another array', ['a'], ['a', 'b']],
+  ] as const) {
+    it(`are told for a sketch with a look added again with the same look and ${name}`, () => {
+      const sketches = testSketches({ captureLayers: () => makeIdSet(['a', 'b', 'c']) });
+      const put = (target: typeof first | typeof second) =>
+        sketches.put({
+          id: 's',
+          edit: { kind: 'transform', target: target as never, operation: move(1) },
+          style: { ...RED },
+        });
+      put(first);
+      const changes = toldWith(sketches);
+      put(second);
+      expect(changes[0].what & ROW_WRITE_STYLE).not.toBe(0);
+      // The same rows and the same look again: nothing of the looks
+      put(second);
+      expect(changes[1].what & ROW_WRITE_STYLE).toBe(0);
+    });
+  }
+
+  it('are told for the rows a marked sketch with a look had written, and not for the others', () => {
+    const sketches = testSketches();
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: ['f', 'g'], operation: move(1) },
+      style: RED,
+      isBeingWritten: true,
+    });
+    const changes = toldWith(sketches);
+    sketches.noteChange(changeOf(1, ['f']));
+    expect(changes).toHaveLength(1);
+    expect(changes[0].ids).toEqual(['f']);
+    expect(changes[0].what & ROW_WRITE_STYLE).not.toBe(0);
+    expect(sketches.draws('f')).toBe(false);
+    expect(sketches.draws('g')).toBe(true);
+  });
+
+  it('are not told for the rows a marked sketch without a look or a state had written', () => {
+    const sketches = testSketches();
+    sketches.put({
+      id: 's',
+      edit: { kind: 'transform', target: ['f'], operation: move(1) },
+      isBeingWritten: true,
+    });
+    const changes = toldWith(sketches);
+    sketches.noteChange(changeOf(1, ['f']));
+    expect(changes).toEqual([]);
   });
 });

@@ -393,6 +393,10 @@ export class Sketches {
    * names: a row brought back with its reference (as updated, not created) is read again
    */
   readonly #gone = new Set<number>();
+  /** What any sketch shown may draw otherwise (`whatOf` of each), read when they change */
+  #whatAny = 0;
+  /** Whether any sketch shown may draw shapes of another number of positions */
+  #reshapesAny = false;
 
   constructor(deps: SketchesDeps) {
     this.#deps = deps;
@@ -410,20 +414,42 @@ export class Sketches {
 
   /**
    * Whether a sketch may draw shapes of another number of positions (a vertex added, or a
-   * geometry a patch gives)
+   * geometry a patch gives): read once each time the sketches change, not per row
    */
   get reshapes(): boolean {
-    return this.#entries.some((entry) => reshapes(entry.sketch.edit));
+    return this.#reshapesAny;
   }
 
   /** Whether a sketch puts a look over its features (its own, or that of a patch) */
   get styles(): boolean {
-    return this.#entries.some((entry) => (whatOf(entry.sketch) & ROW_WRITE_STYLE) !== 0);
+    return (this.#whatAny & ROW_WRITE_STYLE) !== 0;
   }
 
   /** Whether a sketch puts a visibility or a lock over a feature (that of a patch) */
   get states(): boolean {
-    return this.#entries.some((entry) => (whatOf(entry.sketch) & ROW_WRITE_STATE) !== 0);
+    return (this.#whatAny & ROW_WRITE_STATE) !== 0;
+  }
+
+  /**
+   * The bits of what the sketches put over the rows they draw besides their shapes (their looks,
+   * their visibility and their lock): the bits a row that changes the sketch it is drawn with is
+   * told with, whichever sketch drew it before and draws it after, so that the drawing reads its
+   * look and its state again whatever rule decides which sketch draws it
+   */
+  #overBits(): number {
+    return this.#whatAny & (ROW_WRITE_STYLE | ROW_WRITE_STATE);
+  }
+
+  /** Reads again what the sketches shown may draw otherwise, once they changed */
+  #readKinds(): void {
+    let what = 0;
+    let reshaped = false;
+    for (const entry of this.#entries) {
+      what |= whatOf(entry.sketch);
+      reshaped ||= reshapes(entry.sketch.edit);
+    }
+    this.#whatAny = what;
+    this.#reshapesAny = reshaped;
   }
 
   /** A sketch by its ID (undefined for none) */
@@ -439,7 +465,10 @@ export class Sketches {
   /**
    * Shows a sketch: a sketch with the ID of one shown takes its place in the order. It is marked
    * as being written when the input says so; added again marked, it keeps what was written. A
-   * look of the same values as the one before is kept as it was (nothing of the looks is told)
+   * look of the same values as the one before is kept as it was (nothing of the looks is told
+   * when the rows it draws are the same). The rows that change the sketch they are drawn with (a
+   * sketch added, or added again with other rows) are told with the looks and the states of every
+   * sketch (`#overBits`)
    */
   put(input: SketchInput): Sketch {
     const entry = this.#entryOf(input.id);
@@ -472,16 +501,17 @@ export class Sketches {
       };
       this.#read(added, input);
       this.#entries.push(added);
-      this.#changed([this.#heldOf(added)], whatOf(sketch), reshapes(input.edit));
+      this.#readKinds();
+      this.#changed([this.#heldOf(added)], whatOf(sketch) | this.#overBits(), reshapes(input.edit));
       return sketch;
     }
     const before = this.#heldOf(entry);
     const reshaped = reshapes(entry.sketch.edit) || reshapes(input.edit);
-    // Looks of the same values tell nothing of the looks
-    const overlays = overlaysOf(sketch, entry.overlays);
-    const looks = overlays === entry.overlays ? ~ROW_WRITE_STYLE : ~0;
-    const what = (whatOf(entry.sketch) | whatOf(sketch)) & looks;
-    entry.overlays = overlays;
+    const sameOverlays = overlaysOf(sketch, entry.overlays) === entry.overlays;
+    const overBefore = this.#overBits();
+    let what = whatOf(entry.sketch) | whatOf(sketch);
+    entry.overlays = overlaysOf(sketch, entry.overlays);
+    const writtenBefore = entry.written.size;
     const exceptBefore = entry.except;
     if (!this.#sameTarget(entry, given)) this.#read(entry, input);
     else if (input.edit.kind === 'transform') entry.except = this.#sameExcept(entry, input.edit);
@@ -491,7 +521,17 @@ export class Sketches {
     entry.drag = input.drag ?? null;
     if (!marked || !entry.sketch.isBeingWritten) this.#forget(entry);
     entry.sketch = sketch;
+    this.#readKinds();
     const after = this.#heldOf(entry);
+    // The rows it draws changed (another set, other features left out, the rows written
+    // forgotten): they change the sketch they are drawn with, whose looks and states are read
+    // again; with the same rows, looks of the same values tell nothing of the looks
+    const sameRows =
+      before.set === after.set &&
+      exceptBefore === entry.except &&
+      writtenBefore === entry.written.size;
+    if (!sameRows) what |= overBefore | this.#overBits();
+    else if (sameOverlays) what &= ~ROW_WRITE_STYLE;
     // Another set, or other features left out: every feature of both is told
     const targets: HeldTarget[] =
       before.set !== after.set
@@ -514,8 +554,11 @@ export class Sketches {
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
     if (this.#entries.length === 0) this.#forgetRows();
-    // The features written since the mark are drawn as the document holds them already
-    this.#changed([this.#heldOf(entry)], whatOf(entry.sketch), reshapes(entry.sketch.edit));
+    const over = this.#overBits();
+    this.#readKinds();
+    // The features written since the mark are drawn as the document holds them already (they
+    // were told when they were written); the others change the sketch they are drawn with
+    this.#changed([this.#heldOf(entry)], whatOf(entry.sketch) | over, reshapes(entry.sketch.edit));
     return true;
   }
 
@@ -537,10 +580,14 @@ export class Sketches {
    * sketches name are next asked (`namesRow`), and the rows it deletes are named by none; a change
    * that replaces the document has those rows read again from the sets. A sketch of a set of rows
    * reads none of them (its set tells its rows). The change itself tells what it changed in the
-   * document, so the listeners are not told
+   * document, so the listeners are told only the rows written while a sketch puts looks or states
+   * over rows: those rows change the sketch they are drawn with, and their looks and states are
+   * told (`#overBits`), which the change does not tell
    */
   noteChange(change: SketchChange): void {
     let read = false;
+    const over = this.#overBits();
+    let written: number[] | null = null;
     const entries = this.#entries;
     if (change.reset) {
       this.#forgetRows();
@@ -568,11 +615,20 @@ export class Sketches {
           if (any || layer.wroteShape(ref)) {
             entry.written.add(ref);
             entry.writtenSet = null;
+            if (over !== 0) (written ??= []).push(ref);
           }
         }
       }
     }
-    if (read) this.#revision++;
+    if (written) {
+      // The rows written are drawn as the document holds them, or by the sketch before: the change
+      // tells their shapes, and their looks and states are told here
+      this.#changed(
+        [{ set: this.#deps.setOfRows(Int32Array.from(written)), except: null }],
+        over,
+        false,
+      );
+    } else if (read) this.#revision++;
   }
 
   /**

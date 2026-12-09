@@ -13,7 +13,16 @@
  * look and its epoch are made when they are read, from the look and the epoch the number of the
  * document has now and the times the number was taken again, so that no path of the writes of
  * the document moves them on by hand. A number no sketch uses any more is let go of
- * (`retain`), and taken again by another pair with another epoch.
+ * (`retain`), and taken again by another pair with another epoch. The look of a number is merged
+ * once, and again only when the epoch of its number of the document or the times it was taken
+ * change.
+ *
+ * A number is let go of only once the list of looks it was made for is no longer shown, not when
+ * no row reads it any more: a feature under a sketch shown for long whose look the document
+ * writes again and again leaves a number of its look before each time, until the sketch goes.
+ * This is accepted: telling which numbers the rows read would read every row the sketches name
+ * at each change of the document, where the numbers left are a few per write of the look of a
+ * feature under a sketch, each an entry of the table and no work of the drawing.
  *
  * @internal
  */
@@ -91,6 +100,11 @@ interface Slot {
   taken: number;
   /** Whether a pair holds it */
   used: boolean;
+  /**
+   * Its look as last merged, with the epoch of its number of the document and the times it was
+   * taken then (null before it is read)
+   */
+  merged: { readonly epoch: number; readonly taken: number; readonly style: FeatureStyle } | null;
 }
 
 /**
@@ -128,7 +142,7 @@ export function createDrawnStyles(base: StyleBase): DrawnStyles {
       let number = free.pop();
       if (number === undefined) {
         number = -2 - slots.length;
-        slots.push({ base: baseNumber, overlays, taken: 0, used: false });
+        slots.push({ base: baseNumber, overlays, taken: 0, used: false, merged: null });
       }
       const slot = slotOf(number) as Slot;
       slot.base = baseNumber;
@@ -142,10 +156,14 @@ export function createDrawnStyles(base: StyleBase): DrawnStyles {
     styleOf(number) {
       const slot = slotOf(number);
       if (!slot) return undefined;
+      const epoch = slot.base < 0 ? 0 : base.epochOf(slot.base);
+      const { merged } = slot;
+      if (merged && merged.epoch === epoch && merged.taken === slot.taken) return merged.style;
       let style = (base.styleOf(slot.base) ?? {}) as Record<string, unknown>;
       for (const overlay of slot.overlays) {
         style = mergedRecord(style, overlay as Record<string, unknown>);
       }
+      slot.merged = { epoch, taken: slot.taken, style: style as FeatureStyle };
       return style as Readonly<FeatureStyle>;
     },
     epochOf(number) {

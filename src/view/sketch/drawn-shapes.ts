@@ -442,15 +442,17 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
     countWork(counts, 'objectsCreated', 1);
+    // What the sketches may draw otherwise, read once for every row
+    const what =
+      ROW_WRITE_GEOMETRY |
+      (sketches.styles ? ROW_WRITE_STYLE : 0) |
+      (sketches.states ? ROW_WRITE_STATE : 0);
+    const reshaped = sketches.reshapes;
     for (const group of version.groups ?? []) {
       for (let row = 0; row < group.data.length; row++) {
         if (!editOfRow(reader, group, row)) continue;
         const place = reader.placeOf(reader.refOf(group, row));
-        const what =
-          ROW_WRITE_GEOMETRY |
-          (sketches.styles ? ROW_WRITE_STYLE : 0) |
-          (sketches.states ? ROW_WRITE_STATE : 0);
-        const write = place && rowWriteOf(reader, group, row, what, sketches.reshapes);
+        const write = place && rowWriteOf(reader, group, row, what, reshaped);
         if (write) addWrite(out, place.layerId, write);
       }
     }
