@@ -6,6 +6,8 @@
  * instance: one table of every place the code outside is called, every operation it may do
  * there, and every kind of drag, on an instance driven with the input of the pointer
  *
+ * The operations include asking the hit test and the snap of the context of a plugin.
+ *
  * The places, the operations and the kinds are the lists below, each written once; every
  * combination runs, those that cannot happen too: a run whose place is not reached does nothing,
  * and the table checks that the places a kind reaches are those it lists. Whatever is done where,
@@ -19,7 +21,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { summaryOfChange } from '../../api/impl/document-access/summary.js';
-import type { Draw, Feature, FeatureTypeDefinition, HandleProvider } from '../../index.js';
+import type {
+  Draw,
+  Feature,
+  FeatureTypeDefinition,
+  HandleProvider,
+  PluginContext,
+} from '../../index.js';
 import {
   createCountedInstance,
   createDragScene,
@@ -48,8 +56,8 @@ const POINTS = [
 ] as const;
 type Point = (typeof POINTS)[number];
 
-/** What the code outside does there */
-type Operation = (draw: Draw, featureId: string) => void;
+/** What the code outside does there, with the context of a plugin of the instance */
+type Operation = (draw: Draw, featureId: string, ctx: PluginContext) => void;
 
 /** The ID of the sketch an operation adds from outside, which stays once the drag ends */
 const OUTSIDE_SKETCH = 'outside';
@@ -130,6 +138,25 @@ const OPERATIONS = {
   'reads the features as drawn': (draw, id) => {
     draw.rendered.get(id);
     draw.rendered.getMany(['ln', 'pin', 'lk', 'c1', 'none']);
+  },
+  'asks the hit test of a plugin': (_draw, id, ctx) => {
+    for (const at of [
+      [1, 0],
+      [-1, 1],
+      [0, -2],
+    ] as Position[]) {
+      const point = ctx.screen.project(at);
+      ctx.hitTest(point);
+      ctx.hitTest(point, { excludeIds: new Set([id]), datasets: false, tolerancePx: 8 });
+    }
+  },
+  'asks a snap of a plugin': (_draw, _id, ctx) => {
+    for (const at of [
+      [1, 0],
+      [-1, 1],
+      [0, -2],
+    ] as Position[])
+      ctx.snap(ctx.screen.project(at));
   },
 } satisfies Record<string, Operation>;
 type OperationName = keyof typeof OPERATIONS;
@@ -416,11 +443,19 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
     let started = false;
     let ended = false;
     let modeChanged = false;
+    // A plugin whose context the operations ask
+    let pluginContext: PluginContext | null = null;
+    draw.extensions.plugins.add({
+      name: 'asker',
+      onAdd: (ctx) => {
+        pluginContext = ctx;
+      },
+    });
     const call = (at: Point): void => {
       if (!seen.reached.includes(at)) seen.reached.push(at);
       if (at !== point || seen.done || !operation) return;
       seen.done = true;
-      operation(draw, kind.featureId);
+      operation(draw, kind.featureId, pluginContext as unknown as PluginContext);
       if (MODE_CHANGES.has(operation as unknown as OperationName)) modeChanged = true;
     };
     let releasing = false;
