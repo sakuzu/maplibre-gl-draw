@@ -168,8 +168,13 @@ function scenesOf(map: SketchMap): SketchScene[] {
     },
     style: { fillColor: '#8338ec' },
   };
-  const tint: FeaturePatch = { style: { fillColor: '#ffbe0b', strokeWidth: 5 } };
+  const tint: FeaturePatch = {
+    style: { fillColor: '#ffbe0b', strokeColor: '#00a000', strokeWidth: 5 },
+  };
+  // The look of the move and that of the sketch of the patch: both give `strokeColor`, and the
+  // look of the sketch of the patch gives `strokeWidth` as its patch does
   const dashed = { strokeColor: '#e11d48', lineStyle: 'dashed' } as const;
+  const thick = { strokeColor: '#7a00ff', strokeWidth: 8 } as const;
   return [
     {
       name: 'transform',
@@ -205,16 +210,18 @@ function scenesOf(map: SketchMap): SketchScene[] {
       ],
     },
     {
-      // The look: that of the document, the patch of `update` over it, then the `style` of the
-      // sketches, that of the move last
+      // The look: that of the document, the `style` of the patch of `update` over it, then the
+      // `style` of the sketches in the order of their kinds, whatever the order they were added
+      // in: the sketch of the patch, added after the move, gives its `strokeWidth` over that of
+      // its patch, and the move gives its `strokeColor` over both
       name: 'style',
       document,
       sketches: [
         { id: 'move', edit: translate(['a', 'b']), style: dashed },
-        { id: 'patch', edit: { kind: 'update', featureId: 'a', patch: tint } },
+        { id: 'patch', edit: { kind: 'update', featureId: 'a', patch: tint }, style: thick },
       ],
       writes: [
-        { kind: 'update', id: 'a', patch: { style: { ...tint.style, ...dashed } } },
+        { kind: 'update', id: 'a', patch: { style: { ...tint.style, ...thick, ...dashed } } },
         { kind: 'update', id: 'b', patch: { style: dashed } },
         { kind: 'translate', ids: ['a', 'b'], from, to },
       ],
