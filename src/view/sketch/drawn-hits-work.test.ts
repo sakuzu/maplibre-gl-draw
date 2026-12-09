@@ -303,13 +303,54 @@ describe('the points of the hit on the ground while a sketch moves every point',
     expect(scene.index.shownPoints().coordinates).not.toBe(first);
   });
 
-  it('makes the points again when the document changes a point', () => {
-    const scene = sceneOf(1_000);
-    const before = scene.index.shownPoints();
-    const id = scene.ids[1];
-    scene.draw.features.update(id, { geometry: { type: 'Point', coordinates: [3, 3] } });
-    const after = scene.index.shownPoints();
-    expect(after.coordinates).not.toBe(before.coordinates);
+  it('makes the points again when a layer of the points a sketch moves is locked', () => {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw, engine } = instance;
+    const made = draw.features.createMany(pointsAbout(4)) as unknown as Array<{
+      id: string;
+      layerId: string;
+    }>;
+    draw.sketches.add({
+      id: 'layer',
+      edit: { kind: 'transform', target: { layerIds: [made[0].layerId] }, operation: TRANSLATION },
+    });
+    const index = engine.context.drawnIndex;
+    const held = engine.context.store.listShownPoints().coordinates;
+    expect(index.shownPoints().coordinates).not.toEqual(held);
+    const revision = engine.sketches.revision;
+    draw.layers.update(made[0].layerId, { locked: true });
+    // The sketches did not change: a locked feature is drawn where the document holds it
+    expect(engine.sketches.revision).toBe(revision);
+    expect(index.shownPoints().coordinates).toEqual(held);
+  });
+
+  it('makes the points again when the document changes a point no sketch names', () => {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw, engine } = instance;
+    const made = draw.features.createMany(pointsAbout(3)) as unknown as Array<{ id: string }>;
+    draw.sketches.add({
+      id: 'one',
+      edit: { kind: 'transform', target: [made[0].id], operation: TRANSLATION },
+    });
+    const index = engine.context.drawnIndex;
+    /** Where the points read as drawn put a point */
+    const positionOf = (id: string): number[] => {
+      const points = index.shownPoints();
+      for (let k = 0; k < points.types.length; k++) {
+        if (points.idOf(k) !== id) continue;
+        const at = points.starts[k] * 2;
+        return [points.coordinates[at], points.coordinates[at + 1]];
+      }
+      return [];
+    };
+    expect(positionOf(made[2].id)).not.toEqual([3, 3]);
+    const revision = engine.sketches.revision;
+    draw.features.update(made[2].id, { geometry: { type: 'Point', coordinates: [3, 3] } });
+    // The sketches did not change: the points the document shows did
+    expect(engine.sketches.revision).toBe(revision);
+    expect(positionOf(made[2].id)).toEqual([3, 3]);
   });
 });
 
