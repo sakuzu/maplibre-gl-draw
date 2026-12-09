@@ -344,16 +344,19 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     if (at.length === 0) return { at, what };
     const refs = Int32Array.from(at, (k) => points.refOf(k));
     const locks = document.lockedRowsOf(document.layerRunsOf(refs));
-    const free = { at: [] as number[], what: [] as number[] };
+    // Those of locked rows taken out in place (the runs keep the order of the rows given)
     let i = 0;
+    let free = 0;
     for (const run of locks) {
       for (let r = 0; r < run.length; r++, i++) {
         if (run[r] !== ROW_FREE) continue;
-        free.at.push(at[i]);
-        free.what.push(what[i]);
+        at[free] = at[i];
+        what[free] = what[i];
+        free++;
       }
     }
-    return free;
+    at.length = what.length = free;
+    return { at, what };
   };
 
   /**
