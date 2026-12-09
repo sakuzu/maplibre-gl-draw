@@ -54,9 +54,9 @@ features, groups, files and layers without writing it.
 - The hit test, the box selection and the snapping find features where
   they are drawn: a feature a sketch draws moved, or with its vertices
   or its shape changed, is clicked, selected by a box and snapped to
-  there, and not where the document holds it. So are the hit tests and
-  the box selection of the feature types and the companions, and the
-  candidates of snapping they give.
+  there, and not where the document holds it. So are the hit tests, the
+  box selection and the snapping candidates of the feature types, and
+  the hit tests of the companions.
 - `hitTest` and `snap` belong to every context of an extension
   (`ExtensionContext`), not only to that of a mode, so a plugin and the
   handles it registers ask what is under a point and where it snaps.
