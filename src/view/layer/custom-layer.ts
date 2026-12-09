@@ -453,14 +453,23 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       }
       drape.invalidate();
     };
-    /** The targets a sketch or a lock changed the drawing of, read as sets (no ID listed) */
+    /**
+     * The targets a sketch or a lock changed the drawing of, read as sets: a set of rows by the
+     * references of its rows (no ID listed), another by its IDs, each the smaller of it and what
+     * is kept
+     */
     const targetsChanged = (targets: readonly HeldTarget[]): void => {
       for (const { set } of targets) {
-        renderScope.earcut.deleteIn(set);
-        terrainContext.fillCache.deleteIn(set);
+        const refs = store.rowMembershipOf(set) ? store.rowsOfFeatureSet(set) : null;
+        renderScope.earcut.deleteIn(set, refs);
+        terrainContext.fillCache.deleteIn(set, refs);
       }
       drape.invalidate();
     };
+    // The caches of the shapes note the rows of the features they keep, for `targetsChanged`
+    const refOf = (id: string): number | undefined => store.getTables?.().getRowRef(id);
+    renderScope.earcut.readRowsWith(refOf);
+    terrainContext.fillCache.readRowsWith(refOf);
     const stopStore = store.subscribe((changes) => {
       // A replacement of the whole document drops every cache of the features, whatever the
       // notification lists (the new document can reuse an ID with another shape)

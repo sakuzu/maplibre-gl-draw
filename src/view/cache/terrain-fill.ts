@@ -13,6 +13,7 @@
  */
 
 import type { IdSet } from '../../api/model.js';
+import { KeysByRow } from './keys-by-row.js';
 
 /** Contents of a cache entry */
 interface TerrainFillEntry {
@@ -45,6 +46,8 @@ interface TerrainFillEntry {
  */
 export class TerrainFillCache {
   private cache: Map<string, Map<number, TerrainFillEntry>> = new Map();
+  /** The features kept, by the references of their rows */
+  private readonly rows = new KeysByRow();
 
   /**
    * Gets a subdivision result (null when the fingerprint or the source data differs)
@@ -76,6 +79,7 @@ export class TerrainFillCache {
     if (!parts) {
       parts = new Map();
       this.cache.set(featureId, parts);
+      this.rows.made(featureId, this.cache);
     }
     parts.set(partIndex, { flatCoords, indices, signature, source, grid });
   }
@@ -88,13 +92,25 @@ export class TerrainFillCache {
   }
 
   /**
-   * Deletes the cache entries of the features of a set: the entries kept are walked and the set
-   * is asked whether it holds each, so that the set is not listed (a set of rows reads the ID of
-   * each of its rows to list them) and costs nothing when nothing is kept
+   * Gives what reads the reference of the row of a feature of the document, so that the entries of
+   * a set of rows are dropped by the references of its rows (`deleteIn`): the entries kept before,
+   * whose rows were not noted, are dropped
    */
-  deleteIn(ids: Pick<IdSet, 'has'>): void {
-    if (this.cache.size === 0) return;
-    for (const id of this.cache.keys()) if (ids.has(id)) this.cache.delete(id);
+  readRowsWith(refOf: (id: string) => number | undefined): void {
+    this.cache.clear();
+    this.rows.clear();
+    this.rows.readRowsWith(refOf);
+  }
+
+  /**
+   * Deletes the cache entries of the features of a set, walking the smaller of the set and the
+   * entries kept, without listing a set of rows by its IDs (a set of rows reads the ID of each of
+   * its rows to list them): a set of rows given with the references of its rows is walked by them
+   *
+   * @param refs - The references of the rows of a set of rows (null for another set)
+   */
+  deleteIn(ids: Pick<IdSet, 'count' | 'has' | 'iterate'>, refs: Int32Array | null = null): void {
+    this.rows.deleteIn(this.cache, ids, refs);
   }
 
   /**
@@ -102,6 +118,7 @@ export class TerrainFillCache {
    */
   clear(): void {
     this.cache.clear();
+    this.rows.clear();
   }
 
   /**
