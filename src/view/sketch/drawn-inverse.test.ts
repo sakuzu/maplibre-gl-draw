@@ -7,9 +7,10 @@
  * three corrections do not bring there (a scaling by ten about a center a hundred kilometers away
  * is off by some hundred meters after three)
  *
- * One table of the operations (scalings by 10, by 2 and by 0.5 about a center 100 km and 1,000 km
- * away, the factors along the east and the north differing too, and a translation and a rotation
- * for the others), the latitudes, and the bearings of the positions from the center.
+ * One table of the operations (scalings by 10, by 2 and by 0.5, the factors along the east and the
+ * north differing too, and a translation and a rotation for the others), the latitudes, and the
+ * positions: 100 km and 1,000 km from the center in eight bearings, as they are asked for and as
+ * they are held (the positions moved from there written back).
  */
 
 import { describe, expect, it } from 'vitest';
@@ -69,6 +70,12 @@ function positionFrom([x, y]: [number, number], meters: number, bearing: number)
   return [x + east, y + north];
 }
 
+/** A difference of degrees, of longitudes within [-180, 180] */
+function offOf(a: number, b: number): number {
+  const d = a - b;
+  return d - 360 * Math.round(d / 360);
+}
+
 describe('the inverse of the built-in computation', () => {
   for (const name of OPERATIONS) {
     for (const latitude of LATITUDES) {
@@ -77,16 +84,31 @@ describe('the inverse of the built-in computation', () => {
           const center: [number, number] = [10, latitude];
           const operation = operationOf(name, center);
           for (const uniform of [false, true]) {
-            const asked = Float64Array.from(
-              BEARINGS.flatMap((bearing) => positionFrom(center, distance, bearing)),
+            // Positions at the distance from the center, and positions moved from there
+            const near = BEARINGS.flatMap((bearing) => positionFrom(center, distance, bearing));
+            // Those a move carries over a pole left out (a scaling by ten of a position 1,000 km
+            // north of the center): they land a half turn of longitude from the center
+            const moved = movedPositions(operation, Float64Array.from(near), uniform);
+            const kept = BEARINGS.flatMap((_, k) =>
+              Math.abs(offOf(moved[k * 2], center[0])) > 90 ? [] : [k],
             );
-            const landed = movedPositions(
-              operation,
-              inversePositions(operation, asked, uniform),
-              uniform,
-            );
+            const held = Float64Array.from(kept.flatMap((k) => [near[k * 2], near[k * 2 + 1]]));
+            const asked = Float64Array.from([
+              ...near,
+              ...kept.flatMap((k) => [moved[k * 2], moved[k * 2 + 1]]),
+            ]);
+            expect(kept.length).toBeGreaterThanOrEqual(BEARINGS.length / 2);
+            const back = inversePositions(operation, asked, uniform);
+            const landed = movedPositions(operation, back, uniform);
             for (let i = 0; i < asked.length; i++) {
-              expect(Math.abs(landed[i] - asked[i]), `position ${i >> 1}`).toBeLessThan(1e-9);
+              expect(Math.abs(offOf(landed[i], asked[i])), `position ${i >> 1}`).toBeLessThan(1e-9);
+            }
+            // The positions moved from there are written back there
+            for (let i = 0; i < held.length; i++) {
+              expect(
+                Math.abs(offOf(back[near.length + i], held[i])),
+                `held ${i >> 1}`,
+              ).toBeLessThan(1e-9);
             }
           }
         });

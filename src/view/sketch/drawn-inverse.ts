@@ -11,15 +11,18 @@
  * latitudes, so its inverse is not one of its operations. The inverse of a position starts from
  * the opposite operation (a move from `to` back to `from`, a rotation by the opposite angle about
  * the same center, a scaling by the inverse factors about the same center), and is then corrected
- * by the computation itself until it lands where it is asked for: the position is moved, where it
- * lands is taken back by the opposite operation, and the difference between that and the start is
- * added to it. The difference is taken back by the opposite, and not as it is, so that the
- * correction does not grow with the factors of a scaling or the angle of a rotation. Each
- * correction takes the error down by about thirty times at the worst (a scaling by ten about a
- * center a hundred kilometers away is off by some hundred meters after three), so the corrections
- * go on until the position moved lands within `RESIDUAL_DEGREES` of the one asked for, up to
- * `MOST_CORRECTIONS`. What is left then, taken back to where the document holds the features
- * (divided by the smaller factor of a scaling and by the cosine of the latitude), widens the ring.
+ * by the computation itself until it lands where it is asked for: the position is moved, and so
+ * are the positions a small step east and a small step north of it, and the difference between
+ * where it lands and where it is asked for, taken back by how those steps moved, is added to it.
+ * The difference is taken back so, and not as it is, so that the correction does not grow with the
+ * factors of a scaling or the angle of a rotation; and not by the opposite operation, which is too
+ * far from the inverse far from the center of a scaling by a large factor for the corrections to
+ * come nearer (a scaling by ten about a center a thousand kilometers away). Each correction takes
+ * the error down by some hundred thousand times, so two or three bring it to the floating point.
+ * The corrections go on until the position moved lands within `RESIDUAL_DEGREES` of the one asked
+ * for, up to `MOST_CORRECTIONS`. What is left then, taken back to where the document holds the
+ * features (divided by the smaller factor of a scaling and by the cosine of the latitude), widens
+ * the ring.
  *
  * A box is written back by its outline: points along its four sides, each written back, and the
  * ring they make (`InverseRegion`). The ring is followed across the ±180 degree meridian (each
@@ -42,8 +45,10 @@ import type { BoundingBox } from '../../store/types.js';
 const POLE_LATITUDE = 85;
 /** The number of steps of each side of a box, in the ring written back */
 const SIDE_STEPS = 16;
-/** The most times a position written back is corrected by the computation */
+/** The most times a position written back is corrected */
 const MOST_CORRECTIONS = 16;
+/** The step east and north by which the computation is read about a position, in degrees */
+const STEP_DEGREES = 1e-6;
 /**
  * How near a position written back, moved, lands to the one asked for when the corrections stop,
  * in degrees (about a micrometer)
@@ -167,33 +172,55 @@ interface Inverse {
 }
 
 /**
- * The positions an operation moves to the positions given (its inverse), corrected by the
- * computation until they land within `RESIDUAL_DEGREES` of them, at most `MOST_CORRECTIONS` times
+ * The positions an operation moves to the positions given (its inverse), corrected until they land
+ * within `RESIDUAL_DEGREES` of them, at most `MOST_CORRECTIONS` times (see the module)
  */
 function inverseOf(
   operation: TransformOperation,
   positions: Float64Array,
   uniform: boolean,
 ): Inverse {
-  const opposite = oppositeOf(operation);
-  const start = movedPositions(opposite, positions, uniform);
-  const back = start.slice();
+  const back = movedPositions(oppositeOf(operation), positions, uniform);
+  const count = back.length / 2;
+  // Each position, and the position a step east and a step north of it, moved in one computation
+  const probes = new Float64Array(back.length * 3);
   let residual = Number.POSITIVE_INFINITY;
   for (let pass = 0; ; pass++) {
-    const moved = movedPositions(operation, back, uniform);
+    for (let k = 0; k < count; k++) {
+      const x = back[k * 2];
+      const y = back[k * 2 + 1];
+      // The step north is taken south near the north pole, so that it stays on the earth
+      const north = y + STEP_DEGREES > 90 ? -STEP_DEGREES : STEP_DEGREES;
+      probes.set([x, y, x + STEP_DEGREES, y, x, y + north], k * 6);
+    }
+    const moved = movedPositions(operation, probes, uniform);
     residual = 0;
-    for (let i = 0; i < back.length; i += 2) {
-      const dx = Math.abs(lngDifference(moved[i], positions[i]));
-      const dy = Math.abs(moved[i + 1] - positions[i + 1]);
+    for (let k = 0; k < count; k++) {
+      const dx = Math.abs(lngDifference(moved[k * 6], positions[k * 2]));
+      const dy = Math.abs(moved[k * 6 + 1] - positions[k * 2 + 1]);
       residual = Math.max(residual, dx, dy);
     }
     if (!(residual > RESIDUAL_DEGREES) || pass === MOST_CORRECTIONS) break;
-    // Where the position lands, taken back by the opposite: how far that is from the start is
-    // how far the position is from its inverse, near enough (the opposite is near the inverse)
-    const landed = movedPositions(opposite, moved, uniform);
-    for (let i = 0; i < back.length; i += 2) {
-      back[i] += lngDifference(start[i], landed[i]);
-      back[i + 1] = Math.max(-90, Math.min(90, back[i + 1] + start[i + 1] - landed[i + 1]));
+    for (let k = 0; k < count; k++) {
+      const at = k * 6;
+      const north = probes[at + 5] - probes[at + 1];
+      // How the computation moves a position a step east and a step north of it, per degree
+      const xx = lngDifference(moved[at + 2], moved[at]) / STEP_DEGREES;
+      const yx = (moved[at + 3] - moved[at + 1]) / STEP_DEGREES;
+      const xy = lngDifference(moved[at + 4], moved[at]) / north;
+      const yy = (moved[at + 5] - moved[at + 1]) / north;
+      const ex = lngDifference(positions[k * 2], moved[at]);
+      const ey = positions[k * 2 + 1] - moved[at + 1];
+      const det = xx * yy - xy * yx;
+      // The difference taken back by those steps (as it is where they tell nothing)
+      let sx = ex;
+      let sy = ey;
+      if (Number.isFinite(det) && Math.abs(det) > 1e-12) {
+        sx = (yy * ex - xy * ey) / det;
+        sy = (xx * ey - yx * ex) / det;
+      }
+      back[k * 2] += sx;
+      back[k * 2 + 1] = Math.max(-90, Math.min(90, back[k * 2 + 1] + sy));
     }
   }
   return { positions: back, residual };
