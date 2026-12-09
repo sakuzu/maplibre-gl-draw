@@ -894,8 +894,10 @@ const SEGMENT_WRITES = [
   },
   {
     // Its first end is in the span the write changed, of a ring whose length changed: it cannot
-    // be followed, and the vertex starts where it started
-    name: 'a vertex written into its segment, its first end moved',
+    // be followed, and the vertex starts where it started, whatever the other end does (a write
+    // that changes the length of a ring keeps the position of every vertex it can follow, so the
+    // other end, followed, has not moved here)
+    name: 'a vertex written into its segment and its first end moved, not followed: start kept',
     ring: [
       [0, 2],
       [3, -4],
