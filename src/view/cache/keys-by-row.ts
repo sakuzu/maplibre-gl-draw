@@ -7,7 +7,12 @@
  * no ID of a row read, when the set is smaller than what is kept
  */
 
-import type { IdSet } from '../../api/model.js';
+/** What is read of a set of features (an `IdSet`): its count, whether it holds one, its IDs */
+interface FeatureSet {
+  count(): number;
+  has(id: string): boolean;
+  iterate(): Iterable<string>;
+}
 
 /** Past this many references more than the entries kept, those of no entry are let go of */
 const SLACK = 1_024;
@@ -63,7 +68,7 @@ export class KeysByRow {
    */
   deleteIn(
     kept: Map<string, unknown>,
-    ids: Pick<IdSet, 'count' | 'has' | 'iterate'>,
+    ids: FeatureSet,
     refs: Int32Array | null,
   ): void {
     if (kept.size === 0) return;
