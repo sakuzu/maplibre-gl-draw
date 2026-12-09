@@ -843,8 +843,8 @@ describe('the candidates of the shapes as they are drawn, after the features nam
   const CHANGE_TARGETS = ['IDs', 'layer'] as const;
   /**
    * The changes while the sketch is shown, after its sizes were counted: a write that makes a short
-   * line named 400 km long (the vertex another client drags, released while this client's move of
-   * them all is shown), and a line of 400 km created with an ID of the target
+   * line named 400 km long (a vertex dragged and released while the sketch of an extension shows
+   * the features moved whole), and a line of 400 km created with an ID of the target
    */
   const CHANGES = ['written long', 'created later'] as const;
   /** Where the features are held, and where the move draws them (beyond 30 degrees) */

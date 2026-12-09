@@ -500,8 +500,9 @@ spatial index makes the boxes of the types again (the tile size set, a
 calculator registered, an invalidation), and not when the edit alone
 changes. A row the target names that a change creates or updates while
 the sketch is shown (a write that makes a feature much longer, such as a
-vertex another client drags, or a feature created with an ID of a target
-given by IDs) is kept by the sketches, up to 4,096 rows
+vertex dragged and released while the sketch moves the feature whole, or
+a feature created with an ID of a target given by IDs) is kept by the
+sketches, up to 4,096 rows
 (`Sketches.targetRows`), and each query puts it in its size as it is
 then: its size widens the query, so it is found wherever its box is now.
 That costs no ID read but for a row whose size has no bound. Past 4,096
