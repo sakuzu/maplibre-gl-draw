@@ -162,13 +162,13 @@ function workOf(made: ReturnType<typeof scene>, id: string) {
   const ids = () => storeWork.calls.get('getRowId') ?? 0;
   const features = () => storeWork.calls.get('getFeature') ?? 0;
   const before = { ids: ids(), features: features() };
-  let shape: ReturnType<typeof read> | null = null;
+  const shapes: ReturnType<typeof read>[] = [];
   const work = workDuring(counts, () => {
-    shape = read();
+    shapes.push(read());
     read();
   });
   return {
-    shape,
+    shape: shapes[0],
     work: {
       rowsTouched: work.rowsTouched,
       objectsCreated: work.objectsCreated,
