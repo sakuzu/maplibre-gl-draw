@@ -287,7 +287,7 @@ describe('the example follow-drag', () => {
   }, async () => {
     const { page, close } = await open();
     const plaza = await idOf(page, 'Plaza');
-    const where = await middleOfPlaza(page, plaza, false);
+    const meeting = await idOf(page, 'Meeting point');
     const written = () =>
       page.evaluate(
         (id) => (window as unknown as E2EWindow).draw.features.get(id)?.geometry,
@@ -316,8 +316,24 @@ describe('the example follow-drag', () => {
     expect(apart(moved.drawn, moved.document)).toBeGreaterThan(100);
     expect(apart(moved.label as PagePoint, moved.drawn)).toBeLessThan(0.5);
 
-    // A click where the document holds it hits nothing; a click where it is drawn selects it
-    await click(page, where);
+    // A click where the document holds it hits nothing: it clears the selection of the meeting
+    // point, so the click reached the map. A click where it is drawn selects it
+    await page.evaluate(
+      (id) => (window as unknown as E2EWindow).draw.selection.set('feature', [id]),
+      meeting,
+    );
+    await still(page);
+    expect(await selected(page)).toEqual([meeting]);
+    // The selection pans the map out from under the right pane, which puts the place the plaza
+    // had under the panel of the layers: that place is put back in the middle of the map
+    const was = await middleOfPlaza(page, plaza, false);
+    await page.evaluate((p) => {
+      const { map } = window as unknown as E2EWindow;
+      const box = map.getCanvas().getBoundingClientRect();
+      map.jumpTo({ center: map.unproject([p.x - box.left, p.y - box.top]) });
+    }, was);
+    await still(page);
+    await click(page, await middleOfPlaza(page, plaza, false));
     await still(page);
     expect(await selected(page)).toEqual([]);
     await click(page, await middleOfPlaza(page, plaza, true));
