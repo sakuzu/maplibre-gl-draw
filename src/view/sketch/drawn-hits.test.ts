@@ -6,6 +6,10 @@
  * the kinds of sketches, the ways a point is hit or snapped to, who adds the sketch and the state
  * of the feature
  *
+ * The ways a point is hit or snapped to are the click, the box selection, the snapping of the
+ * pointer, the hit test and the snap of the context of a mode, of a plugin, and of that plugin from
+ * the `onDrag` of a handle it added while it is dragged, and the tests of the extensions.
+ *
  * The shape expected is the one `draw.rendered.get` gives (the shapes as they are drawn, which the
  * tests of the sketches check against the writes): a point is hit when it lies in that shape, and
  * snapped to when it is near one of its vertices. So a feature a sketch draws elsewhere is hit
@@ -31,13 +35,18 @@ import type {
   Hit,
   IdSet,
   ModeContext,
+  PluginContext,
   SketchEdit,
   SnapResult,
 } from '../../index.js';
 import type { EngineModeContext } from '../../modes/handler.js';
 import { queryFeaturesInBox } from '../../modes/select/box-selection.js';
 import type { BoxSelection } from '../../store/types.js';
-import { createCountedInstance, createTestDocument } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  createTestDocument,
+} from '../../test-utils.js';
 import type { DrawnIndex } from './drawn-hits.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -104,6 +113,10 @@ const WAYS = [
   'hitTest of a type',
   'boxSelect of a type',
   'snapCandidates of a type',
+  'ctx.hitTest of a plugin',
+  'ctx.snap of a plugin',
+  'ctx.hitTest in onDrag of a handle',
+  'ctx.snap in onDrag of a handle',
 ] as const;
 type Way = (typeof WAYS)[number];
 
@@ -117,11 +130,16 @@ const SNAP_WAYS: readonly Way[] = [
   'snapping of the pointer',
   'ctx.snap of a mode',
   'snapCandidates of a type',
+  'ctx.snap of a plugin',
+  'ctx.snap in onDrag of a handle',
 ];
 const BOX_WAYS: readonly Way[] = ['box selection', 'boxSelect of a type'];
 
 /** How far above the feature its companion is, in degrees */
 const COMPANION_LIFT = 1;
+
+/** Where the handle of the plugin that belongs to no feature sits, away from every feature */
+const GRIP: [number, number] = [3, 2];
 
 /** The kinds that move the feature */
 const MOVES: readonly Kind[] = ['translate', 'rotate', 'scale', 'stacked'];
@@ -448,6 +466,45 @@ function sceneOf({ kind, shape, adder, state }: Case, withType: boolean) {
   if (state === 'hidden by a patch')
     put({ kind: 'update', featureId: 'f', patch: { visible: false } }, 'hide');
 
+  // A plugin that keeps its context, and adds a handle that belongs to no feature; the onDrag of
+  // the handle asks the context of the plugin (`duringDrag`)
+  let plugin: PluginContext | null = null;
+  let onDrag: ((ctx: PluginContext) => void) | null = null;
+  draw.extensions.plugins.add({
+    name: 'asker',
+    onAdd(given) {
+      plugin = given;
+      given.extensions.handleProviders.add({
+        name: 'grip',
+        handles: () => [],
+        globalHandles: () => [{ id: 'g', position: GRIP, kind: 'grip' }],
+        onDrag: () => {
+          onDrag?.(given);
+          return null;
+        },
+      });
+    },
+  });
+  const ofPlugin = (): PluginContext => {
+    if (!plugin) throw new Error('the plugin was not added');
+    return plugin;
+  };
+  /** What the context of the plugin answers in the onDrag of its handle, in the select mode */
+  const duringDrag = (ask: (ctx: PluginContext) => boolean): boolean => {
+    if (draw.getMode() !== 'select') draw.setMode('select');
+    let answer: boolean | null = null;
+    onDrag = (given) => {
+      answer ??= ask(given);
+    };
+    const drag = createSyntheticDrag(engine);
+    drag.start(GRIP);
+    drag.move([GRIP[0] + 0.1, GRIP[1] + 0.1]);
+    drag.end([GRIP[0] + 0.1, GRIP[1] + 0.1]);
+    onDrag = null;
+    if (answer === null) throw new Error('the handle was not dragged');
+    return answer;
+  };
+
   let ctx: ModeContext | null = null;
   let snapped: SnapResult | null = null;
   draw.extensions.modes.add('probe', (given) => {
@@ -516,6 +573,16 @@ function sceneOf({ kind, shape, adder, state }: Case, withType: boolean) {
           return (snapped as SnapResult | null)?.target?.featureId === 'f';
         case 'ctx.snap of a mode':
           return inProbe().snap(pointOf(at)).target?.featureId === 'f';
+        case 'ctx.hitTest of a plugin':
+          inSelect();
+          return isF(ofPlugin().hitTest(pointOf(at)));
+        case 'ctx.snap of a plugin':
+          inSelect();
+          return ofPlugin().snap(pointOf(at)).target?.featureId === 'f';
+        case 'ctx.hitTest in onDrag of a handle':
+          return duringDrag((given) => isF(given.hitTest(pointOf(at))));
+        case 'ctx.snap in onDrag of a handle':
+          return duringDrag((given) => given.snap(pointOf(at)).target?.featureId === 'f');
       }
     },
   };
