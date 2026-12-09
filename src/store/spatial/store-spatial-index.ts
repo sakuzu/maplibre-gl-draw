@@ -45,6 +45,7 @@ type IndexedDocument = DocumentBoxes & Pick<DocumentReads, 'getFeature'>;
 export class StoreSpatialIndex implements SpatialIndex {
   readonly #store: IndexedDocument;
   #tileSize = 512; // the MapLibre default
+  #boxEpoch = 0;
   readonly #calculators = new Map<string, CustomBoundingBoxCalculator>();
   readonly #boxes: FeatureBoxes = {
     gives: (type) => SIZED_TYPES.has(type) || this.#calculators.has(type),
@@ -69,6 +70,20 @@ export class StoreSpatialIndex implements SpatialIndex {
 
   findInBounds(bounds: BoundingBox): string[] {
     return this.#store.findFeatureIdsInBox(bounds);
+  }
+
+  /** The tile size used to size an Image */
+  get tileSize(): number {
+    return this.#tileSize;
+  }
+
+  /**
+   * How many times the boxes of the types that give their box were made again (the tile size set,
+   * a calculator registered or taken back, a type or every type invalidated): what is kept of how
+   * the features are boxed is read again when it changes
+   */
+  get boxEpoch(): number {
+    return this.#boxEpoch;
   }
 
   /**
@@ -173,6 +188,7 @@ export class StoreSpatialIndex implements SpatialIndex {
 
   /** Makes the boxes again with what they depend on now (nothing once destroyed) */
   #refresh(): void {
+    this.#boxEpoch++;
     if (!this.#destroyed) this.#store.setFeatureBoxes(this.#boxes);
   }
 }
