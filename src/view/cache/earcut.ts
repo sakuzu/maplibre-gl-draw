@@ -99,15 +99,12 @@ export class EarcutCache {
   }
 
   /**
-   * Deletes the cache entries of the features of a set: the smaller of the entries and the set is
-   * walked, so that a large set costs nothing when little is kept
+   * Deletes the cache entries of the features of a set: the entries kept are walked and the set
+   * is asked whether it holds each, so that the set is not listed (a set of rows reads the ID of
+   * each of its rows to list them) and costs nothing when nothing is kept
    */
-  deleteIn(ids: Pick<IdSet, 'count' | 'has' | 'iterate'>): void {
+  deleteIn(ids: Pick<IdSet, 'has'>): void {
     if (this.cache.size === 0) return;
-    if (ids.count() < this.cache.size) {
-      for (const id of ids.iterate()) this.cache.delete(id);
-      return;
-    }
     for (const id of this.cache.keys()) if (ids.has(id)) this.cache.delete(id);
   }
 
