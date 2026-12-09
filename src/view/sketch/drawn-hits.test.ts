@@ -919,4 +919,62 @@ describe('a companion of a feature a sketch draws with other values', () => {
       expect(companionHit(given, true)).toBe(false);
     });
   }
+
+  /**
+   * Where the companion of a point at (0, 0) is hit, with a sketch that moves the point to (1, 0):
+   * the provider hits it half a degree above the point it is given, so a hit at (0, 0.5) is on the
+   * point where the document holds it and one at (1, 0.5) on the point moved (both away from the
+   * point itself)
+   */
+  function movedCompanionHits(locked: boolean): { held: boolean; moved: boolean } {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw } = instance;
+    draw.extensions.companionProviders.add({
+      name: 'above',
+      has: () => true,
+      draw() {},
+      hitTest: (feature, ctx) => {
+        if (feature.geometry.type !== 'Point') return null;
+        const [x, y] = ctx.lngLat as [number, number];
+        const [px, py] = feature.geometry.coordinates;
+        return Math.hypot(px - x, py - (y - 0.5)) < 0.05
+          ? { kind: 'companion', id: 'above', featureId: feature.id, distancePx: 0 }
+          : null;
+      },
+    });
+    draw.features.create({
+      id: 'f',
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [0, 0] },
+    });
+    if (locked) draw.features.update('f', { locked: true });
+    draw.sketches.add({
+      id: 'move',
+      edit: {
+        kind: 'transform',
+        target: ['f'],
+        operation: { kind: 'translate', from: [0, 0], to: [1, 0] },
+      },
+    });
+    let ctx: ModeContext | null = null;
+    draw.extensions.modes.add('probe', (provided) => {
+      ctx = provided;
+      return {};
+    });
+    draw.setMode('probe');
+    const hits = (at: [number, number]): boolean => {
+      const hit = (ctx as unknown as ModeContext).hitTest(pointOf(at));
+      return hit?.kind === 'companion' && hit.featureId === 'f';
+    };
+    return { held: hits([0, 0.5]), moved: hits([1, 0.5]) };
+  }
+
+  it('hits the companion of a moved feature where it is drawn', () => {
+    expect(movedCompanionHits(false)).toEqual({ held: false, moved: true });
+  });
+
+  it('hits the companion of a locked moved feature where the document holds it', () => {
+    expect(movedCompanionHits(true)).toEqual({ held: true, moved: false });
+  });
 });
