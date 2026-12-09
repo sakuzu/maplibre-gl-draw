@@ -362,6 +362,14 @@ were added in: the patch, then the vertices put, then the move. So a
 feature one program moves while another moves one of its vertices is
 drawn moved, with that vertex moved along.
 
+Of the sketches of one kind that name a feature, the one added last is
+applied, and adding a sketch again with its ID keeps its place in that
+order. So a sketch of a plugin added after the sketch of the same kind
+of a drag of this user wins over it, though the drag changes its own on
+every move. The vertices put by sketches of vertices are the
+exception: those of different vertices are all applied, and for one
+vertex the one added last.
+
 What else to know:
 
 - The hit test, the box selection and the snapping find a feature
@@ -373,10 +381,10 @@ What else to know:
 - The drags of the select mode are sketches too, listed by
   `draw.sketches.list()` with IDs that start with `maplibre-gl-draw:`,
   which an extension cannot give
-- Mark a sketch `isBeingWritten: true` once the moves it shows are
-  being written: a feature whose geometry is written after that is
-  drawn without the sketch, so that it does not move twice while the
-  write arrives
+- Once the moves a sketch shows are being written, add it again with
+  its ID and `isBeingWritten: true`: a feature whose geometry is written
+  after that is drawn without the sketch, so that it does not move
+  twice while the write arrives
 - A sketch stays until it is removed, also after the plugin that added
   it is removed: remove the sketches of a plugin in its `onRemove` at
   the latest
