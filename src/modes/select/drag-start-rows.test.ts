@@ -348,8 +348,8 @@ describe('the rows of a drag of the selection', () => {
         // The feature restored is in the features it changes and in what its sketch draws moved
         expect(featureIds?.has('p1')).toBe(true);
         expect(featureIds?.has('p2')).toBe(false);
-        expect(instance.engine.drawn.isMoving('p1')).toBe(true);
-        expect(instance.engine.drawn.isMoving('p2')).toBe(false);
+        expect(instance.engine.drawn.drawsElsewhere('p1')).toBe(true);
+        expect(instance.engine.drawn.drawsElsewhere('p2')).toBe(false);
         drag.end([at[0] + 0.01, at[1]]);
       } finally {
         draw.destroy();
@@ -402,12 +402,12 @@ describe('the rows of a drag of the selection', () => {
           drag.move([at[0] + 0.002, at[1]]);
           const { drawn } = instance.engine;
           const featureIds = now as IdSet | null;
-          expect(drawn.isMoving('p2'), 'p2 drawn moved').toBe(false);
+          expect(drawn.drawsElsewhere('p2'), 'p2 drawn moved').toBe(false);
           expect(featureIds?.has('p2'), 'p2 changed').toBe(false);
-          expect(drawn.isMoving('p5'), 'p5 drawn moved').toBe(true);
+          expect(drawn.drawsElsewhere('p5'), 'p5 drawn moved').toBe(true);
           expect(featureIds?.has('p5'), 'p5 changed').toBe(true);
           if (again) {
-            expect(drawn.isMoving('p3')).toBe(false);
+            expect(drawn.drawsElsewhere('p3')).toBe(false);
             expect(featureIds?.has('p3')).toBe(false);
           }
           drag.end([at[0] + 0.01, at[1]]);

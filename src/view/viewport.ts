@@ -5,7 +5,9 @@
  * ViewportFilter
  *
  * Filters down to only the features inside the viewport.
- * It uses an expanded viewport and the SpatialIndex as a performance optimization.
+ * It uses an expanded viewport and the SpatialIndex as a performance optimization. In an instance
+ * the index is that of the shapes as they are drawn (`sketch/drawn-hits.ts`), so that a feature a
+ * sketch moves from outside the view into it is drawn, and one it moves out of the view is not.
  */
 
 import type { LngLatBounds, Map as MapLibreMap } from 'maplibre-gl';
@@ -28,6 +30,7 @@ export const DEFAULT_VIEWPORT_EXPANSION_FACTOR = 2.0;
  */
 export interface ViewportFilterDeps {
   map: MapLibreMap;
+  /** The index the features in view are found in: in an instance, that of the shapes as drawn */
   spatialIndex: SpatialIndex;
 }
 

@@ -60,7 +60,7 @@ import {
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
 import type { Feature, TransformOperation } from '../../store/types.js';
-import type { DrawnEdit, SketchEdit, SketchTarget } from './sketches.js';
+import type { DrawnEdit, Sketch, SketchEdit, SketchTarget } from './sketches.js';
 
 /**
  * A shape moved by an operation with the built-in computation: the positions moved, and the
@@ -286,6 +286,22 @@ function patchedFeature(feature: Feature, given: FeaturePatch, counts?: WorkCoun
   // The feature, its values, and the records merged
   countWork(counts, 'objectsCreated', 4);
   return { ...feature, ...updates };
+}
+
+/**
+ * The sketches applied to a row, as `Sketches.atRow` reads them
+ *
+ * @internal
+ */
+export interface RowSketches {
+  /** The sketch of a patch applied (null for none) */
+  update: Extract<SketchEdit, { kind: 'update' }> | null;
+  /** The sketch that moves it applied (null for none) */
+  transform: Sketch | null;
+  /** Whether a drag of the select mode added that sketch */
+  dragged: boolean;
+  /** Whether a sketch of vertices places vertices of it */
+  places: boolean;
 }
 
 /** What a sketch names as it is given: its target, its placements, or the ID of its feature */

@@ -369,6 +369,7 @@ export function createShownRows(
       starts,
       coordinates,
       idOf: (k: number) => tables.getRowId(refs[k]) ?? '',
+      refOf: (k: number) => refs[k],
     };
   };
 

@@ -405,9 +405,13 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
     expect(positionsOf(drawn, 'ln')).toEqual(positionsOf(reader, 'ln'));
     const locked = store.getFeature('ln');
     expect(shapes.over(locked)).toBe(locked);
-    expect([...shapes.placed()].sort()).toEqual(['mln', 'mpg', 'mpt', 'pg', 'pt']);
-    // A feature whose vertices are placed is not drawn moved: snapping keeps it
-    expect(shapes.isMoving('pg')).toBe(false);
+    // The locked feature is drawn where the document holds it; the others elsewhere, where the
+    // hits read them
+    expect(shapes.drawsElsewhere('ln')).toBe(false);
+    for (const id of ['mln', 'mpg', 'mpt', 'pg', 'pt'])
+      expect(shapes.drawsElsewhere(id)).toBe(true);
+    // No drag of this client moves a feature whose vertices are placed: snapping keeps it
+    expect(shapes.draggedHere.has('pg')).toBe(false);
   });
 
   it('give the box of the index with the positions the vertices are placed at', () => {

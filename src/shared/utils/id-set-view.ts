@@ -34,3 +34,26 @@ export function idSetView(ids: ReadonlySet<string>): IdSet {
 export function idSetOfIds(ids: Iterable<string>): IdSet {
   return idSetView(new Set(ids));
 }
+
+/**
+ * The IDs of two sets, read through them (either one when the other is none)
+ *
+ * @internal
+ */
+export function eitherOf(a: IdSet | null, b: IdSet | null): IdSet | null {
+  if (!a || !b) return a ?? b;
+  function* both(): IterableIterator<string> {
+    yield* (a as IdSet).iterate();
+    for (const id of (b as IdSet).iterate()) if (!(a as IdSet).has(id)) yield id;
+  }
+  return {
+    count: () => {
+      let count = 0;
+      for (const _ of both()) count += 1;
+      return count;
+    },
+    has: (id) => a.has(id) || b.has(id),
+    iterate: both,
+    toArray: () => [...both()],
+  };
+}

@@ -72,10 +72,11 @@ export function isSnapVisible(feature: Feature, store: DocumentAccess): boolean 
 /**
  * Lists the candidate features near the bbox, as they are drawn
  *
- * The features are those the spatial index finds near the bbox, and those a sketch draws with
- * vertices placed (`ctx.drawn.placed`), which the index of the document may not find where they
- * are drawn; each is read as it is drawn (`ctx.drawn.over`), so that its vertices and its edges are
- * candidates where they are drawn. The providers narrow them to the bbox.
+ * The features are those the spatial index finds near the bbox: in an instance, the index of the
+ * shapes as they are drawn, which finds a feature a sketch draws elsewhere where it is drawn. Each
+ * is read as it is drawn (`ctx.drawn.feature`; a feature the patch of a sketch hides is none), so
+ * that its vertices and its edges are candidates where they are drawn. The providers narrow them
+ * to the bbox.
  */
 export function queryFeatures(
   deps: StoreSnapProviderDeps,
@@ -95,14 +96,13 @@ export function queryFeatures(
     if (id === ctx.excludeFeatureId) return;
     if (ctx.excludeFeatureIds?.has(id)) return;
 
-    const feature = deps.store.getFeature(id);
+    const feature = ctx.drawn ? ctx.drawn.feature(id) : deps.store.getFeature(id);
     if (!feature) return;
     if (!isSnapVisible(feature, deps.store)) return;
 
-    features.push(ctx.drawn ? ctx.drawn.over(feature) : feature);
+    features.push(feature);
   };
   for (const id of deps.spatialIndex.findNear([lng, lat], tolerance)) add(id);
-  for (const id of ctx.drawn?.placed() ?? []) add(id);
   return features;
 }
 

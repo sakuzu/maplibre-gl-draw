@@ -72,15 +72,17 @@
 import type { FeaturePatch, FeatureStyle, IdSet } from '../../api/model.js';
 import type { Sketch, SketchEdit } from '../../api/sketches.js';
 import type { TransformOperation } from '../../shared/types/model.js';
-import { idSetOfIds } from '../../shared/utils/id-set-view.js';
+import { eitherOf, idSetOfIds, idSetView } from '../../shared/utils/id-set-view.js';
+import { setView } from '../../shared/utils/set-view.js';
 import type { VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
 import type { StyleOverlays } from './drawn-styles.js';
 import { NamedRows } from './named-rows.js';
-import { type Given, kindOf } from './sketch-kinds.js';
+import { type Given, kindOf, type RowSketches } from './sketch-kinds.js';
 
 export type { Sketch, SketchEdit } from '../../api/sketches.js';
+export type { RowSketches } from './sketch-kinds.js';
 
 /**
  * The features a sketch that moves them names: IDs, a set of IDs, or the features of layers but
@@ -380,25 +382,6 @@ function exceptOf(target: SketchTarget): IdSet | null {
     : (exceptIds as IdSet);
 }
 
-/** The features of two sets left out, read through them (either one when the other is none) */
-function eitherOf(a: IdSet | null, b: IdSet | null): IdSet | null {
-  if (!a || !b) return a ?? b;
-  function* both(): IterableIterator<string> {
-    yield* (a as IdSet).iterate();
-    for (const id of (b as IdSet).iterate()) if (!(a as IdSet).has(id)) yield id;
-  }
-  return {
-    count: () => {
-      let count = 0;
-      for (const _ of both()) count += 1;
-      return count;
-    },
-    has: (id) => a.has(id) || b.has(id),
-    iterate: both,
-    toArray: () => [...both()],
-  };
-}
-
 /**
  * The most rows the changes of the document are kept of for the sketches given by IDs, each list
  * apart: the rows to read by their IDs (created, or brought back), the rows said named or not per
@@ -506,6 +489,8 @@ export class Sketches {
    * (`WorkCounts`) does not hold them
    */
   readonly stackingWork = { objectsMade: 0 };
+  /** What `atRow` gives, one object for every call */
+  readonly #row: RowSketches = { update: null, transform: null, dragged: false, places: false };
 
   constructor(deps: SketchesDeps) {
     this.#deps = deps;
@@ -1261,36 +1246,57 @@ export class Sketches {
   }
 
   /**
-   * The features the sketches name, each once (with the last sketch that names it), read from
-   * their sets as they are iterated
+   * The sketches applied to the row of a reference, read from the references of the rows each
+   * sketch names, without an ID read (the rows created since are read as `namesRow` reads them):
+   * of the patch and of the move, the sketch added last that names it, none when its write wrote
+   * the row (one added before is not applied in its place); whether a sketch of vertices whose
+   * write did not write the row names it (none under a patch that gives a geometry). The locks are
+   * not read here. The same object is given at each call: read it before the next
    */
-  *targets(): IterableIterator<string> {
+  atRow(ref: number): RowSketches {
+    const out = this.#row;
+    out.update = out.transform = null;
+    out.dragged = out.places = false;
     const entries = this.#entries;
-    for (let i = 0; i < entries.length; i++) {
-      for (const id of entries[i].set.iterate()) {
-        if (!this.#names(entries[i], id)) continue;
-        let later = false;
-        for (let j = i + 1; j < entries.length && !later; j++) {
-          later = this.#names(entries[j], id);
-        }
-        if (!later) yield id;
+    if (this.#toRead.length > 0) this.#readCreated();
+    let decided = 0;
+    for (let i = entries.length - 1; i >= 0 && (this.#kindsUpTo[i] & ~decided) !== 0; i--) {
+      const entry = entries[i];
+      const { edit } = entry.sketch;
+      const bit = KIND_BITS[edit.kind];
+      if ((decided & bit) !== 0 || !this.#namedOf(entry).has(ref)) continue;
+      const wrote = entry.written.has(ref);
+      if (edit.kind === 'placeVertices' && wrote) continue;
+      decided |= bit;
+      if (wrote) continue;
+      if (edit.kind === 'update') out.update = edit;
+      else if (edit.kind === 'placeVertices') out.places = true;
+      else {
+        out.transform = entry.sketch;
+        out.dragged = entry.drag !== null;
       }
     }
+    if (out.update?.patch.geometry !== undefined) out.places = false;
+    return out;
   }
 
   /**
-   * The features the sketches of vertices name whose vertices are placed (`placesOf`), each once,
-   * read from their placements as they are iterated
+   * The features the sketches of the drags of the select mode that move them name, read from their
+   * sets as they are asked (each once when they are iterated), those they leave out left out
    */
-  *placedTargets(): IterableIterator<string> {
-    const seen = new Set<string>();
-    for (const entry of this.#entries) {
-      for (const id of entry.places?.keys() ?? []) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        if (this.placesOf(id)) yield id;
+  dragTransformTargets(): IdSet {
+    const drags = this.#entries.filter(
+      ({ drag, sketch }) => drag !== null && sketch.edit.kind === 'transform',
+    );
+    const has = (id: string): boolean => drags.some((entry) => this.#names(entry, id));
+    function* list(): Generator<string, undefined> {
+      const seen = new Set<string>();
+      for (const { set } of drags) {
+        for (const id of set.iterate()) if (!seen.has(id) && has(id) && seen.add(id)) yield id;
       }
+      return undefined;
     }
+    return idSetView(setView(has, list));
   }
 
   /** Tells `listener` the features whose drawing changed */

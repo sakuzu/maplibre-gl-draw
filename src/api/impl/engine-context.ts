@@ -30,6 +30,7 @@ import { DEFAULT_TOPOLOGY_CONFIG, mergeTopologyConfig } from '../../shared/confi
 import type { TraceConfig, TraceOptions } from '../../shared/config/trace.js';
 import { DEFAULT_TRACE_CONFIG, mergeTraceConfig } from '../../shared/config/trace.js';
 import type { AnchorProjector } from '../../shared/math/index.js';
+import { createFieldsResolver, type FieldsResolver } from '../../shared/transform-fields.js';
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
 import type { EventEmitter } from '../../shared/utils/event-emitter.js';
 import { EventEmitterImpl } from '../../shared/utils/event-emitter.js';
@@ -38,6 +39,7 @@ import type { AutoNameConfig } from '../../shared/utils/name-generator.js';
 import { AutoNameGenerator } from '../../shared/utils/name-generator.js';
 import type { PixelRatioSource } from '../../shared/utils/pixel-ratio.js';
 import { createPixelRatioSource } from '../../shared/utils/pixel-ratio.js';
+import { workCountsOf } from '../../shared/work-counts.js';
 import {
   createSnapTargetsRegistry,
   type SnapTargetsRegistry,
@@ -53,12 +55,19 @@ import {
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
+import { isFeatureLocked } from '../../store/lock.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { FeatureStyle, Layer, Mode } from '../../store/types.js';
 import { resolveWritableLayerId } from '../../store/writable-layer.js';
 import { pointMarkerReachPx } from '../../view/renderers/point/point-style.js';
+import { createDrawnIndex, type DrawnIndex } from '../../view/sketch/drawn-hits.js';
+import { createDrawnShapes, type DrawnShapes } from '../../view/sketch/drawn-shapes.js';
+import { memberRowsOf } from '../../view/sketch/selected-members.js';
+import { Sketches } from '../../view/sketch/sketches.js';
 import { createSelectionScope, type SelectionScope } from '../../view/ui/selection-scope.js';
+import type { FeatureTypesCollection } from '../extensions.js';
 import { createDocumentAccess } from './document-access.js';
+import { registeredTypeOf } from './extensions.js';
 
 /**
  * The options of the engine, in the shapes of its components. `createDraw` translates the
@@ -124,8 +133,29 @@ export interface Context {
   store: InstanceDocument;
   /** The Store itself, which `draw.getStore()` and the contexts of the extensions hand out */
   exposedStore: Store;
-  /** The spatial index, derived from the Store (it follows every Store change by itself) */
+  /**
+   * The spatial index of the document, derived from the Store (it follows every Store change by
+   * itself): what writes, and what answers the values of the document, query it
+   */
   spatialIndex: StoreSpatialIndex;
+  /**
+   * The sketches of the instance (features drawn moved without the document changing), which the
+   * drags of the select mode and `draw.sketches` put
+   */
+  sketches: Sketches;
+  /**
+   * The fields of the features, by their types: one resolver, which the moves written and the
+   * shapes as they are drawn read
+   */
+  fieldsOf: FieldsResolver;
+  /** The shapes as they are drawn with the sketches: what the drawing and the hits read */
+  drawn: DrawnShapes;
+  /**
+   * The index of the shapes as they are drawn: what the hits, the box selection, the snapping and
+   * the features drawn one at a time query, so that they find the features where they are drawn
+   */
+  drawnIndex: DrawnIndex;
+  /** The hit test of the features as they are drawn (it queries `drawnIndex`) */
   hitTestService: HitTestService;
   /**
    * The anchor projection of this instance, which the hit testing, the modes and the selection
@@ -195,7 +225,10 @@ export interface Context {
   pixelRatioSource: PixelRatioSource;
   /** The snapping options with the defaults filled in */
   snapOptions: ResolvedSnapOptions;
-  /** The snapping service (the InputRouter uses it to replace the coordinates) */
+  /**
+   * The snapping service (the InputRouter uses it to replace the coordinates): its candidates are
+   * found in `drawnIndex`
+   */
   snapService: SnapService;
   /** The look of the snapping indicator, which the options change in place */
   snapIndicator: SnapIndicatorLook;
@@ -229,9 +262,15 @@ export interface Context {
 /**
  * Creates a Context
  *
+ * @param featureTypes - The feature types of the instance, read once a feature is moved or drawn
+ *   moved (after the extensions are made); none are known when it is left out
  * @internal
  */
-export function createContext(map: MapLibreMap, options: EngineOptions = {}): Context {
+export function createContext(
+  map: MapLibreMap,
+  options: EngineOptions = {},
+  featureTypes?: () => Pick<FeatureTypesCollection, 'get'>,
+): Context {
   const opts = {
     ...DEFAULT_OPTIONS,
     ...options,
@@ -286,12 +325,56 @@ export function createContext(map: MapLibreMap, options: EngineOptions = {}): Co
   const attachAnchorProjector = (projector: AnchorProjector | null): void => {
     attachedAnchorProjector = projector;
   };
+  // The sketches of the instance (features drawn moved without the document changing), and the
+  // shapes as they are drawn with them, which the drawing, the hits and the snapping read
+  const sketches = new Sketches({
+    // The features of layers named by a sketch, read once as a copy of the references of their rows
+    captureLayers: (layerIds) =>
+      store.featureSetOfRows(memberRowsOf(store, 'layer', { iterate: () => layerIds.values() })),
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
+    setOfRows: (refs) => store.featureSetOfRows(refs),
+    rowOf: (id) => store.getTables().getRowRef(id),
+    idOf: (ref) => store.getTables().getRowId(ref),
+    rowMembership: (ids) => store.rowMembershipOf(ids),
+  });
+  // The feature types of the instance, read once a feature is moved or drawn moved
+  let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
+  const fieldsOf = createFieldsResolver({
+    typeOf: (type) => {
+      if (!featureTypes) return undefined;
+      typeOf ??= registeredTypeOf(featureTypes());
+      return typeOf(type);
+    },
+    featureOf: (id) => store.getFeature(id),
+  });
+  const drawn = createDrawnShapes({
+    sketches,
+    fieldsOf,
+    // The locks of the document: a locked feature a sketch names is drawn as the document holds it
+    isRowLocked: (ref) => store.isRowLocked(ref),
+    isFeatureLocked: (feature) => isFeatureLocked(feature, store),
+    rowOf: (id) => store.getTables().getRowRef(id),
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
+    featureOf: (id) => store.getFeature(id),
+    indexedBoxOf: (feature) => spatialIndex.boxOfFeature(feature),
+    counts: workCountsOf(exposedStore),
+  });
+  // What hits the features where they are drawn queries this, not the index of the document
+  const drawnIndex = createDrawnIndex({
+    index: spatialIndex,
+    sketches,
+    drawn,
+    document: store,
+    fieldsOf,
+  });
   // Hit testing for symbols (points) is done in screen space while terrain is enabled.
   // What is injected is the anchor projection of this instance, identical to the one the
   // rendering uses. When terrain is disabled, project returns null and the conventional
   // longitude and latitude path keeps working as before.
-  const hitTestService: HitTestService = new HitTestServiceImpl(store, spatialIndex, {
+  const hitTestService: HitTestService = new HitTestServiceImpl(store, drawnIndex, {
     clickTolerancePx: opts.clickTolerancePx,
+    // The candidates are tested as they are drawn, and the points on the ground where they are
+    drawn: drawnIndex,
     anchorScreen: {
       project: (coord) => anchorProjector.project(coord[0], coord[1]),
     },
@@ -353,7 +436,8 @@ export function createContext(map: MapLibreMap, options: EngineOptions = {}): Co
 
   const snapService: SnapService = createSnapService({
     store,
-    spatialIndex,
+    // The candidates are found where they are drawn
+    spatialIndex: drawnIndex,
     snapTargets,
     eventEmitter,
     options: snapOptions,
@@ -420,6 +504,10 @@ export function createContext(map: MapLibreMap, options: EngineOptions = {}): Co
     store,
     exposedStore,
     spatialIndex,
+    sketches,
+    fieldsOf,
+    drawn,
+    drawnIndex,
     hitTestService,
     anchorProjector,
     attachAnchorProjector,

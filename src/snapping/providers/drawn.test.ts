@@ -3,8 +3,9 @@
 
 /**
  * The candidates of the features of the Store read as they are drawn: a feature whose vertices a
- * sketch places is a candidate with its vertices and its edges where they are drawn, also where
- * the spatial index of the document does not have it, and the vertex dragged is left out
+ * sketch places is a candidate with its vertices and its edges where they are drawn, found by the
+ * index of the shapes as they are drawn also where the spatial index of the document does not have
+ * it, and the vertex dragged is left out
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +14,8 @@ import { createStore } from '../../store/built-in/create-store.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { BoundingBox, Feature } from '../../store/types.js';
-import { selectDragParts } from '../../test-utils.js';
+import { builtInFields, selectDragParts } from '../../test-utils.js';
+import { createDrawnIndex, type DrawnIndex } from '../../view/sketch/drawn-hits.js';
 import type { SnapProviderContext } from '../types.js';
 import { createStoreEdgeSnapProvider, createStoreVertexSnapProvider } from './store.js';
 
@@ -34,7 +36,9 @@ function line(id: string, coordinates: number[][]): Feature {
 
 let store: InstanceDocument;
 let parts: ReturnType<typeof selectDragParts>;
-let deps: { store: InstanceDocument; spatialIndex: StoreSpatialIndex };
+let deps: { store: InstanceDocument; spatialIndex: StoreSpatialIndex | DrawnIndex };
+/** The index of the shapes as they are drawn, over the index of the document */
+let drawnIndex: DrawnIndex;
 
 beforeEach(() => {
   const rows = createStore();
@@ -49,7 +53,16 @@ beforeEach(() => {
     metadata: undefined,
   });
   parts = selectDragParts(store, rows);
-  deps = { store, spatialIndex: new StoreSpatialIndex(store) };
+  const index = new StoreSpatialIndex(store);
+  drawnIndex = createDrawnIndex({
+    index,
+    sketches: parts.sketches,
+    drawn: parts.drawn,
+    document: store,
+    fieldsOf: builtInFields,
+  });
+  // The providers query the index of the shapes as they are drawn, as in an instance
+  deps = { store, spatialIndex: drawnIndex };
   store.createFeature(
     line('ln', [
       [0, 0],
@@ -67,7 +80,10 @@ beforeEach(() => {
   });
 });
 
-/** The context of a query about a position, with the shapes as they are drawn or without */
+/**
+ * The context of a query about a position, with the features read as they are drawn or as the
+ * document holds them
+ */
 function contextAt(lng: number, lat: number, drawn: boolean): SnapProviderContext {
   return {
     zoom: 10,
@@ -78,7 +94,7 @@ function contextAt(lng: number, lat: number, drawn: boolean): SnapProviderContex
     toleranceLngDeg: 0.5,
     toleranceLatDeg: 0.5,
     excludeVertex: { featureId: 'ln', vertex: { ring: 0, index: 1 } },
-    ...(drawn ? { drawn: parts.drawn } : {}),
+    ...(drawn ? { drawn: drawnIndex } : {}),
   };
 }
 

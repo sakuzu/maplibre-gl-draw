@@ -268,9 +268,13 @@ export function createSnapService(deps: SnapServiceDeps = {}): SnapService {
     return turn === 0 ? coordinate : [coordinate[0] + turn, coordinate[1]];
   }
 
-  function resolve(lngLat: SnapLngLat, point: ScreenPoint, ctx: SnapContext): SnapResult {
+  /**
+   * Where a coordinate snaps to, without the result being kept or told: what `resolve` publishes,
+   * and what `query` returns
+   */
+  function query(lngLat: SnapLngLat, point: ScreenPoint, ctx: SnapContext): SnapResult {
     if (!enabled || isDisabledByModifier(ctx.modifiers, options.disableKey)) {
-      return publish({ lngLat });
+      return { lngLat };
     }
 
     const perPixel = degreesPerPixel(lngLat.lat, ctx.zoom, tileSize);
@@ -374,18 +378,13 @@ export function createSnapService(deps: SnapServiceDeps = {}): SnapService {
       }
     }
 
-    if (!best) {
-      return publish({ lngLat });
-    }
-
-    return publish({
-      lngLat: { lng: best.coordinate[0], lat: best.coordinate[1] },
-      target: best.target,
-    });
+    if (!best) return { lngLat };
+    return { lngLat: { lng: best.coordinate[0], lat: best.coordinate[1] }, target: best.target };
   }
 
   return {
-    resolve,
+    resolve: (lngLat, point, ctx) => publish(query(lngLat, point, ctx)),
+    query,
 
     register(provider: SnapProvider): () => void {
       providers.push(provider);

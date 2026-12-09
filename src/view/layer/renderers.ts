@@ -74,6 +74,7 @@ export interface InitRenderersDeps {
   gl: WebGL2RenderingContext;
   map: MapLibreMap;
   store: DocumentAccess;
+  /** The index the features drawn one at a time are found in, in view (`CustomLayerDeps`) */
   spatialIndex: SpatialIndex;
   featureStyle: FeatureStyleConfig;
   selectionConfig: SelectionUIConfig;

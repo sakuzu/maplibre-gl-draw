@@ -5,8 +5,10 @@
  * HitTestService
  *
  * The service that integrates the two-stage hit testing.
- * 1. Narrowing down the candidates with the spatial index of the Store (the boxes of its rows)
- * 2. The precise test with a HitTestStrategy
+ * 1. Narrowing down the candidates with the spatial index it is given: in an instance, the index
+ *    of the shapes as they are drawn (`view/sketch/drawn-hits.ts`), so that a feature a sketch
+ *    draws elsewhere is a candidate where it is drawn
+ * 2. The precise test with a HitTestStrategy, on the feature as it is drawn (`drawn`)
  */
 
 import type { ScreenPoint } from '../../shared/math/index.js';
@@ -181,6 +183,12 @@ export interface HitTestServiceImplOptions extends Partial<HitTestOptions> {
    */
   drawnShape?: DrawnShapeResolver;
   /**
+   * The features as they are drawn (with the sketches applied), which the candidates are tested on,
+   * and the points shown as they are drawn, which the hit on the ground reads; a feature the patch
+   * of a sketch hides is not there. The document is read when it is omitted
+   */
+  drawn?: Pick<import('../../view/sketch/drawn-hits.js').DrawnIndex, 'feature' | 'shownPoints'>;
+  /**
    * How far the marker of a built-in point reaches from its position. When given, the built-in
    * `Point` and `MultiPoint` strategies hit a point within that reach plus the tolerance, so a
    * click anywhere on its marker hits it; when omitted a point is hit within the tolerance of its
@@ -249,6 +257,8 @@ export class HitTestServiceImpl implements HitTestService {
   private drawnShape: DrawnShapeResolver;
   /** How far the markers of the points reach (null: a point is hit at its position alone) */
   private pointMarker: PointMarkerReach | null;
+  /** The features and the points as they are drawn (null: as the document holds them) */
+  private drawn: HitTestServiceImplOptions['drawn'] | null;
 
   setClickTolerance(px: number): void {
     this.options = { ...this.options, clickTolerancePx: px };
@@ -264,6 +274,7 @@ export class HitTestServiceImpl implements HitTestService {
     this.anchorScreen = options.anchorScreen ?? null;
     this.drawnShape = options.drawnShape ?? ((feature) => feature);
     this.pointMarker = options.pointMarker ?? null;
+    this.drawn = options.drawn ?? null;
     this.options = { ...DEFAULT_HIT_TEST_OPTIONS, ...options };
     const tileSize = options.tileSize ?? 512;
 
@@ -486,10 +497,10 @@ export class HitTestServiceImpl implements HitTestService {
       query.tolerancePx > 0 ? query.toleranceLngLat / query.tolerancePx : 0,
     );
 
-    // Stage 2: the precise test
+    // Stage 2: the precise test, on the features as they are drawn
     const results: HitTestResult[] = screen ? [...screen.results] : [];
     for (const id of shown) {
-      const feature = this.store.getFeature(id);
+      const feature = this.featureOf(id);
       if (feature) this.testCandidate(feature, query, screen?.handledTypes, results);
     }
 
@@ -599,7 +610,7 @@ export class HitTestServiceImpl implements HitTestService {
     // While the terrain is disabled nothing projects, the click itself included
     if (!projector?.project(coordinate)) return null;
 
-    const points = this.store.listShownPoints();
+    const points = this.drawn ? this.drawn.shownPoints() : this.store.listShownPoints();
     const markerReachPx = this.maxPointReachPx();
     const results: HitTestResult[] = [];
     let usable = false;
@@ -610,6 +621,8 @@ export class HitTestServiceImpl implements HitTestService {
       for (let p = points.starts[k]; p < points.starts[k + 1]; p++) {
         position[0] = points.coordinates[p * 2];
         position[1] = points.coordinates[p * 2 + 1];
+        // A point the patch of a sketch hides has no position
+        if (Number.isNaN(position[0])) continue;
         const point = projector.project(position);
         // null means the anchor projection is unusable (the terrain is disabled, or the
         // point is behind the camera). In the former case nothing at all is projected, so
@@ -622,7 +635,7 @@ export class HitTestServiceImpl implements HitTestService {
       const type = points.types[k];
       if (!(nearest <= tolerancePx + this.candidateReachPx(type) + markerReachPx)) continue;
 
-      const feature = this.store.getFeature(points.idOf(k));
+      const feature = this.featureOf(points.idOf(k));
       if (!feature) continue;
       const reachPx =
         tolerancePx +
@@ -694,6 +707,11 @@ export class HitTestServiceImpl implements HitTestService {
     if (reach === undefined) return 0;
     const value = typeof reach === 'function' ? reach() : reach;
     return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
+  /** A feature as it is drawn, or as the document holds it without `drawn` */
+  private featureOf(id: string): Feature | undefined {
+    return this.drawn ? this.drawn.feature(id) : this.store.getFeature(id);
   }
 
   hitTestFeature(feature: Feature, coordinate: Coordinate, toleranceLngLat: number): boolean {

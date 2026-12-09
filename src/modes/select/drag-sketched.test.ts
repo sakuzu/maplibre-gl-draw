@@ -352,8 +352,8 @@ describe('a rotation and a resize of the selection', () => {
     if (operation.kind !== 'rotate') throw new Error('not a rotation');
     expect(operation.center).toEqual(selectionBox().center);
     // The image is drawn turned about that center, and the locked feature where it is
-    expect(parts.drawn.isMoving('img')).toBe(true);
-    expect(parts.drawn.isMoving('f1')).toBe(false);
+    expect(parts.drawn.drawsElsewhere('img')).toBe(true);
+    expect(parts.drawn.drawsElsewhere('f1')).toBe(false);
     handler.endDrag(context);
     await written();
     expect(store.getFeature('img')?.geometry).not.toEqual(features[1].geometry);
@@ -442,8 +442,8 @@ describe('the locks of the features a drag of the selection moves', () => {
       context.eventEmitter = { emit, on: vi.fn(), off: vi.fn() } as never;
       start(hit, ['f1', 'f2', 'f3'], from as Coordinate);
       handler.updateDrag(dragEvent(from[0] + 1, from[1] + 1, from as Coordinate));
-      expect(parts.drawn.isMoving('f2')).toBe(false);
-      expect(parts.drawn.isMoving('f1')).toBe(true);
+      expect(parts.drawn.drawsElsewhere('f2')).toBe(false);
+      expect(parts.drawn.drawsElsewhere('f1')).toBe(true);
       const started = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
       expect(started).toMatchObject({
         kind: hit.type === 'move' ? 'feature' : 'handle',
@@ -563,10 +563,10 @@ describe('a selection with locked features, of a few and of many', () => {
         );
         for (const id of locked) {
           const feature = store.getFeature(id);
-          expect(parts.drawn.isMoving(id), id).toBe(false);
+          expect(parts.drawn.drawsElsewhere(id), id).toBe(false);
           expect(parts.drawn.over(feature), id).toBe(feature);
         }
-        expect(parts.drawn.isMoving('f0')).toBe(true);
+        expect(parts.drawn.drawsElsewhere('f0')).toBe(true);
         writes.length = 0;
         handler.endDrag(context);
         const counts = await started.mock.results[0]?.value;
@@ -625,7 +625,7 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
         // group or of a layer tells every target of the sketches, so that its members are not
         // listed)
         expect(told).toEqual(name === 'itself' ? ['f3'] : ['f1', 'f3']);
-        expect(parts.drawn.isMoving('f3')).toBe(false);
+        expect(parts.drawn.drawsElsewhere('f3')).toBe(false);
         expect(parts.drawn.over(store.getFeature('f3'))?.geometry).toEqual(before);
         writes.length = 0;
         handler.endDrag(context);
@@ -639,11 +639,11 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
         lock(true);
         start(hit, ['f1', 'f3'], [0.5, 0.5]);
         handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
-        expect(parts.drawn.isMoving('f3')).toBe(false);
+        expect(parts.drawn.drawsElsewhere('f3')).toBe(false);
         const told = toldFrom();
         lock(false);
         expect(told).toEqual(name === 'itself' ? ['f3'] : ['f1', 'f3']);
-        expect(parts.drawn.isMoving('f3')).toBe(true);
+        expect(parts.drawn.drawsElsewhere('f3')).toBe(true);
         const drawn = parts.drawn.over(store.getFeature('f3'))?.geometry;
         expect(drawn).not.toEqual(before);
         writes.length = 0;
@@ -685,11 +685,11 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
       const before = store.getFeature('f3')?.geometry;
       start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
       handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
-      expect(parts.drawn.isMoving('f3')).toBe(true);
+      expect(parts.drawn.drawsElsewhere('f3')).toBe(true);
       const told = toldFrom();
       move();
       expect(told).toContain('f3');
-      expect(parts.drawn.isMoving('f3')).toBe(false);
+      expect(parts.drawn.drawsElsewhere('f3')).toBe(false);
       expect(parts.drawn.over(store.getFeature('f3'))?.geometry).toEqual(before);
       writes.length = 0;
       handler.endDrag(context);
@@ -704,11 +704,11 @@ describe('a feature locked or unlocked while a drag of the selection goes on', (
     const before = store.getFeature('f3')?.geometry;
     start({ type: 'move' }, ['f1', 'f3'], [0.5, 0.5]);
     handler.updateDrag(dragEvent(1.5, 1, [0.5, 0.5]));
-    expect(parts.drawn.isMoving('f3')).toBe(false);
+    expect(parts.drawn.drawsElsewhere('f3')).toBe(false);
     const told = toldFrom();
     store.moveFeatures(['f3'], { kind: 'ungroup' });
     expect(told).toContain('f3');
-    expect(parts.drawn.isMoving('f3')).toBe(true);
+    expect(parts.drawn.drawsElsewhere('f3')).toBe(true);
     const drawn = parts.drawn.over(store.getFeature('f3'))?.geometry;
     expect(drawn).not.toEqual(before);
     writes.length = 0;

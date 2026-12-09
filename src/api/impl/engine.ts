@@ -34,12 +34,11 @@ import type { EngineModeContext } from '../../modes/handler.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { SelectMode } from '../../modes/select/mode.js';
 import type { TransformStarter } from '../../operations/bulk-transform.js';
-import { createFieldsResolver, type FieldsResolver } from '../../shared/transform-fields.js';
+import type { FieldsResolver } from '../../shared/transform-fields.js';
 import { workCountsOf } from '../../shared/work-counts.js';
 import { SnapIndicatorRenderer } from '../../snapping/indicator.js';
 import { createDisplaySnapProviders } from '../../snapping/providers/display.js';
 import type { InstanceDocument } from '../../store/document-access.js';
-import { isFeatureLocked } from '../../store/lock.js';
 import type { Mode } from '../../store/types.js';
 import { createRenderCoordinator } from '../../view/coordinator.js';
 import { createFeatureCompanionRegistry } from '../../view/feature-companion.js';
@@ -47,9 +46,8 @@ import { HighlightSets } from '../../view/highlight-sets.js';
 import { attachSlotLayers } from '../../view/layer/attach.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import { createCustomLayer } from '../../view/layer/index.js';
-import { createDrawnShapes, type DrawnShapes } from '../../view/sketch/drawn-shapes.js';
-import { memberRowsOf } from '../../view/sketch/selected-members.js';
-import { Sketches } from '../../view/sketch/sketches.js';
+import type { DrawnShapes } from '../../view/sketch/drawn-shapes.js';
+import type { Sketches } from '../../view/sketch/sketches.js';
 import {
   DEFAULT_VIEWPORT_EXPANSION_FACTOR,
   getExpandedViewportBounds,
@@ -63,7 +61,6 @@ import type { EventHub } from './events.js';
 import { connectEngineEvents, connectStoreEvents, createEventHub } from './events.js';
 import type { ExtensionHost } from './extension-host.js';
 import { createExtensionHost } from './extension-host.js';
-import { registeredTypeOf } from './extensions.js';
 import { createFeaturePatches } from './feature-patches.js';
 import { createTransformStarter } from './features.js';
 
@@ -240,8 +237,10 @@ export function createEngine(
     deferDefaultMode?: boolean;
   } = {},
 ): Engine {
-  // 1. Create the context
-  const context = createContext(map, options);
+  // 1. Create the context, with the sketches, the fields of the features (by the feature types of
+  // the extensions, read once a feature is moved or drawn moved, after the extensions are made),
+  // the shapes as they are drawn and their index, which the hits and the snapping query
+  const context = createContext(map, options, () => extensions.collections.featureTypes);
   const {
     store,
     modeManager,
@@ -255,47 +254,15 @@ export function createEngine(
     trace,
     snapService,
     pixelRatioSource,
+    sketches,
+    fieldsOf,
+    drawn,
+    drawnIndex,
   } = context;
 
   // The edits of any number of features, written in parts, one at a time: the resources of the
   // draw instance and the modes start them
   const edits = createBulkEdits(store, context.exposedStore);
-  // The sketches of the instance (features drawn moved without the document changing), and the
-  // shapes as they are drawn with them, which the drawing reads
-  const sketches = new Sketches({
-    // The features of layers named by a sketch, read once as a copy of the references of their rows
-    captureLayers: (layerIds) =>
-      store.featureSetOfRows(memberRowsOf(store, 'layer', { iterate: () => layerIds.values() })),
-    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
-    setOfRows: (refs) => store.featureSetOfRows(refs),
-    rowOf: (id) => store.getTables().getRowRef(id),
-    idOf: (ref) => store.getTables().getRowId(ref),
-    rowMembership: (ids) => store.rowMembershipOf(ids),
-  });
-  // The feature types of the instance, read once a feature is moved or drawn moved (after the
-  // extensions are made)
-  let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
-  // The fields of the features, by their types: one resolver, which the moves written and the
-  // shapes as they are drawn read
-  const fieldsOf = createFieldsResolver({
-    typeOf: (type) => {
-      typeOf ??= registeredTypeOf(extensions.collections.featureTypes);
-      return typeOf(type);
-    },
-    featureOf: (id) => store.getFeature(id),
-  });
-  const drawn = createDrawnShapes({
-    sketches,
-    fieldsOf,
-    // The locks of the document: a locked feature a sketch names is drawn as the document holds it
-    isRowLocked: (ref) => store.isRowLocked(ref),
-    isFeatureLocked: (feature) => isFeatureLocked(feature, store),
-    rowOf: (id) => store.getTables().getRowRef(id),
-    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
-    featureOf: (id) => store.getFeature(id),
-    indexedBoxOf: (feature) => spatialIndex.boxOfFeature(feature),
-    counts: workCountsOf(context.exposedStore),
-  });
 
   // Everything acquired below is released by destroy, in the reverse order
   const teardown = createTeardown();
@@ -368,6 +335,8 @@ export function createEngine(
   const topmostDeps: Parameters<typeof createTopmostHitTester>[0] = {
     store,
     hitTestService,
+    // The features with companions are given to their providers as they are drawn
+    drawn: drawnIndex,
     unproject,
     // The same bearing-independent tolerance as the HitTestService
     toleranceLngLat: (point) =>
@@ -396,7 +365,8 @@ export function createEngine(
   const displaySnap = createDisplaySnapProviders({
     datasets,
     store,
-    spatialIndex,
+    // The features of the Store are found where they are drawn
+    spatialIndex: drawnIndex,
     snapTargets: context.snapTargets,
     isEnabled: () => snapService.isDatasetsEnabled(),
     // The resolved messages table of this instance (the description of an intersection)
@@ -413,7 +383,8 @@ export function createEngine(
   const customLayer = createCustomLayer({
     map,
     store,
-    spatialIndex,
+    // The features drawn one at a time are those in view where they are drawn
+    spatialIndex: drawnIndex,
     featureStyle,
     selectionConfig: selectionStyle,
     renderingConfig,
@@ -526,6 +497,7 @@ export function createEngine(
     sketches,
     drawn,
     spatialIndex,
+    drawnIndex,
     hitTestService,
     hitTestTopmost,
     getManySelection: () => customLayer.getManySelection(),
@@ -583,6 +555,7 @@ export function createEngine(
     },
     snapService,
     drawn,
+    drawnIndex,
     extensionInput: extensions.input,
   });
 

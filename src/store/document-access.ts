@@ -654,6 +654,8 @@ export interface ShownPoints {
   readonly coordinates: Float64Array;
   /** The ID of point `k` */
   idOf(k: number): string;
+  /** The reference of the row of point `k` (read without its ID) */
+  refOf(k: number): number;
 }
 
 /** The largest marker the points name (see `DocumentBoxes.largestPointMarker`) */

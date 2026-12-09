@@ -80,8 +80,9 @@ export interface SnapContext {
    * The set of feature IDs to exclude (each of them is removed from the candidates
    * entirely)
    *
-   * The features a sketch draws moved (a drag of the selection) go in here, as a set read
-   * when it is asked (no copy of their IDs is made).
+   * The features the move of a drag of the selection of this client draws moved go in here
+   * (`DrawnShapes.draggedHere`), as a set read when it is asked (no copy of their IDs is made);
+   * the features the sketch of another program moves are candidates where they are drawn.
    * A feature being moved travels with the cursor, so snapping to itself would repeat
    * "pull the cursor back to its own position -> shift again by the grab offset on
    * the next frame" and the view would oscillate. The reason for excluding them is
@@ -92,10 +93,10 @@ export interface SnapContext {
   /** The vertex to exclude (the vertex being dragged itself) */
   excludeVertex?: SnapExcludeVertex;
   /**
-   * The shapes as they are drawn: the candidates of the features of the Store are read from the
-   * features as they are drawn (`over`: a sketch of vertices places some vertices elsewhere), and
-   * the features drawn with vertices placed (`placed`) are read wherever the spatial index of the
-   * document has them. When omitted, the features are read as the Store holds them
+   * The features as they are drawn: the candidates of the features of the Store are read as they
+   * are drawn (a feature the patch of a sketch hides is none), from the index of the shapes as they
+   * are drawn the service is given, which finds them where they are drawn. When omitted, the
+   * features are read as the Store holds them
    */
   drawn?: SnapDrawnShapes;
   /**
@@ -124,10 +125,11 @@ export interface SnapContext {
  * @internal
  */
 export interface SnapDrawnShapes {
-  /** A feature as it is drawn (the same object when no sketch draws it otherwise) */
-  over(feature: Feature): Feature;
-  /** The features drawn with vertices placed, which the spatial index may not find there */
-  placed(): Iterable<string>;
+  /**
+   * A feature as it is drawn (`DrawnIndex.feature`): undefined for none, and for one hidden by
+   * itself or by the patch of a sketch
+   */
+  feature(id: string): Feature | undefined;
 }
 
 /**
@@ -392,6 +394,17 @@ export interface SnapService {
    * @param ctx The context of snapping
    */
   resolve(lngLat: SnapLngLat, point: ScreenPoint, ctx: SnapContext): SnapResult;
+
+  /**
+   * Where a coordinate snaps to, as `resolve` finds it, without the result being kept: the mark of
+   * the snap and `snap.changed` stay as they are (what `ctx.snap` asks). The service
+   * `createSnapService` makes always has it
+   *
+   * @param lngLat The input coordinate
+   * @param point The screen coordinate of the input coordinate
+   * @param ctx The context of snapping
+   */
+  query?(lngLat: SnapLngLat, point: ScreenPoint, ctx: SnapContext): SnapResult;
 
   /**
    * Registers a provider

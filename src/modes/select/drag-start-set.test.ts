@@ -9,8 +9,8 @@
  * changes that may change the rows of a drag (made through the instance, and in a transaction of
  * the source `'remote'`), every drag of the selection (a move, a resize, a rotation) and every time
  * of the change (before the first move of the pointer, between two moves). After each move, the
- * features drawn moved (`isMoving`) are the features of the last `featureIds`; once it is let go
- * of, the features the changes of its operation updated are those of the `featureIds` of
+ * features drawn moved (`drawsElsewhere`) are the features of the last `featureIds`; once it is
+ * let go of, the features the changes of its operation updated are those of the `featureIds` of
  * drag.ended (none, when it was given up). A feature created meanwhile is none of them; a feature
  * hidden is all of them.
  */
@@ -128,7 +128,7 @@ async function run(
       for (const id of documentChange.features.updated.iterate()) written.add(id);
     });
     const everyId = (): string[] => draw.features.list().map((feature) => feature.id);
-    const moving = (): string[] => everyId().filter((id) => engine.drawn.isMoving(id));
+    const moving = (): string[] => everyId().filter((id) => engine.drawn.drawsElsewhere(id));
 
     const [from, ...moves] = DRAGS[drag];
     const pointer = createSyntheticDrag(engine);

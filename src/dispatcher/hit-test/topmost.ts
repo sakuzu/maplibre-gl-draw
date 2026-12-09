@@ -92,6 +92,12 @@ export interface TopmostHitTestDeps {
   store: HitTestDocument & CompanionDocument;
   /** The candidate narrowing and the precise test on the Store side */
   hitTestService: HitTestService;
+  /**
+   * The features as they are drawn: the features with companions are given to the companion hits
+   * as they are drawn (one the patch of a sketch hides is not). As the document holds them when it
+   * is omitted
+   */
+  drawn?: Pick<import('../../view/sketch/drawn-hits.js').DrawnIndex, 'feature'>;
   /** From screen coordinates to geographic coordinates */
   unproject: UnprojectFunction;
   /**
@@ -197,6 +203,24 @@ export function createTopmostHitTester(deps: TopmostHitTestDeps): HitTestTopmost
     return companion ? { kind: 'companion', companion } : null;
   };
 
+  /**
+   * The features with companions as they are drawn (the same map when none is drawn otherwise),
+   * those the patch of a sketch hides left out
+   */
+  const drawnHolders = (holders: ReadonlyMap<string, Feature>): ReadonlyMap<string, Feature> => {
+    const { drawn } = deps;
+    if (!drawn) return holders;
+    let out: Map<string, Feature> | null = null;
+    for (const [id, holder] of holders) {
+      const shown = drawn.feature(id);
+      if (shown === holder) continue;
+      out ??= new Map(holders);
+      if (shown) out.set(id, shown);
+      else out.delete(id);
+    }
+    return out ?? holders;
+  };
+
   /** The features of the Store hit at a point, by their IDs (the spatial index is asked once) */
   const storeHitsAt = (point: ScreenPoint): Map<string, Feature> =>
     new Map(
@@ -208,8 +232,9 @@ export function createTopmostHitTester(deps: TopmostHitTestDeps): HitTestTopmost
   return (point) => {
     const companion = companionContext(point);
     // The features of the document that have companions (the providers are asked of a feature
-    // when it changes, not here), only when a companion can be hit
-    const holders = companion && deps.companions ? deps.companions.holdersIn(store) : null;
+    // when it changes, not here), only when a companion can be hit, as they are drawn
+    const holders =
+      companion && deps.companions ? drawnHolders(deps.companions.holdersIn(store)) : null;
 
     // On a map with no dataset at all (none is visible), the cost is kept the same as
     // the conventional path. The spatial index is queried only once as well.

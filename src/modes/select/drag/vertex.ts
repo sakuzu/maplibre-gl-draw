@@ -186,7 +186,7 @@ function placesOf(
  * What a drag of vertices reads and writes with: the document, the patches, and the shapes as they
  * are drawn (whether another sketch moves the feature as it is drawn, when a midpoint starts)
  */
-type VertexDragDeps = Pick<EngineModeContext, 'store' | 'patches' | 'drawn'>;
+type VertexDragDeps = Pick<EngineModeContext, 'store' | 'patches' | 'drawn' | 'sketches'>;
 
 /**
  * A drag of vertices, or of a midpoint (the vertex it adds)
@@ -490,7 +490,7 @@ export function startMidpointDrag(
   if (!first || !last) return null;
   // The point pressed is where the feature is drawn: where another sketch moves it, the vertex
   // starts on the segment as the document holds it, and is drawn moved with it
-  const start: [number, number] = deps.drawn.isMoving(featureId)
+  const start: [number, number] = deps.sketches.transformOf(featureId)
     ? [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2]
     : pressed;
   const added = placeVertices(feature.geometry, [{ vertex: before, position: start, added: true }]);

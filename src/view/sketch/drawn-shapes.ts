@@ -15,15 +15,15 @@
  * its shape), so that the shape drawn while a drag goes on is the shape written when it is let go
  * of: a field is drawn with its value after when the write would write it, and a feature the
  * write would leave as it is (a value after that is not a finite number, or a feature locked by
- * itself, by its group or by its layer) is drawn as the document holds it. Whether a feature a
- * sketch names is drawn moved (`isMoving`: a move is applied to it, not written yet, nor locked)
- * is answered here and nowhere else: snapping leaves those features out by it. A feature a sketch
- * of vertices names is drawn with the geometry the document holds, its vertices placed as the
+ * itself, by its group or by its layer) is drawn as the document holds it. A feature a sketch of
+ * vertices names is drawn with the geometry the document holds, its vertices placed as the
  * placements say (`shared/utils/vertex-placements.ts`, the rules the drag of the vertices writes
- * them with), and as the document holds it when it is locked; it is drawn moved only when a move
- * is applied to it too (`isMoving`), so snapping keeps a feature with vertices placed alone, its
- * vertices and its edges read where they are drawn (`placed` names the features vertices are
- * placed on, which the spatial index of the document may not find where they are drawn). A
+ * them with), and as the document holds it when it is locked. Whether a sketch draws a feature
+ * elsewhere, or in another shape (`drawsElsewhere`: a move, vertices placed or a patch of its
+ * shape applied to it, not written yet, nor locked), and whether a patch hides it (`hidesRow`), is
+ * answered here and nowhere else: what hits the features where they are drawn reads them so
+ * (`drawn-hits.ts`). The features that move with the pointer of a drag of this client
+ * (`draggedHere`) are answered here too: snapping leaves them out. A
  * feature named by sketches of several kinds is drawn with one of each kind, applied in the order
  * of `sketch-kinds.ts` (the patch, the vertices placed, the move), its looks put in that order
  * too; a locked feature takes none of them. The locks are read
@@ -91,12 +91,27 @@ export interface DrawnShapes {
   /** A feature as it is drawn (the same object when no sketch moves it) */
   over<F extends Feature | undefined>(feature: F): F;
   /**
-   * Whether a sketch draws a feature moved: a sketch names it, its write did not write it, and it
-   * is not locked
+   * Whether a sketch draws a feature elsewhere, or in another shape: the sketches applied to it
+   * hold a move, vertices placed, or a patch that changes its shape (one that writes its geometry,
+   * or a field its type gives to the computation of moves, such as the radius of a circle); false
+   * for a locked feature, and for a kind whose write wrote it. What hits a feature where it is
+   * drawn reads it where it is drawn when this is true, and where the document holds it otherwise
    */
-  isMoving(id: string): boolean;
-  /** The features a sketch draws moved (`isMoving`), read as a set when it is asked */
-  readonly moving: ReadonlySet<string>;
+  drawsElsewhere(id: string): boolean;
+  /** Whether a sketch draws the feature of a row elsewhere (`drawsElsewhere`), without an ID read */
+  drawsElsewhereRow(ref: number): boolean;
+  /**
+   * Whether the patch of a sketch hides the feature of a row (`visible: false`; not for a locked
+   * row), without an ID read
+   */
+  hidesRow(ref: number): boolean;
+  /**
+   * The features the move of a sketch a drag of the select mode of this client added is applied to
+   * (not locked, not written yet): the features that move with the pointer, which snapping leaves
+   * out. Asked by the reference of the row of an ID, its rows read without an ID read; listed from
+   * the targets of those sketches (`Sketches.dragTransformTargets`)
+   */
+  readonly draggedHere: ReadonlySet<string>;
   /**
    * Whether a sketch other than that of a drag of the select mode that goes on draws a feature with
    * a geometry its patch gives (not written, not locked): the vertices of the feature are not named
@@ -104,12 +119,6 @@ export interface DrawnShapes {
    * none of them
    */
   givesGeometry(id: string): boolean;
-  /**
-   * The features a sketch of vertices draws with vertices placed (not written, not locked), each
-   * once, read when they are iterated: where they are drawn, the spatial index of the document
-   * may not find them
-   */
-  placed(): Iterable<string>;
   /**
    * Tells `listener` the targets whose drawing a sketch or a lock changed, what of them may have
    * changed, and whether their shapes may have changed (the number of their positions)
@@ -318,18 +327,42 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return edit && !isFeatureLocked(feature) ? edit : null;
   };
 
-  /** Whether a sketch draws a feature with vertices placed (vertices placed are applied to it) */
-  const isPlaced = (id: string): boolean => {
-    if (sketches.empty || !sketches.placesOf(id)) return false;
-    const ref = rowOf(id);
-    return ref === undefined || !isRowLocked(ref);
+  /**
+   * Whether a patch changes the shape of its feature: it writes its geometry, or a field the type
+   * of the feature gives to the computation of moves
+   */
+  const reshapedBy = ({ featureId, patch }: { featureId: string; patch: FeaturePatch }) => {
+    if (patch.geometry !== undefined) return true;
+    const given = patch.properties as Record<string, unknown> | undefined;
+    if (!given) return false;
+    const type = deps.featureOf(featureId)?.type;
+    return type !== undefined && fieldsOf(type, featureId).keys.some((key) => key in given);
   };
 
-  /** Whether a sketch draws a feature moved (a move is applied to it) */
-  const isMoving = (id: string): boolean => {
-    if (sketches.empty || !sketches.transformOf(id)) return false;
+  /** Whether a sketch draws the feature of a row elsewhere, or in another shape */
+  const drawsElsewhereRow = (ref: number): boolean => {
+    if (sketches.empty) return false;
+    const { update, transform, places } = sketches.atRow(ref);
+    if (!transform && !places && !(update && reshapedBy(update))) return false;
+    return !isRowLocked(ref);
+  };
+
+  /** Whether the patch of a sketch hides the feature of a row */
+  const hidesRow = (ref: number): boolean =>
+    sketches.states && sketches.atRow(ref).update?.patch.visible === false && !isRowLocked(ref);
+
+  /** Whether a sketch draws a feature elsewhere, or in another shape */
+  const drawsElsewhere = (id: string): boolean => {
+    if (sketches.empty) return false;
     const ref = rowOf(id);
-    return ref === undefined || !isRowLocked(ref);
+    return ref !== undefined && drawsElsewhereRow(ref);
+  };
+
+  /** Whether the move of a sketch of a drag of this client is applied to a feature */
+  const isDraggedHere = (id: string): boolean => {
+    if (sketches.empty) return false;
+    const ref = rowOf(id);
+    return ref !== undefined && sketches.atRow(ref).dragged && !isRowLocked(ref);
   };
 
   /** Whether a sketch other than that of a drag that goes on draws a feature with a geometry */
@@ -475,14 +508,9 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return out;
   };
 
-  /** The features the sketches name that are drawn moved, each once */
-  function* drawnTargets(): IterableIterator<string> {
-    for (const id of sketches.targets()) if (isMoving(id)) yield id;
-  }
-
-  /** The features the sketches of vertices name that are drawn with vertices placed, each once */
-  function* placedTargets(): IterableIterator<string> {
-    for (const id of sketches.placedTargets()) if (isPlaced(id)) yield id;
+  /** The features the move of a sketch of a drag of this client is applied to, each once */
+  function* draggedTargets(): IterableIterator<string> {
+    for (const id of sketches.dragTransformTargets().iterate()) if (isDraggedHere(id)) yield id;
   }
 
   /** A feature as it is drawn (the same object when no sketch draws it otherwise) */
@@ -668,9 +696,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     over,
     subscribe,
     readChange,
-    isMoving,
+    drawsElsewhere,
+    drawsElsewhereRow,
+    hidesRow,
     givesGeometry,
-    moving: setView(isMoving, drawnTargets),
-    placed: () => ({ [Symbol.iterator]: placedTargets }),
+    draggedHere: setView(isDraggedHere, draggedTargets),
   };
 }

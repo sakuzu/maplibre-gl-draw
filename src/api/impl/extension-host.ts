@@ -20,6 +20,7 @@ import type { MouseNormalizedEvent } from '../../dispatcher/types.js';
 import type { BBox } from '../../geometry/types.js';
 import type { PluginInteractions } from '../../modes/handler.js';
 import type { ModeManager } from '../../modes/manager.js';
+import { snapContextOf } from '../../snapping/snap-context.js';
 import type { BoundingBox, Feature as StoredFeature } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../../view/feature-companion.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
@@ -284,11 +285,17 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       const lngLat = unproject(point);
       const handler = modeManager.getHandler();
       const prefer = handler?.getSnapPreference?.() ?? undefined;
-      return context.snapService.resolve({ lng: lngLat.lng, lat: lngLat.lat }, point, {
-        zoom: map.getZoom(),
-        modifiers: { shift: false, ctrl: false, alt: false, meta: false },
-        ...(prefer && { preferFeature: prefer }),
-      });
+      // The context the pointer snaps with: the features read as they are drawn, and those that
+      // move with a drag of this client left out
+      const snap = snapContextOf(
+        { store, drawn: context.drawn, drawnIndex: context.drawnIndex },
+        {
+          zoom: map.getZoom(),
+          modifiers: { shift: false, ctrl: false, alt: false, meta: false },
+          ...(prefer && { preferFeature: prefer }),
+        },
+      );
+      return context.snapService.resolve({ lng: lngLat.lng, lat: lngLat.lat }, point, snap);
     },
     listTraceRows(bbox: BBox) {
       return deps.listTraceRows({ minX: bbox[0], minY: bbox[1], maxX: bbox[2], maxY: bbox[3] });

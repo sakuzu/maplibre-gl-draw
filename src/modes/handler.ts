@@ -135,17 +135,21 @@ export interface EngineModeContext {
   /**
    * The features as they are drawn, with the sketches applied: a drag of a handle gives the
    * feature drawn so to the extension that makes its patch; a drag of a midpoint starts on the
-   * segment as the document holds it on a feature another sketch moves (`isMoving`); no drag of
-   * vertices takes a feature another sketch gives a geometry to (`givesGeometry`)
+   * segment as the document holds it on a feature another sketch moves (the sketches applied to
+   * it, `sketches`); no drag of vertices takes a feature another sketch gives a geometry to
+   * (`givesGeometry`)
    */
-  drawn: Pick<
-    import('../view/sketch/drawn-shapes.js').DrawnShapes,
-    'over' | 'isMoving' | 'givesGeometry'
-  >;
+  drawn: Pick<import('../view/sketch/drawn-shapes.js').DrawnShapes, 'over' | 'givesGeometry'>;
   /**
-   * The queries of the spatial index (it is derived from the Store, so a mode only reads it)
+   * The queries of the spatial index of the document (it is derived from the Store, so a mode only
+   * reads it): what reads the document, such as the shared vertices of a drag of vertices
    */
   spatialIndex: import('../store/spatial/spatial-index.js').SpatialQuery;
+  /**
+   * The index of the shapes as they are drawn: the box selection finds the features where they are
+   * drawn in it. The index of the document is read when it is left out
+   */
+  drawnIndex?: import('../view/sketch/drawn-hits.js').DrawnIndex;
   /** The hit test of the features of the Store alone */
   hitTestService: import('../dispatcher/hit-test/service.js').HitTestService;
   /**

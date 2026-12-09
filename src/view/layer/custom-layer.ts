@@ -110,6 +110,11 @@ export interface CustomLayerDeps {
    * they are those of a built-in Store
    */
   store: DocumentAccess & CompanionDocument & Partial<DocumentTables>;
+  /**
+   * The index the features drawn one at a time are found in, in view: in an instance, the index of
+   * the shapes as they are drawn (`sketch/drawn-hits.ts`), so that a feature a sketch moves into the
+   * view from outside it is drawn
+   */
   spatialIndex: SpatialIndex;
   featureStyle: FeatureStyleConfig;
   selectionConfig: SelectionUIConfig;

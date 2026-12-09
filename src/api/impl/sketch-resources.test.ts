@@ -942,7 +942,7 @@ describe('a sketch over a locked feature', () => {
           const drawn = draw.rendered.get('a');
           expect(drawn, 'drawn, not hidden').toBeDefined();
           expect(drawn).toEqual(draw.features.get('a'));
-          expect(engine.drawn.isMoving('a')).toBe(false);
+          expect(engine.drawn.drawsElsewhere('a')).toBe(false);
         });
       }
     }

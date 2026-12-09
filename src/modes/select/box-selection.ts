@@ -8,16 +8,21 @@
  */
 
 import type { IdSet } from '../../api/model.js';
+import { boxRects } from '../../shared/utils/box-rects.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import type { DocumentAccess, DocumentBoxes, DocumentTables } from '../../store/document-access.js';
 import type { BoxSelection, Coordinate, Feature } from '../../store/types.js';
 import type { EngineModeContext } from '../handler.js';
 
+// The rectangles of a box across the antimeridian are worked out in shared/ (the shapes as they
+// are drawn split the boxes they write back so too); re-exported here for the existing imports
+export { boxRects };
+
 /**
  * Detect the features inside the box
  *
- * First the candidates are obtained quickly through the spatial index of the Store (the boxes
- * of its rows), and then a precise inside-the-box test is performed. The features taken are
+ * First the candidates are obtained quickly through the index of the shapes as they are drawn,
+ * and then a precise inside-the-box test is performed. The features taken are
  * listed in stacking order, from the back.
  */
 export function queryFeaturesInBox(
@@ -31,25 +36,30 @@ export function queryFeaturesInBox(
  * The features inside the box, as a set of their rows, in stacking order from the back: what
  * the box selects, read without an array of their IDs
  *
- * The candidates come from the spatial index of the Store (the boxes of its rows). As with the
- * click hit test (HitTestService.hitTestAll), hidden or locked features, those of a hidden or
- * locked layer or group, and what this client hides are not taken: the layer reads that from the
- * rows, without the features being made. A row whose box lies wholly inside the box is taken
- * without its feature being made, when its type is tested by a built-in test (whose answer is
- * then yes: it meets the box, or its center is in it); a row on the edge of the box, and a row of
- * a type whose test is an extension's (its `boxSelect`), is tested on its feature.
+ * The candidates come from the index of the shapes as they are drawn (`drawnIndex`; the spatial
+ * index of the Store when it is omitted), so that a feature a sketch draws elsewhere is selected
+ * where it is drawn. As with the click hit test (HitTestService.hitTestAll), hidden or locked
+ * features, those of a hidden or locked layer or group, and what this client hides are not taken:
+ * the layer reads that from the rows, without the features being made. A row whose box lies wholly
+ * inside the box is taken without its feature being made, when its type is tested by a built-in
+ * test (whose answer is then yes: it meets the box, or its center is in it), and no sketch draws it
+ * elsewhere or hides it; a row on the edge of the box, a row of a type whose test is an extension's
+ * (its `boxSelect`), and a row a sketch draws elsewhere, is tested on its feature as it is drawn (a
+ * feature the patch of a sketch hides is not taken).
  */
 export function selectFeaturesInBox(boxSelection: BoxSelection, context: EngineModeContext): IdSet {
-  const { spatialIndex, boxSelectionRegistry } = context;
+  const { boxSelectionRegistry } = context;
+  const index = context.drawnIndex ?? context.spatialIndex;
+  const drawn = context.drawnIndex;
   const store = context.store as DocumentAccess &
     Pick<DocumentBoxes, 'listSelectableRows'> &
     Pick<DocumentTables, 'getTables'>;
   const rects = boxRects(boxSelection.startPoint, boxSelection.endPoint);
 
-  // The candidates of the spatial index, from each part of a box that crosses the antimeridian
-  // (the layer takes each once)
+  // The candidates of the index, from each part of a box that crosses the antimeridian (the layer
+  // takes each once)
   const candidateIds = (function* () {
-    for (const rect of rects) yield* spatialIndex.findInBounds(rect);
+    for (const rect of rects) yield* index.findInBounds(rect);
   })();
   const rows = store.listSelectableRows(candidateIds, rects, (type) =>
     isBuiltInTest(boxSelectionRegistry.get(type)),
@@ -60,12 +70,13 @@ export function selectFeaturesInBox(boxSelection: BoxSelection, context: EngineM
   let count = 0;
   for (let i = 0; i < rows.refs.length; i++) {
     const ref = rows.refs[i];
-    if (rows.inside[i] === 1) {
+    // The box of the row is the one the document holds: not where a sketch draws it elsewhere
+    if (rows.inside[i] === 1 && !(drawn?.drawsElsewhereRow(ref) || drawn?.hidesRow(ref))) {
       taken[count++] = ref;
       continue;
     }
     const id = tables.getRowId(ref);
-    const feature = id === undefined ? undefined : store.getFeature(id);
+    const feature = id === undefined ? undefined : drawn ? drawn.feature(id) : store.getFeature(id);
     if (!feature) continue;
     if (rects.some((rect) => isFeatureInBox(feature, rect, boxSelectionRegistry))) {
       taken[count++] = ref;
@@ -82,41 +93,6 @@ export function selectFeaturesInBox(boxSelection: BoxSelection, context: EngineM
  */
 function isBuiltInTest(strategy: object | undefined): boolean {
   return strategy !== undefined && Object.getPrototypeOf(strategy) !== Object.prototype;
-}
-
-type Rect = { minX: number; minY: number; maxX: number; maxY: number };
-
-/**
- * The rectangles, in longitudes within [-180, 180], that a box drawn on the screen covers
- *
- * The corners come from the map unprojected as they are, so a box drawn across the
- * antimeridian has a longitude beyond ±180 at one side. It is brought back into [-180, 180]
- * and split at the line into two rectangles, and the box as drawn is kept as well; a box as
- * wide as the world covers every longitude.
- */
-export function boxRects(start: Coordinate, end: Coordinate): Rect[] {
-  const minY = Math.min(start[1], end[1]);
-  const maxY = Math.max(start[1], end[1]);
-  let minX = Math.min(start[0], end[0]);
-  let maxX = Math.max(start[0], end[0]);
-
-  if (maxX - minX >= 360) return [{ minX: -180, minY, maxX: 180, maxY }];
-
-  // Features whose coordinates were stored beyond ±180 are still found by the box as drawn
-  const drawn: Rect = { minX, minY, maxX, maxY };
-
-  // Shift whole turns so that the west side is within [-180, 180)
-  const turns = Math.floor((minX + 180) / 360);
-  minX -= turns * 360;
-  maxX -= turns * 360;
-  const parts: Rect[] =
-    maxX <= 180
-      ? [{ minX, minY, maxX, maxY }]
-      : [
-          { minX, minY, maxX: 180, maxY },
-          { minX: -180, minY, maxX: maxX - 360, maxY },
-        ];
-  return turns === 0 && parts.length === 1 ? parts : [...parts, drawn];
 }
 
 /**

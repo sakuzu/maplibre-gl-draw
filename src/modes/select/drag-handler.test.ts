@@ -832,7 +832,7 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     handler.updateDrag(dragEvent(3, 4, [0, 0]));
 
     expect(store.getDragState()).toEqual({ operation: 'move' });
-    expect([...parts.drawn.moving].sort()).toEqual(['f1', 'f2']);
+    expect([...parts.drawn.draggedHere].sort()).toEqual(['f1', 'f2']);
 
     handler.endDrag(context);
     expect(store.getDragState()).toBeNull();

@@ -28,7 +28,8 @@ import type { DisplayInteractions } from '../dataset/interaction.js';
 import type { EngineModeContext, EngineModeHandler, SnapInputKind } from '../modes/handler.js';
 import type { ModeManager } from '../modes/manager.js';
 import { nearestLongitude, wrapLongitude } from '../shared/math/longitude.js';
-import type { SnapContext, SnapResult, SnapService } from '../snapping/types.js';
+import { snapContextOf } from '../snapping/snap-context.js';
+import type { SnapContext, SnapDrawnShapes, SnapResult, SnapService } from '../snapping/types.js';
 import type { Coordinate, TentativeState } from '../store/types.js';
 import type { DrawnShapes } from '../view/sketch/drawn-shapes.js';
 import type { InputNormalizer } from './normalizer.js';
@@ -115,11 +116,15 @@ export interface InputRouterDeps {
    */
   snapService?: SnapService;
   /**
-   * The shapes as they are drawn: the features a sketch draws moved are left out of the
-   * snapping candidates, and the others are candidates as they are drawn (with the vertices a
-   * sketch places where it places them). When omitted, the candidates are read from the Store
+   * The shapes as they are drawn: the features that move with the pointer of a drag of this client
+   * (`draggedHere`) are left out of the snapping candidates. None is left out when it is omitted
    */
-  drawn?: Pick<DrawnShapes, 'moving' | 'over' | 'placed'>;
+  drawn?: Pick<DrawnShapes, 'draggedHere'>;
+  /**
+   * The features as they are drawn, which the snapping candidates are read as (the snapping service
+   * finds them where they are drawn). When omitted, the candidates are read from the Store
+   */
+  drawnIndex?: SnapDrawnShapes;
   /**
    * The input of the extensions: the receivers of the plugins, called before everything else,
    * and the modes written to the extension contract. When omitted, only the modes of the
@@ -261,50 +266,20 @@ export function createInputRouter(deps: InputRouterDeps): InputRouter {
   let pointerHeld = false;
 
   /**
-   * Builds the snapping context
-   *
-   * While a vertex / midpoint is being dragged, the grabbed vertex itself is
-   * excluded (the other vertices of the same feature stay as candidates so that a
-   * ring can be closed). The exclusion can be derived from the drag state of the
-   * Store, so no modification is needed on the select mode side.
-   *
-   * The candidates are read from the shapes as they are drawn: a feature whose vertices a sketch
-   * places (a drag of vertices) is a candidate with its vertices and its edges where they are
-   * drawn, so that a vertex snaps to the edges of its own feature as they are moved.
-   *
-   * While a sketch draws features moved (a drag of the selection), those features are
-   * excluded whole, as the shapes as they are drawn answer it (a locked feature of the
-   * selection does not move, and stays a candidate). A feature being moved travels with the
-   * cursor, so if it stayed a candidate it would always sit inside the tolerance, the cursor
-   * would be pulled back to its own position, and it would repeat "drift every frame by the
-   * offset from when it was grabbed, then leave the tolerance and catch up all at once" (which
-   * looks like a vibration). It is the same reasoning as excludeVertex for a vertex drag,
-   * except that the unit that is removed is the whole feature. No set of their IDs is made:
-   * the set given is read as it is asked.
-   *
-   * The feature to prefer when candidates tie is read from the current mode (a
+   * Builds the snapping context, as `ctx.snap` builds it (`snapping/snap-context.ts`): the vertex
+   * grabbed and the features that move with a drag of this client left out, the candidates read
+   * as they are drawn. The feature to prefer when candidates tie is read from the current mode (a
    * drawing mode returns the boundary it started tracing).
    */
   function buildSnapContext(modifiers: ModifierKeys): SnapContext {
-    const dragState = context.store.getDragState();
-    const isVertexDrag = dragState?.operation === 'vertex' || dragState?.operation === 'midpoint';
-    const excludeVertex =
-      isVertexDrag && dragState?.activeFeatureId && dragState.activeVertex
-        ? { featureId: dragState.activeFeatureId, vertex: dragState.activeVertex }
-        : undefined;
-
-    const excludeFeatureIds = drawn?.moving;
-
-    const preferFeature = modeManager.getHandler()?.getSnapPreference?.() ?? undefined;
-
-    return {
-      zoom: map.getZoom(),
-      excludeVertex,
-      excludeFeatureIds,
-      drawn,
-      preferFeature,
-      modifiers,
-    };
+    return snapContextOf(
+      { store: context.store, drawn, drawnIndex: deps.drawnIndex },
+      {
+        zoom: map.getZoom(),
+        modifiers,
+        preferFeature: modeManager.getHandler()?.getSnapPreference?.() ?? undefined,
+      },
+    );
   }
 
   /**
