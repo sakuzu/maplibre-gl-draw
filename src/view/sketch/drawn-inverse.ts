@@ -11,8 +11,10 @@
  * latitudes, so its inverse is not one of its operations. The inverse of a position starts from
  * the opposite operation (a move from `to` back to `from`, a rotation by the opposite angle about
  * the same center, a scaling by the inverse factors about the same center), and is then corrected
- * by the computation itself: the position is moved, and the difference between where it lands and
- * the position given is added to it, three times. Its error is then that of the floating point.
+ * by the computation itself, three times: the position is moved, where it lands is taken back by
+ * the opposite operation, and the difference between that and the start is added to it. The
+ * difference is taken back by the opposite, and not as it is, so that the correction does not grow
+ * with the factors of a scaling or the angle of a rotation.
  *
  * A box is written back by its outline: points along its four sides, each written back, and the
  * ring they make (`InverseRegion`). The ring is followed across the ±180 degree meridian (each
@@ -130,12 +132,16 @@ export function inversePositions(
   positions: Float64Array,
   uniform: boolean,
 ): Float64Array {
-  const back = movedPositions(oppositeOf(operation), positions, uniform);
+  const opposite = oppositeOf(operation);
+  const start = movedPositions(opposite, positions, uniform);
+  const back = start.slice();
   for (let pass = 0; pass < CORRECTIONS; pass++) {
-    const moved = movedPositions(operation, back, uniform);
+    // Where the position lands, taken back by the opposite: how far that is from the start is
+    // how far the position is from its inverse, near enough (the opposite is near the inverse)
+    const landed = movedPositions(opposite, movedPositions(operation, back, uniform), uniform);
     for (let i = 0; i < back.length; i += 2) {
-      back[i] += lngDifference(positions[i], moved[i]);
-      back[i + 1] = Math.max(-90, Math.min(90, back[i + 1] + positions[i + 1] - moved[i + 1]));
+      back[i] += lngDifference(start[i], landed[i]);
+      back[i + 1] = Math.max(-90, Math.min(90, back[i + 1] + start[i + 1] - landed[i + 1]));
     }
   }
   return back;
