@@ -66,11 +66,7 @@ export class KeysByRow {
    * @param ids - The set
    * @param refs - The references of the rows of a set of rows (null for another set)
    */
-  deleteIn(
-    kept: Map<string, unknown>,
-    ids: FeatureSet,
-    refs: Int32Array | null,
-  ): void {
+  deleteIn(kept: Map<string, unknown>, ids: FeatureSet, refs: Int32Array | null): void {
     if (kept.size === 0) return;
     if (refs) {
       if (refs.length < kept.size && this.#refOf) {
