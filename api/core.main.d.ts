@@ -2814,9 +2814,9 @@ export interface SketchesCollection {
  *   `features.translate`, `rotate` and `scale` would write them, drawn with the built-in
  *   computation
  * - `placeVertices` puts vertices of features at other positions, or adds vertices to them:
- *   each entry names a feature, one of its vertices and a position. The vertex named is drawn
- *   at the position, or, for an entry `added`, a new vertex is drawn at the position just
- *   before the vertex named
+ *   each entry names a feature, one of its vertices and a position. The vertex named is put at
+ *   the position, or, for an entry `added`, a new vertex is put at the position just before the
+ *   vertex named (positions in the coordinates of the document)
  * - `update` draws one feature with a patch put over it, as `features.update` would write it
  *   (its geometry, its attributes, its look): what a drag of a handle that gives a patch (the
  *   radius handle of a circle, a handle of a feature type or of a handle provider) looks like
@@ -2885,7 +2885,7 @@ export interface VertexPlacement {
      */
     readonly position: Position;
     /**
-     * True for a vertex added (a drag of a midpoint handle): a new vertex is drawn at the position,
+     * True for a vertex added (a drag of a midpoint handle): a new vertex is put at the position,
      * just before `vertex`, and the vertex named stays where it is. False when it is left out
      */
     readonly added?: boolean;
@@ -2908,7 +2908,7 @@ export interface Sketch {
     readonly style?: Readonly<Partial<FeatureStyle>>;
     /**
      * True once the moves it shows are being written: a feature whose geometry is written after
-     * it was marked is drawn as the document holds it (see {@link SketchesCollection})
+     * it was marked is drawn without it (see {@link SketchesCollection})
      */
     readonly isBeingWritten: boolean;
 }
