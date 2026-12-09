@@ -466,7 +466,9 @@ of each sketch that moves them (see below), counted once per target:
   built-in computation moves a small step east and north of each
   position, until the position moved lands within about a micrometer of
   the one asked for; what is left, if anything, widens the region. A
-  scaling whose factors differ from `sizeFactor` is written back twice,
+  query whose outline does not land so within the most corrections, or
+  lands on positions that are not finite, has no region, as near a pole.
+  A scaling whose factors differ from `sizeFactor` is written back twice,
   once for the features that keep their shape. Near a pole, every
   feature the sketch names is a candidate
 
@@ -475,19 +477,37 @@ straight in longitudes and latitudes between the vertices moved. A long
 edge drawn, written back, bends out of the box the document holds the
 feature by, and a circle is drawn about its center moved with its radius
 (times `sizeFactor` under a scaling), which does not follow the move
-exactly either. So the features a sketch moves are put in sizes
+exactly either. An Image is drawn about its position moved, of its size
+in pixels at the zoom it was made at: moved to another latitude, it is
+drawn of another size in meters, and it can leave its box by about half
+its size. So the features a sketch moves are put in sizes
 (`src/view/sketch/drawn-bend.ts`): powers of two of the longest edge the
-box of a feature may hold, or of the radius of a circle, read once from
-the rows of its target without reading an ID (an Image needs no widening,
-and a type with a box calculator has no bound). Each query works out, for
-each size, a bound of how far a feature of it may be from its box, from
-the operation, the query and the region written back; queries the spatial
-index once in the region widened for the largest size, and keeps each
-feature found whose box meets the region widened for its own size. Every
-feature of a size whose bend has no bound (beyond 60 degrees from the
-center of a scaling, beyond 87 degrees of latitude) is a candidate. The
-sizes are counted again when the target changes, and not when the edit
-alone changes.
+box of a feature may hold, of the radius of a circle, or of how far the
+box of an image may reach from its position at any latitude (half its
+width and height in pixels, times its scale, at the zoom it was made at,
+in meters at the equator). They are read once from the rows of its
+target without reading an ID (a type with a box calculator has no
+bound). Each query works out, for each size, a bound of how far a
+feature of it may be from its box, from the operation, the query and the
+region written back; queries the spatial index once in the region
+widened for the largest size, and keeps each feature found whose box
+meets the region widened for its own size. Every feature of a size whose
+bend has no bound (beyond 60 degrees from the center of a scaling, beyond
+87 degrees of latitude) is a candidate.
+
+The sizes are counted again when the target changes, and when the
+spatial index makes the boxes of the types again (the tile size set, a
+calculator registered, an invalidation), and not when the edit alone
+changes. A row the target names that a change creates or updates while
+the sketch is shown (a write that makes a feature much longer, such as a
+vertex another client drags, or a feature created with an ID of a target
+given by IDs) is kept by the sketches, up to 4,096 rows
+(`Sketches.targetRows`), and each query puts it in its size as it is
+then: its size widens the query, so it is found wherever its box is now.
+That costs no ID read but for a row whose size has no bound. Past 4,096
+rows, the sizes are counted again at the next query. Without the rows of
+a built-in Store, which no instance uses, every target is a candidate,
+and each query reads the ID of every target.
 
 So a feature a sketch moved into the query is found, and one it moved
 out is not, at a cost that follows the features near the query and not
