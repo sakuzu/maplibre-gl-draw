@@ -405,11 +405,7 @@ export function createExtensionContext(
     hitTest(point, options) {
       if (isRemoved?.()) return null;
       const at = { x: point[0], y: point[1] };
-      const top = services.hitTestTopmost(at, {
-        ...(options?.tolerancePx !== undefined && { tolerancePx: options.tolerancePx }),
-        ...(options?.excludeIds !== undefined && { excludeIds: options.excludeIds }),
-        ...(options?.datasets !== undefined && { datasets: options.datasets }),
-      });
+      const top = services.hitTestTopmost(at, options);
       return toHit(top, (feature) => services.distanceToFeaturePx(feature, at));
     },
     snap(point) {
