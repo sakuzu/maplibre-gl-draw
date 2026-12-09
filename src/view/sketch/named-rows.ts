@@ -19,6 +19,11 @@ import { RowBits } from '../layer/row-highlights.js';
  * @internal
  */
 export class NamedRows {
+  /**
+   * The references of the rows read from the set of a target given by IDs, as they were given (not
+   * written; null for a set of rows)
+   */
+  readonly refs: Int32Array | null;
   /** The rows read from the set of a target given by IDs (null for a set of rows) */
   readonly #rows: RowBits | null;
   /** Whether a set of rows holds the row of a reference (null for a target given by IDs) */
@@ -49,6 +54,7 @@ export class NamedRows {
     rows: Int32Array | ((ref: number) => boolean),
     without: Int32Array | ((ref: number) => boolean) | null,
   ) {
+    this.refs = typeof rows === 'function' ? null : rows;
     this.#rows = typeof rows === 'function' ? null : new RowBits(rows);
     this.#member = typeof rows === 'function' ? rows : null;
     this.#without = NamedRows.#bitsOf(without);

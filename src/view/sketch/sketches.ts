@@ -293,6 +293,11 @@ interface Entry {
    */
   named: NamedRows | null;
   /**
+   * The references of the rows of its target, read once for the rows it names (`named`), and the
+   * rows named they go with (`Sketches.targetRows`; null until they are asked)
+   */
+  rows: { readonly named: NamedRows; readonly refs: Int32Array } | null;
+  /**
    * How a feature it alone names is drawn, made once (`Sketches.#aloneOf`; null until it is asked,
    * and once the sketch is added again)
    */
@@ -599,6 +604,7 @@ export class Sketches {
         written: new Set(),
         writtenSet: null,
         named: null,
+        rows: null,
         alone: null,
         aloneEdit: null,
       };
@@ -1297,6 +1303,23 @@ export class Sketches {
       return undefined;
     }
     return idSetView(setView(has, list));
+  }
+
+  /**
+   * The references of the rows of the target of a sketch, without an ID read: those read for the
+   * rows it names (`namesRow`) for a target given by IDs, and the rows of its set for a set of rows.
+   * The same object while the rows it names are not read again (its target changed, or a change
+   * replaced the document), however its edit changes; the rows created since and the features it
+   * leaves out are not told (null for no sketch of this ID)
+   */
+  targetRows(id: string): { readonly refs: Int32Array } | null {
+    const entry = this.#entryOf(id);
+    if (!entry) return null;
+    const named = this.#namedOf(entry);
+    if (entry.rows?.named !== named) {
+      entry.rows = { named, refs: named.refs ?? this.#deps.rowsOf(entry.set) };
+    }
+    return entry.rows;
   }
 
   /** Tells `listener` the features whose drawing changed */

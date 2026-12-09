@@ -135,6 +135,16 @@ export class StoreSpatialIndex implements SpatialIndex {
   }
 
   /**
+   * Where the index takes the box of the features of a type from: the box of their positions
+   * (`positions`), the size of an Image or the radius of a Circle (`sized`), or the calculator
+   * registered for the type (`calculator`)
+   */
+  boxSourceOf(type: string): 'positions' | 'sized' | 'calculator' {
+    if (this.#calculators.has(type)) return 'calculator';
+    return SIZED_TYPES.has(type) ? 'sized' : 'positions';
+  }
+
+  /**
    * The box the index gives a feature: that of its type for a type that gives it (its calculator,
    * or the default one), and the box of its positions otherwise
    */
