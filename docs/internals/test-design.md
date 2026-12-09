@@ -259,6 +259,16 @@ maplibre reports, is drawn where maplibre's own circle layer draws it. The
 globe's background layer goes under the layers of the engine
 (`map.getLayersOrder()`), which `map.getStyle()` does not list.
 
+`src/e2e/sketch-pictures.e2e.test.ts` compares the picture of sketches
+added with the public `draw.sketches.add` with the picture of the same
+changes written to the document, on the flat map, the test terrain and
+the globe: every pixel of either picture has one of the same color
+(within 1 level a channel) at most 1 pixel away in the other. The
+scenes are each kind of sketch, the three kinds stacked on one feature
+and added out of the order they are applied in, and looks that overlap
+on the same keys: the `style` of a patch, then the `style` of the
+sketches in the order of their kinds.
+
 All scenarios share one page, because a new page is a new GL context and
 compiling the shaders on software WebGL takes seconds. The run takes
 about ten seconds, so it has its own configuration
@@ -278,7 +288,12 @@ then receives one representative interaction, such as drawing a polygon
 with the toolbar in `get-started` or clicking a row in `datasets`. One
 test checks that the examples and the gallery of the site
 (`docs/examples/catalog.json`) name the same examples. The playground
-has a test of its own (`src/e2e/playground.e2e.test.ts`).
+has a test of its own (`src/e2e/playground.e2e.test.ts`), and so does
+`follow-drag` (`src/e2e/follow-drag.e2e.test.ts`): its labels follow a
+feature the real pointer drags before anything is written and stay
+where it is let go of, and the plaza the sketch of its switch draws
+moved is selected by a click where it is drawn and not by one where
+the document holds it.
 
 ## Guidelines
 
