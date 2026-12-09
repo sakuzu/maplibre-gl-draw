@@ -39,6 +39,18 @@ features, groups, files and layers without writing it.
   `features.getBBox` gives it (the circle of a `Circle`, the picture of an
   `Image`), read without the features being made; null when nothing is
   selected.
+- `draw.sketches` shows features of the document moved, with vertices put
+  elsewhere, or with a patch over them, without writing the document and
+  without a copy of them: `add`, `remove`, `list` and `get`. Extensions
+  draw the drags of other users with it, and the drags of the selection
+  mode are listed in it. Sketches of different kinds that name one
+  feature are stacked in a fixed order (the patch, then the vertices put,
+  then the move), in the coordinates of the document.
+- `draw.rendered` reads features as they are drawn now, with the sketches
+  that name them applied (`get` and `getMany`).
+- `draw.drag.remove` takes features or vertices out of the drag going on,
+  so that an extension leaves a feature another user has taken to that
+  user's drag.
 
 ### Changed in 2.3.0
 
