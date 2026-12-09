@@ -603,7 +603,7 @@ describe('the sizes of the features a sketch moves', () => {
       fn();
       return (instance.storeWork.calls.get('getRowId') ?? 0) - before;
     };
-    return { draw, index, put, away, idReads, made };
+    return { draw, engine, index, put, away, idReads, made };
   }
 
   for (const target of TARGETS) {
@@ -653,6 +653,30 @@ describe('the sizes of the features a sketch moves', () => {
       const reads = scene.idReads(() => scene.away());
       expect(reads, 'the IDs read by a query').toBe(0);
       expect(scene.index.work.sizesCounted).toBe(1);
+    });
+
+    it(`counts the sizes again when the spatial index sizes the images again: ${target}`, () => {
+      const scene = sizedScene(1_000, target);
+      scene.away();
+      // Another tile size: the images take another size, by which their sizes are counted
+      scene.engine.context.spatialIndex.setTileSize(256);
+      scene.away();
+      scene.away();
+      expect(scene.index.work.sizesCounted).toBe(2);
+    });
+
+    it(`counts the sizes again once more rows were written since than are kept: ${target}`, () => {
+      const scene = sizedScene(10_000, target);
+      scene.away();
+      // The 4,096 rows kept, and one more, written at once
+      const patches = scene.made.slice(0, 4_097).map(({ id }) => ({
+        id,
+        patch: { properties: { note: 1 } },
+      }));
+      scene.draw.features.updateMany(patches);
+      scene.away();
+      scene.away();
+      expect(scene.index.work.sizesCounted).toBe(2);
     });
   }
 });
