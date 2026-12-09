@@ -447,11 +447,11 @@ export class SelectModeDragHandler {
         break;
     }
     this.#run(
-      sketchOfTransform(transform, context.transforms, target, (set, without) => {
-        // The rows of the set but those of the features taken out, compared by their references
-        const gone = new Set(store.rowsOfFeatureSet(without));
-        return store.featureSetOfRows(store.rowsOfFeatureSet(set).filter((ref) => !gone.has(ref)));
-      }),
+      sketchOfTransform(transform, context.transforms, target, (set, without) =>
+        // The rows the set was made with but those of the features taken out, compared by their
+        // references: a row of it deleted now is named again once a restore writes it back
+        store.featureSetWithoutRows(set, new Set(store.rowsOfFeatureSet(without))),
+      ),
       hitResult.type === 'move' ? 'feature' : 'handle',
       selection,
       start,
@@ -488,17 +488,15 @@ export class SelectModeDragHandler {
     context: EngineModeContext,
   ): void {
     const { store } = context;
+    // The set it starts with is always a set of rows the document made
+    const holds = store.rowMembershipOf(start.set);
+    if (!holds) throw new Error('A drag starts with a set of rows the document made');
     const running: RunningDrag = {
       part,
       kind,
       selection,
       start: start.set,
-      holds:
-        store.rowMembershipOf(start.set) ??
-        ((ref) => {
-          const id = store.getTables().getRowId(ref);
-          return id !== undefined && store.getTables().getRowRef(id) === ref && start.set.has(id);
-        }),
+      holds,
       runs: [],
       gone: [],
       featureIds: start.set,

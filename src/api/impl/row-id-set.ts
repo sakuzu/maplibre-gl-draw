@@ -211,6 +211,33 @@ export class RowIdSet implements IdSet {
     return Int32Array.from(this.#copied.keys());
   }
 
+  /**
+   * The references the set was made with but those left out, in its order: the rows deleted since
+   * included, whose IDs a set made of them takes from this one (`takeCopiesOf`). Those of the set
+   * as they are when none is left out (not to be written)
+   *
+   * @param leftOut - The references to leave out
+   */
+  refsWithout(leftOut: ReadonlySet<number>): Int32Array {
+    const refs = this.#refs;
+    let count = refs.length;
+    for (const ref of leftOut) if (this.#holds(ref)) count -= 1;
+    if (count === refs.length) return refs;
+    const out = new Int32Array(count);
+    let at = 0;
+    for (let i = 0; i < refs.length; i++) if (!leftOut.has(refs[i])) out[at++] = refs[i];
+    return out;
+  }
+
+  /**
+   * Takes the IDs another set copied of its rows deleted, for the references this set holds: so
+   * that a set made of references of another (`refsWithout`) holds a row of them as that one does,
+   * a row brought back again and a reference taken by another feature never
+   */
+  takeCopiesOf(source: RowIdSet): void {
+    for (const [ref, id] of source.#copied) if (this.#holds(ref)) this.#copy(ref, id);
+  }
+
   /** Whether the set reads the IDs of its rows from these (it was made by their layer) */
   readsFrom(rows: RowIds): boolean {
     return this.#rows === rows;

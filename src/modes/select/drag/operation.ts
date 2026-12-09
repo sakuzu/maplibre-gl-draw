@@ -116,7 +116,8 @@ export type DragLeave =
 
 /**
  * What a drag of the selection reads the features it moves through: the set of a target without
- * some features, made of the references of their rows (no ID read per row)
+ * some features, made of the references of their rows (no ID read per row), which holds a row of
+ * the target deleted again once a restore writes it back, as the target does
  *
  * @internal
  */

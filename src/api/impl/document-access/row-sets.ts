@@ -174,6 +174,21 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
       ? { refs: ids.rowRefs(), copied: ids.copiedIds(), copiedRefs: ids.copiedRefs() }
       : undefined;
 
+  /**
+   * The set of features without the rows of references, in its order: for a set of rows this layer
+   * made, made of the references it was made with (its rows deleted since included, with the IDs
+   * it copied of them), so that it holds a row as that set does, one brought back included; for
+   * another set, of the rows of its features now
+   */
+  const featureSetWithoutRows = (ids: IdSet, leftOut: ReadonlySet<number>): IdSet => {
+    if (!(ids instanceof RowIdSet && ids.readsFrom(rowIds))) {
+      return featureSetOfRows(rowsOfFeatureSet(ids).filter((ref) => !leftOut.has(ref)));
+    }
+    const set = featureSetOfRows(ids.refsWithout(leftOut)) as RowIdSet;
+    set.takeCopiesOf(ids);
+    return set;
+  };
+
   /** For a set of rows this layer made, whether it holds a row by its reference; null otherwise */
   const rowMembershipOf = (ids: IdSet): ((ref: number) => boolean) | null =>
     ids instanceof RowIdSet && ids.readsFrom(rowIds) ? (ref) => ids.holdsRow(ref) : null;
@@ -230,6 +245,7 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     rowsOfFeatureSet,
     rowsOfOwnFeatureSet,
     rowMembershipOf,
+    featureSetWithoutRows,
     featureSetOf,
     featureSetWithout,
   };

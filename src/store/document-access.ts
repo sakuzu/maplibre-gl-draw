@@ -222,6 +222,13 @@ export interface ClientStateAccess {
    * another feature that took the reference of a row of it deleted; null for any other set
    */
   rowMembershipOf(ids: IdSet): ((ref: number) => boolean) | null;
+  /**
+   * The set of features without the rows of references, in its order. For a set of rows this layer
+   * made, it holds the rows that set was made with but those (`rowMembershipOf`): a row of them
+   * deleted is held when a restore writes it back, as that set holds it, and a reference another
+   * feature took never is. For another set, the rows of its features now
+   */
+  featureSetWithoutRows(ids: IdSet, leftOut: ReadonlySet<number>): IdSet;
   /** The IDs of the features being edited */
   getEditingIds(): readonly string[];
   /** Marks features as being edited */

@@ -19,7 +19,8 @@
  * - After a random list of those changes, a restore of a feature deleted among them, the features
  *   a drag changes are those it started with that are there and not locked, as the document says
  * - A feature deleted and restored comes back into the features a drag changes, and the rows of
- *   that set are as many as its IDs
+ *   that set are as many as its IDs; restored after another feature was taken out of the drag, it
+ *   is drawn moved too
  * - A selection of features that goes from layer to layer reads the locks of one run of rows per
  *   layer
  * - A feature created while a row of a drag is deleted reads no lock again, unless it brings a row
@@ -312,6 +313,41 @@ describe('the rows of a drag of the selection', () => {
         const rows = store.rowsOfFeatureSet(featureIds as IdSet);
         expect(rows.length).toBe(featureIds?.count());
         expect(Array.from(rows)).toContain(store.getTables().getRowRef('p1'));
+        drag.end([at[0] + 0.01, at[1]]);
+      } finally {
+        draw.destroy();
+      }
+    });
+  }
+
+  for (const selection of Object.keys(SELECTIONS) as SelectionName[]) {
+    it(`of ${selection} draw moved a feature deleted, then restored after another was taken out`, async () => {
+      const { instance, draw, at, drag } = scene(selection, 40);
+      let now: IdSet | null = null;
+      draw.on('drag.changed', ({ featureIds }) => {
+        now = featureIds;
+      });
+      try {
+        drag.start(at);
+        const values: FeatureValues[] = [];
+        const stop = draw.document.subscribe(
+          (change) => {
+            if (change.previousValues) values.push(change.previousValues);
+          },
+          { previousValues: true },
+        );
+        draw.features.delete('p1');
+        stop();
+        drag.move([at[0] + 0.001, at[1]]);
+        expect(draw.drag.remove(['p2'])).toBe(true);
+        await draw.features.restore(values);
+        drag.move([at[0] + 0.002, at[1]]);
+        const featureIds = now as IdSet | null;
+        // The feature restored is in the features it changes and in what its sketch draws moved
+        expect(featureIds?.has('p1')).toBe(true);
+        expect(featureIds?.has('p2')).toBe(false);
+        expect(instance.engine.drawn.isMoving('p1')).toBe(true);
+        expect(instance.engine.drawn.isMoving('p2')).toBe(false);
         drag.end([at[0] + 0.01, at[1]]);
       } finally {
         draw.destroy();

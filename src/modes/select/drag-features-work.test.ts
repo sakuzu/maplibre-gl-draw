@@ -51,7 +51,12 @@ interface Made {
 function madeDuring(store: InstanceDocument, work: StoreWork, fn: () => void, size = SIZE): Made {
   const spies = (names: readonly string[], on: object = store) =>
     names.map((name) => vi.spyOn(on as Record<string, () => unknown>, name));
-  const sets = spies(['featureSetOfRows', 'featureSetOf', 'shownFeatureSetOf']);
+  const sets = spies([
+    'featureSetOfRows',
+    'featureSetOf',
+    'featureSetWithoutRows',
+    'shownFeatureSetOf',
+  ]);
   const features = spies(['getFeature', 'listFeatures', 'listFeaturesInOrder', 'iterateFeatures']);
   const ids = spies(['listGroupFeatureIds', 'findFeatureIdsInBox']);
   const rowIds = () => work.calls.get('getRowId') ?? 0;

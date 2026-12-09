@@ -119,6 +119,33 @@ describe('RowIdSet', () => {
     expect(set.has('other')).toBe(false);
   });
 
+  it('makes a set without some of its rows that holds a row deleted as it does', () => {
+    const deleted = new Set<number>();
+    const ids = new Map<number, string>();
+    const rows: RowIds = {
+      getRowId: (ref) => ids.get(ref) ?? `r${ref}`,
+      getRowRef: (id) => {
+        if (id === 'other') return ids.get(7) === 'other' ? 7 : undefined;
+        return rowsOf(deleted).getRowRef(id);
+      },
+    };
+    const set = new RowIdSet(rows, Int32Array.of(5, 6, 7, 8));
+    deleted.add(6);
+    deleted.add(7);
+    set.rowsDeleted([Int32Array.of(6, 7)], 2);
+    const without = new RowIdSet(rows, set.refsWithout(new Set([8])));
+    without.takeCopiesOf(set);
+    expect(Array.from(without.rowRefs())).toEqual([5]);
+    // 6 restored with its reference and its ID; the reference of 7 taken by another feature
+    deleted.delete(6);
+    deleted.delete(7);
+    ids.set(7, 'other');
+    expect(Array.from(without.rowRefs())).toEqual([5, 6]);
+    expect([5, 6, 7, 8].map((ref) => without.holdsRow(ref))).toEqual([true, true, false, false]);
+    expect(without.has('r7')).toBe(true);
+    expect(without.has('other')).toBe(false);
+  });
+
   it('holds its rows by their references alone', () => {
     const deleted = new Set<number>();
     const set = new RowIdSet(rowsOf(deleted), Int32Array.of(5, 6, 7));
