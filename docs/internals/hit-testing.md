@@ -447,8 +447,9 @@ index of the document holds them where the document holds them. Hit
 testing, box selection, snapping and the viewport filter of the features
 drawn one at a time therefore read the index of the shapes as they are
 drawn (`createDrawnIndex` in `src/view/sketch/drawn-hits.ts`) in place of
-the spatial index. It keeps no state, and answers each query from the
-spatial index of the document, each feature once:
+the spatial index. It answers each query from the spatial index of the
+document, each feature once. What it keeps is the sizes of the features
+of each sketch that moves them (see below), counted once per target:
 
 - The IDs the spatial index finds, but those a sketch draws elsewhere or
   in another shape (`drawsElsewhereRow`) and those the patch of a sketch
@@ -461,11 +462,32 @@ spatial index of the document, each feature once:
   the query written back by the inverse of its move
   (`src/view/sketch/drawn-inverse.ts`), when the sketch is the move
   applied to them and their box meets the region written back. The
-  inverse starts from the opposite operation and is corrected by the
-  built-in computation three times. A scaling whose factors differ from
-  `sizeFactor` is written back twice, once for the features that keep
-  their shape. Near a pole, every feature the sketch names is a
-  candidate
+  inverse starts from the opposite operation and is corrected by how the
+  built-in computation moves a small step east and north of each
+  position, until the position moved lands within about a micrometer of
+  the one asked for; what is left, if anything, widens the region. A
+  scaling whose factors differ from `sizeFactor` is written back twice,
+  once for the features that keep their shape. Near a pole, every
+  feature the sketch names is a candidate
+
+The built-in computation moves the vertices alone, and the edges are drawn
+straight in longitudes and latitudes between the vertices moved. A long
+edge drawn, written back, bends out of the box the document holds the
+feature by, and a circle is drawn about its center moved with its radius
+(times `sizeFactor` under a scaling), which does not follow the move
+exactly either. So the features a sketch moves are put in sizes
+(`src/view/sketch/drawn-bend.ts`): powers of two of the longest edge the
+box of a feature may hold, or of the radius of a circle, read once from
+the rows of its target without reading an ID (an Image needs no widening,
+and a type with a box calculator has no bound). Each query works out, for
+each size, a bound of how far a feature of it may be from its box, from
+the operation, the query and the region written back; queries the spatial
+index once in the region widened for the largest size, and keeps each
+feature found whose box meets the region widened for its own size. Every
+feature of a size whose bend has no bound (beyond 60 degrees from the
+center of a scaling, beyond 87 degrees of latitude) is a candidate. The
+sizes are counted again when the target changes, and not when the edit
+alone changes.
 
 So a feature a sketch moved into the query is found, and one it moved
 out is not, at a cost that follows the features near the query and not
