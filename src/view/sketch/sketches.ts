@@ -991,17 +991,40 @@ export class Sketches {
 
   /**
    * The sketches applied to a feature, in the order of their kinds (the patch, the vertices placed,
-   * the move) and within a kind in the order they were added: those of vertices whose write did
-   * not write it, unless the patch gives a geometry
+   * the move) and within a kind in the order they were added: those of vertices that place a vertex
+   * of it (their write did not write it, and no sketch of vertices added after them places every
+   * vertex they place), unless the patch gives a geometry
    */
   #applied(featureId: string, drawing: Drawing): Entry[] {
     const out: Entry[] = [];
     if (drawing.update) out.push(drawing.update);
     if (this.#placesOf(featureId, drawing)) {
-      for (const { entry, wrote } of drawing.placing) if (!wrote) out.push(entry);
+      const { placing } = drawing;
+      for (let at = 0; at < placing.length; at++) {
+        if (!placing[at].wrote && this.#placesOne(featureId, placing, at)) {
+          out.push(placing[at].entry);
+        }
+      }
     }
     if (drawing.transform) out.push(drawing.transform);
     return out;
+  }
+
+  /**
+   * Whether a sketch of vertices that names a feature places one of its vertices: one that none of
+   * the sketches of vertices added after it places (whether their write wrote it or not)
+   *
+   * @param at - The index of the sketch in `placing`
+   */
+  #placesOne(featureId: string, placing: Drawing['placing'], at: number): boolean {
+    const own = placing[at].entry.places?.get(featureId) ?? [];
+    return own.some((place) => {
+      for (let later = at + 1; later < placing.length; later++) {
+        const theirs = placing[later].entry.places?.get(featureId) ?? [];
+        if (theirs.some((other) => samePlace(other, place))) return false;
+      }
+      return true;
+    });
   }
 
   /**

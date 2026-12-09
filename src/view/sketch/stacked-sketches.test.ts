@@ -460,3 +460,92 @@ describe('a feature the sketches of vertices name', () => {
     });
   }
 });
+
+/** The looks of the sketches of the cases below (a key of each of its own, and one all give) */
+const OWN_LOOKS: Record<string, Record<string, unknown>> = {
+  first: { strokeColor: '#010000', fillOpacity: 0.2 },
+  second: { strokeColor: '#000200', strokeWidth: 3 },
+  patch: { strokeColor: '#000003', fillColor: '#00ff00' },
+  move: { strokeColor: '#040404', lineStyle: 'dashed' },
+};
+
+/**
+ * The first sketch of vertices beside a second one added after it (another vertex or the same,
+ * its write written or not) or a patch that gives a geometry, a sketch that moves the feature
+ * added last: the sketches whose looks are put over the feature, in order, by the declaration (the
+ * look of a sketch applied; a sketch of vertices is applied when it places a vertex)
+ */
+const LOOK_CASES = [
+  {
+    name: 'another vertex placed after it',
+    second: { index: 2, written: false },
+    looks: ['first', 'second', 'move'],
+  },
+  {
+    name: 'another vertex placed after it, written',
+    second: { index: 2, written: true },
+    looks: ['first', 'move'],
+  },
+  {
+    name: 'the same vertex placed after it',
+    second: { index: 1, written: false },
+    looks: ['second', 'move'],
+  },
+  {
+    name: 'the same vertex placed after it, written',
+    second: { index: 1, written: true },
+    looks: ['move'],
+  },
+  { name: 'a patch that gives a geometry', second: null, looks: ['patch', 'move'] },
+] as const;
+
+describe('the looks of a sketch of vertices none of whose vertices is placed', () => {
+  for (const { name, second, looks } of LOOK_CASES) {
+    it(`are not put over the feature, on the rows and on the feature as rendered: ${name}`, () => {
+      const instance = createCountedInstance();
+      instances.push(instance);
+      const { draw, engine } = instance;
+      const base = { strokeColor: '#999999', pointColor: '#888888' };
+      draw.features.create({ ...inputOf('polygon'), style: base });
+      const vertex = (index: number, position: [number, number]) => ({
+        featureId: 'f',
+        vertex: { ring: 0, index },
+        position,
+      });
+      draw.sketches.add({
+        id: 'first',
+        edit: { kind: 'placeVertices', vertices: [vertex(1, [3, 0.5])] },
+        style: OWN_LOOKS.first,
+      });
+      if (second) {
+        draw.sketches.add({
+          id: 'second',
+          edit: { kind: 'placeVertices', vertices: [vertex(second.index, [4, 4])] },
+          style: OWN_LOOKS.second,
+          isBeingWritten: second.written,
+        });
+        if (second.written) draw.features.update('f', { geometry: geometryOf('polygon', true) });
+      } else {
+        draw.sketches.add({
+          id: 'patch',
+          edit: { kind: 'update', featureId: 'f', patch: patchOf('polygon', true) },
+          style: OWN_LOOKS.patch,
+        });
+      }
+      draw.sketches.add({
+        id: 'move',
+        edit: { kind: 'transform', target: ['f'], operation: { kind: 'scale', ...scalingOf() } },
+        style: OWN_LOOKS.move,
+      });
+      let expected: Record<string, unknown> = { ...base };
+      for (const look of looks) expected = { ...expected, ...OWN_LOOKS[look] };
+      const rows = drawnRowsOf(engine.context.store.getTables());
+      if (!rows) throw new Error('no rows');
+      const reader = engine.drawn.rows(rows);
+      const place = reader.placeOf(reader.refOfId('f') as number);
+      if (!place) throw new Error('no row');
+      expect(reader.styleOf(reader.styleNumberOf(place.group, place.row))).toEqual(expected);
+      expect(draw.rendered.get('f')?.style).toEqual(expected);
+    });
+  }
+});
