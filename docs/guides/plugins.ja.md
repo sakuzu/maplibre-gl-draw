@@ -135,6 +135,14 @@ console.log(counter?.count());
   モードは離れません (`cancel`)。描画モードが描いているかを答えます
   (`isActive`、`isDrawing`)
   ([描画と編集](drawing.ja.md#描画モードをコードから動かす))
+- `hitTest(point)` は画面の点にある一番手前の地物かデータセットの行を
+  返し、`snap(point)` はその点が吸着する先を返します。どちらも、ドラッグや
+  sketch で動いて描かれている地物を、描かれている所で読みます
+  ([後述](#書かずに動かした地物を見せる))。`hitTest` のオプションの
+  `excludeIds` は地物をその付き物ごと外し、その下にあるものを当てます。
+  `datasets: false` はデータセットの行を外します。`snap` は尋ねるだけで、
+  地図の吸着の記号も `snap.changed` も変えません。プラグインを外した後は、
+  `hitTest` は `null` を返し、`snap` はその点そのものの位置を返します
 
 ### 文書に書く
 
@@ -293,6 +301,112 @@ const box = ctx.draw.highlights.getBox('my-plugin:area');
 型はリファレンスにあります。
 [HighlightsCollection](../api/maplibre-gl-draw/interfaces/HighlightsCollection.md)
 と [Highlight](../api/maplibre-gl-draw/interfaces/Highlight.md) です。
+
+### 書かずに動かした地物を見せる
+
+ドラッグは、続いている間は何も書き込みません。地物は動いた形で描かれ、
+ポインターを離したときに 1 回だけ書き込まれます。プラグインも、同じように
+地物を描けます。たとえば、ほかのプログラムが動かしている地物を見せる
+ときに使います。`ctx.draw.sketches.add` は sketch を足します。sketch は
+文書の地物を名指し、その描き方を決めます。地物そのものが、重なりの順の
+自分の位置でそのように描かれます。写しは作らず、何も書き込みません。
+`remove` で sketch を外します。
+
+<!-- docs-check:
+declare const ctx: import('@sakuzu/maplibre-gl-draw').PluginContext;
+declare const from: import('@sakuzu/maplibre-gl-draw').Position;
+declare const to: import('@sakuzu/maplibre-gl-draw').Position;
+-->
+
+```ts
+ctx.draw.sketches.add({
+  id: 'my-plugin:move',
+  edit: {
+    kind: 'transform',
+    target: [featureId],
+    operation: { kind: 'translate', from, to },
+  },
+  style: { strokeColor: '#e11d48', lineStyle: 'dashed' },
+});
+// Later, when the move has ended
+ctx.draw.sketches.remove('my-plugin:move');
+```
+
+sketch の `edit` には 3 つの種類があります。
+
+- `transform` は、`target` の地物を、`features.translate`、`rotate`、
+  `scale` が書くとおりに動かし、回し、拡大して描きます。`target` は ID、
+  `IdSet`、一部を除いたレイヤーの丸ごとを表す `{ layerIds, exceptIds }`
+  のどれかです
+- `placeVertices` は、頂点を別の位置に置くか、頂点を足して描きます。
+  頂点は、地物と形の中の位置で名指します
+- `update` は、1 件の地物に、`features.update` が書くとおりに patch を
+  重ねて描きます
+
+表示している sketch と同じ ID で足すと、置き換わります。動きが続く間、
+たとえばフレームごとに足し直して、sketch を動きについて行かせます。
+`style` は、その地物の見た目の上に重ねて描かれます。位置は文書の座標です。
+同じ地物を違う種類の sketch が名指す時は、足した順によらず、決まった順に
+重ねます。patch、置いた頂点、動きの順です。このため、あるプログラムが
+動かしている地物の頂点を別のプログラムが動かしている時、その地物は
+動いた所に描かれ、頂点も一緒について行きます。
+
+ほかに知っておくことがあります。
+
+- 当たり判定、範囲選択、吸着は、地物を描かれている所で見つけます。
+  動いて描かれている地物をクリックすると、その所で選ばれ、元の所を
+  クリックしても選ばれません
+- ロックした地物は、文書のとおりに描かれます。消した地物と隠した地物は
+  描かれません。sketch は、描画が読み取り専用の間も表示されます
+- 選択モードのドラッグも sketch です。`draw.sketches.list()` に、
+  `maplibre-gl-draw:` で始まる ID で並びます。拡張はこの ID を使えません
+- sketch が見せている動きを書き込んでいる間は、`isBeingWritten: true` を
+  付けます。その後に形が書き込まれた地物は、その sketch を当てずに
+  描かれるので、書き込みが届く間に 2 度動くことはありません
+- sketch は、外すまで残ります。足したプラグインを外した後も残るので、
+  プラグインの sketch は、遅くとも `onRemove` で外します
+- この利用者がドラッグしている地物をほかのプログラムが引き取る時は、
+  `ctx.draw.drag.remove([id])` でその地物をドラッグから外します。
+  ドラッグは、その地物を動かして描くことも書き込むこともやめ、ほかの
+  地物で続きます
+
+ライブラリーが知らない見た目の key は、そのまま地物の型の描画器に渡され
+ます。`FeatureRenderer.draw` が受け取る地物の `style` に入っています。
+sketch の値は、ほかのプログラムから来ることがあります。描画器は、その値を
+自分の描画の値としてだけ使い、HTML や CSS としては使いません。
+`innerHTML` にも、`style` の属性にも、URL にも入れません。
+
+### 描かれている形を読む
+
+`draw.features` は、文書が持っているとおりの地物を返します。書き込む
+処理が読むのはこちらです。地物と一緒に描くもの、たとえば地物の脇の札や
+地物の上の HTML の箱は、代わりに `draw.rendered` を読みます。sketch を
+当てた、描かれているとおりの地物なので、ドラッグの間も、書き込まれる前
+から地物について行きます。`get(id)` は 1 件を、`getMany(ids)` は何件かを
+返します。無い地物と描かれていない地物は `undefined` です。
+
+<!-- docs-check:
+declare const ctx: import('@sakuzu/maplibre-gl-draw').PluginContext;
+declare const label: HTMLElement;
+-->
+
+```ts
+const place = () => {
+  const drawn = ctx.draw.rendered.get(featureId);
+  if (drawn?.geometry.type !== 'Point') return;
+  const [x, y] = ctx.screen.project(drawn.geometry.coordinates);
+  label.style.transform = `translate(${x}px, ${y}px)`;
+};
+// On every frame of the map, and at each move of a drag of this user
+ctx.draw.getMap().on('render', place);
+ctx.on('drag.changed', place);
+```
+
+この利用者のドラッグの sketch は、それぞれの `drag.changed` の前に替わる
+ので、そのイベントの中で読む形は、その動きの形です。ポインターを離して
+書き込みが届くと、地物は文書のとおりに描かれ、`draw.rendered` もその形を
+返すので、札は跳びません。このような要素の文字は、マークアップでなく
+テキスト (`textContent`) として入れます。
 
 ## 入力
 
@@ -500,8 +614,6 @@ draw.setMode('draw_rectangle');
   `preview.clear()` は隠します。`confirmedVertices` は、その頂点まで
   の線を実線に、残りを破線にします。`highlightVertex` は、面を閉じる
   最初の頂点のような頂点を目立たせます
-- `hitTest(point)` は画面の点にある一番手前の地物かデータセットの行を
-  返し、`snap(point)` はその点が吸着する先を返します
 - `cursor.set(cursor)` と `cursor.reset()` は地図のカーソルを変えます。
   `reset` はモードが `onEnter` で決めたカーソルに戻し、モードが決めた
   カーソルはモードを出るときに外れます
@@ -510,6 +622,11 @@ draw.setMode('draw_rectangle');
 - `listTraceRows(bbox)` は、形がなぞれるデータセットの行を返します
 - `setMode(mode)` はモードを変え、`selectionStyle` は選択の見た目を
   返します
+
+`hitTest` と `snap` は、どの拡張の窓口にもあります
+([前述](#窓口が渡すもの))。モードのものは、そのモードが今のモードの間だけ
+答えます。モードを出た後は、`hitTest` は `null` を返し、`snap` はその点
+そのものの位置を返します。
 
 モードが有効な間に、レイヤーが地物を受けられなくなることがあります。
 削除、ロック、非表示のときです。そのとき `commitFeature` は描いている
@@ -567,6 +684,9 @@ draw.setMode('draw_rectangle');
 - [Plugins](../examples/plugins.ja.md) では、独自のモード、受け取る
   イベント、API を持つプラグインを足し、そのための道具と節を標準の UI に
   足します。キーで、それらをまとめて取り除き、また足します
+- [Labels that follow a drag](../examples/follow-drag.ja.md) では、
+  描かれている形から HTML の札を置き、地物を動かして見せる sketch を
+  足します。クリックは、その地物を描かれている所で選びます
 
 ## リファレンス
 
@@ -582,4 +702,7 @@ draw.setMode('draw_rectangle');
   [DrawPointerEvent](../api/maplibre-gl-draw/interfaces/DrawPointerEvent.md)、
   [DrawKeyEvent](../api/maplibre-gl-draw/interfaces/DrawKeyEvent.md)
 - [SnapPreference](../api/maplibre-gl-draw/interfaces/SnapPreference.md)
+- [SketchesCollection](../api/maplibre-gl-draw/interfaces/SketchesCollection.md)、
+  [RenderedResource](../api/maplibre-gl-draw/interfaces/RenderedResource.md)、
+  [DragResource](../api/maplibre-gl-draw/interfaces/DragResource.md)
 - イベントの名前は [DrawEvents](../api/maplibre-gl-draw/interfaces/DrawEvents.md)

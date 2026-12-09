@@ -525,8 +525,9 @@ input arrives as `DrawPointerEvent` (`point`, `lngLat`, `snapped`,
 `modifiers`, `pointerType`, `original`) in `onPointerDown`,
 `onPointerMove`, `onPointerUp`, `onClick`, `onDoubleClick`,
 `onDragStart`, `onDrag`, `onDragEnd` and `onDragCancel`, and keys as
-`DrawKeyEvent`. The context gives a mode `hitTest(point)` and
-`snap(point)` in place of the hit test services, and
+`DrawKeyEvent`. The context of every extension, that of a mode and
+that of a plugin, gives `hitTest(point)` and `snap(point)` in place of
+the hit test services. The context of a mode also gives
 `commitFeature(input)`, which gives a new feature its ID, layer,
 automatic name and reference zoom the way the built-in modes do.
 `preview.set` shows the shape being drawn, `cursor.set` changes the

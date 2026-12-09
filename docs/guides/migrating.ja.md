@@ -538,9 +538,10 @@ const removeLogger = draw.extensions.plugins.add(logger);
 `snapped`、`modifiers`、`pointerType`、`original`) として
 `onPointerDown`、`onPointerMove`、`onPointerUp`、`onClick`、
 `onDoubleClick`、`onDragStart`、`onDrag`、`onDragEnd`、
-`onDragCancel` に届き、キーは `DrawKeyEvent` として届きます。窓口は
-当たり判定の部品の代わりに `hitTest(point)` と `snap(point)` を、
-さらに `commitFeature(input)` を渡します。`commitFeature` は、新しい
+`onDragCancel` に届き、キーは `DrawKeyEvent` として届きます。どの拡張の
+窓口も、モードのものもプラグインのものも、当たり判定の部品の代わりに
+`hitTest(point)` と `snap(point)` を渡します。モードの窓口は、さらに
+`commitFeature(input)` を渡します。`commitFeature` は、新しい
 地物の ID、レイヤー、自動の名前、基準のズームを、組み込みのモードと
 同じ規則で決めます。描いている途中の形は `preview.set` で見せ、
 カーソルは `cursor.set` で変え、なぞる対象のデータセットの行は

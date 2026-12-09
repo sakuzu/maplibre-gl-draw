@@ -136,6 +136,16 @@ instance:
   Escape does, without leaving the mode (`cancel`), and tells whether a
   drawing mode is drawing (`isActive`, `isDrawing`)
   ([Drawing and editing](drawing.md#driving-a-drawing-mode-from-code))
+- `hitTest(point)`, the topmost feature or dataset row at a point on the
+  screen, and `snap(point)`, where that point snaps to. Both read the
+  features as they are drawn, moved by a drag or by a sketch
+  ([below](#showing-features-moved-without-writing-them)). The options
+  of `hitTest` leave features out with `excludeIds`, their companions
+  too, so that what lies under them is hit, and the rows of the
+  datasets with `datasets: false`. `snap` only asks: it changes neither
+  the snap symbol on the map nor `snap.changed`. Once the plugin is
+  removed, `hitTest` returns `null` and `snap` gives the position of the
+  point itself
 
 ### Writing to the document
 
@@ -299,6 +309,118 @@ Some things to know:
 The types are in the reference:
 [HighlightsCollection](../api/maplibre-gl-draw/interfaces/HighlightsCollection.md)
 and [Highlight](../api/maplibre-gl-draw/interfaces/Highlight.md).
+
+### Showing features moved without writing them
+
+A drag writes nothing while it goes on: the features are drawn moved,
+and written once when the pointer is let go of. A plugin can draw
+features the same way, to show features as another program moves
+them, for instance. `ctx.draw.sketches.add` adds a sketch: it names
+features of the document and says how to draw them, and the features
+themselves are drawn so, in their place among the others, without a
+copy and without a write. `remove` takes the sketch back:
+
+<!-- docs-check:
+declare const ctx: import('@sakuzu/maplibre-gl-draw').PluginContext;
+declare const from: import('@sakuzu/maplibre-gl-draw').Position;
+declare const to: import('@sakuzu/maplibre-gl-draw').Position;
+-->
+
+```ts
+ctx.draw.sketches.add({
+  id: 'my-plugin:move',
+  edit: {
+    kind: 'transform',
+    target: [featureId],
+    operation: { kind: 'translate', from, to },
+  },
+  style: { strokeColor: '#e11d48', lineStyle: 'dashed' },
+});
+// Later, when the move has ended
+ctx.draw.sketches.remove('my-plugin:move');
+```
+
+A sketch has one of three kinds of `edit`:
+
+- `transform` moves, turns or scales the features of its `target` (IDs,
+  an `IdSet`, or `{ layerIds, exceptIds }` for whole layers but a few)
+  as `features.translate`, `rotate` and `scale` would write them
+- `placeVertices` puts vertices at other positions, or adds vertices,
+  each named by its feature and its place in the geometry
+- `update` draws one feature with a patch over it, as
+  `features.update` would write it
+
+Adding a sketch with the ID of one shown replaces it, which is how a
+sketch follows a move as it goes on, once per frame say. Its `style` is
+drawn over the look of its features. The positions are in the
+coordinates of the document, and when sketches of different kinds name
+one feature, they are stacked in a fixed order whatever the order they
+were added in: the patch, then the vertices put, then the move. So a
+feature one program moves while another moves one of its vertices is
+drawn moved, with that vertex moved along.
+
+What else to know:
+
+- The hit test, the box selection and the snapping find a feature
+  where it is drawn: a click on a feature drawn moved selects it there,
+  and a click where it was does not
+- A locked feature is drawn as the document holds it. A feature deleted
+  or hidden is not drawn. A sketch is shown while the drawing is
+  read-only too
+- The drags of the select mode are sketches too, listed by
+  `draw.sketches.list()` with IDs that start with `maplibre-gl-draw:`,
+  which an extension cannot give
+- Mark a sketch `isBeingWritten: true` once the moves it shows are
+  being written: a feature whose geometry is written after that is
+  drawn without the sketch, so that it does not move twice while the
+  write arrives
+- A sketch stays until it is removed, also after the plugin that added
+  it is removed: remove the sketches of a plugin in its `onRemove` at
+  the latest
+- When another program takes a feature over that this user is dragging,
+  `ctx.draw.drag.remove([id])` takes it out of the drag: the drag no
+  longer draws it moved nor writes it, and goes on with the others
+
+A key of the look that the library does not know is kept and handed to
+the renderers of the feature types, in the `style` of the feature that
+`FeatureRenderer.draw` receives. The values of a sketch may come from
+another program. A renderer uses them as values of its drawing only,
+never as HTML or CSS: not in `innerHTML`, not in a `style` attribute
+and not in a URL.
+
+### Reading the shapes as they are drawn
+
+`draw.features` gives the features as the document holds them, which
+is what a write reads. What is drawn with a feature, such as a label
+beside it or a box of HTML over it, reads `draw.rendered` instead: the
+features as they are drawn, with the sketches applied, so that it
+follows a feature during a drag before anything is written.
+`get(id)` gives one feature and `getMany(ids)` several, `undefined`
+for a feature that is not there or not drawn:
+
+<!-- docs-check:
+declare const ctx: import('@sakuzu/maplibre-gl-draw').PluginContext;
+declare const label: HTMLElement;
+-->
+
+```ts
+const place = () => {
+  const drawn = ctx.draw.rendered.get(featureId);
+  if (drawn?.geometry.type !== 'Point') return;
+  const [x, y] = ctx.screen.project(drawn.geometry.coordinates);
+  label.style.transform = `translate(${x}px, ${y}px)`;
+};
+// On every frame of the map, and at each move of a drag of this user
+ctx.draw.getMap().on('render', place);
+ctx.on('drag.changed', place);
+```
+
+The sketch of a drag of this user changes before each `drag.changed`,
+so the shape read in that event is the shape of that move. Once the
+pointer is let go of and the write arrives, the feature is drawn as the
+document holds it and `draw.rendered` gives that shape, so the label
+does not jump. Set the text of such an element as text
+(`textContent`), not as markup.
 
 ## Input
 
@@ -507,8 +629,6 @@ A `ModeContext` has everything of the context of a plugin but
   `preview.clear()` hides it. `confirmedVertices` draws the line up to
   that vertex solid and the rest dashed, and `highlightVertex` marks a
   vertex, such as the first one that closes an area
-- `hitTest(point)` returns the topmost feature or dataset row at a
-  point on the screen, and `snap(point)` where that point snaps to
 - `cursor.set(cursor)` and `cursor.reset()` change the cursor of the
   map; `reset` goes back to the cursor the mode set in `onEnter`, and
   the cursor the mode set is taken back when it is left
@@ -518,6 +638,11 @@ A `ModeContext` has everything of the context of a plugin but
   trace along
 - `setMode(mode)` changes the mode, and `selectionStyle` gives the look
   of the selection
+
+`hitTest` and `snap` come with the context of every extension
+([above](#what-the-context-gives)). Those of a mode answer while it is
+the current mode: once it is left, `hitTest` returns `null` and `snap`
+gives the position of the point itself.
 
 A layer can stop taking features while the mode is active: it is
 deleted, locked or hidden. `commitFeature` then drops the shape being
@@ -575,6 +700,9 @@ again does nothing. `remove(name)` does the same by name.
 - [Plugins](../examples/plugins.md) adds a plugin with a mode of its
   own, an event it listens to and an API, and a tool and a section of
   the standard UI for it; a key removes them all and adds them again
+- [Labels that follow a drag](../examples/follow-drag.md) places
+  labels of HTML from the shapes as they are drawn, and adds a sketch
+  that shows a feature moved, which a click selects where it is drawn
 
 ## Reference
 
@@ -590,5 +718,8 @@ again does nothing. `remove(name)` does the same by name.
   [DrawPointerEvent](../api/maplibre-gl-draw/interfaces/DrawPointerEvent.md)
   and [DrawKeyEvent](../api/maplibre-gl-draw/interfaces/DrawKeyEvent.md)
 - [SnapPreference](../api/maplibre-gl-draw/interfaces/SnapPreference.md)
+- [SketchesCollection](../api/maplibre-gl-draw/interfaces/SketchesCollection.md),
+  [RenderedResource](../api/maplibre-gl-draw/interfaces/RenderedResource.md)
+  and [DragResource](../api/maplibre-gl-draw/interfaces/DragResource.md)
 - [DrawEvents](../api/maplibre-gl-draw/interfaces/DrawEvents.md) for
   the names of the events
