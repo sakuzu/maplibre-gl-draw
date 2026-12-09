@@ -22,7 +22,9 @@
  * The corrections go on until the position moved lands within `RESIDUAL_DEGREES` of the one asked
  * for, up to `MOST_CORRECTIONS`. What is left then, taken back to where the document holds the
  * features (divided by the smaller factor of a scaling and by the cosine of the latitude), widens
- * the ring.
+ * the ring. A box whose outline does not come so near by then, or whose positions are not finite
+ * (an operation of no inverse, a scaling by zero), has no region: every feature the sketch names
+ * is a candidate, as near a pole.
  *
  * A box is written back by its outline: points along its four sides, each written back, and the
  * ring they make (`InverseRegion`). The ring is followed across the ±180 degree meridian (each
@@ -169,6 +171,12 @@ interface Inverse {
    * for, in degrees (the larger of the longitude and the latitude)
    */
   readonly residual: number;
+  /**
+   * Whether every one of them lands within `RESIDUAL_DEGREES` of the position it was asked for,
+   * all finite (false when the corrections stopped at `MOST_CORRECTIONS`, or a position is not
+   * finite)
+   */
+  readonly converged: boolean;
 }
 
 /**
@@ -198,6 +206,7 @@ function inverseOf(
     for (let k = 0; k < count; k++) {
       const dx = Math.abs(lngDifference(moved[k * 6], positions[k * 2]));
       const dy = Math.abs(moved[k * 6 + 1] - positions[k * 2 + 1]);
+      // A position not finite makes it NaN, which never lands (`converged`)
       residual = Math.max(residual, dx, dy);
     }
     if (!(residual > RESIDUAL_DEGREES) || pass === MOST_CORRECTIONS) break;
@@ -223,7 +232,7 @@ function inverseOf(
       back[k * 2 + 1] = Math.max(-90, Math.min(90, back[k * 2 + 1] + sy));
     }
   }
-  return { positions: back, residual };
+  return { positions: back, residual, converged: residual <= RESIDUAL_DEGREES };
 }
 
 /**
@@ -293,7 +302,8 @@ function bendOf(ring: Float64Array, before: number, at: number, after: number): 
 
 /**
  * A box of the screen written back by the inverse of an operation (see the module); null when the
- * box or its outline written back comes beyond `POLE_LATITUDE`, or the outline goes round a pole
+ * box or its outline written back comes beyond `POLE_LATITUDE`, when the outline goes round a pole,
+ * and when its inverse does not land where it is asked for (`MOST_CORRECTIONS`, or not finite)
  *
  * @param uniform - Whether it is written back for the features that keep their shape
  * @internal
@@ -305,6 +315,7 @@ export function inverseRegion(
 ): InverseRegion | null {
   if (Math.max(Math.abs(box.minY), Math.abs(box.maxY)) > POLE_LATITUDE) return null;
   const inverse = inverseOf(operation, outlineOf(box), uniform);
+  if (!inverse.converged) return null;
   const ring = inverse.positions;
   const count = ring.length / 2;
   // Followed across the ±180 degree meridian: each longitude the nearest to the one before

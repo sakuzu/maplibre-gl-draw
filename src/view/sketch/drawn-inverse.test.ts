@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { TransformOperation } from '../../shared/types/model.js';
-import { inversePositions, movedPositions } from './drawn-inverse.js';
+import { inversePositions, inverseRegion, movedPositions } from './drawn-inverse.js';
 
 /** Meters per degree of latitude, about */
 const METERS_PER_DEGREE = 111_320;
@@ -115,4 +115,58 @@ describe('the inverse of the built-in computation', () => {
       }
     }
   }
+});
+
+describe('a box whose inverse does not land where it is asked for', () => {
+  /**
+   * Operations whose inverse does not land: a scaling by a factor so small that the corrections
+   * stop at their most, by zero, and with a factor or a center that is not a number. Every feature
+   * the sketch names is a candidate then, as near a pole (no region)
+   */
+  const NOT_LANDING: readonly { name: string; operation: TransformOperation }[] = [
+    {
+      name: 'a scaling by 1e-12',
+      operation: {
+        kind: 'scale',
+        center: [10, 35],
+        eastFactor: 1e-12,
+        northFactor: 1e-12,
+        sizeFactor: 1e-12,
+      },
+    },
+    {
+      name: 'a scaling by zero',
+      operation: { kind: 'scale', center: [10, 35], eastFactor: 0, northFactor: 0, sizeFactor: 0 },
+    },
+    {
+      name: 'a scaling by NaN',
+      operation: {
+        kind: 'scale',
+        center: [10, 35],
+        eastFactor: Number.NaN,
+        northFactor: 2,
+        sizeFactor: Number.NaN,
+      },
+    },
+    {
+      name: 'a translation to NaN',
+      operation: { kind: 'translate', from: [10, 35], to: [Number.NaN, 35] },
+    },
+  ];
+  const BOX = { minX: 10.1, minY: 35.1, maxX: 10.2, maxY: 35.2 };
+
+  for (const { name, operation } of NOT_LANDING) {
+    it(`has no region: ${name}`, () => {
+      for (const uniform of [false, true])
+        expect(inverseRegion(operation, BOX, uniform)).toBeNull();
+    });
+  }
+
+  it('has a region for an operation whose inverse lands', () => {
+    for (const name of OPERATIONS) {
+      const region = inverseRegion(operationOf(name, [10, 35]), BOX, false);
+      expect(region, name).not.toBeNull();
+      expect(Number.isFinite(region?.margin), name).toBe(true);
+    }
+  });
 });
