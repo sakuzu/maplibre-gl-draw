@@ -78,7 +78,7 @@ import type { VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
 import type { StyleOverlays } from './drawn-styles.js';
-import { NamedRows } from './named-rows.js';
+import { NamedRows, type TargetRows } from './named-rows.js';
 import { type Given, kindOf, type RowSketches } from './sketch-kinds.js';
 
 export type { Sketch, SketchEdit } from '../../api/sketches.js';
@@ -289,16 +289,9 @@ interface Entry {
   /**
    * The references of the rows it names, read when they are first asked (null until then, and
    * once its target changed or a change replaced the document), with the rows created and deleted
-   * since
+   * since, and the rows of its target (`Sketches.targetRows`)
    */
   named: NamedRows | null;
-  /**
-   * The references of the rows of its target, read once for the rows it names (`named`), the rows
-   * named they go with, and the rows it names that the changes created or updated since
-   * (`Sketches.targetRows`; null until they are asked, and once more rows were created or updated
-   * than `ROWS_KEPT`)
-   */
-  rows: TargetRowsOf | null;
   /**
    * How a feature it alone names is drawn, made once (`Sketches.#aloneOf`; null until it is asked,
    * and once the sketch is added again)
@@ -309,28 +302,6 @@ interface Entry {
    * for its edit (null until it is asked)
    */
   aloneEdit: { readonly edit: SketchEdit; readonly drawn: DrawnEdit } | null;
-}
-
-/**
- * The rows of the target of a sketch, as `Sketches.targetRows` gives them
- *
- * @internal
- */
-export interface TargetRows {
-  /** The references of the rows of its target, read once (not written) */
-  readonly refs: Int32Array;
-  /**
-   * The rows it names that the changes of the document created or updated since `refs` were read,
-   * by their references: a row whose box a write changed, and a row created with an ID of a target
-   * given by IDs (at most `ROWS_KEPT`)
-   */
-  readonly since: ReadonlySet<number>;
-}
-
-/** The rows of the target of a sketch, and the rows named they were read for */
-interface TargetRowsOf extends TargetRows {
-  readonly named: NamedRows;
-  readonly since: Set<number>;
 }
 
 /**
@@ -628,7 +599,6 @@ export class Sketches {
         written: new Set(),
         writtenSet: null,
         named: null,
-        rows: null,
         alone: null,
         aloneEdit: null,
       };
@@ -742,7 +712,7 @@ export class Sketches {
     );
     // The rows created or updated, for the rows of the targets read (`targetRows`)
     const touched: Int32Array[] | null =
-      !change.reset && entries.some((entry) => entry.rows !== null) ? [] : null;
+      !change.reset && entries.some((entry) => entry.named?.targetRead) ? [] : null;
     for (const layer of change.layers()) {
       touched?.push(layer.created, layer.updated);
       if (!change.reset && entries.length > 0 && this.#noteRows(layer, change)) read = true;
@@ -835,26 +805,13 @@ export class Sketches {
 
   /**
    * Notes the rows a change created or updated that the target of each sketch whose rows were read
-   * names (`targetRows`): the work is that of those rows, and the rows created are read by their
-   * IDs as `namesRow` reads them. Past `ROWS_KEPT`, the rows of its target are read again when they
-   * are next asked
+   * names (`targetRows`, `NamedRows.noteTouched`): the work is that of those rows, and the rows
+   * created are read by their IDs as `namesRow` reads them. Past `ROWS_KEPT`, the rows of its target
+   * are read again when they are next asked
    */
   #noteTouched(touched: readonly Int32Array[]): void {
-    const read = this.#entries.filter(({ rows, named }) => rows !== null && rows.named === named);
-    if (read.length === 0) return;
     this.#readCreated();
-    for (const entry of read) {
-      const rows = entry.rows as TargetRowsOf;
-      // The rows named were read again (more were kept than `ROWS_KEPT`): so are the rows
-      if (rows.named !== entry.named) {
-        entry.rows = null;
-        continue;
-      }
-      for (const refs of touched) {
-        for (let i = 0; i < refs.length; i++) if (rows.named.has(refs[i])) rows.since.add(refs[i]);
-      }
-      if (rows.since.size > ROWS_KEPT) entry.rows = null;
-    }
+    for (const { named } of this.#entries) named?.noteTouched(touched, ROWS_KEPT);
   }
 
   /** Forgets the rows of the changes kept for the sketches given by IDs */
@@ -1369,12 +1326,7 @@ export class Sketches {
    */
   targetRows(id: string): TargetRows | null {
     const entry = this.#entryOf(id);
-    if (!entry) return null;
-    const named = this.#namedOf(entry);
-    if (entry.rows?.named !== named) {
-      entry.rows = { named, refs: named.refs ?? this.#deps.rowsOf(entry.set), since: new Set() };
-    }
-    return entry.rows;
+    return entry ? this.#namedOf(entry).targetOf(() => this.#deps.rowsOf(entry.set)) : null;
   }
 
   /** Tells `listener` the features whose drawing changed */

@@ -4,6 +4,22 @@
 import { RowBits } from '../layer/row-highlights.js';
 
 /**
+ * The rows of the target of a sketch, as `Sketches.targetRows` gives them
+ *
+ * @internal
+ */
+export interface TargetRows {
+  /** The references of the rows of its target, read once (not written) */
+  readonly refs: Int32Array;
+  /**
+   * The rows it names that the changes of the document created or updated since `refs` were read,
+   * by their references: a row whose box a write changed, and a row created with an ID of a target
+   * given by IDs (at most `ROWS_KEPT` of `sketches.ts`)
+   */
+  readonly since: ReadonlySet<number>;
+}
+
+/**
  * The references of the rows a sketch names, told apart without an ID read, and those it leaves
  * out (one bit per reference, read once from the set of the features it leaves out)
  *
@@ -15,6 +31,8 @@ import { RowBits } from '../layer/row-highlights.js';
  *   changes of the document created, deleted or brought back since are each said named by the set
  *   or not (`set`), and the rows read so that the features left out name are kept apart, until the
  *   features left out change.
+ * - The rows of its target are kept as they were read for the rows named (`targetOf`), with the
+ *   rows named that the changes created or updated since (`noteTouched`).
  *
  * @internal
  */
@@ -43,6 +61,8 @@ export class NamedRows {
    * of the rows read from their set (whose references may be other rows' now)
    */
   readonly #leftSince = new Map<number, boolean>();
+  /** The rows of its target as `targetOf` gives them (null until they are asked) */
+  #target: { readonly refs: Int32Array; readonly since: Set<number> } | null = null;
 
   /**
    * @param rows - The references of the rows of a target given by IDs (not written), or whether a
@@ -98,6 +118,35 @@ export class NamedRows {
   leaveOut(without: Int32Array | ((ref: number) => boolean) | null): void {
     this.#without = NamedRows.#bitsOf(without);
     this.#leftSince.clear();
+  }
+
+  /**
+   * The rows of its target, read once: those read from the set of a target given by IDs, or those
+   * `read` gives for a set of rows; and the rows it names that the changes created or updated since
+   * (`noteTouched`). The same object until more rows than `most` of `noteTouched` were noted
+   */
+  targetOf(read: () => Int32Array): TargetRows {
+    this.#target ??= { refs: this.refs ?? read(), since: new Set() };
+    return this.#target;
+  }
+
+  /**
+   * Notes the rows a change created or updated that it names, once the rows of its target were
+   * asked (the rows created are to be said named or not first, `set`): past `most` rows, the rows
+   * of its target are read again when they are next asked (another object)
+   */
+  noteTouched(touched: readonly Int32Array[], most: number): void {
+    const target = this.#target;
+    if (!target) return;
+    for (const refs of touched) {
+      for (let i = 0; i < refs.length; i++) if (this.has(refs[i])) target.since.add(refs[i]);
+    }
+    if (target.since.size > most) this.#target = null;
+  }
+
+  /** Whether the rows of its target were asked (`targetOf`) */
+  get targetRead(): boolean {
+    return this.#target !== null;
   }
 
   static #bitsOf(
