@@ -312,3 +312,63 @@ describe('the points of the hit on the ground while a sketch moves every point',
     expect(after.coordinates).not.toBe(before.coordinates);
   });
 });
+
+describe('the features with companions of a hit', () => {
+  /**
+   * The features made by a hit away from every feature (`ctx.hitTest` of a mode), with `size`
+   * points that all have companions, and a sketch that moves one of them when `sketched`
+   */
+  function companionHit(size: number, sketched: boolean): number {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw, engine } = instance;
+    draw.extensions.companionProviders.add({
+      name: 'every',
+      has: () => true,
+      draw() {},
+      hitTest: () => null,
+    });
+    const made = draw.features.createMany(pointsAbout(size)) as unknown as Array<{ id: string }>;
+    if (sketched) {
+      draw.sketches.add({
+        id: 'one',
+        edit: {
+          kind: 'transform',
+          target: [made[0].id],
+          operation: TRANSLATION,
+        },
+      });
+    }
+    let ctx: ModeContext | null = null;
+    draw.extensions.modes.add('probe', (given) => {
+      ctx = given;
+      return {};
+    });
+    draw.setMode('probe');
+    const probe = ctx as unknown as ModeContext;
+    const away = screenOf([3, 3]);
+    // The first hit follows the features with companions; the next reads them as they are kept
+    probe.hitTest([away.x, away.y]);
+    const document = engine.context.store;
+    const getFeature = document.getFeature.bind(document);
+    let features = 0;
+    vi.spyOn(document, 'getFeature').mockImplementation((id) => {
+      features++;
+      return getFeature(id);
+    });
+    try {
+      probe.hitTest([away.x, away.y]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    return features;
+  }
+
+  it('makes no feature with no sketch, however many features have companions', () => {
+    expect(companionHit(1_000, false)).toBe(0);
+  });
+
+  it('makes no feature of those a sketch leaves where the document holds them', () => {
+    expect(companionHit(1_000, true)).toBe(0);
+  });
+});

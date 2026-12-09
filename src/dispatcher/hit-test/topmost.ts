@@ -97,7 +97,7 @@ export interface TopmostHitTestDeps {
    * as they are drawn (one the patch of a sketch hides is not). As the document holds them when it
    * is omitted
    */
-  drawn?: Pick<import('../../view/sketch/drawn-hits.js').DrawnIndex, 'feature'>;
+  drawn?: Pick<import('../../view/sketch/drawn-hits.js').DrawnIndex, 'drawnOf' | 'sketched'>;
   /** From screen coordinates to geographic coordinates */
   unproject: UnprojectFunction;
   /**
@@ -205,14 +205,15 @@ export function createTopmostHitTester(deps: TopmostHitTestDeps): HitTestTopmost
 
   /**
    * The features with companions as they are drawn (the same map when none is drawn otherwise),
-   * those the patch of a sketch hides left out
+   * those the patch of a sketch hides left out: with no sketch, the map as it is, nothing read;
+   * with sketches, only a feature a sketch draws elsewhere is made again, from the one in hand
    */
   const drawnHolders = (holders: ReadonlyMap<string, Feature>): ReadonlyMap<string, Feature> => {
     const { drawn } = deps;
-    if (!drawn) return holders;
+    if (!drawn?.sketched()) return holders;
     let out: Map<string, Feature> | null = null;
     for (const [id, holder] of holders) {
-      const shown = drawn.feature(id);
+      const shown = drawn.drawnOf(holder);
       if (shown === holder) continue;
       out ??= new Map(holders);
       if (shown) out.set(id, shown);

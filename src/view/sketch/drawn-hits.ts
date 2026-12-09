@@ -61,6 +61,14 @@ export interface DrawnIndex extends SpatialIndex {
    * what queries, as it reads it of the document)
    */
   feature(id: string): Feature | undefined;
+  /**
+   * A feature of the document already read, as it is drawn: the same object when no sketch draws
+   * it elsewhere or hides it (nothing is read then), undefined when the patch of a sketch hides
+   * it. Its own visibility is not read (what reads it reads that of the document)
+   */
+  drawnOf(held: Feature): Feature | undefined;
+  /** Whether any sketch is shown: with none, every feature is drawn as the document holds it */
+  sketched(): boolean;
   /** The points shown, as they are drawn (`DocumentBoxes.listShownPoints`) */
   shownPoints(): ShownPoints;
   /** Whether a sketch draws the feature of a row elsewhere, or in another shape (no ID read) */
@@ -132,6 +140,18 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
   const feature = (id: string): Feature | undefined => {
     const held = document.getFeature(id);
     if (!held || held.visible === false) return undefined;
+    const shown = drawn.over(held);
+    return shown.visible === false ? undefined : shown;
+  };
+
+  const drawnOf = (held: Feature): Feature | undefined => {
+    if (sketches.empty) return held;
+    const ref = rowOf(held.id);
+    if (ref === undefined) return held;
+    const what = drawn.sketchedRow(ref, SKETCH_DRAWS_ELSEWHERE | SKETCH_HIDES);
+    if (what === 0) return held;
+    if ((what & SKETCH_HIDES) !== 0 && drawn.hidesRow(ref)) return undefined;
+    if ((what & SKETCH_DRAWS_ELSEWHERE) === 0 || !drawn.drawsElsewhereRow(ref)) return held;
     const shown = drawn.over(held);
     return shown.visible === false ? undefined : shown;
   };
@@ -431,6 +451,8 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
       }),
     findInBounds,
     feature,
+    drawnOf,
+    sketched: () => !sketches.empty,
     shownPoints,
     work,
     drawsElsewhereRow: (ref) => drawn.drawsElsewhereRow(ref),
