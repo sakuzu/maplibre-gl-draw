@@ -13,7 +13,8 @@
  * moves, was written. The fields written are known by layer: a change that writes the shape of
  * one row writes the shape of every row it updated in that layer. Added again still marked, a
  * sketch keeps what was written; unmarked, it forgets it and nothing more is written. A deleted
- * feature, or a document replaced, is taken out of what was written.
+ * feature, or a document replaced, is taken out of what was written. The features of layers are
+ * those there when the sketch was first added: a feature deleted and made again is not one of them.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -249,6 +250,14 @@ describe('the features a sketch marked as being written draws as the document ho
                   runChange(built, change, own);
                   expected = named;
                 }
+              }
+              // The features of layers are those there when the sketch was first added, named by
+              // their rows: f made again is another feature, which it does not name
+              if (
+                editName === 'a move of the features of a layer' &&
+                change === 'f is deleted and made again'
+              ) {
+                expected = expected.filter((id) => id !== 'f');
               }
               expect(drawnNow(), 'after the change').toEqual(expected);
             } finally {

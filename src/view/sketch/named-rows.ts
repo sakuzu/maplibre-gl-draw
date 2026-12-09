@@ -4,51 +4,88 @@
 import { RowBits } from '../layer/row-highlights.js';
 
 /**
- * The references of the rows a sketch names, told apart without an ID read: the rows of its
- * target and those it leaves out, each read once from its set (one bit per reference), and the
- * rows the changes of the document created or deleted since then, each said named or not
+ * The references of the rows a sketch names, told apart without an ID read, and those it leaves
+ * out (one bit per reference, read once from the set of the features it leaves out)
+ *
+ * - A target of a set of rows the document made is answered from that set alone, by the
+ *   reference of a row (`member`): a row deleted is named no longer, one a restore wrote back with
+ *   its reference and its ID is named again, and a row of another feature that took the reference
+ *   of one deleted is never named. Nothing is kept of the changes of the document.
+ * - A target given by IDs is read once from its set (one bit per reference), then the rows the
+ *   changes of the document created, deleted or brought back since are each said named by the set
+ *   or not (`set`), and the rows read so that the features left out name are kept apart, until the
+ *   features left out change.
  *
  * @internal
  */
 export class NamedRows {
-  /** The rows read from the set of the target */
-  readonly #rows: RowBits;
+  /** The rows read from the set of a target given by IDs (null for a set of rows) */
+  readonly #rows: RowBits | null;
+  /** Whether a set of rows holds the row of a reference (null for a target given by IDs) */
+  readonly #member: ((ref: number) => boolean) | null;
   /** The rows read from the set of the features it leaves out (null for none) */
   #without: RowBits | null;
-  /** The rows created or deleted since they were read: whether each is named now */
+  /**
+   * The rows created, deleted or brought back since they were read, for a target given by IDs:
+   * whether its set names each now (whether it leaves it out is read apart)
+   */
   readonly #since = new Map<number, boolean>();
+  /**
+   * The rows of `#since` read by their IDs: whether the features it leaves out name each, in place
+   * of the rows read from their set (whose references may be other rows' now)
+   */
+  readonly #leftSince = new Map<number, boolean>();
 
   /**
-   * @param refs - The references of the rows of the target (not written)
+   * @param rows - The references of the rows of a target given by IDs (not written), or whether a
+   *   set of rows the document made holds the row of a reference
    * @param without - The references of the rows it leaves out (null for none; not written)
    */
-  constructor(refs: Int32Array, without: Int32Array | null) {
-    this.#rows = new RowBits(refs);
+  constructor(rows: Int32Array | ((ref: number) => boolean), without: Int32Array | null) {
+    this.#rows = typeof rows === 'function' ? null : new RowBits(rows);
+    this.#member = typeof rows === 'function' ? rows : null;
     this.#without = NamedRows.#bitsOf(without);
+  }
+
+  /** Whether the rows are read from a set of rows, which no change of the document is told to */
+  get byRows(): boolean {
+    return this.#member !== null;
+  }
+
+  /** The rows kept of the changes of the document since the rows were read */
+  get size(): number {
+    return this.#since.size;
   }
 
   /** Whether the row of a reference is named */
   has(ref: number): boolean {
+    const left = this.#leftSince.get(ref) ?? this.#without?.has(ref) ?? false;
+    if (left) return false;
+    if (this.#member) return this.#member(ref);
     const since = this.#since.get(ref);
     if (since !== undefined) return since;
-    return this.#rows.has(ref) && !this.#without?.has(ref);
-  }
-
-  /** Says whether the row of a reference, which a change created or deleted, is named now */
-  set(ref: number, named: boolean): void {
-    this.#since.set(ref, named);
+    return (this.#rows as RowBits).has(ref);
   }
 
   /**
-   * Leaves out other rows, the rows of the target kept (the work is that of the rows left out,
-   * and of the rows created or deleted since they were read, which are said named or not again)
+   * Says whether the set of a target given by IDs names the row of a reference, which a change
+   * created, deleted or brought back, and whether the features it leaves out name it
+   */
+  set(ref: number, named: boolean, left: boolean): void {
+    this.#since.set(ref, named);
+    this.#leftSince.set(ref, left);
+  }
+
+  /**
+   * Leaves out other rows: the rows of the features it leaves out now, read from their set as
+   * they are, in place of those read before and of those read by their IDs since (the work is that
+   * of the rows left out)
    *
    * @param without - The references of the rows it leaves out now (null for none; not written)
-   * @param names - Whether the row of a reference, created or deleted since, is named now
    */
-  leaveOut(without: Int32Array | null, names: (ref: number) => boolean): void {
+  leaveOut(without: Int32Array | null): void {
     this.#without = NamedRows.#bitsOf(without);
-    for (const ref of this.#since.keys()) this.#since.set(ref, names(ref));
+    this.#leftSince.clear();
   }
 
   static #bitsOf(refs: Int32Array | null): RowBits | null {

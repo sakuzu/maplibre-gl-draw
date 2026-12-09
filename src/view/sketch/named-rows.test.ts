@@ -12,13 +12,16 @@
  *   100,000 IDs reads, at the next frame, as many IDs as rows were created
  * - A feature created with an ID a sketch names is drawn moved; a feature created on the
  *   reference of a feature named and deleted, with an ID no sketch names, is drawn where it is
+ * - A feature named, deleted and restored (written back with its reference, which the Store tells
+ *   as updated) is named and drawn moved again, whether an array, a set of IDs or the rows of a
+ *   drag name it
  *
  * The IDs read are counted by the counting Store under the instance.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeIdSet } from '../../api/impl/id-set.js';
-import type { Feature } from '../../index.js';
+import type { Feature, FeatureValues } from '../../index.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
 
@@ -218,4 +221,72 @@ describe('the question whether a sketch names a row', () => {
       expect(drawn).toEqual([0, 0]);
     });
   }
+
+  /** Deletes a feature and restores it with the values the deletion kept */
+  async function deleteAndRestore(draw: Instance['draw'], id: string): Promise<void> {
+    const values: FeatureValues[] = [];
+    const stop = draw.document.subscribe(
+      (change) => {
+        if (change.previousValues) values.push(change.previousValues);
+      },
+      { previousValues: true },
+    );
+    draw.features.delete(id);
+    stop();
+    await draw.features.restore(values);
+  }
+
+  for (const form of ['an array', 'a set of IDs'] as const) {
+    it(`names and draws moved again a feature ${form} names, deleted and restored`, async () => {
+      const instance = counted();
+      const { draw } = instance;
+      draw.features.create({ ...POINT, id: 'a' });
+      const tables = instance.engine.context.store.getTables();
+      const ref = tables.getRowRef('a') as number;
+      draw.sketches.add({
+        id: 's',
+        edit: {
+          kind: 'transform',
+          target: form === 'an array' ? ['a'] : makeIdSet(['a']),
+          operation: { kind: 'translate', from: [0, 0], to: [0.5, 0] },
+        },
+      });
+      settle(instance);
+      expect(instance.engine.sketches.namesRow(ref)).toBe(true);
+
+      await deleteAndRestore(draw, 'a');
+      settle(instance);
+      expect(tables.getRowRef('a')).toBe(ref);
+      expect(instance.engine.sketches.namesRow(ref)).toBe(true);
+      expect(rowPositionsOf(instance, 'a')).toEqual({ drawn: [0.5, 0], held: [0, 0] });
+    });
+  }
+
+  it('names and draws moved again a feature of a drag of a layer, deleted and restored', async () => {
+    const instance = counted();
+    const { draw } = instance;
+    draw.options.update({ snapping: { enabled: false } });
+    draw.features.create({ ...POINT, id: 'a' });
+    draw.features.create({ ...POINT, id: 'b', geometry: { type: 'Point', coordinates: [1, 1] } });
+    draw.selection.set('layer', [draw.layers.list()[0].id]);
+    settle(instance);
+    const tables = instance.engine.context.store.getTables();
+    const ref = tables.getRowRef('a') as number;
+    instance.input.move([1, 1]);
+    const drag = createSyntheticDrag(instance.engine);
+    drag.start([1, 1]);
+    drag.move([1.5, 1]);
+    settle(instance);
+    expect(instance.engine.sketches.namesRow(ref)).toBe(true);
+
+    await deleteAndRestore(draw, 'a');
+    drag.move([1.25, 1]);
+    settle(instance);
+    expect(tables.getRowRef('a')).toBe(ref);
+    expect(instance.engine.sketches.namesRow(ref)).toBe(true);
+    const { drawn, held } = rowPositionsOf(instance, 'a');
+    expect(held).toEqual([0, 0]);
+    expect(drawn).not.toEqual(held);
+    drag.end([1.25, 1]);
+  });
 });

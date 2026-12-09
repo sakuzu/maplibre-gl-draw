@@ -24,11 +24,16 @@
  *   changed: another set, an array of other IDs (compared with the copy made when it was read),
  *   or other layers.
  * - Whether a sketch names the row of a reference is answered from the references of the rows it
- *   names, without an ID read (`namesRow`): they are read once from the sets of its target (for a
- *   set of rows, its references), those `exceptIds` leaves out taken away (read again only when
- *   other `exceptIds` are given), and afterwards only the rows a change of the document created
- *   are read, each by its ID (a reference taken again by another feature is read so too), until a
- *   change replaces the document. Nothing else of the document is read here.
+ *   names, without an ID read (`namesRow`), those `exceptIds` leaves out taken away (read from
+ *   their set once, and again only when other `exceptIds` are given). A target of a set of rows the
+ *   document made (the drag of the select mode gives one, and the rows of layers are one) names
+ *   its features by their rows alone, never by their IDs (`SketchesDeps.rowMembership`): a row
+ *   deleted is named no longer, a row a restore wrote back with its reference and its ID is named
+ *   again, and a feature created afterwards, even with the ID of a feature of the set, is not. The
+ *   rows of a target given by IDs are read once from its set, and afterwards only the rows a change
+ *   of the document created or brought back are read, each by its ID (a reference taken again by
+ *   another feature is read so too), until a change replaces the document or more rows than are
+ *   kept changed. Nothing else of the document is read here.
  * - Once a sketch is marked as being written, a feature whose shape a change of the document
  *   wrote is drawn as the document holds it, so that it neither moves twice nor goes back while
  *   the parts of the write arrive: for a sketch of a drag, the features the changes of its
@@ -150,6 +155,11 @@ export interface SketchesDeps {
   readonly rowOf: (id: string) => number | undefined;
   /** The ID of the feature of the row of a reference (undefined for none) */
   readonly idOf: (ref: number) => string | undefined;
+  /**
+   * For a set of rows the document made, whether it holds the row of a reference, by the reference
+   * alone (`rowMembershipOf`); null for any other set. Every set is read by its IDs when left out
+   */
+  readonly rowMembership?: (ids: IdSet) => ((ref: number) => boolean) | null;
 }
 
 /**
@@ -197,6 +207,11 @@ interface Entry {
   places: ReadonlyMap<string, readonly VertexPlace[]> | null;
   /** The features of the target */
   set: IdSet;
+  /**
+   * Whether the set of the target, a set of rows the document made, holds the row of a reference:
+   * a feature is named by its row then, never by its ID (null for a set read by its IDs)
+   */
+  member: ((ref: number) => boolean) | null;
   /** The features it leaves out (null for none) */
   except: IdSet | null;
   /** That a drag of the select mode added it (null for an extension) */
@@ -319,6 +334,14 @@ function eitherOf(a: IdSet | null, b: IdSet | null): IdSet | null {
   };
 }
 
+/**
+ * The most rows the changes of the document are kept of, for the rows the sketches given by IDs
+ * name (the rows to read by their IDs, the rows deleted since, and the rows said named or not per
+ * sketch): past it, those rows are read again from the sets of the targets when they are next
+ * asked
+ */
+const ROWS_KEPT = 4_096;
+
 /** No look put over a feature */
 const NO_OVERLAYS: StyleOverlays = Object.freeze([]);
 
@@ -361,10 +384,15 @@ export class Sketches {
   readonly #deps: SketchesDeps;
   #revision = 0;
   /**
-   * The references of the rows the changes of the document created since the rows the sketches
-   * name were last asked: read by their IDs when they are asked next
+   * The references of the rows the changes of the document created, or brought back, since the
+   * rows the sketches given by IDs name were last asked: read by their IDs when they are asked next
    */
-  #created: number[] = [];
+  #toRead: number[] = [];
+  /**
+   * The references of the rows the changes deleted while a sketch given by IDs held the rows it
+   * names: a row brought back with its reference (as updated, not created) is read again
+   */
+  readonly #gone = new Set<number>();
 
   constructor(deps: SketchesDeps) {
     this.#deps = deps;
@@ -434,6 +462,7 @@ export class Sketches {
         copied: null,
         places: null,
         set: idSetOfIds([]),
+        member: null,
         except: null,
         drag: input.drag ?? null,
         overlays: overlaysOf(sketch, null),
@@ -484,7 +513,7 @@ export class Sketches {
     const at = this.#entries.findIndex((entry) => entry.sketch.id === id);
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
-    if (this.#entries.length === 0) this.#created = [];
+    if (this.#entries.length === 0) this.#forgetRows();
     // The features written since the mark are drawn as the document holds them already
     this.#changed([this.#heldOf(entry)], whatOf(entry.sketch), reshapes(entry.sketch.edit));
     return true;
@@ -503,16 +532,18 @@ export class Sketches {
    * the changes of its operation updated that it names). What was written is kept by the
    * references of the rows: a change that replaces the document forgets it, and the rows a change
    * deletes are taken out of it, so that a reference taken again by another feature is not read
-   * as the feature written. The rows it creates are read by their IDs when the rows the sketches
-   * name are next asked (`namesRow`), and the rows it deletes are named by none; a change that
-   * replaces the document has those rows read again from the sets. The change itself tells what
-   * it changed in the document, so the listeners are not told
+   * as the feature written. For the sketches given by IDs, the rows it creates, and the rows it
+   * brings back with their references (told as updated), are read by their IDs when the rows the
+   * sketches name are next asked (`namesRow`), and the rows it deletes are named by none; a change
+   * that replaces the document has those rows read again from the sets. A sketch of a set of rows
+   * reads none of them (its set tells its rows). The change itself tells what it changed in the
+   * document, so the listeners are not told
    */
   noteChange(change: SketchChange): void {
     let read = false;
     const entries = this.#entries;
     if (change.reset) {
-      this.#created = [];
+      this.#forgetRows();
       for (const entry of entries) {
         if (entry.written.size > 0) read = true;
         this.#forget(entry);
@@ -545,57 +576,89 @@ export class Sketches {
   }
 
   /**
-   * Notes the rows a change created and deleted in a layer: the rows created are read when the
-   * rows named are next asked, and a row deleted is named by none, nor written
+   * Notes the rows a change created, deleted and brought back in a layer, for the sketches given by
+   * IDs whose rows named were read: the rows created and brought back are read when the rows named
+   * are next asked, and a row deleted is named by none of them; and a row deleted is written by
+   * no sketch. Past the rows kept (`ROWS_KEPT`), the rows named are read again from the sets
    *
    * @returns Whether a row a write wrote was deleted
    */
   #noteRows(layer: SketchLayerChange): boolean {
     let read = false;
-    const { created, deleted } = layer;
-    for (let i = 0; i < created.length; i++) this.#created.push(created[i]);
+    const { created, updated, deleted } = layer;
     for (const entry of this.#entries) {
       for (let i = 0; i < deleted.length; i++) {
-        const ref = deleted[i];
-        // A row named no longer is (one not named is read when its reference is taken again)
-        if (entry.named?.has(ref)) entry.named.set(ref, false);
-        if (entry.written.delete(ref)) {
+        if (entry.written.delete(deleted[i])) {
           entry.writtenSet = null;
           read = true;
         }
       }
     }
+    const byIds = this.#entries.filter((entry) => entry.named !== null && !entry.named.byRows);
+    if (byIds.length === 0) return read;
+    const toRead = this.#toRead;
+    const gone = this.#gone;
+    for (let i = 0; i < created.length; i++) {
+      toRead.push(created[i]);
+      gone.delete(created[i]);
+    }
+    if (gone.size > 0) {
+      for (let i = 0; i < updated.length; i++) if (gone.delete(updated[i])) toRead.push(updated[i]);
+    }
+    for (let i = 0; i < deleted.length; i++) {
+      const ref = deleted[i];
+      gone.add(ref);
+      for (const entry of byIds) entry.named?.set(ref, false, false);
+    }
+    if (toRead.length > ROWS_KEPT || gone.size > ROWS_KEPT) {
+      for (const entry of byIds) entry.named = null;
+      this.#forgetRows();
+    }
     return read;
   }
 
+  /** Forgets the rows of the changes kept for the sketches given by IDs */
+  #forgetRows(): void {
+    this.#toRead = [];
+    this.#gone.clear();
+  }
+
   /**
-   * Reads the rows created since the rows named were last asked, each by its ID once: a sketch
-   * whose rows named were read names the row when it names its feature now (the work is that of
-   * the rows created)
+   * Reads the rows created or brought back since the rows named were last asked, each by its ID
+   * once, for the sketches given by IDs whose rows named were read: such a sketch names the row
+   * when its set names its feature now (the work is that of those rows; none is read when no such
+   * sketch is shown). A sketch that kept more rows than `ROWS_KEPT` reads its rows again from its
+   * sets when they are next asked
    */
   #readCreated(): void {
-    const created = this.#created;
-    if (created.length === 0) return;
-    this.#created = [];
-    const entries = this.#entries.filter((entry) => entry.named !== null);
+    const toRead = this.#toRead;
+    if (toRead.length === 0) return;
+    this.#toRead = [];
+    const entries = this.#entries.filter((entry) => entry.named !== null && !entry.named.byRows);
     if (entries.length === 0) return;
-    for (const ref of created) {
+    for (const ref of toRead) {
       const id = this.#deps.idOf(ref);
       for (const entry of entries) {
-        entry.named?.set(ref, id !== undefined && Sketches.#names(entry, id));
+        entry.named?.set(
+          ref,
+          id !== undefined && entry.set.has(id),
+          id !== undefined && entry.except?.has(id) === true,
+        );
       }
     }
+    for (const entry of entries) if ((entry.named?.size ?? 0) > ROWS_KEPT) entry.named = null;
   }
 
   /**
    * Whether a sketch names the row of a reference, whether its write wrote it or not: answered
-   * from the references of the rows each names, without an ID read (only the rows created since
-   * it was last asked are read, by their IDs)
+   * from the references of the rows each names, without an ID read (a sketch of a set of rows asks
+   * its set; for a sketch given by IDs, only the rows created or brought back since it was last
+   * asked are read, by their IDs)
    */
   namesRow(ref: number): boolean {
     const entries = this.#entries;
     if (entries.length === 0) return false;
-    if (this.#created.length > 0) this.#readCreated();
+    if (this.#toRead.length > 0) this.#readCreated();
     for (let i = 0; i < entries.length; i++) if (this.#namedOf(entries[i]).has(ref)) return true;
     return false;
   }
@@ -694,7 +757,7 @@ export class Sketches {
   #drawing(featureId: string, ref: number | undefined): Entry | null {
     for (let i = this.#entries.length - 1; i >= 0; i--) {
       const entry = this.#entries[i];
-      if (!Sketches.#names(entry, featureId)) continue;
+      if (!this.#names(entry, featureId, ref)) continue;
       return this.#wrote(entry, featureId, ref) ? null : entry;
     }
     return null;
@@ -717,14 +780,21 @@ export class Sketches {
    * stay, and those created or deleted since are read again by their IDs
    */
   #leaveOut(entry: Entry): void {
-    entry.named?.leaveOut(entry.except ? this.#deps.rowsOf(entry.except) : null, (ref) => {
-      const id = this.#deps.idOf(ref);
-      return id !== undefined && Sketches.#names(entry, id);
-    });
+    entry.named?.leaveOut(entry.except ? this.#deps.rowsOf(entry.except) : null);
   }
 
-  /** Whether a sketch names a feature: its set holds it, and it does not leave it out */
-  static #names(entry: Entry, featureId: string): boolean {
+  /**
+   * Whether a sketch names a feature: by the reference of its row for a set of rows (`member`, the
+   * features it leaves out read from their rows), by its ID otherwise (its set holds it, and it
+   * does not leave it out)
+   *
+   * @param ref - The reference of its row, when the caller has it (read from the ID otherwise)
+   */
+  #names(entry: Entry, featureId: string, ref?: number): boolean {
+    if (entry.member) {
+      const row = ref ?? this.#deps.rowOf(featureId);
+      return row !== undefined && this.#namedOf(entry).has(row);
+    }
     return entry.set.has(featureId) && !entry.except?.has(featureId);
   }
 
@@ -734,7 +804,7 @@ export class Sketches {
    */
   #namedOf(entry: Entry): NamedRows {
     entry.named ??= new NamedRows(
-      this.#deps.rowsOf(entry.set),
+      entry.member ?? this.#deps.rowsOf(entry.set),
       entry.except ? this.#deps.rowsOf(entry.except) : null,
     );
     return entry.named;
@@ -776,10 +846,10 @@ export class Sketches {
     const entries = this.#entries;
     for (let i = 0; i < entries.length; i++) {
       for (const id of entries[i].set.iterate()) {
-        if (entries[i].except?.has(id)) continue;
+        if (!this.#names(entries[i], id)) continue;
         let later = false;
         for (let j = i + 1; j < entries.length && !later; j++) {
-          later = Sketches.#names(entries[j], id);
+          later = this.#names(entries[j], id);
         }
         if (!later) yield id;
       }
@@ -849,11 +919,13 @@ export class Sketches {
     if (edit.kind === 'transform' && isLayersTarget(edit.target)) {
       // The rows of the layers, read once (the drag gives the rows it started with)
       entry.set = input.drag?.rows ?? this.#deps.captureLayers(edit.target.layerIds);
+      entry.member = this.#deps.rowMembership?.(entry.set) ?? null;
       entry.except = exceptOf(edit.target);
       return;
     }
     const read = kindOf(edit).read(edit);
     entry.set = read.ids;
+    entry.member = this.#deps.rowMembership?.(entry.set) ?? null;
     entry.places = read.places;
     if (edit.kind === 'transform' && Array.isArray(edit.target)) {
       entry.copied = [...(edit.target as readonly string[])];

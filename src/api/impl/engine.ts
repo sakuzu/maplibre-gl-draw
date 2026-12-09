@@ -264,6 +264,7 @@ export function createEngine(
     setOfRows: (refs) => store.featureSetOfRows(refs),
     rowOf: (id) => store.getTables().getRowRef(id),
     idOf: (ref) => store.getTables().getRowId(ref),
+    rowMembership: (ids) => store.rowMembershipOf(ids),
   });
   // The feature types of the instance, read once a feature is moved or drawn moved (after the
   // extensions are made)

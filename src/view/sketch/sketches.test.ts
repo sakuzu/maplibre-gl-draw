@@ -453,14 +453,19 @@ function overRows(rows: Record<string, number>) {
     },
     setOfRows: (list) => makeIdSet(Array.from(list, (ref) => idOfRef(ref) ?? '')),
   });
-  /** A change of the document that created and deleted rows, or that replaced it */
-  const change = (created: number[], deleted: number[] = [], reset = false): SketchChange => ({
+  /** A change of the document that created, deleted and updated rows, or that replaced it */
+  const change = (
+    created: number[],
+    deleted: number[] = [],
+    reset = false,
+    updated: number[] = [],
+  ): SketchChange => ({
     operationId: 1,
     reset,
     layers: () => [
       {
         created: Int32Array.from(created),
-        updated: new Int32Array(0),
+        updated: Int32Array.from(updated),
         deleted: Int32Array.from(deleted),
         wroteShape: () => false,
       },
@@ -545,6 +550,71 @@ describe('the rows the sketches name', () => {
     expect(reads.ids).toBe(2);
     expect(sketches.drawnEditOf('later')).toEqual({ kind: 'transform', operation: move(1) });
     expect(sketches.drawnEditOf('other')).toBeNull();
+  });
+
+  it('read again a row a restore brings back with its reference, told as updated, by its ID', () => {
+    const { refs, reads, sketches, change } = overRows({ a: 3, b: 5 });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3]);
+
+    refs.delete('a');
+    sketches.noteChange(change([], [3]));
+    expect(namedOf(sketches, 20)).toEqual([]);
+    // Written back with its reference: the Store tells it as updated, not created
+    refs.set('a', 3);
+    sketches.noteChange(change([], [], false, [3, 5]));
+    expect(namedOf(sketches, 20)).toEqual([3]);
+    // The row brought back alone is read, and the row only updated is not
+    expect(reads.ids).toBe(1);
+  });
+
+  it('name the rows of a set of rows by their references alone, without an ID read', () => {
+    const held = new Set([3, 5]);
+    const reads = { ids: 0 };
+    const set = makeIdSet(['a', 'b']);
+    const sketches = testSketches({
+      rowOf: (id) => ({ a: 3, b: 5, again: 8 })[id],
+      idOf: (ref) => {
+        reads.ids += 1;
+        return ref === 8 ? 'a' : undefined;
+      },
+      rowMembership: (ids) => (ids === set ? (ref) => held.has(ref) : null),
+    });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: set, operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3, 5]);
+    // Deleted, then a feature made with the ID of one of them on another row: none named
+    held.delete(3);
+    sketches.noteChange({
+      operationId: 1,
+      reset: false,
+      layers: () => [
+        {
+          created: Int32Array.of(8),
+          updated: new Int32Array(0),
+          deleted: Int32Array.of(3),
+          wroteShape: () => false,
+        },
+      ],
+    });
+    expect(namedOf(sketches, 20)).toEqual([5]);
+    expect(sketches.drawnEditOf('a', 8)).toBeNull();
+    // Brought back with its reference and its ID: named again
+    held.add(3);
+    expect(namedOf(sketches, 20)).toEqual([3, 5]);
+    expect(reads.ids).toBe(0);
+  });
+
+  it('read the rows again from the sets once a change made more rows than are kept', () => {
+    const { refs, reads, sketches, change } = overRows({ a: 3 });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3]);
+    const created = Array.from({ length: 5_000 }, (_, i) => 100 + i);
+    for (const ref of created) refs.set(`n${ref}`, ref);
+    sketches.noteChange(change(created));
+    expect(sketches.namesRow(3)).toBe(true);
+    expect(sketches.namesRow(100)).toBe(false);
+    // The rows of the set read again, and none of the rows created by its ID
+    expect(reads).toEqual({ sets: 2, ids: 0 });
   });
 
   it('are read again from the sets after a change that replaces the document', () => {
