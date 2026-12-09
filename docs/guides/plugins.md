@@ -139,7 +139,10 @@ instance:
 - `hitTest(point)`, the topmost feature or dataset row at a point on the
   screen, and `snap(point)`, where that point snaps to. Both read the
   features as they are drawn, moved by a drag or by a sketch
-  ([below](#showing-features-moved-without-writing-them)). The options
+  ([below](#showing-features-moved-without-writing-them)). `snap`, as
+  the pointer does, leaves out what this user is dragging: the features
+  a drag of the selection moves, and the vertex a drag of a vertex
+  holds (the other vertices of its feature stay candidates). The options
   of `hitTest` leave features out with `excludeIds`, their companions
   too, so that what lies under them is hit, and the rows of the
   datasets with `datasets: false`. `snap` only asks: it changes neither
