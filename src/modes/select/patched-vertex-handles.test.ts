@@ -9,7 +9,7 @@
  * drawn, so the select mode shows none of its vertex and midpoint handles (change 200). Where such
  * a handle would be drawn, the select mode acts as where no handle is: a click selects no vertex,
  * the cursor is that of moving the feature, and a press moves the feature, as a press elsewhere on
- * it. A vertex of it selected stays selected, its mark not drawn, and the Delete key of the select
+ * it, or, out of the box of the feature, is left to the map. A vertex of it selected stays selected, its mark not drawn, and the Delete key of the select
  * mode deletes nothing then, neither a vertex nor the feature. Once the sketch is removed, the
  * vertex handles and the mark of the vertex selected are drawn again. Each is read with the sketch
  * there from the start, and with the sketch added after a vertex was selected. The public
@@ -32,6 +32,25 @@ import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import { renderSelectionUI } from '../../view/ui/selection-ui-drawer.js';
 import type { EngineModeContext } from '../handler.js';
 import { SelectMode } from './mode.js';
+
+// The midpoint handles are given a size whose half (20 pixels) is more than the margin of the
+// selection box (10 pixels), so that a hidden midpoint handle reaches out of the box: with the
+// sizes the select mode draws (the half of every handle less than the margin), no handle reaches
+// out of it, and a press on a hidden handle inside the box moves the feature either way
+vi.mock('../../shared/config/selection.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../shared/config/selection.js')>();
+  const config = original.DEFAULT_SELECTION_CONFIG;
+  return {
+    ...original,
+    DEFAULT_SELECTION_CONFIG: {
+      ...config,
+      midpointHandle: {
+        ...config.midpointHandle,
+        point: { ...config.midpointHandle.point, size: 40 },
+      },
+    },
+  };
+});
 
 const NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
 
@@ -65,6 +84,13 @@ const HIDDEN_VERTEX: Coordinate = [10, 8];
 
 /** Where the midpoint between the vertices 2 and 3 of that geometry would have its handle */
 const HIDDEN_MIDPOINT: Coordinate = [15, 14];
+
+/**
+ * A point out of the box of `p` (1 degree below its south side, 10 pixels, and the margin of the
+ * box) and off `p`, but within the hidden handle of the midpoint between the vertices 0 and 1 of
+ * the geometry the sketch gives, at (10, 0)
+ */
+const OUT_OF_THE_BOX: Coordinate = [10, -1.5];
 
 /** When the sketch comes: before anything, or after the vertex 1 of the document was selected */
 const ARRIVALS = ['there from the start', 'added after a vertex was selected'] as const;
@@ -104,7 +130,7 @@ function makeMap() {
   };
 }
 
-function mouseAt(type: 'click' | 'mousemove', at: Coordinate): MouseNormalizedEvent {
+function mouseAt(type: 'click' | 'mousedown' | 'mousemove', at: Coordinate): MouseNormalizedEvent {
   return {
     type,
     point: { x: at[0] * 10, y: -at[1] * 10 },
@@ -169,8 +195,13 @@ function scene(arrival: (typeof ARRIVALS)[number]) {
     store,
     map,
     hitTestService: { hitTest: () => null },
-    // The pointer is on `p` wherever it is
-    hitTestTopmost: () => ({ kind: 'store', feature: store.getFeature('p') }),
+    // The pointer is on `p` within the box [0, 0] to [20, 20] of the geometry the sketch gives
+    hitTestTopmost: (point: { x: number; y: number }) => {
+      const lng = point.x / 10;
+      const lat = -point.y / 10;
+      const on = lng >= 0 && lng <= 20 && lat >= 0 && lat <= 20;
+      return on ? { kind: 'store', feature: store.getFeature('p') } : null;
+    },
     plugins: undefined,
     selectionScope: createSelectionScope(),
     ...parts,
@@ -318,6 +349,9 @@ describe('the vertex handles of a feature another sketch gives a geometry to', (
     ] as const) {
       it(`moves the feature on a press where a hidden ${name} handle would be: the sketch ${arrival}`, () => {
         const { store, map, mode } = scene(arrival);
+        // The press is in the box of `p`: the select mode takes it, as where no handle is
+        expect(mode.onMouseDown(mouseAt('mousedown', at))).toBe(true);
+        expect(map.dragPan.isEnabled()).toBe(false);
         mode.onDragStart(dragAt('dragstart', at, at));
         mode.onDragMove(dragAt('dragmove', [at[0] + 1, at[1] + 1], at));
         expect(store.getDragState()?.operation).toBe('move');
@@ -325,6 +359,22 @@ describe('the vertex handles of a feature another sketch gives a geometry to', (
         mode.onDragEnd(dragAt('dragend', [at[0] + 1, at[1] + 1], at));
       });
     }
+
+    it(`leaves to the map a press out of the box where a hidden handle would be: the sketch ${arrival}`, () => {
+      const { store, map, mode } = scene(arrival);
+      // Nothing of the select mode is there: the press is not taken and the map pans
+      expect(mode.onMouseDown(mouseAt('mousedown', OUT_OF_THE_BOX))).toBe(false);
+      expect(map.dragPan.isEnabled()).toBe(true);
+      const to: Coordinate = [OUT_OF_THE_BOX[0] + 1, OUT_OF_THE_BOX[1] - 1];
+      mode.onDragStart(dragAt('dragstart', OUT_OF_THE_BOX, OUT_OF_THE_BOX));
+      mode.onDragMove(dragAt('dragmove', to, OUT_OF_THE_BOX));
+      expect(store.getDragState()).toBeNull();
+      expect(map.dragPan.isEnabled()).toBe(true);
+      expect(store.getFeature('p')?.geometry).toEqual({
+        type: 'Polygon',
+        coordinates: [DOCUMENT_RING],
+      });
+    });
   }
 });
 
