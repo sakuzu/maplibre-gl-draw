@@ -205,7 +205,12 @@ export function connectSketchWrites(
       sketches.noteChange({
         operationId: summary.operationId,
         reset: changes.reset === true,
-        createsFeatures: (changes.features?.created?.length ?? 0) > 0,
+        // A restore is told as features created; folded with the deletion it writes back (one
+        // notification of several transactions), it may be told as updated: a change that deleted
+        // rows may have brought some back too
+        createsFeatures:
+          (changes.features?.created?.length ?? 0) > 0 ||
+          summary.rowsWritten.some(({ rows }) => rows.deleted.length > 0),
         *layers() {
           for (const { layerId, rows } of summary.rowsWritten) {
             yield {

@@ -262,6 +262,45 @@ describe('the question whether a sketch names a row', () => {
     });
   }
 
+  it('names again a feature an array names, restored after more rows were deleted than are kept', async () => {
+    const instance = counted();
+    const { draw } = instance;
+    draw.features.create({ ...POINT, id: 'a' });
+    const others = (draw.features.createMany(gridPoints(5_000)) ?? []).map((feature) => feature.id);
+    expect(others.length).toBe(5_000);
+    const tables = instance.engine.context.store.getTables();
+    const ref = tables.getRowRef('a') as number;
+    draw.sketches.add({
+      id: 's',
+      edit: {
+        kind: 'transform',
+        target: ['a'],
+        operation: { kind: 'translate', from: [0, 0], to: [0.5, 0] },
+      },
+    });
+    settle(instance);
+    expect(instance.engine.sketches.namesRow(ref)).toBe(true);
+    const values: FeatureValues[] = [];
+    const stop = draw.document.subscribe(
+      (change) => {
+        if (change.previousValues) values.push(change.previousValues);
+      },
+      { previousValues: true },
+    );
+    draw.transact(() => {
+      draw.features.delete('a');
+      for (const id of others) draw.features.delete(id);
+    });
+    stop();
+    settle(instance);
+    expect(instance.engine.sketches.namesRow(ref)).toBe(false);
+    // Written back with their references: the change creates features, told as rows updated
+    await draw.features.restore(values);
+    settle(instance);
+    expect(tables.getRowRef('a')).toBe(ref);
+    expect(instance.engine.sketches.namesRow(ref)).toBe(true);
+  });
+
   it('names and draws moved again a feature of a drag of a layer, deleted and restored', async () => {
     const instance = counted();
     const { draw } = instance;

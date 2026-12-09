@@ -196,8 +196,9 @@ export interface SketchChange {
   /** Whether it replaced the whole document */
   readonly reset: boolean;
   /**
-   * Whether it created features (a restore is told so, its rows as updated): when left out, it
-   * may have
+   * Whether it may have brought rows back (a restore is told as features created, its rows as
+   * updated; folded with the deletion it writes back, as features updated, the change deleting
+   * rows too): when left out, it may have
    */
   readonly createsFeatures?: boolean;
   /** The rows it wrote, by layer */
@@ -697,6 +698,8 @@ export class Sketches {
       gone.add(ref);
       for (const entry of byIds) entry.named?.set(ref, false, false);
     }
+    // Past the rows kept, a sketch reads its rows again from its sets
+    for (const entry of byIds) if ((entry.named?.size ?? 0) > ROWS_KEPT) entry.named = null;
     if (gone.size > ROWS_KEPT) {
       gone.clear();
       this.#goneUnknown = true;

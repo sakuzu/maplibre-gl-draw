@@ -676,6 +676,21 @@ describe('the rows the sketches name', () => {
     expect(namedOf(sketches, 20)).toEqual([3]);
   });
 
+  it('keep no more rows deleted than are kept, and read the rows again from the sets past them', () => {
+    const { reads, sketches, change } = overRows({ a: 3 });
+    sketches.put({ id: 's', edit: { kind: 'transform', target: ['a'], operation: move(1) } });
+    expect(namedOf(sketches, 20)).toEqual([3]);
+    const before = reads.sets;
+    sketches.noteChange(
+      change(
+        [],
+        Array.from({ length: 5_000 }, (_, i) => 100 + i),
+      ),
+    );
+    expect(namedOf(sketches, 20)).toEqual([3]);
+    expect(reads).toEqual({ sets: before + 1, ids: 0 });
+  });
+
   it('read again a row a restore brings back after a frame read the rows without it', () => {
     const { refs, sketches, change } = overRows({ a: 3, b: 5 });
     // Its rows are not read before the row is deleted
