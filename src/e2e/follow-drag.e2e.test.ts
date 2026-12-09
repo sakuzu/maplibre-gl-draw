@@ -301,12 +301,17 @@ describe('the example follow-drag', () => {
       .getByText('Drag of another program', { exact: true })
       .click();
     await settle(page);
-    expect(
-      await page.evaluate(
-        (id) => (window as unknown as E2EWindow).draw.sketches.get(id)?.edit,
-        SKETCH_ID,
-      ),
-    ).toMatchObject({ kind: 'transform', target: [plaza] });
+    // It moves the plaza by the move of the page (`PLAZA_MOVE` of data.ts)
+    const shown = await page.evaluate((id) => {
+      const w = window as unknown as E2EWindow & { PLAZA_MOVE: unknown };
+      return { edit: w.draw.sketches.get(id)?.edit, move: w.PLAZA_MOVE };
+    }, SKETCH_ID);
+    expect(shown.move).toEqual({ from: expect.any(Array), to: expect.any(Array) });
+    expect(shown.edit).toEqual({
+      kind: 'transform',
+      target: [plaza],
+      operation: { kind: 'translate', ...(shown.move as object) },
+    });
     const moved = await placesOf(page, plaza);
     expect(apart(moved.drawn, moved.document)).toBeGreaterThan(100);
     expect(apart(moved.label as PagePoint, moved.drawn)).toBeLessThan(0.5);
