@@ -51,6 +51,20 @@ features, groups, files and layers without writing it.
 - `draw.drag.remove` takes features or vertices out of the drag going on,
   so that an extension leaves a feature another user has taken to that
   user's drag.
+- The hit test, the box selection and the snapping find features where
+  they are drawn: a feature a sketch draws moved, or with its vertices
+  or its shape changed, is clicked, selected by a box and snapped to
+  there, and not where the document holds it. So are the hit tests and
+  the box selection of the feature types and the companions, and the
+  candidates of snapping they give.
+- `hitTest` and `snap` belong to every context of an extension
+  (`ExtensionContext`), not only to that of a mode, so a plugin and the
+  handles it registers ask what is under a point and where it snaps.
+  `hitTest` takes `excludeIds`, features not to hit with their
+  companions, and `datasets: false`, which hits the feature under a row
+  of a dataset. `snap` only asks: it changes neither the snap symbol on
+  the map nor `snap.changed`. Once the plugin is removed or the mode is
+  left, `hitTest` returns null and `snap` the position of the point.
 
 ### Changed in 2.3.0
 
