@@ -147,10 +147,12 @@ async function run(
     }
     pointer.end(moves[moves.length - 1]);
     await draw.waitForWrites();
+    expect(ended, 'the drag ended').not.toBeNull();
+    const told = ended as unknown as string[];
+    // The drag ends with the features it was told to change last
+    expect(sorted(told), 'drag.ended').toEqual(sorted(now));
     // A drag given up writes nothing
-    if (ended) {
-      expect(sorted(written), 'written').toEqual(cancelled ? [] : sorted(ended));
-    }
+    expect(sorted(written), 'written').toEqual(cancelled ? [] : sorted(told));
     const created = everyId().filter((id) => !/^p\d+$/.test(id) && id !== 'sq');
     for (const id of created) expect(written.has(id), `${id} created meanwhile`).toBe(false);
   } finally {
