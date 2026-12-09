@@ -57,8 +57,47 @@ const PROPERTY_FIELD = 'properties:';
 /** The start of the fields of the keys of the style */
 const STYLE_KEY_FIELD = 'style:';
 
-/** The number of references of a layer read at a time to leave the deleted rows out */
+/** The number of references read at a time to leave the deleted rows out */
 const ROW_BATCH = 1024;
+
+/** The field of the tables of a built-in Store that holds the reads of many rows at once */
+const TABLE_READS = Symbol('table reads');
+
+/** A box `[west, south, east, north]` */
+type Box = [number, number, number, number];
+
+/**
+ * The reads of many rows at once the tables of a built-in Store hold besides those they hand
+ * out, for the layer over the Store (`tableReadsOf`): they read the columns of a batch of rows
+ * at a time, where the reads handed out read one row at a time or rows of one layer
+ *
+ * @internal
+ */
+export interface TableReads {
+  /**
+   * The box of the rows that are there (not deleted, or deleted and kept), as `getRowBBox` gives
+   * the box of each, read a batch of rows at a time; the rows may be in any layers. With a layer,
+   * the rows are known to be rows of it that are there (the references it lists), read without
+   * reading whether they are there. Null when none of them has a box
+   */
+  boxOfRows(refs: Int32Array, layerId?: string): Box | null;
+  /**
+   * The values of fields of rows that may be in more than one layer, read at once; otherwise as
+   * `FeatureTables.readValues` reads them
+   */
+  readAnyLayer(refs: Int32Array, fields: readonly FeatureRowField[]): RowValues;
+}
+
+/**
+ * The reads of many rows of the tables of a built-in Store, or undefined for the tables of
+ * another Store
+ *
+ * @internal
+ */
+export function tableReadsOf(tables: unknown): TableReads | undefined {
+  if (typeof tables !== 'object' || tables === null) return undefined;
+  return (tables as { [TABLE_READS]?: TableReads })[TABLE_READS];
+}
 
 /**
  * Runs a read of the tables, throwing an error of the tables as a `DrawError` of the same code
@@ -395,7 +434,59 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
   const readValues: FeatureTables['readValues'] = (refs, fields, options) =>
     read(() => readRowValues(document, refs, fields, options ?? {}, [counts]));
 
-  return {
+  /** Widens a box by the box of a row of a table, when it has one */
+  const widen = (view: TableView, ref: RowRef, box: Box): void => {
+    const row = view.getRowBBox(ref);
+    if (!row) return;
+    if (row[0] < box[0]) box[0] = row[0];
+    if (row[1] < box[1]) box[1] = row[1];
+    if (row[2] > box[2]) box[2] = row[2];
+    if (row[3] > box[3]) box[3] = row[3];
+  };
+
+  const tableReads: TableReads = {
+    boxOfRows: (refs, layerId) =>
+      read(() => {
+        const box: Box = [
+          Number.POSITIVE_INFINITY,
+          Number.POSITIVE_INFINITY,
+          Number.NEGATIVE_INFINITY,
+          Number.NEGATIVE_INFINITY,
+        ];
+        if (layerId !== undefined) {
+          const view = rows.get(layerId);
+          if (view) for (let i = 0; i < refs.length; i++) widen(view, refs[i], box);
+          countWork(counts, 'rowsTouched', refs.length);
+        } else {
+          // The table of the layer of each parent, found once (undefined when there is none)
+          const views = new Map<unknown, TableView | undefined>();
+          for (let from = 0; from < refs.length; from += ROW_BATCH) {
+            const batch = refs.subarray(from, Math.min(refs.length, from + ROW_BATCH));
+            const found = rows.readValues(batch, ['parent', 'deleted']);
+            // The rows of the batch are counted, not the arrays of a batch (as `listRowRefs`)
+            countWork(counts, 'rowsTouched', batch.length);
+            const parents = found.fields.get('parent') ?? [];
+            const { deleted } = found;
+            for (let i = 0; i < batch.length; i++) {
+              if (deleted && deleted[i] !== 0 && !isKept(kept, batch[i])) continue;
+              const parent = parents[i];
+              let view = views.get(parent);
+              if (view === undefined && !views.has(parent)) {
+                const layer = layerOfParent(document, parent);
+                view = layer === undefined ? undefined : rows.get(layer);
+                views.set(parent, view);
+              }
+              if (view) widen(view, batch[i], box);
+            }
+          }
+        }
+        return box[0] <= box[2] ? box : null;
+      }),
+    readAnyLayer: (refs, fields) =>
+      read(() => readRowValues(document, refs, fields, { anyLayer: true }, [counts])),
+  };
+
+  const out: FeatureTables = {
     get: (layerId) =>
       read(() => {
         const view = rows.get(layerId);
@@ -446,4 +537,7 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
       }),
     readValues,
   };
+  // Not enumerable, so the tables read, copy and serialize as before
+  Object.defineProperty(out, TABLE_READS, { value: tableReads });
+  return out;
 }

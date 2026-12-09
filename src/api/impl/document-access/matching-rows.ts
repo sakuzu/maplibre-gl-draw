@@ -7,6 +7,7 @@
  * meanwhile)
  */
 
+import { tableReadsOf } from '../../../store/built-in/feature-tables.js';
 import type {
   FeatureRowField,
   FeatureTables,
@@ -37,6 +38,8 @@ export function createMatchingRows(
   const { featureOfRow, featuresOfRows } = features;
   const { layerIdsInOrder, rowsOfLayer } = places;
   const { memberRefsOf } = order;
+  /** The reads of many rows at once of the tables of a built-in Store (none for another Store) */
+  const reads = tableReadsOf(tables);
 
   /**
    * The iterators under way, which skip the rows deleted meanwhile: held weakly, so that the
@@ -98,11 +101,15 @@ export function createMatchingRows(
     return names;
   };
 
-  /** The rows of the features that match, by layer in stacking order, read from their columns */
+  /**
+   * The rows of the features that match, by layer in stacking order, read from their columns;
+   * `ofLayer` tells the rows that are all the rows of their layer that are there, not those of a
+   * group
+   */
   function matchingRows(
     match: FeatureMatch | undefined,
-  ): Array<{ layerId: string; refs: Int32Array }> {
-    const out: Array<{ layerId: string; refs: Int32Array }> = [];
+  ): Array<{ layerId: string; refs: Int32Array; ofLayer: boolean }> {
+    const out: Array<{ layerId: string; refs: Int32Array; ofLayer: boolean }> = [];
     let layerIds = layerIdsInOrder(true);
     if (match?.groupId !== undefined) {
       const group = store.getGroup(match.groupId);
@@ -110,11 +117,12 @@ export function createMatchingRows(
       layerIds = layerIds.filter((id) => id === group.layerId);
     }
     if (match?.layerId !== undefined) layerIds = layerIds.filter((id) => id === match.layerId);
+    const ofLayer = match?.groupId === undefined;
     for (const layerId of layerIds) {
-      let refs = match?.groupId !== undefined ? memberRefsOf(match.groupId) : rowsOfLayer(layerId);
+      let refs = ofLayer ? rowsOfLayer(layerId) : memberRefsOf(match.groupId as string);
       if (refs.length === 0) continue;
       if (match) refs = filterRows(layerId, refs, match);
-      if (refs.length > 0) out.push({ layerId, refs });
+      if (refs.length > 0) out.push({ layerId, refs, ofLayer });
     }
     return out;
   }
@@ -126,6 +134,8 @@ export function createMatchingRows(
     if (match.visible !== undefined || match.shown !== undefined) fields.push('visible');
     if (match.locked !== undefined) fields.push('locked');
     if (match.shown !== undefined) fields.push('parent');
+    // Nothing to compare the rows with: every row matches
+    if (fields.length === 0 && match.ids === undefined) return refs;
     let values: ReadonlyMap<FeatureRowField, readonly unknown[]> | undefined;
     if (fields.length > 0) values = tables.readValues(refs, fields).fields;
     const layerShown = store.getLayer(layerId)?.visible !== false;
@@ -169,7 +179,17 @@ export function createMatchingRows(
     let south = Number.POSITIVE_INFINITY;
     let east = Number.NEGATIVE_INFINITY;
     let north = Number.NEGATIVE_INFINITY;
-    for (const { layerId, refs } of matchingRows(match)) {
+    for (const { layerId, refs, ofLayer } of matchingRows(match)) {
+      if (reads) {
+        // A batch of rows at a time; the rows of a layer are known to be there
+        const box = reads.boxOfRows(refs, ofLayer ? layerId : undefined);
+        if (!box) continue;
+        if (box[0] < west) west = box[0];
+        if (box[1] < south) south = box[1];
+        if (box[2] > east) east = box[2];
+        if (box[3] > north) north = box[3];
+        continue;
+      }
       const view = tables.get(layerId);
       if (!view) continue;
       for (let i = 0; i < refs.length; i++) {
@@ -180,6 +200,39 @@ export function createMatchingRows(
         if (box[2] > east) east = box[2];
         if (box[3] > north) north = box[3];
       }
+    }
+    return west <= east ? [west, south, east, north] : null;
+  }
+
+  /**
+   * The box of rows (the features of a set), read as {@link boxOfMatching} reads it: from the
+   * boxes of the rows, without the features being made; null when none of them has one
+   */
+  function boxOfRows(refs: Int32Array): [number, number, number, number] | null {
+    if (refs.length === 0) return null;
+    places.writePendingPlaces();
+    if (reads) return reads.boxOfRows(refs);
+    const parents = places.readPlaces(refs).get('parent') ?? [];
+    /** The rows of the layer of each parent, read once */
+    const views = new Map<unknown, ReturnType<FeatureTables['get']>>();
+    let west = Number.POSITIVE_INFINITY;
+    let south = Number.POSITIVE_INFINITY;
+    let east = Number.NEGATIVE_INFINITY;
+    let north = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < refs.length; i++) {
+      const parent = parents[i];
+      if (parent === undefined || tables.getRowId(refs[i]) === undefined) continue;
+      let view = views.get(parent);
+      if (!views.has(parent)) {
+        view = tables.get(features.placeOf(parent).layerId);
+        views.set(parent, view);
+      }
+      const box = view?.getRowBBox(refs[i]);
+      if (!box) continue;
+      if (box[0] < west) west = box[0];
+      if (box[1] < south) south = box[1];
+      if (box[2] > east) east = box[2];
+      if (box[3] > north) north = box[3];
     }
     return west <= east ? [west, south, east, north] : null;
   }
@@ -212,6 +265,7 @@ export function createMatchingRows(
     listFeatureNames,
     countMatching,
     boxOfMatching,
+    boxOfRows,
     iterateMatching,
   };
 }

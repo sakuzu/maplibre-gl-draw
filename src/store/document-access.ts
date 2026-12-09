@@ -179,9 +179,12 @@ export interface ClientStateAccess {
   featureSetOf(ids: Iterable<string> | IdSet): IdSet;
   /**
    * The features of rows as a set of them, in the order given, each once. The set keeps the
-   * references given when none repeats: they are not to be written afterwards
+   * references given when none repeats: they are not to be written afterwards. `bits`, one bit per
+   * reference from the least one (the bit of a reference at `ref - least`), are those of the
+   * references given made already: the set keeps them instead of making its own, and they are
+   * not to be written afterwards either
    */
-  featureSetOfRows(refs: Int32Array): IdSet;
+  featureSetOfRows(refs: Int32Array, bits?: RowRefBits): IdSet;
   /**
    * The set of features without those that cannot be seen (their own visible flag, that of their
    * group or their layer, or this client hiding one of them), read from the rows without the
@@ -199,6 +202,19 @@ export interface ClientStateAccess {
    * deleted since the set was made is left out); not to be written
    */
   rowsOfFeatureSet(ids: IdSet): Int32Array;
+  /**
+   * For a set of rows this layer made, the references of its rows that are there now (as
+   * `rowsOfFeatureSet` gives them) and the IDs of its rows deleted since it was made, without the
+   * IDs of the rows being read; undefined for any other set
+   */
+  rowsOfOwnFeatureSet(ids: IdSet):
+    | {
+        readonly refs: Int32Array;
+        readonly copied: readonly string[];
+        /** The references the rows deleted had, in the order of `copied` */
+        readonly copiedRefs: Int32Array;
+      }
+    | undefined;
   /** The IDs of the features being edited */
   getEditingIds(): readonly string[];
   /** Marks features as being edited */
@@ -252,6 +268,17 @@ export interface DrawingStateAccess {
    * what the progress of a drag writes
    */
   setDrag(state: DragState | null, followed: VertexSelection[] | null): void;
+}
+
+/**
+ * The bits of references: one bit per reference from the least one (`least`), the bit of a
+ * reference at `ref - least`
+ *
+ * @internal
+ */
+export interface RowRefBits {
+  readonly least: number;
+  readonly bits: Uint32Array;
 }
 
 /** The layer over the Store, as one object: the four parts together */
@@ -407,6 +434,11 @@ export interface DocumentPlaces {
    * without the features being made; null when none of them has a position
    */
   boxOfFeatures(match?: FeatureMatch): [number, number, number, number] | null;
+  /**
+   * The box `[west, south, east, north]` of the features of a set, read as `boxOfFeatures` reads
+   * it, from their rows only (not by looking at every row); null when none of them has a position
+   */
+  boxOfFeatureSet(ids: IdSet): [number, number, number, number] | null;
   /**
    * The features that match when it starts, in stacking order from the back, each made as the
    * iterator reaches it; a feature deleted meanwhile is skipped

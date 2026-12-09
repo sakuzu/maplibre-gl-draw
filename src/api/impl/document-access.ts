@@ -41,6 +41,7 @@ import type {
   InstanceDocument,
   LayerRun,
   MoveDestination,
+  RowRefBits,
 } from '../../store/document-access.js';
 import { ClientState } from '../../store/memory/ui-state.js';
 import type {
@@ -287,6 +288,7 @@ export function createDocumentAccess(
     getItemPosition: (id: string) => order.getItemPosition(id),
     countFeatures: (match?: FeatureMatch) => matching.countMatching(match),
     boxOfFeatures: (match?: FeatureMatch) => matching.boxOfMatching(match),
+    boxOfFeatureSet: (ids: IdSet) => matching.boxOfRows(sets.rowsOfFeatureSet(ids)),
     iterateFeatures: (match?: FeatureMatch) => matching.iterateMatching(match),
     getItemPositionBefore: (id: string) => notify.getItemPositionBefore(id),
 
@@ -317,11 +319,14 @@ export function createDocumentAccess(
     setSelection: (type: SelectionType | null, ids: readonly string[] | IdSet) =>
       client.setSelection(type, ids),
     featureSetOf: (ids: Iterable<string> | IdSet) => sets.featureSetOf(ids),
-    featureSetOfRows: (refs: Int32Array) => sets.featureSetOfRows(uniqueRefs(refs)),
+    // References that repeat are the same references once: the bits given are still theirs
+    featureSetOfRows: (refs: Int32Array, bits?: RowRefBits) =>
+      sets.featureSetOfRows(uniqueRefs(refs), bits),
     shownFeatureSetOf: (ids: IdSet) => shown.shownFeatureSetOf(ids),
     shownFeatureSetOfLayers: (layerIds: readonly string[]) =>
       shown.shownFeatureSetOfLayers(layerIds),
     rowsOfFeatureSet: (ids: IdSet) => sets.rowsOfFeatureSet(ids),
+    rowsOfOwnFeatureSet: (ids: IdSet) => sets.rowsOfOwnFeatureSet(ids),
     getEditingIds: () => client.getEditingIds(),
     startEditing: (ids: string[]) => client.startEditing(ids),
     endEditing: (ids: string[]) => client.endEditing(ids),

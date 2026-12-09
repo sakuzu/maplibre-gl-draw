@@ -17,6 +17,7 @@ import * as imports from './imports.mjs';
 import { recordsOfBuild } from './lib/declarations.mjs';
 import * as moduleState from './module-state.mjs';
 import * as parityRecords from './parity-records.mjs';
+import * as privateHelpers from './private-helpers.mjs';
 import * as samples from './samples.mjs';
 import * as skips from './skips.mjs';
 import * as storeWrites from './store-writes.mjs';
@@ -40,6 +41,7 @@ export const GATES = [
   workScenes,
   parityRecords,
   fileLength,
+  privateHelpers,
 ];
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');

@@ -187,6 +187,7 @@ function readSelectedRows(
   const groupsRead = new Map<string, Group | undefined>();
   const groups = new Set<RowGroup>();
   const box = new Float64Array(4);
+  const read = newRowBoxRead();
   const all = newExtent();
   const areas = newExtent();
   /** The number of features that have an area, and the box of the first of them */
@@ -225,14 +226,11 @@ function readSelectedRows(
       if (lockedRow) locked = true;
       else unlocked = true;
     }
-    const type = reader.typeOf(group, row);
-    if (rows.boxedByFeature(type)) {
-      readsStyles = true;
-      readsValues = true;
-      const id = reader.idOf(reader.refOf(group, row));
-      const feature = id === undefined ? undefined : rows.featureOf(id);
-      const bbox = feature ? computeBoundingBox(feature, rows.extensions) : null;
-      if (!bbox) return;
+    readRowBox(reader, group, row, rows, box, read);
+    if (read.styles) readsStyles = true;
+    if (read.values) readsValues = true;
+    const { type, feature: bbox } = read;
+    if (bbox) {
       const area = !hasZeroArea(bbox);
       for (const [x, y] of [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]) {
         widen(all, x, y, x, y);
@@ -241,9 +239,7 @@ function readSelectedRows(
       if (area && areaCount++ === 0) firstArea = bbox;
       return;
     }
-    if (type === 'Circle') readsValues = true;
-    if (!drawnRowBox(reader, group, row, box)) return;
-    if (type !== 'Point' && type !== 'Circle' && box.every((value) => value === 0)) return;
+    if (!read.row) return;
     widen(all, box[0], box[1], box[2], box[3]);
     if (box[0] === box[2] && box[1] === box[3]) return;
     widen(areas, box[0], box[1], box[2], box[3]);
@@ -317,6 +313,69 @@ function readSelectedRows(
       groups,
     },
   };
+}
+
+/**
+ * What is read of the box of a row drawn, framed as a selection of many features frames it
+ *
+ * @internal
+ */
+export interface RowBoxRead {
+  /** The type of the row */
+  type: string;
+  /** Whether the box was made from the style of the row, and from its attributes */
+  styles: boolean;
+  values: boolean;
+  /** The box of its feature, for a type whose box is that of its feature (null for none) */
+  feature: BoundingBoxCoords | null;
+  /** Whether the box of the row was written, for a type whose box is that of its row */
+  row: boolean;
+}
+
+/**
+ * A reading of the box of a row, to be given to {@link readRowBox} again and again
+ *
+ * @internal
+ */
+export function newRowBoxRead(): RowBoxRead {
+  return { type: '', styles: false, values: false, feature: null, row: false };
+}
+
+/**
+ * Reads the box of a row drawn (with a geometry), as a selection of many features frames it: the
+ * box of its feature for a type whose box is that of its feature (an image, a custom type), else
+ * the box of the row as it is drawn, written to `out` as `[minX, minY, maxX, maxY]` (none for a
+ * row whose box is all 0 but a point or a circle, which the selection UI frames not)
+ *
+ * @returns `read`, written
+ * @internal
+ */
+export function readRowBox(
+  reader: DrawnRows,
+  group: RowGroup,
+  row: number,
+  rows: Pick<ManySelectionRows, 'boxedByFeature' | 'featureOf' | 'extensions'>,
+  out: Float64Array,
+  read: RowBoxRead,
+): RowBoxRead {
+  const type = reader.typeOf(group, row);
+  read.type = type;
+  read.feature = null;
+  read.row = false;
+  if (rows.boxedByFeature(type)) {
+    read.styles = true;
+    read.values = true;
+    const id = reader.idOf(reader.refOf(group, row));
+    const feature = id === undefined ? undefined : rows.featureOf(id);
+    read.feature = feature ? computeBoundingBox(feature, rows.extensions) : null;
+    return read;
+  }
+  read.styles = false;
+  read.values = type === 'Circle';
+  if (!drawnRowBox(reader, group, row, out)) return read;
+  if (type !== 'Point' && type !== 'Circle' && out.every((value) => value === 0)) return read;
+  read.row = true;
+  return read;
 }
 
 /** An extent being widened, in degrees */

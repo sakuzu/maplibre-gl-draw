@@ -5,12 +5,13 @@
  * The state of the rows as the drawing of the rows reads it
  *
  * Every instance of a chunk of rows carries the number of its row in its row group. The state of
- * the rows of a group is one byte per row in an integer texture (`R8UI`), and the program that
- * draws the rows looks the byte up by the number: a hidden row is moved out of the clip space.
- * Writing the state of the rows of a group is one upload of a few kilobytes, and the chunks are
- * never written for it: a row hidden or shown on this client only, or selected, writes its byte.
+ * the rows of a group is one 16-bit value per row in an integer texture (`R16UI`), and the program
+ * that draws the rows looks the value up by the number: a hidden row is moved out of the clip
+ * space. Writing the state of the rows of a group is one upload of a few kilobytes, and the chunks
+ * are never written for it: a row hidden or shown on this client only, selected, or framed in a
+ * color, writes its value. The value takes two bytes whether a set is drawn or not.
  *
- * The byte of a row:
+ * The bits of the value of a row:
  *
  * - bit 0: the row is not drawn (hidden, by itself, by its group or on this client, deleted, or
  *   read elsewhere)
@@ -18,6 +19,10 @@
  *   yet: the drawing writes 0
  * - bit 4: the row is selected (the drawing of the rows draws it as it draws any row; the frames
  *   of a selection of many features are drawn for the rows with it, `ui/bulk-frames.ts`)
+ * - bits 5 to 7: not used
+ * - bits 8 to 15: the number of the set of features framed in a color the row is in (0 for none,
+ *   1 to 255; the drawing of the rows draws it as it draws any row, and the frames of the sets are
+ *   drawn for the rows with a number, `ui/bulk-frames.ts`)
  */
 
 import type { GpuLedger } from '../gpu-ledger.js';
@@ -41,12 +46,16 @@ export const ROW_STATE_MOVE_SHIFT = 1;
 export const ROW_STATE_MOVE_MASK = 7 << ROW_STATE_MOVE_SHIFT;
 /** The bit of a row selected */
 export const ROW_STATE_SELECTED = 1 << 4;
+/** The first bit of the number of the set framed in a color a row is in */
+export const ROW_STATE_HIGHLIGHT_SHIFT = 8;
+/** The bits of the number of the set framed in a color a row is in */
+export const ROW_STATE_HIGHLIGHT_MASK = 255 << ROW_STATE_HIGHLIGHT_SHIFT;
 
 /** The part the textures of the state are recorded under in the ledger (row data) */
 export const ROW_STATE_PART = 'rowState';
 
 /**
- * The GLSL that reads the state of a row: `readRowState(row)` gives the byte of a row, and
+ * The GLSL that reads the state of a row: `readRowState(row)` gives the value of a row, and
  * `rowStateHidden(state)` whether it is not drawn
  */
 export const ROW_STATE_GLSL = `
@@ -62,7 +71,7 @@ bool rowStateHidden(uint state) {
 `;
 
 /**
- * The GLSL that reads the mark of a row selected from its byte: `rowStateSelected(state)` (after
+ * The GLSL that reads the mark of a row selected from its value: `rowStateSelected(state)` (after
  * {@link ROW_STATE_GLSL})
  */
 export const ROW_STATE_SELECTED_GLSL = `
@@ -71,11 +80,21 @@ bool rowStateSelected(uint state) {
 }
 `;
 
+/**
+ * The GLSL that reads the number of the set framed in a color a row is in from its value (0 for
+ * none): `rowStateHighlight(state)` (after {@link ROW_STATE_GLSL})
+ */
+export const ROW_STATE_HIGHLIGHT_GLSL = `
+uint rowStateHighlight(uint state) {
+    return (state >> ${ROW_STATE_HIGHLIGHT_SHIFT}u) & 255u;
+}
+`;
+
 /** A position outside the clip space: a vertex of a hidden row goes here */
 export const ROW_HIDDEN_POSITION_GLSL = 'vec4(2.0, 2.0, 2.0, 1.0)';
 
 /**
- * A texture of the state of rows, one byte per row (an `R8UI` texture `width` rows wide)
+ * A texture of the state of rows, one 16-bit value per row (an `R16UI` texture `width` rows wide)
  *
  * @internal
  */
@@ -90,7 +109,7 @@ export interface RowStateTexture {
 }
 
 /**
- * Creates a texture of the state of rows, every byte 0, recorded in the ledger
+ * Creates a texture of the state of rows, every value 0, recorded in the ledger
  *
  * @returns The texture (null when the context cannot make one: a lost context)
  * @internal
@@ -106,8 +125,10 @@ export function createRowStateTexture(
   if (!texture) return null;
   ledger.record(texture, ROW_STATE_PART, 'texture');
   gl.bindTexture(gl.TEXTURE_2D, texture);
-  giveStorage(gl, ledger, texture, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8UI, width, height));
-  ledger.record(texture, ROW_STATE_PART, 'texture', textureBytes(width, height, 1));
+  giveStorage(gl, ledger, texture, () =>
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16UI, width, height),
+  );
+  ledger.record(texture, ROW_STATE_PART, 'texture', textureBytes(width, height, 2));
   // An integer texture is read with texelFetch and must not be filtered
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -132,24 +153,25 @@ export function releaseRowStateTexture(
 }
 
 /**
- * Writes the byte of every row of a texture of the state of rows
+ * Writes the value of every row of a texture of the state of rows
  *
- * A line of the texture is `width` bytes, but the alignment of the rows of an upload
+ * A line of the texture is `2 × width` bytes, but the alignment of the rows of an upload
  * (`UNPACK_ALIGNMENT`) is a state of the context shared with maplibre, so it is set to 1 for the
- * upload and put back after it.
+ * upload and put back after it. The values are given as 16-bit integers (`UNSIGNED_SHORT`), so the
+ * order of the bytes of the device does not matter.
  *
- * @param state One byte per row (at least `texture.rows`)
+ * @param state One value per row (at least `texture.rows`)
  * @internal
  */
 export function uploadRowState(
   gl: WebGL2RenderingContext,
   texture: RowStateTexture,
-  state: Uint8Array,
+  state: Uint16Array,
 ): void {
   const size = texture.width * texture.height;
   let data = state.subarray(0, size);
   if (data.length < size) {
-    data = new Uint8Array(size);
+    data = new Uint16Array(size);
     data.set(state);
   }
   const alignment = gl.getParameter(gl.UNPACK_ALIGNMENT) as number;
@@ -163,7 +185,7 @@ export function uploadRowState(
     texture.width,
     texture.height,
     gl.RED_INTEGER,
-    gl.UNSIGNED_BYTE,
+    gl.UNSIGNED_SHORT,
     data,
   );
   gl.bindTexture(gl.TEXTURE_2D, null);

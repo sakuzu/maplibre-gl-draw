@@ -43,6 +43,7 @@ import { isFeatureLocked } from '../../store/lock.js';
 import type { Mode } from '../../store/types.js';
 import { createRenderCoordinator } from '../../view/coordinator.js';
 import { createFeatureCompanionRegistry } from '../../view/feature-companion.js';
+import { HighlightSets } from '../../view/highlight-sets.js';
 import { attachSlotLayers } from '../../view/layer/attach.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import { createCustomLayer } from '../../view/layer/index.js';
@@ -131,6 +132,13 @@ export interface Engine {
   readonly drawn: DrawnShapes;
   /** The custom layer that draws the document and the datasets */
   readonly customLayer: CustomLayerInterface;
+  /** The sets of features framed in a color (`draw.highlights`), which the custom layer draws */
+  readonly highlights: HighlightSets;
+  /**
+   * The box of a set of `highlights` as it is drawn now, `[west, south, east, north]` (null for no
+   * set of the ID, or none of its features drawn)
+   */
+  highlightBox(id: string): [number, number, number, number] | null;
   /** The modes */
   readonly modeManager: ModeManager;
   /** The datasets */
@@ -390,7 +398,10 @@ export function createEngine(
     teardown.add(snapService.register(provider));
   }
 
-  // 3. Create the CustomLayer
+  // 3. Create the CustomLayer, with the sets of features framed in a color it draws (removed when
+  // the instance goes)
+  const highlights = new HighlightSets(() => map.triggerRepaint());
+  teardown.add(() => highlights.clear());
   const customLayer = createCustomLayer({
     map,
     store,
@@ -412,6 +423,7 @@ export function createEngine(
     // The failure to load the image of an Image feature (the image.failed event)
     onImageError: (featureId, error) =>
       eventEmitter.emit('load.error', { source: 'image', featureId, error }),
+    highlights,
   });
   // Runs after the layers are taken off the map (the releases run in the reverse order): what
   // the drawing still holds on the GPU is given back, and what a part forgot is counted
@@ -635,6 +647,8 @@ export function createEngine(
     sketches,
     drawn,
     customLayer,
+    highlights,
+    highlightBox: (id: string) => customLayer.getHighlightBox(id),
     modeManager,
     datasets,
     inputRouter,

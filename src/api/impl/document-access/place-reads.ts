@@ -9,6 +9,7 @@
 
 import { DrawError } from '../../../shared/errors.js';
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
+import { tableReadsOf } from '../../../store/built-in/feature-tables.js';
 import type {
   FeatureRowField,
   FeatureTables,
@@ -191,6 +192,9 @@ export function createPlaceReads(
 
   /** The parents and the keys of rows, read at once, or one at a time for rows of several layers */
   const readPlaces = (rows: Int32Array): ReadonlyMap<FeatureRowField, readonly unknown[]> => {
+    // The tables of a built-in Store read the rows of several layers at once
+    const reads = tableReadsOf(tables);
+    if (reads) return reads.readAnyLayer(rows, ['parent', 'orderKey']).fields;
     try {
       return tables.readValues(rows, ['parent', 'orderKey']).fields;
     } catch (error) {
@@ -220,6 +224,7 @@ export function createPlaceReads(
   };
 
   return {
+    writePendingPlaces,
     layerOfGroup,
     rowsOfLayer,
     layerIdsInOrder,

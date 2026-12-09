@@ -96,6 +96,8 @@ const MAIN = [
   'Handle',
   'HandleProvider',
   'HiddenCollection',
+  'Highlight',
+  'HighlightsCollection',
   'Hit',
   'HitTestContext',
   'IdSet',

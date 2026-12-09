@@ -97,4 +97,41 @@ describe('RowIdSet', () => {
     expect(Array.from(set.rowRefs())).toEqual([5, 7]);
     expect([...set.iterate()]).toEqual(['r5', 'r6', 'r7']);
   });
+
+  it('gives the same rows until it copies another ID, and the references of the rows it copied', () => {
+    const deleted = new Set<number>();
+    const set = new RowIdSet(rowsOf(deleted), Int32Array.of(5, 6, 7, 8));
+    const whole = set.rowRefs();
+    expect(set.rowRefs()).toBe(whole);
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    const after = set.rowRefs();
+    expect(after).not.toBe(whole);
+    expect(Array.from(after)).toEqual([5, 7, 8]);
+    expect(set.rowRefs()).toBe(after);
+    deleted.add(8);
+    set.rowsDeleted([Int32Array.of(8)], 1);
+    expect(Array.from(set.rowRefs())).toEqual([5, 7]);
+    expect(Array.from(set.copiedRefs())).toEqual([6, 8]);
+  });
+
+  it('finds and copies its rows from bits given as from bits of its own, and writes none of them', () => {
+    const refs = Int32Array.from({ length: 100 }, (_, i) => 1_000 + i * 3);
+    const bits = new Uint32Array((297 >>> 5) + 1);
+    for (const ref of refs) bits[(ref - 1_000) >>> 5] |= 1 << ((ref - 1_000) & 31);
+    const kept = bits.slice();
+    const deletedGiven = new Set<number>();
+    const deletedOwn = new Set<number>();
+    const given = new RowIdSet(rowsOf(deletedGiven), refs, { least: 1_000, bits });
+    const own = new RowIdSet(rowsOf(deletedOwn), refs);
+    for (const id of ['r999', 'r1000', 'r1001', 'r1003', 'r1297', 'r1300']) {
+      expect(given.has(id)).toBe(own.has(id));
+    }
+    for (const deleted of [deletedGiven, deletedOwn]) deleted.add(1_003);
+    expect(given.rowsDeleted([Int32Array.of(1_003, 1_004)], 2)).toBe(
+      own.rowsDeleted([Int32Array.of(1_003, 1_004)], 2),
+    );
+    expect(Array.from(given.rowRefs())).toEqual(Array.from(own.rowRefs()));
+    expect(bits).toEqual(kept);
+  });
 });

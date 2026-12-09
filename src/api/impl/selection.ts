@@ -182,6 +182,27 @@ export function createSelection(
       client.setSelection(null, []);
     },
 
+    getBBox() {
+      const { type, ids } = client.getSelection();
+      if (type === null) return null;
+      if (type === 'feature') return store.boxOfFeatureSet(ids);
+      // The boxes of the features of each group or layer, read from their rows
+      let box: [number, number, number, number] | null = null;
+      for (const id of ids.iterate()) {
+        const each = store.boxOfFeatures(type === 'group' ? { groupId: id } : { layerId: id });
+        if (!each) continue;
+        box = box
+          ? [
+              Math.min(box[0], each[0]),
+              Math.min(box[1], each[1]),
+              Math.max(box[2], each[2]),
+              Math.max(box[3], each[3]),
+            ]
+          : each;
+      }
+      return box;
+    },
+
     features() {
       const { type, ids } = client.getSelection();
       if (type === null) return [];

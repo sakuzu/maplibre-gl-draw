@@ -25,6 +25,7 @@ import {
 } from '../../store/document-access.js';
 import { isLocallyHidden } from '../../store/local-visibility.js';
 import type { Feature } from '../../store/types.js';
+import type { HighlightSets } from '../highlight-sets.js';
 import {
   calculateOffsetUniforms,
   type OffsetUniforms,
@@ -132,6 +133,13 @@ export interface FrameState {
    * made for it (undefined when a few are selected, or the layers are not drawn from their rows)
    */
   readonly manySelected?: DrawnRows;
+  /**
+   * When there are sets of features framed in a color and the layers are drawn from their rows,
+   * the rows they are read from: the frames of their rows are drawn on the GPU
+   * (`ui/bulk-frames.ts`); without it the features drawn in the frame that are in a set are framed
+   * one at a time
+   */
+  readonly highlighted?: DrawnRows;
   readonly customRendererContext: FrameDrawContext;
   readonly layerAwareRenderers: LayeredOverlayRenderer[];
   readonly otherRenderers: EngineOverlayRenderer[];
@@ -294,6 +302,8 @@ export interface FrameBuildInput {
   drawn: DrawnShapes;
   /** Whether the drawing of the layers from their rows exists */
   rowsAvailable?: boolean;
+  /** The sets of features framed in a color (none when omitted) */
+  highlights?: HighlightSets;
   overlayRenderers: readonly EngineOverlayRenderer[];
   segments: readonly RenderSegment[];
 }
@@ -403,6 +413,9 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   // When many features are selected, the selection UI is drawn from the rows selected
   // (frame-render.ts): neither their IDs nor their features are read here
   const manySelected = manySelectedRows(r, store, input.rowsAvailable, input.drawn);
+  // The sets of features framed in a color are drawn from the rows they are in
+  const highlighted =
+    useRows && (input.highlights?.size ?? 0) > 0 ? drawnRowsIn(store, input.drawn) : undefined;
   // The selection of a group or a layer is read with the reads by position of the layer
   const selectionStore = store as SelectionDocument;
 
@@ -533,6 +546,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     selectedIdSet: selectedIds,
     selectedFeatures,
     ...(manySelected && { manySelected }),
+    ...(highlighted && { highlighted }),
     customRendererContext,
     layerAwareRenderers,
     otherRenderers,
