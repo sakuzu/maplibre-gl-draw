@@ -32,6 +32,7 @@ const PAGES = [
   'plugins',
   'custom-feature-types',
   'custom-ui',
+  'follow-drag',
 ];
 
 export default defineConfig({

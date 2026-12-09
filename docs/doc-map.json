@@ -90,7 +90,9 @@
       "src/api/impl/input.ts",
       "src/api/highlights.ts",
       "src/api/impl/highlights.ts",
-      "examples/plugins/**"
+      "src/api/sketches.ts",
+      "examples/plugins/**",
+      "examples/follow-drag/**"
     ],
     "docs/guides/custom-types.md": [
       "src/extension/**",
@@ -224,6 +226,9 @@
     ],
     "docs/examples/editing-shapes.md": [
       "examples/editing-shapes/**"
+    ],
+    "docs/examples/follow-drag.md": [
+      "examples/follow-drag/**"
     ],
     "docs/examples/playground.md": [
       "playground/**"

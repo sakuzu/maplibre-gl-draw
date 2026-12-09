@@ -1,0 +1,28 @@
+/*
+ * SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* The labels of follow-drag: HTML over the map, placed by the plugin of labels.ts */
+
+.feature-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* The plugin sets `transform` to the point of the feature; `translate` puts the label above it */
+.feature-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  translate: -50% calc(-100% - 8px);
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}

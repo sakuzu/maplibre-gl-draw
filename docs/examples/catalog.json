@@ -145,5 +145,12 @@
     "description": "The handles of a selected feature: the frame that resizes and rotates it, its vertices and midpoints, an area with a hole, an area of two parts, and two parcels whose shared vertices move together.",
     "descriptionJa": "選んだ地物のハンドルです。大きさを変えて回す枠、頂点と辺の中点、穴のある面、2 つの部分からなる面、共有する頂点がいっしょに動く 2 つの区画です。",
     "order": 3.5
+  },
+  "follow-drag": {
+    "title": "Labels that follow a drag",
+    "titleJa": "Labels that follow a drag",
+    "description": "Labels of HTML over the map that follow their features while they are dragged, before anything is written, read from the shapes as they are drawn; a switch adds a sketch that shows a feature as another program moves it, and a click selects it where it is drawn.",
+    "descriptionJa": "地図の上の HTML の札が、ドラッグの間も、書き込まれる前から地物について行きます。札は描かれている形から位置を読みます。スイッチで、ほかのプログラムが動かしている地物を見せる sketch を足します。クリックは、その地物を描かれている所で選びます。",
+    "order": 19
   }
 }

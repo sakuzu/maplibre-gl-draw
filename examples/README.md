@@ -4,7 +4,7 @@ Pages that each show one part of the library. Every example lays the
 standard UI (`@sakuzu/maplibre-gl-draw-ui`, in [ui/](../ui/)) over the
 map: a layer panel on the left, the panel of the selected feature on the
 right and a toolbar at the bottom. Its code holds only the calls of its
-topic and the placing of the UI. The last one, custom-ui, builds a
+topic and the placing of the UI. One of them, custom-ui, builds a
 toolbar and a panel of its own on the public API instead, for an
 application that wants its own UI.
 
@@ -36,6 +36,7 @@ them in this order.
 | [plugins](plugins/) | A plugin with a mode, an event and an api, its tool on the toolbar and a section of the inspector, all removed and added again from a switch | [Plugins](../docs/guides/plugins.md) |
 | [custom-feature-types](custom-feature-types/) | A feature type with its own renderer, hit test, box selection and style keys, a section of the inspector for them, and a switch that unregisters it | [Custom types](../docs/guides/custom-types.md) |
 | [custom-ui](custom-ui/) | A toolbar and a panel of your own on the public API, without the standard UI | [Drawing and editing](../docs/guides/drawing.md) |
+| [follow-drag](follow-drag/) | Labels of HTML that follow their features during a drag, read with `draw.rendered`, and a sketch added from a switch in the card of actions that shows a feature moved and hit where it is drawn | [Plugins](../docs/guides/plugins.md#reading-the-shapes-as-they-are-drawn) |
 
 ## Running them
 
