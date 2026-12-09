@@ -57,10 +57,12 @@ export function handleUngroupShortcut(context: EngineModeContext): void {
 /**
  * Handling of the Delete / Backspace key: deletes what is selected (vertices, features, groups
  * or layers; locked items are kept) with `deleteSelection` of `operations/`, through the bulk
- * edits of the instance (the deletion of features, groups and layers is written in parts)
+ * edits of the instance (the deletion of features, groups and layers is written in parts). The
+ * vertices selected of a feature another sketch gives a geometry to are kept
  */
 export function handleDeleteShortcut(context: EngineModeContext): void {
-  deleteSelection(context.bulkEdits);
+  // A context without the shapes as they are drawn has no sketch that gives a geometry
+  deleteSelection(context.bulkEdits, (id) => context.drawn?.givesGeometry(id) === true);
 }
 
 /**

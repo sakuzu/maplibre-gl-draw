@@ -26,8 +26,15 @@ import { deleteVertex as deleteVertexOp, sortVertexRefsForDeletion } from './ver
  *   them (see `startSelectionDeletion`): a bulk edit in parts, which nothing waits for
  *
  * Nothing is deleted while read-only or the interaction lock is on.
+ *
+ * @param givesGeometry - Whether another sketch gives a feature a geometry
+ *   (`DrawnShapes.givesGeometry`): the vertices selected of such a feature are not deleted (see
+ *   `deleteSelectedVertices`)
  */
-export function deleteSelection(edits: BulkEditStarter): void {
+export function deleteSelection(
+  edits: BulkEditStarter,
+  givesGeometry?: (featureId: string) => boolean,
+): void {
   const store = edits.layer;
   // Do not start a deletion while readOnly / the interaction lock is on
   if (store.isReadOnly() || store.isInteractionLocked()) return;
@@ -35,7 +42,7 @@ export function deleteSelection(edits: BulkEditStarter): void {
   // Delete the vertices when vertices are selected
   const selectedVertices = store.getVertexSelection();
   if (selectedVertices && selectedVertices.vertices.length > 0) {
-    deleteSelectedVertices(store, selectedVertices);
+    deleteSelectedVertices(store, selectedVertices, givesGeometry);
     return;
   }
 
@@ -50,9 +57,18 @@ export function deleteSelection(edits: BulkEditStarter): void {
 /**
  * Deletes the selected vertices of one feature as one change
  *
+ * @param givesGeometry - Whether another sketch gives a feature a geometry
+ *   (`DrawnShapes.givesGeometry`): none of the vertices of such a feature is deleted, for they are
+ *   named on the geometry the document holds and not on the one drawn (none when left out)
  * @returns The number of vertices deleted
  */
-export function deleteSelectedVertices(store: DocumentAccess, selection: VertexSelection): number {
+export function deleteSelectedVertices(
+  store: DocumentAccess,
+  selection: VertexSelection,
+  givesGeometry?: (featureId: string) => boolean,
+): number {
+  // The vertices of a feature drawn with the geometry another sketch gives are not those drawn
+  if (givesGeometry?.(selection.featureId) === true) return 0;
   // The edit being written in parts is applied first to the feature read to be written
   store.applyEditFirst?.(selection.featureId);
   const feature = store.getFeature(selection.featureId);

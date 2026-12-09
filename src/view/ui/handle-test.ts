@@ -484,6 +484,9 @@ export function hitTestGlobalAuxiliaryHandles(
  *   receives the bbox after the margin is applied)
  * @param getAuxiliaryHandles Callback that enumerates the auxiliary handles (when omitted,
  *   the auxiliary handles are not tested)
+ * @param noVertices Whether the vertex and midpoint handles of the feature selected are left
+ *   out (another sketch gives it a geometry: its vertices are named on the geometry the document
+ *   holds, and none of its handles is drawn), so that the point is tested as where no handle is
  *
  * @internal
  */
@@ -496,6 +499,7 @@ export function hitTestHandles(
   scope: SelectionScope,
   getAdditionalResizeHandles?: (marginedBbox: BoundingBoxCoords) => HandleInfo[],
   getAuxiliaryHandles?: AuxiliaryHandlesCallback,
+  noVertices = false,
 ): HandleHitResult | null {
   if (features.length === 0) {
     return null;
@@ -572,8 +576,9 @@ export function hitTestHandles(
     if (auxiliaryHit) return auxiliaryHit;
   }
 
-  // 4. Vertex handles (single selection only)
-  if (features.length === 1) {
+  // 4. Vertex handles (single selection only, and none of a feature another sketch gives a
+  //    geometry to)
+  if (features.length === 1 && !noVertices) {
     const feature = features[0];
     // Point, Text, Image, Circle and Freehand have no vertex handles (move only)
     // Freehand does not support vertex editing (because it is a free curve)

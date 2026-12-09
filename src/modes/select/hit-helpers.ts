@@ -9,8 +9,9 @@
  * extension implementation", both used in common by onMouseDown / onMouseMove / onDragStart.
  * There are 2 kinds of auxiliary handles: those bound to the selected feature (getHandles) and
  * those independent of the selection (getGlobalHandles). It also tells the feature the pointer is
- * at, which a drag of the selection and its cursor ask when a feature selected is locked, and the
- * features selected as they are drawn, which the handles are tested on.
+ * at, which a drag of the selection and its cursor ask when a feature selected is locked, the
+ * features selected as they are drawn, which the handles are tested on, and whether their vertex
+ * handles are left out.
  */
 
 import type { Feature } from '../../store/types.js';
@@ -31,6 +32,19 @@ export function selectedFeaturesAsDrawn(
   context: Pick<EngineModeContext, 'store' | 'drawn'>,
 ): Feature[] {
   return getSelectedFeatures(context.store).map((feature) => context.drawn.over(feature));
+}
+
+/**
+ * Whether the vertex and midpoint handles of the features selected are left out of the hit test:
+ * those of one feature selected alone another sketch gives a geometry to
+ * (`DrawnShapes.givesGeometry`), whose vertices are named on the geometry the document holds and
+ * whose handles are not drawn. A press there moves the feature, as a press where no handle is
+ */
+export function vertexHandlesHidden(
+  context: Pick<EngineModeContext, 'drawn'>,
+  features: readonly Feature[],
+): boolean {
+  return features.length === 1 && context.drawn.givesGeometry(features[0].id);
 }
 
 /**

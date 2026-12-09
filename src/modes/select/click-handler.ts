@@ -33,7 +33,7 @@ import type { Selection } from '../../store/types.js';
 import { notifyFeatureCompanionClick } from '../../view/feature-companion.js';
 import { hitTestHandles } from '../../view/ui/handle-test.js';
 import type { EngineModeContext } from '../handler.js';
-import { selectedFeaturesAsDrawn } from './hit-helpers.js';
+import { selectedFeaturesAsDrawn, vertexHandlesHidden } from './hit-helpers.js';
 
 /**
  * The main logic of onClick
@@ -148,6 +148,9 @@ function handleVertexClick(
     config,
     zoom,
     context.selectionScope,
+    undefined,
+    undefined,
+    vertexHandlesHidden(context, selectedFeatures),
   );
 
   if (handleHit?.type !== 'vertex' || handleHit.vertexRef === undefined) {

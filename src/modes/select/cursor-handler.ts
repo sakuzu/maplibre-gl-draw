@@ -34,6 +34,7 @@ import {
   getGlobalAuxiliaryHandlesCallback,
   pressedFeatureOf,
   selectedFeaturesAsDrawn,
+  vertexHandlesHidden,
 } from './hit-helpers.js';
 
 export function updateCursorForSelection(
@@ -101,6 +102,7 @@ export function updateCursorForSelection(
         context.selectionScope,
         getAdditionalHandles,
         getAuxiliaryHandles,
+        vertexHandlesHidden(context, selectedFeatures),
       );
 
       if (handleHit && starts(handleHit, selected)) {
