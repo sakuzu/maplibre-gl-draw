@@ -52,8 +52,16 @@ export class RowIdSet implements IdSet {
   readonly #copied = new Map<number, string>();
   /** The same IDs, for `has` */
   readonly #copiedIds = new Set<string>();
-  /** The references of `rowRefs` as last made, until an ID is copied (null for none made) */
-  #rowRefs: Int32Array | null = null;
+  /**
+   * The references of the set never copied, in its order, made once until another ID is copied
+   * (null for none made): what `rowRefs` gives while no row copied is back
+   */
+  #kept: Int32Array | null = null;
+  /**
+   * What `rowRefs` last gave with rows copied back (null for none): the references back then, in
+   * rising order, and the references given, until another ID is copied
+   */
+  #withBack: { readonly back: readonly number[]; readonly refs: Int32Array } | null = null;
 
   /**
    * @param refs - The references of the rows, each once (the set keeps them as they are)
@@ -143,7 +151,8 @@ export class RowIdSet implements IdSet {
   #copy(ref: number, id: string): void {
     this.#copied.set(ref, id);
     this.#copiedIds.add(id);
-    this.#rowRefs = null;
+    this.#kept = null;
+    this.#withBack = null;
   }
 
   #idAt(at: number): string | undefined {
@@ -208,29 +217,61 @@ export class RowIdSet implements IdSet {
   }
 
   /**
+   * Whether the set holds the row of a reference as the row of one of its features, by the
+   * reference alone: a row it was made with that is not deleted, or that a restore wrote back with
+   * its reference and its ID; never the row of another feature that took the reference of a row
+   * deleted
+   */
+  holdsRow(ref: number): boolean {
+    return this.#holds(ref) && (!this.#copied.has(ref) || this.#isBack(ref));
+  }
+
+  /**
    * The references of the rows of the set that are there, in the order of the set: a row deleted
    * since the set was given is left out (its reference may be another row's now), but one a
-   * restore wrote back with its reference and its ID, which is the row of that feature again
+   * restore wrote back with its reference and its ID, which is the row of that feature again.
+   * Whether a row copied is back is read again at each call (one look up of its ID, and the ID of
+   * its row only when that ID names it), as a restore copies nothing, nor a row copied deleted again
    *
    * @returns The references the set holds, as they are when none is deleted, or the same array
-   *   until another ID is copied (not to be written)
+   *   while the same rows copied are back and no other ID is copied (not to be written)
    */
   rowRefs(): Int32Array {
     if (this.#copied.size === 0) return this.#refs;
-    if (this.#rowRefs) return this.#rowRefs;
-    const refs = this.#refs;
-    const out = new Int32Array(refs.length);
-    let at = 0;
-    for (let i = 0; i < refs.length; i++) {
-      if (!this.#copied.has(refs[i]) || this.#isBack(refs[i])) out[at++] = refs[i];
+    const back: number[] = [];
+    for (const ref of this.#copied.keys()) if (this.#isBack(ref)) back.push(ref);
+    if (back.length === 0) {
+      this.#kept ??= this.#refsOf(null);
+      return this.#kept;
     }
-    this.#rowRefs = at === out.length ? out : out.subarray(0, at);
-    return this.#rowRefs;
+    back.sort((a, b) => a - b);
+    const made = this.#withBack;
+    if (made && made.back.length === back.length && made.back.every((ref, i) => ref === back[i])) {
+      return made.refs;
+    }
+    const refs = this.#refsOf(new Set(back));
+    this.#withBack = { back, refs };
+    return refs;
   }
 
-  /** Whether a row the set copied the ID of is the row of that ID again (a restore wrote it back) */
+  /** The references of the set never copied and those of `back`, in the order of the set */
+  #refsOf(back: ReadonlySet<number> | null): Int32Array {
+    const refs = this.#refs;
+    const out = new Int32Array(refs.length - this.#copied.size + (back?.size ?? 0));
+    let at = 0;
+    for (let i = 0; i < refs.length; i++) {
+      const ref = refs[i];
+      if (!this.#copied.has(ref) || back?.has(ref)) out[at++] = ref;
+    }
+    return out;
+  }
+
+  /**
+   * Whether a row the set copied the ID of is the row of that ID again (a restore wrote it back):
+   * the ID is looked up first, and the ID of the row read only when the ID names it
+   */
   #isBack(ref: number): boolean {
     const id = this.#copied.get(ref);
-    return id !== undefined && this.#rows.getRowId(ref) === id && this.#rows.getRowRef(id) === ref;
+    return id !== undefined && this.#rows.getRowRef(id) === ref && this.#rows.getRowId(ref) === id;
   }
 }

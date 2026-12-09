@@ -82,6 +82,53 @@ describe('RowIdSet', () => {
     expect(set.has('r6')).toBe(true);
   });
 
+  it('gives a row back once a restore wrote it back, read between the deletion and the restore', () => {
+    const deleted = new Set<number>();
+    const set = new RowIdSet(rowsOf(deleted), Int32Array.of(5, 6, 7));
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    expect(Array.from(set.rowRefs())).toEqual([5, 7]);
+    expect(set.holdsRow(6)).toBe(false);
+    deleted.delete(6);
+    expect(Array.from(set.rowRefs())).toEqual([5, 6, 7]);
+    expect(set.holdsRow(6)).toBe(true);
+  });
+
+  it('does not give a row restored, deleted again and whose reference another feature took', () => {
+    const deleted = new Set<number>();
+    const ids = new Map<number, string>();
+    const rows: RowIds = {
+      getRowId: (ref) => ids.get(ref) ?? `r${ref}`,
+      getRowRef: (id) => {
+        if (id === 'other') return ids.get(6) === 'other' ? 6 : undefined;
+        return rowsOf(deleted).getRowRef(id);
+      },
+    };
+    const set = new RowIdSet(rows, Int32Array.of(5, 6, 7));
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    deleted.delete(6);
+    expect(Array.from(set.rowRefs())).toEqual([5, 6, 7]);
+    // Deleted again: no ID is copied again, and its reference goes to another feature
+    deleted.add(6);
+    set.rowsDeleted([Int32Array.of(6)], 1);
+    expect(Array.from(set.rowRefs())).toEqual([5, 7]);
+    ids.set(6, 'other');
+    expect(Array.from(set.rowRefs())).toEqual([5, 7]);
+    expect(set.holdsRow(6)).toBe(false);
+    expect(set.has('other')).toBe(false);
+  });
+
+  it('holds its rows by their references alone', () => {
+    const deleted = new Set<number>();
+    const set = new RowIdSet(rowsOf(deleted), Int32Array.of(5, 6, 7));
+    expect([5, 6, 7].map((ref) => set.holdsRow(ref))).toEqual([true, true, true]);
+    expect([4, 8].map((ref) => set.holdsRow(ref))).toEqual([false, false]);
+    deleted.add(7);
+    set.rowsDeleted([Int32Array.of(7)], 1);
+    expect(set.holdsRow(7)).toBe(false);
+  });
+
   it('does not give the reference of a row deleted that another row took', () => {
     const deleted = new Set<number>();
     const ids = new Map<number, string>();

@@ -174,6 +174,10 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
       ? { refs: ids.rowRefs(), copied: ids.copiedIds(), copiedRefs: ids.copiedRefs() }
       : undefined;
 
+  /** For a set of rows this layer made, whether it holds a row by its reference; null otherwise */
+  const rowMembershipOf = (ids: IdSet): ((ref: number) => boolean) | null =>
+    ids instanceof RowIdSet && ids.readsFrom(rowIds) ? (ref) => ids.holdsRow(ref) : null;
+
   /**
    * The features of IDs as a set of their rows, in the order given, each once (an ID that names no
    * feature is left out); a set of rows this layer made whose rows are all there is given back
@@ -225,6 +229,7 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     featureRowsOf,
     rowsOfFeatureSet,
     rowsOfOwnFeatureSet,
+    rowMembershipOf,
     featureSetOf,
     featureSetWithout,
   };

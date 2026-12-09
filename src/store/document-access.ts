@@ -215,6 +215,13 @@ export interface ClientStateAccess {
         readonly copiedRefs: Int32Array;
       }
     | undefined;
+  /**
+   * For a set of rows this layer made, whether it holds the row of a reference, by the reference
+   * alone (no ID read but that of a row of it deleted, to tell it back): a row it was made with
+   * that is there, or that a restore wrote back with its reference and its ID, and never a row of
+   * another feature that took the reference of a row of it deleted; null for any other set
+   */
+  rowMembershipOf(ids: IdSet): ((ref: number) => boolean) | null;
   /** The IDs of the features being edited */
   getEditingIds(): readonly string[];
   /** Marks features as being edited */
