@@ -150,13 +150,20 @@ const OPERATIONS = {
       ctx.hitTest(point, { excludeIds: new Set([id]), datasets: false, tolerancePx: 8 });
     }
   },
-  'asks a snap of a plugin': (_draw, _id, ctx) => {
-    for (const at of [
-      [1, 0],
-      [-1, 1],
-      [0, -2],
-    ] as Position[])
-      ctx.snap(ctx.screen.project(at));
+  // Snapping is on for the asking alone, so that the snap providers read the features as drawn
+  // while the drag changes or removes its sketches; the drag itself goes on without it
+  'asks a snap of a plugin': (draw, _id, ctx) => {
+    draw.options.update({ snapping: { enabled: true } });
+    try {
+      for (const at of [
+        [1, 0],
+        [-1, 1],
+        [0, -2],
+      ] as Position[])
+        ctx.snap(ctx.screen.project(at));
+    } finally {
+      draw.options.update({ snapping: { enabled: false } });
+    }
   },
 } satisfies Record<string, Operation>;
 type OperationName = keyof typeof OPERATIONS;
@@ -419,6 +426,8 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
   const instance = createCountedInstance();
   const { draw, engine } = instance;
   const store = engine.context.store;
+  // What the instance catches and logs, as a snap provider that throws, counts as thrown
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     draw.options.update({ snapping: { enabled: false } });
     // The drag of the map, counted each time it is stopped and started again
@@ -639,9 +648,11 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
     expect(names.slice(names.indexOf('drag.ended') + 1), 'after drag.ended').toEqual([]);
     expect(finished, 'onDragEnd as onDragStart').toBe(accepted);
     expect(ended || !started, 'a drag started that ended').toBe(true);
+    expect(errors, 'what was caught and logged').not.toHaveBeenCalled();
     return seen;
   } finally {
     draw.destroy();
+    errors.mockRestore();
   }
 }
 
