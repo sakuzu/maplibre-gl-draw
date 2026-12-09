@@ -9,12 +9,15 @@
  * drawn, so the select mode shows none of its vertex and midpoint handles (change 200). Where such
  * a handle would be drawn, the select mode acts as where no handle is: a click selects no vertex,
  * the cursor is that of moving the feature, and a press moves the feature, as a press elsewhere on
- * it. The Delete key deletes no vertex of it, and a vertex of it selected before the sketch came
- * is no longer selected. Each is read with the sketch there from the start, and with the sketch
- * added after a vertex was selected.
+ * it. A vertex of it selected stays selected, its mark not drawn, and the Delete key of the select
+ * mode deletes nothing then, neither a vertex nor the feature. Once the sketch is removed, the
+ * vertex handles and the mark of the vertex selected are drawn again. Each is read with the sketch
+ * there from the start, and with the sketch added after a vertex was selected. The public
+ * `draw.vertexSelection.delete()` still deletes the vertices its caller names.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import type { CustomRenderMethodInput } from 'maplibre-gl';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
 import type {
   DragNormalizedEvent,
@@ -23,8 +26,10 @@ import type {
 } from '../../dispatcher/types.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Coordinate, Feature } from '../../store/types.js';
-import { selectDragParts } from '../../test-utils.js';
+import { createCountedInstance, selectDragParts } from '../../test-utils.js';
+import { computeSelectionBoundingBox } from '../../view/ui/helper.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
+import { renderSelectionUI } from '../../view/ui/selection-ui-drawer.js';
 import type { EngineModeContext } from '../handler.js';
 import { SelectMode } from './mode.js';
 
@@ -63,6 +68,9 @@ const HIDDEN_MIDPOINT: Coordinate = [15, 14];
 
 /** When the sketch comes: before anything, or after the vertex 1 of the document was selected */
 const ARRIVALS = ['there from the start', 'added after a vertex was selected'] as const;
+
+/** The vertex selected in the cells that select one: the vertex 1 of the document */
+const SELECTED = { featureId: 'p', vertices: [{ ring: 0, index: 1 }] };
 
 /** A map that draws 1 degree as 10 pixels, with dragPan and one canvas */
 function makeMap() {
@@ -192,14 +200,84 @@ function scene(arrival: (typeof ARRIVALS)[number]) {
   return { store, map, mode, parts, selectedBefore, written };
 }
 
+/**
+ * The vertex handles the selection UI draws for `p` as it is drawn, with the vertex selection of
+ * the Store: whether they are drawn, and the vertices drawn with the mark of a vertex selected
+ */
+function vertexHandlesOf(built: ReturnType<typeof scene>): {
+  shown: boolean;
+  marked: readonly unknown[];
+} {
+  const options: {
+    showVertex?: boolean;
+    selectedVertices?: readonly unknown[];
+  }[] = [];
+  const renderer = {
+    setTransform: vi.fn(),
+    setProjectionData: vi.fn(),
+    draw: vi.fn(),
+    computeCombinedFeatureBoundingBox: (features: Feature[]) =>
+      computeSelectionBoundingBox(features),
+    computeFeatureBoundingBox: (feature: Feature) => computeSelectionBoundingBox([feature]),
+  };
+  const handles = {
+    setTransform: vi.fn(),
+    setProjectionData: vi.fn(),
+    drawAllHandles: (_feature: Feature, _bbox: unknown, shown: (typeof options)[number]) =>
+      options.push(shown),
+  };
+  const { store, parts } = built;
+  renderSelectionUI(
+    [parts.drawn.over(store.getFeature('p') as Feature)],
+    10,
+    {} as CustomRenderMethodInput['defaultProjectionData'],
+    {
+      selectionUIRenderer: renderer as never,
+      selectionHandlesRenderer: handles as never,
+      pointInstanceRenderer: null,
+      map: { ...built.map, getBounds: () => null } as never,
+      scope: createSelectionScope(),
+      anchorProjector: null,
+      givesGeometry: (id) => parts.drawn.givesGeometry(id),
+    },
+    null,
+    store.getVertexSelection(),
+  );
+  const shown = options.some((option) => option.showVertex === true);
+  return {
+    shown,
+    marked: shown ? options.flatMap((option) => option.selectedVertices ?? []) : [],
+  };
+}
+
+/** Instances made by the cells, destroyed after each */
+const instances: ReturnType<typeof createCountedInstance>[] = [];
+
+afterEach(() => {
+  for (const instance of instances.splice(0)) instance.draw.destroy();
+});
+
 describe('the vertex handles of a feature another sketch gives a geometry to', () => {
   for (const arrival of ARRIVALS) {
-    it(`leaves no vertex of it selected: the sketch ${arrival}`, () => {
+    it(`keeps the vertex selected before the sketch came: the sketch ${arrival}`, () => {
       const { store, selectedBefore } = scene(arrival);
-      if (arrival === 'added after a vertex was selected') {
-        expect(selectedBefore).toEqual({ featureId: 'p', vertices: [{ ring: 0, index: 1 }] });
-      }
-      expect(store.getVertexSelection()).toBeNull();
+      const before = arrival === 'added after a vertex was selected' ? SELECTED : null;
+      expect(selectedBefore).toEqual(before);
+      expect(store.getVertexSelection()).toEqual(before);
+    });
+
+    it(`draws the vertex selected again once the sketch is removed: the sketch ${arrival}`, () => {
+      const built = scene(arrival);
+      const { store, parts } = built;
+      // A vertex selected while the sketch is there, as `draw.vertexSelection.set` selects it
+      if (arrival === 'there from the start') store.setSelectedVertices(SELECTED);
+      expect(vertexHandlesOf(built)).toEqual({ shown: false, marked: [] });
+      parts.sketches.remove('other');
+      expect(store.getVertexSelection()).toEqual(SELECTED);
+      expect(vertexHandlesOf(built)).toEqual({
+        shown: true,
+        marked: SELECTED.vertices,
+      });
     });
 
     it(`selects no vertex on a click where a hidden handle would be: the sketch ${arrival}`, () => {
@@ -218,20 +296,20 @@ describe('the vertex handles of a feature another sketch gives a geometry to', (
       }
     });
 
-    it(`deletes no vertex of it with the Delete key: the sketch ${arrival}`, () => {
+    it(`deletes neither a vertex nor the feature with the Delete key: the sketch ${arrival}`, async () => {
       const { store, mode, written } = scene(arrival);
       // A vertex selected while the sketch is there, as `draw.vertexSelection.set` selects it
-      if (arrival === 'there from the start') {
-        store.setSelectedVertices({ featureId: 'p', vertices: [{ ring: 0, index: 1 }] });
-      }
+      if (arrival === 'there from the start') store.setSelectedVertices(SELECTED);
       mode.onKeyDown(DELETE_KEY);
+      // A deletion of features is written in parts, which nothing waits for
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(written).toEqual([]);
-      if (arrival === 'there from the start') {
-        expect(store.getFeature('p')?.geometry).toEqual({
-          type: 'Polygon',
-          coordinates: [DOCUMENT_RING],
-        });
-      }
+      expect(store.getFeature('p')?.geometry).toEqual({
+        type: 'Polygon',
+        coordinates: [DOCUMENT_RING],
+      });
+      expect(store.getVertexSelection()).toEqual(SELECTED);
+      expect(store.getSelection().ids.toArray()).toEqual(['p']);
     });
 
     for (const [name, at] of [
@@ -248,4 +326,27 @@ describe('the vertex handles of a feature another sketch gives a geometry to', (
       });
     }
   }
+});
+
+describe('draw.vertexSelection.delete() on a feature another sketch gives a geometry to', () => {
+  it('deletes the vertices named on the geometry the document holds', () => {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw } = instance;
+    draw.features.create({
+      id: 'p',
+      type: 'Polygon',
+      geometry: { type: 'Polygon', coordinates: [DOCUMENT_RING] },
+    });
+    draw.sketches.add({
+      id: 'other',
+      edit: { kind: 'update', featureId: 'p', patch: { geometry: PATCHED } },
+    });
+    draw.vertexSelection.set('p', SELECTED.vertices);
+    expect(draw.vertexSelection.delete()).toBe(true);
+    expect(draw.features.get('p')?.geometry).toEqual({
+      type: 'Polygon',
+      coordinates: [DOCUMENT_RING.filter((_, index) => index !== 1)],
+    });
+  });
 });

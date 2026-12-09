@@ -78,8 +78,6 @@ export class SelectMode implements EngineModeHandler {
   #context!: EngineModeContext;
   #dragHandler = new SelectModeDragHandler();
   #config: SelectionUIConfig = DEFAULT_SELECTION_CONFIG;
-  /** Stops following the sketches (null while the mode is not started) */
-  #unwatchSketches: (() => void) | null = null;
 
   // ============================================================================
   // Lifecycle
@@ -101,20 +99,6 @@ export class SelectMode implements EngineModeHandler {
       }
       context.store.endEditing([...editingIds]);
     }
-
-    // The vertices selected of a feature another sketch comes to give a geometry to are named on
-    // the geometry the document holds, not on the one drawn: they are no longer selected
-    this.#unwatchSketches = context.sketches.subscribe(() => this.#leavePatchedVertices());
-  }
-
-  /**
-   * Ends the selection of vertices of a feature another sketch gives a geometry to
-   * (`DrawnShapes.givesGeometry`), as the select mode shows no vertex handle of it
-   */
-  #leavePatchedVertices(): void {
-    const { store, drawn } = this.#context;
-    const vertices = store.getVertexSelection();
-    if (vertices && drawn.givesGeometry(vertices.featureId)) store.setSelectedVertices(null);
   }
 
   /** Takes features, or vertices of a feature, out of the drag going on (`draw.drag.remove`) */
@@ -127,8 +111,6 @@ export class SelectMode implements EngineModeHandler {
 
     plugins?.finishPluginInteraction();
     this.#dragHandler.detach(this.#context);
-    this.#unwatchSketches?.();
-    this.#unwatchSketches = null;
 
     if (store.getBoxSelection()) store.setBoxSelection(null);
     if (store.getVertexSelection()) store.setSelectedVertices(null);

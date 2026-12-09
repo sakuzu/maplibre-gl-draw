@@ -21,15 +21,16 @@ import { deleteVertex as deleteVertexOp, sortVertexRefsForDeletion } from './ver
 /**
  * Deletes what is selected, as the Delete key of the select mode does:
  *
- * - vertices selected: deletes those vertices, as one change
+ * - vertices selected: deletes those vertices, as one change. Nothing is deleted, neither a
+ *   vertex nor a feature, while another sketch gives their feature a geometry (`givesGeometry`)
  * - otherwise the selected features, groups or layers, as `draw.selection.delete()` deletes
  *   them (see `startSelectionDeletion`): a bulk edit in parts, which nothing waits for
  *
  * Nothing is deleted while read-only or the interaction lock is on.
  *
  * @param givesGeometry - Whether another sketch gives a feature a geometry
- *   (`DrawnShapes.givesGeometry`): the vertices selected of such a feature are not deleted (see
- *   `deleteSelectedVertices`)
+ *   (`DrawnShapes.givesGeometry`): the vertices selected of such a feature stay selected and are
+ *   not deleted (see `deleteSelectedVertices`), and the feature is not deleted either
  */
 export function deleteSelection(
   edits: BulkEditStarter,
