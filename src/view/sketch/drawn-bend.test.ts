@@ -15,11 +15,18 @@
  * (eight) and how far the center of the operation is from the middle of the edge (0, 100 km and
  * 1,000 km, to the north east). The moves that carry an edge over a pole are left out (its ends are
  * drawn a turn of longitude apart, which no widening covers).
+ *
+ * The circles likewise (`circleBendOf`): a circle is drawn about its center moved, its radius times
+ * `sizeFactor` for a scaling, so each point of it drawn, written back, comes no farther from the
+ * box of the circle held than the bound for its radius (1 km to 300 km), over the same operations
+ * (those of the features that keep their shape), latitudes and centers.
  */
 
 import { describe, expect, it } from 'vitest';
+import { circleBoundingBox } from '../../geometry/circle.js';
+import { destinationPoint } from '../../geometry/distance.js';
 import type { TransformOperation } from '../../shared/types/model.js';
-import { bendOf, lengthOf, sizeOf } from './drawn-bend.js';
+import { bendOf, circleBendOf, lengthOf, sizeOf } from './drawn-bend.js';
 import { inversePositions, movedPositions } from './drawn-inverse.js';
 
 /** Meters per degree of latitude, about */
@@ -191,6 +198,87 @@ describe('the bound of the bend of the long edges', () => {
         // leave the box they are held by
         expect(compared).toBeGreaterThan(100);
         if (length >= 10_000 && compared >= 300) expect(bent).toBeGreaterThan(compared / 10);
+        expect(worst, worstCase).toBeLessThanOrEqual(1);
+      });
+    }
+  }
+});
+
+/** The radii of the circles, in meters */
+const RADII = [1_000, 20_000, 300_000] as const;
+
+/**
+ * The circle of an operation, measured, and its bound: a circle is drawn about its center moved,
+ * its radius times `sizeFactor` for a scaling, on a sphere; each point of it drawn, written back,
+ * comes no farther from the box of the circle held than the bound; null as `measure` gives it
+ */
+function measureCircle(
+  operation: TransformOperation,
+  center: [number, number],
+  radius: number,
+): { ratio: number; most: number; bounded: number } | null {
+  const box = circleBoundingBox(center, radius);
+  if (!box) return null;
+  const [minX, minY, maxX, maxY] = box;
+  const moved = movedPositions(operation, Float64Array.of(...center), true);
+  const drawnRadius = operation.kind === 'scale' ? operation.sizeFactor * radius : radius;
+  const drawn = new Float64Array(STEPS * 2);
+  for (let k = 0; k < STEPS; k++) {
+    const [x, y] = destinationPoint([moved[0], moved[1]], drawnRadius, (360 * k) / STEPS);
+    drawn.set([x, y], k * 2);
+    if (Math.abs(y) > 85) return null;
+  }
+  const back = inversePositions(operation, drawn, true);
+  let ratio = 0;
+  let most = 0;
+  let bounded = 0;
+  for (let k = 0; k < STEPS; k++) {
+    const middle = (minX + maxX) / 2;
+    const x = middle + lngDifference(back[k * 2], middle);
+    const y = back[k * 2 + 1];
+    if (Math.abs(y) > 85) return null;
+    const off = Math.max(minX - x, x - maxX, minY - y, y - maxY, 0);
+    most = Math.max(most, off);
+    const at = {
+      minX: drawn[k * 2],
+      minY: drawn[k * 2 + 1],
+      maxX: drawn[k * 2],
+      maxY: drawn[k * 2 + 1],
+    };
+    const bound = circleBendOf(operation, at, { minX: x, minY: y, maxX: x, maxY: y }, true, radius);
+    if (bound === null) continue;
+    bounded++;
+    ratio = Math.max(ratio, off === 0 ? 0 : off / bound);
+  }
+  return { ratio, most, bounded };
+}
+
+describe('the bound of the circles drawn', () => {
+  for (const latitude of LATITUDES) {
+    for (const radius of RADII) {
+      it(`is not below how far they come out: latitude ${latitude}, radius ${radius} m`, () => {
+        let worst = 0;
+        let worstCase = '';
+        let compared = 0;
+        let out = 0;
+        const middle: [number, number] = [10, latitude];
+        for (const distance of CENTERS) {
+          const center = positionFrom(middle, distance, 45) as [number, number];
+          for (const { name, of, uniform } of OPERATIONS) {
+            if (!uniform && of(center).kind === 'scale') continue;
+            const measured = measureCircle(of(center), middle, radius);
+            if (!measured || measured.bounded === 0) continue;
+            compared++;
+            if (measured.most > 1e-9) out++;
+            if (measured.ratio > worst) {
+              worst = measured.ratio;
+              worstCase = `${name}, center ${distance} m away`;
+            }
+          }
+        }
+        // Many of the cases have a bound, and many circles come out of their box
+        expect(compared).toBeGreaterThan(20);
+        expect(out).toBeGreaterThan(compared / 10);
         expect(worst, worstCase).toBeLessThanOrEqual(1);
       });
     }

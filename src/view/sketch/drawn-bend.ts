@@ -55,12 +55,30 @@ const ELLIPSOID = 0.004;
 /** The greatest power of two of a size: beyond the length of an edge on the earth */
 const MOST_EXPONENT = 26;
 
-/** The size of the features that need no widening: no edge, or a shape drawn from its center */
+/**
+ * How far a translation and a rotation may stretch or shrink a length the circles are drawn by
+ * (their radius on a sphere): the computation moves the positions on the ellipsoid, about one
+ * percent at the worst (from 84 degrees of latitude to the equator)
+ */
+const CIRCLE_METRIC = 0.012;
+/** The sides of the polygon a circle is drawn as, at the least, for the sag of a side */
+const CIRCLE_SIDES = 32;
+
+/** The size of the features that need no widening: no edge and no radius */
 export const SIZE_NONE = 0;
+/** The first size of the circles: by their radius, as the sizes of the edges are by their length */
+export const SIZE_CIRCLE = MOST_EXPONENT + 2;
 /** The size of the features whose bend has no bound: every one is a candidate */
-export const SIZE_UNBOUNDED = MOST_EXPONENT + 2;
+export const SIZE_UNBOUNDED = SIZE_CIRCLE + MOST_EXPONENT + 1;
 /** The number of the sizes */
 export const SIZE_COUNT = SIZE_UNBOUNDED + 1;
+
+/** The power of two at or above a length in meters (at least 1, at most 2^MOST_EXPONENT) */
+function exponentOf(length: number): number {
+  let exponent = Math.max(0, Math.ceil(Math.log2(length)));
+  if (2 ** exponent < length) exponent++;
+  return Math.min(MOST_EXPONENT, exponent);
+}
 
 /**
  * The size of a feature by the box it is held by, `[minX, minY, maxX, maxY]` (`SIZE_NONE` for a
@@ -76,22 +94,30 @@ export function sizeOf(box: ArrayLike<number>): number {
   if (!(width > 0 || height > 0)) return SIZE_NONE;
   const low = box[1] <= 0 && box[3] >= 0 ? 0 : Math.min(Math.abs(box[1]), Math.abs(box[3]));
   const across = Math.max(width * Math.cos((low * Math.PI) / 180), height);
-  const length = Math.SQRT2 * METERS_PER_DEGREE_MOST * across;
-  let exponent = Math.max(0, Math.ceil(Math.log2(length)));
-  if (2 ** exponent < length) exponent++;
-  return 1 + Math.min(MOST_EXPONENT, exponent);
+  return 1 + exponentOf(Math.SQRT2 * METERS_PER_DEGREE_MOST * across);
 }
 
 /**
- * The most length of an edge of the features of a size, in meters (0 for `SIZE_NONE`, infinite for
- * `SIZE_UNBOUNDED`)
+ * The size of a circle by its radius in meters (`SIZE_NONE` for none): `SIZE_CIRCLE` + the power
+ * of two at or above the radius. A circle is drawn from its center moved and its radius (times
+ * `sizeFactor` for a scaling), not by its positions moved, so what it needs is told by its radius
+ *
+ * @internal
+ */
+export function circleSizeOf(radius: number | undefined): number {
+  return radius !== undefined && radius > 0 ? SIZE_CIRCLE + exponentOf(radius) : SIZE_NONE;
+}
+
+/**
+ * The most length of an edge of the features of a size of edges, or the most radius of a size of
+ * circles, in meters (0 for `SIZE_NONE`, infinite for `SIZE_UNBOUNDED`)
  *
  * @internal
  */
 export function lengthOf(size: number): number {
   if (size === SIZE_NONE) return 0;
   if (size === SIZE_UNBOUNDED) return Number.POSITIVE_INFINITY;
-  return 2 ** (size - 1);
+  return size >= SIZE_CIRCLE ? 2 ** (size - SIZE_CIRCLE) : 2 ** (size - 1);
 }
 
 /** The most curvature of an edge straight in longitudes and latitudes at a latitude, per meter */
@@ -202,6 +228,26 @@ function stretchOf(
 }
 
 /**
+ * How far the features of a size a move draws in a query may be, written back, from the box the
+ * document holds each by, in degrees (null when it has no bound): `bendOf` for a size of edges,
+ * `circleBendOf` for a size of circles
+ *
+ * @internal
+ */
+export function widthOf(
+  operation: TransformOperation,
+  query: BoundingBox,
+  region: BoundingBox,
+  uniform: boolean,
+  size: number,
+): number | null {
+  const length = lengthOf(size);
+  return size >= SIZE_CIRCLE && size !== SIZE_UNBOUNDED
+    ? circleBendOf(operation, query, region, uniform, length)
+    : bendOf(operation, query, region, uniform, length);
+}
+
+/**
  * How far an edge of a length, of a feature a move draws in a query, may be, written back, from
  * the box the document holds the feature by: the widening of the region written back for the
  * features of that size, in degrees (null when it has no bound: beyond 60 degrees from the center
@@ -242,5 +288,63 @@ export function bendOf(
   latitude = heldLatitude + meters / METERS_PER_DEGREE_LEAST;
   if (latitude > BEND_LATITUDE) return null;
   // In degrees of longitude, the more of the two
+  return meters / (METERS_PER_DEGREE_LEAST * Math.cos((latitude * Math.PI) / 180));
+}
+
+/**
+ * How far a circle of a radius a move draws in a query may be, written back, from the box the
+ * document holds it by, in degrees (null when it has no bound: beyond 60 degrees from the center
+ * of a scaling, or beyond 87 degrees of latitude)
+ *
+ * It is drawn about its center moved, its radius times `sizeFactor` for a scaling (`s`), on a
+ * sphere. A point of it is no farther from its center moved than s r; written back, no farther
+ * from its center than Λ s r, Λ being the most the inverse stretches a length there (one and
+ * `CIRCLE_METRIC` for a translation and a rotation, which move the positions on the ellipsoid); and
+ * the box of the circle holds the points r from its center. So it may come Λ s r - r out of the
+ * box, with the sag of a side of the polygon it is drawn as, the term of the ellipsoid and the
+ * factor of the bound
+ *
+ * @param uniform - Whether it is written back for the features that keep their shape
+ * @param radius - The most radius of a circle (`lengthOf`), in meters
+ * @internal
+ */
+export function circleBendOf(
+  operation: TransformOperation,
+  query: BoundingBox,
+  region: BoundingBox,
+  uniform: boolean,
+  radius: number,
+): number | null {
+  if (radius === 0) return 0;
+  if (!Number.isFinite(radius)) return null;
+  let factor = 1;
+  let lambda = 1;
+  if (operation.kind === 'scale') {
+    const { eastFactor, northFactor, sizeFactor } = operation;
+    factor = uniform ? sizeFactor : Math.max(eastFactor, northFactor, sizeFactor);
+    // Λ where the circle written back may be: within Λ s r of the region, Λ taken at most `reach`
+    let found = false;
+    for (const reach of [2, 4, 8, 16]) {
+      const stretch = stretchOf(operation, region, uniform, reach * factor * radius);
+      if (!stretch) return null;
+      lambda = stretch.lambda;
+      if (lambda * (1 + CIRCLE_METRIC) <= reach) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return null;
+  }
+  lambda *= 1 + CIRCLE_METRIC;
+  const drawnRadius = factor * radius;
+  const drawnLatitude = latitudeOf(query) + (2 * drawnRadius) / METERS_PER_DEGREE_LEAST;
+  if (drawnLatitude > BEND_LATITUDE) return null;
+  const side = (2 * Math.PI * drawnRadius) / CIRCLE_SIDES;
+  const out = Math.max(0, lambda * drawnRadius - radius);
+  const sag = lambda * sagOf(curvatureAt(drawnLatitude), side);
+  const ellipsoid = (ELLIPSOID * (lambda * drawnRadius) ** 2) / RADIUS;
+  const meters = SAFETY * (out + sag + ellipsoid);
+  const latitude = latitudeOf(region) + (lambda * drawnRadius + meters) / METERS_PER_DEGREE_LEAST;
+  if (latitude > BEND_LATITUDE) return null;
   return meters / (METERS_PER_DEGREE_LEAST * Math.cos((latitude * Math.PI) / 180));
 }
