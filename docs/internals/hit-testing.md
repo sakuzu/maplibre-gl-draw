@@ -463,8 +463,15 @@ spatial index of the document, each feature once:
 So a feature a sketch moved into the query is found, and one it moved
 out is not, at a cost that follows the features near the query and not
 the number the sketch moves. The points hit on the ground are read as
-they are drawn too (`shownPoints`). With no sketch shown, every query
-returns what the spatial index returns.
+they are drawn too (`shownPoints`). They are made once for each change
+of the sketches, of the locks of what they name, and of the points the
+document shows, and kept. Making them copies the positions once, moves
+the points of one move together in one computation, and reads the locks
+of the points sketched at once. It reads the ID of a point only when a
+patch or vertices placed name it, or when its type asks for the feature
+to give its fields (an override of a built-in type that declares fields
+and takes some features, under a scaling whose factors differ). With no
+sketch shown, every query returns what the spatial index returns.
 
 ### Bounding boxes
 

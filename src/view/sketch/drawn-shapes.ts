@@ -106,6 +106,12 @@ export interface DrawnShapes {
    */
   hidesRow(ref: number): boolean;
   /**
+   * What the sketches do to the feature of a row, as `drawsElsewhereRow` and `hidesRow` read it
+   * but for the lock, which is not read (what reads many rows reads their locks at once):
+   * `SKETCH_DRAWS_ELSEWHERE` and `SKETCH_HIDES`, of those `want` names, without an ID read
+   */
+  sketchedRow(ref: number, want: number): number;
+  /**
    * The features the move of a sketch a drag of the select mode of this client added is applied to
    * (not locked, not written yet): the features that move with the pointer, which snapping leaves
    * out. Asked by the reference of the row of an ID, its rows read without an ID read; listed from
@@ -132,6 +138,19 @@ export interface DrawnShapes {
    */
   readChange(change: StoreChange): void;
 }
+
+/**
+ * A sketch draws the feature of a row elsewhere, or in another shape (`DrawnShapes.sketchedRow`)
+ *
+ * @internal
+ */
+export const SKETCH_DRAWS_ELSEWHERE = 1;
+/**
+ * The patch of a sketch hides the feature of a row (`DrawnShapes.sketchedRow`)
+ *
+ * @internal
+ */
+export const SKETCH_HIDES = 2;
 
 /**
  * Who is told the targets whose drawing changed, what of them may have changed
@@ -339,17 +358,29 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return type !== undefined && fieldsOf(type, featureId).keys.some((key) => key in given);
   };
 
-  /** Whether a sketch draws the feature of a row elsewhere, or in another shape */
-  const drawsElsewhereRow = (ref: number): boolean => {
-    if (sketches.empty) return false;
+  /** What the sketches do to the feature of a row, of what `want` names, the lock not read */
+  const sketchedRow = (ref: number, want: number): number => {
+    if (sketches.empty) return 0;
+    const hides = (want & SKETCH_HIDES) !== 0 && sketches.states;
+    if ((want & SKETCH_DRAWS_ELSEWHERE) === 0 && !hides) return 0;
     const { update, transform, places } = sketches.atRow(ref);
-    if (!transform && !places && !(update && reshapedBy(update))) return false;
-    return !isRowLocked(ref);
+    let out = hides && update?.patch.visible === false ? SKETCH_HIDES : 0;
+    if (
+      (want & SKETCH_DRAWS_ELSEWHERE) !== 0 &&
+      (transform || places || (update && reshapedBy(update)))
+    ) {
+      out |= SKETCH_DRAWS_ELSEWHERE;
+    }
+    return out;
   };
+
+  /** Whether a sketch draws the feature of a row elsewhere, or in another shape */
+  const drawsElsewhereRow = (ref: number): boolean =>
+    sketchedRow(ref, SKETCH_DRAWS_ELSEWHERE) !== 0 && !isRowLocked(ref);
 
   /** Whether the patch of a sketch hides the feature of a row */
   const hidesRow = (ref: number): boolean =>
-    sketches.states && sketches.atRow(ref).update?.patch.visible === false && !isRowLocked(ref);
+    sketchedRow(ref, SKETCH_HIDES) !== 0 && !isRowLocked(ref);
 
   /** Whether a sketch draws a feature elsewhere, or in another shape */
   const drawsElsewhere = (id: string): boolean => {
@@ -699,6 +730,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     drawsElsewhere,
     drawsElsewhereRow,
     hidesRow,
+    sketchedRow,
     givesGeometry,
     draggedHere: setView(isDraggedHere, draggedTargets),
   };

@@ -85,6 +85,41 @@ function oppositeOf(operation: TransformOperation): TransformOperation {
 }
 
 /**
+ * The positions of some features moved by an operation with the built-in computation, all in one
+ * computation
+ *
+ * @param positions - Longitudes and latitudes, one pair after the other
+ * @param starts - Where the positions of each feature start, in positions, and where the last ends
+ * @param uniform - Which features keep their shape (a scaling moves them by `sizeFactor`), one
+ *   entry per feature, 1 for one that does; null for none
+ * @internal
+ */
+export function movedFeatures(
+  operation: TransformOperation,
+  positions: Float64Array,
+  starts: Int32Array,
+  uniform: Uint8Array | null,
+): Float64Array {
+  const output = new Float64Array(positions.length);
+  applyBuiltInTransform(
+    operation,
+    {
+      operationId: 0,
+      featureCount: starts.length - 1,
+      coordinates: positions,
+      valuesPerPosition: 2,
+      positionStarts: starts,
+      rotationDegrees: null,
+      bearingDegrees: null,
+      size: null,
+      isScaledUniformly: uniform,
+    },
+    { coordinates: output, rotationDegrees: null, bearingDegrees: null, size: null },
+  );
+  return output;
+}
+
+/**
  * Positions moved by an operation with the built-in computation, as the positions of one feature
  *
  * @param positions - Longitudes and latitudes, one pair after the other
@@ -96,23 +131,12 @@ export function movedPositions(
   positions: Float64Array,
   uniform: boolean,
 ): Float64Array {
-  const output = new Float64Array(positions.length);
-  applyBuiltInTransform(
+  return movedFeatures(
     operation,
-    {
-      operationId: 0,
-      featureCount: 1,
-      coordinates: positions,
-      valuesPerPosition: 2,
-      positionStarts: Int32Array.of(0, positions.length / 2),
-      rotationDegrees: null,
-      bearingDegrees: null,
-      size: null,
-      isScaledUniformly: uniform ? Uint8Array.of(1) : null,
-    },
-    { coordinates: output, rotationDegrees: null, bearingDegrees: null, size: null },
+    positions,
+    Int32Array.of(0, positions.length / 2),
+    uniform ? Uint8Array.of(1) : null,
   );
-  return output;
 }
 
 /** A difference of longitudes within [-180, 180] */

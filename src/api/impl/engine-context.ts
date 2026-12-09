@@ -30,7 +30,7 @@ import { DEFAULT_TOPOLOGY_CONFIG, mergeTopologyConfig } from '../../shared/confi
 import type { TraceConfig, TraceOptions } from '../../shared/config/trace.js';
 import { DEFAULT_TRACE_CONFIG, mergeTraceConfig } from '../../shared/config/trace.js';
 import type { AnchorProjector } from '../../shared/math/index.js';
-import { createFieldsResolver, type FieldsResolver } from '../../shared/transform-fields.js';
+import { createFieldsReader, type FieldsResolver } from '../../shared/transform-fields.js';
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
 import type { EventEmitter } from '../../shared/utils/event-emitter.js';
 import { EventEmitterImpl } from '../../shared/utils/event-emitter.js';
@@ -57,7 +57,7 @@ import type { Store } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
-import type { FeatureStyle, Layer, Mode } from '../../store/types.js';
+import type { Feature, FeatureStyle, Layer, Mode } from '../../store/types.js';
 import { resolveWritableLayerId } from '../../store/writable-layer.js';
 import { pointMarkerReachPx } from '../../view/renderers/point/point-style.js';
 import { createDrawnIndex, type DrawnIndex } from '../../view/sketch/drawn-hits.js';
@@ -339,14 +339,13 @@ export function createContext(
   });
   // The feature types of the instance, read once a feature is moved or drawn moved
   let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
-  const fieldsOf = createFieldsResolver({
-    typeOf: (type) => {
-      if (!featureTypes) return undefined;
-      typeOf ??= registeredTypeOf(featureTypes());
-      return typeOf(type);
-    },
-    featureOf: (id) => store.getFeature(id),
+  const fieldsReader = createFieldsReader((type) => {
+    if (!featureTypes) return undefined;
+    typeOf ??= registeredTypeOf(featureTypes());
+    return typeOf(type);
   });
+  const featureOfId = (id: string): Feature | undefined => store.getFeature(id);
+  const fieldsOf: FieldsResolver = (type, id) => fieldsReader(type, featureOfId, id);
   const drawn = createDrawnShapes({
     sketches,
     fieldsOf,
@@ -366,6 +365,7 @@ export function createContext(
     drawn,
     document: store,
     fieldsOf,
+    fieldsReader,
   });
   // Hit testing for symbols (points) is done in screen space while terrain is enabled.
   // What is injected is the anchor projection of this instance, identical to the one the

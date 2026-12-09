@@ -11,10 +11,15 @@
  * are laid out at the same density whatever their number, so the candidates of the box are as many
  * at 1,000 features as at 10,000, and so must be the features made (less than twice as many).
  * The features made are counted by the calls of the document that make them.
+ *
+ * The points of the hit on the ground (the terrain on) are read as they are drawn without the ID
+ * of a point a move alone draws elsewhere, a scaling whose factors differ included: only the point
+ * a patch names is read by its ID. They are made once while the sketches do not change, however
+ * many hits read them.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ModeContext } from '../../index.js';
+import type { FeatureTypeDefinition, ModeContext, TransformOperation } from '../../index.js';
 import { createCountedInstance, expectNotProportional } from '../../test-utils.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -92,18 +97,39 @@ function boxDrag(instance: Instance, from: [number, number], to: [number, number
   mouse('mouseup', to);
 }
 
+/** The move of the scenes: a translation of a quarter of the spacing */
+const TRANSLATION: TransformOperation = {
+  kind: 'translate',
+  from: [0, 0],
+  to: [SPACING / 4, SPACING / 4],
+};
+
+/** A scaling whose factors differ, so that the points are moved as the type of each says */
+const SCALING: TransformOperation = {
+  kind: 'scale',
+  center: [0, 0],
+  eastFactor: 1.02,
+  northFactor: 0.98,
+  sizeFactor: 1.01,
+};
+
 /** The scene: `size` points, all moved by a sketch of their layer, and a mode that hits */
-function sceneOf(size: number) {
+function sceneOf(
+  size: number,
+  operation: TransformOperation = TRANSLATION,
+  type?: FeatureTypeDefinition,
+) {
   const instance = createCountedInstance();
   instances.push(instance);
   const { draw, engine } = instance;
+  if (type) draw.extensions.featureTypes.override(type);
   const made = draw.features.createMany(pointsAbout(size)) as Array<{ layerId: string }>;
   draw.sketches.add({
     id: 'move',
     edit: {
       kind: 'transform',
       target: { layerIds: [made[0].layerId] },
-      operation: { kind: 'translate', from: [0, 0], to: [SPACING / 4, SPACING / 4] },
+      operation,
     },
   });
   let ctx: ModeContext | null = null;
@@ -155,6 +181,41 @@ function sceneOf(size: number) {
       probe.hitTest(point);
       return during(() => probe.hitTest(point));
     },
+    /**
+     * The IDs read while `fn` runs: the reads of the tables of the Store that give the ID of a row,
+     * as the counting Store counts them
+     */
+    idReads(fn: () => void): number {
+      const before = instance.storeWork.calls.get('getRowId') ?? 0;
+      fn();
+      return (instance.storeWork.calls.get('getRowId') ?? 0) - before;
+    },
+    /** A hit at one point on the ground (the terrain on), by `ctx.hitTest` of a mode */
+    groundHit(): void {
+      if (draw.getMode() !== 'probe') draw.setMode('probe');
+      const probe = ctx as unknown as ModeContext;
+      engine.context.attachAnchorProjector({ project: (lng, lat) => screenOf([lng, lat]) });
+      try {
+        probe.hitTest([screenOf([0, 0]).x, screenOf([0, 0]).y]);
+      } finally {
+        engine.context.attachAnchorProjector(null);
+      }
+    },
+    /** A patch that draws one point elsewhere (a point a sketch names by its ID) */
+    patchOne(): void {
+      const id = (made[0] as unknown as { id: string }).id;
+      draw.sketches.add({
+        id: 'patch',
+        edit: {
+          kind: 'update',
+          featureId: id,
+          patch: { geometry: { type: 'Point', coordinates: [5, 5] } },
+        },
+      });
+    },
+    draw,
+    ids: made.map((feature) => (feature as unknown as { id: string }).id),
+    index,
     /** The selection of a box of 50 pixels by 50 about (0, 0) */
     box(): { features: number; candidates: number } {
       if (draw.getMode() !== 'select') draw.setMode('select');
@@ -178,5 +239,76 @@ describe('the work of the hits while a sketch moves every feature', () => {
 
   it('makes as many features for a box at 1,000 features as at 10,000', () => {
     expectNotProportional((size) => sceneOf(size).box().features, 'the features of a box');
+  });
+});
+
+describe('the points of the hit on the ground while a sketch moves every point', () => {
+  for (const [name, operation] of [
+    ['a translation', TRANSLATION],
+    ['a scaling whose factors differ', SCALING],
+  ] as const) {
+    it(`reads the ID of no point a move draws elsewhere, with 100,000 moved: ${name}`, () => {
+      const scene = sceneOf(100_000, operation);
+      scene.patchOne();
+      let moved = 0;
+      const reads = scene.idReads(() => {
+        const points = scene.index.shownPoints();
+        for (let i = 0; i < points.coordinates.length; i += 2) {
+          if (points.coordinates[i] !== 0 || points.coordinates[i + 1] !== 0) moved++;
+        }
+      });
+      // Every point is drawn elsewhere, and only the one the patch names is read by its ID
+      expect(moved).toBeGreaterThan(99_000);
+      expect(reads).toBe(1);
+    });
+
+    it(`reads as many IDs for a hit on the ground at 1,000 points as at 10,000: ${name}`, () => {
+      expectNotProportional((size) => {
+        const scene = sceneOf(size, operation);
+        return scene.idReads(() => scene.groundHit());
+      }, 'the IDs read by a hit on the ground');
+    });
+  }
+
+  it('reads the IDs of the points of a type that takes some of its features by them', () => {
+    // A definition that overrides the points, declares fields and takes some of its features: the
+    // fields of each point are asked of its feature, so it is read by its ID under a scaling whose
+    // factors differ (and not under a translation, nor for another type)
+    const taking: FeatureTypeDefinition = {
+      type: 'Point',
+      geometry: 'Point',
+      renderer: { onAdd() {}, draw() {}, onRemove() {} },
+      appliesTo: () => true,
+      transformFields: { isScaledUniformly: true },
+    };
+    const scaled = sceneOf(1_000, SCALING, taking);
+    expect(scaled.idReads(() => scaled.index.shownPoints())).toBe(1_000);
+    const moved = sceneOf(1_000, TRANSLATION, taking);
+    expect(moved.idReads(() => moved.index.shownPoints())).toBe(0);
+  });
+
+  it('makes the points once for the hits while the sketches do not change', () => {
+    const scene = sceneOf(10_000);
+    scene.groundHit();
+    const made = scene.index.work.pointsMade;
+    const first = scene.index.shownPoints().coordinates;
+    for (let i = 0; i < 3; i++) scene.groundHit();
+    expect(scene.index.work.pointsMade).toBe(made);
+    expect(scene.index.shownPoints().coordinates).toBe(first);
+    // A change of the sketches makes them again, once
+    scene.patchOne();
+    scene.groundHit();
+    scene.groundHit();
+    expect(scene.index.work.pointsMade).toBe(made + 1);
+    expect(scene.index.shownPoints().coordinates).not.toBe(first);
+  });
+
+  it('makes the points again when the document changes a point', () => {
+    const scene = sceneOf(1_000);
+    const before = scene.index.shownPoints();
+    const id = scene.ids[1];
+    scene.draw.features.update(id, { geometry: { type: 'Point', coordinates: [3, 3] } });
+    const after = scene.index.shownPoints();
+    expect(after.coordinates).not.toBe(before.coordinates);
   });
 });
