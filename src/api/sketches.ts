@@ -23,10 +23,12 @@ export interface VertexPlacement {
    */
   readonly vertex: VertexRef;
   /**
-   * The position the vertex is drawn at, as `[longitude, latitude]` in degrees. The other values
-   * of the positions of the feature (the height, the measure) are not given: a vertex put keeps
-   * its own, and a vertex added takes the mean of those of the two vertices of the segment it is
-   * added in, or those of the one vertex next to it when it is added at an end of a line
+   * The position of the vertex in the coordinates of the document, as `[longitude, latitude]` in
+   * degrees: where it is drawn, unless a sketch `transform` that names the feature moves it from
+   * there. The other values of the positions of the feature (the height, the measure) are not
+   * given: a vertex put keeps its own, and a vertex added takes the mean of those of the two
+   * vertices of the segment it is added in, or those of the one vertex next to it when it is added
+   * at an end of a line
    */
   readonly position: Position;
   /**
@@ -75,17 +77,23 @@ export interface VertexPlacement {
  * latest. An ID that starts with `maplibre-gl-draw:` belongs to the select mode, and an extension
  * cannot give one.
  *
- * Several sketches can be shown at once. When two name the same feature, the one added last is
- * applied to it and the other is not (adding a sketch again with its own ID keeps its place in
- * that order), with one exception: vertex placements (`placeVertices`) of different vertices of
- * one feature are all applied, whatever sketches they come from (for one vertex, the one added
- * last).
+ * Several sketches can be shown at once. When several name the same feature, one of each kind is
+ * applied to it: of the sketches of a kind, the one added last (adding a sketch again with its own
+ * ID keeps its place in that order), except that vertex placements (`placeVertices`) of different
+ * vertices of one feature are all applied, whatever sketches they come from (for one vertex, the
+ * one added last). The kinds are applied in this order, whatever the order they were added in: the
+ * patch of `update` over the feature as the document holds it, then the vertex placements, then the
+ * move of `transform` over all of it. All of them are in the coordinates of the document, so a
+ * feature one program moves while another moves one of its vertices is drawn moved, with that
+ * vertex moved along from where the other puts it. Vertex placements are not applied to a feature
+ * an `update` gives a geometry to.
  *
  * Once a sketch is marked `isBeingWritten` (the moves it shows are being written), a feature whose
- * geometry is written after that is drawn as the document holds it, without the sketch, so that
- * it neither moves twice nor goes back to where it was while the parts of the write arrive. The
- * sketches of the select mode count only the changes of the operation of their drag. A sketch so
- * marked that is left shown does no harm to the features already written.
+ * geometry is written after that is drawn without that sketch, so that it neither moves twice nor
+ * goes back to where it was while the parts of the write arrive: the sketches of the other kinds
+ * that name it are still applied, and a sketch of the same kind added before it is not applied in
+ * its place. The sketches of the select mode count only the changes of the operation of their drag.
+ * A sketch so marked that is left shown does no harm to the features already written.
  *
  * A sketch costs nothing per feature: its features are named by a set of IDs or by layers, and
  * the move by its values, so a sketch of 100,000 features makes no array nor object per feature.
@@ -169,7 +177,7 @@ export type SketchEdit =
     }
   | {
       kind: 'placeVertices';
-      /** The vertices, and the positions they are drawn at */
+      /** The vertices, and their positions in the coordinates of the document */
       vertices: readonly VertexPlacement[];
     }
   | {

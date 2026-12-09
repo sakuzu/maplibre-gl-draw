@@ -345,25 +345,25 @@ export interface DrawEvents {
     featureIds: IdSet;
   };
   /**
-   * A drag went on: what the user is doing now, for any number of features. It fires each time
-   * what the drag shows changes: once per move of the pointer that changes the drag, with no
-   * throttling, as `preview.changed` fires for the shape being drawn; once when a drag that
-   * shows a shape of its own from the start starts (the vertex a drag of a midpoint handle
-   * adds); and once each time the drag changes without the pointer moving (a drag of vertices
-   * followed its vertices as their features changed, a feature left the drag, the features it
-   * changes were read again). `featureIds` are the features it changes now (those that left it
-   * are not among them). `operation` is the move, the rotation or the scaling from the start of
-   * the drag to now, the one the features are drawn with; `null` for a drag of a vertex or of a
-   * handle of an extension. `vertices` is, for a drag of vertices, each vertex dragged and the
-   * position it is drawn at now (those of the other features that follow a shared vertex
-   * included, and the vertex a drag of a midpoint handle adds, as an entry `added`), the value
-   * to give to a sketch (`placeVertices`) elsewhere; `null` for the other drags. `patch` is, for
-   * a drag of a handle that gives a patch (the radius handle of a circle, a handle of a feature
-   * type or of a handle provider), the patch the feature is drawn with now: the last one the
-   * handle gave (a move it gives none for leaves it as it is), and the value to give to a sketch
-   * (`update`) elsewhere; `null` until the handle gives one, and for the other drags. The sketch
-   * of the drag is changed before it fires, so `draw.rendered` and `draw.sketches` give the new
-   * shapes in its listeners
+   * A drag went on: what the user is doing now, for any number of features. It fires each time what
+   * the drag shows changes: once per move of the pointer that changes the drag, with no throttling,
+   * as `preview.changed` fires for the shape being drawn; once when a drag that shows a shape of
+   * its own from the start starts (the vertex a drag of a midpoint handle adds); and once each time
+   * the drag changes without the pointer moving (a drag of vertices followed its vertices as their
+   * features changed, a feature left the drag, the features it changes were read again).
+   * `featureIds` are the features it changes now (those that left it are not among them).
+   * `operation` is the move, the rotation or the scaling from the start of the drag to now, the one
+   * the features are drawn with; `null` for a drag of a vertex or of a handle of an extension.
+   * `vertices` is, for a drag of vertices, each vertex dragged and the position it has now in the
+   * coordinates of the document (where it is drawn, unless a sketch `transform` of another program
+   * moves its feature) (those of the other features that follow a shared vertex included, and the
+   * vertex a drag of a midpoint handle adds, as an entry `added`), the value to give to a sketch
+   * (`placeVertices`) elsewhere; `null` for the other drags. `patch` is, for a drag of a handle
+   * that gives a patch (the radius handle of a circle, a handle of a feature type or of a handle
+   * provider), the patch the feature is drawn with now: the last one the handle gave (a move it
+   * gives none for leaves it as it is), and the value to give to a sketch (`update`) elsewhere;
+   * `null` until the handle gives one, and for the other drags. The sketch of the drag is changed
+   * before it fires, so `draw.rendered` and `draw.sketches` give the new shapes in its listeners
    */
   'drag.changed': {
     kind: 'feature' | 'vertex' | 'handle';
