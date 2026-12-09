@@ -12,8 +12,8 @@
  *   named by sketches of several kinds beside it, and the same as it was then (the numbers below
  *   were read with the modules of the sketches as they were before the stacking was made)
  * - Reading it makes none of the objects that putting sketches of several kinds together makes
- *   (`stackingWork`, which the Store does not count), while reading the feature several kinds name
- *   makes some
+ *   (`Sketches.stackingWork`, which the Store does not count), while reading the feature several
+ *   kinds name makes some
  *
  * The sketches named alone are of every kind, given by IDs and by `{ layerIds }`, one of them with
  * a look of its own (so that the looks of the rows are read through the sketches).
@@ -23,7 +23,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FeatureStyle, SketchEdit } from '../../index.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, workDuring } from '../../test-utils.js';
-import { stackingWork } from './sketch-kinds.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -201,6 +200,7 @@ function workOf(made: ReturnType<typeof scene>, id: string) {
   // The IDs of rows read through the reader of the rows of the document
   const idOf = vi.spyOn(made.document, 'idOf');
   const shapes: ReturnType<typeof read>[] = [];
+  const { stackingWork } = made.instance.engine.sketches;
   const stackedBefore = stackingWork.objectsMade;
   const work = workDuring(counts, () => {
     shapes.push(read());

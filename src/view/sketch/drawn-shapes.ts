@@ -536,6 +536,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   /** What the kinds read of a row */
   const tools: RowTools = {
     counts,
+    stacking: sketches.stackingWork,
     fieldsOfRow: ({ reader, group, row }) => fieldsOfRow(reader, group, row),
     movedRow: ({ reader, group, row }, geometry, operation, numberOf) =>
       movedRow(reader, group, row, geometry, operation, numberOf),

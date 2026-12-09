@@ -78,7 +78,7 @@ import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
 import type { StyleOverlays } from './drawn-styles.js';
 import { NamedRows } from './named-rows.js';
-import { type Given, kindOf, stackingWork } from './sketch-kinds.js';
+import { type Given, kindOf } from './sketch-kinds.js';
 
 export type { Sketch, SketchEdit } from '../../api/sketches.js';
 
@@ -498,6 +498,14 @@ export class Sketches {
   #kindsUpTo = new Uint8Array(0);
   /** The looks of sketches put together over a feature, by the IDs of the sketches */
   readonly #stacked = new Map<string, StackedOverlays>();
+  /**
+   * The objects made to read a feature as sketches of several kinds draw it (how it is drawn, the
+   * sketches applied, their looks put together, and what each kind reads of the row below it,
+   * `RowTools.stacking`), counted for the tests: none is made to read a feature one sketch alone
+   * names, which is read as it was before the kinds were put together. The work the Store counts
+   * (`WorkCounts`) does not hold them
+   */
+  readonly stackingWork = { objectsMade: 0 };
 
   constructor(deps: SketchesDeps) {
     this.#deps = deps;
@@ -893,7 +901,7 @@ export class Sketches {
     if (update) edit.update = (update.sketch.edit as UpdateEdit).patch;
     if (places) edit.places = places;
     if (transform) edit.transform = (transform.sketch.edit as TransformEdit).operation;
-    stackingWork.objectsMade += 1;
+    this.stackingWork.objectsMade += 1;
     return edit;
   }
 
@@ -928,19 +936,19 @@ export class Sketches {
     if (drawing.only) return drawing.only.overlays;
     const giving = this.#applied(featureId, drawing).filter((entry) => entry.overlays.length > 0);
     // The sketches applied, and those of them that give looks
-    stackingWork.objectsMade += 2;
+    this.stackingWork.objectsMade += 2;
     if (giving.length === 0) return NO_OVERLAYS;
     if (giving.length === 1) return giving[0].overlays;
     const ids = giving.map((entry) => entry.sketch.id);
     const key = ids.join('\u0000');
-    stackingWork.objectsMade += 1;
+    this.stackingWork.objectsMade += 1;
     const known = this.#stacked.get(key);
     if (known?.parts.every((part, i) => part === giving[i].overlays)) return known.list;
     const parts = giving.map((entry) => entry.overlays);
     const list = Object.freeze(parts.flat());
     this.#stacked.set(key, { ids, parts, list });
     // Its parts, the list and what is kept of it
-    stackingWork.objectsMade += 3;
+    this.stackingWork.objectsMade += 3;
     return list;
   }
 
@@ -955,12 +963,12 @@ export class Sketches {
     if (drawing.only) return drawing.only.sketch.style;
     let style: Readonly<Partial<FeatureStyle>> | undefined;
     // The sketches applied
-    stackingWork.objectsMade += 1;
+    this.stackingWork.objectsMade += 1;
     for (const entry of this.#applied(featureId, drawing)) {
       const own = entry.sketch.style;
       if (!own) continue;
       // A key a later look gives as undefined stays, so that it removes the key of the document
-      if (style) stackingWork.objectsMade += 1;
+      if (style) this.stackingWork.objectsMade += 1;
       style = style ? { ...style, ...own } : own;
     }
     return style;
@@ -1011,7 +1019,7 @@ export class Sketches {
       return placing[0].wrote ? null : (placing[0].entry.places?.get(featureId) ?? null);
     }
     const out: VertexPlace[] = [];
-    stackingWork.objectsMade += 1;
+    this.stackingWork.objectsMade += 1;
     for (const { entry, wrote } of placing) {
       for (const place of entry.places?.get(featureId) ?? []) {
         const at = out.findIndex((other) => samePlace(other, place));
@@ -1096,20 +1104,20 @@ export class Sketches {
       } else {
         if (!placing) {
           placing = [{ entry: placed, wrote: placedWrote }];
-          stackingWork.objectsMade += 2;
+          this.stackingWork.objectsMade += 2;
         }
         placing.push({ entry, wrote });
-        stackingWork.objectsMade += 1;
+        this.stackingWork.objectsMade += 1;
       }
     }
     // One sketch alone names it: read as it was before the kinds were put together
     if (named <= 1) return last && !lastWrote ? this.#aloneOf(last) : null;
     if (!placing && placed) {
       placing = [{ entry: placed, wrote: placedWrote }];
-      stackingWork.objectsMade += 2;
+      this.stackingWork.objectsMade += 2;
     }
     if (!update && !transform && !placing?.some(({ wrote }) => !wrote)) return null;
-    stackingWork.objectsMade += 1;
+    this.stackingWork.objectsMade += 1;
     return {
       update,
       transform,

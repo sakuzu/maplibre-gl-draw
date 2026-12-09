@@ -310,6 +310,11 @@ export interface RowAt {
 export interface RowTools {
   /** The amounts of work of the Store of the instance */
   readonly counts: WorkCounts | undefined;
+  /**
+   * The objects made to read a row as sketches of several kinds draw it, counted for the tests
+   * (`Sketches.stackingWork`; none counted when left out)
+   */
+  readonly stacking?: { objectsMade: number };
   /** The fields of the feature of a row */
   fieldsOfRow(at: RowAt): Fields;
   /**
@@ -535,17 +540,6 @@ const SKETCH_KINDS = {
 } as const;
 
 /**
- * The objects made to read a feature as sketches of several kinds draw it (how it is drawn, what
- * each kind reads of the row below it, the sketches applied and their looks put together), counted
- * for the tests: none is made to read a feature one sketch alone names, which is read as it was
- * before the kinds were put together. The work the Store counts (`WorkCounts`) does not hold them,
- * and the tests read them apart from it
- *
- * @internal
- */
-export const stackingWork = { objectsMade: 0 };
-
-/**
  * The kinds in the order they are applied to a feature: the patch over the feature the document
  * holds, then the vertices placed on it, then the move over all of it
  */
@@ -592,7 +586,7 @@ function belowOf(drawn: DrawnEdit, tools: RowTools, level: number): RowBelow {
   const value = kind.valueOf(drawn);
   const before = belowOf(drawn, tools, last);
   // The record and its two functions
-  stackingWork.objectsMade += 3;
+  if (tools.stacking) tools.stacking.objectsMade += 3;
   return {
     geometry: (at) => {
       const geometry = before.geometry(at);
