@@ -397,14 +397,13 @@ export interface SnapService {
 
   /**
    * Where a coordinate snaps to, as `resolve` finds it, without the result being kept: the mark of
-   * the snap and `snap.changed` stay as they are (what `ctx.snap` asks). The service
-   * `createSnapService` makes always has it
+   * the snap and `snap.changed` stay as they are (what `ctx.snap` asks)
    *
    * @param lngLat The input coordinate
    * @param point The screen coordinate of the input coordinate
    * @param ctx The context of snapping
    */
-  query?(lngLat: SnapLngLat, point: ScreenPoint, ctx: SnapContext): SnapResult;
+  query(lngLat: SnapLngLat, point: ScreenPoint, ctx: SnapContext): SnapResult;
 
   /**
    * Registers a provider

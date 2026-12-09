@@ -53,10 +53,11 @@ export interface VertexPlacement {
  *   (`CompanionProvider.draw`), and the box and the handles of the selection
  *   (`ScreenContext.bounds` and `outline`, `FeatureTypeDefinition.bounds`, `outline` and
  *   `handles`).
- * - What hits uses them too: the hit test (`ModeContext.hitTest`, `FeatureTypeDefinition.hitTest`,
- *   `CompanionProvider.hitTest`), the box selection (`FeatureTypeDefinition.boxSelect`) and
- *   snapping (`ModeContext.snap`, `FeatureTypeDefinition.snapCandidates`), so that a click on a
- *   feature drawn moved hits it where it is drawn.
+ * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
+ *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
+ *   (`FeatureTypeDefinition.boxSelect`) and snapping (`ExtensionContext.snap`,
+ *   `FeatureTypeDefinition.snapCandidates`), so that a click on a feature drawn moved hits it
+ *   where it is drawn.
  * - What writes, and `draw.features`, use the document. `draw.rendered` reads the features as
  *   they are drawn.
  *

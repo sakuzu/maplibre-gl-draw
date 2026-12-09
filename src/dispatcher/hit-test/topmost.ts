@@ -74,13 +74,25 @@ export type TopHit =
   | { kind: 'companion'; companion: FeatureCompanionHitResult };
 
 /**
+ * What a frontmost hit leaves out (`ExtensionContext.hitTest`)
+ *
+ * - `excludeIds`: the features not hit, nor their companions; what lies under them is hit
+ * - `datasets`: false hits no dataset, and the features of the Store under it instead; the
+ *   datasets are hit when it is left out
+ */
+export interface TopmostHitOptions {
+  readonly excludeIds?: ReadonlySet<string>;
+  readonly datasets?: boolean;
+}
+
+/**
  * Returns the single frontmost hit at a screen position, across the Store, the
  * datasets and the feature companions, in the same order as they are drawn.
  *
  * The position is in CSS px relative to the map container. It returns `null` when nothing is
  * hit.
  */
-export type HitTestTopmost = (point: ScreenPoint) => TopHit | null;
+export type HitTestTopmost = (point: ScreenPoint, options?: TopmostHitOptions) => TopHit | null;
 
 /**
  * The dependencies of the unified z traversal
@@ -224,25 +236,54 @@ export function createTopmostHitTester(deps: TopmostHitTestDeps): HitTestTopmost
     return out ?? holders;
   };
 
-  /** The features of the Store hit at a point, by their IDs (the spatial index is asked once) */
-  const storeHitsAt = (point: ScreenPoint): Map<string, Feature> =>
-    new Map(
-      hitTestService
-        .hitTestAll(point, unproject)
-        .map((result) => [result.feature.id, result.feature]),
-    );
+  /**
+   * The features of the Store hit at a point, by their IDs, those left out not among them (the
+   * spatial index is asked once)
+   */
+  const storeHitsAt = (
+    point: ScreenPoint,
+    excluded: ReadonlySet<string> | null,
+  ): Map<string, Feature> => {
+    const hits = new Map<string, Feature>();
+    for (const { feature } of hitTestService.hitTestAll(point, unproject)) {
+      if (!excluded?.has(feature.id)) hits.set(feature.id, feature);
+    }
+    return hits;
+  };
 
-  return (point) => {
+  /** The features with companions, those left out not among them (the same map when none is) */
+  const withoutExcluded = (
+    holders: ReadonlyMap<string, Feature>,
+    excluded: ReadonlySet<string> | null,
+  ): ReadonlyMap<string, Feature> => {
+    if (!excluded) return holders;
+    let out: Map<string, Feature> | null = null;
+    // The smaller of the two is walked
+    const ids = excluded.size <= holders.size ? excluded : holders.keys();
+    for (const id of ids) {
+      if (!holders.has(id) || !excluded.has(id)) continue;
+      out ??= new Map(holders);
+      out.delete(id);
+    }
+    return out ?? holders;
+  };
+
+  return (point, options) => {
+    const excluded = options?.excludeIds?.size ? options.excludeIds : null;
     const companion = companionContext(point);
     // The features of the document that have companions (the providers are asked of a feature
-    // when it changes, not here), only when a companion can be hit, as they are drawn
+    // when it changes, not here), only when a companion can be hit, as they are drawn, those
+    // left out not among them
     const holders =
-      companion && deps.companions ? drawnHolders(deps.companions.holdersIn(store)) : null;
+      companion && deps.companions
+        ? withoutExcluded(drawnHolders(deps.companions.holdersIn(store)), excluded)
+        : null;
 
-    // On a map with no dataset at all (none is visible), the cost is kept the same as
-    // the conventional path. The spatial index is queried only once as well.
-    if (!datasets?.hasAny()) {
-      if (!companion) {
+    // On a map with no dataset at all (none is visible), or when the datasets are not hit, the
+    // cost is kept the same as the conventional path. The spatial index is queried only once as
+    // well.
+    if (!datasets?.hasAny() || options?.datasets === false) {
+      if (!companion && !excluded) {
         const hit = hitTestService.hitTest(point, unproject);
         return hit ? { kind: 'store', feature: hit.feature } : null;
       }
@@ -250,7 +291,7 @@ export function createTopmostHitTester(deps: TopmostHitTestDeps): HitTestTopmost
       // A companion sits one z below the feature itself, so the features are examined one
       // at a time from the front in the order "the feature itself -> its companions". The
       // spatial index is queried only once.
-      const storeHits = storeHitsAt(point);
+      const storeHits = storeHitsAt(point, excluded);
       const walk = walkOf(storeHits, holders);
       for (let i = walk.ids.length - 1; i >= 0; i--) {
         const hit = stepOf(walk.ids[i], storeHits, holders, companion);
@@ -286,7 +327,7 @@ export function createTopmostHitTester(deps: TopmostHitTestDeps): HitTestTopmost
 
       if (store.getLayer(entryId) !== undefined) {
         if (!storeHits) {
-          storeHits = storeHitsAt(point);
+          storeHits = storeHitsAt(point, excluded);
           byLayer = groupByLayer(walkOf(storeHits, holders));
         }
         // Even when not a single feature itself was hit, a companion can still be hit

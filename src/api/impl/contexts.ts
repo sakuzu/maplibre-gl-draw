@@ -11,7 +11,7 @@
 
 import type { Position } from 'geojson';
 import type { Map as MapLibreMap } from 'maplibre-gl';
-import type { TopHit } from '../../dispatcher/hit-test/topmost.js';
+import type { TopHit, TopmostHitOptions } from '../../dispatcher/hit-test/topmost.js';
 import type { BBox } from '../../geometry/types.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { formatColor } from '../../shared/color.js';
@@ -195,6 +195,21 @@ export interface ContextServices {
   getDraw(): Draw;
   /** The same collections as `draw.extensions`, as the context of a plugin gives them */
   readonly collections: ExtensionsCollections;
+  /**
+   * The frontmost hit at a point, the features as they are drawn: with a tolerance in pixels (the
+   * click tolerance when omitted), and what it leaves out
+   */
+  hitTestTopmost(
+    point: { x: number; y: number },
+    options?: { tolerancePx?: number } & TopmostHitOptions,
+  ): TopHit | null;
+  /** The distance in pixels from a point to a feature of the document that was hit there */
+  distanceToFeaturePx(feature: StoredFeature, point: { x: number; y: number }): number;
+  /**
+   * Where a point on the screen snaps to as the current mode would snap it, the features as they
+   * are drawn, without the result being kept or told
+   */
+  snapPoint(point: { x: number; y: number }): StoredSnapResult;
 }
 
 /**
@@ -318,12 +333,15 @@ export function createSubscriptions(): Subscriptions {
  * Builds the part every context of an extension has
  *
  * @param subscriptions - Where the subscriptions of the extension are kept
+ * @param isRemoved - Whether the extension was removed: its hit test then hits nothing, and its
+ *   snap gives the point as it is (never removed when omitted)
  * @internal
  */
 export function createExtensionContext(
   services: ContextServices,
   screen: ScreenContext,
   subscriptions: Subscriptions,
+  isRemoved?: () => boolean,
 ): ExtensionContext {
   const { spatialIndex, map } = services;
   const listeners = new Map<unknown, Map<string, () => void>>();
@@ -384,6 +402,21 @@ export function createExtensionContext(
     get drawing() {
       return services.getDraw().drawing;
     },
+    hitTest(point, options) {
+      if (isRemoved?.()) return null;
+      const at = { x: point[0], y: point[1] };
+      const top = services.hitTestTopmost(at, {
+        ...(options?.tolerancePx !== undefined && { tolerancePx: options.tolerancePx }),
+        ...(options?.excludeIds !== undefined && { excludeIds: options.excludeIds }),
+        ...(options?.datasets !== undefined && { datasets: options.datasets }),
+      });
+      return toHit(top, (feature) => services.distanceToFeaturePx(feature, at));
+    },
+    snap(point) {
+      if (isRemoved?.()) return { lngLat: screen.unproject(point) };
+      const result = services.snapPoint({ x: point[0], y: point[1] });
+      return toSnapResult(result, toPosition(result.lngLat));
+    },
   };
 }
 
@@ -397,12 +430,6 @@ export function createExtensionContext(
  * @internal
  */
 export interface ModeServices extends ContextServices {
-  /** The frontmost hit at a point, with a tolerance in pixels (the click tolerance when omitted) */
-  hitTestTopmost(point: { x: number; y: number }, tolerancePx?: number): TopHit | null;
-  /** The distance in pixels from a point to a feature of the document that was hit there */
-  distanceToFeaturePx(feature: StoredFeature, point: { x: number; y: number }): number;
-  /** Snaps a point on the screen as the current mode would, and reports the result */
-  snapPoint(point: { x: number; y: number }): StoredSnapResult;
   /** The rows of the datasets to trace along within an extent */
   listTraceRows(bbox: BBox): Array<{ datasetId: string; rowIndex: number; feature: StoredFeature }>;
   /** The writable layer, or an empty string when no layer can be written */
@@ -476,7 +503,7 @@ export interface ModeContextHandle {
 }
 
 /**
- * Builds the context of a mode: the common part, and the hit testing, the snapping, the
+ * Builds the context of a mode: the common part (with the hit testing and the snapping), and the
  * committing of features by the rules of the built-in modes, the preview and the cursor
  *
  * @internal
@@ -516,17 +543,9 @@ export function createModeContext(
     get drawing() {
       return base.drawing;
     },
+    hitTest: base.hitTest,
+    snap: base.snap,
     setMode: (mode) => services.modeManager.setMode(mode),
-    hitTest(point, options) {
-      const at = { x: point[0], y: point[1] };
-      return toHit(services.hitTestTopmost(at, options?.tolerancePx), (feature) =>
-        services.distanceToFeaturePx(feature, at),
-      );
-    },
-    snap(point) {
-      const result = services.snapPoint({ x: point[0], y: point[1] });
-      return toSnapResult(result, toPosition(result.lngLat));
-    },
     commitFeature(input) {
       if (store.isReadOnly() || store.isInteractionLocked()) return null;
       const layerId = input.layerId ?? services.getWritableLayerId();

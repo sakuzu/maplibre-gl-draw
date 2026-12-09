@@ -23,6 +23,7 @@ import { resolveSnapKinds } from './types.js';
 function fakeService(result: SnapResult | null): SnapService {
   return {
     resolve: () => ({ lngLat: { lng: 0, lat: 0 } }),
+    query: () => ({ lngLat: { lng: 0, lat: 0 } }),
     register: () => () => {},
     setEnabled: () => {},
     setTolerance: () => {},

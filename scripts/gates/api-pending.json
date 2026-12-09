@@ -79,10 +79,6 @@
     "151": {
       "geometry:doc:(entry)": "e42eb927943dc75ea11870c70074a18bec6b289c51f6626cf0524746ec9cfdf7"
     },
-    "158": {
-      "main:doc:ModeContext.hitTest": "8227ea0be60d234129c99c0aef3b6ace4e752cc41d53d49c331f3710ec484887",
-      "main:doc:ModeContext.snap": "9bad42aa55b213e2388387e1d8c608be30cb8634a256654eea0eef6f78483fe1"
-    },
     "160": {
       "main:added:DocumentResource.stringify": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
     },

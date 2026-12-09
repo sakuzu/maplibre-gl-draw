@@ -2731,10 +2731,11 @@ export interface VertexRef {
  *   (`CompanionProvider.draw`), and the box and the handles of the selection
  *   (`ScreenContext.bounds` and `outline`, `FeatureTypeDefinition.bounds`, `outline` and
  *   `handles`).
- * - What hits uses them too: the hit test (`ModeContext.hitTest`, `FeatureTypeDefinition.hitTest`,
- *   `CompanionProvider.hitTest`), the box selection (`FeatureTypeDefinition.boxSelect`) and
- *   snapping (`ModeContext.snap`, `FeatureTypeDefinition.snapCandidates`), so that a click on a
- *   feature drawn moved hits it where it is drawn.
+ * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
+ *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
+ *   (`FeatureTypeDefinition.boxSelect`) and snapping (`ExtensionContext.snap`,
+ *   `FeatureTypeDefinition.snapCandidates`), so that a click on a feature drawn moved hits it
+ *   where it is drawn.
  * - What writes, and `draw.features`, use the document. `draw.rendered` reads the features as
  *   they are drawn.
  *
@@ -4378,7 +4379,8 @@ export interface PluginContext extends ExtensionContext {
 
 /**
  * What every context of an extension has: the public API, the Store, the events, the
- * terrain, the automatic names, the screen and a way to redraw, and the shape being drawn.
+ * terrain, the automatic names, the screen and a way to redraw, the shape being drawn, and the
+ * hit testing and the snapping.
  */
 export interface ExtensionContext {
     /** The whole public API; an extension reads and writes the document through it */
@@ -4428,6 +4430,27 @@ export interface ExtensionContext {
      * finish and cancel it, and take back and put back its vertices
      */
     readonly drawing: DrawingResource;
+    /**
+     * The topmost feature or dataset row at a point on the screen, the features as they are
+     * drawn (with the sketches, see {@link SketchesCollection}).
+     *
+     * @param options - `tolerancePx` is how far from the point a hit may be, in pixels;
+     *   `excludeIds` are the IDs of the features not to hit, whose companions are not hit
+     *   either, so that what lies under them is hit (a feature being dragged that must not hit
+     *   itself); `datasets` false hits no row of a dataset but the feature under it (the rows
+     *   are hit when it is left out)
+     * @returns What was hit, or `null`
+     */
+    hitTest(point: ScreenPoint, options?: {
+        tolerancePx?: number;
+        excludeIds?: ReadonlySet<string>;
+        datasets?: boolean;
+    }): Hit | null;
+    /**
+     * Where a point on the screen snaps to, the features as they are drawn (see
+     * {@link SketchesCollection}); its own position when nothing is snapped to.
+     */
+    snap(point: ScreenPoint): SnapResult;
 }
 
 /**
@@ -4636,21 +4659,6 @@ export interface ModeContext extends ExtensionContext {
      * @returns False when the mode cannot be entered now
      */
     setMode(mode: Mode): boolean;
-    /**
-     * The topmost feature or dataset row at a point on the screen, the features as they are
-     * drawn (with the sketches, see {@link SketchesCollection}).
-     *
-     * @param options - `tolerancePx` is how far from the point a hit may be, in pixels
-     * @returns What was hit, or `null`
-     */
-    hitTest(point: ScreenPoint, options?: {
-        tolerancePx?: number;
-    }): Hit | null;
-    /**
-     * Where a point on the screen snaps to, the features as they are drawn (see
-     * {@link SketchesCollection}); its own position when nothing is snapped to.
-     */
-    snap(point: ScreenPoint): SnapResult;
     /**
      * Creates a feature the way the built-in modes do: the writable layer, the ID, the
      * automatic name and the reference zoom follow the same rules.

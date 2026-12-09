@@ -249,6 +249,9 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
   };
   const collections = createExtensionsCollections(registries);
 
+  const unproject = (point: { x: number; y: number }) => map.unproject([point.x, point.y]);
+  // The hit testing and the snapping are the same functions for the contexts of the modes and of
+  // the plugins (and the handles a plugin adds call them through its context)
   const services: ContextServices = {
     map,
     store,
@@ -261,17 +264,13 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
     modeManager,
     getDraw,
     collections,
-  };
-
-  const unproject = (point: { x: number; y: number }) => map.unproject([point.x, point.y]);
-  const modeServices: ModeServices = {
-    ...services,
-    hitTestTopmost(point, tolerancePx) {
+    hitTestTopmost(point, options) {
+      const tolerancePx = options?.tolerancePx;
       const tester =
         tolerancePx === undefined || tolerancePx === context.options.clickTolerancePx
           ? deps.hitTestTopmost
           : deps.hitTestTopmostWith(tolerancePx);
-      return tester(point);
+      return tester(point, options);
     },
     distanceToFeaturePx(feature, point) {
       const hit = context.hitTestService.hitTestFeatures(point, unproject, [feature])[0];
@@ -295,8 +294,12 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
           ...(prefer && { preferFeature: prefer }),
         },
       );
-      return context.snapService.resolve({ lng: lngLat.lng, lat: lngLat.lat }, point, snap);
+      // Asked without being kept: the mark of the snap and snap.changed stay as they are
+      return context.snapService.query({ lng: lngLat.lng, lat: lngLat.lat }, point, snap);
     },
+  };
+  const modeServices: ModeServices = {
+    ...services,
     listTraceRows(bbox: BBox) {
       return deps.listTraceRows({ minX: bbox[0], minY: bbox[1], maxX: bbox[2], maxY: bbox[3] });
     },
@@ -318,12 +321,15 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
   function installPlugin(plugin: Plugin): () => void {
     const subscriptions = createSubscriptions();
     const added: Array<() => void> = [];
+    let removed = false;
     const disposeAll = (): void => {
+      // A context kept past the removal hits nothing and snaps to nothing from then on
+      removed = true;
       subscriptions.endAll();
       for (let i = added.length - 1; i >= 0; i--) added[i]();
       added.length = 0;
     };
-    const base = createExtensionContext(services, screen, subscriptions);
+    const base = createExtensionContext(services, screen, subscriptions, () => removed);
     const pluginContext: PluginContext = {
       get draw() {
         return getDraw();
@@ -339,6 +345,8 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       get drawing() {
         return base.drawing;
       },
+      hitTest: base.hitTest,
+      snap: base.snap,
       extensions: createExtensionsCollections(registries, (remove) => added.push(remove)),
     };
     try {
