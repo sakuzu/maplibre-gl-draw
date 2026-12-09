@@ -26,8 +26,10 @@ import type { SnapContext, SnapService } from '../snapping/types.js';
 import { FEATURES_KEPT, type InstanceDocument } from '../store/document-access.js';
 import { isFeatureLocked } from '../store/lock.js';
 import { RBushSpatialIndex } from '../store/spatial/spatial-index.js';
+import { StoreSpatialIndex } from '../store/spatial/store-spatial-index.js';
 import type { Feature, Layer } from '../store/types.js';
-import { builtInFields, createTestDocument, testSketches } from '../test-utils.js';
+import { builtInFields, createTestDocument, documentSketches } from '../test-utils.js';
+import { createDrawnIndex } from '../view/sketch/drawn-hits.js';
 import { createDrawnShapes } from '../view/sketch/drawn-shapes.js';
 import { memberRowsOf } from '../view/sketch/selected-members.js';
 import type { Sketches } from '../view/sketch/sketches.js';
@@ -124,6 +126,7 @@ function sketchMove(ids: string[]): void {
       target: ids,
       operation: { kind: 'translate', from: [0, 0], to: [0, 0] },
     },
+    drag: { operationId: 1, rows: null },
   });
 }
 
@@ -189,12 +192,35 @@ function putFeature(id: string, type: string, coordinates: FeatureCoordinates): 
 function startRouter(
   displayInteractions?: DisplayInteractions,
   notifyMapClick?: (payload: MapClickEventPayload) => void,
+  withDrawnIndex = false,
 ): ReturnType<typeof createInputRouter> {
   const map = { getZoom: () => ZOOM } as unknown as MapLibreMap;
   const modeManager = {
     getHandler: () => mode,
   } as unknown as ModeManager;
   const context = { store, map, sketches } as unknown as EngineModeContext;
+  const drawn = createDrawnShapes({
+    sketches,
+    fieldsOf: builtInFields,
+    isRowLocked: (ref) => store.isRowLocked(ref),
+    isFeatureLocked: (feature) => isFeatureLocked(feature, store),
+    rowOf: (id) => store.getTables().getRowRef(id),
+    rowsOf: (ids) => store.rowsOfFeatureSet(ids),
+    featureOf: (id) => store.getFeature(id),
+    indexedBoxOf: (feature) => getBoundingBox(feature),
+  });
+  // The index of the shapes as they are drawn, which an instance passes to the router and makes
+  // the spatial index of its snapping
+  const drawnIndex = withDrawnIndex
+    ? createDrawnIndex({
+        index: new StoreSpatialIndex(store),
+        sketches,
+        drawn,
+        document: store,
+        fieldsOf: builtInFields,
+      })
+    : undefined;
+  if (drawnIndex) snapService = createSnapService({ store, spatialIndex: drawnIndex });
 
   const router = createInputRouter({
     normalizer: normalizer as unknown as Parameters<typeof createInputRouter>[0]['normalizer'],
@@ -202,16 +228,8 @@ function startRouter(
     context,
     map,
     snapService,
-    drawn: createDrawnShapes({
-      sketches,
-      fieldsOf: builtInFields,
-      isRowLocked: (ref) => store.isRowLocked(ref),
-      isFeatureLocked: (feature) => isFeatureLocked(feature, store),
-      rowOf: (id) => store.getTables().getRowRef(id),
-      rowsOf: (ids) => store.rowsOfFeatureSet(ids),
-      featureOf: (id) => store.getFeature(id),
-      indexedBoxOf: (feature) => getBoundingBox(feature),
-    }),
+    drawn,
+    drawnIndex,
     displayInteractions,
     notifyMapClick,
   });
@@ -253,7 +271,7 @@ function emit<K extends keyof NormalizedEventMap>(event: NormalizedEventMap[K]):
 
 beforeEach(() => {
   store = createTestDocument();
-  sketches = testSketches();
+  sketches = documentSketches(store);
   spatialIndex = new RBushSpatialIndex();
   const layer: Layer = {
     id: 'l1',
@@ -359,6 +377,7 @@ describe('Snapping of InputRouter', () => {
         target: store.featureSetOfRows(memberRowsOf(store, 'layer', store.getSelection().ids)),
         operation: { kind: 'translate', from: [0, 0], to: [0, 0] },
       },
+      drag: { operationId: 1, rows: null },
     });
 
     const cursor = nearTarget(3);
@@ -560,7 +579,7 @@ describe('Snapping of InputRouter', () => {
     // A line far below the target, whose second vertex a sketch draws on the target
     const held: [number, number] = [TARGET[0] + 0.01, TARGET[1] - 0.01];
     putFeature('line', 'LineString', [[TARGET[0], TARGET[1] - 0.01], held]);
-    startRouter();
+    startRouter(undefined, undefined, true);
     sketches.put({
       id: 'drag',
       edit: {
