@@ -668,7 +668,7 @@ export class Sketches {
   }
 
   /**
-   * Removes a sketch: its features are drawn as the document holds them again
+   * Removes a sketch: its features are drawn without it
    *
    * @returns False when no sketch has this ID
    */
