@@ -174,9 +174,9 @@ const removeRoads = draw.extensions.snapProviders.add(roads);
 
 独自の地物の型は、定義の `snapCandidates` で自分の候補を出します
 ([独自の地物の型](custom-types.ja.md))。自分で足したモードは、
-入力ごとに吸着した位置を `event.snapped` で受け取り、画面上の
-任意の点をコンテキストの `snap(point)` で吸着させられます
-([プラグイン](plugins.ja.md))。
+入力ごとに吸着した位置を `event.snapped` で受け取ります。自分で
+足したモードとプラグインは、画面上の任意の点をコンテキストの
+`snap(point)` で吸着させられます ([プラグイン](plugins.ja.md))。
 
 ## 辺のなぞり
 

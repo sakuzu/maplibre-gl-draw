@@ -172,9 +172,9 @@ const removeRoads = draw.extensions.snapProviders.add(roads);
 
 A custom feature type offers its own candidates with `snapCandidates` in
 its definition ([custom feature types](custom-types.md)). A mode of your
-own receives the snapped position of each input in `event.snapped`, and
-can snap any point on the screen with `snap(point)` of its context
-([plugins](plugins.md)).
+own receives the snapped position of each input in `event.snapped`. A
+mode or a plugin of your own can snap any point on the screen with
+`snap(point)` of its context ([plugins](plugins.md)).
 
 ## Edge tracing
 
