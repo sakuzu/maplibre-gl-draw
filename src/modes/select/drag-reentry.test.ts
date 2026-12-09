@@ -424,9 +424,11 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
       if (MODE_CHANGES.has(operation as unknown as OperationName)) modeChanged = true;
     };
     let releasing = false;
-    // Whether the events come from the drag.remove of the place of its events, and it was called
+    // Whether the events come from the drag.remove of the place of its events, and it was called:
+    // those of the drag reach the listeners once the event it was called from has reached them
     let removing = false;
     let removed = false;
+    let afterRemove = false;
     let accepted = 0;
     let finished = 0;
     const patchOf = (lngLat: Position) => ({
@@ -537,7 +539,9 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
         }
         if (name === 'drag.ended') ended = true;
         operationId ??= payload.operationId;
-        call(removing ? 'the events of a drag.remove' : name);
+        const fromRemove = removing || afterRemove;
+        afterRemove = false;
+        call(fromRemove ? 'the events of a drag.remove' : name);
         // The place of the events of a drag.remove: a part taken out at the first drag.changed
         if (point === 'the events of a drag.remove' && name === 'drag.changed' && kind.leaves) {
           if (!removed) {
@@ -545,6 +549,7 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
             removing = true;
             draw.drag.remove([kind.leaves]);
             removing = false;
+            afterRemove = true;
           }
         }
       });

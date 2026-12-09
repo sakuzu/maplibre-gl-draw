@@ -245,6 +245,10 @@ export class SelectModeDragHandler {
   #running: RunningDrag | RunningGlobalDrag | null = null;
   /** The drags started so far (the IDs of their sketches) */
   #started = 0;
+  /** Whether an event of a drag is being told to its listeners (`#tell`) */
+  #telling = false;
+  /** The events of a drag told while another was being told, in the order they were told */
+  readonly #waiting: (() => void)[] = [];
   /**
    * Whether the mode of this handler is the mode of the instance: from its start to its stop.
    * The mode manager makes a new handler each time the mode is entered, so this is the life of
@@ -512,7 +516,7 @@ export class SelectModeDragHandler {
     }
     if (!this.#present(running)) return;
     running.announced = true;
-    context.eventEmitter?.emit('drag.started', this.#signalOf(running));
+    this.#tell(context, 'drag.started', this.#signalOf(running));
     if (!this.#isRunning(running)) return;
     if (part.shown().edit) this.#announceChange(running);
   }
@@ -548,6 +552,33 @@ export class SelectModeDragHandler {
     return this.#isRunning(running);
   }
 
+  /**
+   * Tells an event of a drag to its listeners: one told while another is being told (a listener
+   * took features out of the drag, or gave it up) waits until that one has reached every listener,
+   * so that every listener gets the events in the order they were told, and the last it gets is
+   * the drag as it is now
+   */
+  #tell<K extends 'drag.started' | 'drag.changed' | 'drag.ended'>(
+    context: Pick<EngineModeContext, 'eventEmitter'>,
+    name: K,
+    payload: EngineSignals[K],
+  ): void {
+    const emitter = context.eventEmitter;
+    if (!emitter) return;
+    if (this.#telling) {
+      this.#waiting.push(() => emitter.emit(name, payload));
+      return;
+    }
+    this.#telling = true;
+    try {
+      emitter.emit(name, payload);
+      for (let next = this.#waiting.shift(); next; next = this.#waiting.shift()) next();
+    } finally {
+      this.#telling = false;
+      this.#waiting.length = 0;
+    }
+  }
+
   /** What every event of a drag carries */
   #signalOf(running: RunningDrag): DragSignal {
     return {
@@ -561,7 +592,7 @@ export class SelectModeDragHandler {
   /** Tells drag.changed, with what the drag shows now */
   #announceChange(running: RunningDrag): void {
     const shown = running.part.shown();
-    running.context.eventEmitter?.emit('drag.changed', {
+    this.#tell(running.context, 'drag.changed', {
       ...this.#signalOf(running),
       operation: shown.operation,
       vertices: shown.vertices,
@@ -850,7 +881,7 @@ export class SelectModeDragHandler {
     try {
       this.#clear(running.context, { id: running.sketchId, writes });
       if (running.announced) {
-        running.context.eventEmitter?.emit('drag.ended', {
+        this.#tell(running.context, 'drag.ended', {
           ...this.#signalOf(running),
           operation: released ? shown.operation : null,
           cancelled: !released,

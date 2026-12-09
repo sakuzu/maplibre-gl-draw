@@ -760,6 +760,45 @@ describe('draw.drag.remove', () => {
     });
   }
 
+  it('called from a listener of drag.changed, reaches the later listeners after that event', () => {
+    const { draw, engine } = instance();
+    draw.selection.set('feature', ['a', 'b']);
+    let removed = false;
+    draw.on('drag.changed', () => {
+      if (removed) return;
+      removed = true;
+      draw.drag.remove(['a']);
+    });
+    const seen: string[][] = [];
+    draw.on('drag.changed', ({ featureIds }) => {
+      seen.push(featureIds.toArray().sort());
+    });
+    const drag = createSyntheticDrag(engine);
+    drag.start([1, 0]);
+    drag.move([1.1, 0]);
+    expect(seen).toEqual([['a', 'b'], ['b']]);
+    drag.end([1.2, 0]);
+  });
+
+  it('called from a listener of drag.started, reaches the later listeners after drag.started', () => {
+    const { draw, engine } = instance();
+    draw.selection.set('feature', ['a', 'b']);
+    draw.on('drag.started', () => {
+      draw.drag.remove(['a', 'b']);
+    });
+    const seen: string[] = [];
+    for (const name of ['drag.started', 'drag.changed', 'drag.ended'] as const) {
+      draw.on(name, () => {
+        seen.push(name);
+      });
+    }
+    const drag = createSyntheticDrag(engine);
+    drag.start([1, 0]);
+    drag.move([1.1, 0]);
+    drag.end([1.2, 0]);
+    expect(seen).toEqual(['drag.started', 'drag.ended']);
+  });
+
   it('says false with no drag going on', () => {
     const { draw } = instance();
     expect(draw.drag.remove(['a'])).toBe(false);
