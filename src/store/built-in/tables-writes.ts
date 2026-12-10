@@ -2,35 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The writes of the tables one write of rows of the built-in Store makes (`tablesWritesOf`): its
- * fields, under the names of the columns of the tables (`writes.ts`), and its geometries as the
- * columns of their shapes, made in the dimensions of the table each row goes to. Nothing is made
- * per row. A geometry of type 255 is none: the row is written without a shape, which takes its
- * shape off.
+ * One write of rows of the built-in Store as one write of the tables (`tablesValuesOf`): its
+ * fields under the names of the columns of the tables (`writes.ts`), its geometries as the columns
+ * of their shapes (`shape-values.ts`), and its marks (`RowValues.written`) as the rows the tables
+ * write each field to (their `selected`). The tables check the whole write before they write
+ * anything, so it is written all or none; the Store does not check again what the tables check.
  *
- * The rows are split into parts, and each part is one write of the tables of every field and the
- * deletion of its rows, so that every row is written once:
- *
- * - First the rows the geometry is not written to (a write that marks the rows its geometry is
- *   written to, `RowValues.written`, leaves them unmarked), without the column of the shapes: a
- *   row keeps its own shape, whatever the values give it. The part is left out when the write
- *   gives no field and no deletion
- * - Then the rows given a geometry, one part per dimensions of the tables they go to (one in all
- *   but a write that moves rows to tables of other dimensions), with their shapes made in those
- *   dimensions
- *
- * A write of one part is one write of the tables, of the values as they were given.
- *
- * The parts are written all or none: the tables check each write before they change anything, and
- * no part after the first is refused once the first is written. The tables check a row against its
- * own place and deletion, the group or table of its parent and the dimensions of that table, and
- * its values. The parts hold other rows, and a write of rows changes no group and no table. The
- * Store checked the values and the parents of every row before the first part, as strictly as the
- * tables do (`validate.ts`, `checkParents`), and refused a deleted row written other than to be
- * brought back (so no row is made again as a new one, which would need its fields; new rows, of
- * one layer, are one part). A row moved without a shape to a table of other dimensions, which the
- * tables refuse, is in the first part; the shapes of a part are made in the dimensions of the
- * tables of its rows, so the tables find no value of a dimension a table has not.
+ * The marks of a field are those of its column: `visible` marks `hidden`, `orderKey` marks `key`,
+ * and the keys of the style mark the whole style, of each row the style of a key of which is
+ * written (its other keys keep their values: `writes.ts`). The tables select no deletion: a row the
+ * deletion is not written to is given the deletion 0, which leaves it as it is, as the Store writes
+ * a deleted row only to bring it back, its deletion marked (`writes.ts`).
  *
  * @internal
  */
@@ -40,117 +22,90 @@ import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import { shapeValuesOf } from './shape-values.js';
 import type { GeometryColumn } from './types.js';
 
-/** The dimensions of the table of a layer */
-type Dimensions = 'xy' | 'xyz' | 'xym' | 'xyzm';
+/** The start of the fields of the keys of the style */
+const STYLE_KEY_FIELD = 'style:';
+
+/** The fields of a row whose columns of the tables have other names */
+const COLUMN_NAMES: ReadonlyMap<string, string> = new Map([
+  ['visible', 'hidden'],
+  ['orderKey', 'key'],
+]);
 
 /**
- * The values of the rows `picked` of a write, as one write of the tables: every field and the
- * deletion, and the shapes when the part is given its geometries
+ * The rows each column of the tables a write gives is written to, from the marks of the fields it
+ * gives (undefined when they mark none): the marks of a field it does not give are not read
+ *
+ * @param given - The fields of the write, under their own names
  */
-function partOf(
-  rows: Int32Array,
-  fields: ReadonlyMap<string, readonly unknown[]>,
-  deleted: Uint8Array | undefined,
-  picked: Int32Array,
-  shapes: TablesRowValues['shapes'],
+function selectionOf(
+  marks: ReadonlyMap<string, Uint8Array>,
+  given: ReadonlyMap<string, readonly unknown[]>,
+  geometry: boolean,
+  rows: number,
   counts: WorkCounts,
-): TablesRowValues {
-  const n = picked.length;
-  const partRows = new Int32Array(n);
-  for (let k = 0; k < n; k++) partRows[k] = rows[picked[k]];
-  const partFields = new Map<string, readonly unknown[]>();
-  for (const [field, column] of fields) {
-    const values = new Array<unknown>(n);
-    for (let k = 0; k < n; k++) values[k] = column[picked[k]];
-    partFields.set(field, values);
+): Map<string, Uint8Array> | undefined {
+  const out = new Map<string, Uint8Array>();
+  for (const [field, mark] of marks) {
+    const written =
+      field === 'geometry' ? geometry : given.has(field) && !field.startsWith(STYLE_KEY_FIELD);
+    if (written) out.set(COLUMN_NAMES.get(field) ?? field, mark);
   }
-  let partDeleted: Uint8Array | undefined;
-  if (deleted) {
-    partDeleted = new Uint8Array(n);
-    for (let k = 0; k < n; k++) partDeleted[k] = deleted[picked[k]];
+  // The whole style of each row a key of the style given is written to: of every row when a key
+  // is written to every row
+  const keys = [...given.keys()].filter((field) => field.startsWith(STYLE_KEY_FIELD));
+  if (keys.length > 0 && keys.every((key) => marks.has(key))) {
+    const style = new Uint8Array(rows);
+    for (const key of keys) {
+      const mark = marks.get(key) as Uint8Array;
+      for (let i = 0; i < rows; i++) style[i] |= mark[i];
+    }
+    out.set('style', style);
   }
-  // The rows, the map of the fields and its values, the deletion and the values of the part
-  countWork(counts, 'objectsCreated', 3 + fields.size + (partDeleted ? 1 : 0));
-  return {
-    rows: partRows,
-    fields: partFields,
-    ...(shapes && { shapes }),
-    ...(partDeleted && { deleted: partDeleted }),
-  };
+  // The selection, the keys of the style and their marks
+  countWork(counts, 'objectsCreated', 3);
+  return out.size > 0 ? out : undefined;
 }
 
 /**
- * The writes of the tables of one write of rows, in their order (see the module)
+ * One write of rows as one write of the tables (see the module)
  *
+ * @param given - The fields of the write, under their own names
  * @param fields - The fields of the write under the names of the columns of the tables
- * @param geometryMarks - The rows the geometry is written to (`RowValues.written`), when not all
- * @param dimensionsOf - The dimensions of the table a row of a parent goes to (of no parent: the
- *   table the row is in)
+ * @param marks - The rows each field of the write is written to (`RowValues.written`), when it
+ *   marks some
+ * @param dimensionsOf - The dimensions of the table row `i` is written to
  * @param deleted - The deletion of the rows, when the write writes it
  * @param counts - Where the objects made are counted
  * @internal
  */
-export function tablesWritesOf(
+export function tablesValuesOf(
   rows: Int32Array,
+  given: ReadonlyMap<string, readonly unknown[]>,
   fields: ReadonlyMap<string, readonly unknown[]>,
   geometry: GeometryColumn | undefined,
-  geometryMarks: Uint8Array | undefined,
-  dimensionsOf: (parent: unknown) => Dimensions,
+  marks: ReadonlyMap<string, Uint8Array> | undefined,
+  dimensionsOf: (row: number) => 'xy' | 'xyz' | 'xym' | 'xyzm',
   deleted: Uint8Array | undefined,
   counts: WorkCounts,
-): readonly TablesRowValues[] {
-  const parents = fields.get('parent');
-  /** The part of a row: the dimensions of its table when it is given a geometry, null when not */
-  const keyOf = (place: number): Dimensions | null =>
-    geometry === undefined || geometryMarks?.[place] === 0 ? null : dimensionsOf(parents?.[place]);
-  const first = rows.length > 0 ? keyOf(0) : null;
-  let one = true;
-  for (let i = 1; one && i < rows.length; i++) one = keyOf(i) === first;
-  if (one) {
-    // The rows not given a geometry write nothing when the write gives no field and no deletion
-    if (first === null && fields.size === 0 && !deleted) return [];
-    return [
-      {
-        rows,
-        fields,
-        ...(geometry &&
-          first !== null && {
-            shapes: new Map([['geometry', shapeValuesOf(geometry, first, counts)]]),
-          }),
-        ...(deleted && { deleted }),
-      },
-    ];
-  }
-  // The parts, the rows not given a geometry first; the part of each row, and the rows of each
-  const keys: Array<Dimensions | null> = [null];
-  const sizes = [0];
-  const parts = new Uint8Array(rows.length);
-  for (let i = 0; i < rows.length; i++) {
-    const key = keyOf(i);
-    let at = keys.indexOf(key);
-    if (at < 0) {
-      at = keys.length;
-      keys.push(key);
-      sizes.push(0);
+): TablesRowValues {
+  const selected = marks && selectionOf(marks, given, geometry !== undefined, rows.length, counts);
+  const deletedMarks = marks?.get('deleted');
+  let deletion = deleted;
+  if (deleted && deletedMarks) {
+    deletion = new Uint8Array(rows.length);
+    for (let i = 0; i < rows.length; i++) {
+      if (deletedMarks[i] !== 0) deletion[i] = deleted[i];
     }
-    parts[i] = at;
-    sizes[at]++;
+    countWork(counts, 'objectsCreated');
   }
-  const picks = sizes.map((size) => new Int32Array(size));
-  const filled = new Int32Array(keys.length);
-  for (let i = 0; i < rows.length; i++) picks[parts[i]][filled[parts[i]]++] = i;
-  // The keys, the sizes, the parts, the picks and each, what is filled, and the writes
-  countWork(counts, 'objectsCreated', 6 + picks.length);
-  const out: TablesRowValues[] = [];
-  for (let at = 0; at < keys.length; at++) {
-    const picked = picks[at];
-    const key = keys[at];
-    if (picked.length === 0 || (key === null && fields.size === 0 && !deleted)) continue;
-    const shapes =
-      geometry && key !== null
-        ? new Map([['geometry', shapeValuesOf(geometry, key, counts, picked)]])
-        : undefined;
-    out.push(partOf(rows, fields, deleted, picked, shapes, counts));
-  }
-  return out;
+  const shapes = geometry && shapeValuesOf(geometry, dimensionsOf, counts, marks?.get('geometry'));
+  // The values and, with the shapes, their map
+  countWork(counts, 'objectsCreated', shapes ? 2 : 1);
+  return {
+    rows,
+    fields,
+    ...(shapes && { shapes: new Map([['geometry', shapes]]) }),
+    ...(deletion && { deleted: deletion }),
+    ...(selected && { selected }),
+  };
 }

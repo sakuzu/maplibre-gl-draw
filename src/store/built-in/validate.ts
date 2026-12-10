@@ -341,11 +341,43 @@ function geometryProblem(geometry: GeometryColumn, row: number, created: boolean
 }
 
 /**
+ * The marks of the rows each field of a write is written to (`RowValues.written`), checked:
+ * undefined when every row is written every field
+ *
+ * @param what - The call the marks are given to, for the message of an error
+ * @throws `DrawError` with the code `invalidInput` when they are not a Map of a `Uint8Array` of
+ *   one entry per row by a field
+ * @internal
+ */
+export function writtenMarksOf(
+  what: string,
+  written: unknown,
+  rows: number,
+): ReadonlyMap<string, Uint8Array> | undefined {
+  if (written === undefined) return undefined;
+  if (!(written instanceof Map))
+    throw new DrawError('invalidInput', `${what}: written is not a Map`);
+  for (const [field, mark] of written as Map<unknown, unknown>) {
+    if (typeof field !== 'string') {
+      throw new DrawError('invalidInput', `${what}: a key of written is not a field`);
+    }
+    if (!(mark instanceof Uint8Array) || mark.length !== rows) {
+      throw new DrawError(
+        'invalidInput',
+        `${what}: the marks of ${JSON.stringify(field)} are not a Uint8Array of one entry per row`,
+      );
+    }
+  }
+  return written.size > 0 ? (written as ReadonlyMap<string, Uint8Array>) : undefined;
+}
+
+/**
  * Checks values of rows against the rules of their fields ({@link FeatureRowField}) before they
  * are written, without a Store: for a caller that writes values that came from elsewhere (from
  * another program), so that one wrong value does not make a whole write refused. It checks the
  * values themselves (their kinds, the geometries and their number of values per position), not
- * what depends on the document (an id in use, a parent that is not there).
+ * what depends on the document (an id in use, a parent that is not there). A field of a row the
+ * values do not mark (`RowValues.written`) is not written, and its entry is not checked.
  *
  * @param values - The values, as they would be given to `writeRows` or `createRows`
  * @param valuesPerPosition - The number of values of a position of the layer they go to
@@ -419,15 +451,22 @@ export function validateRowValues(
   if (deleted !== undefined && (!(deleted instanceof Uint8Array) || deleted.length !== count)) {
     return error(0, 'deleted', `the deletion is not a Uint8Array of ${count} entries`);
   }
+  // The rows each field is written to: a row a field is not written to is not checked
+  const marks = created
+    ? undefined
+    : writtenMarksOf('validateRowValues', (values as RowValues).written, count);
+  const fieldMarks = names.map((name) => marks?.get(name));
+  const geometryMarks = marks?.get('geometry');
 
   // The arrays and objects an attribute is walked in (one for every value)
   const within: unknown[] = [];
   for (let row = 0; row < count; row++) {
     for (let f = 0; f < names.length; f++) {
+      if (fieldMarks[f]?.[row] === 0) continue;
       const problem = valueProblem(names[f], kinds[f], columns[f][row], created, within);
       if (problem !== null) return error(row, names[f], problem);
     }
-    if (geometry !== undefined) {
+    if (geometry !== undefined && geometryMarks?.[row] !== 0) {
       const problem = geometryProblem(geometry, row, created);
       if (problem !== null) return error(row, 'geometry', problem);
     }

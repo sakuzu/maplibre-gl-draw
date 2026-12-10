@@ -368,7 +368,7 @@ describe('the work of writing back a move to another layer', () => {
           expect(notAsked.objects).toBeLessThanOrEqual(asked.objects * margin);
           // The work with the values before it, which reading them by the layer did not change
           if (count === 1_000 && !listening)
-            expect(asked).toEqual({ rows: 12_001, objects: 30_203 });
+            expect(asked).toEqual({ rows: 12_001, objects: 30_209 });
         },
         count === 10_000 ? 120_000 : undefined,
       );

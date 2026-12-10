@@ -9,11 +9,16 @@
  *   back from the values before, leaves it without one again
  * - A write that marks the rows its geometry is written to (`RowValues.written`) writes the
  *   geometry of the rows marked alone: a row not marked keeps its own, whatever the values give
- *   it. The rows are split, each row written once with every field and its deletion: the rows not
- *   marked first, without shapes, then the rows marked, one write of the tables per dimensions of
- *   the layers they go to, their shapes made in those dimensions; the rows are counted once. A row
- *   marked moves to a layer of other dimensions with its geometry, the values before of such a
- *   move written back included, and the writes are all or none
+ *   it. The write is one write of the tables, the marks given as the rows each field is written to
+ *   (`selected`), the shapes made in the dimensions of all the layers the rows marked go to; the
+ *   rows are counted once. A row marked moves to a layer of other dimensions with its geometry,
+ *   the values before of such a move written back included. A write the tables refuse writes
+ *   nothing and tells no change, a row moved into a layer deleted and created again with other
+ *   dimensions included
+ * - A write that marks the rows each field is written to writes each field to the rows marked
+ *   alone, in one write of the tables, values before of fields written to other rows written back
+ *   included: the entries of the rows not marked are neither checked nor written, those of the
+ *   keys of the style and of the deletion included
  * - The values before of a change with rows deleted and brought back, written back with their
  *   marks, put the rows back as they were, their geometries included
  * - `null` is a value of an attribute, read and written back
@@ -160,7 +165,7 @@ describe('a geometry of type 255', () => {
 });
 
 describe('a write that marks the rows its geometry is written to', () => {
-  it('writes the geometry of the rows marked alone, in a write of their own, counting the rows once', () => {
+  it('writes the geometry of the rows marked alone, in one write of the tables, counting the rows once', () => {
     const { store, writes, changes, ref, counts } = storeOfThree();
     const rows = Int32Array.of(ref('a'), ref('b'), ref('c'));
     const work = workDuring(counts, () => {
@@ -175,17 +180,18 @@ describe('a write that marks the rows its geometry is written to', () => {
       ).toBe(true);
     });
     expect(xsOf(store, [ref('a'), ref('b'), ref('c')])).toEqual([5, 2, 3]);
-    // No field and no deletion: the shapes of the row marked are the only write of the tables
+    // One write of the tables, which writes the shape of the row marked alone
     expect(writes).toHaveLength(1);
-    expect([...writes[0].rows]).toEqual([ref('a')]);
-    expect(writes[0].shapes?.get('geometry')?.formIndex.length).toBe(1);
-    expect([...(changes[changes.length - 1].rows?.layers.get('l')?.updated ?? [])]).toEqual([
-      ref('a'),
-    ]);
+    expect([...writes[0].rows]).toEqual([...rows]);
+    expect(writes[0].selected?.get('geometry')).toEqual(Uint8Array.of(1, 0, 0));
+    const told = changes[changes.length - 1].rows?.layers.get('l');
+    expect([...(told?.fields ?? [])]).toEqual(['geometry']);
+    // Every row given is in the change, a row the marks write no field of included
+    expect([...(told?.updated ?? [])]).toEqual([...rows]);
     expect(work.rowsWritten).toBe(3);
   });
 
-  it('writes the rows not marked first, then the rows marked with their shapes, each once', () => {
+  it('writes every field and the shapes of the rows marked in one write of the tables', () => {
     const { store, writes, ref, counts } = storeOfThree();
     const rows = Int32Array.of(ref('a'), ref('b'), ref('c'));
     const work = workDuring(counts, () => {
@@ -200,12 +206,10 @@ describe('a write that marks the rows its geometry is written to', () => {
     expect(store.tables.readValues(rows, ['properties:n']).fields.get('properties:n')).toEqual([
       1, 2, 3,
     ]);
-    // The rows not marked, then the row marked, each with every field
-    expect(writes.map((values) => [...values.rows])).toEqual([[ref('a'), ref('b')], [ref('c')]]);
-    expect(writes[0].shapes).toBeUndefined();
-    expect(writes[0].fields.get('properties:n')).toEqual([1, 2]);
-    expect(writes[1].fields.get('properties:n')).toEqual([3]);
-    expect(writes[1].shapes?.get('geometry')?.formIndex.length).toBe(1);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].fields.get('properties:n')).toEqual([1, 2, 3]);
+    expect([...(writes[0].selected?.keys() ?? [])]).toEqual(['geometry']);
+    expect(writes[0].selected?.get('geometry')).toEqual(Uint8Array.of(0, 0, 1));
     expect(work.rowsWritten).toBe(3);
   });
 
@@ -297,8 +301,8 @@ describe('a row marked that moves to a layer of other dimensions', () => {
     ).toBe(true);
     expect(placeOf(store, p)).toEqual({ layer: 'm', position: [5, 5, 50] });
     expect(placeOf(store, q)).toEqual({ layer: 'z', position: [2, 2, 20] });
-    expect(writes.map((values) => [...values.rows])).toEqual([[q], [p]]);
-    expect(writes[1].shapes?.get('geometry')?.dimensions).toBe('xym');
+    expect(writes.map((values) => [...values.rows])).toEqual([[p, q]]);
+    expect(writes[0].shapes?.get('geometry')?.dimensions).toBe('xym');
   });
 
   it('comes back with the values before of a transaction that moved it', () => {
@@ -334,7 +338,7 @@ describe('a row marked that moves to a layer of other dimensions', () => {
     ).toEqual([undefined]);
   });
 
-  it('is written with the rows marked to layers of another dimensions, each in its own', () => {
+  it('is written in one write with rows marked to layers of other dimensions, xyz and xym', () => {
     const { store, writes, changes, ref } = storeOfDimensions('a');
     const [p, q, r] = [ref('p'), ref('q'), ref('r')];
     const told = changes.length;
@@ -352,18 +356,17 @@ describe('a row marked that moves to a layer of other dimensions', () => {
     expect(placeOf(store, p)).toEqual({ layer: 'm', position: [4, 4, 40] });
     expect(placeOf(store, q)).toEqual({ layer: 'z', position: [5, 5, 50] });
     expect(placeOf(store, r)).toEqual({ layer: 'a', position: [3, 3] });
-    expect(writes.map((values) => [...values.rows])).toEqual([[r], [p], [q]]);
-    expect(writes.map((values) => values.shapes?.get('geometry')?.dimensions)).toEqual([
-      undefined,
-      'xym',
-      'xyz',
-    ]);
+    // One write, the shapes in the dimensions of both layers (a value a layer has not is NaN)
+    expect(writes.map((values) => [...values.rows])).toEqual([[p, q, r]]);
+    const shapes = writes[0].shapes?.get('geometry');
+    expect(shapes?.dimensions).toBe('xyzm');
+    expect([...(shapes?.forms[0].points ?? [])]).toEqual([4, 4, NaN, 40, 5, 5, 50, NaN]);
     expect(changes.length).toBe(told + 1);
   });
 });
 
-describe('a write of rows split into writes of the tables', () => {
-  it('writes nothing and tells no change when the tables refuse its first write', () => {
+describe('a write of rows the tables refuse', () => {
+  it('writes nothing and tells no change when a row moves to a layer of other dimensions without a geometry', () => {
     const { store, writes, changes, ref } = storeOfDimensions('z');
     const [p, q] = [ref('p'), ref('q')];
     const told = changes.length;
@@ -379,7 +382,7 @@ describe('a write of rows split into writes of the tables', () => {
         written: new Map([['geometry', Uint8Array.of(1, 0)]]),
       }),
     ).toThrow(expect.objectContaining({ code: 'invalidInput' }));
-    expect(writes.map((values) => [...values.rows])).toEqual([[q]]);
+    expect(writes.map((values) => [...values.rows])).toEqual([[p, q]]);
     expect(placeOf(store, p)).toEqual({ layer: 'z', position: [1, 1, 10] });
     expect(placeOf(store, q)).toEqual({ layer: 'z', position: [2, 2, 20] });
     expect(
@@ -407,6 +410,190 @@ describe('a write of rows split into writes of the tables', () => {
     expect(writes).toHaveLength(0);
     expect(placeOf(store, p)).toEqual({ layer: 'a', position: [1, 1] });
     expect(changes.length).toBe(told);
+  });
+});
+
+describe('a row moved into a layer deleted and created again with other dimensions', () => {
+  it('is refused, nothing written and no change told', () => {
+    const { store, writes, changes, ref } = storeOfDimensions('z');
+    // x is made of xyz with a row, deleted, and made again of xym: its table keeps xyz
+    store.createLayer(layer('x'), { valuesPerPosition: 3, thirdValue: 'height' });
+    store.createRows({
+      ids: ['s'],
+      fields: new Map<FeatureRowField, unknown[]>([
+        ['type', ['Point']],
+        ['parent', ['x']],
+        ['orderKey', ['a0']],
+      ]),
+      geometry: points3([8]),
+    });
+    store.deleteLayer('x');
+    store.createLayer(layer('x'), { valuesPerPosition: 3, thirdValue: 'measure' });
+    writes.length = 0;
+    const told = changes.length;
+    const [p, q] = [ref('p'), ref('q')];
+    expect(() =>
+      store.writeRows({
+        rows: Int32Array.of(p, q),
+        fields: new Map<FeatureRowField, unknown[]>([
+          ['parent', ['x', 'z']],
+          ['properties:n', [1, 2]],
+        ]),
+        geometry: points3([5, 9]),
+        written: new Map([['geometry', Uint8Array.of(1, 0)]]),
+      }),
+    ).toThrow(expect.objectContaining({ code: 'invalidInput' }));
+    expect(writes).toHaveLength(1);
+    expect(placeOf(store, p)).toEqual({ layer: 'z', position: [1, 1, 10] });
+    expect(placeOf(store, q)).toEqual({ layer: 'z', position: [2, 2, 20] });
+    expect(
+      store.tables.readValues(Int32Array.of(p, q), ['properties:n']).fields.get('properties:n'),
+    ).toEqual([undefined, undefined]);
+    expect(changes.length).toBe(told);
+  });
+});
+
+/** The values of fields of rows, read from the Store */
+function fieldsOf(store: Store, refs: readonly number[], fields: FeatureRowField[]) {
+  return store.tables.readValues(Int32Array.from(refs), fields).fields;
+}
+
+describe('a write that marks the rows each field is written to', () => {
+  it('writes back values before of fields written to other rows in one write of the tables', () => {
+    const { store, writes, changes, ref } = storeOfThree();
+    const [a, b, c] = [ref('a'), ref('b'), ref('c')];
+    store.writeRows({
+      rows: Int32Array.of(a, b, c),
+      fields: new Map<FeatureRowField, unknown[]>([
+        ['style', [{ color: 'red', width: 1 }, { color: 'red', width: 1 }, {}]],
+      ]),
+    });
+    // a is given an attribute, b a geometry and c a key of its style, in three writes
+    store.transact(() => {
+      store.writeRows({
+        rows: Int32Array.of(a),
+        fields: new Map<FeatureRowField, unknown[]>([['properties:n', [1]]]),
+      });
+      store.writeRows({ rows: Int32Array.of(b), fields: new Map(), geometry: points([9]) });
+      store.writeRows({
+        rows: Int32Array.of(c),
+        fields: new Map<FeatureRowField, unknown[]>([['style:color', ['blue']]]),
+      });
+    }, 'local');
+    const before = lastBefore(changes);
+    expect(before.written?.get('properties:n')).toEqual(Uint8Array.of(1, 0, 0));
+    writes.length = 0;
+    const told = changes.length;
+    store.transact(() => store.writeRows(before), 'local');
+    // One write of the tables, each field to the rows it was written to
+    expect(writes).toHaveLength(1);
+    expect(writes[0].selected?.get('properties:n')).toEqual(Uint8Array.of(1, 0, 0));
+    expect(writes[0].selected?.get('geometry')).toEqual(Uint8Array.of(0, 1, 0));
+    expect(writes[0].selected?.get('style')).toEqual(Uint8Array.of(0, 0, 1));
+    expect(changes.length).toBe(told + 1);
+    expect(xsOf(store, [a, b, c])).toEqual([1, 2, 3]);
+    const read = fieldsOf(store, [a, b, c], ['properties:n', 'style']);
+    expect(read.get('properties:n')).toEqual([undefined, undefined, undefined]);
+    expect(read.get('style')).toEqual([{ color: 'red', width: 1 }, { color: 'red', width: 1 }, {}]);
+  });
+
+  it('does not read nor write the entries of the rows not marked', () => {
+    const { store, writes, ref } = storeOfThree();
+    const [a, b] = [ref('a'), ref('b')];
+    expect(
+      store.writeRows({
+        rows: Int32Array.of(a, b),
+        fields: new Map<FeatureRowField, unknown[]>([
+          ['properties:n', [1, Symbol('not a value')]],
+          ['parent', [42, 'l']],
+          ['orderKey', ['a5', '']],
+          ['visible', ['yes', false]],
+        ]),
+        written: new Map([
+          ['properties:n', Uint8Array.of(1, 0)],
+          ['parent', Uint8Array.of(0, 1)],
+          ['orderKey', Uint8Array.of(1, 0)],
+          ['visible', Uint8Array.of(0, 1)],
+        ]),
+      }),
+    ).toBe(true);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].selected?.get('hidden')).toEqual(Uint8Array.of(0, 1));
+    expect(writes[0].selected?.get('key')).toEqual(Uint8Array.of(1, 0));
+    const read = fieldsOf(store, [a, b], ['properties:n', 'parent', 'orderKey', 'visible']);
+    expect(read.get('properties:n')).toEqual([1, undefined]);
+    expect(read.get('parent')).toEqual(['l', 'l']);
+    expect(read.get('orderKey')).toEqual(['a5', 'a1']);
+    expect(read.get('visible')).toEqual([true, false]);
+  });
+
+  it('still checks the entries of the rows marked', () => {
+    const { store, writes, ref } = storeOfThree();
+    expect(() =>
+      store.writeRows({
+        rows: Int32Array.of(ref('a'), ref('b')),
+        fields: new Map<FeatureRowField, unknown[]>([['orderKey', ['a5', '']]]),
+        written: new Map([['orderKey', Uint8Array.of(0, 1)]]),
+      }),
+    ).toThrow(expect.objectContaining({ code: 'invalidInput' }));
+    expect(writes).toHaveLength(0);
+  });
+
+  it('writes each key of the style to the rows it marks, the other keys kept', () => {
+    const { store, ref } = storeOfThree();
+    const [a, b] = [ref('a'), ref('b')];
+    store.writeRows({
+      rows: Int32Array.of(a, b),
+      fields: new Map<FeatureRowField, unknown[]>([['style', [{ color: 'red', width: 1 }, {}]]]),
+    });
+    store.writeRows({
+      rows: Int32Array.of(a, b),
+      fields: new Map<FeatureRowField, unknown[]>([
+        ['style:color', ['blue', 'green']],
+        ['style:width', [5, 7]],
+      ]),
+      written: new Map([
+        ['style:color', Uint8Array.of(1, 0)],
+        ['style:width', Uint8Array.of(0, 1)],
+      ]),
+    });
+    expect(fieldsOf(store, [a, b], ['style']).get('style')).toEqual([
+      { color: 'blue', width: 1 },
+      { width: 7 },
+    ]);
+  });
+
+  it('writes the deletion to the rows it marks alone', () => {
+    const { store, ref } = storeOfThree();
+    const [a, b] = [ref('a'), ref('b')];
+    store.transact(
+      () =>
+        store.writeRows({ rows: Int32Array.of(a), fields: new Map(), deleted: Uint8Array.of(1) }),
+      'local',
+    );
+    // a is brought back; the entry of b, not marked, would delete it
+    store.writeRows({
+      rows: Int32Array.of(a, b),
+      fields: new Map(),
+      deleted: Uint8Array.of(0, 1),
+      written: new Map([['deleted', Uint8Array.of(1, 0)]]),
+    });
+    expect(store.tables.getRowRef('a')).toBe(a);
+    expect(store.tables.getRowRef('b')).toBe(b);
+    // A deleted row not marked is not brought back
+    store.transact(
+      () =>
+        store.writeRows({ rows: Int32Array.of(a), fields: new Map(), deleted: Uint8Array.of(1) }),
+      'local',
+    );
+    expect(() =>
+      store.writeRows({
+        rows: Int32Array.of(a, b),
+        fields: new Map(),
+        deleted: Uint8Array.of(0, 0),
+        written: new Map([['deleted', Uint8Array.of(0, 1)]]),
+      }),
+    ).toThrow(expect.objectContaining({ code: 'notFound' }));
   });
 });
 
@@ -438,7 +625,7 @@ describe('the values before of rows deleted and brought back, written back with 
     expect(
       store.tables.readValues(Int32Array.of(b), ['properties:name']).fields.get('properties:name'),
     ).toEqual([undefined]);
-    expect(writes).toHaveLength(2);
+    expect(writes).toHaveLength(1);
     // Redone: a and c are deleted again, a with the geometry it was given, which it has when it
     // comes back
     const undone = lastBefore(changes);

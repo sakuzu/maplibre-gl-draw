@@ -11,7 +11,12 @@
  * form per type of geometry the rows have, whatever their number. Nothing is made per row. The
  * geometries have been checked (`validate.ts`). A row of type 255 has no geometry: it is written
  * without a shape (form -1), which takes its shape off. A write of the geometries of some rows
- * only picks those rows, and the others are not walked.
+ * only (`RowValues.written`) walks those rows alone; the others are form -1, which the tables do
+ * not read, as the write does not select them.
+ *
+ * The points are made in the dimensions of the tables the rows go to together (`xyzm` for rows that
+ * go to tables of `xyz` and of `xym`), each value of a position put in its dimension, and NaN in a
+ * dimension the table of the row has not: the tables leave such a dimension out.
  *
  * @internal
  */
@@ -63,37 +68,50 @@ function countIn(
   return positionStarts[ringStarts[to]] - positionStarts[ringStarts[from]];
 }
 
+/** The dimensions of the table of a layer */
+type Dimensions = 'xy' | 'xyz' | 'xym' | 'xyzm';
+
+/** The dimensions of each set of the bits of `z` (1) and `m` (2) */
+const DIMENSIONS: readonly Dimensions[] = ['xy', 'xyz', 'xym', 'xyzm'];
+
+/** The bits of `z` (1) and `m` (2) of dimensions */
+function bitsOf(dimensions: Dimensions): number {
+  return (dimensions.includes('z') ? 1 : 0) | (dimensions.includes('m') ? 2 : 0);
+}
+
 /**
  * The geometries of rows as the tables take them
  *
  * @param geometry - The geometries, one per row (a row of type 255 has none: its shape is taken
  *   off)
- * @param dimensions - The dimensions of the table the rows are written to
+ * @param dimensionsOf - The dimensions of the table row `i` is written to, whose values the
+ *   positions of the row have, one each
  * @param counts - The numbers the objects made are counted in
- * @param picked - The rows of `geometry` the values are of, in their order (every row when
- *   omitted)
+ * @param written - The rows the geometries are written to, non-zero each (every row when omitted)
  * @internal
  */
 export function shapeValuesOf(
   geometry: GeometryColumn,
-  dimensions: 'xy' | 'xyz' | 'xym' | 'xyzm',
+  dimensionsOf: (row: number) => Dimensions,
   counts: WorkCounts,
-  picked?: Int32Array,
+  written?: Uint8Array,
 ): ShapeValues {
   const { types, coordinates, partStarts, ringStarts, positionStarts } = geometry;
   const n = geometry.valuesPerPosition;
-  const rows = picked ? picked.length : types.length;
+  const rows = types.length;
   const formIndex = new Int16Array(rows).fill(-1);
   const formRow = new Int32Array(rows);
   // The arrays of the forms of each row, the list of the counts of the forms
   countWork(counts, 'objectsCreated', 3);
 
-  // The first walk counts the rows, the entries of each level and the points of each form
+  // The first walk counts the rows, the entries of each level and the points of each form, and
+  // the dimensions of the tables of the rows
   const formCounts: Array<FormCount | undefined> = [];
+  let bits = 0;
   for (let row = 0; row < rows; row++) {
-    const source = picked ? picked[row] : row;
-    const type = types[source];
-    if (type === NO_TYPE) continue;
+    const type = types[row];
+    if (type === NO_TYPE || written?.[row] === 0) continue;
+    bits |= bitsOf(dimensionsOf(row));
     let count = formCounts[type];
     if (!count) {
       count = { rows: 0, entries: LEVELS[type].map(() => 0), points: 0 };
@@ -102,8 +120,8 @@ export function shapeValuesOf(
     }
     formRow[row] = count.rows;
     count.rows++;
-    const firstPart = partStarts[source];
-    const lastPart = partStarts[source + 1];
+    const firstPart = partStarts[row];
+    const lastPart = partStarts[row + 1];
     const levels = LEVELS[type];
     for (let l = 0; l < levels.length; l++) {
       count.entries[l] += countIn(geometry, firstPart, lastPart, levels[l]);
@@ -122,7 +140,11 @@ export function shapeValuesOf(
   const formOf: number[] = [];
   /** Where the next entry of each level, and the next point, of each form is written */
   const at: Array<{ readonly entries: number[]; points: number }> = [];
+  const dimensions = DIMENSIONS[bits];
   const stride = dimensions.length;
+  /** Where each value of a position goes in a point, by the bits of the dimensions of its table */
+  const places = DIMENSIONS.map((own) => Array.from(own, (letter) => dimensions.indexOf(letter)));
+  countWork(counts, 'objectsCreated', 5);
   for (let type = 0; type < formCounts.length; type++) {
     const count = formCounts[type];
     if (!count) continue;
@@ -148,15 +170,14 @@ export function shapeValuesOf(
 
   // The second walk copies the offsets and the points of each row
   for (let row = 0; row < rows; row++) {
-    const source = picked ? picked[row] : row;
-    const type = types[source];
-    if (type === NO_TYPE) continue;
+    const type = types[row];
+    if (type === NO_TYPE || written?.[row] === 0) continue;
     const index = formOf[type];
     formIndex[row] = index;
     const form = forms[index];
     const place = at[index];
-    const firstPart = partStarts[source];
-    const lastPart = partStarts[source + 1];
+    const firstPart = partStarts[row];
+    const lastPart = partStarts[row + 1];
     const levels = LEVELS[type];
     // The offsets: an entry for the row on level 0, and for each part or ring of the row on the
     // levels after it, with the number of what the level counts in it
@@ -181,13 +202,15 @@ export function shapeValuesOf(
       }
       place.entries[l] = entry;
     }
-    // The points, in the dimensions of the table (a value the positions do not have is NaN)
+    // The points, each value of a position in its dimension (a dimension the table of the row
+    // has not is NaN)
     const from = positionStarts[ringStarts[firstPart]];
     const to = positionStarts[ringStarts[lastPart]];
-    const copied = Math.min(n, stride);
+    const into = places[bitsOf(dimensionsOf(row))];
+    const copied = Math.min(n, into.length);
     for (let p = from; p < to; p++) {
       const target = place.points * stride;
-      for (let k = 0; k < copied; k++) form.points[target + k] = coordinates[p * n + k];
+      for (let k = 0; k < copied; k++) form.points[target + into[k]] = coordinates[p * n + k];
       place.points++;
     }
   }

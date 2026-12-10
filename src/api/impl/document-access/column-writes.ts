@@ -61,10 +61,13 @@ export function createColumnWrites(
     }
     if (keep.length === 0) return new Int32Array(0);
     let write = keep.length === rows.length ? values : selectRows(values, keep);
-    // A row whose group is not there goes into the layer, at its front
+    // A row whose group is not there goes into the layer, at its front. A place the write does
+    // not write to a row (not marked, `RowValues.written`) is the place the row has now
     const parents = write.fields.get('parent');
+    const parentMarks = write.written?.get('parent');
+    const keyMarks = write.written?.get('orderKey');
     const parentOf = (k: number): string =>
-      String(parents ? parents[k] : now.get('parent')?.[keep[k]]);
+      String(parents && parentMarks?.[k] !== 0 ? parents[k] : now.get('parent')?.[keep[k]]);
     const homeless: number[] = [];
     for (let k = 0; k < write.rows.length; k++) {
       const parent = parentOf(k);
@@ -75,7 +78,9 @@ export function createColumnWrites(
       const parentColumn = Array.from(write.rows, (_, k) => parentOf(k) as unknown);
       const keyColumn = Array.from(
         write.rows,
-        (_, k) => write.fields.get('orderKey')?.[k] ?? now.get('orderKey')?.[keep[k]],
+        (_, k) =>
+          (keyMarks?.[k] !== 0 ? write.fields.get('orderKey')?.[k] : undefined) ??
+          now.get('orderKey')?.[keep[k]],
       );
       homeless.forEach((k, j) => {
         parentColumn[k] = layerId;

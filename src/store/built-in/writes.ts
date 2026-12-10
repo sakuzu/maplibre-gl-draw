@@ -18,10 +18,10 @@
  * has no member left, nor move the members of a group it deletes.
  *
  * The rows of one write go to the tables in one write of theirs, with what the write was given:
- * the fields under the names of the columns, and the geometries as the columns of their shapes
- * (`tables-writes.ts`, which splits the rows, each written once, when the write marks the rows its
- * geometry is written to or moves rows to layers of other dimensions). Nothing is made per row. The style written by its keys (`style:<key>`) goes to the
- * tables as the whole style of each row: its style now with the keys written, one object for every
+ * the fields under the names of the columns, the geometries as the columns of their shapes, and
+ * the marks (`RowValues.written`) as the rows the tables write each field to (`tables-writes.ts`).
+ * Nothing is made per row. The style written by its keys (`style:<key>`) goes to the tables as
+ * the whole style of each row: its style now with the keys written to it, one object for every
  * row whose style was the same object and that is given the same values, so the rows of one style
  * given one value of a key share one new style.
  *
@@ -80,7 +80,7 @@ import {
   releaseToken,
 } from './kept-rows.js';
 import { createRowsFromPagesOf } from './page-writes.js';
-import { tablesWritesOf } from './tables-writes.js';
+import { tablesValuesOf } from './tables-writes.js';
 import type {
   FeatureRowField,
   GeometryColumn,
@@ -89,7 +89,13 @@ import type {
   Store,
   StoreGroup,
 } from './types.js';
-import { fieldKind, isEmptyStyle, isWellFormed, validateRowValues } from './validate.js';
+import {
+  fieldKind,
+  isEmptyStyle,
+  isWellFormed,
+  validateRowValues,
+  writtenMarksOf,
+} from './validate.js';
 
 /** The type of a row without a geometry, in `GeometryColumn.types` */
 const NO_TYPE = 255;
@@ -99,6 +105,9 @@ const NO_STYLE: Readonly<Record<string, never>> = Object.freeze({});
 
 /** A key of the style written `undefined` (taken off), as the value of a step of the styles made */
 const TAKEN_OFF = Symbol('taken off');
+
+/** A key of the style not written to a row (it keeps its value), as the value of a step */
+const KEPT = Symbol('kept');
 
 /** The number -0 as the value of a step of the styles made (a Map does not tell it from 0) */
 const NEGATIVE_ZERO = Symbol('-0');
@@ -188,22 +197,26 @@ interface StyleStep {
 
 /**
  * The whole styles of rows with the keys of the style written: for each row, its style (`before`)
- * with the values of the keys given, `undefined` taking a key off. The rows whose style was the
- * same object and that are given the same values share one new style, made once
+ * with the values of the keys given and written to it, `undefined` taking a key off. The rows
+ * whose style was the same object and that are given the same values share one new style, made
+ * once
  *
+ * @param marks - The rows each field is written to (`RowValues.written`), when not all
  * @param counts - Where the objects made are counted
  */
 function stylesWithKeys(
   before: readonly unknown[],
   keys: ReadonlyArray<[FeatureRowField, readonly unknown[]]>,
   length: number,
+  marks: ReadonlyMap<string, Uint8Array> | undefined,
   counts: WorkCounts,
 ): unknown[] {
   const names = keys.map(([field]) => field.slice(STYLE_KEY_FIELD.length));
+  const keyMarks = keys.map(([field]) => marks?.get(field));
   /** The first step of the styles made from each style there was, by the style */
   const first = new Map<unknown, StyleStep>();
   const out = new Array<unknown>(length);
-  countWork(counts, 'objectsCreated', 3);
+  countWork(counts, 'objectsCreated', 4);
   for (let i = 0; i < length; i++) {
     const style = (before[i] ?? NO_STYLE) as Readonly<Record<string, unknown>>;
     let step: StyleStep | undefined = first.get(style);
@@ -212,8 +225,8 @@ function stylesWithKeys(
       countWork(counts, 'objectsCreated', 2);
       first.set(style, step);
     }
-    for (const [, column] of keys) {
-      const value = column[i];
+    for (let k = 0; k < keys.length; k++) {
+      const value = keyMarks[k]?.[i] === 0 ? KEPT : keys[k][1][i];
       const at = value === undefined ? TAKEN_OFF : Object.is(value, -0) ? NEGATIVE_ZERO : value;
       let next: StyleStep | undefined = step.next.get(at);
       if (!next) {
@@ -227,6 +240,7 @@ function stylesWithKeys(
       const made: Record<string, unknown> = { ...style };
       for (let k = 0; k < keys.length; k++) {
         const value = keys[k][1][i];
+        if (keyMarks[k]?.[i] === 0) continue;
         if (value === undefined) delete made[names[k]];
         else made[names[k]] = value;
       }
@@ -266,28 +280,6 @@ function deletedRowsOf(rows: Int32Array, deleted: Uint8Array): Int32Array {
 }
 
 /** Throws unless values of rows keep the rules of their fields */
-/**
- * The marks of the rows each field of a write is written to (`RowValues.written`), checked:
- * undefined when every row is written every field
- */
-function writtenMarksOf(
-  what: string,
-  written: unknown,
-  rows: number,
-): ReadonlyMap<string, Uint8Array> | undefined {
-  if (written === undefined) return undefined;
-  if (!(written instanceof Map)) invalid(`${what}: written is not a Map`);
-  for (const [field, mark] of written as Map<unknown, unknown>) {
-    if (typeof field !== 'string') invalid(`${what}: a key of written is not a field`);
-    if (!(mark instanceof Uint8Array) || mark.length !== rows) {
-      invalid(
-        `${what}: the marks of ${JSON.stringify(field)} are not a Uint8Array of one entry per row`,
-      );
-    }
-  }
-  return written.size > 0 ? (written as ReadonlyMap<string, Uint8Array>) : undefined;
-}
-
 function checkValues(what: string, values: RowValues | NewRows, valuesPerPosition: number): void {
   const problem = validateRowValues(
     values,
@@ -410,11 +402,16 @@ export function storeWritesOf(
     return document.groups.get(parent)?.layerId;
   };
 
-  /** Throws unless each parent given names a layer or a group */
-  const checkParents = (what: string, parents: readonly unknown[] | undefined): void => {
+  /** Throws unless each parent given and written (marked, of `marks`) names a layer or a group */
+  const checkParents = (
+    what: string,
+    parents: readonly unknown[] | undefined,
+    marks?: Uint8Array,
+  ) => {
     if (!parents) return;
-    for (const parent of parents) {
-      if (isId(parent) && layerNamed(parent) === undefined) {
+    for (let i = 0; i < parents.length; i++) {
+      const parent = parents[i];
+      if (marks?.[i] !== 0 && isId(parent) && layerNamed(parent) === undefined) {
         notFound(`${what}: the parent ${JSON.stringify(parent)} is neither a layer nor a group`);
       }
     }
@@ -454,14 +451,15 @@ export function storeWritesOf(
 
   /**
    * The fields of a write with the keys of the style written as the whole style of each row: its
-   * style now (none for a new row) with the keys written; the fields as they are when no key of
-   * the style is written
+   * style now (none for a new row) with the keys written to it; the fields as they are when no key
+   * of the style is written
    */
   const withWholeStyles = (
     rows: Int32Array,
     fields: ReadonlyMap<FeatureRowField, readonly unknown[]>,
     keys: ReadonlyArray<[FeatureRowField, readonly unknown[]]>,
     created: boolean,
+    marks: ReadonlyMap<string, Uint8Array> | undefined,
   ): ReadonlyMap<FeatureRowField, readonly unknown[]> => {
     if (keys.length === 0) return fields;
     let before: readonly unknown[] = [];
@@ -474,21 +472,20 @@ export function storeWritesOf(
     for (const [field, column] of fields) {
       if (!field.startsWith(STYLE_KEY_FIELD)) out.set(field, column);
     }
-    out.set('style', stylesWithKeys(before, keys, rows.length, counts));
+    out.set('style', stylesWithKeys(before, keys, rows.length, marks, counts));
     countWork(counts, 'objectsCreated');
     return out;
   };
 
   /**
-   * Writes values of rows to the tables, and adds what they wrote to the change: the rows brought
-   * back are updated, and the rows deleted and brought back are marked as kept or not. The ids of
-   * the rows deleted are forgotten once the change has been told, unless something keeps them. The
-   * rows may be split into writes of the tables, each row in one (`tables-writes.ts`): the rows are
-   * counted once, and their deletion is marked once
+   * Writes values of rows to the tables in one write of theirs (`tables-writes.ts`), and adds what
+   * they wrote to the change: the rows brought back are updated, and the rows deleted and brought
+   * back are marked as kept or not. The ids of the rows deleted are forgotten once the change has
+   * been told, unless something keeps them
    *
-   * @param layerId - The layer the rows are in (a row given a parent goes to the layer of it)
+   * @param layerId - The layer the rows are in (a row written a parent goes to the layer of it)
    * @param created - Whether the rows are new ones (their style is none before the write)
-   * @param geometryMarks - The rows the geometry is written to, when not all
+   * @param marks - The rows each field is written to (`RowValues.written`), when not all
    */
   const writeTables = (
     rows: Int32Array,
@@ -498,22 +495,26 @@ export function storeWritesOf(
     deleted: Uint8Array | undefined,
     created: boolean,
     broughtBack?: ReadonlySet<number>,
-    geometryMarks?: Uint8Array,
+    marks?: ReadonlyMap<string, Uint8Array>,
   ): void => {
     const styleKeys = styleKeysOf(fields);
-    const dimsOf = (parent: unknown) => dimensionsOfLayer(document, layerNamed(parent) ?? layerId);
-    const held = tableFieldsOf(withWholeStyles(rows, fields, styleKeys, created));
-    const writes = tablesWritesOf(rows, held, geometry, geometryMarks, dimsOf, deleted, counts);
+    const parents = fields.get('parent');
+    const parentMarks = marks?.get('parent');
+    const dimsOf = (i: number) =>
+      dimensionsOfLayer(
+        document,
+        layerNamed(parentMarks?.[i] === 0 ? undefined : parents?.[i]) ?? layerId,
+      );
+    const held = tableFieldsOf(withWholeStyles(rows, fields, styleKeys, created, marks));
+    const values = tablesValuesOf(rows, fields, held, geometry, marks, dimsOf, deleted, counts);
     const tablesToken = tablesTokenOf(changes);
     const options = tablesToken === undefined ? undefined : { restoreToken: tablesToken };
     const keys = styleKeys.length > 0 ? styleKeys.map(([field]) => field) : undefined;
-    for (const values of writes) {
-      const written = tables(() => rowWrites.writeRows(values, options));
-      addRows(changes, written.rows, broughtBack, keys);
-    }
-    if (deleted) {
-      markDeletionWritten(changes, rows, deleted);
-      forgetWhenTold(changes, deletedRowsOf(rows, deleted));
+    const written = tables(() => rowWrites.writeRows(values, options));
+    addRows(changes, written.rows, broughtBack, keys);
+    if (values.deleted) {
+      markDeletionWritten(changes, rows, values.deleted);
+      forgetWhenTold(changes, deletedRowsOf(rows, values.deleted));
     }
     countWork(counts, 'rowsWritten', rows.length);
     countWork(counts, 'rowsTouched', rows.length);
@@ -669,6 +670,9 @@ export function storeWritesOf(
       const parents = fields.get('parent');
       if (parents !== undefined && !Array.isArray(parents))
         invalid(`${what}: parent is not an array`);
+      const parentMarks = marks?.get('parent');
+      /** The parent row `i` is written (undefined when it is not written one) */
+      const parentOf = (i: number) => (parentMarks?.[i] === 0 ? undefined : parents?.[i]);
       let layerId: string | undefined;
       let broughtBack: Set<number> | undefined;
       for (let i = 0; i < rows.length; i++) {
@@ -676,7 +680,11 @@ export function storeWritesOf(
           if (!isKept(kept, rows[i])) {
             notFound(`${what}: no row has the reference ${rows[i]}, or nothing keeps it deleted`);
           }
-          if (!(deleted instanceof Uint8Array) || deleted[i] !== 0) {
+          if (
+            !(deleted instanceof Uint8Array) ||
+            deleted[i] !== 0 ||
+            marks?.get('deleted')?.[i] === 0
+          ) {
             notFound(
               `${what}: the row ${rows[i]} is deleted; it is written only to be brought back (deleted 0)`,
             );
@@ -686,7 +694,7 @@ export function storeWritesOf(
         }
         // A deleted row whose group is no longer there comes back under the parent given
         const layer =
-          layerNamed(parentsNow[i]) ?? (now.deleted?.[i] ? layerNamed(parents?.[i]) : undefined);
+          layerNamed(parentsNow[i]) ?? (now.deleted?.[i] ? layerNamed(parentOf(i)) : undefined);
         if (layer === undefined) {
           notFound(
             now.deleted?.[i]
@@ -702,7 +710,7 @@ export function storeWritesOf(
         }
       }
       const layer = layerId as string;
-      checkParents(what, parents);
+      checkParents(what, parents, parentMarks);
       // The geometries have the number of values of the layer each row is in after the write
       let valuesPerPosition = positionsOf(document, layer).valuesPerPosition as number;
       if (isObject(geometry)) {
@@ -713,7 +721,7 @@ export function storeWritesOf(
         for (let i = 0; i < rows.length; i++) {
           if (!(types instanceof Uint8Array) || types[i] === NO_TYPE) continue;
           if (geometryMarks && geometryMarks[i] === 0) continue;
-          const target = layerNamed(parents?.[i]) ?? layer;
+          const target = layerNamed(parentOf(i)) ?? layer;
           const expected = positionsOf(document, target).valuesPerPosition;
           if (expected !== valuesPerPosition) {
             invalid(
@@ -733,24 +741,14 @@ export function storeWritesOf(
           }
         }
       }
-      // The rows the marks leave out are given the values they have, and are not written: the
-      // values before leave them out
+      // A field of a row the marks leave out is not written: the values before leave it out
       readValuesBefore(
         changes,
         rows,
         [...fieldsWritten(fields, geometry), ...(deleted ? (['deleted'] as const) : [])],
         { marks },
       );
-      writeTables(
-        rows,
-        fields,
-        geometry,
-        layer,
-        deleted,
-        false,
-        broughtBack,
-        marks?.get('geometry'),
-      );
+      writeTables(rows, fields, geometry, layer, deleted, false, broughtBack, marks);
       return true;
     });
 

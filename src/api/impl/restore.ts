@@ -95,7 +95,7 @@ interface Given {
   readonly marks: RestoreMarks;
 }
 
-/** A field not written back for a row (its value now is written) */
+/** A field not written back for a row (not marked in the write: the row keeps its value) */
 const NOT_GIVEN: unique symbol = Symbol('not given');
 
 /** No key left as it is */
@@ -753,10 +753,10 @@ function restoreWork(
 
     /**
      * Writes rows of one layer at once. A row is written the fields its values give, and the
-     * marks of the write (`RowValues.written`) leave out the others: those take the values the
-     * row has now, and are not written (nor a value equal to the one the row has, as an edit
-     * writes none). The deletion is written to the rows that come back only. A row with nothing
-     * to write is not written (with no geometry given)
+     * marks of the write (`RowValues.written`) leave out the others, whose entries are not read
+     * (nor a value equal to the one the row has, as an edit writes none: the values now are read
+     * for that). The deletion is written to the rows that come back only. A row with nothing to
+     * write is not written (with no geometry given)
      */
     function writeRows(
       layerId: string,
@@ -792,7 +792,6 @@ function restoreWork(
       const written = new Map<FeatureRowField | 'deleted', Uint8Array>();
       for (const field of names) {
         const given = fieldValues.get(field) as unknown[];
-        const current = now?.get(field);
         const marks = new Uint8Array(keep.length);
         let count = 0;
         const column = keep.map((j, i) => {
@@ -802,7 +801,7 @@ function restoreWork(
             count += 1;
             return given[k];
           }
-          return current?.[j];
+          return undefined;
         });
         if (count === 0) continue;
         fields.set(field, column);

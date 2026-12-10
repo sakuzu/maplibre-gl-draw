@@ -131,13 +131,15 @@ export interface Store extends StoreView {
    * `orderKey` puts it in another place there. The rows of one call are those of one layer. One
    * call writes the whole look (`style`) or keys of it (`style:<key>`), not both.
    *
-   * Values with `written` ({@link RowValues.written}) write a field to the rows marked only: the
-   * caller gives, for the other rows, the value the row has now, so that a Store that does not
-   * read the marks writes the same value again, and one that reads them leaves the field of
-   * those rows unwritten (it is not in the values before of the write either). A Store that reads
-   * the marks of the geometry does not write the geometry of a row not marked: the row keeps its
-   * own, whatever its entry of `geometry` (255 included). Every value given still keeps the rule
-   * of its field ({@link validateRowValues}), the entry of the geometry of a row not marked too.
+   * Values with `written` ({@link RowValues.written}) write each field it names to the rows
+   * marked only, in the one write: a field of a row not marked is not written (it is not in the
+   * values before of the write either), and its entry is not read, so it need not be a value of
+   * its field. A row not marked `'geometry'` keeps its own geometry, whatever its entry (255
+   * included); a row not marked `parent` stays where it is; a row not marked `style:<key>` keeps
+   * that key of its style; a row not marked `'deleted'` keeps its deletion, so a deleted row is
+   * brought back only marked. A field it does not name is written to every row. Every value
+   * written keeps the rule of its field ({@link validateRowValues}). Every row given is in the
+   * change ({@link StoreChange.rows}), one the marks write no field of included.
    *
    * A deleted row that a {@link DeletedRowsToken} keeps, and one that values of features keep on
    * the main entry (`FeatureValues`), are found by their ids with `tables.findRow`.
@@ -497,10 +499,10 @@ export interface RowValues {
    * In the values before of a change ({@link StoreChange.previousValues}): the rows the change
    * wrote each field of, non-zero at entry `i` when it wrote the field of row `i`; the geometry
    * is named `'geometry'` and the deletion `'deleted'`. A field the change wrote of every row has
-   * no entry, and the value of a row it did not write a field of is the value the row had,
-   * which a caller that writes the change back leaves as it is. Given to `writeRows`, it tells
-   * the rows each field is written to (see `writeRows`): a row not marked `'geometry'` keeps its
-   * geometry. Absent from values read from the rows.
+   * no entry, and the value of a row it did not write a field of is the value the row had. Given
+   * to `writeRows`, it tells the rows each field is written to (see `writeRows`): the entries of
+   * the rows not marked are not read, and need not be values of their fields, so a change written
+   * back leaves those fields of those rows as they are. Absent from values read from the rows.
    */
   readonly written?: ReadonlyMap<FeatureRowField | 'deleted', Uint8Array>;
 }
@@ -759,9 +761,10 @@ export interface StoreChange {
    * key of their style): they cannot be read from the tables once they are taken out. When the
    * transaction wrote a field of some of the rows only, `written` of the values tells which (a
    * Store that leaves it out says that every row was written every field, and a change written back
-   * then overwrites what the other rows got since). Every field given to a write made to the Store
-   * directly is written, a value equal to the one the row had included. Only for a listener that
-   * asked for them, for this source ({@link SubscribeOptions.previousValues}).
+   * then overwrites what the other rows got since). Every field a write made to the Store directly
+   * gives is written to the rows it marks (to every row, without marks), a value equal to the one
+   * the row had included. Only for a listener that asked for them, for this source
+   * ({@link SubscribeOptions.previousValues}).
    */
   previousValues?: ReadonlyMap<string, RowValues>;
   /**
