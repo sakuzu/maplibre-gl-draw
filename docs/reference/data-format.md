@@ -364,7 +364,7 @@ serialize it with `JSON.stringify` and store it as `application/json`.
 
 ```json
 {
-  "version": "3.0.0",
+  "version": "4.0.0",
   "created": "2026-01-05T12:00:00.000Z",
   "modified": "2026-01-05T12:00:00.000Z",
   "metadata": { "title": "Survey", "description": "Field notes" },
@@ -429,12 +429,20 @@ serialize it with `JSON.stringify` and store it as `application/json`.
 
 ### Version
 
-`version` follows semantic versioning. The current version is `3.0.0`.
+`version` follows semantic versioning. The current version is `4.0.0`.
 
 - A minor version only adds fields. Data of an older minor version loads as
   it is. Data of a newer minor version loads with a warning on the console,
   and the fields it adds are kept but not interpreted
-- Data of version `2.x` is upgraded to `3.0.0` when it is loaded: a
+- Version `4.0.0` lets a feature have the geometry `null` (see
+  [Features without a geometry](#features-without-a-geometry)). A reader of
+  `3.x` (the library 2.x) cannot read such a feature and refuses the whole
+  document, so the major version changed: that reader refuses data of
+  `4.0.0` by its version instead. Every document is written as `4.0.0`,
+  whether it holds a feature without a geometry or not
+- Data of version `3.x` loads as it is: it holds no feature without a
+  geometry
+- Data of version `2.x` is upgraded to `4.0.0` when it is loaded: a
   `coordinates` array becomes the `geometry` of the type, the values of the
   library in `properties` get their prefix, the `order` of a layer becomes
   `items`, a group gets the `layerId` of the layer that lists it, and the
@@ -578,7 +586,11 @@ and the kind of the geometry kept, when it is not a non-empty string,
 when it names a GeoJSON geometry type in any letter case, or when it
 names a built-in type of another kind (`Image` on a `LineString`, for
 example). A feature of the geometry `null` takes the type of its marker
-whatever it names, and `Point` when it has none.
+whatever it names, and `Point` when it has none. A marker that names a
+GeoJSON geometry type in any letter case gives that type (`polygon` gives
+`Polygon`), and `GeometryCollection`, which no feature is, gives `Point`.
+An `Image` without a geometry takes its embedded image as an `Image` with
+one does (see [Embedded images](#embedded-images)).
 
 ### Import
 

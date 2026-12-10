@@ -29,6 +29,7 @@
  */
 
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
+import { NO_GEOMETRY_TYPE } from './geometry-column.js';
 import type { FeatureRowField, GeometryColumn, LayerRowsChange, RowValues } from './types.js';
 
 /**
@@ -149,7 +150,7 @@ function gatherGeometry(
   // The first walk counts, the second copies
   for (let i = 0; i < n; i++) {
     const source = sources[from[i]];
-    if (!source || source.types[at[i]] === 255) continue;
+    if (!source || source.types[at[i]] === NO_GEOMETRY_TYPE) continue;
     const p0 = source.partStarts[at[i]];
     const p1 = source.partStarts[at[i] + 1];
     parts += p1 - p0;
@@ -157,7 +158,7 @@ function gatherGeometry(
     positions +=
       source.positionStarts[source.ringStarts[p1]] - source.positionStarts[source.ringStarts[p0]];
   }
-  const types = new Uint8Array(n).fill(255);
+  const types = new Uint8Array(n).fill(NO_GEOMETRY_TYPE);
   const partStarts = new Int32Array(n + 1);
   const ringStarts = new Int32Array(parts + 1);
   const positionStarts = new Int32Array(rings + 1);
@@ -168,7 +169,7 @@ function gatherGeometry(
   let position = 0;
   for (let i = 0; i < n; i++) {
     const source = sources[from[i]];
-    if (source && source.types[at[i]] !== 255) {
+    if (source && source.types[at[i]] !== NO_GEOMETRY_TYPE) {
       types[i] = source.types[at[i]];
       const stride = source.valuesPerPosition;
       const width = Math.min(stride, valuesPerPosition);

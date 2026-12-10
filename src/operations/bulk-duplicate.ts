@@ -7,8 +7,8 @@
  *
  * - A copy has a new ID and the values of its original as they are (its name, its lock and its
  *   look included), and goes just in front of its original, in its layer and its group. The copy
- *   of a row without a geometry is a row without one: the geometry its feature is read with
- *   (`NO_GEOMETRY`) is not written as a Point.
+ *   of a row without a geometry is a row without one, as a feature becomes a row
+ *   (`geometryColumnOf` of `feature-rows.ts`).
  * - When the target holds every feature of a group (told when the edit first comes to one of
  *   them), the copies of those features make a new group instead: it goes just in front of that
  *   group, with its values (its name, its lock and whether it is shown), and the copies take in
@@ -19,7 +19,6 @@
  *   edit. Nothing is selected.
  */
 
-import { isNoGeometry } from '../shared/utils/no-geometry.js';
 import type { CreatedPlace, InstanceDocument } from '../store/document-access.js';
 import type { DocumentFeature } from '../store/types.js';
 import type { BulkBatchWork } from './bulk-work.js';
@@ -108,7 +107,7 @@ export function createDuplicateWork(deps: DuplicateDeps): BulkBatchWork {
         copies.push({
           id: generateId(),
           type: original.type,
-          geometry: isNoGeometry(original.geometry) ? null : original.geometry,
+          geometry: original.geometry,
           layerId: original.layerId,
           groupId,
           properties: original.properties,

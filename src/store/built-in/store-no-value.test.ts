@@ -11,10 +11,10 @@
  *   geometry of the rows marked alone: a row not marked keeps its own, whatever the values give
  *   it. The write is one write of the tables, the marks given as the rows each field is written to
  *   (`selected`), the shapes made in the dimensions of all the layers the rows marked go to; a row
- *   the marks write nothing to is left out of it and of the change. A row marked moves to a layer of other dimensions with its geometry,
- *   the values before of such a move written back included. A write the tables refuse writes
- *   nothing and tells no change, a row moved into a layer deleted and created again with other
- *   dimensions included
+ *   the marks write nothing to is left out of it and of the change. A row marked moves to a layer
+ *   of other dimensions with its geometry, the values before of such a move written back
+ *   included. A write the tables refuse writes nothing and tells no change, a row moved into a
+ *   layer deleted and created again with other dimensions included
  * - A write that marks the rows each field is written to writes each field to the rows marked
  *   alone, in one write of the tables, values before of fields written to other rows written back
  *   included: the entries of the rows not marked are neither checked nor written, those of the

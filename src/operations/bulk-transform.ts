@@ -43,13 +43,11 @@ import type {
   TransformProvider,
 } from '../shared/types/model.js';
 import { countWork, type WorkCounts } from '../shared/work-counts.js';
+import { NO_GEOMETRY_TYPE } from '../store/built-in/geometry-column.js';
 import type { FeatureRowField, GeometryColumn } from '../store/built-in/types.js';
 import { GEOMETRY_TYPES } from '../store/built-in/types.js';
 import type { FeatureValuesRead, InstanceDocument } from '../store/document-access.js';
 import type { Feature } from '../store/types.js';
-
-/** The type of a row without a geometry, in `GeometryColumn.types` */
-const NO_GEOMETRY_TYPE = 255;
 
 /**
  * What the moves, rotations and scalings read and write

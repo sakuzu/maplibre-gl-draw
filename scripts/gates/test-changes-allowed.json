@@ -1335,6 +1335,16 @@
       "path": "src/api/impl/extensions.test.ts",
       "change": "CHANGES 188 (ctx.snap asks the snapping service without keeping the result: the test of the kind a snap provider gives sees that snap.changed is not sent, instead of the kind it carried)",
       "unit": "the hit test and the snapping moved to the context of every extension"
+    },
+    {
+      "path": "src/api/impl/import-export/native-upgrade.test.ts",
+      "change": "the native format written as version 4.0.0, whose features may have the geometry null, and data of 3.x read as it is (the version data of 2.x is brought to, and a later version without an upgrade, follow the version written)",
+      "unit": "the work 10.2 of the library: rows without a geometry and sourceKey"
+    },
+    {
+      "path": "src/e2e/examples.e2e.test.ts",
+      "change": "the native format written as version 4.0.0, whose features may have the geometry null (the version of the document the example downloads)",
+      "unit": "the work 10.2 of the library: rows without a geometry and sourceKey"
     }
   ]
 }

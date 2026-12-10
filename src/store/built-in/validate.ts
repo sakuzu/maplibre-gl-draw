@@ -14,6 +14,7 @@
  */
 
 import { DrawError } from '../../shared/errors.js';
+import { NO_GEOMETRY_TYPE } from './geometry-column.js';
 import type { FeatureRowField, GeometryColumn, NewRows, RowValues } from './types.js';
 
 /** What `validateRowValues` tells of the first value that breaks a rule */
@@ -22,9 +23,6 @@ type RowValuesError = {
   readonly field: FeatureRowField | 'deleted' | 'written';
   readonly reason: string;
 } | null;
-
-/** The type of a row without a geometry, in `GeometryColumn.types` */
-const NO_TYPE = 255;
 
 /** The index of each type of geometry in `GEOMETRY_TYPES` */
 const POINT = 0;
@@ -343,7 +341,7 @@ function geometryProblem(geometry: GeometryColumn, row: number): string | null {
   const type = types[row];
   const firstPart = partStarts[row];
   const parts = partStarts[row + 1] - firstPart;
-  if (type === NO_TYPE) return parts === 0 ? null : 'a row without a geometry has parts';
+  if (type === NO_GEOMETRY_TYPE) return parts === 0 ? null : 'a row without a geometry has parts';
   if (type > MULTI_POLYGON) return `${type} is not the index of a type of geometry`;
   if ((type === POINT || type === LINE_STRING || type === POLYGON) && parts !== 1) {
     return `the geometry has ${parts} parts, its type one`;
@@ -513,7 +511,7 @@ export function validateRowValues(
       if (problem !== null) return error(row, 'geometry', problem);
       // The positions of a row with a geometry have the number of values of the layer
       const given = geometry.valuesPerPosition;
-      if (geometry.types[row] !== NO_TYPE && given !== valuesPerPosition) {
+      if (geometry.types[row] !== NO_GEOMETRY_TYPE && given !== valuesPerPosition) {
         return error(
           row,
           'geometry',

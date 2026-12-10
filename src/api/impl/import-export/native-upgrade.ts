@@ -126,8 +126,19 @@ function upgradeFeature(feature: Json): Json {
   return result;
 }
 
+/**
+ * 3.x to 4.0.0: a feature may have the geometry `null` (a feature without a geometry); data of 3.x
+ * has none, so only its version changes
+ */
+function upgradeFrom3(data: Json): Json {
+  return { ...data, version: '4.0.0' };
+}
+
 /** The step that takes data of each major version to the next */
-const UPGRADES: ReadonlyMap<number, (data: Json) => Json> = new Map([[2, upgradeFrom2]]);
+const UPGRADES: ReadonlyMap<number, (data: Json) => Json> = new Map([
+  [2, upgradeFrom2],
+  [3, upgradeFrom3],
+]);
 
 /**
  * Upgrades native data of an earlier major version to the version this library writes

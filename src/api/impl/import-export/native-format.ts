@@ -6,14 +6,13 @@
  */
 
 import { getDrawProperty } from '../../../shared/properties.js';
-import { isNoGeometry } from '../../../shared/utils/no-geometry.js';
+import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import { createOrderKeyBetween } from '../../../store/built-in/order-keys.js';
 import type { DocumentAccess, InstanceDocument } from '../../../store/document-access.js';
 import type {
   Data,
   DocumentFeature,
   ExportOptions,
-  Feature,
   FileData,
   Layer,
   LoadResult,
@@ -38,11 +37,6 @@ function documentLayerOf(store: InstanceDocument, layer: Layer): DocumentLayer {
   }
   if (!('items' in out)) out.items = items;
   return out as unknown as DocumentLayer;
-}
-
-/** A feature as the native format writes it: the geometry `null` for a row without one */
-function documentFeatureOf(feature: Feature): DocumentFeature {
-  return isNoGeometry(feature.geometry) ? { ...feature, geometry: null } : feature;
 }
 
 /**

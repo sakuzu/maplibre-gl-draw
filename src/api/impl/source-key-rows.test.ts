@@ -159,11 +159,8 @@ describe('the key of the source of a row on an instance', () => {
     settle(instance);
     expect(keyOf(instance, 'p')).toBe('g:p2');
     expect(keyOf(instance, 'l')).toBe(undefined);
-    for (const change of told) {
-      expect(change.features.updated.has('p')).toBe(false);
-      expect(change.features.updated.has('l')).toBe(false);
-      expect(change.features.moved.count()).toBe(0);
-    }
+    // No change of the document is told: no feature changed
+    expect(told).toHaveLength(0);
     expect(draw.features.get('p')).toBe(before);
     expect(drawnOf(instance, ['p', 'l'])).toEqual(drawnBefore);
     expect(drawnBefore.every((row) => row.drawn)).toBe(true);
@@ -185,8 +182,9 @@ describe('the key of the source of a row on an instance', () => {
         ['sourceKey', ['g:p3', 'g:l3']],
       ]),
     });
-    expect(told.length).toBeGreaterThan(0);
-    for (const change of told) expect(change.features.updated.count()).toBe(0);
+    // One change, of the places alone
+    expect(told).toHaveLength(1);
+    expect(told[0]?.features.updated.count()).toBe(0);
     expect(draw.features.get('p')).toBe(before);
   });
 });

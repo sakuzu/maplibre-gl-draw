@@ -10,8 +10,9 @@
  */
 
 import type { Geometry, Position } from 'geojson';
-import { NO_GEOMETRY as GEOMETRY_OF_NONE } from '../../shared/utils/no-geometry.js';
+import { isNoGeometry, NO_GEOMETRY } from '../../shared/utils/no-geometry.js';
 import { sameValue } from '../../shared/utils/same-value.js';
+import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureRowField, GeometryColumn, RowValues } from '../../store/built-in/types.js';
 import { GEOMETRY_TYPES } from '../../store/built-in/types.js';
 import type { Feature, FeatureStyle } from '../../store/types.js';
@@ -20,7 +21,7 @@ import type { Feature, FeatureStyle } from '../../store/types.js';
 export const PROPERTY_FIELD = 'properties:';
 
 /** The prefix of the field of a key of the style (`style:<key>`) */
-const STYLE_FIELD = 'style:';
+export const STYLE_FIELD = 'style:';
 
 /** The fields every feature is read with, besides its attributes */
 export const FEATURE_FIELDS: readonly FeatureRowField[] = Object.freeze([
@@ -31,9 +32,6 @@ export const FEATURE_FIELDS: readonly FeatureRowField[] = Object.freeze([
   'style',
   'parent',
 ] as const);
-
-/** The type of geometry of a row that has none */
-const NO_GEOMETRY = 255;
 
 /** The index of each type of geometry in `GEOMETRY_TYPES` */
 const GEOMETRY_INDEX: ReadonlyMap<string, number> = new Map(
@@ -106,15 +104,21 @@ function partsOf(geometry: Geometry): Position[][][] {
   }
 }
 
+/** Whether a geometry of a feature is one: not `null`, nor the one of a row without one */
+function isGeometry(geometry: Geometry | null): geometry is Geometry {
+  return geometry !== null && !isNoGeometry(geometry);
+}
+
 /**
  * The geometries as a column of positions, one row each, with `valuesPerPosition` values per
- * position
+ * position. It is where a feature becomes a row: a geometry `null` and the one a row without a
+ * geometry is read with (`NO_GEOMETRY`) are a row without one, of the type `NO_GEOMETRY_TYPE`
  */
 export function geometryColumnOf(
   geometries: readonly (Geometry | null)[],
   valuesPerPosition: number,
 ): GeometryColumn {
-  const all = geometries.map((geometry) => (geometry ? partsOf(geometry) : []));
+  const all = geometries.map((geometry) => (isGeometry(geometry) ? partsOf(geometry) : []));
   let partCount = 0;
   let ringCount = 0;
   let positionCount = 0;
@@ -135,7 +139,9 @@ export function geometryColumnOf(
   let position = 0;
   for (let row = 0; row < geometries.length; row++) {
     const geometry = geometries[row];
-    types[row] = geometry ? (GEOMETRY_INDEX.get(geometry.type) ?? NO_GEOMETRY) : NO_GEOMETRY;
+    types[row] = isGeometry(geometry)
+      ? (GEOMETRY_INDEX.get(geometry.type) ?? NO_GEOMETRY_TYPE)
+      : NO_GEOMETRY_TYPE;
     partStarts[row] = part;
     for (const rings of all[row]) {
       ringStarts[part] = ring;
@@ -333,7 +339,7 @@ export function featuresOfValues(
       Object.freeze({
         id: ids[i],
         type: types[i] as string,
-        geometry: shape ? frozenValue(shape) : GEOMETRY_OF_NONE,
+        geometry: shape ? frozenValue(shape) : NO_GEOMETRY,
         layerId,
         groupId,
         properties: Object.freeze(own),

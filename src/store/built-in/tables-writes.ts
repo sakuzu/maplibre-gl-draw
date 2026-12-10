@@ -20,8 +20,7 @@
  * change (`writtenRowsOf`): the rows are walked once over the marks, and the values of the rows
  * written are made only when such a row is there. A write that names a row twice is refused,
  * whatever its marks: the tables refuse it when every row goes to them, and `writtenRowsOf`
- * before it leaves rows out, in one walk over the rows stamped in an array kept for it
- * (`RowStamps`).
+ * before it leaves rows out, in one walk over the rows with a set of those seen, made only then.
  *
  * @internal
  */
@@ -29,14 +28,12 @@
 import type { RowValues as TablesRowValues } from '@sakuzu/kasane';
 import { DrawError } from '../../shared/errors.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
+import { NO_GEOMETRY_TYPE } from './geometry-column.js';
 import { shapeValuesOf } from './shape-values.js';
 import type { FeatureRowField, GeometryColumn } from './types.js';
 
 /** The start of the fields of the keys of the style */
 const STYLE_KEY_FIELD = 'style:';
-
-/** The type of a row without a geometry, in `GeometryColumn.types` */
-const NO_TYPE = 255;
 
 /** The dimensions of the table of a layer */
 type Dimensions = 'xy' | 'xyz' | 'xym' | 'xyzm';
@@ -70,51 +67,19 @@ export interface RowsWrite {
 }
 
 /**
- * The stamps of the rows of the writes of a document, to tell a row a write names twice: the
- * number of the last write that named each reference, kept between the writes so that a check
- * makes nothing per write but the array grown
- *
- * @internal
- */
-export interface RowStamps {
-  /** The number of the last write that named each reference, by the reference */
-  seen: Uint32Array;
-  /** The number of the last write checked */
-  write: number;
-}
-
-/**
- * New stamps of rows, before any write
- *
- * @internal
- */
-export function createRowStamps(): RowStamps {
-  return { seen: new Uint32Array(0), write: 0 };
-}
-
-/**
  * Throws when a write names a row twice, in one walk over its rows
  *
  * @throws `DrawError` with the code `invalidInput` for the first row named a second time
  */
-function checkNoRowTwice(rows: Int32Array, stamps: RowStamps, counts: WorkCounts): void {
-  if (stamps.write === 0xffffffff) {
-    stamps.seen.fill(0);
-    stamps.write = 0;
-  }
-  const write = ++stamps.write;
+function checkNoRowTwice(rows: Int32Array, counts: WorkCounts): void {
+  const seen = new Set<number>();
+  countWork(counts, 'objectsCreated');
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    if (row >= stamps.seen.length) {
-      const grown = new Uint32Array(Math.max(row + 1, stamps.seen.length * 2));
-      grown.set(stamps.seen);
-      stamps.seen = grown;
-      countWork(counts, 'objectsCreated');
-    }
-    if (stamps.seen[row] === write) {
+    if (seen.has(row)) {
       throw new DrawError('invalidInput', `writeRows: the row ${row} is given twice`);
     }
-    stamps.seen[row] = write;
+    seen.add(row);
   }
 }
 
@@ -123,13 +88,11 @@ function checkNoRowTwice(rows: Int32Array, stamps: RowStamps, counts: WorkCounts
  * writes something to every row. A row is written a field the write gives without its marks, and
  * a field (the geometry and the deletion included) marked for it
  *
- * @param stamps - The stamps of the rows of the document, to refuse a row named twice before rows
- *   are left out (the tables refuse it in a write of every row)
  * @throws `DrawError` with the code `invalidInput` when the write leaves rows out and names a row
  *   twice
  * @internal
  */
-export function writtenRowsOf(write: RowsWrite, counts: WorkCounts, stamps: RowStamps): RowsWrite {
+export function writtenRowsOf(write: RowsWrite, counts: WorkCounts): RowsWrite {
   const { rows, fields, geometry, deleted, marks } = write;
   if (!marks) return write;
   for (const field of fields.keys()) if (!marks.has(field)) return write;
@@ -147,7 +110,7 @@ export function writtenRowsOf(write: RowsWrite, counts: WorkCounts, stamps: RowS
   for (let i = 0; i < rows.length; i++) if (isWritten(i)) count++;
   if (count === rows.length) return write;
   // Rows are left out: the tables do not see them to refuse one named twice
-  checkNoRowTwice(rows, stamps, counts);
+  checkNoRowTwice(rows, counts);
   // The rows written, in their order
   const picked: number[] = [];
   for (let i = 0; i < rows.length; i++) if (isWritten(i)) picked.push(i);
@@ -191,7 +154,7 @@ function geometryOfRows(
     ringStarts,
     positionStarts,
   } = geometry;
-  const copied = (i: number) => written?.[i] !== 0 && types[picked[i]] !== NO_TYPE;
+  const copied = (i: number) => written?.[i] !== 0 && types[picked[i]] !== NO_GEOMETRY_TYPE;
   // The first walk counts the parts, the rings and the positions of the rows copied
   let parts = 0;
   let rings = 0;
@@ -205,7 +168,7 @@ function geometryOfRows(
     positions += positionStarts[ringStarts[last]] - positionStarts[ringStarts[first]];
   }
   const out = {
-    types: new Uint8Array(picked.length).fill(NO_TYPE),
+    types: new Uint8Array(picked.length).fill(NO_GEOMETRY_TYPE),
     coordinates: new Float64Array(positions * n),
     valuesPerPosition: n,
     partStarts: new Int32Array(picked.length + 1),

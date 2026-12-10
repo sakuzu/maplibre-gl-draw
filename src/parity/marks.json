@@ -1,16 +1,21 @@
 {
-  "description": "The rows of the table whose result a decided change of the public API changes. For each row, the changes by their numbers in the list of the changes of the specification of 3.0 (CHANGES.md), the decided changes made after that list by their names in decisions, and the value after them, in words. A row without a mark keeps its recorded result after every rework of the internals.",
+  "description": "The rows of the table whose result a decided change of the public API changes. For each row, the changes by their numbers in the list of the changes of the specification of 3.0 (CHANGES.md), the decided changes made after that list by their names in decisions, and the value after them, in words. decisions is the one list in this repository of the decided changes made after that list, from which the notes of 3.0 are written: each with a summary and the heading of the docs that states it. A row without a mark keeps its recorded result after every rework of the internals. scripts/gates/parity-records.mjs checks the shape of the marks.",
   "decisions": {
     "features-without-a-geometry": {
       "doc": "docs/reference/data-format.md#features-without-a-geometry",
       "summary": "A feature of the geometry null that a load reads is a feature without a geometry: it is created, not skipped."
+    },
+    "native-format-version-4": {
+      "doc": "docs/reference/data-format.md#version",
+      "summary": "The native format is written as version 4.0.0, whatever the document holds, because a feature without a geometry has the geometry null, which a reader of 3.x (the library 2.x) refuses with the whole document; data of 3.x is still read."
     }
   },
   "marks": {
     "reads": {
       "document.toJSON | value": {
         "changes": [57],
-        "after": "57: The layers and groups of toJSON are DocumentLayer and DocumentGroup: the same fields and values."
+        "decisions": ["native-format-version-4"],
+        "after": "57: The layers and groups of toJSON are DocumentLayer and DocumentGroup: the same fields and values. native-format-version-4: The version of the document is 4.0.0."
       },
       "features.list of 10,001 features | value": {
         "changes": [17],

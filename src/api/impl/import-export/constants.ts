@@ -14,9 +14,12 @@
  * the stacking order (`layerOrder`) a required part of the data. 3.0.0 holds the geometry of
  * a feature as GeoJSON, the values of the library in `properties` under the
  * `maplibre-gl-draw:` prefix, the items of a layer in `items` and the layer of a group in
- * `layerId`.
+ * `layerId`. 4.0.0 holds a feature without a geometry with the geometry `null`, which a reader of
+ * 3.x refuses with the whole document: the major version tells that reader it cannot read the
+ * data. Every document is written as 4.0.0, whatever its features, and data of 3.x is read as it
+ * is.
  */
-export const NATIVE_VERSION = '3.0.0';
+export const NATIVE_VERSION = '4.0.0';
 
 /**
  * The number of decimal places the GeoJSON export keeps in a coordinate

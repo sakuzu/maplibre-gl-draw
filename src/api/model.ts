@@ -160,7 +160,8 @@ export interface Feature {
   /**
    * The GeoJSON geometry. Its positions have as many values as the positions of its layer: two
    * (`[longitude, latitude]`), or three or four (then the height, the measure) in a layer made
-   * with more through the `/store` entry
+   * with more through the `/store` entry. A feature without a geometry has the Point of no
+   * position (see {@link DocumentFeature})
    */
   geometry: Geometry;
   /** The ID of the layer it is in */

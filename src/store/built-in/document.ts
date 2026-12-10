@@ -43,7 +43,6 @@ import { createChanges } from './changes.js';
 import { tablesWorkerOf } from './pages.js';
 import { createRowBoxesSlot, rowBoxesOfSlot } from './row-boxes.js';
 import { ROW_COLUMNS } from './row-columns.js';
-import { createRowStamps } from './tables-writes.js';
 import type { RowPageWorker, RowSpatialIndexing, StoreGroup } from './types.js';
 
 export { ROW_COLUMNS } from './row-columns.js';
@@ -146,8 +145,6 @@ export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowP
     layerVisibilityRevision: 0,
     /** The amounts of work done */
     counts,
-    /** The stamps of the rows a write names, to tell one named twice (`tables-writes.ts`) */
-    rowStamps: createRowStamps(),
     /** The transactions, the listeners, and the deleted rows kept for them */
     changes: createChanges(
       counts,

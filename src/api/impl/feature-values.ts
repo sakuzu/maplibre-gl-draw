@@ -30,6 +30,7 @@ import {
   type VertexEntries,
   type VertexGeometry,
 } from '../../shared/utils/vertex-changes.js';
+import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureTables, GeometryColumn, RowValues } from '../../store/built-in/types.js';
 import type { Group } from '../../store/types.js';
 import type { FeatureValues } from '../model.js';
@@ -438,7 +439,7 @@ export function geometryKindsOf(
     if (written?.[i] === 0 || isWhole(before.rows[i])) continue;
     const was = geometryOfRow(column, i);
     const now = geometryOfRow(after, k);
-    if (column.types[i] === 255 || after.types[k] === 255) continue;
+    if (column.types[i] === NO_GEOMETRY_TYPE || after.types[k] === NO_GEOMETRY_TYPE) continue;
     const spans = compareRings(was, now);
     if (!spans.sameStructure) continue;
     const diff = diffVertices(was, now, spans);

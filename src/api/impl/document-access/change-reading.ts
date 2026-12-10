@@ -18,7 +18,13 @@ import type {
   StoreGroup,
 } from '../../../store/built-in/types.js';
 import type { Feature, Group, Layer, StoreChange } from '../../../store/types.js';
-import { featuresOfValues, frozenFeature, PROPERTY_FIELD } from '../feature-rows.js';
+import {
+  FEATURE_FIELDS,
+  featuresOfValues,
+  frozenFeature,
+  PROPERTY_FIELD,
+  STYLE_FIELD,
+} from '../feature-rows.js';
 import type { EndKeys } from './end-keys.js';
 import type { FeatureCache } from './feature-cache.js';
 import type { HandedObjects } from './handed-objects.js';
@@ -39,14 +45,22 @@ import type { StoreEntry } from './store-entry.js';
 
 /** The changes written to the Store directly, read in the words of the features */
 
-/** The prefix of the fields of the keys of the style of a row */
-const STYLE_FIELD = 'style:';
+/** The fields features are made of besides their attributes and keys of style, and their places */
+const SHOWN_FIELDS: ReadonlySet<string> = new Set<string>([...FEATURE_FIELDS, 'orderKey']);
 
 /**
- * The fields of a row no feature shows (`sourceKey`): a write of them alone changes no feature,
- * and a write of them and the places alone changes no more than the places do
+ * Whether features show a field of rows: the fields they are made of (`FEATURE_FIELDS`, the
+ * attributes and the keys of the style) and the place (`orderKey`). Any other field (`sourceKey`)
+ * is shown by none: a write of such fields alone to a layer changes no feature, and a write of
+ * them and the places alone changes no more than the places do. The fields are those of a layer
+ * in a change (`LayerRowsChange.fields`), so a row written such fields alone is still told when
+ * the change writes another field to another row of its layer
  */
-const UNSHOWN_FIELDS: ReadonlySet<string> = new Set(['sourceKey']);
+function isShown(field: string): boolean {
+  return (
+    SHOWN_FIELDS.has(field) || field.startsWith(PROPERTY_FIELD) || field.startsWith(STYLE_FIELD)
+  );
+}
 
 /**
  * The reads of the changes of the Store in the words of the features (see the head of the file)
@@ -161,7 +175,7 @@ export function createChangeReading(
         }
       }
       // Only fields no feature shows written to the rows that stay: no feature changed
-      if (rows.fields.size > 0 && [...rows.fields].every((field) => UNSHOWN_FIELDS.has(field))) {
+      if (rows.fields.size > 0 && ![...rows.fields].some(isShown)) {
         updatedRefs = updatedRefs.subarray(0, 0);
       }
       if (createdRefs.length + updatedRefs.length + deletedRefs.length === 0) continue;
@@ -172,7 +186,7 @@ export function createChangeReading(
       const onlyPlaces =
         placed &&
         [...rows.fields].every(
-          (field) => field === 'parent' || field === 'orderKey' || UNSHOWN_FIELDS.has(field),
+          (field) => field === 'parent' || field === 'orderKey' || !isShown(field),
         );
       if (createdRefs.length + deletedRefs.length > 0) touchedLayers.add(layerId);
       // The features made from the rows as they were: those kept made, or their values before

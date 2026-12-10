@@ -30,7 +30,7 @@ import {
   normalizePolygonOrientation,
 } from '../../../geometry/simplify.js';
 import { DRAW_PROPERTY_PREFIX, getDrawProperty } from '../../../shared/properties.js';
-import { isNoGeometry } from '../../../shared/utils/no-geometry.js';
+import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import type { DocumentAccess } from '../../../store/document-access.js';
 import { listShownFeatures } from '../../../store/local-visibility.js';
 import type { DocumentFeature, ExportOptions, FileData } from '../../../store/types.js';
@@ -180,8 +180,7 @@ export function convertFeatureToGeoJSON(
 
   // A feature without a geometry (null, or the one a row without one is read with) is an
   // unlocated feature
-  const source =
-    feature.geometry !== null && !isNoGeometry(feature.geometry) ? feature.geometry : null;
+  const source = documentFeatureOf(feature).geometry;
   const geometry = source && exportGeometry(source);
   if (source && !geometry) {
     console.warn(`Unsupported geometry for GeoJSON export: ${source.type}`);

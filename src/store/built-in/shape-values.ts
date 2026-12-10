@@ -23,10 +23,8 @@
 
 import { createShapeValues, type ShapeValues } from '@sakuzu/kasane';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
+import { NO_GEOMETRY_TYPE } from './geometry-column.js';
 import { GEOMETRY_TYPES, type GeometryColumn } from './types.js';
-
-/** The type of a row without a geometry, in `GeometryColumn.types` */
-const NO_TYPE = 255;
 
 /** The depth of the shape of each type of geometry, by its index in `GEOMETRY_TYPES` */
 const DEPTHS: readonly (0 | 1 | 2 | 3)[] = [0, 1, 2, 1, 2, 3];
@@ -110,7 +108,7 @@ export function shapeValuesOf(
   let bits = 0;
   for (let row = 0; row < rows; row++) {
     const type = types[row];
-    if (type === NO_TYPE || written?.[row] === 0) continue;
+    if (type === NO_GEOMETRY_TYPE || written?.[row] === 0) continue;
     bits |= bitsOf(dimensionsOf(row));
     let count = formCounts[type];
     if (!count) {
@@ -171,7 +169,7 @@ export function shapeValuesOf(
   // The second walk copies the offsets and the points of each row
   for (let row = 0; row < rows; row++) {
     const type = types[row];
-    if (type === NO_TYPE || written?.[row] === 0) continue;
+    if (type === NO_GEOMETRY_TYPE || written?.[row] === 0) continue;
     const index = formOf[type];
     formIndex[row] = index;
     const form = forms[index];

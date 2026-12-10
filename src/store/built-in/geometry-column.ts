@@ -16,8 +16,12 @@
 import type { ShapeValues } from '@sakuzu/kasane';
 import { GEOMETRY_TYPES, type GeometryColumn } from './types.js';
 
-/** The type of a row without a geometry, in `GeometryColumn.types` */
-const NO_TYPE = 255;
+/**
+ * The type of a row without a geometry, in `GeometryColumn.types`
+ *
+ * @internal
+ */
+export const NO_GEOMETRY_TYPE = 255;
 
 /** The index of each type of geometry, by the name of its shape */
 const TYPE_INDEXES: ReadonlyMap<string, number> = new Map(
@@ -40,7 +44,7 @@ export function geometryColumnOf(
   rowCount: number,
   valuesPerPosition: number,
 ): GeometryColumn {
-  const types = new Uint8Array(rowCount).fill(NO_TYPE);
+  const types = new Uint8Array(rowCount).fill(NO_GEOMETRY_TYPE);
   const partStarts = new Int32Array(rowCount + 1);
   if (!shapes) {
     return {
@@ -54,7 +58,7 @@ export function geometryColumnOf(
   }
   const { forms, formIndex, formRow } = shapes;
   const stride = shapes.dimensions.length;
-  const formTypes = forms.map((form) => TYPE_INDEXES.get(form.name) ?? NO_TYPE);
+  const formTypes = forms.map((form) => TYPE_INDEXES.get(form.name) ?? NO_GEOMETRY_TYPE);
   const formMulti = forms.map((form) => MULTI_TYPES.has(form.name));
 
   // The first walk counts the parts, the rings and the positions

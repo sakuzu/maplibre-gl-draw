@@ -95,9 +95,9 @@ export interface Store extends StoreView {
    *
    * The fields `type`, `parent` and `orderKey` are needed, and the geometries; the others, and a
    * value `undefined` in a field given, take the values of a new feature (visible, not locked, the
-   * style `{}`, no attributes, no `sourceKey`). A row of type 255 in the geometries is created without a
-   * geometry: it is held and read as any other row, and is not drawn nor hit tested. See
-   * {@link FeatureRowField} for the fields and their values.
+   * style `{}`, no attributes, no `sourceKey`). A row of type 255 in the geometries is created
+   * without a geometry: it is held and read as any other row, and is not drawn nor hit tested.
+   * See {@link FeatureRowField} for the fields and their values.
    *
    * @param rows - The ids of the new rows, the values of their fields and their geometries, one
    *   per id
@@ -479,6 +479,11 @@ export type RowRef = number;
  *   unless it is given one, and writing `undefined` takes it off. A row created again with the id
  *   of a row the transaction deleted has none unless it is given one, and the values before of the
  *   change hold the key the row had. A write of it alone changes no feature of the main entry
+ *   when the write, and the transaction it is in, write nothing else to the rows of that layer
+ *   (the fields of a change are those of a layer: another field written to another row of the
+ *   layer tells the row as updated too). The documents of the main entry (`toJSON`,
+ *   `toGeoJSON`) do not carry it, and a load gives none: an application that saves rows keeps it
+ *   through the `/store` entry
  *
  * The deletion of rows is not a field: it is `deleted` of {@link RowValues}.
  */
@@ -982,7 +987,10 @@ export interface RowInput {
   readonly visible?: boolean;
   /** Whether it is locked (false when it is left out) */
   readonly locked?: boolean;
-  /** The key of the row in the data it came from (`sourceKey` of {@link FeatureRowField}); none when it is left out */
+  /**
+   * The key of the row in the data it came from (`sourceKey` of {@link FeatureRowField}); none
+   * when it is left out
+   */
   readonly sourceKey?: string;
 }
 

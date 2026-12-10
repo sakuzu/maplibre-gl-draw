@@ -8,7 +8,8 @@
  * A Feature of the geometry `null` (an unlocated feature, RFC 7946 section 3.2) is read as a
  * feature without a geometry, which a load writes as a row without one: its type is the one its
  * featureType marker names, whatever it is (there is no geometry to disagree with), and Point
- * when it names none. A Feature without a geometry member is not read.
+ * when it names none (`typeWithoutGeometry`); an Image of them takes its embedded image as an
+ * Image Point does. A Feature without a geometry member is not read.
  */
 
 import type { DrawPropertyName } from '../../../shared/properties.js';
@@ -309,6 +310,19 @@ function resolveFeatureType(
   return expectedDepth === undefined || expectedDepth === actualDepth ? marker : geometryType;
 }
 
+/**
+ * The type of a feature of the geometry `null` from its featureType marker: the type the marker
+ * names, whatever it is (there is no geometry to disagree with), a GeoJSON geometry type named
+ * in any letter case by its name (a GeometryCollection, which no feature is, as a Point), and a
+ * Point when the marker is not a non-empty string
+ */
+function typeWithoutGeometry(marker: unknown): string {
+  if (typeof marker !== 'string' || marker === '') return 'Point';
+  const name = marker.toLowerCase();
+  if (!GEOMETRY_TYPE_NAMES.has(name)) return marker;
+  return [...SUPPORTED_GEOMETRY_TYPES].find((type) => type.toLowerCase() === name) ?? 'Point';
+}
+
 /** The keys of `properties` that hold the values of this library */
 const LIBRARY_KEYS: ReadonlySet<string> = new Set(
   DRAW_PROPERTY_NAMES.map((name) => drawPropertyKey(name)),
@@ -504,14 +518,18 @@ export function convertGeoJSONToFeature(
   const visible = properties?.[`${DRAW_PROPERTY_PREFIX}visible`] !== false;
   const locked = properties?.[`${DRAW_PROPERTY_PREFIX}locked`] === true;
 
-  // Extract the embedded image data. It is taken only for a single point that really is an
-  // Image.
+  // The type of a feature without a geometry, null for one with a geometry
+  const typeOfNone = geometry === null ? typeWithoutGeometry(featureType) : null;
+
+  // Extract the embedded image data. It is taken only for a single point, or a feature without
+  // a geometry, that really is an Image.
   const imageData = properties?.[`${DRAW_PROPERTY_PREFIX}imageData`] as string | undefined;
   const imageMimeType = properties?.[`${DRAW_PROPERTY_PREFIX}imageMimeType`] as string | undefined;
   const embedsImage =
     Boolean(imageData && imageMimeType) &&
-    geometry?.type === 'Point' &&
-    resolveFeatureType('Point', featureType) === 'Image';
+    (geometry === null
+      ? typeOfNone === 'Image'
+      : geometry.type === 'Point' && resolveFeatureType('Point', featureType) === 'Image');
 
   // Extract the properties
   // - without a prefix: added as is as a user-defined property
@@ -578,9 +596,9 @@ export function convertGeoJSONToFeature(
 
   const convert = (): ConvertedFeatureResult[] | null => {
     if (geometry === null) {
-      const type = typeof featureType === 'string' && featureType !== '' ? featureType : 'Point';
+      const type = typeOfNone ?? 'Point';
       const feature = { ...meta, id: takeId(), type, geometry, properties: userProperties };
-      return [{ feature }];
+      return [{ feature, fileData }];
     }
     switch (geometry.type) {
       case 'Point':

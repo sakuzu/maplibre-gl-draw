@@ -15,6 +15,7 @@
  */
 
 import { compareRings, followVertexDiff } from '../../shared/utils/vertex-changes.js';
+import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureTables } from '../../store/built-in/types.js';
 import type { IdSet } from '../model.js';
 import { geometryOfRow, ownGeometry, type SharedValues, sharedValuesOf } from './feature-values.js';
@@ -197,7 +198,7 @@ export function createValuesKeeper(): ValuesKeeper {
         const id = tables.getRowId(ref);
         const geometry = tables.readValues(Int32Array.of(ref), ['geometry']).geometry;
         if (id === undefined || tables.getRowRef(id) !== ref || !geometry) continue;
-        if (geometry.types[0] === 255) continue;
+        if (geometry.types[0] === NO_GEOMETRY_TYPE) continue;
         const now = geometryOfRow(geometry, 0);
         const last = ownGeometry(now);
         for (const { shared, slot } of followed.get(ref) ?? []) {
