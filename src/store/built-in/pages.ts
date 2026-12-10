@@ -475,7 +475,13 @@ export function getRowPageTransferList(pages: readonly RowPage[]): ArrayBuffer[]
 /** Merges rows of pages into new pages: what a Worker runs for {@link RowPageWorker.merge}. */
 export function mergeRowPages(merge: RowPageMergeTask): RowPage[] {
   const task = merge as unknown as Partial<PageMerge>;
-  if (!isObject(task) || !Array.isArray(task.sources) || !(task.rows instanceof Int32Array)) {
+  // The merge is passed on as the tables made it: their columns included
+  if (
+    !isObject(task) ||
+    !Array.isArray(task.sources) ||
+    !(task.rows instanceof Int32Array) ||
+    !isObject(task.columns)
+  ) {
     invalid('mergeRowPages: the value is not a merge the Store handed out');
   }
   return tables(() => mergePages(task as PageMerge)) as unknown as RowPage[];

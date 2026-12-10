@@ -39,6 +39,7 @@ import {
   type Pages,
   type PageValues,
   pageRowBox,
+  pageValue,
   ROW_WRITE_GEOMETRY,
   ROW_WRITE_STATE,
   ROW_WRITE_STYLE,
@@ -328,9 +329,11 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
     if ((what & ROW_WRITE_STYLE) !== 0) styleWrites++;
     if ((what & ROW_WRITE_VALUES) !== 0) valueWrites++;
   });
+  // The value of the type is made once per value of a page, and read shared (`pageValue`)
   const typeOf = (group: RowGroup, row: number): string => {
     const column = group.data.wholes[TYPE_AT] as PageValues | null;
-    return column ? (column.values[column.indexes[row]] as string) : '';
+    const type = column ? pageValue(column, row) : undefined;
+    return typeof type === 'string' ? type : '';
   };
   return {
     get revision() {
