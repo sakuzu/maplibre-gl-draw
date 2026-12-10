@@ -668,6 +668,26 @@ describe('the sizes of the features a sketch moves', () => {
       expect(scene.index.work.sizesCounted).toBe(1);
     });
 
+    it(`walks no row of the target deleted at each query after the sizes are counted again: ${target}`, () => {
+      const scene = sizedScene(1_000, target);
+      const sketches = scene.engine.context.sketches;
+      scene.away();
+      const asked = vi.spyOn(sketches, 'atRow');
+      scene.away();
+      const before = asked.mock.calls.length;
+      // Most of the target deleted at once, then one write: the sizes are counted again
+      scene.draw.transact(() => {
+        for (const { id } of scene.made.slice(0, 900)) scene.draw.features.delete(id);
+      });
+      scene.draw.features.update(scene.made[999].id, { properties: { note: 1 } });
+      scene.away();
+      expect(scene.index.work.sizesCounted).toBe(2);
+      asked.mockClear();
+      scene.away();
+      scene.away();
+      expect(asked.mock.calls.length, 'the rows asked by two queries away').toBe(before);
+    });
+
     it(`counts the sizes again when the spatial index sizes the images again: ${target}`, () => {
       const scene = sizedScene(1_000, target);
       scene.away();

@@ -342,4 +342,81 @@ describe('the rows of the target of a sketch that moves features', () => {
       }
     });
   }
+
+  it('hold a row left out when they are read while it is left out', () => {
+    const instance = counted();
+    const { draw } = instance;
+    const { sketches } = instance.engine;
+    const [a] = draw.features.createMany([
+      { ...POINT, id: 'a' },
+      { ...POINT, id: 'b' },
+    ]) as Feature[];
+    const tables = instance.engine.context.store.getTables();
+    const layerIds = [a.layerId];
+    const add = (exceptIds?: readonly string[]) =>
+      draw.sketches.add({
+        id: 'move',
+        edit: { kind: 'transform', target: { layerIds, exceptIds }, operation: MOVE },
+      });
+    add(['a']);
+    const first = sketches.targetRows('move');
+    // Left out, then a write: read again while `a` is left out
+    draw.features.update('b', { properties: { note: 1 } });
+    const second = sketches.targetRows('move');
+    expect(second).not.toBe(first);
+    expect([...(second?.refs ?? [])]).toContain(tables.getRowRef('a'));
+    // Named again with no write: the same rows
+    add();
+    expect(sketches.targetRows('move')).toBe(second);
+  });
+
+  it('leave out a row of an array of IDs deleted, and hold it again once brought back', async () => {
+    const instance = counted();
+    const { draw } = instance;
+    const { sketches } = instance.engine;
+    draw.features.createMany([
+      { ...POINT, id: 'a' },
+      { ...POINT, id: 'b' },
+      { ...POINT, id: 'c' },
+    ]);
+    const tables = instance.engine.context.store.getTables();
+    const c = tables.getRowRef('c') as number;
+    draw.sketches.add({
+      id: 'move',
+      edit: { kind: 'transform', target: ['a', 'b', 'c', 'later'], operation: MOVE },
+    });
+    expect([...(sketches.targetRows('move')?.refs ?? [])]).toContain(c);
+    const values: FeatureValues[] = [];
+    const stop = draw.document.subscribe(
+      (change) => {
+        if (change.previousValues) values.push(change.previousValues);
+      },
+      { previousValues: true },
+    );
+    draw.features.delete('c');
+    stop();
+    // Deleted, then a write: read again without the row deleted
+    draw.features.update('b', { properties: { note: 1 } });
+    const refs = [...(sketches.targetRows('move')?.refs ?? [])];
+    expect(refs).not.toContain(c);
+    expect(refs).toContain(tables.getRowRef('a'));
+    // Brought back with its reference: among the rows again
+    await draw.features.restore(values);
+    expect(tables.getRowRef('c')).toBe(c);
+    expect([...(sketches.targetRows('move')?.refs ?? [])]).toContain(c);
+    // Another row deleted, with a row of the target updated and a creation: the row updated is
+    // read by its ID (`later` names no row, so any row updated may be one brought back) and is
+    // among the rows still, as is the row brought back; the row deleted is not
+    const a = tables.getRowRef('a') as number;
+    draw.transact(() => {
+      draw.features.delete('a');
+      draw.features.create({ ...POINT, id: 'other' });
+      draw.features.update('b', { properties: { note: 2 } });
+    });
+    const after = [...(sketches.targetRows('move')?.refs ?? [])];
+    expect(after).toContain(tables.getRowRef('b'));
+    expect(after).toContain(c);
+    expect(after).not.toContain(a);
+    expect(after).not.toContain(tables.getRowRef('other'));
+  });
 });
