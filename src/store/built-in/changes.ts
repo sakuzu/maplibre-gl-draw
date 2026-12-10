@@ -763,9 +763,7 @@ function foldTable(
     else sets.created.add(row);
   }
   for (const row of updated) {
-    // A row the transaction deleted is deleted, though a write after wrote it deleted (the shapes
-    // of a write whose geometry is written to the rows marked alone: `tables-writes.ts`)
-    if (sets.created.has(row) || sets.updated.has(row) || sets.deleted.has(row)) continue;
+    if (sets.created.has(row) || sets.updated.has(row)) continue;
     // A row moved here: created by the transaction in the layer it left, it is created here
     const there = others.length > 0 ? takeFrom(others, row, ['created', 'updated']) : null;
     if (there === 'created') sets.created.add(row);

@@ -174,8 +174,9 @@ export interface Store extends StoreView {
    * caller gives, for the other rows, the value the row has now, so that a Store that does not
    * read the marks writes the same value again, and one that reads them leaves the field of
    * those rows unwritten (it is not in the values before of the write either). A Store that reads
-   * the marks of the geometry neither reads the geometry of a row not marked from the values nor
-   * writes it: the row keeps its own, whatever its entry of `geometry` (255 included).
+   * the marks of the geometry does not write the geometry of a row not marked: the row keeps its
+   * own, whatever its entry of `geometry` (255 included). Every value given still keeps the rule
+   * of its field ({@link validateRowValues}), the entry of the geometry of a row not marked too.
    *
    * A deleted row that a {@link DeletedRowsToken} keeps, and one that values of features keep on
    * the main entry (`FeatureValues`), are found by their ids with `tables.findRow`.

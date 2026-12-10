@@ -322,11 +322,7 @@ describe('the mark of a chunk with dashes', () => {
   it('is set when a solid row of a chunk without dashes is written dashed in place, and kept when it is written solid again', async () => {
     const instance = instanceOver();
     settle(instance);
-    // A row of a style, so that the page holds the column of the styles a style is written to in
-    // place (a page of no style has none, and a style written to it puts the row in the delta)
-    const lines = mixedLayer('lines', 200);
-    lines[0] = { ...lines[0], style: { strokeColor: '#000000' } };
-    await load(instance, documentOf([{ id: 'lines', features: lines }]));
+    await load(instance, documentOf([{ id: 'lines', features: mixedLayer('lines', 200) }]));
     const [chunk] = chunksByLayer(instance).get('lines') ?? [];
     expect(chunk.dashed).toBe(false);
     const renderer = rendererOf(instance);
@@ -351,13 +347,7 @@ describe('the mark of a chunk with dashes', () => {
     await load(
       instance,
       documentOf([
-        // A row of a style, so that the page holds the column of the styles (as above)
-        {
-          id: 'solid',
-          features: mixedLayer('solid', 100).map((feature, i) =>
-            i === 0 ? { ...feature, style: { strokeColor: '#000000' } } : feature,
-          ),
-        },
+        { id: 'solid', features: mixedLayer('solid', 100) },
         { id: 'dashed', features: mixedLayer('dashed', 100, 10, 100) },
       ]),
     );

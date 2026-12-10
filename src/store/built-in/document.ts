@@ -168,6 +168,18 @@ export function positionsOf(document: StoreDocument, layerId: string): LayerPosi
 }
 
 /**
+ * The dimensions of the table of a layer (those of a layer given no options when it is not there)
+ *
+ * @internal
+ */
+export function dimensionsOfLayer(
+  document: StoreDocument,
+  layerId: string,
+): 'xy' | 'xyz' | 'xym' | 'xyzm' {
+  return dimensionsOfPositions(positionsOf(document, layerId));
+}
+
+/**
  * The layer of the parent of a row: the parent when it is a layer, the layer of the group it
  * names otherwise (undefined for a row that is not there)
  *

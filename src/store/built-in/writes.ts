@@ -19,8 +19,8 @@
  *
  * The rows of one write go to the tables in one write of theirs, with what the write was given:
  * the fields under the names of the columns, and the geometries as the columns of their shapes
- * (`tables-writes.ts`, which makes it two writes when the write marks the rows its geometry is
- * written to). Nothing is made per row. The style written by its keys (`style:<key>`) goes to the
+ * (`tables-writes.ts`, which splits the rows, each written once, when the write marks the rows its
+ * geometry is written to or moves rows to layers of other dimensions). Nothing is made per row. The style written by its keys (`style:<key>`) goes to the
  * tables as the whole style of each row: its style now with the keys written, one object for every
  * row whose style was the same object and that is given the same values, so the rows of one style
  * given one value of a key share one new style.
@@ -69,7 +69,7 @@ import {
   transact,
   write,
 } from './changes.js';
-import { dimensionsOfPositions, positionsOf, type StoreDocument } from './document.js';
+import { dimensionsOfLayer, positionsOf, type StoreDocument } from './document.js';
 import { readRowValues } from './feature-tables.js';
 import {
   forgetKept,
@@ -482,10 +482,11 @@ export function storeWritesOf(
   /**
    * Writes values of rows to the tables, and adds what they wrote to the change: the rows brought
    * back are updated, and the rows deleted and brought back are marked as kept or not. The ids of
-   * the rows deleted are forgotten once the change has been told, unless something keeps them. A
-   * write that marks the rows its geometry is written to is two writes of the tables, made before
-   * the first is written (`tables-writes.ts`); the rows are counted once
+   * the rows deleted are forgotten once the change has been told, unless something keeps them. The
+   * rows may be split into writes of the tables, each row in one (`tables-writes.ts`): the rows are
+   * counted once, and their deletion is marked once
    *
+   * @param layerId - The layer the rows are in (a row given a parent goes to the layer of it)
    * @param created - Whether the rows are new ones (their style is none before the write)
    * @param geometryMarks - The rows the geometry is written to, when not all
    */
@@ -500,9 +501,9 @@ export function storeWritesOf(
     geometryMarks?: Uint8Array,
   ): void => {
     const styleKeys = styleKeysOf(fields);
-    const dimensions = dimensionsOfPositions(positionsOf(document, layerId));
+    const dimsOf = (parent: unknown) => dimensionsOfLayer(document, layerNamed(parent) ?? layerId);
     const held = tableFieldsOf(withWholeStyles(rows, fields, styleKeys, created));
-    const writes = tablesWritesOf(rows, held, geometry, geometryMarks, dimensions, deleted, counts);
+    const writes = tablesWritesOf(rows, held, geometry, geometryMarks, dimsOf, deleted, counts);
     const tablesToken = tablesTokenOf(changes);
     const options = tablesToken === undefined ? undefined : { restoreToken: tablesToken };
     const keys = styleKeys.length > 0 ? styleKeys.map(([field]) => field) : undefined;
@@ -744,7 +745,7 @@ export function storeWritesOf(
         rows,
         fields,
         geometry,
-        layerNamed(parents?.[0]) ?? layer,
+        layer,
         deleted,
         false,
         broughtBack,

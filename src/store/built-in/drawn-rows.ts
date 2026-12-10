@@ -351,10 +351,10 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
     table: (layerId) => pages.rowTable(layerId),
     notDrawn: (group, row) => (group.state[row] & NOT_DRAWN) !== 0,
     typeOf,
-    // The number 0 of the tables is no style, the style {} (-1 here)
+    // Every page holds the numbers of the styles; the number 0 is no style, the style {} (-1 here)
     styleNumberOf: (group, row) => {
-      const column = group.data.wholes[STYLE_AT] as PageDictionary | null;
-      return column && column.indexes[row] !== 0 ? column.indexes[row] : -1;
+      const number = (group.data.wholes[STYLE_AT] as PageDictionary).indexes[row];
+      return number !== 0 ? number : -1;
     },
     styleOf: (number) => (number < 0 ? undefined : pages.styles.get(number)),
     styleEpochOf: (number) => (number < 0 ? 0 : pages.styles.epochOf(number)),
