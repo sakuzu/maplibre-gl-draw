@@ -18,7 +18,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateCirclePolygon } from '../../geometry/circle.js';
-import type { Feature, FeatureInput, TransformOperation } from '../../index.js';
+import type { Feature, FeatureInput, SketchEdit, TransformOperation } from '../../index.js';
 import { pixelsToDegreesLng } from '../../shared/math/distance.js';
 import {
   getMetersPerPixel,
@@ -842,11 +842,35 @@ describe('the candidates of the shapes as they are drawn, after the features nam
   /** The targets of the sketch: an array of IDs, and the features of a layer */
   const CHANGE_TARGETS = ['IDs', 'layer'] as const;
   /**
-   * The changes while the sketch is shown, after its sizes were counted: a write that makes a short
-   * line named 400 km long (a vertex dragged and released while the sketch of an extension shows
-   * the features moved whole), and a line of 400 km created with an ID of the target
+   * The changes while the sketch is shown, each in the order it comes in:
+   * - written long: after the sizes were counted, a write makes a short line named 400 km long (a
+   *   vertex dragged and released while the sketch of an extension shows the features moved whole)
+   * - created later: after the sizes were counted, a line of 400 km is created with an ID of the
+   *   target
+   * - created after the rows were read: the rows the sketch names are read (a frame drew them), the
+   *   line is created, then the first query counts the sizes
+   * - created, then more rows written than are kept: after the sizes were counted, the line is
+   *   created, then more rows of the target than the sketches keep are written
+   * - written while left out: the sketch leaves the short line out (`exceptIds`) when its sizes are
+   *   counted, the line is written long, then the sketch is added again naming it (a grab of the
+   *   line taken back from the sketch of another program, then let go)
    */
-  const CHANGES = ['written long', 'created later'] as const;
+  const CHANGES = [
+    'written long',
+    'created later',
+    'created after the rows were read',
+    'created, then more rows written than are kept',
+    'written while left out',
+  ] as const;
+  type Change = (typeof CHANGES)[number];
+  /** The changes that create the line */
+  const CREATES: ReadonlySet<Change> = new Set<Change>([
+    'created later',
+    'created after the rows were read',
+    'created, then more rows written than are kept',
+  ]);
+  /** The rows written past those the sketches keep (`ROWS_KEPT` of `sketches.ts`, and some) */
+  const PAST_KEPT = 4_100;
   /** Where the features are held, and where the move draws them (beyond 30 degrees) */
   const FROM: [number, number] = [20, 60];
   const OPERATION: TransformOperation = { kind: 'translate', from: FROM, to: [20, 25] };
@@ -870,9 +894,11 @@ describe('the candidates of the shapes as they are drawn, after the features nam
 
   for (const change of CHANGES) {
     for (const target of CHANGE_TARGETS) {
+      // Only a target of layers leaves features out
+      if (change === 'written while left out' && target !== 'layer') continue;
       // A layer names its features by their rows: a feature created later is not of the target,
       // and is drawn where it is held
-      const moved = !(change === 'created later' && target === 'layer');
+      const moved = !(CREATES.has(change) && target === 'layer');
       it(`hold a line ${change} while a sketch of ${target} is shown, ${moved ? 'drawn moved' : 'drawn held'}`, () => {
         const instance = createCountedInstance();
         instances.push(instance);
@@ -880,28 +906,57 @@ describe('the candidates of the shapes as they are drawn, after the features nam
         const first: (FeatureInput & { readonly id: string })[] = [
           { id: 'small', type: 'Point', geometry: { type: 'Point', coordinates: [21, 61] } },
         ];
-        if (change === 'written long') first.push(alongParallel('line', 800));
+        if (!CREATES.has(change)) first.push(alongParallel('line', 800));
+        const many = change === 'created, then more rows written than are kept' ? PAST_KEPT : 0;
+        for (let k = 0; k < many; k++) {
+          first.push({
+            id: `p${k}`,
+            type: 'Point',
+            geometry: { type: 'Point', coordinates: [21 + (k % 100) * 0.01, 61 + k * 1e-4] },
+          });
+        }
         const [small] = draw.features.createMany(first) as Feature[];
-        const given = target === 'layer' ? { layerIds: [small.layerId] } : ['small', 'line'];
-        draw.sketches.add({
-          id: 'move',
-          edit: { kind: 'transform', target: given, operation: OPERATION },
-        });
+        const layerIds = [small.layerId];
+        const given =
+          target === 'layer'
+            ? change === 'written while left out'
+              ? { layerIds, exceptIds: ['line'] }
+              : { layerIds }
+            : ['small', 'line', ...first.slice(1).map(({ id }) => id)];
+        const add = (target: Extract<SketchEdit, { kind: 'transform' }>['target']) =>
+          draw.sketches.add({
+            id: 'move',
+            edit: { kind: 'transform', target, operation: OPERATION },
+          });
+        add(given);
         const { drawnIndex } = engine.context;
-        // The sizes are counted at the first query, with the line short or not there yet
-        drawnIndex.findInBounds({ minX: 100, minY: 0, maxX: 101, maxY: 1 });
-        expect(drawnIndex.work.sizesCounted).toBe(1);
+        // The rows named are read (by a frame), then the line is created; or the sizes are counted
+        // at a first query, with the line short, not there yet or left out
+        if (change === 'created after the rows were read') {
+          const ref = engine.context.store.getTables().getRowRef('small') as number;
+          expect(drawnIndex.drawsElsewhereRow(ref)).toBe(true);
+        } else {
+          drawnIndex.findInBounds({ minX: 100, minY: 0, maxX: 101, maxY: 1 });
+          expect(drawnIndex.work.sizesCounted).toBe(1);
+        }
         const long = alongParallel('line', 400_000);
-        if (change === 'written long') draw.features.update('line', { geometry: long.geometry });
-        else draw.features.createMany([{ ...long, layerId: small.layerId }]);
+        if (CREATES.has(change)) draw.features.createMany([{ ...long, layerId: small.layerId }]);
+        else draw.features.update('line', { geometry: long.geometry });
+        if (many > 0) {
+          draw.features.updateMany(
+            first.slice(1).map(({ id }) => ({ id, patch: { properties: { note: 1 } } })),
+          );
+        }
+        if (change === 'written while left out') add({ layerIds });
         const drawn = draw.rendered.get('line') as Feature;
         const path = (drawn.geometry as { coordinates: number[][] }).coordinates;
         expect(path[0][1] < 30, 'drawn moved').toBe(moved);
-        // Its middle as drawn, probed at each reach: found, and not by counting the sizes again
+        // Its middle as drawn, probed at each reach: found, the sizes counted again at most once
         const middle: [number, number] = [
           (path[0][0] + path[1][0]) / 2,
           (path[0][1] + path[1][1]) / 2,
         ];
+        let counted = -1;
         for (const reach of PROBES) {
           const box = {
             minX: middle[0] - reach,
@@ -911,8 +966,12 @@ describe('the candidates of the shapes as they are drawn, after the features nam
           };
           expect(hits(drawn, box), `drawn at ${reach}`).toBe(true);
           expect(drawnIndex.findNear(middle, reach), `found at ${reach}`).toContain('line');
+          if (counted < 0) counted = drawnIndex.work.sizesCounted;
         }
-        expect(drawnIndex.work.sizesCounted).toBe(1);
+        expect(counted).toBeLessThanOrEqual(2);
+        expect(drawnIndex.work.sizesCounted, 'counted again per change, not per query').toBe(
+          counted,
+        );
       });
     }
   }

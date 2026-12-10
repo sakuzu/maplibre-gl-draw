@@ -21,7 +21,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeIdSet } from '../../api/impl/id-set.js';
-import type { Feature, FeatureValues } from '../../index.js';
+import type { Feature, FeatureValues, TransformOperation } from '../../index.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
 
@@ -289,4 +289,57 @@ describe('the question whether a sketch names a row', () => {
     expect(drawn).not.toEqual(held);
     drag.end([1.25, 1]);
   });
+});
+
+describe('the rows of the target of a sketch that moves features', () => {
+  /** The targets: an array of IDs, and the features of a layer */
+  const TARGETS = ['IDs', 'layer'] as const;
+  const MOVE: TransformOperation = { kind: 'translate', from: [0, 0], to: [1, 1] };
+
+  for (const target of TARGETS) {
+    it(`are read again after a change that creates or updates rows, and only then: ${target}`, () => {
+      const instance = counted();
+      const { draw } = instance;
+      const { sketches } = instance.engine;
+      const [a] = draw.features.createMany([
+        { ...POINT, id: 'a' },
+        { ...POINT, id: 'b' },
+        { ...POINT, id: 'c' },
+      ]) as Feature[];
+      const tables = instance.engine.context.store.getTables();
+      const layerIds = [a.layerId];
+      const add = (exceptIds?: readonly string[]) =>
+        draw.sketches.add({
+          id: 'move',
+          edit: {
+            kind: 'transform',
+            target: target === 'layer' ? { layerIds, exceptIds } : ['a', 'b', 'c', 'd'],
+            operation: MOVE,
+          },
+        });
+      add();
+      // The rows named are read before the feature named `d` is created
+      expect(sketches.namesRow(tables.getRowRef('a') as number)).toBe(true);
+      const first = sketches.targetRows('move');
+      expect(sketches.targetRows('move'), 'the same object').toBe(first);
+      draw.features.create({ ...POINT, id: 'd' });
+      const second = sketches.targetRows('move');
+      expect(second, 'another object after a creation').not.toBe(first);
+      const d = tables.getRowRef('d') as number;
+      // `d` is named by its ID by the array, not by the layer read before it was created
+      expect([...(second?.refs ?? [])].includes(d)).toBe(target === 'IDs');
+      draw.features.update('b', { properties: { note: 1 } });
+      const third = sketches.targetRows('move');
+      expect(third, 'another object after an update').not.toBe(second);
+      draw.features.delete('c');
+      expect(sketches.targetRows('move'), 'the same object after a deletion').toBe(third);
+      if (target === 'layer') {
+        // The features left out are among the rows: leaving others out changes nothing
+        add(['a']);
+        add(['b']);
+        expect(sketches.targetRows('move')).toBe(third);
+        expect([...(third?.refs ?? [])]).toContain(tables.getRowRef('a'));
+      }
+    });
+  }
 });

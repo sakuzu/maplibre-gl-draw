@@ -636,7 +636,7 @@ describe('the sizes of the features a sketch moves', () => {
       expect(scene.index.work.sizesCounted).toBe(2);
     });
 
-    it(`puts a row written since in its size without an ID read, not counting again: ${target}`, () => {
+    it(`counts the sizes again once after a write, at the next query, without an ID read: ${target}`, () => {
       const scene = sizedScene(1_000, target);
       scene.away();
       // A line of the target written much longer while the sketch is shown
@@ -650,8 +650,21 @@ describe('the sizes of the features a sketch moves', () => {
           ],
         },
       });
-      const reads = scene.idReads(() => scene.away());
-      expect(reads, 'the IDs read by a query').toBe(0);
+      expect(scene.index.work.sizesCounted, 'not counted by the change itself').toBe(1);
+      const reads = scene.idReads(() => {
+        scene.away();
+        scene.away();
+      });
+      expect(reads, 'the IDs read by the queries').toBe(0);
+      expect(scene.index.work.sizesCounted, 'once for the change, not per query').toBe(2);
+    });
+
+    it(`does not count the sizes again for a change that only deletes rows: ${target}`, () => {
+      const scene = sizedScene(1_000, target);
+      scene.away();
+      scene.draw.features.delete(scene.made[0].id);
+      scene.draw.features.delete(scene.made[2].id);
+      scene.away();
       expect(scene.index.work.sizesCounted).toBe(1);
     });
 
@@ -664,19 +677,24 @@ describe('the sizes of the features a sketch moves', () => {
       scene.away();
       expect(scene.index.work.sizesCounted).toBe(2);
     });
-
-    it(`counts the sizes again once more rows were written since than are kept: ${target}`, () => {
-      const scene = sizedScene(10_000, target);
-      scene.away();
-      // The 4,096 rows kept, and one more, written at once
-      const patches = scene.made.slice(0, 4_097).map(({ id }) => ({
-        id,
-        patch: { properties: { note: 1 } },
-      }));
-      scene.draw.features.updateMany(patches);
-      scene.away();
-      scene.away();
-      expect(scene.index.work.sizesCounted).toBe(2);
-    });
   }
+
+  it('does not count the sizes again when the sketch leaves other features out', () => {
+    const scene = sizedScene(1_000, 'layer');
+    const layerIds = [scene.made[0].layerId];
+    const put = (exceptIds?: readonly string[]) =>
+      scene.draw.sketches.add({
+        id: 'move',
+        edit: { kind: 'transform', target: { layerIds, exceptIds }, operation: TRANSLATION },
+      });
+    put([scene.made[2].id]);
+    scene.away();
+    const counted = scene.index.work.sizesCounted;
+    // The features left out are counted among the target: leaving others out changes nothing
+    put([scene.made[5].id, scene.made[8].id]);
+    scene.away();
+    put();
+    scene.away();
+    expect(scene.index.work.sizesCounted).toBe(counted);
+  });
 });
