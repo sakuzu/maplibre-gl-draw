@@ -15,9 +15,11 @@
  * then), and after the spatial index makes the boxes of the types again
  * (`StoreSpatialIndex.boxEpoch`); not when its edit alone changes, nor when it leaves other features
  * out (they are counted among its target), nor for a change that only deletes rows. So a query
- * counts them at most once per change, not per query. Inside a transaction of the instance, whose
- * change is told only once it ends, they are counted at each query and not kept. Besides, the
- * points of the hit on the ground (`shownPoints`) are kept, as they are drawn, until a change.
+ * counts them at most once per change, not per query. While the instance wrote what is not told
+ * yet (inside a transaction of the instance, whose change is told only once it ends, or after a
+ * write made while a change is told), they are counted again at the first query after each write
+ * of the instance the Store applied. Besides, the points of the hit on the ground (`shownPoints`)
+ * are kept, as they are drawn, until a change.
  *
  * 1. The features the index of the document finds, but those a sketch draws elsewhere, or in
  *    another shape (`DrawnShapes.drawsElsewhereRow`), and those the patch of a sketch hides
@@ -132,13 +134,13 @@ export interface DrawnIndexDeps {
   >;
   /**
    * The reads of the document: its features, its points shown, its rows and their locks (read at
-   * once for many rows), and whether a transaction of the instance is under way (its change not
-   * told yet)
+   * once for many rows), how many writes of the instance the Store applied, and how many of them
+   * are not told yet
    */
   readonly document: Pick<DocumentReads, 'getFeature'> &
     Pick<DocumentBoxes, 'listShownPoints'> &
     Pick<DocumentPlaces, 'layerRunsOf' | 'lockedRowsOf'> &
-    Pick<DocumentOperations, 'inTransaction'> &
+    Pick<DocumentOperations, 'writesApplied' | 'writesUntold'> &
     DocumentTables;
   /** The fields of the features, by their types (whether they keep their shape) */
   readonly fieldsOf: FieldsResolver;
@@ -189,12 +191,14 @@ const IMAGE_ZOOM_KEY = drawPropertyKey('createdZoom');
 /**
  * The rows of the target of a sketch that moves features, by the sizes of their features
  * (`drawn-bend.ts`): the rows of size `s` are `refs[starts[s]]` to `refs[starts[s + 1] - 1]`,
- * counted while the spatial index made the boxes of the types `epoch` times
+ * counted while the spatial index made the boxes of the types `epoch` times, after the Store
+ * applied `writes` writes of the instance
  */
 interface Sizes {
   readonly starts: Int32Array;
   readonly refs: Int32Array;
   readonly epoch: number;
+  readonly writes: number;
 }
 
 /**
@@ -308,7 +312,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
   /**
    * The sizes of the features of each sketch that moves them, by the rows of its target
    * (`Sketches.targetRows`: the same object for one target until a change told creates or
-   * updates rows)
+   * updates rows, or a count leaves out the rows deleted)
    */
   const sizesKept = new WeakMap<object, Sizes>();
   /** How many times the sizes of a sketch were counted, for the tests */
@@ -318,23 +322,30 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     starts: new Int32Array(SIZE_COUNT + 1),
     refs: new Int32Array(0),
     epoch: -1,
+    writes: -1,
   };
 
   /**
    * The rows of the target of a sketch that moves features, by sizes: counted once for a state of
-   * the document, of its target and of the boxes of the spatial index (no ID read). Inside a
-   * transaction of the instance they are counted at each query and not kept: what it wrote is in
-   * the document, but its change, which gives another object of the rows of the target, is told
-   * only once the transaction ends
+   * the document, of its target and of the boxes of the spatial index (no ID read). While the
+   * instance wrote what is not told yet (inside a transaction of the instance, or after a write
+   * made while a change is told), what it wrote is in the document, but its change, which gives
+   * another object of the rows of the target, is not told: the sizes kept hold then only when the
+   * Store applied no write of the instance since they were counted, or none since the last write
+   * told. A count leaves out the rows of a target deleted since its rows were read (another object
+   * then)
    */
   const sizesOf = (sketch: Sketch): Sizes => {
-    const rows = sketches.targetRows(sketch.id);
-    if (!rows) return noSizes;
+    const held = sketches.targetRows(sketch.id);
+    if (!held) return noSizes;
     const epoch = index.boxEpoch;
-    const keep = !document.inTransaction();
-    const kept = keep ? sizesKept.get(rows) : undefined;
-    if (kept?.epoch === epoch) return kept;
+    const writes = document.writesApplied();
+    const kept = sizesKept.get(held);
+    if (kept?.epoch === epoch && (kept.writes === writes || document.writesUntold() === 0)) {
+      return kept;
+    }
     work.sizesCounted++;
+    const rows = sketches.targetRows(sketch.id, true) ?? held;
     const { refs } = rows;
     const of = new Uint8Array(refs.length);
     const starts = new Int32Array(SIZE_COUNT + 1);
@@ -348,8 +359,8 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     const sorted = new Int32Array(refs.length);
     const at = starts.slice(0, SIZE_COUNT);
     for (let i = 0; i < refs.length; i++) sorted[at[of[i]]++] = refs[i];
-    const sizes = { starts, refs: sorted, epoch };
-    if (keep) sizesKept.set(rows, sizes);
+    const sizes = { starts, refs: sorted, epoch, writes };
+    sizesKept.set(rows, sizes);
     return sizes;
   };
 
@@ -402,7 +413,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
       seen.add(id);
       out.push(id);
     };
-    /** The sizes, asked once for the query (counted at each query inside a transaction) */
+    /** The sizes, asked once for the query */
     let sizesNow: Sizes | null = null;
     for (const uniform of variantsOf(operation)) {
       const region = inverseRegion(operation, box, uniform === true);

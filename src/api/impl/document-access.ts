@@ -258,7 +258,8 @@ export function createDocumentAccess(
     // What the operations written in parts read, and the call before a write
     currentOperationId: () => notify.currentOperationId(),
     currentSource: () => notify.currentSource(),
-    inTransaction: () => notify.inTransaction(),
+    writesApplied: () => storeEntry.applied,
+    writesUntold: () => notify.writesUntold(),
     setBeforeFeatureWrite: (before: ((id: string) => void) | null) =>
       writes.setBeforeFeatureWrite(before),
     releaseOpenOperations: () => notify.releaseOpenOperations(),

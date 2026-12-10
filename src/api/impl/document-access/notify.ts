@@ -424,6 +424,12 @@ export function createNotify(
   /** The changes written while a change is told, to tell after it */
   const toTell: StoreChange[] = [];
 
+  /**
+   * How many writes of the Store the instance had applied when the last of its writes told was
+   * told: a transaction of the instance opened then starts what is not told (see `writesUntold`)
+   */
+  let toldMark = 0;
+
   /** Tells a change to every listener of the layer */
   const tell = (change: StoreChange): void => {
     told = change;
@@ -462,7 +468,11 @@ export function createNotify(
   }
 
   function busTransact<T>(fn: () => T, source: UpdateSource): T {
-    if (busDepth === 0) busSource = source;
+    if (busDepth === 0) {
+      busSource = source;
+      // Every write told before it: the writes not told are counted from here
+      if (toTell.length === 0) toldMark = storeEntry.applied;
+    }
     busDepth += 1;
     try {
       return fn();
@@ -723,8 +733,18 @@ export function createNotify(
     attempt,
     /** The source of a write: that of the transaction of the instance open, or `local` */
     writeSource: (): UpdateSource => (busDepth > 0 ? busSource : 'local'),
-    /** Whether a transaction of the instance is under way (its change not told yet) */
+    /**
+     * Whether a transaction of the instance is under way (its change not told yet). A transaction
+     * opened on the Store directly is one once the instance writes in it (what the writes wait for)
+     */
     inTransaction: (): boolean => busDepth > 0,
+    /**
+     * How many writes of the Store the instance applied whose change is not told yet: inside a
+     * transaction of the instance, or after a write made while a change is told, which waits for
+     * that change to reach every listener (0 outside them)
+     */
+    writesUntold: (): number =>
+      busDepth > 0 || toTell.length > 0 ? storeEntry.applied - toldMark : 0,
     /** Whether the outermost transaction of the instance writes a part of an operation */
     inPart: (): boolean => partScope !== null,
     currentOperationId: (): number | undefined => (storeEntry.depth > 0 ? operationNow : undefined),

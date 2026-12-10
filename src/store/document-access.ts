@@ -700,11 +700,18 @@ export interface DocumentOperations {
    */
   currentSource(): UpdateSource | undefined;
   /**
-   * Whether a transaction of the instance is under way: what it wrote is in the document, and its
-   * change is not told yet (it is told once the outermost transaction ends). A transaction made on
-   * the Store directly is not one
+   * How many writes of the instance the Store applied: a write since a mark changes it (a write
+   * made to the Store directly, not through the instance, does not)
    */
-  inTransaction(): boolean;
+  writesApplied(): number;
+  /**
+   * How many writes of the instance the Store applied that are in the document and not told yet:
+   * inside a transaction of the instance (its change is told once the outermost one ends; a
+   * transaction opened on the Store directly is one only once the instance writes in it), or after
+   * a write made while a change is told (it waits for that change to reach every listener). 0
+   * outside them
+   */
+  writesUntold(): number;
   /**
    * Sets the function called before a write of this client writes the row of a feature (a write
    * of its values, its deletion, or a move; not its creation), with the ID of the feature, or

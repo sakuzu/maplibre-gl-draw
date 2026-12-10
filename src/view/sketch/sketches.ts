@@ -710,10 +710,13 @@ export class Sketches {
         entry.sketch.isBeingWritten &&
         (entry.drag === null || entry.drag.operationId === change.operationId),
     );
-    // Whether it created or updated rows: the rows of the targets are read again (`targetRows`)
+    // Whether it created or updated rows: the rows of the targets are read again (`targetRows`);
+    // whether it deleted rows: they are read again when they are next counted
     let touched = false;
+    let deleted = false;
     for (const layer of change.layers()) {
       if (layer.created.length > 0 || layer.updated.length > 0) touched = true;
+      if (layer.deleted.length > 0) deleted = true;
       if (!change.reset && entries.length > 0 && this.#noteRows(layer, change)) read = true;
       if (marked.length === 0 || layer.updated.length === 0) continue;
       read = true;
@@ -735,6 +738,7 @@ export class Sketches {
       }
     }
     if (touched) for (const { named } of entries) named?.noteChanged();
+    else if (deleted) for (const { named } of entries) named?.noteDeleted();
     if (written) {
       // The rows written are drawn as the document holds them, or by the sketch before: the change
       // tells their shapes, and their looks and states are told here
@@ -1313,14 +1317,18 @@ export class Sketches {
    * The same object, however its edit changes, until its target changes, a change of the document
    * creates or updates rows (whichever rows they are), a change replaces the document, or, for a
    * target given by IDs, more rows than `ROWS_KEPT` are kept of the changes for it or wait to be
-   * read (its rows are read again from its set then). A change made but not told yet (inside a
+   * read (its rows are read again from its set then). A change that only deletes rows gives
+   * another object only when asked with `refresh`. A change made but not told yet (inside a
    * transaction of the instance) gives no other object (null for no sketch of this ID)
+   *
+   * @param refresh - Whether the rows a change deleted since they were read are left out (another
+   *   object then): for one that counts what it keeps of them anew
    */
-  targetRows(id: string): TargetRows | null {
+  targetRows(id: string, refresh = false): TargetRows | null {
     const entry = this.#entryOf(id);
     if (!entry) return null;
     if (this.#toRead.length > 0) this.#readCreated();
-    return this.#namedOf(entry).targetOf(() => this.#deps.rowsOf(entry.set));
+    return this.#namedOf(entry).targetOf(() => this.#deps.rowsOf(entry.set), refresh);
   }
 
   /** Tells `listener` the features whose drawing changed */

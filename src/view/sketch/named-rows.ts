@@ -5,16 +5,18 @@ import { RowBits } from '../layer/row-highlights.js';
 
 /**
  * The rows of the target of a sketch, as `Sketches.targetRows` gives them: one object until a change
- * told creates or updates rows, so that what is counted of them is kept by the object
+ * told creates or updates rows (or, asked to leave out the rows deleted, deletes rows), so that what
+ * is counted of them is kept by the object
  *
  * @internal
  */
 export interface TargetRows {
   /**
-   * The references of the rows of its target (not written; those it leaves out among them): for a
-   * set of rows, its rows when they were read; for a target given by IDs, the rows read from its
-   * set when the rows it names were read, but those deleted since, with the rows created or brought
-   * back since that it names, as the changes told until they were read say
+   * The references of the rows of its target when the object was made (not written; those it
+   * leaves out among them; rows deleted since may be among them): for a set of rows, its rows then;
+   * for a target given by IDs, the rows read from its set when the rows it names were read, but
+   * those deleted since, with the rows created or brought back since that it names, as the changes
+   * told until then say
    */
   readonly refs: Int32Array;
 }
@@ -32,7 +34,8 @@ export interface TargetRows {
  *   or not (`set`), and the rows read so that the features left out name are kept apart, until the
  *   features left out change.
  * - The rows of its target are read for the document as the changes told say (`targetOf`), and
- *   read again once a change created or updated rows (`noteChanged`), whichever rows they are.
+ *   read again once a change created or updated rows (`noteChanged`), whichever rows they are, or,
+ *   asked to leave out the rows deleted, once a change deleted rows (`noteDeleted`).
  *
  * @internal
  */
@@ -66,6 +69,8 @@ export class NamedRows {
    * created or updated rows)
    */
   #target: TargetRows | null = null;
+  /** Whether a change deleted rows since `#target` was made (whichever rows they are) */
+  #targetHoldsDeleted = false;
 
   /**
    * @param rows - The references of the rows of a target given by IDs (not written), or whether a
@@ -128,10 +133,17 @@ export class NamedRows {
    * of rows; for a target given by IDs, those read from its set but those deleted since (or given
    * to a feature it does not name), and those created or brought back since that it names (`set`;
    * at most `ROWS_KEPT` of `sketches.ts`). The same object until a change created or updated rows
-   * (`noteChanged`)
+   * (`noteChanged`), or, asked with `refresh`, until a change deleted rows (`noteDeleted`)
+   *
+   * @param refresh - Whether the rows a change deleted since they were read are left out (another
+   *   object then; for one that counts what it keeps of them anew)
    */
-  targetOf(read: () => Int32Array): TargetRows {
-    this.#target ??= { refs: this.refs ? this.#namedSince(this.refs) : read() };
+  targetOf(read: () => Int32Array, refresh = false): TargetRows {
+    if (refresh && this.#targetHoldsDeleted) this.#target = null;
+    if (this.#target === null) {
+      this.#target = { refs: this.refs ? this.#namedSince(this.refs) : read() };
+      this.#targetHoldsDeleted = false;
+    }
     return this.#target;
   }
 
@@ -173,6 +185,14 @@ export class NamedRows {
    */
   noteChanged(): void {
     this.#target = null;
+  }
+
+  /**
+   * Notes a change that deleted rows, whichever rows they are: the rows of its target are read
+   * again when they are next asked with `refresh` (`targetOf`), and are the same object until then
+   */
+  noteDeleted(): void {
+    if (this.#target !== null) this.#targetHoldsDeleted = true;
   }
 
   static #bitsOf(
