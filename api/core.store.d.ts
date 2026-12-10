@@ -129,9 +129,11 @@ export interface Store extends StoreView {
    * of values per position of that layer. The rows are given new references ({@link RowRef}),
    * which the change lists (`rows`, as `created`).
    *
-   * The fields `type`, `parent` and `orderKey` are needed, and the geometry; the others, and a
+   * The fields `type`, `parent` and `orderKey` are needed, and the geometries; the others, and a
    * value `undefined` in a field given, take the values of a new feature (visible, not locked, the
-   * style `{}`, no attributes). See {@link FeatureRowField} for the fields and their values.
+   * style `{}`, no attributes). A row of type 255 in the geometries is created without a
+   * geometry: it is held and read as any other row, and is not drawn nor hit tested. See
+   * {@link FeatureRowField} for the fields and their values.
    *
    * @param rows - The ids of the new rows, the values of their fields and their geometries, one
    *   per id
@@ -483,7 +485,8 @@ export type RowRef = number;
  *   `readValues`), its values travel as a {@link GeometryColumn} (`RowValues.geometry`), never as
  *   values of `fields`. Its positions have the number of values of the layer
  *   (`tables.getValuesPerPosition`), every value a finite number, and the rings of its polygons
- *   are closed
+ *   are closed. A row may have none (255 in {@link GeometryColumn.types}), a new row included:
+ *   it is held, read and counted as any other row, and is not drawn nor hit tested
  * - `visible`: true for a feature that is visible itself, as `Feature.visible`; a boolean
  * - `locked`: true for a feature that is locked; a boolean
  * - `style`: the whole style of the feature, an object (`{}` for none) whose values are values
@@ -620,7 +623,10 @@ export interface NewRows {
   readonly ids: readonly string[];
   /** The values of each field, one per id ({@link FeatureRowField}) */
   readonly fields: ReadonlyMap<FeatureRowField, readonly unknown[]>;
-  /** The geometries, one per id */
+  /**
+   * The geometries, one per id: 255 for a row created without one. Given even when no row has
+   * one, as a column of 255 only
+   */
   readonly geometry: GeometryColumn;
 }
 

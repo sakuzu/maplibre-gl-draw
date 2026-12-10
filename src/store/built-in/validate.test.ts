@@ -194,11 +194,17 @@ describe('validateRowValues', () => {
       geometry(column([0, 0], [0, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3], [0, 0, 1, 1, 2, 2]))?.row,
     ).toBe(0);
     expect(geometry(column([0, 9], [0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 0, 1, 1]))?.row).toBe(1);
-    // A row without a geometry has no part; a new row needs one
+    // A row without a geometry has no part, a new row as any other
     expect(geometry(column([0, 255], [0, 1, 1], [0, 1], [0, 1], [0, 0]))).toBeNull();
     expect(geometry(column([0, 255], [0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 0, 1, 1]))?.row).toBe(1);
     expect(
       validateRowValues(created([], column([0, 255], [0, 1, 1], [0, 1], [0, 1], [0, 0])), 2),
+    ).toBeNull();
+    expect(
+      validateRowValues(
+        created([], column([0, 255], [0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 0, 1, 1])),
+        2,
+      ),
     ).toEqual(expect.objectContaining({ row: 1, field: 'geometry' }));
     // The arrays of the column: the starts, the coordinates and the values of a position
     expect(geometry(column([0, 0], [0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 0, 1]))?.field).toBe(

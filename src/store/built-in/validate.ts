@@ -301,20 +301,15 @@ function isClosed(geometry: GeometryColumn, ring: number): boolean {
  * parts, rings and positions (a Point one part of one ring of one position, a LineString one part
  * of one ring, a Polygon one part, a MultiPoint parts of one ring of one position, a
  * MultiLineString parts of one ring), every value finite, the rings of the polygons closed; a row
- * of none has no part
- *
- * @param created - Whether the row is a new one, which needs a geometry
+ * of none (a new row among them) has no part
  */
-function geometryProblem(geometry: GeometryColumn, row: number, created: boolean): string | null {
+function geometryProblem(geometry: GeometryColumn, row: number): string | null {
   const { types, coordinates, partStarts, ringStarts, positionStarts } = geometry;
   const n = geometry.valuesPerPosition;
   const type = types[row];
   const firstPart = partStarts[row];
   const parts = partStarts[row + 1] - firstPart;
-  if (type === NO_TYPE) {
-    if (created) return 'a new row needs a geometry';
-    return parts === 0 ? null : 'a row without a geometry has parts';
-  }
+  if (type === NO_TYPE) return parts === 0 ? null : 'a row without a geometry has parts';
   if (type > MULTI_POLYGON) return `${type} is not the index of a type of geometry`;
   if ((type === POINT || type === LINE_STRING || type === POLYGON) && parts !== 1) {
     return `the geometry has ${parts} parts, its type one`;
@@ -478,7 +473,7 @@ export function validateRowValues(
       if (problem !== null) return error(row, names[f], problem);
     }
     if (geometry !== undefined && geometryMarks?.[row] !== 0) {
-      const problem = geometryProblem(geometry, row, created);
+      const problem = geometryProblem(geometry, row);
       if (problem !== null) return error(row, 'geometry', problem);
     }
   }

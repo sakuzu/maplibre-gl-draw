@@ -389,10 +389,6 @@ describe.each(STORES)('%s', (_name, make) => {
         ['invalidInput', () => store.createRows({ ...good, geometry: columnOf([point(0, 0)]) })],
         [
           'invalidInput',
-          () => store.createRows({ ...good, geometry: columnOf([null, null, null]) }),
-        ],
-        [
-          'invalidInput',
           () =>
             store.createRows({
               ...good,
