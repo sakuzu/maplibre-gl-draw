@@ -856,10 +856,11 @@ describe('the candidates of the shapes as they are drawn, after the features nam
    *   vertex dragged and released while the sketch of an extension shows the features moved whole)
    * - written long inside a transaction: as written long, inside `draw.transact`, and probed there,
    *   before its change is told (an extension that writes, then tests a hit)
-   * - written from outside the instance: as written long, written to the Store directly (a change
-   *   of another client)
+   * - written from outside the instance: as written long, written to the Store directly, not
+   *   through the instance
    * - taken back long: the line was 400 km long, then written short; after the sizes were counted,
-   *   the write is taken back (an undo, `features.restore` of the values before, source `undo`)
+   *   the write is taken back (`features.restore` of the values before, as an extension that takes
+   *   the edits back writes them)
    * - created later: after the sizes were counted, a line of 400 km is created with an ID of the
    *   target
    * - created after the rows were read: the rows the sketch names are read (a frame drew them), the
@@ -966,7 +967,7 @@ describe('the candidates of the shapes as they are drawn, after the features nam
         }
         const [small] = draw.features.createMany(first) as Feature[];
         const long = alongParallel('line', 400_000);
-        // Written short, the values before kept for the undo
+        // Written short, the values before kept to take the write back
         const before: FeatureValues[] = [];
         if (change === 'taken back long') {
           const stop = draw.document.subscribe(
@@ -1050,7 +1051,7 @@ describe('the candidates of the shapes as they are drawn, after the features nam
             true,
           );
         } else if (change === 'taken back long') {
-          await draw.features.restore(before, { source: 'undo' });
+          await draw.features.restore(before);
         } else if (change !== 'named again after left out') {
           draw.features.update('line', { geometry: long.geometry });
         }

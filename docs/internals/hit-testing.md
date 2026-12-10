@@ -505,10 +505,11 @@ index makes the boxes of the types again (the tile size set, a calculator
 registered, an invalidation). So a row written much longer while the
 sketch is shown (such as a vertex dragged and released while the sketch
 moves the feature whole), written from outside the instance, or taken
-back long by an undo, a feature created with an ID of a target given by
-IDs, before or after the rows the sketch names were first read, or on
-the reference of a target deleted, and a row written while the sketch
-left it out (`exceptIds`) are each in the size of their box as it is now.
+back long (`features.restore`), a feature created with an ID of a target
+given by IDs, before or after the rows the sketch names were first read,
+or on the reference of a target deleted, and a row written while the
+sketch left it out (`exceptIds`) are each in the size of their box as it
+is now.
 The sizes are counted lazily, at most once per change and not per query:
 about 15 to 20 ms at 100,000 targets.
 
