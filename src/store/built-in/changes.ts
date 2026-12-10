@@ -22,7 +22,8 @@
  * into one entry per id, which keeps the first state as `previous` and the last as the value: an
  * id written again is looked up in a map, so a transaction that writes many layers or groups does
  * work in the number of its writes. The change of the stacking order and of the metadata keeps the
- * value before the transaction with the value after it.
+ * value before the transaction with the value after it. The origins of the calls that created rows
+ * from pages are kept in the order of the calls, and a clear drops those before it (`addOrigin`).
  *
  * A change does not carry the values written: they are read from the tables while it is told.
  * What a listener asked for besides the rows it is given in its own change: the values the rows
@@ -56,6 +57,7 @@ import type { UpdateSource } from '../../api/extension/store.js';
 import type { FileData, Layer, Metadata } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
 import { countWork, createWorkCounts, type WorkCounts } from '../../shared/work-counts.js';
+import { checkTransactOptions, previousValuesOf } from './change-options.js';
 import { createKeptRows, type KeptRows, markDeletion, settleKept } from './kept-rows.js';
 import type {
   DeletedRowsToken,
@@ -109,6 +111,8 @@ interface PendingChange {
   rows: Map<string, LayerFold>;
   /** The rows the clears of the transaction took out, by layer (null for none) */
   cleared: Map<string, Set<number>> | null;
+  /** The origins of the calls that created rows (`StoreChange.origins`), in their order */
+  origins: unknown[];
   layersCreated: Layer[];
   readonly layersUpdated: Map<string, Update<Layer>>;
   layersDeleted: Layer[];
@@ -252,6 +256,7 @@ function emptyPending(): PendingChange {
   return {
     rows: new Map(),
     cleared: null,
+    origins: [],
     layersCreated: [],
     layersUpdated: new Map(),
     layersDeleted: [],
@@ -321,29 +326,6 @@ function askingOf(changes: Changes, source: UpdateSource, operationId: number): 
   return asking;
 }
 
-/** Throws unless the options of a transaction are options */
-function checkOptions(options: unknown): asserts options is StoreTransactOptions | undefined {
-  if (options === undefined) return;
-  if (typeof options !== 'object' || options === null) {
-    throw new DrawError('invalidInput', 'transact: the options are not an object');
-  }
-  const { operationId, hasMoreParts, stopped } = options as Record<string, unknown>;
-  if (
-    operationId !== undefined &&
-    (typeof operationId !== 'number' || !Number.isFinite(operationId))
-  ) {
-    throw new DrawError('invalidInput', 'transact: operationId is not a number of an operation');
-  }
-  for (const [name, value] of [
-    ['hasMoreParts', hasMoreParts],
-    ['stopped', stopped],
-  ] as const) {
-    if (value !== undefined && typeof value !== 'boolean') {
-      throw new DrawError('invalidInput', `transact: ${name} is not a boolean`);
-    }
-  }
-}
-
 /**
  * Runs `fn` as one transaction (see `StoreView.transact`)
  *
@@ -380,7 +362,7 @@ export function transact<T>(
       changes.depth -= 1;
     }
   }
-  checkOptions(options);
+  checkTransactOptions(options);
   const givenOperation = options?.operationId !== undefined;
   const operationId = givenOperation ? (options?.operationId as number) : newOperationId(changes);
   const asking = askingOf(changes, source, operationId);
@@ -603,40 +585,6 @@ export function markDeletionWritten(changes: Changes, rows: Int32Array, deleted:
   if (tablesToken !== undefined) changes.transaction?.keptRows.push(rows);
 }
 
-/** Throws unless the sources given are strings, and gives a set of them */
-function sourcesOf(what: string, sources: unknown): Set<UpdateSource> {
-  if (!Array.isArray(sources) || sources.some((source) => typeof source !== 'string')) {
-    throw new DrawError('invalidInput', `subscribe: ${what} is not an array of sources`);
-  }
-  return new Set(sources);
-}
-
-/** Whether the changes of a source and an operation carry the values before, as asked */
-function previousValuesOf(
-  previousValues: SubscribeOptions['previousValues'],
-): Subscription['previousValues'] {
-  if (previousValues === undefined || previousValues === false) return null;
-  if (previousValues === true) return () => true;
-  if (typeof previousValues === 'function') {
-    return (source, operationId) => previousValues({ source, operationId }) === true;
-  }
-  if (Array.isArray(previousValues)) {
-    const sources = sourcesOf('previousValues', previousValues);
-    return (source) => sources.has(source);
-  }
-  if (typeof previousValues === 'object' && previousValues !== null) {
-    const sources = sourcesOf(
-      'previousValues.except',
-      (previousValues as { except?: unknown }).except,
-    );
-    return (source) => !sources.has(source);
-  }
-  throw new DrawError(
-    'invalidInput',
-    'subscribe: previousValues is neither a boolean, sources, { except } nor a function',
-  );
-}
-
 /**
  * Subscribes a listener (see `StoreView.subscribe`)
  *
@@ -790,6 +738,16 @@ export function addRows(
   for (const [layerId, rows] of written.tables) {
     foldTable(pending, layerId, rows, broughtBack, styleKeys);
   }
+}
+
+/**
+ * Adds the origin of a call that created rows (`createRowsFromPages`) to the change of the
+ * transaction under way, after those of the calls before it
+ *
+ * @internal
+ */
+export function addOrigin(changes: Changes, origin: unknown): void {
+  pendingOf(changes).origins.push(origin);
 }
 
 /** The rows of a fold, joined */
@@ -1001,6 +959,8 @@ export function addCleared(changes: Changes, document: ClearedDocument): void {
   }
   pending.cleared = cleared;
   pending.rows = new Map();
+  // The calls before the clear created rows it takes out
+  pending.origins = [];
 
   pending.layersDeleted = takenOut(pending.layersCreated, pending.layersDeleted, document.layers);
   pending.layersCreated = [];
@@ -1042,6 +1002,7 @@ function changeOf(transaction: Transaction): StoreChange {
   };
   const rows = rowsOf(pending);
   if (rows) change.rows = { layers: rows };
+  if (pending.origins.length > 0) change.origins = Object.freeze(pending.origins.slice());
   const { layersCreated, layersUpdated, layersDeleted, order } = pending;
   if (layersCreated.length > 0 || layersUpdated.size > 0 || layersDeleted.length > 0 || order) {
     change.layers = {
@@ -1088,11 +1049,12 @@ function changeOf(transaction: Transaction): StoreChange {
   return change;
 }
 
-/** Whether a change tells that the document changed */
+/** Whether a change tells that the document changed, or that rows were created from pages */
 function changedDocument(change: StoreChange): boolean {
   return (
     change.reset ||
     change.rows !== undefined ||
+    change.origins !== undefined ||
     change.layers !== undefined ||
     change.groups !== undefined ||
     change.metadata !== undefined ||

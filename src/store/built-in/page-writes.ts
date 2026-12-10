@@ -16,7 +16,9 @@
  *
  * The pages are then given to the tables as they are: the tables hold their columns, and give
  * their rows references. Only the column of the groups of each page is written over, in place,
- * with the references of the groups (a Worker cannot know them, see `pages.ts`).
+ * with the references of the groups (a Worker cannot know them, see `pages.ts`). The origin of a
+ * call that creates rows (`options.origin`) is told in the change of its transaction alone: it is
+ * kept neither on the rows nor on the pages.
  *
  * @internal
  */
@@ -24,7 +26,7 @@
 import { KasaneError } from '@sakuzu/kasane';
 import { DrawError } from '../../shared/errors.js';
 import { countWork } from '../../shared/work-counts.js';
-import { addRows, write } from './changes.js';
+import { addOrigin, addRows, write } from './changes.js';
 import { dimensionsOfPositions, positionsOf, type StoreDocument } from './document.js';
 import { type BuiltPage, isBuiltPage, writeGroupPlaces, writeGroupRefs } from './pages.js';
 import { dimensionsOfValues } from './row-columns.js';
@@ -95,9 +97,12 @@ function groupIdBytesOf(document: StoreDocument): Map<number, Uint8Array[]> {
 export function createRowsFromPagesOf(document: StoreDocument): Store['createRowsFromPages'] {
   const { changes, counts, rowWrites } = document;
 
-  return (layerId, pages) =>
+  return (layerId, pages, options) =>
     write(changes, 'createRowsFromPages', () => {
       const what = 'createRowsFromPages';
+      if (options !== undefined && (typeof options !== 'object' || options === null)) {
+        throw new DrawError('invalidInput', `${what}: the options are not an object`);
+      }
       if (typeof layerId !== 'string' || !document.layers.has(layerId)) {
         throw new DrawError('notFound', `${what}: no layer has the id ${JSON.stringify(layerId)}`);
       }
@@ -224,6 +229,8 @@ export function createRowsFromPagesOf(document: StoreDocument): Store['createRow
         throw error;
       }
       addRows(changes, written.rows);
+      // The origin is told with the rows created, after those of the calls before (`changes.ts`)
+      if (options?.origin !== undefined) addOrigin(changes, options.origin);
       countWork(counts, 'rowsWritten', total);
       countWork(counts, 'rowsTouched', total);
       return true;

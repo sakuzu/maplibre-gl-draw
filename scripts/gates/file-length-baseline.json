@@ -4,7 +4,6 @@
     "src/view/layer/table-retained.ts": 1985,
     "src/view/layer/table-collect.ts": 914,
     "src/store/built-in/writes.ts": 909,
-    "src/view/renderers/rows/rows-renderer.ts": 861,
-    "src/store/built-in/changes.ts": 808
+    "src/view/renderers/rows/rows-renderer.ts": 861
   }
 }

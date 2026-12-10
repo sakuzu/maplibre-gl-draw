@@ -410,7 +410,7 @@ import { area, distance, union } from '@sakuzu/maplibre-gl-draw/geometry';
 const meters = distance([139.7, 35.6], [139.8, 35.7]);
 const polygons = draw.document
   .toGeoJSON()
-  .features.filter((f) => f.geometry?.type === 'Polygon');
+  .features.flatMap((f) => (f.geometry?.type === 'Polygon' ? [f.geometry] : []));
 const merged = union(polygons);
 if (merged) console.log(area(merged), 'm²');
 ```

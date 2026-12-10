@@ -156,12 +156,21 @@ export interface Store extends StoreView {
    *
    * @param layerId - The layer the rows go into
    * @param pages - The pages
+   * @param options - `origin`: where the rows of the pages came from, any value the caller gives
+   *   (the block of a document it opens, say). The change of the transaction that creates the
+   *   rows tells it ({@link StoreChange.origins}); the Store does not read it, and keeps it
+   *   neither on the rows nor on the pages
    * @returns False when the Store does not take the pages (none is added)
    * @throws `DrawError` with the code `notFound` when there is no such layer or a row names a
    *   group that is not there, `alreadyExists` when an id of a row is in use, or `invalidInput`
-   *   when a page was built for other dimensions than those of the layer; nothing is added then
+   *   when a page was built for other dimensions than those of the layer, or the options are not
+   *   an object; nothing is added then
    */
-  createRowsFromPages(layerId: string, pages: readonly RowPage[]): boolean;
+  createRowsFromPages(
+    layerId: string,
+    pages: readonly RowPage[],
+    options?: { readonly origin?: unknown },
+  ): boolean;
   /**
    * Writes values of rows there are, by their references: the fields given and the geometry, for
    * the rows given ({@link RowValues}). `deleted` deletes a row (non-zero), or brings back a
@@ -828,6 +837,19 @@ export interface StoreChange {
    * again by its id (`createRows`) keeps its reference and is listed as updated.
    */
   rows?: RowsChange;
+  /**
+   * The origins given to the calls of `createRowsFromPages` of the transaction that created rows
+   * (`options.origin`), in the order of the calls, one entry per call: two calls given the same
+   * origin are two entries. A call that created no row, or was given no origin, is not listed;
+   * nor is a call made before a `clear` of the transaction. A call whose rows the transaction
+   * deleted again is listed, though `rows` does not list those rows, and a change that lists
+   * origins is told even when it lists nothing else. Each part of an operation
+   * (`hasMoreParts`) lists the calls of its own transaction. The origins are told here only: the
+   * Store keeps none on the rows nor on the pages, does not tell them again when it merges the
+   * pages, and leaves them out of `previousValues`, so a change written back from those has none.
+   * Left out when there is none.
+   */
+  origins?: readonly unknown[];
   /**
    * The values the rows had before the transaction, by the id of the layer they are in (as `rows`
    * lists them), so that the geometries of one layer have one number of values per position: for
