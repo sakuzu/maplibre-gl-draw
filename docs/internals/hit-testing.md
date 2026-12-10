@@ -485,30 +485,36 @@ its size. So the features a sketch moves are put in sizes
 box of a feature may hold, of the radius of a circle, or of how far the
 box of an image may reach from its position at any latitude (half its
 width and height in pixels, times its scale, at the zoom it was made at,
-in meters at the equator). They are read once from the rows of its
-target without reading an ID (a type with a box calculator has no
-bound). Each query works out, for each size, a bound of how far a
-feature of it may be from its box, from the operation, the query and the
-region written back; queries the spatial index once in the region
-widened for the largest size, and keeps each feature found whose box
-meets the region widened for its own size. Every feature of a size whose
-bend has no bound (beyond 60 degrees from the center of a scaling, beyond
-87 degrees of latitude) is a candidate.
+in meters at the equator). They are read from the rows of its target
+without reading an ID (a type with a box calculator has no bound; an
+Image reads a value its row holds no number for as its box does, with
+the same defaults). Each query works out, for each size, a bound of how
+far a feature of it may be from its box, from the operation, the query
+and the region written back; queries the spatial index once in the
+region widened for the largest size, and keeps each feature found whose
+box meets the region widened for its own size. Every feature of a size
+whose bend has no bound (beyond 60 degrees from the center of a scaling,
+beyond 87 degrees of latitude) is a candidate.
 
-The sizes are counted again when the target changes, and when the
-spatial index makes the boxes of the types again (the tile size set, a
-calculator registered, an invalidation), and not when the edit alone
-changes. A row the target names that a change creates or updates while
-the sketch is shown (a write that makes a feature much longer, such as a
-vertex dragged and released while the sketch moves the feature whole, or
-a feature created with an ID of a target given by IDs) is kept by the
-sketches, up to 4,096 rows
-(`Sketches.targetRows`), and each query puts it in its size as it is
-then: its size widens the query, so it is found wherever its box is now.
-That costs no ID read but for a row whose size has no bound. Past 4,096
-rows, the sizes are counted again at the next query. Without the rows of
-a built-in Store, which no instance uses, every target is a candidate,
-and each query reads the ID of every target.
+The sizes hold only for the state of the document they were counted on.
+They are counted at the first query after the sketch is added, after its
+target changes, after a change of the document creates or updates rows
+(whichever rows, and whatever it wrote, since the change does not tell
+which writes change a box), and after the spatial index makes the boxes
+of the types again (the tile size set, a calculator registered, an
+invalidation). So a row written much longer while the sketch is shown
+(such as a vertex dragged and released while the sketch moves the
+feature whole), a feature created with an ID of a target given by IDs,
+before or after the rows the sketch names were first read, and a row
+written while the sketch left it out (`exceptIds`) are each in the size
+of their box as it is now. A change that only deletes rows leaves them
+(a row deleted only widens the query), and so does the edit alone
+changing. The features a sketch leaves out are counted among its target,
+so other features left out change nothing of the sizes. The sizes are
+counted lazily, at most once per change and not per query: about 15 to
+20 ms at 100,000 targets. Without the rows of a built-in Store, which no
+instance uses, every target is a candidate, and each query reads the ID
+of every target.
 
 So a feature a sketch moved into the query is found, and one it moved
 out is not, at a cost that follows the features near the query and not
