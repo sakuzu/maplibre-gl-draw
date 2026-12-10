@@ -331,14 +331,23 @@ describe('the rows of the target of a sketch that moves features', () => {
       draw.features.update('b', { properties: { note: 1 } });
       const third = sketches.targetRows('move');
       expect(third, 'another object after an update').not.toBe(second);
+      expect(sketches.targetRows('move', true), 'asked to leave out, nothing deleted').toBe(third);
+      const c = tables.getRowRef('c') as number;
       draw.features.delete('c');
       expect(sketches.targetRows('move'), 'the same object after a deletion').toBe(third);
+      // Asked to leave out the rows deleted: another object, without the row deleted, kept then
+      const fourth = sketches.targetRows('move', true);
+      expect(fourth, 'another object, asked to leave out the rows deleted').not.toBe(third);
+      expect([...(fourth?.refs ?? [])]).not.toContain(c);
+      expect([...(fourth?.refs ?? [])]).toContain(tables.getRowRef('b'));
+      expect(sketches.targetRows('move'), 'the same object after').toBe(fourth);
+      expect(sketches.targetRows('move', true), 'asked again').toBe(fourth);
       if (target === 'layer') {
         // The features left out are among the rows: leaving others out changes nothing
         add(['a']);
         add(['b']);
-        expect(sketches.targetRows('move')).toBe(third);
-        expect([...(third?.refs ?? [])]).toContain(tables.getRowRef('a'));
+        expect(sketches.targetRows('move')).toBe(fourth);
+        expect([...(fourth?.refs ?? [])]).toContain(tables.getRowRef('a'));
       }
     });
   }

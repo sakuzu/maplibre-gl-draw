@@ -603,8 +603,29 @@ describe('the sizes of the features a sketch moves', () => {
       fn();
       return (instance.storeWork.calls.get('getRowId') ?? 0) - before;
     };
-    return { draw, engine, index, put, away, idReads, made };
+    /** Draws frames until the drawing has no work left (the rows deleted are let go of then) */
+    const settle = (): void => {
+      for (let frame = 0; frame < 200; frame++) {
+        instance.map.render();
+        if (!draw.hasPendingWork()) return;
+      }
+      throw new Error('the drawing still has work after 200 frames');
+    };
+    return { draw, engine, index, put, away, idReads, made, settle };
   }
+
+  /**
+   * What follows a change that only deletes rows of the target, once they are let go of, before
+   * two queries away:
+   * - the tile size set: the sizes are counted again, with no change told
+   * - a write inside a transaction: the sizes are counted again for the write, its change not told
+   * - a transaction with no write: the sizes kept hold
+   */
+  const AFTER_DELETED = [
+    'the tile size set',
+    'a write inside a transaction',
+    'a transaction with no write',
+  ] as const;
 
   for (const target of TARGETS) {
     it(`counts the sizes without an ID read, circles among the features: ${target}`, () => {
@@ -687,6 +708,42 @@ describe('the sizes of the features a sketch moves', () => {
       scene.away();
       expect(asked.mock.calls.length, 'the rows asked by two queries away').toBe(before);
     });
+
+    for (const after of AFTER_DELETED) {
+      it(`walks no row of the target deleted, ${after}: ${target}`, () => {
+        const scene = sizedScene(1_000, target);
+        const sketches = scene.engine.context.sketches;
+        scene.away();
+        const asked = vi.spyOn(sketches, 'atRow');
+        scene.away();
+        const before = asked.mock.calls.length;
+        scene.draw.transact(() => {
+          for (const { id } of scene.made.slice(0, 900)) scene.draw.features.delete(id);
+        });
+        scene.settle();
+        scene.away();
+        const counted = scene.index.work.sizesCounted;
+        const twoAway = (): void => {
+          asked.mockClear();
+          scene.away();
+          scene.away();
+        };
+        if (after === 'the tile size set') {
+          scene.engine.context.spatialIndex.setTileSize(256);
+          twoAway();
+        } else {
+          scene.draw.transact(() => {
+            if (after === 'a write inside a transaction')
+              scene.draw.features.update(scene.made[999].id, { properties: { note: 1 } });
+            twoAway();
+          });
+        }
+        expect(asked.mock.calls.length, 'the rows asked by two queries away').toBe(before);
+        expect(scene.index.work.sizesCounted, 'counted again').toBe(
+          counted + (after === 'a transaction with no write' ? 0 : 1),
+        );
+      });
+    }
 
     it(`counts the sizes again when the spatial index sizes the images again: ${target}`, () => {
       const scene = sizedScene(1_000, target);

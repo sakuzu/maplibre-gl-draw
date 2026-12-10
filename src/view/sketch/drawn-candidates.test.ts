@@ -856,6 +856,13 @@ describe('the candidates of the shapes as they are drawn, after the features nam
    *   vertex dragged and released while the sketch of an extension shows the features moved whole)
    * - written long inside a transaction: as written long, inside `draw.transact`, and probed there,
    *   before its change is told (an extension that writes, then tests a hit)
+   * - written long by a listener (of the document, of the Store of the instance, of the event of a
+   *   change): while another change is told, the listener queries (the sizes are counted for the
+   *   change told), writes the line long, and probes it there, before the change of its write is
+   *   told (it waits for the change told to reach every listener)
+   * - written long by a listener, probed in a transaction: as written long by a listener of the
+   *   document, then probed inside a transaction of the instance that writes nothing (the write of
+   *   the listener is still not told)
    * - written from outside the instance: as written long, written to the Store directly, not
    *   through the instance
    * - taken back long: the line was 400 km long, then written short; after the sizes were counted,
@@ -879,6 +886,10 @@ describe('the candidates of the shapes as they are drawn, after the features nam
   const CHANGES = [
     'written long',
     'written long inside a transaction',
+    'written long by a listener of the document',
+    'written long by a listener of the Store of the instance',
+    'written long by a listener of the event of a change',
+    'written long by a listener, probed in a transaction',
     'written from outside the instance',
     'taken back long',
     'created later',
@@ -889,6 +900,26 @@ describe('the candidates of the shapes as they are drawn, after the features nam
     'named again after left out',
   ] as const;
   type Change = (typeof CHANGES)[number];
+  /** The changes written by a listener, and how each listens */
+  const BY_LISTENER: ReadonlyMap<Change, (instance: Instance, listener: () => void) => () => void> =
+    new Map<Change, (instance: Instance, listener: () => void) => () => void>([
+      [
+        'written long by a listener of the document',
+        ({ draw }, listener) => draw.document.subscribe(listener),
+      ],
+      [
+        'written long by a listener of the Store of the instance',
+        ({ engine }, listener) => engine.context.store.subscribe(listener),
+      ],
+      [
+        'written long by a listener of the event of a change',
+        ({ draw }, listener) => draw.on('document.changed', listener),
+      ],
+      [
+        'written long by a listener, probed in a transaction',
+        ({ draw }, listener) => draw.document.subscribe(listener),
+      ],
+    ]);
   /** The changes that create the line */
   const CREATES: ReadonlySet<Change> = new Set<Change>([
     'created later',
@@ -1037,15 +1068,46 @@ describe('the candidates of the shapes as they are drawn, after the features nam
         } else if (CREATES.has(change)) {
           draw.features.createMany([{ ...long, layerId: small.layerId }]);
         } else if (change === 'written long inside a transaction') {
-          // Probed before the change is told: the sizes are counted at each query, not kept
+          // Probed before the change is told: the sizes are counted again once after the write
           const counted = drawnIndex.work.sizesCounted;
           draw.transact(() => {
             draw.features.update('line', { geometry: long.geometry });
             probe();
           });
-          expect(drawnIndex.work.sizesCounted, 'counted at each query inside').toBe(
-            counted + PROBES.length,
+          expect(drawnIndex.work.sizesCounted, 'counted once after the write inside').toBe(
+            counted + 1,
           );
+        } else if (BY_LISTENER.has(change)) {
+          // A listener of another change queries, writes, then probes before its write is told
+          const listen = BY_LISTENER.get(change) as (
+            instance: Instance,
+            listener: () => void,
+          ) => () => void;
+          let listened = false;
+          let failure: unknown = null;
+          const stop = listen(instance, () => {
+            if (listened) return;
+            listened = true;
+            try {
+              drawnIndex.findInBounds({ minX: 100, minY: 0, maxX: 101, maxY: 1 });
+              const counted = drawnIndex.work.sizesCounted;
+              draw.features.update('line', { geometry: long.geometry });
+              if (change === 'written long by a listener, probed in a transaction') {
+                draw.transact(() => probe());
+              } else {
+                probe();
+              }
+              expect(drawnIndex.work.sizesCounted, 'counted once after the write').toBe(
+                counted + 1,
+              );
+            } catch (error) {
+              failure = error;
+            }
+          });
+          draw.features.update('small', { properties: { note: 1 } });
+          stop();
+          expect(listened, 'the listener told').toBe(true);
+          if (failure) throw failure;
         } else if (change === 'written from outside the instance') {
           expect(rowWrites(instance.store).updateFeature('line', { geometry: long.geometry })).toBe(
             true,
