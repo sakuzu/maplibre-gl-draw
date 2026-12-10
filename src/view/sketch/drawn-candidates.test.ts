@@ -26,7 +26,7 @@ import {
   metersToDegreesLng,
 } from '../../shared/math/index.js';
 import type { BoundingBox } from '../../store/types.js';
-import { createCountedInstance } from '../../test-utils.js';
+import { createCountedInstance, rowWrites } from '../../test-utils.js';
 import { computeQuadVertices } from '../shaders/quad.js';
 import { circleSizeOf, imageSizeOf, sizeOf, widthOf } from './drawn-bend.js';
 import { inversePositions, inverseRegion, movedPositions } from './drawn-inverse.js';
@@ -212,12 +212,15 @@ function polygonOf(feature: Feature, ring: number[][]): Feature {
   return { ...feature, type: 'Polygon', geometry: { type: 'Polygon', coordinates: [ring] } };
 }
 
-/** The four corners of an image as it is drawn (`computeQuadVertices`, as the layer draws it) */
-function imageCornersOf(feature: Feature): number[][] {
+/**
+ * The four corners of an image as it is drawn (`computeQuadVertices`, as the layer draws it), its
+ * pixels at a tile size
+ */
+function imageCornersOf(feature: Feature, tileSize = TILE_SIZE): number[][] {
   const [lng, lat] = (feature.geometry as { coordinates: number[] }).coordinates;
   const property = (key: string) => feature.properties[`maplibre-gl-draw:${key}`] as number;
   const scale = property('scale') || 1;
-  const metersPerPixel = getMetersPerPixel(lat, property('createdZoom'), TILE_SIZE);
+  const metersPerPixel = getMetersPerPixel(lat, property('createdZoom'), tileSize);
   const width = metersToDegreesLng(metersPerPixel * property('imageWidth') * scale, lat);
   const height = metersToDegreesLat(metersPerPixel * property('imageHeight') * scale);
   const rotation = ((property('rotation') || 0) * Math.PI) / 180;
@@ -974,5 +977,186 @@ describe('the candidates of the shapes as they are drawn, after the features nam
         );
       });
     }
+  }
+});
+
+describe('the candidates of the shapes as they are drawn, after the boxes are made again', () => {
+  /** Where the features are held, and where the move draws them (beyond 30 degrees) */
+  const FROM: [number, number] = [20, 60];
+  const OPERATION: TransformOperation = { kind: 'translate', from: FROM, to: [20, 25] };
+  /** How far the box a calculator gives a point reaches from it, in degrees */
+  const CALCULATED = 0.5;
+  /**
+   * What makes the boxes again after the sizes were counted:
+   * - tile size halved: an image near the top of its size (100 pixels at zoom 6 reach about 123
+   *   km, of the size up to 131 km) reaches twice as far. The bound of an image takes its whole
+   *   reach, about twice its half side, so the probes find it even from the sizes counted before:
+   *   this checks the candidates, the count below checks the sizes
+   * - calculator registered: the points, counted by their positions (no widening), take a box of
+   *   half a degree about them, which a type of a calculator has no bound for. From the sizes
+   *   counted before, the corners of that box drawn, written back, are out of the box held
+   */
+  const BOX_CHANGES = ['tile size halved', 'calculator registered'] as const;
+
+  for (const change of BOX_CHANGES) {
+    it(`hold the features whose boxes are made again after the sizes were counted: ${change}`, () => {
+      const instance = createCountedInstance();
+      instances.push(instance);
+      const { draw, engine } = instance;
+      const feature =
+        change === 'tile size halved'
+          ? longFeatureAt(LONG_SHAPES[8], 'shape', FROM, 0)
+          : {
+              id: 'shape',
+              type: 'Point' as const,
+              geometry: { type: 'Point' as const, coordinates: FROM },
+            };
+      draw.features.createMany([feature]);
+      draw.sketches.add({
+        id: 'move',
+        edit: { kind: 'transform', target: ['shape'], operation: OPERATION },
+      });
+      const { drawnIndex, spatialIndex } = engine.context;
+      drawnIndex.findInBounds({ minX: 100, minY: 0, maxX: 101, maxY: 1 });
+      expect(drawnIndex.work.sizesCounted).toBe(1);
+      const drawn = draw.rendered.get('shape') as Feature;
+      let corners: number[][];
+      if (change === 'tile size halved') {
+        spatialIndex.setTileSize(TILE_SIZE / 2);
+        corners = imageCornersOf(drawn, TILE_SIZE / 2);
+      } else {
+        spatialIndex.setCustomBoundingBoxCalculator('Point', (point) => {
+          const [x, y] = (point.geometry as { coordinates: number[] }).coordinates;
+          return {
+            minX: x - CALCULATED,
+            minY: y - CALCULATED,
+            maxX: x + CALCULATED,
+            maxY: y + CALCULATED,
+          };
+        });
+        const box = spatialIndex.boxOfFeature(drawn);
+        corners = [
+          [box.minX, box.minY],
+          [box.maxX, box.minY],
+          [box.maxX, box.maxY],
+          [box.minX, box.maxY],
+        ];
+      }
+      // The corners and the middles of the sides drawn, probed at each reach
+      const probes = corners.flatMap(([x0, y0], k) => {
+        const [x1, y1] = corners[(k + 1) % 4];
+        return [
+          [x0, y0],
+          [(x0 + x1) / 2, (y0 + y1) / 2],
+        ];
+      });
+      for (const [x, y] of probes) {
+        for (const reach of PROBES) {
+          expect(drawnIndex.findNear([x, y], reach), `found at ${x}, ${y}, ${reach}`).toContain(
+            'shape',
+          );
+        }
+      }
+      expect(drawnIndex.work.sizesCounted).toBe(2);
+    });
+  }
+});
+
+describe('the candidates of the shapes as they are drawn, of an image whose values are not numbers', () => {
+  /** Where the image is held, and where the move draws it (beyond 30 degrees) */
+  const FROM: [number, number] = [20, 60];
+  const OPERATION: TransformOperation = { kind: 'translate', from: FROM, to: [20, 25] };
+  /**
+   * The values of an image written as strings (as a sync may bring them): each read as none, by
+   * its box and by the reach it is put in, which would hold a box made larger by them otherwise
+   */
+  const NOT_NUMBERS = {
+    [IMAGE_WIDTH]: '30000',
+    [IMAGE_HEIGHT]: '30000',
+    [IMAGE_ZOOM]: '2',
+    'maplibre-gl-draw:scale': '9',
+  };
+
+  it('take each value as none, for its box and its reach alike', () => {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw, engine } = instance;
+    const plain = {
+      id: 'plain',
+      type: 'Image' as const,
+      geometry: { type: 'Point' as const, coordinates: FROM },
+      // The values the box takes when it reads none (`IMAGE_BOX_DEFAULTS`)
+      properties: {
+        'maplibre-gl-draw:imageFileId': 'file',
+        [IMAGE_WIDTH]: 100,
+        [IMAGE_HEIGHT]: 100,
+        [IMAGE_ZOOM]: 14,
+      },
+    };
+    draw.features.createMany([plain, { ...plain, id: 'strings' }]);
+    // Written as rows, past the checks of the input
+    const strings = draw.features.get('strings') as Feature;
+    const written = rowWrites(instance.store).updateFeature('strings', {
+      properties: { ...strings.properties, ...NOT_NUMBERS },
+    });
+    expect(written).toBe(true);
+    expect(draw.features.get('strings')?.properties[IMAGE_WIDTH]).toBe('30000');
+    draw.sketches.add({
+      id: 'move',
+      edit: { kind: 'transform', target: ['plain', 'strings'], operation: OPERATION },
+    });
+    const { drawnIndex, spatialIndex } = engine.context;
+    const held = (id: string) => spatialIndex.boxOfFeature(draw.features.get(id) as Feature);
+    expect(held('strings'), 'the box of the defaults').toEqual(held('plain'));
+    // The corners drawn of the image of the values taken, probed at each reach
+    const drawn = draw.rendered.get('plain') as Feature;
+    for (const [x, y] of imageCornersOf(drawn)) {
+      for (const reach of PROBES) {
+        expect(drawnIndex.findNear([x, y], reach), `found at ${x}, ${y}, ${reach}`).toContain(
+          'strings',
+        );
+      }
+    }
+  });
+});
+
+describe('the candidates of the shapes as they are drawn, when the inverse does not land', () => {
+  /** A scaling by so little that the inverse of a query does not converge (`inverseRegion`) */
+  const CENTER: [number, number] = [10, 0];
+  const OPERATION: TransformOperation = {
+    kind: 'scale',
+    center: CENTER,
+    eastFactor: 1e-12,
+    northFactor: 1e-12,
+    sizeFactor: 1e-12,
+  };
+  /** The queries: at the center, where every feature is drawn, and away from it */
+  const NO_REGION_QUERIES: readonly BoundingBox[] = [
+    { minX: 10 - 1e-6, minY: -1e-6, maxX: 10 + 1e-6, maxY: 1e-6 },
+    { minX: 11, minY: 1, maxX: 11.5, maxY: 1.5 },
+  ];
+
+  for (const box of NO_REGION_QUERIES) {
+    it(`take every feature named as a candidate: ${JSON.stringify(box)}`, () => {
+      const instance = createCountedInstance();
+      instances.push(instance);
+      const { draw, engine } = instance;
+      const positions = positionsOf('equator');
+      draw.features.createMany(positions.map((position, k) => featureAt(k, position)));
+      const ids = positions.map((_, k) => `f${k}`);
+      draw.sketches.add({
+        id: 'move',
+        edit: { kind: 'transform', target: ids, operation: OPERATION },
+      });
+      // The query has no region written back
+      for (const uniform of [false, true])
+        expect(inverseRegion(OPERATION, box, uniform)).toBeNull();
+      const drawn = ids.map((id) => naiveShapeOf(draw.rendered.get(id) as Feature));
+      const naive = ids.filter((_, k) => hits(drawn[k], box));
+      const candidates = new Set(engine.context.drawnIndex.findInBounds(box));
+      expect(naive.filter((id) => !candidates.has(id))).toEqual([]);
+      // Every feature named, each once, whether drawn in the query or not
+      expect([...candidates].sort()).toEqual([...ids].sort());
+    });
   }
 });
