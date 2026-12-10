@@ -19,7 +19,7 @@ import type { FeatureRowField, GeometryColumn, NewRows, RowValues } from './type
 /** What `validateRowValues` tells of the first value that breaks a rule */
 type RowValuesError = {
   readonly row: number;
-  readonly field: FeatureRowField | 'deleted';
+  readonly field: FeatureRowField | 'deleted' | 'written';
   readonly reason: string;
 } | null;
 
@@ -60,7 +60,11 @@ const MAX_DEPTH = 32;
 const LONE_SURROGATE = 'holds a lone surrogate';
 
 /** The error of one value */
-function error(row: number, field: FeatureRowField | 'deleted', reason: string): RowValuesError {
+function error(
+  row: number,
+  field: FeatureRowField | 'deleted' | 'written',
+  reason: string,
+): RowValuesError {
   return { row, field, reason };
 }
 
@@ -341,6 +345,22 @@ function geometryProblem(geometry: GeometryColumn, row: number, created: boolean
 }
 
 /**
+ * Why marks of the rows each field of a write is written to (`RowValues.written`) are not marks:
+ * not a Map of a `Uint8Array` of one entry per row by a field (null when they are, or are absent)
+ */
+function marksProblem(written: unknown, rows: number): string | null {
+  if (written === undefined) return null;
+  if (!(written instanceof Map)) return 'written is not a Map';
+  for (const [field, mark] of written as Map<unknown, unknown>) {
+    if (typeof field !== 'string') return 'a key of written is not a field';
+    if (!(mark instanceof Uint8Array) || mark.length !== rows) {
+      return `the marks of ${JSON.stringify(field)} are not a Uint8Array of one entry per row`;
+    }
+  }
+  return null;
+}
+
+/**
  * The marks of the rows each field of a write is written to (`RowValues.written`), checked:
  * undefined when every row is written every field
  *
@@ -354,21 +374,10 @@ export function writtenMarksOf(
   written: unknown,
   rows: number,
 ): ReadonlyMap<string, Uint8Array> | undefined {
-  if (written === undefined) return undefined;
-  if (!(written instanceof Map))
-    throw new DrawError('invalidInput', `${what}: written is not a Map`);
-  for (const [field, mark] of written as Map<unknown, unknown>) {
-    if (typeof field !== 'string') {
-      throw new DrawError('invalidInput', `${what}: a key of written is not a field`);
-    }
-    if (!(mark instanceof Uint8Array) || mark.length !== rows) {
-      throw new DrawError(
-        'invalidInput',
-        `${what}: the marks of ${JSON.stringify(field)} are not a Uint8Array of one entry per row`,
-      );
-    }
-  }
-  return written.size > 0 ? (written as ReadonlyMap<string, Uint8Array>) : undefined;
+  const problem = marksProblem(written, rows);
+  if (problem !== null) throw new DrawError('invalidInput', `${what}: ${problem}`);
+  const marks = written as ReadonlyMap<string, Uint8Array> | undefined;
+  return marks !== undefined && marks.size > 0 ? marks : undefined;
 }
 
 /**
@@ -381,15 +390,16 @@ export function writtenMarksOf(
  *
  * @param values - The values, as they would be given to `writeRows` or `createRows`
  * @param valuesPerPosition - The number of values of a position of the layer they go to
- * @returns The first value that breaks a rule: the index of its row in the values, its field and
- *   the reason in English, for logs; or `null` when every value keeps the rules
+ * @returns The first value that breaks a rule: the index of its row in the values, its field
+ *   (`'deleted'` for the deletion; `'written'`, at row 0, for marks that are not marks of the rows)
+ *   and the reason in English, for logs; or `null` when every value keeps the rules
  */
 export function validateRowValues(
   values: RowValues | NewRows,
   valuesPerPosition: 2 | 3 | 4,
 ): {
   readonly row: number;
-  readonly field: FeatureRowField | 'deleted';
+  readonly field: FeatureRowField | 'deleted' | 'written';
   readonly reason: string;
 } | null {
   if (valuesPerPosition !== 2 && valuesPerPosition !== 3 && valuesPerPosition !== 4) {
@@ -452,9 +462,10 @@ export function validateRowValues(
     return error(0, 'deleted', `the deletion is not a Uint8Array of ${count} entries`);
   }
   // The rows each field is written to: a row a field is not written to is not checked
-  const marks = created
-    ? undefined
-    : writtenMarksOf('validateRowValues', (values as RowValues).written, count);
+  const written = created ? undefined : (values as RowValues).written;
+  const marksError = marksProblem(written, count);
+  if (marksError !== null) return error(0, 'written', marksError);
+  const marks = writtenMarksOf('validateRowValues', written, count);
   const fieldMarks = names.map((name) => marks?.get(name));
   const geometryMarks = marks?.get('geometry');
 

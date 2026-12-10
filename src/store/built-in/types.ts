@@ -136,10 +136,13 @@ export interface Store extends StoreView {
    * values before of the write either), and its entry is not read, so it need not be a value of
    * its field. A row not marked `'geometry'` keeps its own geometry, whatever its entry (255
    * included); a row not marked `parent` stays where it is; a row not marked `style:<key>` keeps
-   * that key of its style; a row not marked `'deleted'` keeps its deletion, so a deleted row is
-   * brought back only marked. A field it does not name is written to every row. Every value
-   * written keeps the rule of its field ({@link validateRowValues}). Every row given is in the
-   * change ({@link StoreChange.rows}), one the marks write no field of included.
+   * that key of its style; a row there not marked `'deleted'` stays there. A deleted row given is
+   * brought back only marked `'deleted'` and given 0, or the call throws `notFound`. A field it
+   * does not name is written to every row. Every value written keeps the rule of its field
+   * ({@link validateRowValues}). A row the marks write nothing to (they name every field given,
+   * the geometry and the deletion among them, and mark none for the row) is not written: its
+   * reference is checked as any other, and it is neither in the change ({@link StoreChange.rows})
+   * nor in its values before.
    *
    * A deleted row that a {@link DeletedRowsToken} keeps, and one that values of features keep on
    * the main entry (`FeatureValues`), are found by their ids with `tables.findRow`.
@@ -148,7 +151,8 @@ export interface Store extends StoreView {
    * @returns False when the Store does not take the write (nothing is written)
    * @throws `DrawError` with the code `notFound` when a reference names no row (or a deleted row
    *   that nothing keeps), or `invalidInput` when a field is not one of a row, a value is not one
-   *   of its field, or the rows are in more than one layer; nothing is written then
+   *   of its field, the rows are in more than one layer, or a row is given twice and written
+   *   each time; nothing is written then
    */
   writeRows(values: RowValues): boolean;
   /**

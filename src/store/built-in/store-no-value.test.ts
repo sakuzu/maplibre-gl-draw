@@ -10,8 +10,8 @@
  * - A write that marks the rows its geometry is written to (`RowValues.written`) writes the
  *   geometry of the rows marked alone: a row not marked keeps its own, whatever the values give
  *   it. The write is one write of the tables, the marks given as the rows each field is written to
- *   (`selected`), the shapes made in the dimensions of all the layers the rows marked go to; the
- *   rows are counted once. A row marked moves to a layer of other dimensions with its geometry,
+ *   (`selected`), the shapes made in the dimensions of all the layers the rows marked go to; a row
+ *   the marks write nothing to is left out of it and of the change. A row marked moves to a layer of other dimensions with its geometry,
  *   the values before of such a move written back included. A write the tables refuse writes
  *   nothing and tells no change, a row moved into a layer deleted and created again with other
  *   dimensions included
@@ -165,7 +165,7 @@ describe('a geometry of type 255', () => {
 });
 
 describe('a write that marks the rows its geometry is written to', () => {
-  it('writes the geometry of the rows marked alone, in one write of the tables, counting the rows once', () => {
+  it('writes the geometry of the rows marked alone, in one write of the tables of those rows', () => {
     const { store, writes, changes, ref, counts } = storeOfThree();
     const rows = Int32Array.of(ref('a'), ref('b'), ref('c'));
     const work = workDuring(counts, () => {
@@ -180,15 +180,15 @@ describe('a write that marks the rows its geometry is written to', () => {
       ).toBe(true);
     });
     expect(xsOf(store, [ref('a'), ref('b'), ref('c')])).toEqual([5, 2, 3]);
-    // One write of the tables, which writes the shape of the row marked alone
+    // One write of the tables, of the row marked alone: the rows the marks write nothing to are
+    // left out, and are not in the change
     expect(writes).toHaveLength(1);
-    expect([...writes[0].rows]).toEqual([...rows]);
-    expect(writes[0].selected?.get('geometry')).toEqual(Uint8Array.of(1, 0, 0));
+    expect([...writes[0].rows]).toEqual([ref('a')]);
+    expect(writes[0].selected?.get('geometry')).toEqual(Uint8Array.of(1));
     const told = changes[changes.length - 1].rows?.layers.get('l');
     expect([...(told?.fields ?? [])]).toEqual(['geometry']);
-    // Every row given is in the change, a row the marks write no field of included
-    expect([...(told?.updated ?? [])]).toEqual([...rows]);
-    expect(work.rowsWritten).toBe(3);
+    expect([...(told?.updated ?? [])]).toEqual([ref('a')]);
+    expect(work.rowsWritten).toBe(1);
   });
 
   it('writes every field and the shapes of the rows marked in one write of the tables', () => {

@@ -80,7 +80,7 @@ import {
   releaseToken,
 } from './kept-rows.js';
 import { createRowsFromPagesOf } from './page-writes.js';
-import { tablesValuesOf } from './tables-writes.js';
+import { COLUMN_NAMES, type RowsWrite, tablesValuesOf, writtenRowsOf } from './tables-writes.js';
 import type {
   FeatureRowField,
   GeometryColumn,
@@ -114,9 +114,6 @@ const NEGATIVE_ZERO = Symbol('-0');
 
 /** The start of the fields of the keys of the style */
 const STYLE_KEY_FIELD = 'style:';
-
-/** The fields of a row written under another name in the tables */
-const TABLE_NAMES: ReadonlyMap<string, string> = new Map([['orderKey', 'key']]);
 
 /**
  * Runs a write of the tables, throwing an error of the tables as a `DrawError` of the same code
@@ -418,24 +415,25 @@ export function storeWritesOf(
   };
 
   /**
-   * The fields of values of rows under the names of the columns of the tables: `visible` as the
-   * flag `hidden`, raised for a row that is not visible, and the style `{}` as no style, so that
-   * the style `{}` and no style are one value (a row of no style reads `{}`)
+   * The fields of values of rows under the names of the columns of the tables (`COLUMN_NAMES`):
+   * `visible` as the flag `hidden`, raised for a row that is not visible, and the style `{}` as no
+   * style, so that the style `{}` and no style are one value (a row of no style reads `{}`)
    */
   const tableFieldsOf = (
     fields: ReadonlyMap<FeatureRowField, readonly unknown[]>,
   ): Map<string, readonly unknown[]> => {
     const out = new Map<string, readonly unknown[]>();
     for (const [field, column] of fields) {
+      const name = COLUMN_NAMES.get(field) ?? field;
       if (field === 'visible') {
         const hidden = new Array<unknown>(column.length);
         for (let i = 0; i < column.length; i++) hidden[i] = column[i] === false;
         countWork(counts, 'objectsCreated');
-        out.set('hidden', hidden);
+        out.set(name, hidden);
       } else if (field === 'style') {
-        out.set('style', heldStyles(column, counts));
+        out.set(name, heldStyles(column, counts));
       } else {
-        out.set(TABLE_NAMES.get(field) ?? field, column);
+        out.set(name, column);
       }
     }
     // The values of rows and the map of their fields
@@ -483,28 +481,20 @@ export function storeWritesOf(
    * back are marked as kept or not. The ids of the rows deleted are forgotten once the change has
    * been told, unless something keeps them
    *
+   * @param into - The rows, their values and the rows each field is written to
    * @param layerId - The layer the rows are in (a row written a parent goes to the layer of it)
    * @param created - Whether the rows are new ones (their style is none before the write)
-   * @param marks - The rows each field is written to (`RowValues.written`), when not all
    */
   const writeTables = (
-    rows: Int32Array,
-    fields: ReadonlyMap<FeatureRowField, readonly unknown[]>,
-    geometry: GeometryColumn | undefined,
+    into: RowsWrite,
     layerId: string,
-    deleted: Uint8Array | undefined,
     created: boolean,
     broughtBack?: ReadonlySet<number>,
-    marks?: ReadonlyMap<string, Uint8Array>,
   ): void => {
+    const { rows, fields, geometry, deleted, marks } = into;
     const styleKeys = styleKeysOf(fields);
-    const parents = fields.get('parent');
-    const parentMarks = marks?.get('parent');
-    const dimsOf = (i: number) =>
-      dimensionsOfLayer(
-        document,
-        layerNamed(parentMarks?.[i] === 0 ? undefined : parents?.[i]) ?? layerId,
-      );
+    // The dimensions of the layer a row written a parent goes to (none: it stays in its layer)
+    const dimsOf = (parent: unknown) => dimensionsOfLayer(document, layerNamed(parent) ?? layerId);
     const held = tableFieldsOf(withWholeStyles(rows, fields, styleKeys, created, marks));
     const values = tablesValuesOf(rows, fields, held, geometry, marks, dimsOf, deleted, counts);
     const tablesToken = tablesTokenOf(changes);
@@ -629,7 +619,7 @@ export function storeWritesOf(
           { marks: new Map([['deleted', found]]) },
         );
       try {
-        writeTables(refs, written, geometry as GeometryColumn, layerId, undefined, true);
+        writeTables({ rows: refs, fields: written, geometry }, layerId, true);
       } catch (error) {
         // The ids given new references are taken out again: nothing was created
         let fresh = refs;
@@ -716,13 +706,21 @@ export function storeWritesOf(
       if (isObject(geometry)) {
         valuesPerPosition = geometry.valuesPerPosition;
         const types = geometry.types;
-        // A row the geometry is not written to (not marked) has its own
+        // A row the geometry is not written to (not marked) has its own. The layer a row goes to
+        // is looked up when its parent is not the one of the row before (none: it stays in its own)
         const geometryMarks = marks?.get('geometry');
+        let lastParent: unknown;
+        let target = layer;
+        let expected = positionsOf(document, layer).valuesPerPosition;
         for (let i = 0; i < rows.length; i++) {
           if (!(types instanceof Uint8Array) || types[i] === NO_TYPE) continue;
           if (geometryMarks && geometryMarks[i] === 0) continue;
-          const target = layerNamed(parentOf(i)) ?? layer;
-          const expected = positionsOf(document, target).valuesPerPosition;
+          const parent = parentOf(i);
+          if (parent !== lastParent) {
+            lastParent = parent;
+            target = layerNamed(parent) ?? layer;
+            expected = positionsOf(document, target).valuesPerPosition;
+          }
           if (expected !== valuesPerPosition) {
             invalid(
               `${what}: the geometries have ${valuesPerPosition} values per position, the layer ${JSON.stringify(target)} ${expected}`,
@@ -741,14 +739,17 @@ export function storeWritesOf(
           }
         }
       }
-      // A field of a row the marks leave out is not written: the values before leave it out
+      // A field of a row the marks leave out is not written: the values before leave it out, and
+      // a row the marks write nothing to (`writtenRowsOf`); a write of no row writes nothing
+      const into = writtenRowsOf({ rows, fields, geometry, deleted, marks }, counts);
+      if (into.rows.length === 0) return true;
       readValuesBefore(
         changes,
-        rows,
+        into.rows,
         [...fieldsWritten(fields, geometry), ...(deleted ? (['deleted'] as const) : [])],
-        { marks },
+        { marks: into.marks },
       );
-      writeTables(rows, fields, geometry, layer, deleted, false, broughtBack, marks);
+      writeTables(into, layer, false, broughtBack);
       return true;
     });
 
