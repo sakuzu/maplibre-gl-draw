@@ -856,6 +856,11 @@ describe('the candidates of the shapes as they are drawn, after the features nam
    *   vertex dragged and released while the sketch of an extension shows the features moved whole)
    * - written long inside a transaction: as written long, inside `draw.transact`, and probed there,
    *   before its change is told (an extension that writes, then tests a hit)
+   * - written long in a nested transaction: as written long inside a transaction, in a transaction
+   *   inside another; once the inner one has ended (which tells nothing), probed in a second inner
+   *   one, then in the outer one (counted again once, not when an inner one opens or ends)
+   * - written long in a transaction that throws: as written long inside a transaction, which then
+   *   throws; what it wrote is kept and told, and probed again after it
    * - written long by a listener (of the document, of the Store of the instance, of the event of a
    *   change): while another change is told, the listener queries (the sizes are counted for the
    *   change told), writes the line long, and probes it there, before the change of its write is
@@ -886,6 +891,8 @@ describe('the candidates of the shapes as they are drawn, after the features nam
   const CHANGES = [
     'written long',
     'written long inside a transaction',
+    'written long in a nested transaction',
+    'written long in a transaction that throws',
     'written long by a listener of the document',
     'written long by a listener of the Store of the instance',
     'written long by a listener of the event of a change',
@@ -1074,6 +1081,48 @@ describe('the candidates of the shapes as they are drawn, after the features nam
             draw.features.update('line', { geometry: long.geometry });
             probe();
           });
+          expect(drawnIndex.work.sizesCounted, 'counted once after the write inside').toBe(
+            counted + 1,
+          );
+        } else if (change === 'written long in a nested transaction') {
+          const counted = drawnIndex.work.sizesCounted;
+          let told = 0;
+          const stop = draw.document.subscribe(() => {
+            told += 1;
+          });
+          draw.transact(() => {
+            draw.transact(() => {
+              draw.features.update('line', { geometry: long.geometry });
+            });
+            expect(told, 'not told when the inner transaction ends').toBe(0);
+            draw.transact(() => probe());
+            probe();
+          });
+          stop();
+          expect(told, 'told once the outer transaction ends').toBe(1);
+          expect(drawnIndex.work.sizesCounted, 'counted once after the write inside').toBe(
+            counted + 1,
+          );
+        } else if (change === 'written long in a transaction that throws') {
+          const counted = drawnIndex.work.sizesCounted;
+          let told = 0;
+          const stop = draw.document.subscribe(() => {
+            told += 1;
+          });
+          const thrown = new Error('thrown by the transaction');
+          let caught: unknown = null;
+          try {
+            draw.transact(() => {
+              draw.features.update('line', { geometry: long.geometry });
+              probe();
+              throw thrown;
+            });
+          } catch (error) {
+            caught = error;
+          }
+          stop();
+          if (caught !== thrown) throw caught;
+          expect(told, 'what it wrote told once it has thrown').toBe(1);
           expect(drawnIndex.work.sizesCounted, 'counted once after the write inside').toBe(
             counted + 1,
           );
