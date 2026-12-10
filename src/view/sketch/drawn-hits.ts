@@ -9,12 +9,14 @@
  *
  * Its queries (`findInBounds`, `findNear`, `feature`) are answered from the spatial index of the
  * document, with each feature once in the candidates. What they keep is the sizes of the features
- * of each sketch that moves them (`drawn-bend.ts`): counted once, when the sketch is first queried
- * after it is added, after the rows it names are read again (its target changed), or after the
- * spatial index makes the boxes of the types again (`StoreSpatialIndex.boxEpoch`), and not when its
- * edit alone changes. The rows its target names that a change created or updated since
- * (`TargetRows.since`) are put in their sizes again at each query, as they are then. Besides, the
- * points of the hit on the ground (`shownPoints`) are kept, as they are drawn, until a change.
+ * of each sketch that moves them (`drawn-bend.ts`), valid only for the state of the document they
+ * were counted on: counted at the first query after the sketch is added, after its target changes,
+ * after a change of the document created or updated rows (whichever rows, `Sketches.targetRows`
+ * gives another object then), and after the spatial index makes the boxes of the types again
+ * (`StoreSpatialIndex.boxEpoch`); not when its edit alone changes, nor when it leaves other features
+ * out (they are counted among its target). So a query counts them at most once per change, not per
+ * query. Besides, the points of the hit on the ground (`shownPoints`) are kept, as they are drawn,
+ * until a change.
  *
  * 1. The features the index of the document finds, but those a sketch draws elsewhere, or in
  *    another shape (`DrawnShapes.drawsElsewhereRow`), and those the patch of a sketch hides
@@ -31,11 +33,10 @@
  *    sketch names is a candidate. The edges of a feature are drawn straight between its vertices
  *    moved, and a long one, written back, bends out of the box of the feature: the region is
  *    widened for each size of the features by the bound of that bend (`drawn-bend.ts`). The index
- *    of the document is queried once, in the region widened for the largest size the sketch moves
- *    (those counted, and those of the rows created or updated since), and each feature found is
- *    kept when its box meets the region widened for its own size, as its box is now. Every feature
- *    of a size whose bend has no bound for the query is a candidate (the sizes keep the rows of
- *    each, and the rows created or updated since are read in their sizes as they are now)
+ *    of the document is queried once, in the region widened for the largest size the sketch moves,
+ *    and each feature found is kept when its box meets the region widened for its own size, as its
+ *    box is now. Every feature of a size whose bend has no bound for the query is a candidate (the
+ *    sizes keep the rows of each)
  *
  * The test of a candidate is that of what queries it, on the feature as it is drawn (`feature`).
  * The points of the hit on the ground are read as they are drawn too (`shownPoints`): made once
@@ -307,29 +308,28 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
 
   /**
    * The sizes of the features of each sketch that moves them, by the rows of its target
-   * (`Sketches.targetRows`, the same object until they are read again)
+   * (`Sketches.targetRows`: the same object for one state of the document and one target)
    */
   const sizesKept = new WeakMap<object, Sizes>();
   /** How many times the sizes of a sketch were counted, for the tests */
   const work = { pointsMade: 0, sizesCounted: 0 };
-  /** The sizes of no row, and no row */
+  /** The sizes of no row */
   const noSizes: Sizes = {
     starts: new Int32Array(SIZE_COUNT + 1),
     refs: new Int32Array(0),
     epoch: -1,
   };
-  const noRows: ReadonlySet<number> = new Set();
 
   /**
-   * The rows of the target of a sketch that moves features, by sizes: counted once (no ID read);
-   * and the rows it names that a change created or updated since
+   * The rows of the target of a sketch that moves features, by sizes: counted once for a state of
+   * the document, of its target and of the boxes of the spatial index (no ID read)
    */
-  const sizesOf = (sketch: Sketch): { sizes: Sizes; since: ReadonlySet<number> } => {
+  const sizesOf = (sketch: Sketch): Sizes => {
     const rows = sketches.targetRows(sketch.id);
-    if (!rows) return { sizes: noSizes, since: noRows };
+    if (!rows) return noSizes;
     const epoch = index.boxEpoch;
     const kept = sizesKept.get(rows);
-    if (kept?.epoch === epoch) return { sizes: kept, since: rows.since };
+    if (kept?.epoch === epoch) return kept;
     work.sizesCounted++;
     const { refs } = rows;
     const of = new Uint8Array(refs.length);
@@ -346,7 +346,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     for (let i = 0; i < refs.length; i++) sorted[at[of[i]]++] = refs[i];
     const sizes = { starts, refs: sorted, epoch };
     sizesKept.set(rows, sizes);
-    return { sizes, since: rows.since };
+    return sizes;
   };
 
   /**
@@ -409,7 +409,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
         }
         continue;
       }
-      const { sizes, since } = sizesOf(sketch);
+      const sizes = sizesOf(sketch);
       const widthOf = widthsOf(operation, box, region, uniform === true);
       /** A row of a size whose bend has no bound: a candidate */
       const takeRow = (ref: number): void => {
@@ -429,14 +429,6 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
         }
         for (let i = starts[size]; i < starts[size + 1]; i++)
           if (movesRow(refs[i])) takeRow(refs[i]);
-      }
-      // The rows created or updated since the sizes were counted, in their sizes as they are now:
-      // a box a write made larger widens the query as much, whether the sketch moves the row or not
-      // (asking that reads its ID, and a row it does not move is not taken from the query)
-      for (const ref of since) {
-        const width = widthOf(sizeOfRow(reader, ref, scratch, false));
-        if (!Number.isNaN(width)) widest = Math.max(widest, width);
-        else if (movesRow(ref)) takeRow(ref);
       }
       const { minX, minY, maxX, maxY } = region.box;
       const rects = boxRects([minX - widest, minY - widest], [maxX + widest, maxY + widest]);

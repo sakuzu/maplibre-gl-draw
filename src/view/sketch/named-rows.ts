@@ -4,19 +4,17 @@
 import { RowBits } from '../layer/row-highlights.js';
 
 /**
- * The rows of the target of a sketch, as `Sketches.targetRows` gives them
+ * The rows of the target of a sketch, as `Sketches.targetRows` gives them: one object for one state
+ * of the document, so that what is counted of them is kept by the object
  *
  * @internal
  */
 export interface TargetRows {
-  /** The references of the rows of its target, read once (not written) */
-  readonly refs: Int32Array;
   /**
-   * The rows it names that the changes of the document created or updated since `refs` were read,
-   * by their references: a row whose box a write changed, and a row created with an ID of a target
-   * given by IDs (at most `ROWS_KEPT` of `sketches.ts`)
+   * The references of the rows of its target as the document was when they were read (not written;
+   * those it leaves out among them)
    */
-  readonly since: ReadonlySet<number>;
+  readonly refs: Int32Array;
 }
 
 /**
@@ -31,8 +29,8 @@ export interface TargetRows {
  *   changes of the document created, deleted or brought back since are each said named by the set
  *   or not (`set`), and the rows read so that the features left out name are kept apart, until the
  *   features left out change.
- * - The rows of its target are kept as they were read for the rows named (`targetOf`), with the
- *   rows named that the changes created or updated since (`noteTouched`).
+ * - The rows of its target are read for the document as it is (`targetOf`), and read again once a
+ *   change created or updated rows (`noteChanged`), whichever rows they are.
  *
  * @internal
  */
@@ -61,8 +59,11 @@ export class NamedRows {
    * of the rows read from their set (whose references may be other rows' now)
    */
   readonly #leftSince = new Map<number, boolean>();
-  /** The rows of its target as `targetOf` gives them (null until they are asked) */
-  #target: { readonly refs: Int32Array; readonly since: Set<number> } | null = null;
+  /**
+   * The rows of its target as `targetOf` gives them (null until they are asked, and once a change
+   * created or updated rows)
+   */
+  #target: TargetRows | null = null;
 
   /**
    * @param rows - The references of the rows of a target given by IDs (not written), or whether a
@@ -121,32 +122,35 @@ export class NamedRows {
   }
 
   /**
-   * The rows of its target, read once: those read from the set of a target given by IDs, or those
-   * `read` gives for a set of rows; and the rows it names that the changes created or updated since
-   * (`noteTouched`). The same object until more rows than `most` of `noteTouched` were noted
+   * The rows of its target, read for the document as it is: those `read` gives for a set of rows;
+   * for a target given by IDs, those read from its set, and those created or brought back since
+   * that it names (`set`; at most `ROWS_KEPT` of `sketches.ts`), a row deleted since among them.
+   * The same object until a change created or updated rows (`noteChanged`)
    */
   targetOf(read: () => Int32Array): TargetRows {
-    this.#target ??= { refs: this.refs ?? read(), since: new Set() };
+    this.#target ??= { refs: this.refs ? this.#namedSince(this.refs) : read() };
     return this.#target;
   }
 
-  /**
-   * Notes the rows a change created or updated that it names, once the rows of its target were
-   * asked (the rows created are to be said named or not first, `set`): past `most` rows, the rows
-   * of its target are read again when they are next asked (another object)
-   */
-  noteTouched(touched: readonly Int32Array[], most: number): void {
-    const target = this.#target;
-    if (!target) return;
-    for (const refs of touched) {
-      for (let i = 0; i < refs.length; i++) if (this.has(refs[i])) target.since.add(refs[i]);
-    }
-    if (target.since.size > most) this.#target = null;
+  /** The references read from the set of a target given by IDs, and those it names since */
+  #namedSince(refs: Int32Array): Int32Array {
+    const rows = this.#rows as RowBits;
+    const added: number[] = [];
+    for (const [ref, named] of this.#since) if (named && !rows.has(ref)) added.push(ref);
+    if (added.length === 0) return refs;
+    const out = new Int32Array(refs.length + added.length);
+    out.set(refs);
+    out.set(added, refs.length);
+    return out;
   }
 
-  /** Whether the rows of its target were asked (`targetOf`) */
-  get targetRead(): boolean {
-    return this.#target !== null;
+  /**
+   * Notes a change that created or updated rows, whichever rows they are: the rows of its target
+   * are read again when they are next asked (another object), so that nothing counted of them
+   * outlives the state of the document it was counted on
+   */
+  noteChanged(): void {
+    this.#target = null;
   }
 
   static #bitsOf(
