@@ -794,14 +794,17 @@ export interface StoreChange {
    * origin are two entries. A call is listed only when every row it created is there when the
    * transaction ends, holding the values the call wrote: a call one of whose rows the transaction
    * wrote, deleted, or deleted and created again is not listed, and those of its rows that are
-   * there are told as created rows like any other. So the rows of a listed origin are all listed
-   * as created in `rows`, as the call made them, and a consumer may stand for them with the origin
-   * and tell the other rows created one by one. A call that created no row, or was given no origin, is not listed; nor is
-   * a call made before a `clear` of the transaction. Each part of an operation (`hasMoreParts`)
-   * lists the calls of its own transaction, and a write of a later part does not take back an
-   * origin told. The origins are told here only: the Store keeps none on the rows nor on the
-   * pages, does not tell them again when it merges the pages, and leaves them out of
-   * `previousValues`, so a change written back from those has none. Left out when there is none.
+   * there are told as created rows like any other. So the rows of a listed origin are all listed as
+   * created in `rows`, as the call made them, and a consumer may stand for them with the origin and
+   * tell the other rows created one by one. The change does not say which of the rows created were
+   * the call's: the caller tells them by what it put in the origin (their ids, for example). In a
+   * change with `reset`, those rows may also be listed as deleted, as `reset` says. A call that
+   * created no row, or was given no origin, is not listed; nor is a call made before a `clear` of
+   * the transaction. Each part of an operation (`hasMoreParts`) lists the calls of its own
+   * transaction, and a write of a later part does not take back an origin told. The origins are
+   * told here only: the Store keeps none on the rows nor on the pages, does not tell them again
+   * when it merges the pages, and leaves them out of `previousValues`, so a change written back
+   * from those has none. Left out when there is none.
    */
   origins?: readonly unknown[];
   /**

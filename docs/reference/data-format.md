@@ -432,8 +432,11 @@ serialize it with `JSON.stringify` and store it as `application/json`.
 `version` follows semantic versioning. The current version is `4.0.0`.
 
 - A minor version only adds fields. Data of an older minor version loads as
-  it is. Data of a newer minor version loads with a warning on the console,
-  and the fields it adds are kept but not interpreted
+  it is. Data of a newer minor version than the last one the library knows
+  of its major loads with a warning on the console, and the fields it adds
+  are kept but not interpreted. This holds for every major version the
+  library reads: `2.x` (newer than `2.0.0`), `3.x` (newer than `3.0.0`) and
+  `4.x` (newer than `4.0.0`)
 - Version `4.0.0` lets a feature have the geometry `null` (see
   [Features without a geometry](#features-without-a-geometry)). A reader of
   `3.x` (the library 2.x) cannot read such a feature and refuses the whole
@@ -441,8 +444,7 @@ serialize it with `JSON.stringify` and store it as `application/json`.
   `4.0.0` by its version instead. Every document is written as `4.0.0`,
   whether it holds a feature without a geometry or not
 - Data of version `3.x` loads as it is: it holds no feature without a
-  geometry. Data of a newer minor version than `3.0.0` loads with the
-  warning of a newer minor version, as one of `4` does
+  geometry
 - Data of version `2.x` is upgraded to `4.0.0` when it is loaded: a
   `coordinates` array becomes the `geometry` of the type, the values of the
   library in `properties` get their prefix, the `order` of a layer becomes

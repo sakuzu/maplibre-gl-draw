@@ -7,8 +7,9 @@
  * Each step takes data of one major version to the next, and the steps run in a chain until
  * the data reaches the version this library writes. A step only renames and moves fields; it
  * checks nothing, and leaves a value it does not understand as it is, so that the validation
- * that follows reports it. Data of a major version without a step is returned as it is, and
- * the validation rejects its version.
+ * that follows reports it. Data of a major version this library does not read is returned as it
+ * is, and the validation rejects its version. Data of a newer minor version than the last this
+ * library knows of its major is warned of before it is upgraded.
  */
 
 import { DRAW_PROPERTY_NAMES, drawPropertyKey } from '../../../shared/properties.js';
@@ -47,7 +48,7 @@ function majorOf(version: unknown): number | null {
  * @param version - the version of the data
  * @param known - the last version of the same major this library knows
  */
-export function warnNewerMinor(version: unknown, known: string): void {
+function warnNewerMinor(version: unknown, known: string): void {
   const read = majorMinorOf(version);
   const last = majorMinorOf(known);
   if (!read || !last || read[0] !== last[0] || read[1] <= last[1]) return;
@@ -150,39 +151,51 @@ function upgradeFeature(feature: Json): Json {
 
 /**
  * 3.x to 4.0.0: a feature may have the geometry `null` (a feature without a geometry); data of 3.x
- * has none, so only its version changes. Data of a newer minor version than 3.0.0 is warned of, as
- * one of 4 is (the fields it adds are kept)
+ * has none, so only its version changes
  */
 function upgradeFrom3(data: Json): Json {
-  warnNewerMinor(data.version, '3.0.0');
   return { ...data, version: '4.0.0' };
 }
 
-/** The step that takes data of each major version to the next */
-const UPGRADES: ReadonlyMap<number, (data: Json) => Json> = new Map([
-  [2, upgradeFrom2],
-  [3, upgradeFrom3],
+/** A major version of the data this library reads */
+interface NativeMajor {
+  /** The last version of the major this library knows; a newer minor version is warned of */
+  readonly last: string;
+  /** The step that takes data of the major to the next, absent for the major this library writes */
+  readonly step?: (data: Json) => Json;
+}
+
+/** The major versions of the data this library reads, by their number */
+const NATIVE_MAJORS: ReadonlyMap<number, NativeMajor> = new Map<number, NativeMajor>([
+  [2, { last: '2.0.0', step: upgradeFrom2 }],
+  [3, { last: '3.0.0', step: upgradeFrom3 }],
+  [4, { last: NATIVE_VERSION }],
 ]);
 
-/** The oldest major version of the data this library reads (by the steps up from it) */
-export const OLDEST_NATIVE_MAJOR = Math.min(...UPGRADES.keys());
+/** The major versions of the data this library reads, as the error of a version names them */
+export const NATIVE_MAJORS_READ = `${Math.min(...NATIVE_MAJORS.keys())}.x to ${Math.max(
+  ...NATIVE_MAJORS.keys(),
+)}.x`;
 
 /**
- * Upgrades native data of an earlier major version to the version this library writes
+ * Upgrades native data of an earlier major version to the version this library writes, warning
+ * on the console when the data is of a newer minor version than the last this library knows of
+ * its major
  *
  * @param data - the data as it was read
  * @returns the upgraded data, or the data as it is when it is of the current major version,
- *   of a version without an upgrade, or not an object
+ *   of a major version this library does not read, or not an object
  */
 export function upgradeNativeData(data: unknown): unknown {
   if (!isRecord(data)) return data;
-  const current = majorOf(NATIVE_VERSION);
   let result: Json = data;
-  for (let major = majorOf(result.version); major !== null && major !== current; ) {
-    const step = UPGRADES.get(major);
-    if (!step) break;
-    result = step(result);
-    major = majorOf(result.version);
+  for (let major = majorOf(result.version); major !== null; major = majorOf(result.version)) {
+    const known = NATIVE_MAJORS.get(major);
+    if (!known) break;
+    // A step writes the first version of the next major, so the data is warned of once
+    warnNewerMinor(result.version, known.last);
+    if (!known.step) break;
+    result = known.step(result);
   }
   return result;
 }

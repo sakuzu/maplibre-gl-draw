@@ -17,7 +17,7 @@ import { NATIVE_VERSION } from './constants.js';
 import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
 import { describeGeometryProblem } from './geometry-validation.js';
-import { OLDEST_NATIVE_MAJOR, warnNewerMinor } from './native-upgrade.js';
+import { NATIVE_MAJORS_READ } from './native-upgrade.js';
 import { sanitizeFeatureStyle } from './style-validation.js';
 
 function fail(message: string): never {
@@ -79,8 +79,8 @@ function parseVersion(value: string): [number, number, number] | null {
  *
  * Another major version is rejected, because it can change the meaning of any field (data of an
  * older one this library reads was upgraded before, see `native-upgrade.ts`). A newer
- * minor version only adds fields, so it is read with a warning: the fields it adds are kept
- * as they are but not interpreted.
+ * minor version only adds fields, so it is read: the upgrade warned of it, and the fields it
+ * adds are kept as they are but not interpreted.
  */
 function validateVersion(version: unknown): void {
   if (typeof version !== 'string') fail('version is not a string');
@@ -88,11 +88,8 @@ function validateVersion(version: unknown): void {
   if (!parsed) fail(`version "${version}" is not a semantic version`);
   const [supportedMajor] = parseVersion(NATIVE_VERSION) as [number, number, number];
   if (parsed[0] !== supportedMajor) {
-    fail(
-      `version ${version} is not supported (this library reads ${OLDEST_NATIVE_MAJOR}.x to ${supportedMajor}.x)`,
-    );
+    fail(`version ${version} is not supported (this library reads ${NATIVE_MAJORS_READ})`);
   }
-  warnNewerMinor(version, NATIVE_VERSION);
 }
 
 /**
