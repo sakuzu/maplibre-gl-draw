@@ -4,15 +4,17 @@
 import { RowBits } from '../layer/row-highlights.js';
 
 /**
- * The rows of the target of a sketch, as `Sketches.targetRows` gives them: one object for one state
- * of the document, so that what is counted of them is kept by the object
+ * The rows of the target of a sketch, as `Sketches.targetRows` gives them: one object until a change
+ * told creates or updates rows, so that what is counted of them is kept by the object
  *
  * @internal
  */
 export interface TargetRows {
   /**
-   * The references of the rows of its target as the document was when they were read (not written;
-   * those it leaves out among them)
+   * The references of the rows of its target (not written; those it leaves out among them): for a
+   * set of rows, its rows when they were read; for a target given by IDs, the rows read from its
+   * set when the rows it names were read, but those deleted since, with the rows created or brought
+   * back since that it names, as the changes told until they were read say
    */
   readonly refs: Int32Array;
 }
@@ -29,8 +31,8 @@ export interface TargetRows {
  *   changes of the document created, deleted or brought back since are each said named by the set
  *   or not (`set`), and the rows read so that the features left out name are kept apart, until the
  *   features left out change.
- * - The rows of its target are read for the document as it is (`targetOf`), and read again once a
- *   change created or updated rows (`noteChanged`), whichever rows they are.
+ * - The rows of its target are read for the document as the changes told say (`targetOf`), and
+ *   read again once a change created or updated rows (`noteChanged`), whichever rows they are.
  *
  * @internal
  */
@@ -122,10 +124,11 @@ export class NamedRows {
   }
 
   /**
-   * The rows of its target, read for the document as it is: those `read` gives for a set of rows;
-   * for a target given by IDs, those read from its set, and those created or brought back since
-   * that it names (`set`; at most `ROWS_KEPT` of `sketches.ts`), a row deleted since among them.
-   * The same object until a change created or updated rows (`noteChanged`)
+   * The rows of its target, for the document as the changes told say: those `read` gives for a set
+   * of rows; for a target given by IDs, those read from its set but those deleted since (or given
+   * to a feature it does not name), and those created or brought back since that it names (`set`;
+   * at most `ROWS_KEPT` of `sketches.ts`). The same object until a change created or updated rows
+   * (`noteChanged`)
    */
   targetOf(read: () => Int32Array): TargetRows {
     this.#target ??= { refs: this.refs ? this.#namedSince(this.refs) : read() };
@@ -166,7 +169,7 @@ export class NamedRows {
   /**
    * Notes a change that created or updated rows, whichever rows they are: the rows of its target
    * are read again when they are next asked (another object), so that nothing counted of them
-   * outlives the state of the document it was counted on
+   * outlives a change told after it was counted
    */
   noteChanged(): void {
     this.#target = null;

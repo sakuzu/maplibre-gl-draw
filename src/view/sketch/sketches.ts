@@ -1307,10 +1307,14 @@ export class Sketches {
    * The references of the rows of the target of a sketch, for the document as it is, without an ID
    * read: for a target given by IDs, those read for the rows it names (`namesRow`) and those
    * created or brought back since that it names (read by their IDs, as `namesRow` reads them); the
-   * rows of its set for a set of rows. The features it leaves out are among them, so that other
-   * features left out change nothing of them. The same object, however its edit changes, until its
-   * target changes, a change of the document creates or updates rows (whichever rows they are), or
-   * a change replaces the document (null for no sketch of this ID)
+   * rows of its set for a set of rows. The rows read for a target given by IDs that a change
+   * deleted since, or gave to a feature its IDs do not name, are left out of a new object. The
+   * features it leaves out are among them, so that other features left out change nothing of them.
+   * The same object, however its edit changes, until its target changes, a change of the document
+   * creates or updates rows (whichever rows they are), a change replaces the document, or, for a
+   * target given by IDs, more rows than `ROWS_KEPT` are kept of the changes for it or wait to be
+   * read (its rows are read again from its set then). A change made but not told yet (inside a
+   * transaction of the instance) gives no other object (null for no sketch of this ID)
    */
   targetRows(id: string): TargetRows | null {
     const entry = this.#entryOf(id);

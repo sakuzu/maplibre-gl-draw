@@ -9,14 +9,15 @@
  *
  * Its queries (`findInBounds`, `findNear`, `feature`) are answered from the spatial index of the
  * document, with each feature once in the candidates. What they keep is the sizes of the features
- * of each sketch that moves them (`drawn-bend.ts`), valid only for the state of the document they
- * were counted on: counted at the first query after the sketch is added, after its target changes,
- * after a change of the document created or updated rows (whichever rows, `Sketches.targetRows`
- * gives another object then), and after the spatial index makes the boxes of the types again
+ * of each sketch that moves them (`drawn-bend.ts`), until the next change of the document is told:
+ * counted at the first query after the sketch is added, after its target changes, after a change of
+ * the document created or updated rows (whichever rows, `Sketches.targetRows` gives another object
+ * then), and after the spatial index makes the boxes of the types again
  * (`StoreSpatialIndex.boxEpoch`); not when its edit alone changes, nor when it leaves other features
- * out (they are counted among its target). So a query counts them at most once per change, not per
- * query. Besides, the points of the hit on the ground (`shownPoints`) are kept, as they are drawn,
- * until a change.
+ * out (they are counted among its target), nor for a change that only deletes rows. So a query
+ * counts them at most once per change, not per query. Inside a transaction of the instance, whose
+ * change is told only once it ends, they are counted at each query and not kept. Besides, the
+ * points of the hit on the ground (`shownPoints`) are kept, as they are drawn, until a change.
  *
  * 1. The features the index of the document finds, but those a sketch draws elsewhere, or in
  *    another shape (`DrawnShapes.drawsElsewhereRow`), and those the patch of a sketch hides
@@ -306,7 +307,8 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
 
   /**
    * The sizes of the features of each sketch that moves them, by the rows of its target
-   * (`Sketches.targetRows`: the same object for one state of the document and one target)
+   * (`Sketches.targetRows`: the same object for one target until a change told creates or
+   * updates rows)
    */
   const sizesKept = new WeakMap<object, Sizes>();
   /** How many times the sizes of a sketch were counted, for the tests */

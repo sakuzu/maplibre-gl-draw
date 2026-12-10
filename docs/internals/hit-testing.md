@@ -496,38 +496,57 @@ box meets the region widened for its own size. Every feature of a size
 whose bend has no bound (beyond 60 degrees from the center of a scaling,
 beyond 87 degrees of latitude) is a candidate.
 
-The sizes hold only for the state of the document they were counted on.
-They are counted at the first query after the sketch is added, after its
-target changes, after a change of the document creates or updates rows
-(whichever rows, and whatever it wrote, since the change does not tell
-which writes change a box), and after the spatial index makes the boxes
-of the types again (the tile size set, a calculator registered, an
-invalidation). So a row written much longer while the sketch is shown
-(such as a vertex dragged and released while the sketch moves the
-feature whole), a feature created with an ID of a target given by IDs,
-before or after the rows the sketch names were first read, and a row
-written while the sketch left it out (`exceptIds`) are each in the size
-of their box as it is now. A change that only deletes rows leaves them
-(a row deleted only widens the query), and so does the edit alone
-changing. The features a sketch leaves out are counted among its target,
-so other features left out change nothing of the sizes. The sizes are
-counted lazily, at most once per change and not per query: about 15 to
-20 ms at 100,000 targets. Without the rows of a built-in Store, which no
-instance uses, every target is a candidate, and each query reads the ID
-of every target.
+The sizes are kept until the next change of the document is told, and
+counted again after it. They are counted at the first query after the
+sketch is added, after its target changes, after a change of the document
+creates or updates rows (whichever rows, and whatever it wrote, since the
+change does not tell which writes change a box), and after the spatial
+index makes the boxes of the types again (the tile size set, a calculator
+registered, an invalidation). So a row written much longer while the
+sketch is shown (such as a vertex dragged and released while the sketch
+moves the feature whole), written from outside the instance, or taken
+back long by an undo, a feature created with an ID of a target given by
+IDs, before or after the rows the sketch names were first read, or on
+the reference of a target deleted, and a row written while the sketch
+left it out (`exceptIds`) are each in the size of their box as it is now.
+The sizes are counted lazily, at most once per change and not per query:
+about 15 to 20 ms at 100,000 targets.
+
+Inside a transaction of the instance (`draw.transact`), what it wrote is
+in the document, but its change is told only once the outermost
+transaction ends. There the sizes are counted at each query and not kept,
+so a query after a write in the transaction finds the feature as it is
+drawn. That costs a count per query while the transaction is open (about
+13 to 16 ms at 100,000 targets, against about 0.4 ms for a query outside
+one). A transaction opened on the Store directly is not seen by the
+instance until the Store tells its change: the features read through the
+instance are still those before it until then.
+
+A change that only deletes rows does not count the sizes again, and
+neither does the edit alone changing. A row deleted is still in the sizes
+until the next count, which only widens the query. The next count leaves
+out the rows of a target given by IDs deleted since its rows were read
+(or taken by a feature its IDs do not name), so a query does not walk
+them; one brought back, or taken by a feature named, is told as created
+or updated, and is counted again. The features a sketch leaves out are
+counted among its target, so other features left out, or a feature named
+again with no write, change nothing of the sizes. Without the rows of a
+built-in Store, which no instance uses, every target is a candidate, and
+each query reads the ID of every target.
 
 So a feature a sketch moved into the query is found, and one it moved
 out is not, at a cost that follows the features near the query and not
-the number the sketch moves. The points hit on the ground are read as
-they are drawn too (`shownPoints`). They are made once for each change
-of the sketches, of the locks of what they name, and of the points the
-document shows, and kept. Making them copies the positions once, moves
-the points of one move together in one computation, and reads the locks
-of the points sketched at once. It reads the ID of a point only when a
-patch or vertices placed name it, or when its type asks for the feature
-to give its fields (an override of a built-in type that declares fields
-and takes some features, under a scaling whose factors differ). With no
-sketch shown, every query returns what the spatial index returns.
+the number the sketch moves (outside a transaction of the instance). The
+points hit on the ground are read as they are drawn too (`shownPoints`).
+They are made once for each change of the sketches, of the locks of what
+they name, and of the points the document shows, and kept. Making them
+copies the positions once, moves the points of one move together in one
+computation, and reads the locks of the points sketched at once. It reads
+the ID of a point only when a patch or vertices placed name it, or when
+its type asks for the feature to give its fields (an override of a
+built-in type that declares fields and takes some features, under a
+scaling whose factors differ). With no sketch shown, every query returns
+what the spatial index returns.
 
 ### Bounding boxes
 
