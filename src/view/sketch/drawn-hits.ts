@@ -18,8 +18,8 @@
  * counts them at most once per change, not per query. While the instance wrote what is not told
  * yet (inside a transaction of the instance, whose change is told only once it ends, or after a
  * write made while a change is told), they are counted again at the first query after each write
- * of the instance the Store applied. Besides, the points of the hit on the ground (`shownPoints`)
- * are kept, as they are drawn, until a change.
+ * of the instance the Store applied (any write, of rows or not). Besides, the points of the hit
+ * on the ground (`shownPoints`) are kept, as they are drawn, until a change.
  *
  * 1. The features the index of the document finds, but those a sketch draws elsewhere, or in
  *    another shape (`DrawnShapes.drawsElsewhereRow`), and those the patch of a sketch hides

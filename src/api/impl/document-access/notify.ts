@@ -425,8 +425,9 @@ export function createNotify(
   const toTell: StoreChange[] = [];
 
   /**
-   * How many writes of the Store the instance had applied when the last of its writes told was
-   * told: a transaction of the instance opened then starts what is not told (see `writesUntold`)
+   * How many writes of the Store the instance had applied when an outermost transaction of the
+   * instance last opened with every earlier write told (none queued): what it writes from there is
+   * not told until its change is (see `writesUntold`)
    */
   let toldMark = 0;
 
