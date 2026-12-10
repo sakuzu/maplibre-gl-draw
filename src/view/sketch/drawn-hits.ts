@@ -54,6 +54,7 @@ import { IMAGE_BOX_DEFAULTS } from '../../shared/utils/feature-bbox.js';
 import { type DrawnRows, drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import type {
   DocumentBoxes,
+  DocumentOperations,
   DocumentPlaces,
   DocumentReads,
   DocumentTables,
@@ -130,11 +131,13 @@ export interface DrawnIndexDeps {
   >;
   /**
    * The reads of the document: its features, its points shown, its rows and their locks (read at
-   * once for many rows)
+   * once for many rows), and whether a transaction of the instance is under way (its change not
+   * told yet)
    */
   readonly document: Pick<DocumentReads, 'getFeature'> &
     Pick<DocumentBoxes, 'listShownPoints'> &
     Pick<DocumentPlaces, 'layerRunsOf' | 'lockedRowsOf'> &
+    Pick<DocumentOperations, 'inTransaction'> &
     DocumentTables;
   /** The fields of the features, by their types (whether they keep their shape) */
   readonly fieldsOf: FieldsResolver;
@@ -317,13 +320,17 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
 
   /**
    * The rows of the target of a sketch that moves features, by sizes: counted once for a state of
-   * the document, of its target and of the boxes of the spatial index (no ID read)
+   * the document, of its target and of the boxes of the spatial index (no ID read). Inside a
+   * transaction of the instance they are counted at each query and not kept: what it wrote is in
+   * the document, but its change, which gives another object of the rows of the target, is told
+   * only once the transaction ends
    */
   const sizesOf = (sketch: Sketch): Sizes => {
     const rows = sketches.targetRows(sketch.id);
     if (!rows) return noSizes;
     const epoch = index.boxEpoch;
-    const kept = sizesKept.get(rows);
+    const keep = !document.inTransaction();
+    const kept = keep ? sizesKept.get(rows) : undefined;
     if (kept?.epoch === epoch) return kept;
     work.sizesCounted++;
     const { refs } = rows;
@@ -340,7 +347,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     const at = starts.slice(0, SIZE_COUNT);
     for (let i = 0; i < refs.length; i++) sorted[at[of[i]]++] = refs[i];
     const sizes = { starts, refs: sorted, epoch };
-    sizesKept.set(rows, sizes);
+    if (keep) sizesKept.set(rows, sizes);
     return sizes;
   };
 
@@ -393,6 +400,8 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
       seen.add(id);
       out.push(id);
     };
+    /** The sizes, asked once for the query (counted at each query inside a transaction) */
+    let sizesNow: Sizes | null = null;
     for (const uniform of variantsOf(operation)) {
       const region = inverseRegion(operation, box, uniform === true);
       if (!region) {
@@ -404,7 +413,8 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
         }
         continue;
       }
-      const sizes = sizesOf(sketch);
+      sizesNow ??= sizesOf(sketch);
+      const sizes = sizesNow;
       const widthOf = widthsOf(operation, box, region, uniform === true);
       /** A row of a size whose bend has no bound: a candidate */
       const takeRow = (ref: number): void => {

@@ -700,6 +700,12 @@ export interface DocumentOperations {
    */
   currentSource(): UpdateSource | undefined;
   /**
+   * Whether a transaction of the instance is under way: what it wrote is in the document, and its
+   * change is not told yet (it is told once the outermost transaction ends). A transaction made on
+   * the Store directly is not one
+   */
+  inTransaction(): boolean;
+  /**
    * Sets the function called before a write of this client writes the row of a feature (a write
    * of its values, its deletion, or a move; not its creation), with the ID of the feature, or
    * takes it back (null). `applyEditFirst` calls the same function, before a write reads the
