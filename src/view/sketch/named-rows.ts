@@ -132,16 +132,35 @@ export class NamedRows {
     return this.#target;
   }
 
-  /** The references read from the set of a target given by IDs, and those it names since */
+  /**
+   * The references read from the set of a target given by IDs that its set still names, and those
+   * it names since: a row read that a change deleted since, or gave to a feature the set does not
+   * name, is left out (it moves nothing; brought back, or taken by a feature named, it is told as
+   * created or updated, which reads the rows again). The work is that of `#since`, and of the
+   * references read when one is left out
+   */
   #namedSince(refs: Int32Array): Int32Array {
     const rows = this.#rows as RowBits;
+    const since = this.#since;
     const added: number[] = [];
-    for (const [ref, named] of this.#since) if (named && !rows.has(ref)) added.push(ref);
-    if (added.length === 0) return refs;
+    let gone = 0;
+    for (const [ref, named] of since) {
+      if (!rows.has(ref)) {
+        if (named) added.push(ref);
+      } else if (!named) gone++;
+    }
+    if (added.length === 0 && gone === 0) return refs;
     const out = new Int32Array(refs.length + added.length);
-    out.set(refs);
-    out.set(added, refs.length);
-    return out;
+    let at = 0;
+    if (gone === 0) {
+      out.set(refs);
+      at = refs.length;
+    } else {
+      for (let i = 0; i < refs.length; i++) if (since.get(refs[i]) !== false) out[at++] = refs[i];
+    }
+    out.set(added, at);
+    at += added.length;
+    return at === out.length ? out : out.slice(0, at);
   }
 
   /**
