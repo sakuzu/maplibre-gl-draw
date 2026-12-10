@@ -302,7 +302,11 @@ describe('the work after a row is written in place', () => {
   it('is none for a style or an attribute of the lines and the areas', () => {
     const instance = instanceOf();
     const { draw } = instance;
-    const ids = selectMany(instance, featuresOf(['LineString', 'Polygon']));
+    // A row of a style, so that the page holds the column of the styles a style is written to in
+    // place (a page of no style has none, and a style written to it puts the row in the delta)
+    const features: object[] = featuresOf(['LineString', 'Polygon']);
+    features[0] = { ...features[0], style: { strokeWidth: 1 } };
+    const ids = selectMany(instance, features);
     const { renderer } = drawFrame(instance);
     expect(heldBy(renderer).size).toBeGreaterThan(0);
     for (const id of [ids[500], ids[501]]) {

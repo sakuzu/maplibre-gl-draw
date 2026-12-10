@@ -173,7 +173,9 @@ export interface Store extends StoreView {
    * Values with `written` ({@link RowValues.written}) write a field to the rows marked only: the
    * caller gives, for the other rows, the value the row has now, so that a Store that does not
    * read the marks writes the same value again, and one that reads them leaves the field of
-   * those rows unwritten (it is not in the values before of the write either).
+   * those rows unwritten (it is not in the values before of the write either). A Store that reads
+   * the marks of the geometry neither reads the geometry of a row not marked from the values nor
+   * writes it: the row keeps its own, whatever its entry of `geometry` (255 included).
    *
    * A deleted row that a {@link DeletedRowsToken} keeps, and one that values of features keep on
    * the main entry (`FeatureValues`), are found by their ids with `tables.findRow`.
@@ -530,7 +532,8 @@ export interface RowValues {
    * is named `'geometry'` and the deletion `'deleted'`. A field the change wrote of every row has
    * no entry, and the value of a row it did not write a field of is the value the row had,
    * which a caller that writes the change back leaves as it is. Given to `writeRows`, it tells
-   * the rows each field is written to (see `writeRows`). Absent from values read from the rows.
+   * the rows each field is written to (see `writeRows`): a row not marked `'geometry'` keeps its
+   * geometry. Absent from values read from the rows.
    */
   readonly written?: ReadonlyMap<FeatureRowField | 'deleted', Uint8Array>;
 }
@@ -545,7 +548,10 @@ export interface RowValues {
  * three arrays of starts.
  */
 export interface GeometryColumn {
-  /** The type of the geometry of each row, as its index in {@link GEOMETRY_TYPES}; 255 for none */
+  /**
+   * The type of the geometry of each row, as its index in {@link GEOMETRY_TYPES}; 255 for none: a
+   * row read without a geometry has 255, and a row written 255 has its geometry taken off
+   */
   readonly types: Uint8Array;
   /**
    * The positions of every row, one after the other, `valuesPerPosition` numbers each: the
@@ -790,18 +796,19 @@ export interface StoreChange {
    */
   rows?: RowsChange;
   /**
-   * The values the rows had before the transaction, by the id of the layer they are in (as
-   * `rows` lists them), so that the geometries of one layer have one number of values per
-   * position: for every field the transaction wrote (`parent` and `orderKey` included, and the
-   * keys of the style written), with `deleted` for the rows it deleted or brought back. A row
+   * The values the rows had before the transaction, by the id of the layer they are in (as `rows`
+   * lists them), so that the geometries of one layer have one number of values per position: for
+   * every field the transaction wrote (`parent` and `orderKey` included, and the keys of the style
+   * written), with `deleted` for the rows it deleted or brought back. A row that had no geometry
+   * has 255 (written back, its geometry is taken off), and a row that had no style has `{}`. A row
    * created by the transaction has none. In a change with `reset`, the rows taken out have every
-   * field they had (their geometry, their type, their place, their flags, every attribute and
-   * every key of their style): they cannot be read from the tables once they are taken out. When
-   * the transaction wrote a field of some of the rows only, `written` of the values tells which
-   * (a Store that leaves it out says that every row was written every field, and a change
-   * written back then overwrites what the other rows got since). Every field given to a write
-   * made to the Store directly is written, a value equal to the one the row had included. Only
-   * for a listener that asked for them, for this source ({@link SubscribeOptions.previousValues}).
+   * field they had (their geometry, their type, their place, their flags, every attribute and every
+   * key of their style): they cannot be read from the tables once they are taken out. When the
+   * transaction wrote a field of some of the rows only, `written` of the values tells which (a
+   * Store that leaves it out says that every row was written every field, and a change written back
+   * then overwrites what the other rows got since). Every field given to a write made to the Store
+   * directly is written, a value equal to the one the row had included. Only for a listener that
+   * asked for them, for this source ({@link SubscribeOptions.previousValues}).
    */
   previousValues?: ReadonlyMap<string, RowValues>;
   /**

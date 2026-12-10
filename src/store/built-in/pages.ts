@@ -48,7 +48,13 @@ import type {
   RowPageWorker,
   RowSpatialIndexing,
 } from './types.js';
-import { isPlainObject, isWellFormed, jsonProblem, styleProblem } from './validate.js';
+import {
+  isEmptyStyle,
+  isPlainObject,
+  isWellFormed,
+  jsonProblem,
+  styleProblem,
+} from './validate.js';
 
 /**
  * A page as the builder makes it: a page of the tables, with the ids of the groups its rows name
@@ -346,7 +352,8 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
         values: {
           type,
           geometry: shape,
-          style,
+          // The style {} is no style in the tables
+          style: isEmptyStyle(style) ? undefined : style,
           properties: properties === undefined ? undefined : definedAttributes(properties),
           hidden: visible === false,
           locked: locked === true,

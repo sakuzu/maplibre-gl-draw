@@ -18,6 +18,7 @@
  *
  * A key of the style (`style:<key>`) is read from the style of the row, the one object the rows of
  * the same style share in the tables: its value there, or undefined when it does not hold the key.
+ * The style `{}` is held as no style in the tables, and a row there of no style reads `{}`.
  *
  * An error of the tables is thrown as a `DrawError` of the same code.
  *
@@ -56,6 +57,9 @@ const PROPERTY_FIELD = 'properties:';
 
 /** The start of the fields of the keys of the style */
 const STYLE_KEY_FIELD = 'style:';
+
+/** The style a row of no style in the tables reads (the style `{}`) */
+const NO_STYLE: Readonly<FeatureStyle> = Object.freeze({});
 
 /** The number of references read at a time to leave the deleted rows out */
 const ROW_BATCH = 1024;
@@ -231,6 +235,14 @@ export function readRowValues(
         field,
         styleKeyOf(found.fields.get('style') ?? [], field.slice(STYLE_KEY_FIELD.length)),
       );
+    } else if (field === 'style') {
+      // A row there (it has a parent) of no style has the style {}
+      const styles = (found.fields.get('style') ?? []) as unknown[];
+      const parentsRead = found.fields.get('parent') ?? [];
+      for (let i = 0; i < styles.length; i++) {
+        if (styles[i] === undefined && parentsRead[i] !== undefined) styles[i] = NO_STYLE;
+      }
+      out.set(field, styles);
     } else {
       out.set(field, found.fields.get(PLAIN_FIELDS.get(field) ?? field) ?? []);
     }
@@ -415,7 +427,7 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
         read(() => {
           const row = readRow(ref, ['style']);
           if (row.layerId !== layerId) return undefined;
-          return row.values.fields.get('style')?.[0] as Readonly<FeatureStyle> | undefined;
+          return (row.values.fields.get('style')?.[0] ?? NO_STYLE) as Readonly<FeatureStyle>;
         }),
       listRowRefs: (start, count) => read(() => listRowRefs(view, start, count)),
       listItemRefs: (start, count): ItemRefs =>

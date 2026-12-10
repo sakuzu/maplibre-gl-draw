@@ -9,7 +9,9 @@
  *
  * The rows are walked twice, to count and then to copy, into arrays made once at their sizes: one
  * form per type of geometry the rows have, whatever their number. Nothing is made per row. The
- * geometries have been checked (`validate.ts`).
+ * geometries have been checked (`validate.ts`). A row of type 255 has no geometry: it is written
+ * without a shape (form -1), which takes its shape off. A write of the geometries of some rows
+ * only picks those rows, and the others are not walked.
  *
  * @internal
  */
@@ -64,19 +66,23 @@ function countIn(
 /**
  * The geometries of rows as the tables take them
  *
- * @param geometry - The geometries, one per row (a row of type 255 has its shape left as it is)
+ * @param geometry - The geometries, one per row (a row of type 255 has none: its shape is taken
+ *   off)
  * @param dimensions - The dimensions of the table the rows are written to
  * @param counts - The numbers the objects made are counted in
+ * @param picked - The rows of `geometry` the values are of, in their order (every row when
+ *   omitted)
  * @internal
  */
 export function shapeValuesOf(
   geometry: GeometryColumn,
   dimensions: 'xy' | 'xyz' | 'xym' | 'xyzm',
   counts: WorkCounts,
+  picked?: Int32Array,
 ): ShapeValues {
   const { types, coordinates, partStarts, ringStarts, positionStarts } = geometry;
   const n = geometry.valuesPerPosition;
-  const rows = types.length;
+  const rows = picked ? picked.length : types.length;
   const formIndex = new Int16Array(rows).fill(-1);
   const formRow = new Int32Array(rows);
   // The arrays of the forms of each row, the list of the counts of the forms
@@ -85,7 +91,8 @@ export function shapeValuesOf(
   // The first walk counts the rows, the entries of each level and the points of each form
   const formCounts: Array<FormCount | undefined> = [];
   for (let row = 0; row < rows; row++) {
-    const type = types[row];
+    const source = picked ? picked[row] : row;
+    const type = types[source];
     if (type === NO_TYPE) continue;
     let count = formCounts[type];
     if (!count) {
@@ -95,8 +102,8 @@ export function shapeValuesOf(
     }
     formRow[row] = count.rows;
     count.rows++;
-    const firstPart = partStarts[row];
-    const lastPart = partStarts[row + 1];
+    const firstPart = partStarts[source];
+    const lastPart = partStarts[source + 1];
     const levels = LEVELS[type];
     for (let l = 0; l < levels.length; l++) {
       count.entries[l] += countIn(geometry, firstPart, lastPart, levels[l]);
@@ -141,14 +148,15 @@ export function shapeValuesOf(
 
   // The second walk copies the offsets and the points of each row
   for (let row = 0; row < rows; row++) {
-    const type = types[row];
+    const source = picked ? picked[row] : row;
+    const type = types[source];
     if (type === NO_TYPE) continue;
     const index = formOf[type];
     formIndex[row] = index;
     const form = forms[index];
     const place = at[index];
-    const firstPart = partStarts[row];
-    const lastPart = partStarts[row + 1];
+    const firstPart = partStarts[source];
+    const lastPart = partStarts[source + 1];
     const levels = LEVELS[type];
     // The offsets: an entry for the row on level 0, and for each part or ring of the row on the
     // levels after it, with the number of what the level counts in it

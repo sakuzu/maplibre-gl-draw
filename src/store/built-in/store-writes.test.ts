@@ -435,8 +435,9 @@ describe.each(STORES)('%s', (_name, make) => {
       expect(values.fields.get('visible')).toEqual([false, true]);
       expect(values.fields.get('style')).toEqual([{ fillColor: '#f00' }, {}]);
       expect(values.fields.get('properties:name')).toEqual(['P2', undefined]);
-      // A row given no geometry (255) keeps its own
-      expect([...(values.geometry?.coordinates ?? [])].slice(0, 4)).toEqual([9, 9, 3, 3]);
+      // A row given no geometry (255) has its own taken off
+      expect([...(values.geometry?.coordinates ?? [])]).toEqual([9, 9]);
+      expect(values.geometry?.types[1]).toBe(255);
       // Into another layer, and into a group
       expect(store.writeRows(valuesOf([p], [['parent', ['b']]]))).toBe(true);
       expect(store.tables.get('b')?.getRowType(p)).toBe('Point');

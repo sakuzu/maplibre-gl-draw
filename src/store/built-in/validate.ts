@@ -111,6 +111,17 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 const THE_STYLE: Readonly<Record<string, never>> = Object.freeze({});
 
 /**
+ * Whether a style is the style `{}`, an object of no key, which the tables hold as no style
+ *
+ * @internal
+ */
+export function isEmptyStyle(style: unknown): boolean {
+  if (typeof style !== 'object' || style === null) return false;
+  for (const _ in style) return false;
+  return true;
+}
+
+/**
  * Why a style is not one (null when it is): a plain object whose values are values JSON holds, as
  * those of an attribute, the style nested at most 32 deep with itself, every key well-formed
  *

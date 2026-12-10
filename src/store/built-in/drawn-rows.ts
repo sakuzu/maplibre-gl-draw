@@ -148,7 +148,10 @@ export interface DrawnRows {
   notDrawn(group: RowGroup, row: number): boolean;
   /** The type of a row */
   typeOf(group: RowGroup, row: number): string;
-  /** The number of the style of a row (the rows of one style share it) */
+  /**
+   * The number of the style of a row (the rows of one style share it; -1 for a row of no style,
+   * the style `{}`)
+   */
   styleNumberOf(group: RowGroup, row: number): number;
   /** The style of a number (undefined for a number of no style) */
   styleOf(number: number): Readonly<FeatureStyle> | undefined;
@@ -348,9 +351,10 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
     table: (layerId) => pages.rowTable(layerId),
     notDrawn: (group, row) => (group.state[row] & NOT_DRAWN) !== 0,
     typeOf,
+    // The number 0 of the tables is no style, the style {} (-1 here)
     styleNumberOf: (group, row) => {
       const column = group.data.wholes[STYLE_AT] as PageDictionary | null;
-      return column ? column.indexes[row] : -1;
+      return column && column.indexes[row] !== 0 ? column.indexes[row] : -1;
     },
     styleOf: (number) => (number < 0 ? undefined : pages.styles.get(number)),
     styleEpochOf: (number) => (number < 0 ? 0 : pages.styles.epochOf(number)),

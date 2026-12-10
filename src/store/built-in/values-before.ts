@@ -15,12 +15,15 @@
  *
  * The values are held as the columns they are read in: the geometries as the columns of their
  * positions (`GeometryColumn`), never an object per row. A transaction of one write gives the
- * values that write read as they are.
+ * values that write read as they are. A row that had no geometry has the type 255, which written
+ * back takes off the geometry the transaction gave it, and a row of no style has the style `{}`.
  *
  * Each read keeps the fields its write wrote, with the rows of each when the write marks them
  * (`RowValues.written`): the values before tell, by field, the rows the transaction wrote it of
  * (`written`, an entry only for a field some rows were not written; the geometry is `'geometry'`
  * and the deletion `'deleted'`). A read again for a field a later write brought wrote nothing.
+ * Written back, the rows not marked `'geometry'` keep the geometry they have (`tables-writes.ts`),
+ * whatever the values give them.
  *
  * @internal
  */
