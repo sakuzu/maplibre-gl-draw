@@ -619,12 +619,15 @@ describe('the sizes of the features a sketch moves', () => {
    * two queries away:
    * - the tile size set: the sizes are counted again, with no change told
    * - a write inside a transaction: the sizes are counted again for the write, its change not told
-   * - a transaction with no write: the sizes kept hold
+   * - a transaction with no write: the sizes kept hold (not counted again)
+   * - the tile size set in a transaction with no write: the sizes are counted again, with no write
+   *   and no change told
    */
   const AFTER_DELETED = [
     'the tile size set',
     'a write inside a transaction',
     'a transaction with no write',
+    'the tile size set in a transaction with no write',
   ] as const;
 
   for (const target of TARGETS) {
@@ -696,6 +699,7 @@ describe('the sizes of the features a sketch moves', () => {
       const asked = vi.spyOn(sketches, 'atRow');
       scene.away();
       const before = asked.mock.calls.length;
+      expect(before, 'the rows asked by a query away').toBe(0);
       // Most of the target deleted at once, then one write: the sizes are counted again
       scene.draw.transact(() => {
         for (const { id } of scene.made.slice(0, 900)) scene.draw.features.delete(id);
@@ -717,6 +721,7 @@ describe('the sizes of the features a sketch moves', () => {
         const asked = vi.spyOn(sketches, 'atRow');
         scene.away();
         const before = asked.mock.calls.length;
+        expect(before, 'the rows asked by a query away').toBe(0);
         scene.draw.transact(() => {
           for (const { id } of scene.made.slice(0, 900)) scene.draw.features.delete(id);
         });
@@ -735,6 +740,8 @@ describe('the sizes of the features a sketch moves', () => {
           scene.draw.transact(() => {
             if (after === 'a write inside a transaction')
               scene.draw.features.update(scene.made[999].id, { properties: { note: 1 } });
+            if (after === 'the tile size set in a transaction with no write')
+              scene.engine.context.spatialIndex.setTileSize(256);
             twoAway();
           });
         }
