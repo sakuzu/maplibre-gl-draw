@@ -16,6 +16,16 @@ import { deepFreeze } from './deep-freeze.js';
 import { getCircleRadius, getCreatedZoom, getImageProperties } from './property.js';
 
 /**
+ * What the box of an Image takes when its row holds no number for a value (a value of another
+ * type is read as none, `getDrawProperty`): its width and its height in pixels (0 too), the zoom
+ * it was made at, its scale. The index of the shapes as they are drawn reads the same
+ * (`view/sketch/drawn-hits.ts`), so that the reach it puts an image in holds its box
+ *
+ * @internal
+ */
+export const IMAGE_BOX_DEFAULTS = deepFreeze({ pixels: 100, zoom: 14, scale: 1 });
+
+/**
  * Computes the bounding box of a feature
  *
  * For an Image, the size at createdZoom is converted into geographic coordinates
@@ -30,12 +40,12 @@ function computeBoundingBox(feature: Feature, tileSize: number): BoundingBox {
     const [lng, lat] = coord;
     const props = getImageProperties(feature);
 
-    const imageWidth = props.imageWidth || 100;
-    const imageHeight = props.imageHeight || 100;
-    const scale = props.scale ?? 1;
-    // createdZoom defaults to 14 when missing. getImageProperties().createdZoom returns 0 when
+    const imageWidth = props.imageWidth || IMAGE_BOX_DEFAULTS.pixels;
+    const imageHeight = props.imageHeight || IMAGE_BOX_DEFAULTS.pixels;
+    const scale = props.scale ?? IMAGE_BOX_DEFAULTS.scale;
+    // createdZoom defaults when missing. getImageProperties().createdZoom returns 0 when
     // missing, so ?? does not work; therefore getCreatedZoom(number|undefined) is used.
-    const createdZoom = getCreatedZoom(feature) ?? 14;
+    const createdZoom = getCreatedZoom(feature) ?? IMAGE_BOX_DEFAULTS.zoom;
     const rotation = props.rotation ?? 0;
 
     const displayWidth = imageWidth * scale;

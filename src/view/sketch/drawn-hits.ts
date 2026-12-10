@@ -50,6 +50,7 @@ import { drawPropertyKey } from '../../shared/properties.js';
 import type { FieldsReader, FieldsResolver } from '../../shared/transform-fields.js';
 import { boxRects } from '../../shared/utils/box-rects.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
+import { IMAGE_BOX_DEFAULTS } from '../../shared/utils/feature-bbox.js';
 import { type DrawnRows, drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import type {
   DocumentBoxes,
@@ -180,13 +181,6 @@ const IMAGE_WIDTH_KEY = drawPropertyKey('imageWidth');
 const IMAGE_HEIGHT_KEY = drawPropertyKey('imageHeight');
 const IMAGE_SCALE_KEY = drawPropertyKey('scale');
 const IMAGE_ZOOM_KEY = drawPropertyKey('createdZoom');
-/**
- * The size of an image in pixels, its zoom and its scale, when its row holds none, as its box takes
- * them (`shared/utils/feature-bbox.ts`)
- */
-const IMAGE_PIXELS = 100;
-const IMAGE_ZOOM = 14;
-const IMAGE_SCALE = 1;
 
 /**
  * The rows of the target of a sketch that moves features, by the sizes of their features
@@ -257,7 +251,8 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
   /**
    * How far the box of the image of a row may reach from its position, in degrees of longitude
    * (`imageSizeOf`): half its width and its height in pixels added, times its scale, at the zoom it
-   * was made at, read from its row (no ID read)
+   * was made at, read from its row (no ID read). A value the row holds no number for is read as its
+   * box reads it (`IMAGE_BOX_DEFAULTS`)
    */
   const imageReachOf = (
     reader: DrawnRows,
@@ -265,10 +260,10 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     row: number,
   ) => {
     const number = (key: string) => reader.numberOf(group, row, key);
-    const width = number(IMAGE_WIDTH_KEY) || IMAGE_PIXELS;
-    const height = number(IMAGE_HEIGHT_KEY) || IMAGE_PIXELS;
-    const scale = Math.abs(number(IMAGE_SCALE_KEY) ?? IMAGE_SCALE);
-    const zoom = number(IMAGE_ZOOM_KEY) ?? IMAGE_ZOOM;
+    const width = number(IMAGE_WIDTH_KEY) || IMAGE_BOX_DEFAULTS.pixels;
+    const height = number(IMAGE_HEIGHT_KEY) || IMAGE_BOX_DEFAULTS.pixels;
+    const scale = Math.abs(number(IMAGE_SCALE_KEY) ?? IMAGE_BOX_DEFAULTS.scale);
+    const zoom = number(IMAGE_ZOOM_KEY) ?? IMAGE_BOX_DEFAULTS.zoom;
     const pixels = ((Math.abs(width) + Math.abs(height)) / 2) * scale;
     return pixelsToDegreesLng(pixels, 0, zoom, index.tileSize);
   };
