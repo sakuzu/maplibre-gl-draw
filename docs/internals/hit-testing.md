@@ -515,29 +515,55 @@ about 15 to 20 ms at 100,000 targets.
 
 Inside a transaction of the instance (`draw.transact`), what it wrote is
 in the document, but its change is told only once the outermost
-transaction ends. There the sizes are counted at each query and not kept,
-so a query after a write in the transaction finds the feature as it is
-drawn. That costs a count per query while the transaction is open (about
-13 to 16 ms at 100,000 targets, against about 0.4 ms for a query outside
-one). A transaction opened on the Store directly is not seen by the
-instance until the Store tells its change: the features read through the
-instance are still those before it until then.
+transaction ends. A write made by a listener while another change is told
+is the same: its change waits until that change has reached every
+listener. While such writes are not told, the sizes are counted again at
+the first query after each write of the instance the Store applied, and
+kept for the queries after it with no write between them. So a query
+after a write in the transaction, or after a write of the listener, finds
+a feature the write changed where it is drawn, and a query with no write
+since the last count, or since the last change told, costs as much as one
+outside a transaction (about 0.4 ms at 100,000 targets, against about 15
+to 20 ms for a count).
+
+A feature created inside a transaction of the instance with an ID that a
+sketch given by IDs names, or brought back there with `features.restore`,
+is not named by the sketch until the change is told: its row is read from
+the change. Until the transaction ends, hit tests and reads of the drawn
+index find it where the document holds it, while `draw.rendered.get`
+already gives it moved. No frame is drawn inside a transaction, so only
+the reads in that transaction see the gap.
+
+A write made to the Store directly, not through the instance (in a
+transaction opened on the Store, even one the instance also writes in),
+is not seen by the instance until the Store tells its change: the
+features read through the instance (`features.get`, `rendered.get`) are
+still those before it until then, and the sizes are not counted again for
+it. The writes the instance makes in such a transaction are counted as
+writes not told. The hit tests read the spatial index of the document,
+which answers the Store as it is, so during such a transaction they may
+disagree with the features read through the instance, sketched or not
+(a feature no sketch moves is found where the write put it, while
+`features.get` still gives it where it was).
 
 A change that only deletes rows does not count the sizes again, and
 neither does the edit alone changing. A row deleted is still in the sizes
-until the next count, which only widens the query. The next count leaves
-out the rows of a target given by IDs deleted since its rows were read
-(or taken by a feature its IDs do not name), so a query does not walk
-them; one brought back, or taken by a feature named, is told as created
-or updated, and is counted again. The features a sketch leaves out are
-counted among its target, so other features left out, or a feature named
-again with no write, change nothing of the sizes. Without the rows of a
-built-in Store, which no instance uses, every target is a candidate, and
-each query reads the ID of every target.
+until the next count, which only widens the query. The next count, for
+whatever reason it counts (a change told, the boxes made again, a write
+not told yet), reads the rows of the target again when a change deleted
+rows since they were read: the rows deleted are left out (and, for a
+target given by IDs, those taken by a feature its IDs do not name), so a
+query does not walk them; one brought back, or taken by a feature named,
+is told as created or updated, and is counted again. The features a
+sketch leaves out are counted among its target, so other features left
+out, or a feature named again with no write, change nothing of the
+sizes. Without the rows of a built-in Store, which no instance uses,
+every target is a candidate, and each query reads the ID of every target.
 
 So a feature a sketch moved into the query is found, and one it moved
 out is not, at a cost that follows the features near the query and not
-the number the sketch moves (outside a transaction of the instance). The
+the number the sketch moves (and, while writes are not told, a count per
+write of the instance followed by a query). The
 points hit on the ground are read as they are drawn too (`shownPoints`).
 They are made once for each change of the sketches, of the locks of what
 they name, and of the points the document shows, and kept. Making them
