@@ -1067,8 +1067,9 @@ describe('the candidates of the shapes as they are drawn, of an image whose valu
   const FROM: [number, number] = [20, 60];
   const OPERATION: TransformOperation = { kind: 'translate', from: FROM, to: [20, 25] };
   /**
-   * The values of an image written as strings (as a sync may bring them): each read as none, by
-   * its box and by the reach it is put in, which would hold a box made larger by them otherwise
+   * The values of an image written as strings (as a write from outside the instance may bring
+   * them): each read as none, by its box and by the reach it is put in, which would hold a box made
+   * larger by them otherwise
    */
   const NOT_NUMBERS = {
     [IMAGE_WIDTH]: '30000',
