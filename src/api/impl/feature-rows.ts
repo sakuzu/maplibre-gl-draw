@@ -10,6 +10,7 @@
  */
 
 import type { Geometry, Position } from 'geojson';
+import { sameValue } from '../../shared/utils/same-value.js';
 import type { FeatureRowField, GeometryColumn, RowValues } from '../../store/built-in/types.js';
 import { GEOMETRY_TYPES } from '../../store/built-in/types.js';
 import type { Feature, FeatureStyle } from '../../store/types.js';
@@ -241,25 +242,6 @@ export function newRowFields(
     }
   });
   return fields;
-}
-
-/** Whether two values read from JSON are the same, key by key */
-export function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) {
-    const other = b as unknown[];
-    return a.length === other.length && a.every((value, i) => sameValue(value, other[i]));
-  }
-  const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  if (ka.length !== kb.length) return false;
-  return ka.every(
-    (key) =>
-      Object.getOwnPropertyDescriptor(b, key) !== undefined &&
-      sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
-  );
 }
 
 /**

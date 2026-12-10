@@ -393,9 +393,9 @@ export interface DrawEvents {
    * or the last one it gave when it gives none there). Until the part that writes a feature
    * arrives, the feature is drawn where the drag left it (the sketch of the drag is marked
    * `isBeingWritten`), so nothing jumps back. A drag that writes nothing (cancelled, a drag of a
-   * handle that never gave a patch, or a drag of vertices let go of without moving) makes no change
-   * of that operation, and neither does a write that is refused; `drag.written` tells when the
-   * write of a drag let go of is over, whatever it did
+   * handle that never gave a patch, or a drag of vertices (not of a midpoint handle) let go of
+   * without moving) makes no change of that operation, and neither does a write that is refused;
+   * `drag.written` tells when the write of a drag let go of is over, whatever it did
    */
   'drag.ended': {
     kind: 'feature' | 'vertex' | 'handle';
@@ -409,9 +409,10 @@ export interface DrawEvents {
   /**
    * The write of a drag let go of is over (see `drag.ended`): told once for each drag that
    * `drag.ended` told as not cancelled, after the last change of its operation has arrived (a drag
-   * of vertices or of a handle writes at once, and its changes arrive before it), or as soon as the
-   * write is refused or writes nothing. Whether anything was written is not told. The sketch of the
-   * drag (see {@link SketchesCollection}) is removed before it fires. A drag cancelled tells none
+   * of vertices, or of a handle that gives a patch, writes at once, and its changes arrive before
+   * it), or as soon as the write is refused or writes nothing. Whether anything was written is not
+   * told. The sketch of the drag (see {@link SketchesCollection}) is removed before it fires. A
+   * drag cancelled tells none
    */
   'drag.written': {
     kind: 'feature' | 'vertex' | 'handle';

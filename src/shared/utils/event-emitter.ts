@@ -117,9 +117,9 @@ export interface EngineSignals {
     cancelled: boolean;
   };
   /**
-   * The write of a drag let go of is over: after the last change of its operation, or at once
-   * when it ended at once, was refused or wrote nothing (see `drag.written` of the events of the
-   * instance). A drag given up tells none
+   * The write of a drag let go of is over: after the last change of its operation, at once when it
+   * ended at once, or as soon as it was refused or wrote nothing (see `drag.written` of the events
+   * of the instance). A drag given up tells none
    */
   'drag.written': DragSignal;
 }

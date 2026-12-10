@@ -34,6 +34,7 @@
  */
 
 import type { BulkRowWork } from '../../operations/bulk-work.js';
+import { sameValue } from '../../shared/utils/same-value.js';
 import {
   compareRings,
   followVertexDiff,
@@ -51,7 +52,6 @@ import type { InstanceDocument } from '../../store/document-access.js';
 import { DrawError } from '../errors.js';
 import type { EditCounts, RestoreOptions } from '../features.js';
 import type { BulkEdits } from './bulk-edits.js';
-import { sameValue } from './feature-rows.js';
 import {
   GEOMETRY_VERTICES,
   GEOMETRY_WHOLE,

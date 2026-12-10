@@ -23,6 +23,7 @@ import { haversineDistanceMeters, initialBearingDegrees } from '../../../geometr
 import { drawProperties } from '../../../shared/properties.js';
 import type { DragState } from '../../../shared/types/model.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
+import { sameValue } from '../../../shared/utils/same-value.js';
 import type { Coordinate, Feature } from '../../../store/types.js';
 import type { AuxiliaryHandleProvider, HandleGrip } from '../../../view/ui/auxiliary-handles.js';
 import type { EngineModeContext } from '../../handler.js';
@@ -89,7 +90,7 @@ export class HandleDrag implements SketchDrag {
   release(event?: DragNormalizedEvent): boolean {
     if (event) this.#last = event;
     const patch = this.#patchAt(this.#last);
-    if (!patch || isSameValue(patch, this.#shown.patch)) return false;
+    if (!patch || sameValue(patch, this.#shown.patch)) return false;
     return this.#show(patch);
   }
 
@@ -135,24 +136,6 @@ export class HandleDrag implements SketchDrag {
     if (patch) this.deps.patches.check(feature, patch);
     return patch;
   }
-}
-
-/** Whether two values of a patch are the same, key by key (the values of a patch are JSON) */
-function isSameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) {
-    const other = b as unknown[];
-    return a.length === other.length && a.every((value, i) => isSameValue(value, other[i]));
-  }
-  const ka = Object.keys(a);
-  if (ka.length !== Object.keys(b).length) return false;
-  return ka.every(
-    (key) =>
-      Object.hasOwn(b, key) &&
-      isSameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
-  );
 }
 
 /**

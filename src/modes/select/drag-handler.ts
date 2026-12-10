@@ -25,19 +25,19 @@
  * it, writes it when it was let go of, and calls the end of the part last, whatever throws.
  *
  * No drag writes while it goes on. A drag of a vertex or of a handle of a feature has the bulk edit
- * being written applied first to the feature when it starts, before it reads where the feature
- * is (that write is the edit's). The handler shows each with a sketch of the instance (the
- * features are drawn where the drag puts them, in their place), takes the number of the operation
- * that writes it when it starts, and announces it: drag.started, drag.changed each time what the
- * drag shows changes, then, when it is let go of, drag.ended; it then marks the sketch as being
- * written and writes it once, as the operation it took (a move, a resize and a rotation as
+ * being written applied first to the feature when it starts, before it reads where the feature is
+ * (that write is the edit's). The handler shows each with a sketch of the instance (the features
+ * are drawn where the drag puts them, in their place), takes the number of the operation that
+ * writes it when it starts, and announces it: drag.started, drag.changed each time what the drag
+ * shows changes, then, when it is let go of, drag.ended; it then marks the sketch as being written
+ * and writes it once, as the operation it took (a move, a resize and a rotation as
  * `features.translate`, `scale` and `rotate` do, after the bulk edits started before it; the
  * vertices of a drag of vertices on the geometry each feature has then; the patch a handle drew as
  * `features.update` does). The sketch goes once the last change of that operation has arrived (at
- * once when the write ended at once, was refused or wrote nothing), and drag.written tells it
- * then; the part is told the drag ended after the write. Given up (Escape, a change of mode,
- * read-only, nothing left of what it moves), the sketch goes, nothing is written, drag.ended says
- * it was cancelled, and no drag.written follows.
+ * once when the write ended at once, as soon as it was refused or wrote nothing), and drag.written
+ * tells it then; the part is told the drag ended after the write. Given up (Escape, a change of
+ * mode, read-only, nothing left of what it moves), the sketch goes, nothing is written, drag.ended
+ * says it was cancelled, and no drag.written follows.
  *
  * drag.changed is told for each move of the pointer that changes the drag, once when a drag shows
  * a shape of its own from the start (the vertex a midpoint adds), once where the pointer is let go

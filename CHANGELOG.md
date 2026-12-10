@@ -13,7 +13,7 @@ features, groups, files and layers without writing it.
 
 - The event `drag.written` tells that the write of a drag of the select
   mode let go of is over: once for each drag `drag.ended` told not
-  cancelled, after the last change of its operation, or at once when the
+  cancelled, after the last change of its operation, or as soon as the
   write is refused or writes nothing. The sketch of the drag is gone by
   then. A drag cancelled tells none.
 - `DrawOptions.generateId`, given only when the instance is created,

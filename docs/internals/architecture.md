@@ -419,8 +419,8 @@ updates a derived structure by hand.
      rotate and scale for the selection; the vertices placed for a drag of
      vertices; the patch as features.update for a handle); the sketch goes
      with the last change of that operation (at once when the write ended
-     at once, was refused or wrote nothing), and signals the end of the
-     write (drag.written)
+     at once, as soon as it was refused or wrote nothing), and signals the
+     end of the write (drag.written)
 5. On an abort that does not go through dragend:
      the sketch goes, nothing is written; signals the end (drag.ended,
      cancelled), and no drag.written

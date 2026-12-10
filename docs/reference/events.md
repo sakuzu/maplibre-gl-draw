@@ -251,7 +251,7 @@ the pointer, and `drag.ended` when it ends, before the write. The write
 arrives after `drag.ended`, as the operation `operationId` (in parts for
 many features), so a listener groups its changes by that number.
 `drag.written` fires once the write is over: after the last change of
-that operation, or at once when the write is refused or writes nothing.
+that operation, or as soon as the write is refused or writes nothing.
 The sketch of the drag is gone by then.
 
 - `kind` is `feature` for moving features, `vertex` for moving or adding a

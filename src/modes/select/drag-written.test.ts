@@ -174,6 +174,23 @@ describe('drag.written', () => {
     expect(scene.store.getFeature('sq')?.geometry).toEqual(square('sq', 0, 0).geometry);
   });
 
+  it('comes once when the write throws, with the sketch gone', () => {
+    const scene = createDragScene([square('sq', 0, 0)]);
+    scene.context.transforms = {
+      start: () => {
+        throw new Error('the write');
+      },
+      rotationCenterOf: () => undefined,
+    };
+    const log = watch(scene);
+
+    scene.grab({ type: 'move' } as HandleHitResult, [5, 5], ['sq']);
+    scene.handler.updateDrag(dragEventAt(6, 6, [5, 5]));
+
+    expect(() => scene.handler.endDrag(scene.context)).toThrow('the write');
+    expect(log).toEqual(['drag.started', 'drag.changed', 'drag.ended', 'drag.written']);
+  });
+
   it('comes after the change a drag of a handle writes at once', async () => {
     const scene = createDragScene([LINE]);
     provideGrip(scene);
