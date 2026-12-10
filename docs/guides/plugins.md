@@ -213,7 +213,8 @@ drag, the Delete key, a load, another plugin, or a Store you supplied.
   once, when it is released
 - `drag.started`, `drag.changed` and `drag.ended` follow every drag of
   the select mode (a move, a resize, a rotation, a drag of vertices or
-  of a handle); its write arrives after `drag.ended`
+  of a handle); its write arrives after `drag.ended`, and `drag.written`
+  tells when the write is over
 - A listener cannot stop or rewrite a change. To keep a change from
   happening, lock the feature or the layer, or make the drawing
   read-only ([read-only](read-only.md))

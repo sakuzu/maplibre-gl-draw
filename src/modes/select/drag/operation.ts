@@ -161,8 +161,10 @@ export interface SketchDrag {
   /**
    * Follows the pointer let go of, before it is written: a drag of a handle asks its patch once
    * more there
+   *
+   * @returns Whether what it shows changed (a patch other than the one it showed)
    */
-  release?(event?: DragNormalizedEvent): void;
+  release?(event?: DragNormalizedEvent): boolean;
   /** What it shows now */
   shown(): DragShown;
   /**

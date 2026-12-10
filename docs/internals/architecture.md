@@ -412,14 +412,18 @@ updates a derived structure by hand.
      puts the sketch of the drag (nothing is written);
      signals the move (drag.changed)
 4. On dragend:
+     a handle asks its patch once more, and signals the move
+     (drag.changed) when the patch changed;
      signals the end (drag.ended); marks the sketch as being written;
      writes once, as the operation taken at the start (features.translate,
      rotate and scale for the selection; the vertices placed for a drag of
      vertices; the patch as features.update for a handle); the sketch goes
-     with the last change of that operation
+     with the last change of that operation (at once when the write ended
+     at once, was refused or wrote nothing), and signals the end of the
+     write (drag.written)
 5. On an abort that does not go through dragend:
      the sketch goes, nothing is written; signals the end (drag.ended,
-     cancelled)
+     cancelled), and no drag.written
 ```
 
 A drag of a handle that belongs to no feature (`globalHandles`) announces
@@ -639,8 +643,9 @@ with `on` of its context, and the names carry no prefix
   `dataset.click` and `map.click` from the InputRouter, the datasets that
   come and go, `layerStack.change` from the CustomLayer, `image.request`
   from the image mode, `load.error` when the image of an Image feature
-  fails to decode, and `drag.started`, `drag.changed` and `drag.ended` from
-  the drag of select mode. `connectEngineEvents` passes them on as events.
+  fails to decode, and `drag.started`, `drag.changed`, `drag.ended` and
+  `drag.written` from the drag of select mode. `connectEngineEvents`
+  passes them on as events.
 
 The full list of events, their payloads and their order is in
 [events.md](../reference/events.md).
@@ -918,8 +923,8 @@ the plugin adds.
 
 The events a plugin subscribes to are the events of the instance: they
 follow the Store, so they see every write whatever made it, and
-`drag.started`, `drag.changed` and `drag.ended` come from the drag of
-select mode. There
+`drag.started`, `drag.changed`, `drag.ended` and `drag.written` come from
+the drag of select mode. There
 are no "before" hooks: a listener cannot veto or rewrite a write.
 `draw.transact(fn)` wraps `fn` in `store.transact`, so several writes
 become one notification and one `document.changed`.

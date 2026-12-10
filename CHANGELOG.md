@@ -11,6 +11,11 @@ features, groups, files and layers without writing it.
 
 ### Added in 2.3.0
 
+- The event `drag.written` tells that the write of a drag of the select
+  mode let go of is over: once for each drag `drag.ended` told not
+  cancelled, after the last change of its operation, or at once when the
+  write is refused or writes nothing. The sketch of the drag is gone by
+  then. A drag cancelled tells none.
 - `DrawOptions.generateId`, given only when the instance is created,
   makes the ID of everything the library creates instead of the built-in
   ULIDs: features drawn or created without an ID, groups, layers, the
@@ -80,6 +85,9 @@ features, groups, files and layers without writing it.
 
 ### Fixed in 2.3.0
 
+- A drag of a handle whose patch changes where the pointer is released
+  fires one more `drag.changed` there, with that patch, before
+  `drag.ended`, as the declaration of `drag.changed` says.
 - An embedded image that has to be scaled down and that the browser
   cannot decode rejects a GeoJSON load or a load of a document of the
   library with a `DrawError` (`invalid-input`) instead of the error of

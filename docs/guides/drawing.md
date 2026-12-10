@@ -216,7 +216,7 @@ What each part does when it is dragged:
 - Every drag is one change: nothing is written while it lasts (the
   features are drawn where it puts them), and the release writes it once.
   `drag.started`, `drag.changed` and `drag.ended` mark its start, its
-  moves and its end
+  moves and its end, and `drag.written` the end of its write
 - A locked feature can be selected but shows no handles and does not move
   ([Layers and groups](layers.md))
 

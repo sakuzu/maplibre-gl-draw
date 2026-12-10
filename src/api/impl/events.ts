@@ -779,6 +779,9 @@ export function connectEngineEvents(
   listen('drag.ended', (payload) => {
     hub.emit('drag.ended', payload);
   });
+  listen('drag.written', (payload) => {
+    hub.emit('drag.written', payload);
+  });
 
   return () => {
     for (const stop of stops.splice(0)) stop();

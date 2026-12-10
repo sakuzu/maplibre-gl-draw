@@ -1003,7 +1003,7 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     expect(ids.every((id) => parts.sketches.transformOf(id) === null)).toBe(true);
   });
 
-  it('a move drag announces drag.ended before its move is written', async () => {
+  it('a move drag announces drag.ended before its move is written, and drag.written after it', async () => {
     const calls: string[] = [];
     const withEmitter = {
       ...context,
@@ -1018,7 +1018,13 @@ describe('intermediate updates during a drag and the commit in endDrag', () => {
     handler.endDrag(withEmitter);
     await written();
 
-    expect(calls).toEqual(['drag.started', 'drag.changed', 'drag.ended', 'written']);
+    expect(calls).toEqual([
+      'drag.started',
+      'drag.changed',
+      'drag.ended',
+      'written',
+      'drag.written',
+    ]);
   });
 
   it('a move drag given up writes nothing, and its features are drawn as they are', () => {
@@ -1273,7 +1279,7 @@ describe('drag delegation for auxiliary handles', () => {
       registerProvider(true);
     });
 
-    it('it announces drag.started, drag.changed and drag.ended of a handle, as every drag', () => {
+    it('it announces drag.started, drag.changed, drag.ended and drag.written of a handle, as every drag', () => {
       const emit = vi.fn();
       const contextWithPlugins = {
         ...context,
@@ -1298,6 +1304,7 @@ describe('drag delegation for auxiliary handles', () => {
         ['drag.started', 'handle'],
         ['drag.changed', 'handle'],
         ['drag.ended', 'handle'],
+        ['drag.written', 'handle'],
       ]);
     });
 

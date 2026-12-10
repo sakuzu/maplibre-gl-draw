@@ -34,14 +34,16 @@
  * `features.translate`, `scale` and `rotate` do, after the bulk edits started before it; the
  * vertices of a drag of vertices on the geometry each feature has then; the patch a handle drew as
  * `features.update` does). The sketch goes once the last change of that operation has arrived (at
- * once when the write ended at once), and the part is told the drag ended after the write. Given
- * up (Escape, a change of mode, read-only, nothing left of what it moves), the sketch goes,
- * nothing is written, and drag.ended says it was cancelled.
+ * once when the write ended at once, was refused or wrote nothing), and drag.written tells it
+ * then; the part is told the drag ended after the write. Given up (Escape, a change of mode,
+ * read-only, nothing left of what it moves), the sketch goes, nothing is written, drag.ended says
+ * it was cancelled, and no drag.written follows.
  *
  * drag.changed is told for each move of the pointer that changes the drag, once when a drag shows
- * a shape of its own from the start (the vertex a midpoint adds), and once each time the drag
- * changes without the pointer moving (the vertices of a drag of vertices followed, a feature left
- * out, the features it changes read again).
+ * a shape of its own from the start (the vertex a midpoint adds), once where the pointer is let go
+ * of when what the drag shows changes there (a handle asks its patch once more), before
+ * drag.ended, and once each time the drag changes without the pointer moving (the vertices of a
+ * drag of vertices followed, a feature left out, the features it changes read again).
  *
  * A drag of the selection is drawn over the selection read when the drag started (its features,
  * groups or layers, carried as `selection` by its events and not read again when it is let go
@@ -585,7 +587,7 @@ export class SelectModeDragHandler {
    * so that every listener gets the events in the order they were told, and the last it gets is
    * the drag as it is now
    */
-  #tell<K extends 'drag.started' | 'drag.changed' | 'drag.ended'>(
+  #tell<K extends 'drag.started' | 'drag.changed' | 'drag.ended' | 'drag.written'>(
     context: Pick<EngineModeContext, 'eventEmitter'>,
     name: K,
     payload: EngineSignals[K],
@@ -614,6 +616,11 @@ export class SelectModeDragHandler {
       selection: running.selection,
       featureIds: running.featureIds,
     };
+  }
+
+  /** Tells drag.written: the write of a drag let go of is over, whatever it did */
+  #tellWritten(running: RunningDrag): void {
+    this.#tell(running.context, 'drag.written', this.#signalOf(running));
   }
 
   /** Tells drag.changed, with what the drag shows now */
@@ -918,14 +925,21 @@ export class SelectModeDragHandler {
       this.#stopGlobal(running, event);
       return;
     }
+    let changed: boolean;
     try {
-      running.part.release?.(event);
+      changed = running.part.release?.(event) ?? false;
     } catch (error) {
       // A part that cannot tell what is let go of writes nothing
       if (this.#isRunning(running)) this.#stop(running, false, event);
       throw error;
     }
     if (!this.#isRunning(running) || !this.#present(running)) return;
+    if (changed) {
+      // What it shows changed where it is let go of: told before drag.ended, and a listener that
+      // took the drag apart meanwhile has ended it already
+      this.#announceChange(running);
+      if (!this.#isRunning(running)) return;
+    }
     this.#stop(running, true, event);
   }
 
@@ -950,6 +964,7 @@ export class SelectModeDragHandler {
         });
       }
       if (writes) this.#write(running, event);
+      else if (released && running.announced) this.#tellWritten(running);
     } finally {
       running.part.finish?.(event);
     }
@@ -991,8 +1006,10 @@ export class SelectModeDragHandler {
   #write(running: RunningDrag, event: DragNormalizedEvent | undefined): void {
     const { sketches } = running.context;
     const { sketchId } = running;
+    // The sketch goes, then drag.written tells the write is over (for a drag drag.started told)
     const removeSketch = (): void => {
       sketches.remove(sketchId);
+      if (running.announced) this.#tellWritten(running);
     };
     let writing: Promise<unknown> | null;
     try {

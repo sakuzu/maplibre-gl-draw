@@ -100,8 +100,8 @@ export interface EngineSignals {
   'drag.started': DragSignal;
   /**
    * The drag went on: what it shows changed (for a move of the pointer, at the start of a drag
-   * that shows a shape of its own then, or without the pointer moving), with the move, the
-   * vertices placed or the patch it shows now
+   * that shows a shape of its own then, where the pointer is let go of, or without the pointer
+   * moving), with the move, the vertices placed or the patch it shows now
    */
   'drag.changed': DragSignal & {
     operation: TransformOperation | null;
@@ -116,6 +116,12 @@ export interface EngineSignals {
     operation: TransformOperation | null;
     cancelled: boolean;
   };
+  /**
+   * The write of a drag let go of is over: after the last change of its operation, or at once
+   * when it ended at once, was refused or wrote nothing (see `drag.written` of the events of the
+   * instance). A drag given up tells none
+   */
+  'drag.written': DragSignal;
 }
 
 /**

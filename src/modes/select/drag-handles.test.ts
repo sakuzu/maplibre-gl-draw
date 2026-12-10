@@ -353,7 +353,7 @@ describe('a drag of a handle a provider puts on a feature', () => {
     expect(seen).toEqual([undefined, 6, 7]);
   });
 
-  it('asks the patch once more when it is let go of, and writes it once as features.update', async () => {
+  it('asks the patch once more when it is let go of, tells it with drag.changed, and writes it once as features.update', async () => {
     provide(lineTo);
     grab(handleOn('ln'), [5, 5], ['ln']);
     handler.updateDrag(dragEvent(6, 1, [5, 5]));
@@ -366,6 +366,7 @@ describe('a drag of a handle a provider puts on a feature', () => {
       'patch:6',
       'drag.changed',
       'patch:9',
+      'drag.changed',
       'drag.ended',
       'write:ln',
       'end',

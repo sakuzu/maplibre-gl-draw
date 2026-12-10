@@ -2296,6 +2296,12 @@ const PARITY_EVENT_READS: { [K in keyof DrawEvents]-?: (p: DrawEvents[K]) => unk
     operation: p.operation,
     cancelled: p.cancelled,
   }),
+  'drag.written': (p) => ({
+    kind: p.kind,
+    operationId: p.operationId,
+    selection: readSelection(p.selection),
+    featureIds: p.featureIds.toArray(),
+  }),
   'mode.changed': (p) => ({ mode: p.mode, previous: p.previous }),
   'hidden.changed': (p) => ({ ids: p.ids.toArray() }),
   'editingFeatures.changed': (p) => ({ ids: p.ids.toArray() }),
@@ -2335,6 +2341,7 @@ const PARITY_EVENT_READS: { [K in keyof DrawEvents]-?: (p: DrawEvents[K]) => unk
 const PARITY_EVENTS_AFTER: ReadonlySet<string> = new Set([
   'editingFeatures.changed',
   'drag.changed',
+  'drag.written',
 ]);
 
 /** The names of every event of the instance the table records */
@@ -3022,7 +3029,7 @@ type FeatureInputLike = Parameters<Draw['features']['create']>[0];
 // ============================================================================
 
 /** The drag events */
-export type DragName = 'drag.started' | 'drag.changed' | 'drag.ended';
+export type DragName = 'drag.started' | 'drag.changed' | 'drag.ended' | 'drag.written';
 
 const DRAG_NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
 
@@ -3149,7 +3156,7 @@ export function createDragScene(
   handler.attach();
   /** The drag events in order, with their payloads */
   const events: [DragName, EngineSignals[DragName]][] = [];
-  for (const name of ['drag.started', 'drag.changed', 'drag.ended'] as const) {
+  for (const name of ['drag.started', 'drag.changed', 'drag.ended', 'drag.written'] as const) {
     emitter.on(name, (payload) => {
       events.push([name, payload]);
     });

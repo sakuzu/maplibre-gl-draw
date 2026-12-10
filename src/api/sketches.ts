@@ -70,8 +70,8 @@ export interface VertexPlacement {
  * (`update`). It changes the sketch before every `drag.changed`, and follows the
  * vertices as their features change (see {@link VertexRef}). When the pointer is let go of, it
  * marks the sketch `isBeingWritten`, counting only the changes of the operation of the drag; it
- * removes the sketch once the last change of that operation has arrived, and at once when the
- * write is refused or writes nothing.
+ * removes the sketch once the last change of that operation has arrived, or at once when the
+ * write is refused or writes nothing, and tells `drag.written` then.
  *
  * An extension adds sketches of its own, for instance to show features as another program moves
  * them. They are not removed by themselves: the extension removes them, in its `onRemove` at the

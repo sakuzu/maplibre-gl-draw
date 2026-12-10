@@ -82,10 +82,15 @@ export class HandleDrag implements SketchDrag {
     return this.#show(this.#patchAt(event));
   }
 
-  /** The patch is asked once more where the pointer was let go of */
-  release(event?: DragNormalizedEvent): void {
+  /**
+   * The patch is asked once more where the pointer was let go of: shown when it differs from the
+   * one shown, kept as it is otherwise
+   */
+  release(event?: DragNormalizedEvent): boolean {
     if (event) this.#last = event;
-    this.#show(this.#patchAt(this.#last));
+    const patch = this.#patchAt(this.#last);
+    if (!patch || isSameValue(patch, this.#shown.patch)) return false;
+    return this.#show(patch);
   }
 
   shown(): DragShown {
@@ -130,6 +135,24 @@ export class HandleDrag implements SketchDrag {
     if (patch) this.deps.patches.check(feature, patch);
     return patch;
   }
+}
+
+/** Whether two values of a patch are the same, key by key (the values of a patch are JSON) */
+function isSameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    const other = b as unknown[];
+    return a.length === other.length && a.every((value, i) => isSameValue(value, other[i]));
+  }
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every(
+    (key) =>
+      Object.hasOwn(b, key) &&
+      isSameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+  );
 }
 
 /**

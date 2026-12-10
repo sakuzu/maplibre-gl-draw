@@ -104,6 +104,7 @@ change is made.
 | `drag.started` | `{ kind; operationId; selection; featureIds }` |
 | `drag.changed` | as `drag.started`, and `{ operation; vertices; patch }` |
 | `drag.ended` | as `drag.started`, and `{ operation; cancelled }` |
+| `drag.written` | as `drag.started` |
 | `snap.changed` | `{ result: SnapResult \| null }` |
 | `preview.changed` | `{ feature; confirmedVertices?; highlightVertex? }` |
 | `map.clicked` | `{ lngLat; point; hit: Hit \| null }` |
@@ -249,6 +250,9 @@ writes nothing.
 the pointer, and `drag.ended` when it ends, before the write. The write
 arrives after `drag.ended`, as the operation `operationId` (in parts for
 many features), so a listener groups its changes by that number.
+`drag.written` fires once the write is over: after the last change of
+that operation, or at once when the write is refused or writes nothing.
+The sketch of the drag is gone by then.
 
 - `kind` is `feature` for moving features, `vertex` for moving or adding a
   vertex, and `handle` for the handles (resizing, rotating, the radius of
@@ -257,9 +261,12 @@ many features), so a listener groups its changes by that number.
   `featureIds` (an `IdSet`) the features the drag changes
 - `drag.changed` carries what the drag shows now: `operation` for a move,
   a rotation or a scaling, `vertices` for a drag of vertices, and `patch`
-  for a handle that gives a patch. The others are `null`
+  for a handle that gives a patch. The others are `null`. A handle whose
+  patch changes where the pointer is released fires one more
+  `drag.changed` there, before `drag.ended`
 - `cancelled` is `true` when the drag was cancelled (Escape, a change of
-  mode, read-only, nothing left in the drag). Nothing is written then
+  mode, read-only, nothing left in the drag). Nothing is written then,
+  and no `drag.written` follows
 
 A drag of a handle that belongs to no feature (`globalHandles`) fires none
 of these.

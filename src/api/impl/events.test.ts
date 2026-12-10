@@ -48,6 +48,7 @@ const ALL_EVENTS: ReadonlyArray<keyof DrawEvents> = [
   'drag.started',
   'drag.changed',
   'drag.ended',
+  'drag.written',
   'mode.changed',
   'hidden.changed',
   'readOnly.changed',
@@ -534,7 +535,7 @@ describe('the signals of the engine', () => {
     expect(payloadsOf(signals, 'map.clicked')).toHaveLength(2);
   });
 
-  it('drag.started, drag.changed and drag.ended come from the drags of the select mode', () => {
+  it('drag.started, drag.changed, drag.ended and drag.written come from the drags of the select mode', async () => {
     const { store: engineStore, eventEmitter } = engine.context;
     const a = engine.context.generateFeatureId();
     const layerId = engineStore.listLayers()[0].id;
@@ -590,9 +591,11 @@ describe('the signals of the engine', () => {
       bbox,
     );
     handler.cancel(context);
+    // The write of the drag let go of ends after its change has arrived
+    await vi.waitFor(() => expect(payloadsOf(signals, 'drag.written')).toHaveLength(1));
 
     // The payloads of the drag, with the sets of the features read as arrays
-    const read = (name: 'drag.started' | 'drag.changed' | 'drag.ended') =>
+    const read = (name: 'drag.started' | 'drag.changed' | 'drag.ended' | 'drag.written') =>
       payloadsOf(signals, name).map(({ featureIds, selection, ...rest }) => ({
         ...rest,
         selection: { type: selection.type, ids: selection.ids.toArray() },
@@ -633,6 +636,10 @@ describe('the signals of the engine', () => {
         operation: null,
         cancelled: true,
       },
+    ]);
+    // Only the drag let go of, not the one cancelled
+    expect(read('drag.written')).toEqual([
+      { kind: 'feature', operationId: first.operationId, selection: selected, featureIds: [a] },
     ]);
   });
 

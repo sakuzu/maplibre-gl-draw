@@ -285,7 +285,7 @@ describe('a rotation and a resize of the selection', () => {
       }
     });
 
-    it(`by ${name} announces drag.ended before the write`, async () => {
+    it(`by ${name} announces drag.ended before the write, and drag.written after it`, async () => {
       const calls: string[] = [];
       context.eventEmitter = {
         emit: (event: string) => calls.push(event),
@@ -300,7 +300,13 @@ describe('a rotation and a resize of the selection', () => {
       });
       handler.endDrag(context);
       await written();
-      expect(calls).toEqual(['drag.started', 'drag.changed', 'drag.ended', 'written']);
+      expect(calls).toEqual([
+        'drag.started',
+        'drag.changed',
+        'drag.ended',
+        'written',
+        'drag.written',
+      ]);
     });
   }
 

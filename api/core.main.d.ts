@@ -2748,8 +2748,8 @@ export interface VertexRef {
  * (`update`). It changes the sketch before every `drag.changed`, and follows the
  * vertices as their features change (see {@link VertexRef}). When the pointer is let go of, it
  * marks the sketch `isBeingWritten`, counting only the changes of the operation of the drag; it
- * removes the sketch once the last change of that operation has arrived, and at once when the
- * write is refused or writes nothing.
+ * removes the sketch once the last change of that operation has arrived, or at once when the
+ * write is refused or writes nothing, and tells `drag.written` then.
  *
  * An extension adds sketches of its own, for instance to show features as another program moves
  * them. They are not removed by themselves: the extension removes them, in its `onRemove` at the
@@ -3635,23 +3635,24 @@ export interface DrawEvents {
      * A drag went on: what the user is doing now, for any number of features. It fires each time
      * what the drag shows changes: once per move of the pointer that changes the drag, with no
      * throttling, as `preview.changed` fires for the shape being drawn; once when a drag that shows
-     * a shape of its own from the start starts (the vertex a drag of a midpoint handle adds); and
-     * once each time the drag changes without the pointer moving (a drag of vertices followed its
-     * vertices as their features changed, a feature left the drag, the features it changes were
-     * read again). `featureIds` are the features it changes now (those that left it are not among
-     * them). `operation` is the move, the rotation or the scaling from the start of the drag to
-     * now, the one the features are drawn with; `null` for a drag of a vertex or of a handle of an
-     * extension. `vertices` is, for a drag of vertices, each vertex dragged and the position it has
-     * now in the coordinates of the document (where it is drawn, unless a sketch `transform` of
-     * another program moves its feature) (those of the other features that follow a shared vertex
-     * included, and the vertex a drag of a midpoint handle adds, as an entry `added`), the value to
-     * give to a sketch (`placeVertices`) elsewhere; `null` for the other drags. `patch` is, for a
-     * drag of a handle that gives a patch (the radius handle of a circle, a handle of a feature
-     * type or of a handle provider), the patch the feature is drawn with now: the last one the
-     * handle gave (a move it gives none for leaves it as it is), and the value to give to a sketch
-     * (`update`) elsewhere; `null` until the handle gives one, and for the other drags. The sketch
-     * of the drag is changed before it fires, so `draw.rendered` and `draw.sketches` give the new
-     * shapes in its listeners
+     * a shape of its own from the start starts (the vertex a drag of a midpoint handle adds); once
+     * where the pointer is let go of, before `drag.ended`, when what the drag shows changes there
+     * (a drag of a handle that gives another patch there); and once each time the drag changes
+     * without the pointer moving (a drag of vertices followed its vertices as their features
+     * changed, a feature left the drag, the features it changes were read again). `featureIds` are
+     * the features it changes now (those that left it are not among them). `operation` is the move,
+     * the rotation or the scaling from the start of the drag to now, the one the features are drawn
+     * with; `null` for a drag of a vertex or of a handle of an extension. `vertices` is, for a drag
+     * of vertices, each vertex dragged and the position it has now in the coordinates of the
+     * document (where it is drawn, unless a sketch `transform` of another program moves its
+     * feature) (those of the other features that follow a shared vertex included, and the vertex a
+     * drag of a midpoint handle adds, as an entry `added`), the value to give to a sketch
+     * (`placeVertices`) elsewhere; `null` for the other drags. `patch` is, for a drag of a handle
+     * that gives a patch (the radius handle of a circle, a handle of a feature type or of a handle
+     * provider), the patch the feature is drawn with now: the last one the handle gave (a move it
+     * gives none for leaves it as it is), and the value to give to a sketch (`update`) elsewhere;
+     * `null` until the handle gives one, and for the other drags. The sketch of the drag is changed
+     * before it fires, so `draw.rendered` and `draw.sketches` give the new shapes in its listeners
      */
     'drag.changed': {
         kind: 'feature' | 'vertex' | 'handle';
@@ -3673,13 +3674,15 @@ export interface DrawEvents {
      * It arrives before the write: the write of the drag starts after it (once the bulk edits of
      * this client started before it have ended, see {@link FeaturesCollection}), as the operation
      * `operationId`, and its changes arrive after it (in parts for many features). The write of a
-     * drag of vertices puts the vertices dragged on the geometry each feature has then, and
-     * nothing else (see {@link VertexSelectionResource}); the write of a drag of a handle that
-     * gives a patch writes the patch the feature is drawn with when the drag ends (the one the
-     * handle gives there, or the last one it gave when it gives none there). Until the part that
-     * writes a feature arrives, the feature is drawn where the drag left it (the sketch of the
-     * drag is marked `isBeingWritten`), so nothing jumps back. A drag that writes nothing
-     * (cancelled, or a drag of a handle that never gave a patch) makes no change of that operation
+     * drag of vertices puts the vertices dragged on the geometry each feature has then, and nothing
+     * else (see {@link VertexSelectionResource}); the write of a drag of a handle that gives a
+     * patch writes the patch the feature is drawn with when the drag ends (the one the handle gives
+     * there, or the last one it gave when it gives none there). Until the part that writes a
+     * feature arrives, the feature is drawn where the drag left it (the sketch of the drag is
+     * marked `isBeingWritten`), so nothing jumps back. A drag that writes nothing (cancelled, a
+     * drag of a handle that never gave a patch, or a drag of vertices let go of without moving)
+     * makes no change of that operation, and neither does a write that is refused; `drag.written`
+     * tells when the write of a drag let go of is over, whatever it did
      */
     'drag.ended': {
         kind: 'feature' | 'vertex' | 'handle';
@@ -3689,6 +3692,21 @@ export interface DrawEvents {
         featureIds: IdSet;
         operation: TransformOperation | null;
         cancelled: boolean;
+    };
+    /**
+     * The write of a drag let go of is over (see `drag.ended`): told once for each drag that
+     * `drag.ended` told as not cancelled, after the last change of its operation has arrived (a
+     * drag of vertices or of a handle writes at once, and its changes arrive before it), or as soon
+     * as the write is refused or writes nothing. Whether anything was written is not told. The
+     * sketch of the drag (see {@link SketchesCollection}) is removed before it fires. A drag
+     * cancelled tells none
+     */
+    'drag.written': {
+        kind: 'feature' | 'vertex' | 'handle';
+        operationId: number;
+        /** What was selected when the drag started (not the target of a bulk edit) */
+        selection: Selection;
+        featureIds: IdSet;
     };
     /** The mode changed */
     'mode.changed': {
