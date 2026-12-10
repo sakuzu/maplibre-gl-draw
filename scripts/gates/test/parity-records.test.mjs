@@ -178,6 +178,22 @@ describe('the gate of the records of the table', () => {
       ]);
     });
 
+    it('fails on a label said only inside a longer label', () => {
+      const root = withMarks({
+        decisions: { 'a-change': DECISION },
+        marks: {
+          reads: {
+            'features.get ln | value': { changes: [1, 11], after: '11: only eleven' },
+            'features.get pt | value': { decisions: ['a-change'], after: 'not-a-change: x' },
+          },
+        },
+      });
+      expect(check({ root }).errors).toEqual([
+        'src/parity/marks.json: the mark of "features.get ln | value" does not say "1: " in after',
+        'src/parity/marks.json: the mark of "features.get pt | value" does not say "a-change: " in after',
+      ]);
+    });
+
     it('fails on a mark of a row or an axis that is not recorded', () => {
       const root = withMarks({
         marks: {

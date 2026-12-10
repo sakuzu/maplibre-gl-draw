@@ -6,7 +6,9 @@
  *
  * - The document of the library is written as version 4.0.0, whatever its features: a reader of
  *   3.x refuses a feature of the geometry `null` with the whole document, and refuses 4.0.0 by its
- *   version instead. Data of 3.x is still read, and written again as 4.0.0; data of 5.x is not
+ *   version instead. Data of 3.x is still read, and written again as 4.0.0, a newer minor version
+ *   than 3.0.0 with the warning of a newer minor version; data of 1.x and 5.x is not, and the
+ *   error names the versions read
  * - An Image without a geometry takes its embedded image when GeoJSON is read, so that its picture
  *   makes the round trip
  * - A featureType marker that names a GeoJSON geometry type in any letter case gives a feature
@@ -141,13 +143,37 @@ describe('the version of the document of the library', () => {
   it('reads data of a newer minor version of 4, and refuses data of 5.0.0', async () => {
     const instance = freshInstance();
     await expect(instance.draw.document.load(documentOf('5.0.0'))).rejects.toThrow(
-      'version 5.0.0 is not supported (this library reads 4.x)',
+      'version 5.0.0 is not supported (this library reads 2.x to 4.x)',
     );
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await instance.draw.document.load(documentOf('4.1.0'));
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
     expect(featureOf(instance, 'p').properties.name).toBe('P');
+  });
+
+  it('reads data of a newer minor version of 3 with the warning of a newer minor version', async () => {
+    const instance = freshInstance();
+    await expect(instance.draw.document.load(documentOf('1.0.0'))).rejects.toThrow(
+      'version 1.0.0 is not supported (this library reads 2.x to 4.x)',
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await instance.draw.document.load(documentOf('3.0.0'));
+    expect(warn).not.toHaveBeenCalled();
+    // A field the newer minor version adds is kept, and not read
+    const newer = { ...documentOf('3.1.0'), added: 'kept' };
+    await instance.draw.document.load(newer);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe(
+      'Native data version 3.1.0 is newer than 3.0.0; the fields it adds are kept but not interpreted',
+    );
+    expect(upgradeNativeData(newer)).toMatchObject({
+      version: '4.0.0',
+      added: 'kept',
+    });
+    warn.mockRestore();
+    expect(featureOf(instance, 'p').properties.name).toBe('P');
+    expect(instance.draw.document.toJSON().version).toBe('4.0.0');
   });
 });
 

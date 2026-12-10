@@ -441,7 +441,8 @@ serialize it with `JSON.stringify` and store it as `application/json`.
   `4.0.0` by its version instead. Every document is written as `4.0.0`,
   whether it holds a feature without a geometry or not
 - Data of version `3.x` loads as it is: it holds no feature without a
-  geometry
+  geometry. Data of a newer minor version than `3.0.0` loads with the
+  warning of a newer minor version, as one of `4` does
 - Data of version `2.x` is upgraded to `4.0.0` when it is loaded: a
   `coordinates` array becomes the `geometry` of the type, the values of the
   library in `properties` get their prefix, the `order` of a layer becomes

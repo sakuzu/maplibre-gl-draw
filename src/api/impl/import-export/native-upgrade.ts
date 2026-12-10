@@ -28,11 +28,33 @@ function hasOwnKey(value: Json, key: string): boolean {
   return Object.getOwnPropertyDescriptor(value, key) !== undefined;
 }
 
+/** The major and the minor version of a semantic version, or null when it is not one */
+function majorMinorOf(version: unknown): [number, number] | null {
+  if (typeof version !== 'string') return null;
+  const match = /^(\d+)\.(\d+)\.\d+(?:[-+].*)?$/.exec(version);
+  return match ? [Number(match[1]), Number(match[2])] : null;
+}
+
 /** The major version of a semantic version, or null when it is not one */
 function majorOf(version: unknown): number | null {
-  if (typeof version !== 'string') return null;
-  const match = /^(\d+)\.\d+\.\d+(?:[-+].*)?$/.exec(version);
-  return match ? Number(match[1]) : null;
+  return majorMinorOf(version)?.[0] ?? null;
+}
+
+/**
+ * Warns on the console when data of a major version is of a newer minor version than the last
+ * this library knows of that major: the fields it adds are kept but not interpreted
+ *
+ * @param version - the version of the data
+ * @param known - the last version of the same major this library knows
+ */
+export function warnNewerMinor(version: unknown, known: string): void {
+  const read = majorMinorOf(version);
+  const last = majorMinorOf(known);
+  if (!read || !last || read[0] !== last[0] || read[1] <= last[1]) return;
+  console.warn(
+    `Native data version ${version} is newer than ${known}; ` +
+      'the fields it adds are kept but not interpreted',
+  );
 }
 
 /**
@@ -128,9 +150,11 @@ function upgradeFeature(feature: Json): Json {
 
 /**
  * 3.x to 4.0.0: a feature may have the geometry `null` (a feature without a geometry); data of 3.x
- * has none, so only its version changes
+ * has none, so only its version changes. Data of a newer minor version than 3.0.0 is warned of, as
+ * one of 4 is (the fields it adds are kept)
  */
 function upgradeFrom3(data: Json): Json {
+  warnNewerMinor(data.version, '3.0.0');
   return { ...data, version: '4.0.0' };
 }
 
@@ -139,6 +163,9 @@ const UPGRADES: ReadonlyMap<number, (data: Json) => Json> = new Map([
   [2, upgradeFrom2],
   [3, upgradeFrom3],
 ]);
+
+/** The oldest major version of the data this library reads (by the steps up from it) */
+export const OLDEST_NATIVE_MAJOR = Math.min(...UPGRADES.keys());
 
 /**
  * Upgrades native data of an earlier major version to the version this library writes

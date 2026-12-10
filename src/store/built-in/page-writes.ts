@@ -17,8 +17,9 @@
  * The pages are then given to the tables as they are: the tables hold their columns, and give
  * their rows references. Only the column of the groups of each page is written over, in place,
  * with the references of the groups (a Worker cannot know them, see `pages.ts`). The origin of a
- * call that creates rows (`options.origin`) is told in the change of its transaction alone: it is
- * kept neither on the rows nor on the pages.
+ * call that creates rows (`options.origin`) is told in the change of its transaction alone, when
+ * the transaction leaves every row of the call as the call made it: it is kept neither on the rows
+ * nor on the pages.
  *
  * @internal
  */
@@ -229,8 +230,9 @@ export function createRowsFromPagesOf(document: StoreDocument): Store['createRow
         throw error;
       }
       addRows(changes, written.rows);
-      // The origin is told with the rows created, after those of the calls before (`changes.ts`)
-      if (options?.origin !== undefined) addOrigin(changes, options.origin);
+      // The origin is told with the rows created, after those of the calls before, unless the
+      // transaction writes or deletes one of them (`changes.ts`)
+      if (options?.origin !== undefined) addOrigin(changes, options.origin, written.rows);
       countWork(counts, 'rowsWritten', total);
       countWork(counts, 'rowsTouched', total);
       return true;

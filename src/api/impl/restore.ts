@@ -42,6 +42,7 @@ import {
   type VertexGeometry,
 } from '../../shared/utils/vertex-changes.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
+import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type {
   FeatureRowField,
   FeatureTables,
@@ -735,7 +736,7 @@ function restoreWork(
             }
           }
           if (current !== null) {
-            geometry.add(current, Number(current.type ?? 255));
+            geometry.add(current, Number(current.type ?? NO_GEOMETRY_TYPE));
           } else if (wholeFrom[k] !== NO_SOURCE) {
             const from = given[wholeFrom[k]].shared.rowsOf(wholeAt[k]);
             const fromColumn = from.before?.geometry as GeometryColumn;

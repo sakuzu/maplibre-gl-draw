@@ -23,7 +23,8 @@
  * id written again is looked up in a map, so a transaction that writes many layers or groups does
  * work in the number of its writes. The change of the stacking order and of the metadata keeps the
  * value before the transaction with the value after it. The origins of the calls that created rows
- * from pages are kept in the order of the calls, and a clear drops those before it (`addOrigin`).
+ * from pages are kept in the order of the calls with the rows each created, and a call is dropped
+ * when the transaction writes or deletes one of its rows, and by a clear (`addOrigin`).
  *
  * A change does not carry the values written: they are read from the tables while it is told.
  * What a listener asked for besides the rows it is given in its own change: the values the rows
@@ -57,7 +58,11 @@ import type { UpdateSource } from '../../api/extension/store.js';
 import type { FileData, Layer, Metadata } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
 import { countWork, createWorkCounts, type WorkCounts } from '../../shared/work-counts.js';
-import { checkTransactOptions, previousValuesOf } from './change-options.js';
+import {
+  checkTransactOptions,
+  type ListenerOptions,
+  subscribeOptionsOf,
+} from './change-options.js';
 import { createKeptRows, type KeptRows, markDeletion, settleKept } from './kept-rows.js';
 import type {
   DeletedRowsToken,
@@ -105,14 +110,28 @@ interface Update<T> {
   readonly previous: T;
 }
 
+/** A call that created rows from pages with an origin, in the change of its transaction */
+interface OriginCall {
+  readonly origin: unknown;
+  /** The rows the call created, as the tables told them */
+  readonly rows: readonly Int32Array[];
+  /** Whether the transaction wrote or deleted one of its rows: the call is not told then */
+  dropped: boolean;
+}
+
 /** What one transaction wrote, being gathered */
 interface PendingChange {
   /** The rows, by layer */
   rows: Map<string, LayerFold>;
   /** The rows the clears of the transaction took out, by layer (null for none) */
   cleared: Map<string, Set<number>> | null;
-  /** The origins of the calls that created rows (`StoreChange.origins`), in their order */
-  origins: unknown[];
+  /** The calls that created rows with an origin (`StoreChange.origins`), in their order */
+  origins: OriginCall[];
+  /**
+   * The call of each row of `origins`, made when a write after the calls writes or deletes rows
+   * (null before), and kept up as calls are added
+   */
+  originOf: Map<number, OriginCall> | null;
   layersCreated: Layer[];
   readonly layersUpdated: Map<string, Update<Layer>>;
   layersDeleted: Layer[];
@@ -152,12 +171,9 @@ interface Transaction {
   readonly keptRows: Int32Array[];
 }
 
-/** A listener, as it subscribed */
-interface Subscription {
+/** A listener, as it subscribed, with its options */
+interface Subscription extends ListenerOptions {
   readonly listener: (change: StoreChange) => void;
-  /** Whether a change of a source and an operation carries the values before (null: never) */
-  readonly previousValues: ((source: UpdateSource, operationId: number) => boolean) | null;
-  readonly keepDeletedRows: boolean;
 }
 
 /**
@@ -257,6 +273,7 @@ function emptyPending(): PendingChange {
     rows: new Map(),
     cleared: null,
     origins: [],
+    originOf: null,
     layersCreated: [],
     layersUpdated: new Map(),
     layersDeleted: [],
@@ -598,18 +615,7 @@ export function subscribe(
   if (typeof listener !== 'function') {
     throw new DrawError('invalidInput', 'subscribe: the listener is not a function');
   }
-  if (options !== undefined && (typeof options !== 'object' || options === null)) {
-    throw new DrawError('invalidInput', 'subscribe: the options are not an object');
-  }
-  const keepDeletedRows = options?.keepDeletedRows ?? false;
-  if (typeof keepDeletedRows !== 'boolean') {
-    throw new DrawError('invalidInput', 'subscribe: keepDeletedRows is not a boolean');
-  }
-  const subscription: Subscription = {
-    listener,
-    previousValues: previousValuesOf(options?.previousValues),
-    keepDeletedRows,
-  };
+  const subscription: Subscription = { listener, ...subscribeOptionsOf(options) };
   changes.subscriptions.push(subscription);
   return () => {
     const at = changes.subscriptions.indexOf(subscription);
@@ -737,17 +743,47 @@ export function addRows(
   const pending = pendingOf(changes);
   for (const [layerId, rows] of written.tables) {
     foldTable(pending, layerId, rows, broughtBack, styleKeys);
+    if (pending.origins.length > 0) dropOrigins(pending, rows);
   }
 }
 
 /**
+ * Drops the calls with an origin one of whose rows a write wrote or deleted, looking up the rows
+ * written alone. A row of a call is created again only once deleted, which drops the call
+ */
+function dropOrigins(pending: PendingChange, written: TableRowsChange): void {
+  for (const rows of [written.updated, written.deleted]) {
+    if (rows.length === 0) continue;
+    if (!pending.originOf) {
+      pending.originOf = new Map();
+      for (const call of pending.origins) indexOrigin(pending.originOf, call);
+    }
+    for (const row of rows) {
+      const call = pending.originOf.get(row);
+      if (call) call.dropped = true;
+    }
+  }
+}
+
+/** Adds the rows of a call with an origin to the calls of the rows */
+function indexOrigin(originOf: Map<number, OriginCall>, call: OriginCall): void {
+  for (const rows of call.rows) for (const row of rows) originOf.set(row, call);
+}
+
+/**
  * Adds the origin of a call that created rows (`createRowsFromPages`) to the change of the
- * transaction under way, after those of the calls before it
+ * transaction under way, after those of the calls before it, with the rows the call created
+ * (`written`, what the tables told of it): the call is dropped when the transaction writes or
+ * deletes one of them
  *
  * @internal
  */
-export function addOrigin(changes: Changes, origin: unknown): void {
-  pendingOf(changes).origins.push(origin);
+export function addOrigin(changes: Changes, origin: unknown, written: TablesRowsChange): void {
+  const pending = pendingOf(changes);
+  const rows = Array.from(written.tables.values(), (table) => table.created);
+  const call: OriginCall = { origin, rows, dropped: false };
+  pending.origins.push(call);
+  if (pending.originOf) indexOrigin(pending.originOf, call);
 }
 
 /** The rows of a fold, joined */
@@ -961,6 +997,7 @@ export function addCleared(changes: Changes, document: ClearedDocument): void {
   pending.rows = new Map();
   // The calls before the clear created rows it takes out
   pending.origins = [];
+  pending.originOf = null;
 
   pending.layersDeleted = takenOut(pending.layersCreated, pending.layersDeleted, document.layers);
   pending.layersCreated = [];
@@ -1002,7 +1039,8 @@ function changeOf(transaction: Transaction): StoreChange {
   };
   const rows = rowsOf(pending);
   if (rows) change.rows = { layers: rows };
-  if (pending.origins.length > 0) change.origins = Object.freeze(pending.origins.slice());
+  const origins = pending.origins.filter((call) => !call.dropped).map((call) => call.origin);
+  if (origins.length > 0) change.origins = Object.freeze(origins);
   const { layersCreated, layersUpdated, layersDeleted, order } = pending;
   if (layersCreated.length > 0 || layersUpdated.size > 0 || layersDeleted.length > 0 || order) {
     change.layers = {
@@ -1049,12 +1087,11 @@ function changeOf(transaction: Transaction): StoreChange {
   return change;
 }
 
-/** Whether a change tells that the document changed, or that rows were created from pages */
+/** Whether a change tells that the document changed (the rows of the origins are in `rows`) */
 function changedDocument(change: StoreChange): boolean {
   return (
     change.reset ||
     change.rows !== undefined ||
-    change.origins !== undefined ||
     change.layers !== undefined ||
     change.groups !== undefined ||
     change.metadata !== undefined ||

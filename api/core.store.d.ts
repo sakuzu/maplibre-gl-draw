@@ -158,8 +158,10 @@ export interface Store extends StoreView {
    * @param pages - The pages
    * @param options - `origin`: where the rows of the pages came from, any value the caller gives
    *   (the block of a document it opens, say). The change of the transaction that creates the
-   *   rows tells it ({@link StoreChange.origins}); the Store does not read it, and keeps it
-   *   neither on the rows nor on the pages
+   *   rows tells it ({@link StoreChange.origins}) when every row the call created is there when
+   *   the transaction ends, holding the values the call wrote, and leaves it out when the
+   *   transaction wrote or deleted one of them; the Store does not read it, and keeps it neither
+   *   on the rows nor on the pages
    * @returns False when the Store does not take the pages (none is added)
    * @throws `DrawError` with the code `notFound` when there is no such layer or a row names a
    *   group that is not there, `alreadyExists` when an id of a row is in use, or `invalidInput`
@@ -840,14 +842,17 @@ export interface StoreChange {
   /**
    * The origins given to the calls of `createRowsFromPages` of the transaction that created rows
    * (`options.origin`), in the order of the calls, one entry per call: two calls given the same
-   * origin are two entries. A call that created no row, or was given no origin, is not listed;
-   * nor is a call made before a `clear` of the transaction. A call whose rows the transaction
-   * deleted again is listed, though `rows` does not list those rows, and a change that lists
-   * origins is told even when it lists nothing else. Each part of an operation
-   * (`hasMoreParts`) lists the calls of its own transaction. The origins are told here only: the
-   * Store keeps none on the rows nor on the pages, does not tell them again when it merges the
-   * pages, and leaves them out of `previousValues`, so a change written back from those has none.
-   * Left out when there is none.
+   * origin are two entries. A call is listed only when every row it created is there when the
+   * transaction ends, holding the values the call wrote: a call one of whose rows the transaction
+   * wrote, deleted, or deleted and created again is not listed, and those of its rows that are
+   * there are told as created rows like any other. So the rows of a listed origin are all listed
+   * as created in `rows`, as the call made them, and a consumer may stand for them with the origin
+   * and tell the other rows created one by one. A call that created no row, or was given no origin, is not listed; nor is
+   * a call made before a `clear` of the transaction. Each part of an operation (`hasMoreParts`)
+   * lists the calls of its own transaction, and a write of a later part does not take back an
+   * origin told. The origins are told here only: the Store keeps none on the rows nor on the
+   * pages, does not tell them again when it merges the pages, and leaves them out of
+   * `previousValues`, so a change written back from those has none. Left out when there is none.
    */
   origins?: readonly unknown[];
   /**

@@ -85,6 +85,19 @@ function sectionExists(root, link) {
 }
 
 /**
+ * Whether a text says a label (`<label>: `) at its start or after white space: the label of the
+ * change 1 is not said by `11: `, nor a name of a decision by a longer name that ends with it
+ *
+ * @param {string} text
+ * @param {string} label
+ * @returns {boolean}
+ */
+function saysLabel(text, label) {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|\\s)${escaped}: `).test(text);
+}
+
+/**
  * The problem of the shape of a mark, or null for none
  *
  * @param {unknown} mark
@@ -109,7 +122,7 @@ export function markProblem(mark, decisions) {
   const unknown = names.find((name) => typeof name !== 'string' || !Object.hasOwn(decisions, name));
   if (unknown !== undefined) return `names ${JSON.stringify(unknown)}, not a name of decisions`;
   if (typeof after !== 'string') return 'says nothing of the value after its changes (after)';
-  const unsaid = [...changes, ...names].find((what) => !after.includes(`${what}: `));
+  const unsaid = [...changes, ...names].find((what) => !saysLabel(after, String(what)));
   if (unsaid !== undefined) return `does not say "${unsaid}: " in after`;
   return null;
 }

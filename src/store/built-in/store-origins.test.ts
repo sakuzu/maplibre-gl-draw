@@ -13,7 +13,11 @@
  * - A call that creates no row, and a call without an origin, are not listed; a change of such
  *   calls alone has no origins
  * - A clear takes out the calls before it, and the calls after it are listed
- * - A call whose rows the transaction deleted again is listed, and its change is told
+ * - A call is listed only when the transaction leaves every row it created as the call made it: a
+ *   call one of whose rows the transaction writes (an attribute, or `sourceKey` alone), deletes,
+ *   or deletes and creates again is not listed, and its rows there are told as created rows; a
+ *   call whose rows the transaction deleted all is not listed, and tells no change. A write of a
+ *   later part of the operation does not take back the origin its part told
  * - The origins are not in the values before, and the changes that write a creation back (the
  *   rows deleted, then brought back) have none
  * - The options are refused when they are not an object, and nothing is created then
@@ -24,7 +28,15 @@ import type { Layer } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
 import { createStore } from './create-store.js';
 import { createRowPageBuilder } from './pages.js';
-import type { RowPage, Store, StoreChange, SubscribeOptions } from './types.js';
+import type {
+  FeatureRowField,
+  GeometryColumn,
+  NewRows,
+  RowPage,
+  Store,
+  StoreChange,
+  SubscribeOptions,
+} from './types.js';
 
 function layer(id: string): Layer {
   return {
@@ -50,6 +62,36 @@ function pagesOf(...ids: string[]): RowPage[] {
     });
   });
   return builder.finish();
+}
+
+/** New points of the layer `a` with the ids given (`createRows`) */
+function newRows(...ids: string[]): NewRows {
+  const starts = Int32Array.from({ length: ids.length + 1 }, (_, i) => i);
+  const geometry: GeometryColumn = {
+    types: new Uint8Array(ids.length),
+    coordinates: Float64Array.from(ids.flatMap((_, i) => [138 + i * 1e-4, 36])),
+    valuesPerPosition: 2,
+    partStarts: starts,
+    ringStarts: starts,
+    positionStarts: starts,
+  };
+  return {
+    ids,
+    fields: new Map<FeatureRowField, readonly unknown[]>([
+      ['type', ids.map(() => 'Point')],
+      ['parent', ids.map(() => 'a')],
+      ['orderKey', ids.map((id) => `n${id}`)],
+    ]),
+    geometry,
+  };
+}
+
+/** The ids of the rows a change lists as created, updated and deleted in the layer `a` */
+function rowIdsOf(store: Store, change: StoreChange) {
+  const rows = change.rows?.layers.get('a');
+  const ids = (refs: Int32Array | undefined) =>
+    [...(refs ?? [])].map((ref) => store.tables.getRowId(ref)).sort();
+  return { created: ids(rows?.created), updated: ids(rows?.updated), deleted: ids(rows?.deleted) };
 }
 
 /** A Store with the layer `a`, and the changes it tells from now on */
@@ -172,7 +214,67 @@ describe('the origins of the rows created from pages', () => {
     expect(changes[1]).not.toHaveProperty('origins');
   });
 
-  it('list a call whose rows the transaction deleted again, in a change that is told', () => {
+  it('leave out a call one of whose rows the transaction deleted, and list its other rows', () => {
+    const { store, changes } = newStore();
+    store.transact(() => {
+      store.createRowsFromPages('a', pagesOf('p1', 'p2', 'p3'), { origin: 'X' });
+      store.writeRows({
+        rows: refsOf(store, ['p2']),
+        fields: new Map(),
+        deleted: Uint8Array.of(1),
+      });
+    }, 'local');
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).not.toHaveProperty('origins');
+    expect(rowIdsOf(store, changes[0])).toEqual({
+      created: ['p1', 'p3'],
+      updated: [],
+      deleted: [],
+    });
+  });
+
+  it('leave out a call one of whose rows the transaction deleted and created again', () => {
+    const { store, changes } = newStore();
+    store.transact(() => {
+      store.createRowsFromPages('a', pagesOf('r1', 'r2'), { origin: 'Z' });
+      store.writeRows({
+        rows: refsOf(store, ['r1']),
+        fields: new Map(),
+        deleted: Uint8Array.of(1),
+      });
+      expect(store.createRows(newRows('r1'))).toBe(true);
+    }, 'local');
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).not.toHaveProperty('origins');
+    expect(rowIdsOf(store, changes[0])).toEqual({
+      created: ['r1', 'r2'],
+      updated: [],
+      deleted: [],
+    });
+    // The row r1 is the one createRows made
+    const values = store.tables.readValues(refsOf(store, ['r1']), ['orderKey']);
+    expect(values.fields.get('orderKey')).toEqual(['nr1']);
+  });
+
+  it.each<[string, FeatureRowField, unknown]>([
+    ['an attribute', 'properties:name', 'P2'],
+    ['sourceKey alone', 'sourceKey', 'g:p2'],
+  ])('leave out a call one of whose rows the transaction wrote (%s)', (_, field, value) => {
+    const { store, changes } = newStore();
+    store.transact(() => {
+      store.createRowsFromPages('a', pagesOf('p1', 'p2'), { origin: 'written' });
+      store.writeRows({ rows: refsOf(store, ['p2']), fields: new Map([[field, [value]]]) });
+    }, 'local');
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).not.toHaveProperty('origins');
+    expect(rowIdsOf(store, changes[0])).toEqual({
+      created: ['p1', 'p2'],
+      updated: [],
+      deleted: [],
+    });
+  });
+
+  it('leave out a call whose rows the transaction deleted all, which tells no change', () => {
     const { store, changes } = newStore();
     store.transact(() => {
       store.createRowsFromPages('a', pagesOf('p1', 'p2'), { origin: 'short-lived' });
@@ -182,10 +284,58 @@ describe('the origins of the rows created from pages', () => {
         deleted: Uint8Array.of(1, 1),
       });
     }, 'local');
+    expect(changes).toHaveLength(0);
+  });
+
+  it('list only the call the transaction left as it made it', () => {
+    const { store, changes } = newStore();
+    store.transact(() => {
+      store.createRowsFromPages('a', pagesOf('p1', 'p2'), { origin: 'touched' });
+      store.createRowsFromPages('a', pagesOf('q1', 'q2'), { origin: 'kept' });
+      store.writeRows({ rows: refsOf(store, ['p1']), fields: new Map([['visible', [false]]]) });
+      store.createRowsFromPages('a', pagesOf('s1'), { origin: 'after' });
+      store.writeRows({
+        rows: refsOf(store, ['s1']),
+        fields: new Map(),
+        deleted: Uint8Array.of(1),
+      });
+      store.createRowsFromPages('a', pagesOf('t1'), { origin: 'last' });
+    }, 'local');
     expect(changes).toHaveLength(1);
-    expect(changes[0].origins).toEqual(['short-lived']);
-    // The rows created and deleted again are not listed
-    expect(changes[0].rows).toBeUndefined();
+    expect(changes[0].origins).toEqual(['kept', 'last']);
+    expect(rowIdsOf(store, changes[0]).created).toEqual(['p1', 'p2', 'q1', 'q2', 't1']);
+  });
+
+  it('are kept by a part when a later part of the operation writes their rows', () => {
+    const { store, changes } = newStore();
+    const operationId = store.newOperationId();
+    store.transact(
+      () => store.createRowsFromPages('a', pagesOf('p1', 'p2'), { origin: 'one' }),
+      'load',
+      {
+        operationId,
+        hasMoreParts: true,
+      },
+    );
+    store.transact(
+      () => {
+        store.writeRows({
+          rows: refsOf(store, ['p1']),
+          fields: new Map([['properties:name', ['P1']]]),
+        });
+        store.writeRows({
+          rows: refsOf(store, ['p2']),
+          fields: new Map(),
+          deleted: Uint8Array.of(1),
+        });
+      },
+      'load',
+      { operationId },
+    );
+    expect(changes).toHaveLength(2);
+    expect(changes[0].origins).toEqual(['one']);
+    expect(changes[1]).not.toHaveProperty('origins');
+    expect(rowIdsOf(store, changes[1])).toEqual({ created: [], updated: ['p1'], deleted: ['p2'] });
   });
 
   it('are not in the values before, and a change written back has none', () => {

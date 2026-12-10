@@ -50,14 +50,40 @@ function sourcesOf(what: string, sources: unknown): Set<UpdateSource> {
 }
 
 /**
- * Whether the changes of a source and an operation carry the values before, as a listener asked
- * (`SubscribeOptions.previousValues`): null for never
+ * The options of a listener, as it is kept: whether the changes of a source and an operation carry
+ * the values before (`previousValues`, null for never), and whether it keeps the rows a change
+ * deletes (`keepDeletedRows`)
  *
  * @internal
  */
-export function previousValuesOf(
+export interface ListenerOptions {
+  readonly previousValues: ((source: UpdateSource, operationId: number) => boolean) | null;
+  readonly keepDeletedRows: boolean;
+}
+
+/**
+ * Checks the options of a listener (see `StoreView.subscribe`), and gives them as they are kept
+ *
+ * @internal
+ */
+export function subscribeOptionsOf(options: SubscribeOptions | undefined): ListenerOptions {
+  if (options !== undefined && (typeof options !== 'object' || options === null)) {
+    throw new DrawError('invalidInput', 'subscribe: the options are not an object');
+  }
+  const keepDeletedRows = options?.keepDeletedRows ?? false;
+  if (typeof keepDeletedRows !== 'boolean') {
+    throw new DrawError('invalidInput', 'subscribe: keepDeletedRows is not a boolean');
+  }
+  return { previousValues: previousValuesOf(options?.previousValues), keepDeletedRows };
+}
+
+/**
+ * Whether the changes of a source and an operation carry the values before, as a listener asked
+ * (`SubscribeOptions.previousValues`): null for never
+ */
+function previousValuesOf(
   previousValues: SubscribeOptions['previousValues'],
-): ((source: UpdateSource, operationId: number) => boolean) | null {
+): ListenerOptions['previousValues'] {
   if (previousValues === undefined || previousValues === false) return null;
   if (previousValues === true) return () => true;
   if (typeof previousValues === 'function') {

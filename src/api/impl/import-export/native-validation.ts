@@ -17,6 +17,7 @@ import { NATIVE_VERSION } from './constants.js';
 import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
 import { describeGeometryProblem } from './geometry-validation.js';
+import { OLDEST_NATIVE_MAJOR, warnNewerMinor } from './native-upgrade.js';
 import { sanitizeFeatureStyle } from './style-validation.js';
 
 function fail(message: string): never {
@@ -76,7 +77,8 @@ function parseVersion(value: string): [number, number, number] | null {
 /**
  * Checks the version of the data against the version this library writes
  *
- * Another major version is rejected, because it can change the meaning of any field. A newer
+ * Another major version is rejected, because it can change the meaning of any field (data of an
+ * older one this library reads was upgraded before, see `native-upgrade.ts`). A newer
  * minor version only adds fields, so it is read with a warning: the fields it adds are kept
  * as they are but not interpreted.
  */
@@ -84,17 +86,13 @@ function validateVersion(version: unknown): void {
   if (typeof version !== 'string') fail('version is not a string');
   const parsed = parseVersion(version);
   if (!parsed) fail(`version "${version}" is not a semantic version`);
-  const [major, minor] = parsed;
-  const [supportedMajor, supportedMinor] = parseVersion(NATIVE_VERSION) as [number, number, number];
-  if (major !== supportedMajor) {
-    fail(`version ${version} is not supported (this library reads ${supportedMajor}.x)`);
-  }
-  if (minor > supportedMinor) {
-    console.warn(
-      `Native data version ${version} is newer than ${NATIVE_VERSION}; ` +
-        'the fields it adds are kept but not interpreted',
+  const [supportedMajor] = parseVersion(NATIVE_VERSION) as [number, number, number];
+  if (parsed[0] !== supportedMajor) {
+    fail(
+      `version ${version} is not supported (this library reads ${OLDEST_NATIVE_MAJOR}.x to ${supportedMajor}.x)`,
     );
   }
+  warnNewerMinor(version, NATIVE_VERSION);
 }
 
 /**
