@@ -518,8 +518,10 @@ in the document, but its change is told only once the outermost
 transaction ends. A write made by a listener while another change is told
 is the same: its change waits until that change has reached every
 listener. While such writes are not told, the sizes are counted again at
-the first query after each write of the instance the Store applied, and
-kept for the queries after it with no write between them. So a query
+the first query after each write of the instance the Store applied (any
+write, of rows or not: a write of a layer, of a group or of the metadata
+counts as well), and kept for the queries after it with no write between
+them. So a query
 after a write in the transaction, or after a write of the listener, finds
 a feature the write changed where it is drawn, and a query with no write
 since the last count, or since the last change told, costs as much as one
@@ -534,17 +536,30 @@ index find it where the document holds it, while `draw.rendered.get`
 already gives it moved. No frame is drawn inside a transaction, so only
 the reads in that transaction see the gap.
 
-A write made to the Store directly, not through the instance (in a
-transaction opened on the Store, even one the instance also writes in),
-is not seen by the instance until the Store tells its change: the
-features read through the instance (`features.get`, `rendered.get`) are
-still those before it until then, and the sizes are not counted again for
-it. The writes the instance makes in such a transaction are counted as
-writes not told. The hit tests read the spatial index of the document,
-which answers the Store as it is, so during such a transaction they may
-disagree with the features read through the instance, sketched or not
-(a feature no sketch moves is found where the write put it, while
-`features.get` still gives it where it was).
+A write made to the Store directly, not through the instance, does not
+count the sizes again until the instance tells its change. Inside a
+transaction, opened on the Store (even one the instance also writes in)
+or of the instance, the features read through the instance
+(`features.get`, `rendered.get`) are still those before the write, as the
+sizes are. The writes the instance makes in a transaction opened on the
+Store are counted as writes not told. The hit tests read the spatial
+index of the document, which answers the Store as it is, so during such a
+transaction they may disagree with the features read through the
+instance, sketched or not (a feature no sketch moves is found where the
+write put it, while `features.get` still gives it where it was).
+
+The instance may tell such a change only after the Store has told it.
+A write made to the Store directly by a listener of the document while
+another change is told waits, in the instance, for that change to reach
+every listener. A listener of the Store called after the one of the
+instance is called before the instance tells the change, which waits for
+the Store to have told it to all of its listeners. In these windows
+`draw.rendered.get` already gives the feature in its new shape, while the
+sizes kept are those before the write: a feature a sketch moves that the
+write made larger, such as a line written much longer, can be missed by
+hit tests and reads of the drawn index where it is drawn. Once the
+instance tells the change, the sizes are counted again at the next query,
+and the feature is found where it is drawn.
 
 A change that only deletes rows does not count the sizes again, and
 neither does the edit alone changing. A row deleted is still in the sizes
