@@ -105,10 +105,12 @@ import type {
  *   for (the row comes back with its reference, in the layer or the group it is given, and the
  *   change lists it as updated, so that no token keeps it). Once that transaction has ended, the
  *   id of a deleted row that nothing keeps is free for a new row, and pages take it then.
- * - Writes return whether they applied: true when the write changed the Store, false when it did
- *   not apply, changing nothing (an id in use, or a reason of the Store's own, such as a place to
- *   keep the document that is full). A write whose argument cannot apply (a row or an id that
- *   names nothing, a value of the wrong kind) may throw instead, storing nothing.
+ * - Writes return whether they applied: true when the write applied, false when it did not apply,
+ *   changing nothing (an id in use, or a reason of the Store's own, such as a place to keep the
+ *   document that is full). A write that applies may write nothing: a write of no row, or of rows
+ *   its marks ({@link RowValues.written}) write nothing to, returns true. A write whose argument
+ *   cannot apply (a row or an id that names nothing, a value of the wrong kind) may throw instead,
+ *   storing nothing.
  * - A write of many rows or pages applies to all of them or to none. The rows of one write
  *   (`createRows`, `writeRows`) and of one read (`tables.readValues`) are those of one layer, so
  *   that their geometries have one number of values per position.
@@ -125,13 +127,14 @@ import type {
 export interface Store extends StoreView {
   /**
    * Creates rows: one feature per id, with the values given, in the layer or the group of its
-   * `parent`. The rows of one call are those of one layer, and their geometries have the number
-   * of values per position of that layer. The rows are given new references ({@link RowRef}),
+   * `parent`. The rows of one call are those of one layer, and the geometries of the rows that
+   * have one have the number of values per position of that layer (a column of rows of 255 alone
+   * may have any). The rows are given new references ({@link RowRef}),
    * which the change lists (`rows`, as `created`).
    *
    * The fields `type`, `parent` and `orderKey` are needed, and the geometries; the others, and a
    * value `undefined` in a field given, take the values of a new feature (visible, not locked, the
-   * style `{}`, no attributes). A row of type 255 in the geometries is created without a
+   * style `{}`, no attributes, no `sourceKey`). A row of type 255 in the geometries is created without a
    * geometry: it is held and read as any other row, and is not drawn nor hit tested. See
    * {@link FeatureRowField} for the fields and their values.
    *
@@ -140,7 +143,7 @@ export interface Store extends StoreView {
    * @returns False when an id is in use or the Store does not take the rows (none is created)
    * @throws `DrawError` with the code `invalidInput` when a needed field is missing, a field is
    *   not one of a row, a value is not one of its field, the rows are in more than one layer, or
-   *   the geometries have another number of values per position than the layer; nothing is
+   *   a row of a geometry has another number of values per position than the layer; nothing is
    *   created then
    */
   createRows(rows: NewRows): boolean;
@@ -192,8 +195,8 @@ export interface Store extends StoreView {
    * @returns False when the Store does not take the write (nothing is written)
    * @throws `DrawError` with the code `notFound` when a reference names no row (or a deleted row
    *   that nothing keeps), or `invalidInput` when a field is not one of a row, a value is not one
-   *   of its field, the rows are in more than one layer, or a row is given twice and written
-   *   each time; nothing is written then
+   *   of its field, the rows are in more than one layer, or a row is given twice; nothing is
+   *   written then
    */
   writeRows(values: RowValues): boolean;
   /**
@@ -511,10 +514,18 @@ export type RowRef = number;
  *   instance makes a new key between the keys of the items next to the place; a caller that
  *   writes to the Store directly makes one with {@link createOrderKeyBetween}, or writes one
  *   it read
+ * - `sourceKey`: the key of the row in the data it came from, kept for the application: a
+ *   well-formed string of 1 to 256 bytes in UTF-8, or none. It means nothing to the library: it
+ *   is not drawn, not part of the features of the main entry (nor of their attributes), and not
+ *   checked beyond its form. A row keeps it when it is moved, edited or put in another layer; a
+ *   copy of the row (`features.duplicate`) is another row, and does not get it. A new row has none
+ *   unless it is given one, and writing `undefined` takes it off. A row created again with the id
+ *   of a row the transaction deleted has none unless it is given one, and the values before of the
+ *   change hold the key the row had. A write of it alone changes no feature of the main entry
  *
  * The deletion of rows is not a field: it is `deleted` of {@link RowValues}.
  */
-export type FeatureRowField = 'type' | 'geometry' | 'visible' | 'locked' | 'style' | `style:${string}` | 'parent' | 'orderKey' | `properties:${string}`;
+export type FeatureRowField = 'type' | 'geometry' | 'visible' | 'locked' | 'style' | `style:${string}` | 'parent' | 'orderKey' | 'sourceKey' | `properties:${string}`;
 
 /**
  * Values of rows: the rows by their references, the values of fields (one per row), their
@@ -586,9 +597,11 @@ export declare const GEOMETRY_TYPES: readonly ['Point', 'LineString', 'Polygon',
  * Checks values of rows against the rules of their fields ({@link FeatureRowField}) before they
  * are written, without a Store: for a caller that writes values that came from elsewhere (from
  * another program), so that one wrong value does not make a whole write refused. It checks the
- * values themselves (their kinds, the geometries and their number of values per position), not
- * what depends on the document (an id in use, a parent that is not there). A field of a row the
- * values do not mark (`RowValues.written`) is not written, and its entry is not checked.
+ * values themselves (their kinds, the geometries and their number of values per position, which
+ * is the one of the layer when a row written a geometry has one), not the rows they name nor what
+ * depends on the document (a reference that names no row or is given twice, an id in use, a parent
+ * that is not there). A field of a row the values do not mark (`RowValues.written`) is not
+ * written, and its entry is not checked.
  *
  * @param values - The values, as they would be given to `writeRows` or `createRows`
  * @param valuesPerPosition - The number of values of a position of the layer they go to
@@ -1045,6 +1058,8 @@ export interface RowInput {
   readonly visible?: boolean;
   /** Whether it is locked (false when it is left out) */
   readonly locked?: boolean;
+  /** The key of the row in the data it came from (`sourceKey` of {@link FeatureRowField}); none when it is left out */
+  readonly sourceKey?: string;
 }
 
 /** The options of {@link createRowPageBuilder}. */

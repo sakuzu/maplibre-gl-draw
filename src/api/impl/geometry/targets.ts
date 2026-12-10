@@ -4,6 +4,9 @@
 /**
  * The targets of the geometry operations: which features each operation accepts, how a
  * feature is read as the input of the geometry module, and how the result is read back
+ *
+ * A feature of a row without a geometry (`NO_GEOMETRY`) is the target of none: it has no area,
+ * no line and no point to work on, and the geometry it is read with is never taken as one.
  */
 
 import type {
@@ -13,6 +16,7 @@ import type {
 } from '../../../geometry/types.js';
 import { generateCirclePolygon } from '../../../shared/math/index.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
+import { isNoGeometry } from '../../../shared/utils/no-geometry.js';
 import { getCircleRadius } from '../../../shared/utils/property.js';
 import type { Coordinate, Feature, FeatureCoordinates, FeatureType } from '../../../store/types.js';
 
@@ -20,9 +24,10 @@ import type { Coordinate, Feature, FeatureCoordinates, FeatureType } from '../..
  * Whether the feature can be a target of a boolean operation.
  *
  * The area types (Polygon / MultiPolygon / Circle) only. A Circle without a radius has no
- * area, so it is excluded from the targets.
+ * area, so it is excluded from the targets, as is a feature without a geometry.
  */
 export function isAreaFeature(feature: Feature): boolean {
+  if (isNoGeometry(feature.geometry)) return false;
   if (feature.type === 'Circle') {
     const radiusMeters = getCircleRadius(feature);
     return radiusMeters !== undefined && radiusMeters > 0;
@@ -62,10 +67,10 @@ const SPLIT_LINE_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether the feature can be the cutting side of a split.
+ * Whether the feature can be the cutting side of a split (a feature without a geometry cannot).
  */
 export function isSplitLineFeature(feature: Feature): boolean {
-  return SPLIT_LINE_TYPES.has(feature.type);
+  return SPLIT_LINE_TYPES.has(feature.type) && !isNoGeometry(feature.geometry);
 }
 
 /**
@@ -102,9 +107,10 @@ const BUFFERABLE_TYPES: ReadonlySet<string> = new Set([
  * Whether the feature can be a target of the buffer.
  *
  * Only a Circle that has a radius is a target (a Circle without a radius has no starting
- * point to grow or shrink from).
+ * point to grow or shrink from). A feature without a geometry is none.
  */
 export function isBufferableFeature(feature: Feature): boolean {
+  if (isNoGeometry(feature.geometry)) return false;
   if (feature.type === 'Circle') {
     const radiusMeters = getCircleRadius(feature);
     return radiusMeters !== undefined && radiusMeters > 0;

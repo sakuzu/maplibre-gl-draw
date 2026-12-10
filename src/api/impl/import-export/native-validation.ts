@@ -10,7 +10,7 @@
  * native format described in docs/reference/data-format.md.
  */
 
-import type { Data, Feature, FileData, Layer } from '../../../store/types.js';
+import type { Data, DocumentFeature, FileData, Layer } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, DocumentLayer } from '../../model.js';
 import { NATIVE_VERSION } from './constants.js';
@@ -98,20 +98,22 @@ function validateVersion(version: unknown): void {
 }
 
 /**
- * Validates a feature and returns it with its style reduced to the usable keys
+ * Validates a feature and returns it with its style reduced to the usable keys: its geometry is
+ * a geometry of its type, or `null` for a feature without one
  */
 function validateFeature(
   feature: unknown,
   index: number,
   layerIds: ReadonlySet<string>,
   groupIds: ReadonlySet<string>,
-): Feature {
+): DocumentFeature {
   if (!isRecord(feature)) fail(`features[${index}] is not an object`);
   if (!isNonEmptyString(feature.id)) fail('feature without a valid string id');
   const where = `feature "${feature.id}"`;
   if (!isNonEmptyString(feature.type)) fail(`${where} has no string type`);
 
-  const geometryProblem = describeGeometryProblem(feature.type, feature.geometry);
+  const geometryProblem =
+    feature.geometry === null ? null : describeGeometryProblem(feature.type, feature.geometry);
   if (geometryProblem) fail(`${where} has ${geometryProblem}`);
 
   if (typeof feature.layerId !== 'string' || !layerIds.has(feature.layerId)) {
@@ -134,7 +136,7 @@ function validateFeature(
   // store accepts any value through its API, so the library's own export can carry one. A
   // feature without a usable style gets the empty style
   const style = feature.style === undefined ? undefined : sanitizeFeatureStyle(feature.style);
-  return { ...feature, style: style ?? {} } as unknown as Feature;
+  return { ...feature, style: style ?? {} } as unknown as DocumentFeature;
 }
 
 /**
@@ -193,7 +195,7 @@ export interface ValidatedNativeData {
   layerOrder: string[];
   groups: DocumentGroup[];
   /** The features in data order, each style reduced to its usable keys */
-  features: Feature[];
+  features: DocumentFeature[];
   /** The files whose image could be imported, normalized */
   files: FileData[];
   /** The files whose image cannot be imported, by ID, with the reason */

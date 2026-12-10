@@ -282,9 +282,7 @@ function checkValues(what: string, values: RowValues | NewRows, valuesPerPositio
     values,
     valuesPerPosition === 3 || valuesPerPosition === 4 ? valuesPerPosition : 2,
   );
-  if (problem) {
-    invalid(`${what}: the row ${problem.row}, ${problem.field}: ${problem.reason}`);
-  }
+  if (problem) invalid(`${what}: the row ${problem.row}, ${problem.field}: ${problem.reason}`);
 }
 
 /**
@@ -363,7 +361,7 @@ export function storeWritesOf(
   | 'getMetadata'
   | 'listPropertyKeys'
 > {
-  const { changes, counts, rowWrites } = document;
+  const { changes, counts, rowWrites, rowStamps } = document;
   const { kept } = changes;
 
   // The values before are read as the tables hold the rows, the deleted rows nothing keeps
@@ -525,8 +523,8 @@ export function storeWritesOf(
   /**
    * The fields of a write of new rows with the fields rows that come back held and the write does
    * not give, written with the values of a new row: visible, not locked, the style `{}` (no style
-   * in the tables), and no attribute of theirs (the keys of the style written alone build on no
-   * style). The tables make such a row again from the values written alone; the fields are given
+   * in the tables), no attribute of theirs (the keys of the style written alone build on no
+   * style) and no `sourceKey`. The tables make such a row again from the values written alone; the fields are given
    * so that the change names them
    */
   const withValuesOfNewRows = (
@@ -540,6 +538,9 @@ export function storeWritesOf(
     };
     fill('visible', true);
     fill('locked', false);
+    // A row created again has no key of a source unless it is given one; the key it had stays in
+    // the values before
+    fill('sourceKey', undefined);
     if (styleKeysOf(fields).length === 0) fill('style', undefined);
     for (const key of tables(() => document.rows.listKeys('properties', again))) {
       fill(`properties:${key}` as FeatureRowField, undefined);
@@ -740,8 +741,9 @@ export function storeWritesOf(
         }
       }
       // A field of a row the marks leave out is not written: the values before leave it out, and
-      // a row the marks write nothing to (`writtenRowsOf`); a write of no row writes nothing
-      const into = writtenRowsOf({ rows, fields, geometry, deleted, marks }, counts);
+      // a row the marks write nothing to (`writtenRowsOf`, which refuses a row given twice then);
+      // a write of no row writes nothing
+      const into = writtenRowsOf({ rows, fields, geometry, deleted, marks }, counts, rowStamps);
       if (into.rows.length === 0) return true;
       readValuesBefore(
         changes,
@@ -754,8 +756,8 @@ export function storeWritesOf(
     });
 
   /**
-   * Every field rows hold: their geometry, their type, their place, their flags, every key of
-   * their attributes and every key of their style (the styles of the rows are read for their
+   * Every field rows hold: their geometry, their type, their place, their flags, their
+   * `sourceKey`, every key of their attributes and every key of their style (the styles of the rows are read for their
    * keys, each style object once)
    */
   const everyFieldOf = (refs: Int32Array): FeatureRowField[] => {
@@ -766,6 +768,7 @@ export function storeWritesOf(
       'orderKey',
       'visible',
       'locked',
+      'sourceKey',
     ];
     for (const key of tables(() => document.rows.listKeys('properties', refs))) {
       fields.push(`properties:${key}` as FeatureRowField);

@@ -28,7 +28,7 @@
       "main:doc:DocumentResource.loadMany": "7d234ce92b555fb49b8189718a180a2e2f46055f289c28b6a26666692edb0535"
     },
     "55": {
-      "main:doc:DocumentResource.toGeoJSON": "47229ec11e5ad2a57dab7325385667ab8933ceae546fd0ce86e4b0df73e0bda5",
+      "main:doc:DocumentResource.toGeoJSON": "c83bca8b38265d64b38cfb4da9a95750491992a872c138f09a4058fa8d2e1107",
       "main:doc:DocumentResource.toJSON": "6191e3a013210741c7395c56a4f0493296334db1d3810b9d29f03a355a74a3ba"
     },
     "56": {

@@ -1955,6 +1955,24 @@ export interface Feature {
 }
 
 /**
+ * A feature as a document of the library holds it ({@link DrawDocument}) and as
+ * {@link parseGeoJSON} and {@link parseNative} read it: a {@link Feature} whose geometry is `null`
+ * when it has none. A load writes such a feature without a geometry; `features.create` does not
+ * take it.
+ *
+ * A feature without a geometry (written without one through the `/store` entry, or read by a
+ * load) is handed out as a {@link Feature} with the Point of no position,
+ * `{ type: 'Point', coordinates: [] }`, which no other feature has. It is not drawn nor hit
+ * tested; the moves, rotations and scalings and the geometry operations leave it as it is; its
+ * copy (`features.duplicate`) has no geometry either; and the exports write it with the geometry
+ * `null`. `features.create` and `features.update` do not take that Point.
+ */
+export interface DocumentFeature extends Omit<Feature, 'geometry'> {
+    /** The GeoJSON geometry, or `null` for a feature without one */
+    geometry: Geometry | null;
+}
+
+/**
  * The type of a feature: a built-in type, or the name of a custom type.
  *
  * The built-in types are Point, LineString, Polygon, MultiPoint, MultiLineString,
@@ -3118,7 +3136,7 @@ export interface DocumentResource {
      * `properties` under the prefixed keys. For a large document, see
      * {@link DocumentResource.stringify}.
      */
-    toGeoJSON(): FeatureCollection;
+    toGeoJSON(): FeatureCollection<Geometry | null>;
     /**
      * Writes the whole document out as text, given as an iterator of strings, a part at a time,
      * for a document of any size: the
@@ -3185,8 +3203,8 @@ export interface DrawDocument {
     layerOrder: string[];
     /** The groups, each with the IDs of its features */
     groups?: DocumentGroup[];
-    /** The features */
-    features: Feature[];
+    /** The features, of the geometry `null` when they have none */
+    features: DocumentFeature[];
     /** The embedded files, by ID */
     files?: Record<string, FileData>;
 }
@@ -3208,7 +3226,7 @@ export interface DocumentGroup extends Group {
 }
 
 /** What `document.load` reads: a file, a JSON string, a document of the library, or GeoJSON. */
-export type LoadSource = File | Blob | string | DrawDocument | GeoJSONFeatureCollection | GeoJSONFeature | Geometry;
+export type LoadSource = File | Blob | string | DrawDocument | GeoJSONFeatureCollection<Geometry | null> | GeoJSONFeature<Geometry | null> | Geometry;
 
 /** The options of `document.load`. */
 export interface LoadOptions {
@@ -3285,8 +3303,12 @@ export interface SkippedFeature {
  * or an extension keeps in `properties`, is left as it is: rewrite it with `idMap`.
  */
 export interface ParsedDocument {
-    /** The features, complete, with new IDs, in the order of the input */
-    features: Feature[];
+    /**
+     * The features, complete, with new IDs, in the order of the input; a feature without a
+     * geometry has the geometry `null`, and is written through the Store, as `features.create`
+     * does not take it
+     */
+    features: DocumentFeature[];
     /** The groups, their members given by the new IDs of the features */
     groups: GroupInput[];
     /** The files of the embedded images, normalized, with new IDs */
@@ -3374,7 +3396,9 @@ export declare function parseNative(input: DrawDocument, options?: ParseOptions)
  *
  * The features are read as `document.load` reads them: the values of the library come back from
  * the prefixed keys, a Multi geometry stays one feature unless `flattenMulti` is given, and a
- * GeometryCollection is folded by type. Unlike a load, the IDs of the input are never kept:
+ * GeometryCollection is folded by type, and a feature of the geometry `null` is one without a
+ * geometry, of the type `maplibre-gl-draw:featureType` names (Point when it names none). Unlike a
+ * load, the IDs of the input are never kept:
  * every feature and file gets one from `generateId`, and the features that name the same group
  * with `maplibre-gl-draw:groupId` form a new group. `idMap` gives the new ID of each ID of the
  * input, for the references the library does not know, such as an ID of another feature in
@@ -3389,7 +3413,7 @@ export declare function parseNative(input: DrawDocument, options?: ParseOptions)
  * @throws `DrawError` with the code `unsupportedFormat` when the input is not GeoJSON, or
  *   `invalidInput` when an option has the wrong type
  */
-export declare function parseGeoJSON(input: GeoJSONFeatureCollection | GeoJSONFeature | Geometry, options?: ParseOptions): Promise<ParsedDocument>;
+export declare function parseGeoJSON(input: GeoJSONFeatureCollection<Geometry | null> | GeoJSONFeature<Geometry | null> | Geometry, options?: ParseOptions): Promise<ParsedDocument>;
 
 /** Options of {@link featuresToGeoJSON} and {@link featureToGeoJSON}. */
 export interface ToGeoJSONOptions {
@@ -3409,7 +3433,7 @@ export interface ToGeoJSONOptions {
  * @param options - Where the file of an image is read from
  * @returns The Feature, or `null` when its geometry is a GeometryCollection
  */
-export declare function featureToGeoJSON(feature: Feature, options?: ToGeoJSONOptions): GeoJSONFeature | null;
+export declare function featureToGeoJSON(feature: DocumentFeature, options?: ToGeoJSONOptions): GeoJSONFeature<Geometry | null> | null;
 
 /**
  * Writes features as a GeoJSON FeatureCollection, as `document.toGeoJSON` writes the
@@ -3419,14 +3443,16 @@ export declare function featureToGeoJSON(feature: Feature, options?: ToGeoJSONOp
  * the hidden features at the end). The rules of the output are those of `document.toGeoJSON`:
  * positions rounded to 7 decimal places, rings by the right-hand rule, longitudes brought into
  * -180 to 180, the values of the feature added to `properties` under the prefixed keys, and a
- * `bbox` unless nothing was written. A feature whose geometry is a GeometryCollection is left
- * out. The features given are not changed.
+ * `bbox` unless no position was written. A feature without a geometry (the geometry `null` of a
+ * {@link DocumentFeature}, or the Point of no position of a {@link Feature}) is written with the
+ * geometry `null`, its type in `maplibre-gl-draw:featureType`. A feature whose geometry is a
+ * GeometryCollection is left out. The features given are not changed.
  *
  * @param features - The features, in the order to write them
  * @param options - Where the files of the images are read from
  * @returns The FeatureCollection
  */
-export declare function featuresToGeoJSON(features: readonly Feature[], options?: ToGeoJSONOptions): GeoJSONFeatureCollection;
+export declare function featuresToGeoJSON(features: readonly DocumentFeature[], options?: ToGeoJSONOptions): GeoJSONFeatureCollection<Geometry | null>;
 
 // =============================================================================
 // 領域: event

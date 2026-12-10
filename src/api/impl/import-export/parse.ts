@@ -13,7 +13,7 @@
 
 import { readDrawProperty, setDrawProperty } from '../../../shared/properties.js';
 import { createId } from '../../../shared/utils/id.js';
-import type { Feature, FileData } from '../../../store/types.js';
+import type { DocumentFeature, FileData } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, GroupInput, LayerInput, ParsedDocument } from '../../model.js';
 import { invalidInput, isRecord, onlyKeys, optionalBoolean, requireId } from '../shared.js';
@@ -121,7 +121,7 @@ export function parseGeoJSONInput(input: unknown, options?: unknown): Promise<Pa
 
     // The features that name the same group of the input form one new group
     const groups = new Map<string, GroupInput & { featureIds: string[] }>();
-    const features: Feature[] = [];
+    const features: DocumentFeature[] = [];
     const files: FileData[] = [];
     const idMap = createIdMap();
     for (const { feature, fileData, sourceId, sourceFileId } of kept) {
@@ -205,7 +205,7 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
     const files = new Map(validated.files.map((file) => [file.id, file]));
     const fileIds = new Map<string, string>();
     const featureIds = new Map<string, string>();
-    const features: Feature[] = [];
+    const features: DocumentFeature[] = [];
     const parsedFiles: FileData[] = [];
     validated.features.forEach((feature, index) => {
       const fileId = readDrawProperty(feature.properties, 'imageFileId');
@@ -261,7 +261,7 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
  */
 function parseGroups(
   groups: readonly DocumentGroup[],
-  features: readonly Feature[],
+  features: readonly DocumentFeature[],
   groupIds: ReadonlyMap<string, string>,
   featureIds: ReadonlyMap<string, string>,
 ): GroupInput[] {

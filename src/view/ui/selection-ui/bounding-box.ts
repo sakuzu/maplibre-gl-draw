@@ -16,6 +16,7 @@ import { circleBoundingBox } from '../../../geometry/circle.js';
 import { pixelsToDegreesLat, pixelsToDegreesLng } from '../../../shared/math/index.js';
 import { fromPlane, toPlane } from '../../../shared/math/mercator-plane.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
+import { isNoGeometry } from '../../../shared/utils/no-geometry.js';
 import {
   getCircleRadius,
   getCreatedZoom,
@@ -45,7 +46,8 @@ export function hasZeroArea(bbox: BoundingBoxCoords): boolean {
  * the axis-aligned box of their coordinates.
  * A custom feature uses the calculator registered in the draw instance's registry. Without a
  * registry only the standard feature types are known (a custom type falls back to the
- * extent of its coordinates).
+ * extent of its coordinates). A feature of a row without a geometry (`isNoGeometry`) has no box,
+ * whatever its type, and the calculator of its type is not asked.
  *
  * @param feature The feature
  * @param extensions The selection extension points of the draw instance, for custom types
@@ -55,6 +57,7 @@ export function computeBoundingBox(
   feature: Feature,
   extensions?: SelectionExtensionRegistry,
 ): BoundingBoxCoords | null {
+  if (isNoGeometry(feature.geometry)) return null;
   const customCalculator = extensions?.getBoundingBoxCalculator(feature.type);
   if (customCalculator && extensions) {
     return customCalculator(feature, extensions.getTileSize());

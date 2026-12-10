@@ -286,7 +286,7 @@ function* messagesOf(store: Store, edit: Edit): Generator<Message> {
   for (const [layerId, created] of groupByLayer(edit.created)) {
     const rows = Int32Array.from(created);
     const keys = store.listPropertyKeys(rows).map((key) => `properties:${key}` as const);
-    const fields: FeatureRowField[] = ['type', 'visible', 'locked', 'style', 'parent', 'orderKey', 'geometry', ...keys];
+    const fields: FeatureRowField[] = ['type', 'visible', 'locked', 'style', 'parent', 'orderKey', 'sourceKey', 'geometry', ...keys];
     yield rowsMessage(store, layerId, tables.readValues(rows, fields), true);
   }
   const written = [...edit.written.keys()].filter((row) => !edit.created.has(row));

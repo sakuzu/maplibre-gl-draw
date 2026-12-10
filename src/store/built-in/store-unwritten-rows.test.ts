@@ -8,10 +8,12 @@
  * - A row the marks write nothing to (they name every field given, the geometry and the deletion
  *   among them, and mark none for the row) is not written: it is neither in the change nor in its
  *   values before, its reference still checked
- * - A row given twice and written each time is refused, nothing written
+ * - A row given twice is refused whatever the marks, nothing written; `validateRowValues` does not
+ *   tell it (it does not check the rows named)
  * - A deleted row given without its deletion marked 0 is refused (`notFound`), and a row there not
  *   marked `'deleted'` stays there
- * - A row without a geometry moves to a layer of other values per position
+ * - A row without a geometry moves to a layer of other values per position, and a column of rows
+ *   without one alone is created in a layer of any values per position
  * - `validateRowValues` gives a problem, not an error, for marks that are not marks of the rows
  */
 
@@ -202,6 +204,25 @@ describe('what a write of rows is refused for', () => {
     expect(names(store, ['a', 'b'])).toEqual(['A', 'B']);
   });
 
+  it('refuses a row given twice whatever the marks, writing nothing', () => {
+    const { store, ref, changes } = storeOfThree();
+    const count = changes.length;
+    for (const marks of [Uint8Array.of(0, 1, 0), Uint8Array.of(0, 0, 0), Uint8Array.of(1, 0, 1)]) {
+      const values: RowValues = {
+        rows: Int32Array.of(ref('a'), ref('b'), ref('a')),
+        fields: new Map<FeatureRowField, unknown[]>([['properties:name', ['A2', 'B2', 'A3']]]),
+        written: new Map([['properties:name', marks]]),
+      };
+      expect(() => store.writeRows(values)).toThrow(
+        expect.objectContaining({ code: 'invalidInput' }),
+      );
+      // The rows named are not checked by validateRowValues, as a reference to no row is not
+      expect(validateRowValues(values, 3)).toBe(null);
+    }
+    expect(changes.length).toBe(count);
+    expect(names(store, ['a', 'b'])).toEqual(['A', 'B']);
+  });
+
   it('refuses a deleted row given without its deletion marked 0, and keeps a row there', () => {
     const store = createStore();
     store.createLayer(layer('l'));
@@ -259,6 +280,46 @@ describe('a row without a geometry', () => {
     const read = store.tables.readValues(Int32Array.of(p), ['parent', 'geometry']);
     expect(read.fields.get('parent')).toEqual(['m']);
     expect(Array.from(read.geometry?.types ?? [])).toEqual([255]);
+  });
+});
+
+describe('the values per position of a column created', () => {
+  it('takes a column of rows without a geometry alone of any values per position', () => {
+    const store = createStore();
+    store.createLayer(layer('z'), { valuesPerPosition: 3, thirdValue: 'height' });
+    store.createRows({
+      ids: ['n', 'm'],
+      fields: new Map<FeatureRowField, unknown[]>([
+        ['type', ['Point', 'Circle']],
+        ['parent', ['z', 'z']],
+        ['orderKey', ['a0', 'a1']],
+      ]),
+      geometry: points([255, 255], 2),
+    });
+    const rows = Int32Array.of(
+      store.tables.getRowRef('n') as number,
+      store.tables.getRowRef('m') as number,
+    );
+    expect(Array.from(store.tables.readValues(rows, ['geometry']).geometry?.types ?? [])).toEqual([
+      255, 255,
+    ]);
+  });
+
+  it('refuses a row of a geometry of other values per position than its layer', () => {
+    const store = createStore();
+    store.createLayer(layer('z'), { valuesPerPosition: 3, thirdValue: 'height' });
+    expect(() =>
+      store.createRows({
+        ids: ['p', 'n'],
+        fields: new Map<FeatureRowField, unknown[]>([
+          ['type', ['Point', 'Point']],
+          ['parent', ['z', 'z']],
+          ['orderKey', ['a0', 'a1']],
+        ]),
+        geometry: points([0, 255], 2),
+      }),
+    ).toThrow(expect.objectContaining({ code: 'invalidInput' }));
+    expect(store.tables.getRowRef('p')).toBe(undefined);
   });
 });
 

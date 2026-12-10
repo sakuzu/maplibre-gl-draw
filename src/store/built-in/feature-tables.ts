@@ -50,6 +50,7 @@ const PLAIN_FIELDS: ReadonlyMap<string, string> = new Map([
   ['style', 'style'],
   ['parent', 'parent'],
   ['orderKey', 'key'],
+  ['sourceKey', 'sourceKey'],
 ]);
 
 /** The start of the fields of the attributes */

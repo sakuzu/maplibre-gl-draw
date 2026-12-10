@@ -10,6 +10,7 @@
  */
 
 import type { Geometry } from 'geojson';
+import { NO_GEOMETRY } from '../../../shared/utils/no-geometry.js';
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
 import type {
   FeatureRowField,
@@ -20,6 +21,7 @@ import type {
 import type { CreatedPlace } from '../../../store/document-access.js';
 import type { ClientState } from '../../../store/memory/ui-state.js';
 import type {
+  DocumentFeature,
   Feature,
   FileData,
   Group,
@@ -184,16 +186,19 @@ export function createDocumentWrites(
   /**
    * Creates the rows of features, each at the front of its group or its layer (or at the place
    * given), as if they were created one after another: the rows of each layer
-   * are written in one write of the Store, and told in the order given. A feature that cannot be
-   * created throws once the ones before it are written.
+   * are written in one write of the Store, and told in the order given. A feature of the geometry
+   * `null` is created as a row without one, and is told and kept with the geometry `NO_GEOMETRY`.
+   * A feature that cannot be created throws once the ones before it are written.
    */
   const createFeatureRows = (
-    features: readonly Feature[],
+    features: readonly DocumentFeature[],
     places?: readonly CreatedPlace[],
   ): Feature[] => {
     const made: Feature[] = [];
     type Pending = {
       stored: Feature;
+      /** The geometry written, `null` for none */
+      geometry: Geometry | null;
       container: string;
       key: string;
       before: Layer | Group | undefined;
@@ -227,7 +232,7 @@ export function createDocumentWrites(
               inLayer.map((row) => ({ parent: row.container, orderKey: row.key })),
             ),
             geometry: geometryColumnOf(
-              inLayer.map((row) => row.stored.geometry),
+              inLayer.map((row) => row.geometry),
               tables.getValuesPerPosition(layerId) ?? 2,
             ),
           });
@@ -274,14 +279,17 @@ export function createDocumentWrites(
         if (feature.groupId && !store.getGroup(feature.groupId)) {
           throw new Error(`Group with id "${feature.groupId}" not found`);
         }
-        const stored = frozenFeature(undefined, feature);
+        const stored = frozenFeature(undefined, {
+          ...feature,
+          geometry: feature.geometry ?? NO_GEOMETRY,
+        });
         const container = stored.groupId ?? stored.layerId;
         const place = places?.[at];
         const before = stored.groupId !== undefined ? getGroup(container) : getLayer(container);
         const key = place ? keyOfPlace(container, place) : tailKeyOf(container);
         pendingRows ??= new Map();
         pendingRows.set(stored.id, { container, key });
-        batch.push({ stored, container, key, before });
+        batch.push({ stored, geometry: feature.geometry, container, key, before });
         if (place) keyTaken(container, key);
         else frontTaken(container, key);
       }
@@ -294,7 +302,7 @@ export function createDocumentWrites(
   };
 
   /** Creates the row of a feature (see `createFeatureRows`) */
-  const createFeatureRow = (feature: Feature): Feature => createFeatureRows([feature])[0];
+  const createFeatureRow = (feature: DocumentFeature): Feature => createFeatureRows([feature])[0];
 
   /**
    * Updates the row of a feature: its values, and its place when its layer or its group changes

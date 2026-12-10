@@ -44,6 +44,7 @@ const MAIN = [
   'DatasetZoomScale',
   'deriveLegend',
   'DocumentChange',
+  'DocumentFeature',
   'DocumentGroup',
   'DocumentLayer',
   'DocumentResource',

@@ -26,6 +26,7 @@ import type { ClientState } from './memory/ui-state.js';
 import type {
   BoundingBox,
   BoxSelection,
+  DocumentFeature,
   DragState,
   Feature,
   FeatureType,
@@ -106,8 +107,8 @@ export interface DocumentReads {
  * Every write returns true when it was applied, and false when read-only or the Store refused it.
  */
 export interface DocumentWrites {
-  /** Creates a feature */
-  createFeature(feature: Feature): boolean;
+  /** Creates a feature: a row without a geometry for a feature of the geometry `null` */
+  createFeature(feature: DocumentFeature): boolean;
   /** Updates a feature */
   updateFeature(id: string, updates: Partial<Feature>): boolean;
   /**
@@ -502,13 +503,13 @@ export interface DocumentMoves {
    * Creates features, each as `createFeature` does, one after another in one transaction (the
    * rows of one layer that follow each other are written at once)
    */
-  createFeatures(features: readonly Feature[]): boolean;
+  createFeatures(features: readonly DocumentFeature[]): boolean;
   /**
    * Creates features, each as `createFeature` does but at the place given (`places[i]` for
    * `features[i]`), one after another in one transaction; a place whose item is not in the
    * container of the feature puts the feature at the front
    */
-  createFeaturesAt(features: readonly Feature[], places: readonly CreatedPlace[]): boolean;
+  createFeaturesAt(features: readonly DocumentFeature[], places: readonly CreatedPlace[]): boolean;
   /**
    * Creates a group, as `createGroup` does with no feature, just in front of an item of its layer
    * (a feature in no group, or a group); at the front when the item is not in the layer

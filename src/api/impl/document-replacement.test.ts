@@ -349,6 +349,7 @@ describe('the clear of the built-in Store', () => {
         ['style', [{ strokeColor: '#111111' }, { fillColor: '#222222', strokeWidth: 3 }]],
         ['properties:name', ['P', undefined]],
         ['properties:size', [undefined, 7]],
+        ['sourceKey', ['g:p', undefined]],
       ]),
       geometry: {
         types: new Uint8Array([0, 0]),
@@ -378,6 +379,7 @@ describe('the clear of the built-in Store', () => {
       orderKey: ['k1', 'k2'],
       visible: [true, false],
       locked: [false, true],
+      sourceKey: ['g:p', undefined],
       'properties:name': ['P', undefined],
       'properties:size': [undefined, 7],
       'style:strokeColor': ['#111111', undefined],

@@ -45,6 +45,7 @@ import type {
 } from '../../store/document-access.js';
 import { ClientState } from '../../store/memory/ui-state.js';
 import type {
+  DocumentFeature,
   Feature,
   FileData,
   Group,
@@ -219,10 +220,10 @@ export function createDocumentAccess(
     getMetadata: () => handed.getMetadata(),
 
     // The writes of the document, the transactions and the subscription
-    createFeature: (feature: Feature) => write(() => void writes.createFeatureRow(feature)),
-    createFeatures: (features: readonly Feature[]) =>
+    createFeature: (feature: DocumentFeature) => write(() => void writes.createFeatureRow(feature)),
+    createFeatures: (features: readonly DocumentFeature[]) =>
       write(() => void writes.createFeatureRows(features)),
-    createFeaturesAt: (features: readonly Feature[], places: readonly CreatedPlace[]) =>
+    createFeaturesAt: (features: readonly DocumentFeature[], places: readonly CreatedPlace[]) =>
       write(() => void writes.createFeatureRows(features, places)),
     createGroupInFrontOf: (group: Group, itemId: string) =>
       write(() => writes.createGroupRow(group, itemId)),

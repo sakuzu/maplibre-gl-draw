@@ -20,7 +20,7 @@ import type { Store } from '../../store/built-in/types.js';
 import { createCountedInstance, createMapStub, gridPoints } from '../../test-utils.js';
 import type { DocumentSubscribeOptions } from '../document.js';
 import type { Draw } from '../draw.js';
-import type { Feature, FeatureValues } from '../model.js';
+import type { DocumentFeature, Feature, FeatureValues } from '../model.js';
 import { createDraw } from './create-draw.js';
 
 type Asks = DocumentSubscribeOptions['previousValues'];
@@ -90,7 +90,7 @@ function rowPlace(id: string): Place | undefined {
 function expectPlacesOfRows(ids: readonly string[]): void {
   const there = ids.filter((id) => rowPlace(id) !== undefined);
   const expected = new Map(there.map((id) => [id, rowPlace(id)]));
-  const listed = (features: Iterable<Feature>) =>
+  const listed = (features: Iterable<DocumentFeature>) =>
     new Map([...features].map((feature) => [feature.id, placeIn(feature)]));
   expect(listed(there.map((id) => draw.features.get(id) as Feature))).toEqual(expected);
   expect(new Map([...listed(draw.features.iterate())].sort())).toEqual(

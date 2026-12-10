@@ -5,7 +5,7 @@
  * `draw.document`: the whole document, to load and to write out
  */
 
-import type { FeatureCollection } from 'geojson';
+import type { FeatureCollection, Geometry } from 'geojson';
 import type { DocumentChange } from './events.js';
 import type { UpdateSource } from './extension/store.js';
 import type { DrawDocument, LoadOptions, LoadResult, LoadSource } from './model.js';
@@ -87,7 +87,7 @@ export interface DocumentResource {
    * The whole document as GeoJSON. The values of the library are kept in `properties` under
    * the prefixed keys.
    */
-  toGeoJSON(): FeatureCollection;
+  toGeoJSON(): FeatureCollection<Geometry | null>;
 }
 
 /** What the changes of a subscriber of `draw.document.subscribe` carry besides the IDs. */

@@ -16,6 +16,10 @@
  *   the tables
  * - `properties`: the attributes, a key per attribute (`properties:<key>`)
  * - `hidden` and `locked`: flags; `visible` is read as the opposite of `hidden`
+ * - `sourceKey`: the key of the row in the data it came from (`FeatureRowField` `sourceKey`), a
+ *   value in the dictionary of its page: the keys of the rows are mostly all different, so a
+ *   dictionary of all the tables would only grow, and a key written later goes to the rows written
+ *   since the page was built, until the pages are built again
  *
  * The fixed fields of the tables are the place of a row: `parent` (a layer or a group) and `key`
  * (its `orderKey`). A group of rows is a group of the tables too, with its id, its layer as its
@@ -39,6 +43,7 @@ import { createChanges } from './changes.js';
 import { tablesWorkerOf } from './pages.js';
 import { createRowBoxesSlot, rowBoxesOfSlot } from './row-boxes.js';
 import { ROW_COLUMNS } from './row-columns.js';
+import { createRowStamps } from './tables-writes.js';
 import type { RowPageWorker, RowSpatialIndexing, StoreGroup } from './types.js';
 
 export { ROW_COLUMNS } from './row-columns.js';
@@ -141,6 +146,8 @@ export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowP
     layerVisibilityRevision: 0,
     /** The amounts of work done */
     counts,
+    /** The stamps of the rows a write names, to tell one named twice (`tables-writes.ts`) */
+    rowStamps: createRowStamps(),
     /** The transactions, the listeners, and the deleted rows kept for them */
     changes: createChanges(
       counts,

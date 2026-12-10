@@ -13,7 +13,9 @@
  * decimal places, the rings of a polygon follow the right-hand rule (the outer ring
  * counter-clockwise, the holes clockwise) whatever orientation they were drawn in, every
  * longitude is brought into [-180, 180], and the FeatureCollection carries a bbox. The stored
- * features are not changed.
+ * features are not changed. A feature of a row without a geometry (`NO_GEOMETRY`) is written with
+ * the geometry `null`, which RFC 7946 (section 3.2) gives an unlocated feature, and with its type
+ * in the featureType marker; the bbox leaves it out.
  *
  * A feature drawn across the antimeridian is stored continuous, with longitudes a little
  * beyond ±180 (170 to 190, say). The export brings each position back by a whole turn and
@@ -28,9 +30,10 @@ import {
   normalizePolygonOrientation,
 } from '../../../geometry/simplify.js';
 import { DRAW_PROPERTY_PREFIX, getDrawProperty } from '../../../shared/properties.js';
+import { isNoGeometry } from '../../../shared/utils/no-geometry.js';
 import type { DocumentAccess } from '../../../store/document-access.js';
 import { listShownFeatures } from '../../../store/local-visibility.js';
-import type { ExportOptions, Feature, FileData } from '../../../store/types.js';
+import type { DocumentFeature, ExportOptions, FileData } from '../../../store/types.js';
 import { GEOJSON_COORDINATE_DECIMALS } from './constants.js';
 import { setOwnProperty } from './own-property.js';
 
@@ -137,15 +140,16 @@ function exportGeometry(geometry: GeoJSON.Geometry): GeoJSON.Geometry | null {
  *     properties with the maplibre-gl-draw: prefix
  *   - the positions are rounded and the rings oriented (see the top of this file)
  *   - a type that is not the type of its geometry is identified by featureType
+ *   - a feature without a geometry is written with the geometry null, its type in featureType
  *   - for an Image feature, the image data is embedded as Base64, when `readFile` is given
  *     and finds its file
  *
  * @param readFile - Reads the file of an Image by its ID
  */
 export function convertFeatureToGeoJSON(
-  feature: Feature,
+  feature: DocumentFeature,
   readFile?: ReadFile,
-): GeoJSON.Feature<GeoJSON.Geometry> | null {
+): GeoJSON.Feature<GeoJSON.Geometry | null> | null {
   const properties: Record<string, unknown> = {};
 
   // Add the properties as they are (the values of this library already carry the prefix).
@@ -174,16 +178,21 @@ export function convertFeatureToGeoJSON(
     properties[`${DRAW_PROPERTY_PREFIX}style`] = structuredClone(feature.style);
   }
 
-  const geometry = exportGeometry(feature.geometry);
-  if (!geometry) {
-    console.warn(`Unsupported geometry for GeoJSON export: ${feature.geometry.type}`);
+  // A feature without a geometry (null, or the one a row without one is read with) is an
+  // unlocated feature
+  const source =
+    feature.geometry !== null && !isNoGeometry(feature.geometry) ? feature.geometry : null;
+  const geometry = source && exportGeometry(source);
+  if (source && !geometry) {
+    console.warn(`Unsupported geometry for GeoJSON export: ${source.type}`);
     return null;
   }
 
   // A type that GeoJSON has no geometry for (Image, Circle, Freehand and custom types) makes
   // the round trip through the featureType marker, which carries the type name as it is (a
-  // name such as MyShape keeps its inner capital). The import restores the type from it.
-  if (feature.type !== feature.geometry.type) {
+  // name such as MyShape keeps its inner capital). The import restores the type from it. A
+  // feature without a geometry has no geometry to give its type, so the marker carries it.
+  if (!source || feature.type !== source.type) {
     properties[`${DRAW_PROPERTY_PREFIX}featureType`] = feature.type;
   }
 
@@ -211,7 +220,7 @@ export function convertFeatureToGeoJSON(
 export function exportGeoJSON(
   store: DocumentAccess,
   options?: ExportOptions,
-): GeoJSON.FeatureCollection<GeoJSON.Geometry> {
+): GeoJSON.FeatureCollection<GeoJSON.Geometry | null> {
   // In addition to the draw order (visible), hidden features are also included at the end
   // of the export. listShownFeatures returns only the visible features, so on its own it
   // would lose visible:false across the GeoJSON round trip. Including the hidden ones
@@ -237,15 +246,15 @@ export function exportGeoJSON(
  * Converts internal Features into a GeoJSON FeatureCollection, in the order given
  *
  * A feature whose geometry cannot be exported is left out. The collection carries the bbox of
- * every exported position, unless nothing was exported.
+ * every exported position, unless no position was exported.
  *
  * @param readFile - Reads the file of an Image by its ID
  */
 export function convertFeaturesToGeoJSON(
-  features: readonly Feature[],
+  features: readonly DocumentFeature[],
   readFile?: ReadFile,
-): GeoJSON.FeatureCollection<GeoJSON.Geometry> {
-  const geoJSONFeatures: GeoJSON.Feature<GeoJSON.Geometry>[] = [];
+): GeoJSON.FeatureCollection<GeoJSON.Geometry | null> {
+  const geoJSONFeatures: GeoJSON.Feature<GeoJSON.Geometry | null>[] = [];
   for (const feature of features) {
     const geoFeature = convertFeatureToGeoJSON(feature, readFile);
     if (geoFeature) {
@@ -264,9 +273,11 @@ export function convertFeaturesToGeoJSON(
 /**
  * The bounding box of every exported position ([west, south, east, north])
  *
- * null when nothing was exported.
+ * null when no position was exported (a feature without a geometry has none).
  */
-function featureCollectionBBox(features: GeoJSON.Feature<GeoJSON.Geometry>[]): GeoJSON.BBox | null {
+function featureCollectionBBox(
+  features: GeoJSON.Feature<GeoJSON.Geometry | null>[],
+): GeoJSON.BBox | null {
   let west = Number.POSITIVE_INFINITY;
   let south = Number.POSITIVE_INFINITY;
   let east = Number.NEGATIVE_INFINITY;
@@ -283,8 +294,8 @@ function featureCollectionBBox(features: GeoJSON.Feature<GeoJSON.Geometry>[]): G
     }
     for (const item of value) visit(item);
   };
-  for (const feature of features) {
-    if (feature.geometry.type !== 'GeometryCollection') visit(feature.geometry.coordinates);
+  for (const { geometry } of features) {
+    if (geometry !== null && geometry.type !== 'GeometryCollection') visit(geometry.coordinates);
   }
   return west <= east ? [west, south, east, north] : null;
 }

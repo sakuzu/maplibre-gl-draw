@@ -53,6 +53,7 @@ import {
   isPlainObject,
   isWellFormed,
   jsonProblem,
+  sourceKeyProblem,
   styleProblem,
 } from './validate.js';
 
@@ -301,7 +302,18 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
     addRow(row: RowInput): void {
       const where = 'RowPageBuilder.addRow';
       if (!isObject(row)) invalid(`${where}: the row is not an object`);
-      const { id, type, geometry, orderKey, groupId, style, properties, visible, locked } = row;
+      const {
+        id,
+        type,
+        geometry,
+        orderKey,
+        groupId,
+        style,
+        properties,
+        visible,
+        locked,
+        sourceKey,
+      } = row;
       if (!isId(id)) invalid(`${where}: the id is not a non-empty string`);
       checkWellFormed(`${where}: the id`, id);
       const of = `${where}: the row ${JSON.stringify(id)}`;
@@ -318,6 +330,10 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
       }
       if (locked !== undefined && typeof locked !== 'boolean') {
         invalid(`${of}: locked is not a boolean`);
+      }
+      if (sourceKey !== undefined) {
+        const problem = sourceKeyProblem(sourceKey);
+        if (problem !== null) invalid(`${of}: ${problem}`);
       }
       if (geometry !== null) {
         const problem = geometryProblem(geometry, valuesPerPosition);
@@ -357,6 +373,7 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
           properties: properties === undefined ? undefined : definedAttributes(properties),
           hidden: visible === false,
           locked: locked === true,
+          sourceKey,
         },
       };
       tables(() => builder.add(input));
@@ -523,6 +540,7 @@ function rowInputOf(row: TablesRowInput, idOfRef: ReadonlyMap<number, string>): 
     }),
     visible: values.hidden !== true,
     locked: values.locked === true,
+    ...(values.sourceKey !== undefined && { sourceKey: values.sourceKey as string }),
   };
 }
 

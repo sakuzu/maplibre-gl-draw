@@ -6,10 +6,12 @@
  */
 
 import { getDrawProperty } from '../../../shared/properties.js';
+import { isNoGeometry } from '../../../shared/utils/no-geometry.js';
 import { createOrderKeyBetween } from '../../../store/built-in/order-keys.js';
 import type { DocumentAccess, InstanceDocument } from '../../../store/document-access.js';
 import type {
   Data,
+  DocumentFeature,
   ExportOptions,
   Feature,
   FileData,
@@ -36,6 +38,11 @@ function documentLayerOf(store: InstanceDocument, layer: Layer): DocumentLayer {
   }
   if (!('items' in out)) out.items = items;
   return out as unknown as DocumentLayer;
+}
+
+/** A feature as the native format writes it: the geometry `null` for a row without one */
+function documentFeatureOf(feature: Feature): DocumentFeature {
+  return isNoGeometry(feature.geometry) ? { ...feature, geometry: null } : feature;
 }
 
 /**
@@ -88,7 +95,7 @@ export function exportNative(store: InstanceDocument, options?: ExportOptions): 
     // The whole stacking order, entries of the application that are not layers included
     layerOrder: [...store.getLayerOrder()],
     groups,
-    features,
+    features: features.map(documentFeatureOf),
     files: Object.keys(filesRecord).length > 0 ? filesRecord : undefined,
   };
 }
@@ -207,7 +214,7 @@ function placeItems(
   document: InstanceDocument,
   layers: readonly DocumentLayer[],
   groups: readonly DocumentGroup[],
-  features: readonly Feature[],
+  features: readonly DocumentFeature[],
 ): void {
   const featureById = new Map(features.map((feature) => [feature.id, feature]));
   const groupById = new Map(groups.map((group) => [group.id, group]));
@@ -224,7 +231,7 @@ function placeItems(
   const placeGroupIn = (group: DocumentGroup, layerId: string): void => {
     if (!groupPlaces.has(group.id)) groupPlaces.set(group.id, { layerId, key: nextKey(layerId) });
   };
-  const placeFeatureIn = (feature: Feature, container: string): void => {
+  const placeFeatureIn = (feature: DocumentFeature, container: string): void => {
     if (!featureKeys.has(feature.id)) featureKeys.set(feature.id, nextKey(container));
   };
   // The items the orders of the layers list, from the back

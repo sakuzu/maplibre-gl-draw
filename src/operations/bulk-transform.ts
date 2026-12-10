@@ -18,6 +18,8 @@
  *   whose values do not change is not written, nor counted; nor is one whose values after are
  *   not all finite numbers, nor one deleted meanwhile. A field is written only when its value
  *   changes, so that a feature without it is not given it for nothing.
+ * - A row without a geometry (255) is not written: a move, a rotation and a scaling work from
+ *   positions, and it has none, so its fields of rotation, direction and size stay as they are.
  *
  * The rows are read per layer because the Store reads the rows of one layer at a time (one
  * number of values per position): the features of one call of the computation are those of one
@@ -45,6 +47,9 @@ import type { FeatureRowField, GeometryColumn } from '../store/built-in/types.js
 import { GEOMETRY_TYPES } from '../store/built-in/types.js';
 import type { FeatureValuesRead, InstanceDocument } from '../store/document-access.js';
 import type { Feature } from '../store/types.js';
+
+/** The type of a row without a geometry, in `GeometryColumn.types` */
+const NO_GEOMETRY_TYPE = 255;
 
 /**
  * What the moves, rotations and scalings read and write
@@ -303,6 +308,7 @@ function writeRun(
 ): void {
   const { input, output, geometry, fields, indices } = run;
   for (let i = 0; i < input.featureCount; i++) {
+    if (geometry.types[i] === NO_GEOMETRY_TYPE) continue;
     const keys: string[] = [];
     const after: number[] = [];
     const moved = changesAt(fields[i], i, input, output, keys, after);

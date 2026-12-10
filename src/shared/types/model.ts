@@ -320,7 +320,8 @@ export interface Feature {
   type: FeatureType;
   /**
    * The GeoJSON geometry (a Circle and an Image hold the Point of their center and their
-   * anchor, and a Freehand holds a LineString)
+   * anchor, and a Freehand holds a LineString). A row without a geometry (see the `/store`
+   * entry) is read with the Point of no position, `NO_GEOMETRY`, which no other feature has
    */
   geometry: Geometry;
   /**
@@ -364,6 +365,15 @@ export interface Feature {
    * visibility (`setLocallyHidden`) instead.
    */
   visible: boolean;
+}
+
+/**
+ * A feature as a document holds it (the native format, a document read, a feature written): a
+ * {@link Feature} whose geometry is `null` when its row has none
+ */
+export interface DocumentFeature extends Omit<Feature, 'geometry'> {
+  /** The GeoJSON geometry, or `null` for a row without one */
+  geometry: Geometry | null;
 }
 
 /**
@@ -749,8 +759,8 @@ export interface Data {
   layerOrder: string[];
   /** The groups, with the order of their features */
   groups?: DocumentGroup[];
-  /** The features */
-  features: Feature[];
+  /** The features, the geometry `null` for a row without one */
+  features: DocumentFeature[];
   /** The embedded files the features use, by ID */
   files?: Record<string, FileData>;
 }

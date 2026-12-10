@@ -87,6 +87,7 @@ export type { DocumentResource, DocumentSubscribeOptions } from './api/document.
 
 // Document model
 export type {
+  DocumentFeature,
   DocumentGroup,
   DocumentLayer,
   DrawDocument,

@@ -35,7 +35,7 @@ import type { Geometry, Position } from 'geojson';
 const ROWS_PER_PART = 5_000;
 
 /** The fields of a row kept besides its attributes and its geometry */
-const FIELDS: FeatureRowField[] = ['type', 'visible', 'locked', 'style', 'parent', 'orderKey'];
+const FIELDS: FeatureRowField[] = ['type', 'visible', 'locked', 'style', 'parent', 'orderKey', 'sourceKey'];
 
 /**
  * Opens a Store that keeps its document in IndexedDB under `name`: what it kept is read first, a

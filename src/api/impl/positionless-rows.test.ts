@@ -11,12 +11,14 @@
  *   coordinate), listed and counted as any other feature
  * - They are not drawn: the frames draw the other rows, and read the rows without a geometry as
  *   having none
- * - They are hit by nothing: a hit test, a snap and a box selection find the features with a
- *   position alone, and the box a type works out from its feature (a circle, a type of an
- *   extension, the boxes set on the Store: `feature-boxes.ts`) is never asked of them
+ * - They are hit by nothing: the candidates of a hit and of a snap (the index of the features as
+ *   drawn) are the features with a position alone, a box selection selects those alone, and the
+ *   box a type works out from its feature (a circle, a type of an extension, the boxes set on the
+ *   Store: `feature-boxes.ts`) is asked of the features with a position and never of them
  * - Selected (every feature of their layer), they are left out of the box of the selection, of the
  *   box of the features of the layer and of the box of a set drawn with a frame; moving the
- *   selection together moves the others and leaves them without a geometry
+ *   selection together (with `features.translate`, and with a drag in the select mode) moves the
+ *   others and leaves them without a geometry
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +26,7 @@ import type { ModeContext } from '../../index.js';
 import { type DrawnRows, drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import type { FeatureRowField, GeometryColumn } from '../../store/built-in/types.js';
 import type { Feature } from '../../store/types.js';
-import { createCountedInstance } from '../../test-utils.js';
+import { createCountedInstance, createSyntheticDrag } from '../../test-utils.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -35,6 +37,7 @@ afterEach(() => {
     if (!instance.engine.isDestroyed()) instance.draw.destroy();
   }
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 /** The type of a row without a geometry, in `GeometryColumn.types` */
@@ -123,7 +126,6 @@ function instanceOf() {
     { id: 'p', type: 'Point', layerId: 'a', geometry: { type: 'Point', coordinates: [0, 0] } },
     { id: 'q', type: 'Pin', layerId: 'a', geometry: { type: 'Point', coordinates: [0.5, 0.5] } },
   ]);
-  pinBoxOf.mockClear();
   const created = store.createRows({
     ids: ['n', 'c', 'x'],
     fields: new Map<FeatureRowField, unknown[]>([
@@ -155,6 +157,15 @@ function settle(instance: Instance): void {
     if (!instance.draw.hasPendingWork()) return;
   }
   throw new Error('the drawing still has work after 60 frames');
+}
+
+/**
+ * Asserts the box of the type Pin was worked out by the extension for q, the Pin with a position,
+ * and for no other feature (x, the Pin without a geometry, among them)
+ */
+function expectPinBoxesOfQAlone(pinBoxOf: ReturnType<typeof instanceOf>['pinBoxOf']): void {
+  const asked = new Set(pinBoxOf.mock.calls.map(([feature]) => feature.id));
+  expect([...asked]).toEqual(['q']);
 }
 
 /** The ids of the features selected */
@@ -232,29 +243,29 @@ describe('rows without a geometry created with createRows', () => {
     });
     draw.setMode('probe');
     const probe = ctx as unknown as ModeContext;
+    draw.options.update({ snapping: { enabled: true } });
     settle(instance);
     const p = screenOf([0, 0]);
     expect(probe.hitTest([p.x, p.y])).toMatchObject({ kind: 'feature', id: 'p' });
-    // Where a Point of no coordinate would be read as being, and far from everything
-    for (const at of [screenOf([2, -2]), screenOf([-1, 1])]) {
-      expect(probe.hitTest([at.x, at.y])).toBeNull();
-    }
-    // The candidates of a hit and of a snap, read as the features are drawn
+    // The candidates of a hit and of a snap, read as the features are drawn: the features with a
+    // position alone, wherever a Point of no coordinate would be read as being
     const { drawnIndex } = instance.engine.context;
     expect(drawnIndex.findInBounds({ minX: -180, minY: -85, maxX: 180, maxY: 85 }).sort()).toEqual([
       'p',
       'q',
     ]);
     expect(drawnIndex.findNear([0, 0], 1).sort()).toEqual(['p', 'q']);
-    const away = screenOf([-1.5, 1.5]);
-    expect(probe.snap([away.x, away.y]).lngLat).toEqual([-1.5, 1.5]);
+    expect(drawnIndex.findNear([0, 0], 180).sort()).toEqual(['p', 'q']);
+    // A snap at p goes to p
+    expect(probe.snap([p.x, p.y]).target).toMatchObject({ kind: 'vertex', featureId: 'p' });
     // Every feature read by its box: p and q alone
-    expect(draw.features.list({ bbox: [-180, -85, 180, 85] }).map((feature) => feature.id)).toEqual(
-      expect.arrayContaining(['p', 'q']),
-    );
-    expect(draw.features.list({ bbox: [-180, -85, 180, 85] })).toHaveLength(2);
-    const asked = pinBoxOf.mock.calls.map(([feature]) => feature.id);
-    expect(asked.every((id) => id === 'q')).toBe(true);
+    expect(
+      draw.features
+        .list({ bbox: [-180, -85, 180, 85] })
+        .map((feature) => feature.id)
+        .sort(),
+    ).toEqual(['p', 'q']);
+    expectPinBoxesOfQAlone(pinBoxOf);
   });
 
   it('are never asked their box by the boxes set on the Store, whatever their type', () => {
@@ -279,7 +290,7 @@ describe('rows without a geometry created with createRows', () => {
     settle(instance);
     boxDrag(instance, [-1, -1], [1, 1]);
     expect(selected(instance)).toEqual(['p', 'q']);
-    expect(instance.pinBoxOf.mock.calls.every(([feature]) => feature.id === 'q')).toBe(true);
+    expectPinBoxesOfQAlone(instance.pinBoxOf);
   });
 
   it('are selected with their layer, left out of its boxes, and kept without a geometry by a move', async () => {
@@ -321,7 +332,49 @@ describe('rows without a geometry created with createRows', () => {
       const read = store.tables.readValues(refs, ['geometry']);
       expect(Array.from(read.geometry?.types ?? [])).toEqual(ids.map(() => 255));
     }
-    expect(pinBoxOf.mock.calls.every(([feature]) => feature.id === 'q')).toBe(true);
+    expectPinBoxesOfQAlone(pinBoxOf);
     settle(instance);
+  });
+
+  it('are kept without a geometry by a drag of a selection of them and others in the select mode', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const instance = instanceOf();
+    const { draw, store, pinBoxOf } = instance;
+    draw.options.update({ snapping: { enabled: false } });
+    draw.selection.set('feature', { layerIds: ['a', 't'] });
+    settle(instance);
+    let started = 0;
+    draw.on('drag.started', ({ featureIds }) => {
+      started = featureIds.count();
+    });
+    // Pressed on p, the drag of the selection starts: the box of the selection is that of the
+    // features with a position (a row without one gives none, `computeBoundingBox`)
+    const drag = createSyntheticDrag(instance.engine);
+    instance.input.move([0, 0]);
+    drag.start([0, 0]);
+    for (let step = 1; step <= 10; step++) drag.move([step / 10, 0]);
+    drag.end([1, 0]);
+    // The write of the drag is made in parts
+    await vi.runAllTimersAsync();
+    settle(instance);
+    expect(started).toBe(7);
+    const positionOf = (id: string) =>
+      ((draw.features.get(id) as Feature).geometry as { coordinates: number[] }).coordinates;
+    expect(positionOf('p')[0]).toBeCloseTo(1);
+    expect(positionOf('p')[1]).toBeCloseTo(0);
+    expect(positionOf('q')[0]).toBeCloseTo(1.5);
+    expect(positionOf('q')[1]).toBeCloseTo(0.5);
+    for (const ids of [
+      ['n', 'c', 'x'],
+      ['t1', 't2'],
+    ]) {
+      const refs = Int32Array.from(ids, (id) => store.tables.getRowRef(id) ?? -1);
+      const read = store.tables.readValues(refs, ['geometry']);
+      expect(Array.from(read.geometry?.types ?? [])).toEqual(ids.map(() => 255));
+    }
+    expect(draw.features.get('c')?.properties).toMatchObject({
+      'maplibre-gl-draw:radiusMeters': 50_000,
+    });
+    expectPinBoxesOfQAlone(pinBoxOf);
   });
 });

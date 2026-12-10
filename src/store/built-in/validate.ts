@@ -48,10 +48,20 @@ const PLAIN_FIELDS: ReadonlySet<string> = new Set([
   'style',
   'parent',
   'orderKey',
+  'sourceKey',
 ]);
 
 /** The fields a new row is not made without (besides its geometry) */
 const NEEDED_FIELDS: readonly FeatureRowField[] = ['type', 'parent', 'orderKey'];
+
+/**
+ * The fields of {@link PLAIN_FIELDS} a row may have no value in: a new row has none unless it is
+ * given one, and a write of `undefined` takes the value off, as for an attribute
+ */
+const OPTIONAL_FIELDS: ReadonlySet<string> = new Set(['sourceKey']);
+
+/** The most bytes of a `sourceKey` in UTF-8 */
+const MAX_SOURCE_KEY_BYTES = 256;
 
 /** The deepest a value of arrays and objects nests: what a value nested deeper is refused for */
 const MAX_DEPTH = 32;
@@ -95,6 +105,27 @@ export function isWellFormed(value: string): boolean {
     i++;
   }
   return true;
+}
+
+/**
+ * Why a value is not a `sourceKey` (null when it is): a well-formed string of 1 to 256 bytes in
+ * UTF-8, counted from its code units without encoding it
+ *
+ * @internal
+ */
+export function sourceKeyProblem(value: unknown): string | null {
+  if (typeof value !== 'string') return 'the key of the source is not a string';
+  if (!isWellFormed(value)) return `the key of the source ${LONE_SURROGATE}`;
+  let bytes = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    // A surrogate is half of a pair (the string is well-formed), 4 bytes the pair
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code >= 0xd800 && code <= 0xdfff ? 2 : 3;
+  }
+  if (bytes === 0 || bytes > MAX_SOURCE_KEY_BYTES) {
+    return `the key of the source has ${bytes} bytes in UTF-8, not 1 to ${MAX_SOURCE_KEY_BYTES}`;
+  }
+  return null;
 }
 
 /**
@@ -216,6 +247,7 @@ function valueProblem(
     return jsonProblem(value, within);
   }
   if (value === undefined) {
+    if (OPTIONAL_FIELDS.has(field)) return null;
     if (created) return NEEDED_FIELDS.includes(field) ? 'a new row needs it' : null;
     return 'the value is missing';
   }
@@ -234,10 +266,14 @@ function valueProblem(
       return typeof value === 'string' && value !== ''
         ? null
         : 'the parent is not the id of a layer or a group';
-    default:
+    case 'orderKey':
       return typeof value === 'string' && value !== ''
         ? null
         : 'the key of the order is not a non-empty string';
+    case 'sourceKey':
+      return sourceKeyProblem(value);
+    default:
+      return `${JSON.stringify(field)} is not a field of a row`;
   }
 }
 
@@ -249,20 +285,18 @@ function isInt32(value: unknown): value is Int32Array {
 /**
  * Why the arrays of a geometry column do not hold the geometries of `rows` rows (null when they
  * do): the starts of the parts, the rings and the positions from 0 and never decreasing, one more
- * entry than what they start, and the values of every position
+ * entry than what they start, and the values of every position (2, 3 or 4 of them; whether that is
+ * the number of the layer is a rule of the rows that have a geometry, see `validateRowValues`)
  */
-function columnProblem(
-  geometry: GeometryColumn,
-  rows: number,
-  valuesPerPosition: number,
-): string | null {
+function columnProblem(geometry: GeometryColumn, rows: number): string | null {
   const { types, coordinates, partStarts, ringStarts, positionStarts } = geometry;
   if (!(types instanceof Uint8Array) || types.length !== rows) {
     return `the types are not a Uint8Array of ${rows} entries`;
   }
   if (!(coordinates instanceof Float64Array)) return 'the coordinates are not a Float64Array';
-  if (geometry.valuesPerPosition !== valuesPerPosition) {
-    return `the positions have ${geometry.valuesPerPosition} values, the layer ${valuesPerPosition}`;
+  const valuesPerPosition = geometry.valuesPerPosition;
+  if (valuesPerPosition !== 2 && valuesPerPosition !== 3 && valuesPerPosition !== 4) {
+    return `${String(valuesPerPosition)} is not a number of values of a position (2, 3 or 4)`;
   }
   const levels: Array<[string, unknown, number]> = [
     ['parts', partStarts, rows],
@@ -379,9 +413,11 @@ export function writtenMarksOf(
  * Checks values of rows against the rules of their fields ({@link FeatureRowField}) before they
  * are written, without a Store: for a caller that writes values that came from elsewhere (from
  * another program), so that one wrong value does not make a whole write refused. It checks the
- * values themselves (their kinds, the geometries and their number of values per position), not
- * what depends on the document (an id in use, a parent that is not there). A field of a row the
- * values do not mark (`RowValues.written`) is not written, and its entry is not checked.
+ * values themselves (their kinds, the geometries and their number of values per position, which
+ * is the one of the layer when a row written a geometry has one), not the rows they name nor what
+ * depends on the document (a reference that names no row or is given twice, an id in use, a parent
+ * that is not there). A field of a row the values do not mark (`RowValues.written`) is not
+ * written, and its entry is not checked.
  *
  * @param values - The values, as they would be given to `writeRows` or `createRows`
  * @param valuesPerPosition - The number of values of a position of the layer they go to
@@ -449,7 +485,7 @@ export function validateRowValues(
     if (typeof geometry !== 'object' || geometry === null) {
       return error(0, 'geometry', 'the geometries are not a GeometryColumn');
     }
-    const problem = columnProblem(geometry, count, valuesPerPosition);
+    const problem = columnProblem(geometry, count);
     if (problem !== null) return error(0, 'geometry', problem);
   }
   const deleted = created ? undefined : (values as RowValues).deleted;
@@ -475,6 +511,15 @@ export function validateRowValues(
     if (geometry !== undefined && geometryMarks?.[row] !== 0) {
       const problem = geometryProblem(geometry, row);
       if (problem !== null) return error(row, 'geometry', problem);
+      // The positions of a row with a geometry have the number of values of the layer
+      const given = geometry.valuesPerPosition;
+      if (geometry.types[row] !== NO_TYPE && given !== valuesPerPosition) {
+        return error(
+          row,
+          'geometry',
+          `the positions have ${given} values, the layer's ${valuesPerPosition}`,
+        );
+      }
     }
   }
   return null;

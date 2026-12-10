@@ -52,6 +52,7 @@ import type {
   IdSet,
   Layer,
   LayerFilter,
+  DocumentFeature as PublicDocumentFeature,
   Feature as PublicFeature,
 } from './api/model.js';
 import type { DrawOptions } from './api/options.js';
@@ -1651,7 +1652,8 @@ export function createSyntheticDrag(engine: Pick<Engine, 'map' | 'inputRouter'>)
 // instance does keeps every row. The results are read in one place, `readParity`: a rework that
 // renames a public member or changes the type it hands out changes the lines of the reader that
 // read it, never the records. A row whose result a decided change of the public API changes
-// carries a mark in src/parity/marks.json, with the number of the change and the value after it.
+// carries a mark in src/parity/marks.json, with the number or the name of the change and the value
+// after it.
 //
 // The scenes use the public API only: `createDraw` on a map stub that delivers the input as
 // maplibre does (`createParityMap`), the `store` option with a Store of the application
@@ -2162,7 +2164,7 @@ export function attemptParity(fn: () => unknown): unknown {
   }
 }
 
-const readFeature = (f: PublicFeature) => ({
+const readFeature = (f: PublicDocumentFeature) => ({
   id: f.id,
   type: f.type,
   geometry: f.geometry,

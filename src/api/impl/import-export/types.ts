@@ -6,7 +6,7 @@
  */
 
 import type { InstanceDocument } from '../../../store/document-access.js';
-import type { Feature, FileData, LoadResult } from '../../../store/types.js';
+import type { DocumentFeature, FileData, LoadResult } from '../../../store/types.js';
 
 /**
  * A load whose source is read, checked and decoded: what is left is to write it, inside the
@@ -28,7 +28,8 @@ export interface PreparedLoad {
  * For a feature that contains image data, fileData is returned alongside it.
  */
 export interface ConvertedFeatureResult {
-  feature: Feature;
+  /** The feature, of the geometry `null` for a feature without one */
+  feature: DocumentFeature;
   fileData?: FileData;
   /**
    * The ID the input gives the feature, on the first feature made from it (the parts of a

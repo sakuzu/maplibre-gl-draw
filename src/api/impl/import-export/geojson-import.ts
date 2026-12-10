@@ -4,6 +4,11 @@
 /**
  * Conversion from GeoJSON to the internal Feature format + load of a
  * GeoJSON FeatureCollection
+ *
+ * A Feature of the geometry `null` (an unlocated feature, RFC 7946 section 3.2) is read as a
+ * feature without a geometry, which a load writes as a row without one: its type is the one its
+ * featureType marker names, whatever it is (there is no geometry to disagree with), and Point
+ * when it names none. A Feature without a geometry member is not read.
  */
 
 import type { DrawPropertyName } from '../../../shared/properties.js';
@@ -348,7 +353,7 @@ function truncatePositions(value: unknown): unknown {
  * Every geometry of a GeometryCollection must be valid for the GeometryCollection to be imported.
  */
 function normalizeGeometry(geometry: unknown): GeoJSON.Geometry | string {
-  if (geometry === null || geometry === undefined) return 'the feature has no geometry';
+  if (geometry === null || geometry === undefined) return 'the geometry is missing';
   if (!isRecord(geometry)) return 'the geometry is not an object';
   const { type } = geometry;
   if (type === 'GeometryCollection') {
@@ -457,7 +462,9 @@ export function convertGeoJSONToFeature(
     return { reason: 'the properties are not an object' };
   }
   const properties = (rawProperties ?? null) as GeoJSON.GeoJsonProperties;
-  const geometry = normalizeGeometry(geoFeature.geometry);
+  if (!('geometry' in geoFeature)) return { reason: 'the feature has no geometry member' };
+  // A geometry null is a feature without one (see the head of the file)
+  const geometry = geoFeature.geometry === null ? null : normalizeGeometry(geoFeature.geometry);
   if (typeof geometry === 'string') return { reason: geometry };
 
   const flattenMulti = options.flattenMulti === true;
@@ -503,7 +510,7 @@ export function convertGeoJSONToFeature(
   const imageMimeType = properties?.[`${DRAW_PROPERTY_PREFIX}imageMimeType`] as string | undefined;
   const embedsImage =
     Boolean(imageData && imageMimeType) &&
-    geometry.type === 'Point' &&
+    geometry?.type === 'Point' &&
     resolveFeatureType('Point', featureType) === 'Image';
 
   // Extract the properties
@@ -530,7 +537,7 @@ export function convertGeoJSONToFeature(
 
   // An earlier export wrote the radius of a Circle and the direction of its handle without
   // the prefix; they are read as the values of this library when the prefixed ones are absent
-  if (geometry.type === 'Point' && resolveFeatureType('Point', featureType) === 'Circle') {
+  if (geometry?.type === 'Point' && resolveFeatureType('Point', featureType) === 'Circle') {
     for (const name of LEGACY_CIRCLE_PROPERTIES) {
       if (userProperties[name] !== undefined && !hasDrawProperty(userProperties, name)) {
         setOwnProperty(userProperties, drawPropertyKey(name), userProperties[name]);
@@ -541,7 +548,7 @@ export function convertGeoJSONToFeature(
 
   // The style of an Image written by an earlier export can carry its size, a rotation and an
   // opacity of its own; they are read as the values of this library and imageOpacity
-  if (geometry.type === 'Point' && resolveFeatureType('Point', featureType) === 'Image') {
+  if (geometry?.type === 'Point' && resolveFeatureType('Point', featureType) === 'Image') {
     foldLegacyImageStyle(userProperties, style as Record<string, unknown>);
   }
 
@@ -570,6 +577,11 @@ export function convertGeoJSONToFeature(
   };
 
   const convert = (): ConvertedFeatureResult[] | null => {
+    if (geometry === null) {
+      const type = typeof featureType === 'string' && featureType !== '' ? featureType : 'Point';
+      const feature = { ...meta, id: takeId(), type, geometry, properties: userProperties };
+      return [{ feature }];
+    }
     switch (geometry.type) {
       case 'Point':
       case 'LineString':

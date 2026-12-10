@@ -5,7 +5,7 @@
  * `draw.document`: the whole document, to load, to follow its changes and to write out
  */
 
-import type { FeatureCollection } from 'geojson';
+import type { FeatureCollection, Geometry } from 'geojson';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { Coordinate } from '../../store/types.js';
 import type { DocumentResource } from '../document.js';
@@ -152,7 +152,7 @@ export function createDocument(
 
     toJSON: (): DrawDocument => exportNative(store),
 
-    toGeoJSON: (): FeatureCollection => exportGeoJSON(store),
+    toGeoJSON: (): FeatureCollection<Geometry | null> => exportGeoJSON(store),
   };
 
   async function read(

@@ -150,6 +150,17 @@ A custom type declares the one kind its features hold in its
 [Custom feature types](../guides/custom-types.md)). A `GeometryCollection`
 is never the geometry of a feature.
 
+### Features without a geometry
+
+A row written without a geometry through the `/store` entry, and a feature
+of the geometry `null` that a load reads, is a feature without a geometry.
+It keeps its type, its attributes and its place, and is not drawn nor hit.
+`draw.features` reads it with the Point of no position,
+`{ "type": "Point", "coordinates": [] }`, which no other feature has, and
+`features.create` does not take that Point. Both formats write such a
+feature with the geometry `null`, and read it back as one without a
+geometry.
+
 ### Point
 
 ```json
@@ -413,6 +424,8 @@ serialize it with `JSON.stringify` and store it as `application/json`.
   `layers` array has no meaning
 - `groupId` of a feature in no group, and `styleRule` and `metadata` of a
   layer that has none, are `undefined`, so `JSON.stringify` leaves them out
+- The `geometry` of a feature without one is `null` (see
+  [Features without a geometry](#features-without-a-geometry))
 
 ### Version
 
@@ -449,7 +462,8 @@ and the document stays as it was.
 - Every group has a non-empty string `id`, strings `name` and `layerId`,
   boolean `visible` and `locked`, and a `featureIds` array of strings
 - Every feature has a non-empty string `id` and `type`, a `geometry` that
-  passes [Geometry checks](#geometry-checks), a `properties` object and
+  is `null` or passes [Geometry checks](#geometry-checks), a `properties`
+  object and
   boolean `visible` and `locked`. Feature IDs and group IDs are unique
   across both, because `layer.items` mixes them
 - The `layerId` of a feature is a layer of the data (or `default-layer`,
@@ -509,7 +523,10 @@ export.
   counter-clockwise and holes are clockwise, however they were drawn
 - Positions are rounded to 7 decimal places (about 1 cm)
 - The FeatureCollection has a `bbox` (`[west, south, east, north]`), except
-  when it is empty
+  when no position is written
+- A feature without a geometry is written with the geometry `null`, which
+  RFC 7946 gives an unlocated feature, and with its type in
+  `maplibre-gl-draw:featureType`
 - Longitudes are brought into -180 to 180. A shape drawn across the
   antimeridian is stored with longitudes slightly beyond 180 and written
   with them wrapped. It is not cut at the line, so a reader that does not
@@ -545,6 +562,9 @@ Besides the values of the library, the export adds these keys.
 | `maplibre-gl-draw:imageData` | Image: the pixels as a data URL |
 | `maplibre-gl-draw:imageMimeType` | Image: for example `image/webp` |
 
+A feature without a geometry has no geometry kind, so its
+`maplibre-gl-draw:featureType` is always written.
+
 ### Types that GeoJSON does not have
 
 Image, Circle, Freehand and custom types are written with their geometry,
@@ -557,7 +577,8 @@ of its geometry: the marker wins over the kind. The marker is ignored,
 and the kind of the geometry kept, when it is not a non-empty string,
 when it names a GeoJSON geometry type in any letter case, or when it
 names a built-in type of another kind (`Image` on a `LineString`, for
-example).
+example). A feature of the geometry `null` takes the type of its marker
+whatever it names, and `Point` when it has none.
 
 ### Import
 
@@ -570,9 +591,12 @@ checked and converted before anything is written.
 - A feature that cannot be used is left out and reported in
   `LoadResult.skipped` as `{ index, reason }`, and the others are
   imported. It is left out when it is not an object, when `properties` is
-  neither an object nor `null`, when `geometry` is missing or `null`, when
-  the geometry type is unknown, or when the coordinates fail the
+  neither an object nor `null`, when `geometry` is missing, when the
+  geometry type is unknown, or when the coordinates fail the
   [Geometry checks](#geometry-checks)
+- A feature of the geometry `null` is imported as a feature without a
+  geometry (see
+  [Features without a geometry](#features-without-a-geometry))
 - Positions are cut to two elements. Ring orientation is kept as given
 - The ID is `maplibre-gl-draw:id`, else the `id` of the feature, else a new
   one. A numeric ID becomes a string. An ID already used in the document,

@@ -10,6 +10,7 @@
  */
 
 import type { Geometry, Position } from 'geojson';
+import { NO_GEOMETRY as GEOMETRY_OF_NONE } from '../../shared/utils/no-geometry.js';
 import { sameValue } from '../../shared/utils/same-value.js';
 import type { FeatureRowField, GeometryColumn, RowValues } from '../../store/built-in/types.js';
 import { GEOMETRY_TYPES } from '../../store/built-in/types.js';
@@ -287,7 +288,7 @@ export function updatedRowFields(
 
 /**
  * The features of rows read with their values (`FEATURE_FIELDS` and the attributes), by their
- * ids, layers and groups
+ * ids, layers and groups: a row without a geometry has the geometry `NO_GEOMETRY`
  *
  * @param ids - The id of each row
  * @param placeOf - The layer and the group of a parent
@@ -332,7 +333,7 @@ export function featuresOfValues(
       Object.freeze({
         id: ids[i],
         type: types[i] as string,
-        geometry: frozenValue(shape ?? ({ type: 'Point', coordinates: [] } as Geometry)),
+        geometry: shape ? frozenValue(shape) : GEOMETRY_OF_NONE,
         layerId,
         groupId,
         properties: Object.freeze(own),

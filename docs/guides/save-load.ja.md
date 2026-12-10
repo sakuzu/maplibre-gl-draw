@@ -245,8 +245,13 @@ for (const { index, reason, detail } of parsed.skipped) {
 }
 draw.transact(() => {
   for (const file of parsed.files) store.createFile(file);
-  // 先に地物を作り、それを入れるグループを後に作る
-  draw.features.createMany(parsed.features.map(({ groupId: _, ...rest }) => rest));
+  // 先に地物を作り、それを入れるグループを後に作る。地物の API は位置の無い地物
+  // (geometry が null) を作らないので、ここでは除く
+  draw.features.createMany(
+    parsed.features.flatMap(({ groupId: _, geometry, ...rest }) =>
+      geometry ? [{ ...rest, geometry }] : [],
+    ),
+  );
   draw.groups.createMany(parsed.groups);
 });
 ```
@@ -267,6 +272,11 @@ draw.transact(() => {
   グループになります。`flattenMulti` は、読み込みと同じく Multi の形状を
   分けます
 - 地物に名前は付けません。地物は入力の順に並びます
+- `geometry` が `null` の GeoJSON の地物と、位置の無いライブラリーの
+  文書の地物は、`geometry` を `null` にして読みます (`DocumentFeature`)。
+  読み込みは、これを位置の無い行として書きます。`features.create` は
+  受け付けないので、アプリケーションは Store (`/store` の `createRows`)
+  で書くか、除きます
 - 読み込みなら除く地物と、埋め込まれた画像を取り込めない地物は除き、
   その番号、コード (`invalidInput`。ブラウザーが書き出せない画像は
   `unsupportedFormat`)、理由を `skipped` に載せます。promise が失敗

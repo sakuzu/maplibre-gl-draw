@@ -19,7 +19,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { DrawDocument } from '../index.js';
+import type { DrawDocument, Feature } from '../index.js';
 import { DEFAULT_SELECTION_CONFIG } from '../shared/config/selection.js';
 import { browserTimeout } from '../test-utils.js';
 import { TERRAIN_GHOST_OPACITY } from '../view/terrain/occlusion.js';
@@ -1146,7 +1146,7 @@ for (const map of VERTEX_DRAG_MAPS) {
           }
           w.e2eChanges = 0;
         }, scene.selected as string[]);
-        const before = scene.document.features[0];
+        const before = scene.document.features[0] as Feature;
         const handle =
           scene.handle ?? (computeCircleRadiusHandle(before)?.position as [number, number]);
         const [x0, y0] = await pagePointOf(page, handle);

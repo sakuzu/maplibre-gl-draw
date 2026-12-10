@@ -129,7 +129,7 @@ describe('loadGeoJSON', () => {
         },
       ],
       ['an unsupported geometry type', { type: 'Circle', coordinates: [0, 0] }],
-      ['a null geometry', null],
+      ['an undefined geometry', undefined],
     ];
 
     for (const [name, geometry] of invalid) {

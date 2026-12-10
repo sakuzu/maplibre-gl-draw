@@ -244,8 +244,14 @@ for (const { index, reason, detail } of parsed.skipped) {
 }
 draw.transact(() => {
   for (const file of parsed.files) store.createFile(file);
-  // The features first, then the groups that take them in
-  draw.features.createMany(parsed.features.map(({ groupId: _, ...rest }) => rest));
+  // The features first, then the groups that take them in. The features API
+  // does not create a feature without a geometry (geometry null): it is left
+  // out here
+  draw.features.createMany(
+    parsed.features.flatMap(({ groupId: _, geometry, ...rest }) =>
+      geometry ? [{ ...rest, geometry }] : [],
+    ),
+  );
   draw.groups.createMany(parsed.groups);
 });
 ```
@@ -267,6 +273,12 @@ draw.transact(() => {
   load
 - No feature is given a name, and the features keep the order of the
   input
+- A GeoJSON feature of the geometry `null`, and a feature of a document
+  of the library written without a geometry, is read with the geometry
+  `null` (a `DocumentFeature`). A load writes it as a row without a
+  geometry; `features.create` does not take it, so an application writes
+  it through the Store (`createRows` of the `/store` entry) or leaves it
+  out
 - A feature that a load would leave out, and one whose embedded image
   cannot be imported, is left out and listed in `skipped` with its index,
   the code (`invalidInput`, or `unsupportedFormat` for an image the

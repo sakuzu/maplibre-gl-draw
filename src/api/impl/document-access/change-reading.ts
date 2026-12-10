@@ -43,6 +43,12 @@ import type { StoreEntry } from './store-entry.js';
 const STYLE_FIELD = 'style:';
 
 /**
+ * The fields of a row no feature shows (`sourceKey`): a write of them alone changes no feature,
+ * and a write of them and the places alone changes no more than the places do
+ */
+const UNSHOWN_FIELDS: ReadonlySet<string> = new Set(['sourceKey']);
+
+/**
  * The reads of the changes of the Store in the words of the features (see the head of the file)
  *
  * @param wanted - Whether the features the changes write are noted
@@ -154,13 +160,20 @@ export function createChangeReading(
           createdRefs = joined;
         }
       }
+      // Only fields no feature shows written to the rows that stay: no feature changed
+      if (rows.fields.size > 0 && [...rows.fields].every((field) => UNSHOWN_FIELDS.has(field))) {
+        updatedRefs = updatedRefs.subarray(0, 0);
+      }
       if (createdRefs.length + updatedRefs.length + deletedRefs.length === 0) continue;
       // The order of a layer changes with the rows it gains or loses, and with the places written
       const placed = rows.fields.has('parent') || rows.fields.has('orderKey');
-      // Only the places written: a row that stays in its container took another place among the
-      // same items
+      // Only the places written (and fields no feature shows): a row that stays in its container
+      // took another place among the same items
       const onlyPlaces =
-        placed && [...rows.fields].every((field) => field === 'parent' || field === 'orderKey');
+        placed &&
+        [...rows.fields].every(
+          (field) => field === 'parent' || field === 'orderKey' || UNSHOWN_FIELDS.has(field),
+        );
       if (createdRefs.length + deletedRefs.length > 0) touchedLayers.add(layerId);
       // The features made from the rows as they were: those kept made, or their values before
       const before = change.previousValues?.get(layerId);

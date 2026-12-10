@@ -23,6 +23,8 @@ export const ROW_COLUMNS: TableColumns = Object.freeze({
   properties: 'struct',
   hidden: 'flag',
   locked: 'flag',
+  // A key per row, of as many values as there are rows: kept in the dictionary of each page
+  sourceKey: 'value',
 });
 
 /**
