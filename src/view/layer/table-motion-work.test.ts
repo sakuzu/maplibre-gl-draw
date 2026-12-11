@@ -224,7 +224,7 @@ const setFramesMeasured = new Map<string, SetFrameWork>();
  * The frames of a set framed in a color at a change of the operation alone of a sketch that moves
  * the layer of `size` points, every point in the set and nothing selected (the frames are drawn
  * for the set alone): a sketch of the select mode (it holds set 1 at any size), or a sketch of an
- * extension, as the sketch of a peer (it holds a set when it names more features than are kept)
+ * extension (it holds a set when it names more features than are kept)
  */
 function setFrameWork(size: number, id = `${DRAW_PROPERTY_PREFIX}move`): SetFrameWork {
   const name = `${id}@${size}`;
@@ -277,8 +277,8 @@ describe(`${WORK_SCENES.dragFrame}: the frames of a set at a change of the opera
     expect(setFrameWork(WORK_SIZES.large).instancesBuilt).toBe(0);
   });
 
-  it('makes no instance again for the sketch of a peer that holds a set', () => {
-    const work = setFrameWork(WORK_SIZES.large, 'peer');
+  it('makes no instance again for the sketch of an extension that holds a set', () => {
+    const work = setFrameWork(WORK_SIZES.large, 'extension');
     expect(work.set).toBe(3);
     expect(work.framed).toBe(true);
     expect(work.instancesBuilt).toBe(0);
