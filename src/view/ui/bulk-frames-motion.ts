@@ -50,8 +50,10 @@ export function placedOf(reader: DrawnRows): PlacedRows | null {
   return 'motionOf' in reader ? (reader as PlacedRows) : null;
 }
 
-/** The starts of the positions of 5 features of one position each */
-const FIVE = new Int32Array([0, 1, 2, 3, 4, 5]);
+/** The starts of the positions of 5 features of one position each (made per call: a move reads it) */
+function fiveStarts(): Int32Array {
+  return new Int32Array([0, 1, 2, 3, 4, 5]);
+}
 
 /**
  * Five points moved by an operation with the built-in computation, one pair after the other
@@ -62,7 +64,7 @@ export function movedFive(
   operation: TransformOperation,
   points: readonly (readonly number[])[],
 ): Float64Array {
-  return movedFeatures(operation, new Float64Array(points.flat()), FIVE, null);
+  return movedFeatures(operation, new Float64Array(points.flat()), fiveStarts(), null);
 }
 
 /**
@@ -90,7 +92,7 @@ export function movedCorners(
     (west + east) / 2,
     (south + north) / 2,
   ]);
-  return movedFeatures(operation, positions, FIVE, null);
+  return movedFeatures(operation, positions, fiveStarts(), null);
 }
 
 /** What a group of frames is made again for: its key, and the writes of styles and attributes */
