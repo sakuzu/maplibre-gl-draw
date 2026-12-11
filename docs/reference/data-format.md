@@ -478,7 +478,9 @@ and the document stays as it was.
   boolean `visible` and `locked`. Feature IDs and group IDs are unique
   across both, because `layer.items` mixes them
 - The `layerId` of a feature is a layer of the data (or `default-layer`,
-  when the document has it). A `groupId` is a group of the data
+  when the document has it, unless the positions of that layer have three
+  values or more, when the load is rejected with `invalidInput`). A
+  `groupId` is a group of the data
 - Every entry of `files` has an `id` equal to its key and an image that
   passes [Embedded images](#embedded-images)
 - `style` is an object. Its keys are checked one by one as in
@@ -625,7 +627,11 @@ checked and converted before anything is written.
   layer the `layer` option creates; otherwise `maplibre-gl-draw:layerId`
   when it names a layer of the document, or else the active layer. With
   the `group` option, every feature goes into one layer: the given or
-  created one, else the active layer
+  created one, else the active layer. When a layer so decided has
+  positions of three values or more, the load is rejected with
+  `invalidInput` before anything is written; in `loadMany` the layer is
+  decided as the document will be when the item is written, a layer an
+  earlier item keeps or writes again included
 - `groupId`, `visible`, `locked` and `style` are restored from their
   prefixed keys. A `groupId` naming a group the document does not have, or
   a group of another layer, is dropped, and so is every `groupId` with
@@ -750,7 +756,9 @@ native format and in `maplibre-gl-draw:imageData` of GeoJSON.
 `draw.document.load(file, { coordinate, zoom, layerId })` with an image
 file adds one Image feature at `coordinate` and selects it. `coordinate` is
 required; `zoom` becomes `createdZoom` (1 when omitted) and `layerId`
-defaults to the active layer. `image.requested` gives you all three (see
+defaults to the active layer. When that layer has positions of three
+values or more, the load is rejected with `invalidInput` before anything
+is written. `image.requested` gives you all three (see
 [Events](./events.md)). The image is converted to WebP and scaled down when
 it is larger than 4096 px. When the browser cannot encode WebP, an image with
 no transparent pixel is converted to JPEG, and one with a transparent pixel

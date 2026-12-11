@@ -171,6 +171,13 @@ input?.addEventListener('change', async () => {
   of the library with such a position is rejected with `invalidInput`. An
   application that must not lose the elevation looks for it before it
   passes the file to `load`, and asks the user
+- The features read have two values, so a load whose features would go
+  into a layer whose positions have three values or more is rejected
+  with `invalidInput` before anything is written. For GeoJSON and an
+  image that layer is decided as above: the layer given, the one a
+  feature names, or the active one, a layer an earlier item of
+  `loadMany` keeps or writes again included. For a document of the
+  library it is a kept `default-layer` a feature names
 
 Each load that reads something emits `document.loaded` with the same
 result, once its last part is written, and each feature it adds emits
@@ -246,7 +253,9 @@ created, never updated.
 - A document of the library becomes the document of the file. Its
   metadata is that of the file: a key of the metadata the file does not
   have is gone after the load. `default-layer` is kept when the file does
-  not have it
+  not have it. A feature of the file may name the kept `default-layer`,
+  unless its positions have three values or more, when the load is
+  rejected with `invalidInput`
 - GeoJSON and an image replace the features and the groups. The layers,
   their order, the metadata and the files are kept: they arrive deleted
   and created again with the same IDs
