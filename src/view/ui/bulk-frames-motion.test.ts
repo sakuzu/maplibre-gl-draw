@@ -310,3 +310,18 @@ describe('the whole box of a selection of many features with locked features', (
     }
   });
 });
+
+describe('the sets of the pictures of a move of many features', () => {
+  it('leave the move without a set after five extensions that name many features', () => {
+    const { instance, layerIds } = selectedLayer();
+    const sketches = instance.engine.sketches;
+    for (let k = 0; k < 5; k++) sketches.put({ id: `filler-${k}`, edit: moveOf({ layerIds }, 0) });
+    sketches.put({ id: 'move', edit: moveOf({ layerIds }, 0.3) });
+    expect([3, 4, 5, 6, 7].map((set) => sketches.motionSets.holderOf(set))).toEqual(
+      [0, 1, 2, 3, 4].map((k) => `filler-${k}`),
+    );
+    sketches.remove('filler-0');
+    // A set freed: the move added without one keeps none
+    expect(sketches.motionSets.holderOf(3)).toBeNull();
+  });
+});

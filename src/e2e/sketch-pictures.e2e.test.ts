@@ -13,7 +13,9 @@
  * ways. The scenes are the three kinds of sketch (`transform`, `placeVertices`, `update`), the
  * three kinds stacked on one feature in the order they are drawn whatever the order they were
  * added in, and the `style` of the sketches put over the look of the features. Each runs on the
- * flat map, on the test terrain and on the globe.
+ * flat map, on the test terrain and on the globe. A last scene moves a layer of many features on
+ * the flat map by a sketch that holds a set of motion, and compares its picture with that of the
+ * same move drawn without a set.
  *
  * With `DRAW_PICTURES_OUT` set to a folder, the pictures are written there
  * (`compare-pictures.ts`), as `sketch/<map>/<scene>/sketched` and `.../written`.
@@ -418,3 +420,250 @@ for (const map of MAPS) {
     }
   });
 }
+
+/**
+ * The pixels of either picture whose color is not within the colors the other takes at most 1
+ * pixel away (each channel between the least and the most of the 3 by 3 pixels around, within 1
+ * level): a picture whose shapes lie less than a pixel from those of the other. The program of the
+ * rows moves a position in Float32 from the center of the camera, the current path writes it
+ * moved in Float64, so an edge may lie a few thousandths of a pixel apart, which changes the
+ * coverage of the pixels of an edge smoothed by more than a level but keeps it between those of
+ * its neighbours
+ */
+function unmatchedBetweenNeighbours(a: Picture, b: Picture): number {
+  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
+  const { width, height } = a;
+  let unmatched = 0;
+  for (const [p, q] of [
+    [a.pixels, b.pixels],
+    [b.pixels, a.pixels],
+  ]) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        let within = true;
+        for (let c = 0; c < 4 && within; c++) {
+          let least = 255;
+          let most = 0;
+          for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++) {
+            for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+              const value = q[(ny * width + nx) * 4 + c];
+              least = Math.min(least, value);
+              most = Math.max(most, value);
+            }
+          }
+          within = p[i + c] >= least - 1 && p[i + c] <= most + 1;
+        }
+        if (!within) unmatched++;
+      }
+    }
+  }
+  return unmatched;
+}
+
+/** The features of the scene of many features: more than an extension moves without a set */
+const MANY = 1_100;
+
+/** The sketches of extensions that take the sets 3 to 7 before the move of the current path */
+const FILLERS = 5;
+
+/**
+ * The document of many small features on the flat map, a point, a solid line, an area and a
+ * dashed line in turn, and of a layer of more points out of the view that the fillers name
+ */
+function manyDocument(): DrawDocument {
+  const at = placesOf('flat');
+  const zoom = MAP_SETUPS.flat.camera.zoom;
+  const columns = 44;
+  const cell = 0.45;
+  const features: Feature[] = [];
+  const feature = (
+    id: string,
+    layerId: string,
+    geometry: Feature['geometry'],
+    style: Feature['style'],
+  ) =>
+    features.push({
+      id,
+      type: geometry.type,
+      geometry,
+      layerId,
+      groupId: undefined,
+      visible: true,
+      locked: false,
+      properties: { 'maplibre-gl-draw:createdZoom': zoom },
+      style,
+    });
+  for (let i = 0; i < MANY; i++) {
+    const x = -10 + (i % columns) * cell;
+    const y = -6 + Math.floor(i / columns) * cell;
+    const id = `m${i}`;
+    switch (i % 4) {
+      case 0:
+        feature(
+          id,
+          'many',
+          { type: 'Point', coordinates: at(x, y) },
+          {
+            pointColor: '#fb5607',
+            pointRadius: 3,
+          },
+        );
+        break;
+      case 1:
+        feature(
+          id,
+          'many',
+          { type: 'LineString', coordinates: [at(x - 0.15, y), at(x + 0.15, y + 0.1)] },
+          {
+            strokeColor: '#ff006e',
+            strokeWidth: 2,
+          },
+        );
+        break;
+      case 2: {
+        const d = 0.15;
+        const ring = [
+          at(x - d, y - d),
+          at(x + d, y - d),
+          at(x + d, y + d),
+          at(x - d, y + d),
+          at(x - d, y - d),
+        ];
+        feature(
+          id,
+          'many',
+          { type: 'Polygon', coordinates: [ring] },
+          {
+            fillColor: '#3a86ff',
+            fillOpacity: 0.6,
+            strokeColor: '#1b1b3a',
+            strokeWidth: 1,
+          },
+        );
+        break;
+      }
+      default:
+        feature(
+          id,
+          'many',
+          { type: 'LineString', coordinates: [at(x - 0.18, y - 0.1), at(x + 0.18, y + 0.1)] },
+          {
+            strokeColor: '#e11d48',
+            strokeWidth: 2,
+            lineStyle: 'dashed',
+          },
+        );
+    }
+  }
+  for (let i = 0; i < 1_025; i++) {
+    feature(
+      `f${i}`,
+      'filler',
+      { type: 'Point', coordinates: at(2_000 + (i % 40), 2_000 + Math.floor(i / 40)) },
+      {
+        pointRadius: 2,
+      },
+    );
+  }
+  const layer = (id: string, items: string[]) => ({
+    id,
+    name: id,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+    items,
+  });
+  return {
+    version: '3.0.0',
+    metadata: { title: 'many' },
+    layerOrder: ['many', 'filler'],
+    layers: [
+      layer(
+        'many',
+        features.filter((f) => f.layerId === 'many').map((f) => f.id),
+      ),
+      layer(
+        'filler',
+        features.filter((f) => f.layerId === 'filler').map((f) => f.id),
+      ),
+    ],
+    features,
+  };
+}
+
+/**
+ * A layer of many features moved by the sketch of an extension, selected so that the frames of
+ * its rows are drawn: drawn by the program of the rows from the set the sketch takes (the fast
+ * path), and drawn as the sketch draws the rows when five extensions that name more features than
+ * are kept took the sets 3 to 7 first and the same move takes none (the current path). The two
+ * pictures are the same within a pixel (`unmatchedBetweenNeighbours`), without the selection and
+ * with it.
+ */
+describe('the pictures of a move of many features on the flat map', () => {
+  let page: Page;
+
+  beforeAll(async () => {
+    page = await openPage('flat');
+  }, browserTimeout(90_000));
+
+  afterAll(async () => {
+    await page?.close();
+  });
+
+  it('are the same moved by a set of motion as drawn by the sketch, with the frames of the rows', {
+    timeout: browserTimeout(120_000),
+  }, async () => {
+    const at = placesOf('flat');
+    const move: SketchInput = {
+      id: 'move',
+      edit: {
+        kind: 'transform',
+        target: { layerIds: ['many'] },
+        operation: { kind: 'translate', from: at(0, 0), to: at(1.2, -0.8) },
+      },
+    };
+    const fillers: SketchInput[] = Array.from({ length: FILLERS }, (_, k) => ({
+      id: `filler-${k}`,
+      edit: {
+        kind: 'transform',
+        target: { layerIds: ['filler'] },
+        operation: { kind: 'translate', from: at(0, 0), to: at(0, 0) },
+      },
+    }));
+    const take = async (sketches: SketchInput[], selected: boolean): Promise<Picture> => {
+      await page.evaluate(
+        async ({ document, sketches, selected }) => {
+          const { draw } = window as unknown as E2EWindow;
+          for (const sketch of draw.sketches.list()) {
+            if (!sketch.id.startsWith('maplibre-gl-draw:')) draw.sketches.remove(sketch.id);
+          }
+          draw.setMode('select');
+          draw.selection.clear();
+          if (!(await draw.document.load(document as DrawDocument))) {
+            throw new Error('the document of the scene was not loaded');
+          }
+          if (selected) draw.selection.set('layer', ['many']);
+          for (const sketch of sketches) draw.sketches.add(sketch as SketchInput);
+        },
+        { document: manyDocument(), sketches, selected },
+      );
+      return capture(page);
+    };
+    for (const selected of [false, true]) {
+      const name = selected ? 'many-selected' : 'many';
+      const still = await take([], selected);
+      const fast = await take([move], selected);
+      const current = await take([...fillers, move], selected);
+      if (OUT) {
+        await writePicture(OUT, `sketch/flat/${name}/fast`, fast);
+        await writePicture(OUT, `sketch/flat/${name}/current`, current);
+      }
+      // The comparison tells a move of the features apart
+      expect(unmatchedBetweenNeighbours(fast, still), name).toBeGreaterThan(1_000);
+      expect(unmatchedBetweenNeighbours(fast, current), name).toBe(0);
+    }
+  });
+});
