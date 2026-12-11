@@ -164,6 +164,11 @@ export interface PlacedRows extends DrawnRows {
    * of the sets of the rows before is older
    */
   readonly setsGeneration: number;
+  /**
+   * Keeps sets from the sketches added (bit s for set s; `MotionSets.keep`): the drawing still
+   * draws rows with them
+   */
+  keepSets(mask: number): void;
   /** Tells `listener` the sets whose operation alone changed */
   onMoves(listener: SketchMovesListener): () => void;
   /**
@@ -1172,6 +1177,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       },
       // The point a set falls back to is kept per holder and target: what it is kept in is the key
       setKeyOf: (set) => (placed.setMotionOf(set) ? (fallbacks.get(set) ?? null) : null),
+      keepSets: (mask) => sketches.motionSets.keep(mask),
       onMoves: subscribeMoves,
       onStatesWritten(listener) {
         stateListeners.add(listener);

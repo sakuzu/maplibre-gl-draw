@@ -14,13 +14,21 @@
  * the frame that draws the new chunk. A row that goes to the delta keeps its set where it is read
  * now: the delta draws it with the byte of now, and its copy here is hidden when it does.
  *
+ * While a row waits, its set is its own: every other write of its byte keeps the set it waits with
+ * (`waitingSet`: the bytes of its group made again, the bytes told when the sketch goes), the
+ * motion of the set is kept for the drawing when its sketch goes, and the set is not taken by
+ * another sketch (`TableWrittenRowsHost.keepSets`) until no row waiting names it. A row whose chunk
+ * is out of the view (it is not built there) does not wait for it: the batches its chunk kept are
+ * dropped, so that the chunk is built again with the row written before it is drawn again.
+ *
  * The work is that of the rows written, and of the rows waiting of a group when one of its chunks
  * is swapped.
  */
 
 import type { BBox } from '../../geometry/types.js';
 import { ROW_WRITE_STATE } from '../../store/built-in/drawn-rows.js';
-import { ROW_STATE_MOTION_MASK } from '../renderers/row-state.js';
+import { MOTION_SETS } from '../renderers/row-motion.js';
+import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { GroupCache, LayerCache, TableChunk } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
 
@@ -28,18 +36,34 @@ export interface TableWrittenRowsHost {
   /** What is kept of the layers drawn */
   readonly layers: ReadonlyMap<string, LayerCache>;
   /** The state of the rows of the groups drawn */
-  rowState(): Pick<TableRowState, 'writeByte' | 'upload'>;
+  rowState(): Pick<TableRowState, 'writeByte' | 'upload' | 'dropBatches'>;
   /** The rows packed into chunks so far */
   rowsPacked(): number;
   /** Whether a chunk of a group meets a box, where it is or moved by the sets of its rows */
   meets(groupCache: GroupCache, chunk: TableChunk, bounds: BBox): boolean;
+  /** The sets the rows waiting name changed (bit s for set s): they are kept from other sketches */
+  keepSets(mask: number): void;
 }
 
 export class TableWrittenRows {
-  /** The rows whose bytes wait, by the group drawn they are in */
-  private readonly waiting = new Map<GroupCache, Set<number>>();
+  /** The rows whose bytes wait, by the group drawn they are in, with the set each waits with */
+  private readonly waiting = new Map<GroupCache, Map<number, number>>();
+  /** The number of the rows waiting with each set (by the number of the set) */
+  private readonly counts = new Array<number>(MOTION_SETS + 1).fill(0);
+  /** The sets the rows waiting name (bit s for set s) */
+  private named = 0;
 
   constructor(private readonly host: TableWrittenRowsHost) {}
+
+  /** Whether a row waiting names a set */
+  names(set: number): boolean {
+    return ((this.named >> set) & 1) !== 0;
+  }
+
+  /** The rows of a group that wait, with the set each waits with (none for no row) */
+  waitingIn(groupCache: GroupCache): ReadonlyMap<number, number> | undefined {
+    return this.waiting.get(groupCache);
+  }
 
   /**
    * A row was written in place (in the pass before the main one): its byte is written now, waits
@@ -56,16 +80,19 @@ export class TableWrittenRows {
     if (!fits) return;
     const into = this.host.rowsPacked() > packed;
     if (groupCache.retiring === null && (into || !drawsAsBefore(groupCache, row))) {
-      this.waiting.get(groupCache)?.delete(row);
+      this.forget(groupCache, row);
       this.host.rowState().writeByte(groupCache, row);
       return;
     }
     let rows = this.waiting.get(groupCache);
     if (!rows) {
-      rows = new Set();
+      rows = new Map();
       this.waiting.set(groupCache, rows);
     }
-    rows.add(row);
+    if (rows.has(row)) return;
+    const set = (groupCache.bytes[row] & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
+    rows.set(row, set);
+    this.counted(set, 1);
   }
 
   /**
@@ -88,33 +115,65 @@ export class TableWrittenRows {
     if (this.waiting.size === 0) return;
     for (const [groupCache, rows] of this.waiting) {
       const cache = this.layerOf(groupCache);
-      if (!cache) this.waiting.delete(groupCache);
-      else this.release(groupCache, rows, cache.bounds);
+      if (cache) {
+        this.release(groupCache, rows, cache.bounds);
+        continue;
+      }
+      for (const set of rows.values()) this.counted(set, -1);
+      this.waiting.delete(groupCache);
     }
   }
 
   /**
-   * Writes the bytes of the rows of a group no longer drawn as before (or out of `bounds`)
+   * Writes the bytes of the rows of a group no longer drawn as before, and of those whose chunk is
+   * out of `bounds` (the batches their chunk kept dropped)
    *
    * @returns Whether a byte was written
    */
-  private release(groupCache: GroupCache, rows: Set<number>, bounds: BBox | null): boolean {
+  private release(groupCache: GroupCache, rows: Map<number, number>, bounds: BBox | null): boolean {
     const rowState = this.host.rowState();
     let written = false;
-    for (const row of rows) {
-      if (drawsAsBefore(groupCache, row) && !this.outOfView(groupCache, row, bounds)) continue;
+    for (const [row, set] of rows) {
+      if (drawsAsBefore(groupCache, row) && !this.dropOutOfView(groupCache, row, bounds)) continue;
       rows.delete(row);
+      this.counted(set, -1);
       if (rowState.writeByte(groupCache, row)) written = true;
     }
     if (rows.size === 0) this.waiting.delete(groupCache);
     return written;
   }
 
-  /** Whether the chunk of a row is out of a box, moved by the sets of its rows too */
-  private outOfView(groupCache: GroupCache, row: number, bounds: BBox | null): boolean {
-    if (!bounds) return false;
+  /**
+   * Whether the chunk of a row is out of a box, moved by the sets of its rows too: the batches it
+   * kept are dropped then (it is built again when it comes into view, with the row as written). A
+   * group that draws its cut before keeps it (the cut is dropped once the new one is built in view)
+   */
+  private dropOutOfView(groupCache: GroupCache, row: number, bounds: BBox | null): boolean {
+    if (!bounds || groupCache.retiring !== null) return false;
     const chunk = chunkOf(groupCache.chunks, row);
-    return chunk !== undefined && !this.host.meets(groupCache, chunk, bounds);
+    if (chunk === undefined || this.host.meets(groupCache, chunk, bounds)) return false;
+    this.host.rowState().dropBatches(chunk);
+    return true;
+  }
+
+  /** A row no longer waits (it is written now) */
+  private forget(groupCache: GroupCache, row: number): void {
+    const rows = this.waiting.get(groupCache);
+    const set = rows?.get(row);
+    if (!rows || set === undefined) return;
+    rows.delete(row);
+    if (rows.size === 0) this.waiting.delete(groupCache);
+    this.counted(set, -1);
+  }
+
+  /** Counts rows waiting with a set, and tells the sets named when they changed */
+  private counted(set: number, by: number): void {
+    this.counts[set] += by;
+    let named = 0;
+    for (let k = 1; k <= MOTION_SETS; k++) if (this.counts[k] > 0) named |= 1 << k;
+    if (named === this.named) return;
+    this.named = named;
+    this.host.keepSets(named);
   }
 
   /** The layer a group is drawn in (none once it is not) */

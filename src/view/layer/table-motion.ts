@@ -71,7 +71,7 @@ export interface TableMotionHost {
   /** The center of the camera the program of the rows projects from (null without one) */
   cameraCenter(): readonly [number, number] | null;
   /** The state of the rows of the groups drawn */
-  rowState(): Pick<TableRowState, 'cacheOfGroup' | 'writeByte' | 'upload'>;
+  rowState(): Pick<TableRowState, 'cacheOfGroup' | 'writeByte' | 'upload' | 'dropBatches'>;
   /** The rows packed into chunks so far (`TableWorkStats.rowsPacked`) */
   rowsPacked(): number;
 }
@@ -145,6 +145,10 @@ export class TableMotion {
   private readonly operations: Array<TransformOperation | null> = new Array(MOTION_SETS + 1).fill(
     null,
   );
+  /** The point the motion of each set falls back to, as its uniforms were written */
+  private readonly fallbacks: Array<readonly [number, number]> = new Array(MOTION_SETS + 1).fill([
+    0, 0,
+  ]);
   private center: readonly [number, number] | null = null;
   /** Whether the drawing of the frame reads a move (in one draw, on the flat map, with a camera) */
   private fast = false;
@@ -182,6 +186,7 @@ export class TableMotion {
       rowState: () => host.rowState(),
       rowsPacked: () => host.rowsPacked(),
       meets: (groupCache, chunk, bounds) => this.meets(groupCache, chunk, bounds),
+      keepSets: (mask) => this.placed?.keepSets(mask),
     });
     placed?.onMoves((set) => this.moved(set));
     placed?.onStatesWritten((refs) => this.statesWritten(refs));
@@ -351,7 +356,9 @@ export class TableMotion {
   /**
    * Starts the drawing of a layer in a frame: what the drawing reads (every row of a set written
    * again when it changes), and, once per frame, the uniforms of the sets whose operation, or the
-   * center of the camera, changed
+   * center of the camera, changed. A set no sketch holds any more keeps the motion it was drawn
+   * with while rows written that wait for their chunks name it (`TableWrittenRows`): they are drawn
+   * from the shapes their chunks held, moved where they were written
    */
   frame(oneDraw: boolean, flat: boolean, frame: number): void {
     const placed = this.placed;
@@ -370,10 +377,13 @@ export class TableMotion {
     let read = 0;
     for (let set = 1; set <= MOTION_SETS; set++) {
       const motion = placed.setMotionOf(set);
-      const operation = motion?.operation ?? null;
+      const kept = motion === null && this.writes.names(set);
+      const operation = kept ? this.operations[set] : (motion?.operation ?? null);
+      const fallback = kept ? this.fallbacks[set] : (motion?.fallback ?? [0, 0]);
       if (operation !== this.operations[set] || (operation && moved)) {
-        this.values.writeSet(set, operation, center ?? [0, 0], motion?.fallback ?? [0, 0]);
+        this.values.writeSet(set, operation, center ?? [0, 0], fallback);
         this.operations[set] = operation;
+        this.fallbacks[set] = fallback;
       }
       if (operation) read |= 1 << set;
     }
@@ -397,6 +407,11 @@ export class TableMotion {
       return NO_ROWS_MOTION;
     }
     return motion;
+  }
+
+  /** The rows of a group written that wait for their chunks, with their sets (`TableWrittenRows`) */
+  waitingIn(groupCache: GroupCache): ReadonlyMap<number, number> | undefined {
+    return this.writes.waitingIn(groupCache);
   }
 
   /** The set of motion of a row of a group was written: the chunks holding it hold the set */

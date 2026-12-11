@@ -27,10 +27,12 @@ import {
   ROW_STATE_HIGHLIGHT_MASK,
   ROW_STATE_KEEPS_SHAPE,
   ROW_STATE_MOTION_MASK,
+  ROW_STATE_MOTION_SHIFT,
   uploadRowState,
 } from '../renderers/row-state.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { type ClientState, type RowHighlights, rowByte } from './row-highlights.js';
+import type { TableMotion } from './table-motion.js';
 import type { GroupCache, LayerCache, TableChunk, TableWorkStats } from './table-retained.js';
 
 /**
@@ -68,8 +70,12 @@ export interface TableRowStateHost {
   disposeGroup(groupCache: GroupCache): void;
   /** Whether the chunks of a group in a box (or brought into it by the sets of their rows) are built */
   builtInView(groupCache: GroupCache, chunks: readonly TableChunk[], bounds: BBox): boolean;
-  /** The set of motion of a row of a group was written (in the byte given) */
-  motionWritten(groupCache: GroupCache, row: number, byte: number): void;
+  /**
+   * The motion of the sets of the rows: it is told the set of motion of a row of a group written
+   * (in the byte given), and gives the rows of a group written whose bytes wait for their chunks,
+   * with the set each waits with (`TableWrittenRows`), which every write of their bytes keeps
+   */
+  motion(): Pick<TableMotion, 'written' | 'waitingIn'>;
 }
 
 /**
@@ -77,6 +83,12 @@ export interface TableRowStateHost {
  * the set framed in a color, the set of motion and whether the row keeps its shape (6.9)
  */
 const READ_AS_IT_IS = ROW_STATE_HIGHLIGHT_MASK | ROW_STATE_MOTION_MASK | ROW_STATE_KEEPS_SHAPE;
+
+/** A byte with the set of motion a row waits with (as it is for a row that does not wait) */
+function withSet(byte: number, set: number | undefined): number {
+  if (set === undefined) return byte;
+  return (byte & ~ROW_STATE_MOTION_MASK) | (set << ROW_STATE_MOTION_SHIFT);
+}
 
 /**
  * The state of the rows of the drawing of the layers, and the next versions of their row groups
@@ -151,11 +163,18 @@ export class TableRowState {
   writeByte(groupCache: GroupCache, row: number, repaint = true): boolean {
     const layerId = this.layerOf(groupCache);
     if (layerId === undefined || row >= groupCache.bytes.length) return false;
-    if (!this.setByte(groupCache, row, this.byteOf(layerId, groupCache, row))) return false;
+    const set = this.host.motion().waitingIn(groupCache)?.get(row);
+    const byte = withSet(this.byteOf(layerId, groupCache, row), set);
+    if (!this.setByte(groupCache, row, byte)) return false;
     groupCache.dirty = true;
     this.statesWritten = true;
     if (repaint) this.host.requestRepaint();
     return true;
+  }
+
+  /** Drops the batches of a chunk: it is built again before it is drawn */
+  dropBatches(chunk: TableChunk): void {
+    this.host.invalidate(chunk, false);
   }
 
   /** Writes the texture of the state of the rows of a group drawn now (in the main pass) */
@@ -188,7 +207,7 @@ export class TableRowState {
     this.host.stats.stateRowsWritten++;
     if (((before ^ byte) & ~READ_AS_IT_IS) !== 0) this.stateChanged(groupCache, row);
     if (((before ^ byte) & ROW_STATE_MOTION_MASK) !== 0) {
-      this.host.motionWritten(groupCache, row, byte);
+      this.host.motion().written(groupCache, row, byte);
     }
     return true;
   }
@@ -209,14 +228,17 @@ export class TableRowState {
 
   /**
    * Makes the bytes of the state of every row of a group again (its copies changed state, or what
-   * this client hides or selects of a group or a layer changed)
+   * this client hides or selects of a group or a layer changed), those of the rows written that
+   * wait for their chunks with the sets they wait with
    */
   private remakeBytes(layerId: string, groupCache: GroupCache): void {
     const group = groupCache.group;
     const n = groupCache.bytes.length;
+    const waiting = this.host.motion().waitingIn(groupCache);
     let changed = false;
     for (let row = 0; row < n; row++) {
-      if (this.setByte(groupCache, row, this.byteOf(layerId, groupCache, row))) changed = true;
+      const byte = withSet(this.byteOf(layerId, groupCache, row), waiting?.get(row));
+      if (this.setByte(groupCache, row, byte)) changed = true;
     }
     groupCache.stateVersion = group.stateVersion;
     groupCache.clientGeneration = this.clientGeneration;

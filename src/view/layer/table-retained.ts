@@ -634,7 +634,7 @@ export class TableLayerRenderer {
       disposeGroup: (groupCache) => this.disposeGroup(groupCache),
       builtInView: (groupCache, chunks, bounds) =>
         this.motion.builtInView(groupCache, chunks, bounds),
-      motionWritten: (groupCache, row, byte) => this.motion.written(groupCache, row, byte),
+      motion: () => this.motion,
     });
     this.drapedRows = withoutDrapedRows(reader);
     this.detach.push(reader.attachReceiver(this.receiver));

@@ -19,6 +19,8 @@
  * - Whether a sketch holds a set is decided once, when it is added, and kept while it is shown:
  *   another target or another kind of operation takes nor gives back any set, and a sketch without
  *   one takes none when one is given back. Removed and added again, it is decided again
+ * - A set given back that the drawing still draws rows with (rows written that wait for their
+ *   chunks, `TableWrittenRows`) is kept from the sketches added until it no longer does (`keep`)
  *
  * The generation advances whenever the rows that name a set may change (a set taken or given back,
  * another target of a sketch that holds one, a row of it written), so that what was made of the
@@ -57,6 +59,8 @@ export class MotionSets {
   #generation = 0;
   /** The bits of the sets held (bit s for set s) */
   #held = 0;
+  /** The bits of the sets the drawing keeps (bit s for set s) */
+  #kept = 0;
 
   /** Advances whenever the rows that name a set may change */
   get generation(): number {
@@ -91,7 +95,7 @@ export class MotionSets {
     const first = select ? SELECT_FIRST : EXTENSION_FIRST;
     const last = select ? SELECT_LAST : MOTION_SETS;
     for (let set = first; set <= last; set++) {
-      if (this.#holders[set] !== null) continue;
+      if (this.#holders[set] !== null || ((this.#kept >> set) & 1) !== 0) continue;
       this.#holders[set] = id;
       this.#held |= 1 << set;
       this.#generation++;
@@ -106,6 +110,14 @@ export class MotionSets {
     this.#holders[set] = null;
     this.#held &= ~(1 << set);
     this.#generation++;
+  }
+
+  /**
+   * The sets the drawing still draws rows with (bit s for set s): none of them is given to a sketch
+   * added until it is no longer kept
+   */
+  keep(mask: number): void {
+    this.#kept = mask;
   }
 
   /** The rows that name a set may have changed */
