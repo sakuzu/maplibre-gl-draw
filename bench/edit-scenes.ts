@@ -283,6 +283,48 @@ async function rest(ctx: SceneContext): Promise<void> {
   await ctx.settle();
 }
 
+/**
+ * The scenes that write the document out as text a part at a time (draw.document.stringify): a
+ * part is timed from the call that asks for it until it comes, the task it waits for included.
+ * When the time of the scene runs out, the text is stopped with `return()`
+ */
+function stringifyScenes(): Scene[] {
+  const formats = [
+    ['stringifyNative', 'native', 'the format of the library'],
+    ['stringifyGeoJSON', 'geojson', 'GeoJSON'],
+  ] as const;
+  return formats.map(([name, format, what]) =>
+    scene({
+      name,
+      label: `Write the document out as text in ${what}, a part at a time (draw.document.stringify)`,
+      async prepare(ctx) {
+        await ctx.openDocument();
+        ctx.draw.selection.clear();
+        await rest(ctx);
+      },
+      async run(ctx) {
+        const text = ctx.draw.document.stringify(format);
+        let bytes = 0;
+        await ctx.inputAsync(async () => {
+          for (;;) {
+            if (ctx.expired()) {
+              await text.return?.();
+              return;
+            }
+            const t0 = performance.now();
+            const next = await text.next();
+            if (next.done) return;
+            ctx.part(performance.now() - t0);
+            bytes += next.value.length;
+          }
+        });
+        ctx.note('bytes', bytes);
+        await ctx.settle();
+      },
+    }),
+  );
+}
+
 /** What the ledger of the GPU memory of the drawing tells (the numbers the scene notes) */
 interface GpuMemoryRead {
   readonly bytes: number;
@@ -836,6 +878,7 @@ export const SCENES: readonly Scene[] = [
       await ctx.settle();
     },
   }),
+  ...stringifyScenes(),
   scene({
     name: 'iterate',
     label: 'Read every feature one at a time (draw.features.iterate)',

@@ -113,6 +113,8 @@ first part and is stopped at the next.
 | `duplicateLayerFeatures` | `draw.features.duplicate` of the layer |
 | `import` | `draw.document.load` of a GeoJSON `File` into the layer |
 | `export` | `draw.document.toJSON` and `JSON.stringify` of the document |
+| `stringifyNative` | `draw.document.stringify` of the document, `native` |
+| `stringifyGeoJSON` | `draw.document.stringify` of the document, `geojson` |
 | `gpuMemory` | Reads what the drawing holds on the GPU, per part, once open |
 
 With `terrain=1` the map has hills from 0 m to 3,000 m over the whole

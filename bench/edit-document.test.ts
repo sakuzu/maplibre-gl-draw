@@ -61,6 +61,8 @@ describe('the scenes', () => {
       'duplicateLayerFeatures',
       'import',
       'export',
+      'stringifyNative',
+      'stringifyGeoJSON',
       'iterate',
       'getProperty',
       'storeParts',
