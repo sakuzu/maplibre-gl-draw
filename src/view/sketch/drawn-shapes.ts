@@ -138,6 +138,19 @@ export interface PlacedRows extends DrawnRows {
   documentBoxOf(group: RowGroup, row: number, out: Float64Array): boolean;
   /** The operation of the sketch that holds a set (null for none) */
   setMotionOf(set: number): SetMotion | null;
+  /**
+   * What a set is held for: the same object while the same sketch holds it with the same target,
+   * another one when another sketch takes it or its target changes (null when no sketch holds it).
+   * What was read of the rows of a set is still theirs while it is the same
+   */
+  setKeyOf(set: number): object | null;
+  /**
+   * Advances with every change of the document that may change which rows are read, or how a
+   * reading of many rows takes them (`readChange`): rows created or deleted, their locks, their
+   * visibility, their types or their parents written, the document replaced. A write of the shapes
+   * of rows alone does not advance it
+   */
+  readonly documentChanges: number;
   /** Tells `listener` the sets whose operation alone changed */
   onMoves(listener: SketchMovesListener): () => void;
   /**
@@ -216,9 +229,10 @@ export interface DrawnShapes {
    * Reads a change of the document, once the sketches have read what their writes wrote in it
    * (`connectSketchWrites` calls both, in this order): the features a sketch names whose locks it
    * may have changed are told, but those the write of a sketch wrote, which the change itself
-   * tells
+   * tells. `rowsChanged` says whether it created or deleted rows, or wrote their locks, their
+   * visibility, their types or their parents (`PlacedRows.documentChanges`)
    */
-  readChange(change: StoreChange): void;
+  readChange(change: StoreChange, rowsChanged?: boolean): void;
 }
 
 /**
@@ -355,6 +369,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   let stopListening: (() => void) | null = null;
   /** Changes with every change of the document that may change the locks of what they name */
   let lockChanges = 0;
+  /** Changes with every change of the document that changes which rows are read (`readChange`) */
+  let documentChanges = 0;
 
   /** Tells the listeners the targets whose drawing changed (the sets themselves, not copied) */
   const told = (targets: readonly HeldTarget[], what: number, reshaped: boolean): void => {
@@ -385,7 +401,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
    * features the write of a sketch wrote in it are drawn as the document holds them, and are not
    * told again
    */
-  const readChange = (change: StoreChange): void => {
+  const readChange = (change: StoreChange, rowsChanged = false): void => {
+    if (rowsChanged || change.reset === true) documentChanges++;
     if (sketches.empty) return;
     const targets = lockTargetsOf(change);
     if (targets.length === 0) return;
@@ -498,6 +515,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     if (sketches.empty) return null;
     const ref = reader.refOf(group, row);
     if (!sketches.namesRow(ref)) return null;
+    // While a set is held, a row no sketch draws (one its write wrote since the mark) is told
+    // without its ID read: the frames after the parts of the write read every row of a group
+    if (sketches.motionSets.any) {
+      const { transform, update, places } = sketches.atRow(ref);
+      if (transform === null && update === null && !places) return null;
+    }
     const id = reader.idOf(ref);
     const edit = id === undefined ? null : sketches.drawnEditOf(id, ref);
     if (!edit) return null;
@@ -1069,7 +1092,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
      * document reads no row of the target again
      */
     const fallbacks = new Map<number, { id: string; target: object; at: [number, number] }>();
-    const overrides: Omit<PlacedRows, keyof Omit<DrawnRows, PlacedOwn>> = {
+    const overrides: Omit<PlacedRows, keyof Omit<DrawnRows, PlacedOwn> | 'documentChanges'> = {
       drawn,
       geometryOf: (group, row) =>
         motionOf(group, row) !== 0 ? reader.geometryOf(group, row) : drawn.geometryOf(group, row),
@@ -1117,6 +1140,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         }
         return { operation: edit.operation, fallback: kept.at };
       },
+      // The point a set falls back to is kept per holder and target: what it is kept in is the key
+      setKeyOf: (set) => (placed.setMotionOf(set) ? (fallbacks.get(set) ?? null) : null),
       onMoves: subscribeMoves,
       onStatesWritten(listener) {
         stateListeners.add(listener);
@@ -1174,6 +1199,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     Object.defineProperty(placed, 'revision', {
       get: () => reader.revision + placedRevision(),
     });
+    Object.defineProperty(placed, 'documentChanges', { get: () => documentChanges });
     return Object.assign(placed, overrides);
   };
 

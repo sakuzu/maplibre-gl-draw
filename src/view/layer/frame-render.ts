@@ -523,7 +523,7 @@ export function readManySelection(
 ): ManySelectionRead | null {
   const drawnGroups = readDrawnGroups(deps, reader);
   if (!drawnGroups) return null;
-  const { rows, groups, classification } = drawnGroups;
+  const { rows, groups, classification, framing } = drawnGroups;
   const { store, selectionScope } = deps;
   const extensions = selectionScope.extensions;
   // The selection of a group or a layer is read with the reads by position of the layer
@@ -533,6 +533,7 @@ export function readManySelection(
     documentFeatureOf: (id) => store.getFeature(id),
     boxedByFeature: (type) => boxedByFeature(rows, type),
     classification,
+    framing,
     extensions,
   });
   return { selection, rows, groups };
@@ -549,7 +550,12 @@ function readDrawnGroups(
     'tableRetained' | 'customRenderers' | 'featureCompanions' | 'selectionScope'
   >,
   reader: DrawnRows,
-): { rows: BulkFrameRows; groups: DrawnRowGroup[]; classification: string } | null {
+): {
+  rows: BulkFrameRows;
+  groups: DrawnRowGroup[];
+  classification: string;
+  framing: string;
+} | null {
   const table = deps.tableRetained;
   if (!table) return null;
   const { customRenderers, featureCompanions, selectionScope } = deps;
@@ -560,11 +566,8 @@ function readDrawnGroups(
     groups.push(entry);
     generations.set(entry.layerId, entry.generation);
   });
-  const classification = [
-    ...generations.entries(),
-    ['companions', featureCompanions.generation()],
-    ['types', customRenderers.size],
-  ].join(',');
+  const framing = `companions,${featureCompanions.generation()},types,${customRenderers.size}`;
+  const classification = [...generations.entries(), framing].join(',');
   const rows: BulkFrameRows = {
     reader,
     revision: `${reader.revision}|${classification}`,
@@ -590,7 +593,7 @@ function readDrawnGroups(
       return [extent.halfWidth, extent.halfHeight];
     },
   };
-  return { rows, groups, classification };
+  return { rows, groups, classification, framing };
 }
 
 /** A feature framed one at a time in the color of its set */

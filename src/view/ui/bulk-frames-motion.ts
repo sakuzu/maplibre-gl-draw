@@ -197,13 +197,16 @@ interface FrameKey {
  * The keys the instances of the frames of the groups are made from: the revision of each row group
  *
  * With the rows as placed, the key of a group changes with the shapes of its rows written (told by
- * the rows as placed, the rows a sketch without a set moves included), with the parts of the
- * deltas, and with the classification of the rows; the writes of styles and of attributes are
+ * the rows as placed, the rows a sketch without a set moves included), with the rows that left the
+ * delta for it, and with the classification of the rows; the writes of styles and of attributes are
  * counted per group apart, for a group whose instances read styles or attributes alone is made
  * again for them (a write of the style of a line changes no instance). The instances of a group
  * are then kept when another group changes, and none is made again when the operation of a set
- * alone changes (no row is told then). Without them, the key is the revision of the rows, and the
- * writes are those of the whole reader.
+ * alone changes (no row is told then). A row that comes into the delta is hidden in its group by
+ * its state, and the groups of a next version and the parts of a delta are groups of their own,
+ * whose instances are made for them: so the frames after a part of a write make again the groups
+ * the part wrote and those it put in, not every group. Without them, the key is the revision of the
+ * rows, and the writes are those of the whole reader.
  *
  * @internal
  */
@@ -212,7 +215,6 @@ export class FrameKeys {
   private stop: Array<() => void> = [];
   /** Advances whenever another reader is followed (the counts start again) */
   private epoch = 0;
-  private deltas = 0;
   /** The writes of the shapes, the styles and the attributes of the rows of each group */
   private readonly writes = new Map<RowGroupHandle, [number, number, number]>();
 
@@ -237,10 +239,22 @@ export class FrameKeys {
     this.follow(placed);
     const counts = this.writes.get(entry.group.handle);
     return {
-      key: `${rows.classification}|${entry.generation}|${this.epoch}.${this.deltas}|${counts?.[0] ?? 0}`,
+      key: `${rows.classification}|${entry.generation}|${this.epoch}|${counts?.[0] ?? 0}`,
       styles: counts?.[1] ?? 0,
       values: counts?.[2] ?? 0,
     };
+  }
+
+  /** Counts a write of the rows of a group */
+  private count(group: RowGroupHandle, what: number): void {
+    let counts = this.writes.get(group);
+    if (!counts) {
+      counts = [0, 0, 0];
+      this.writes.set(group, counts);
+    }
+    if ((what & ROW_WRITE_GEOMETRY) !== 0) counts[0]++;
+    if ((what & ROW_WRITE_STYLE) !== 0) counts[1]++;
+    if ((what & ROW_WRITE_VALUES) !== 0) counts[2]++;
   }
 
   /** Stops following the rows */
@@ -257,19 +271,16 @@ export class FrameKeys {
     this.epoch++;
     this.stop.push(
       placed.onRowsWritten((_layerId, writes) => {
-        for (const { group, what } of writes) {
-          let counts = this.writes.get(group);
-          if (!counts) {
-            counts = [0, 0, 0];
-            this.writes.set(group, counts);
-          }
-          if ((what & ROW_WRITE_GEOMETRY) !== 0) counts[0]++;
-          if ((what & ROW_WRITE_STYLE) !== 0) counts[1]++;
-          if ((what & ROW_WRITE_VALUES) !== 0) counts[2]++;
-        }
+        for (const { group, what } of writes) this.count(group, what);
       }),
-      placed.onDeltaChanged(() => {
-        this.deltas++;
+      // A row that came into the delta is hidden in its group by its state, and a part that came
+      // in is a group of its own: the groups of the rows that left the delta are made again
+      placed.onDeltaChanged((_layerId, { leaving, markedParts }) => {
+        for (const ref of leaving) {
+          const group = placed.placeOf(ref)?.group.handle;
+          if (group !== undefined) this.count(group, ROW_WRITE_GEOMETRY);
+        }
+        for (const part of markedParts) this.count(part, ROW_WRITE_GEOMETRY);
       }),
     );
   }

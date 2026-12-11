@@ -29,6 +29,17 @@
  * The features made are those of the rows whose box is that of their features (the images, the
  * custom types), once a reading.
  *
+ * A reading with rows of sets is kept while the same sketches hold those sets for the same targets
+ * (`PlacedRows.setKeyOf`), whatever the shapes of the rows written and the groups cut again: the
+ * write after a release, in parts, reads no row again, and the box and the handles stay where the
+ * sets move them, the rows written included (they are written where the sets drew them). Only a
+ * change of the document that creates or deletes rows or writes their locks, their visibility,
+ * their types or their parents (`PlacedRows.documentChanges`), a lock of a layer or of a group, the
+ * selection, or which types are boxed by their features reads it again, as does the removal of the
+ * sketch (its set given back): once, from the document. Meanwhile, the row groups written again and
+ * the parts of the deltas that came in take the places of those they replace in its groups (read by
+ * the places of the rows selected, not by their boxes).
+ *
  * @internal
  */
 
@@ -37,6 +48,7 @@ import type { DocumentAccess, InstanceDocument } from '../../store/document-acce
 import type { Feature, Group, Layer, Selection, TransformOperation } from '../../store/types.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
+import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { movedCorners, movedFive, placedOf } from './bulk-frames-motion.js';
 import { getSelectedFeatureIdSet, type SelectionDocument } from './helper.js';
 import type { BoundingBoxCoords, SelectionExtensionRegistry } from './selection-ui/index.js';
@@ -92,6 +104,12 @@ export interface ManySelectionRows {
   boxedByFeature(type: string): boolean;
   /** Changes whenever the rows are classified again (which rows are framed from their features) */
   readonly classification: string;
+  /**
+   * Changes whenever which types are boxed by their features may change (a renderer of a custom
+   * type or a provider of companions came or went), and not when the rows are cut again (the
+   * classification when omitted)
+   */
+  readonly framing?: string;
   /** The registrations of the selection UI (the boxes of the custom types) */
   readonly extensions: SelectionExtensionRegistry;
 }
@@ -106,9 +124,17 @@ interface ReadKey {
   /** The writes of attributes it was read after (null: no box was made from an attribute) */
   readonly valueWrites: number | null;
   readonly classification: string;
+  readonly framing: string;
   /** The layers and the groups of the rows selected, as they were read */
   readonly layers: ReadonlyMap<string, Layer | undefined>;
   readonly groups: ReadonlyMap<string, Group | undefined>;
+  /**
+   * What each set of motion the rows of which were read was held for (`PlacedRows.setKeyOf`, by
+   * the number of the set; null for a set none of them was in), and the changes of the document
+   * it was read after (`PlacedRows.documentChanges`): while the same sketches hold those sets, the
+   * reading is kept whatever the shapes of the rows written (null without a row of a set)
+   */
+  readonly held: { readonly sets: ReadonlyArray<object | null>; readonly changes: number } | null;
 }
 
 /**
@@ -170,6 +196,12 @@ export class SelectedRows {
       this.readings++;
       this.#read = kept;
       this.#moved = null;
+    } else if (kept.key.held && !sameGroups(kept.tables, rows.reader)) {
+      // Kept while the sketches hold the sets: the row groups written again and the parts of the
+      // deltas come in its groups in place of those they replace
+      kept = withGroupsNow(kept, store, selection, rows.reader);
+      this.#read = kept;
+      this.#moved = null;
     }
     const moving = kept.moving;
     const placed = placedOf(rows.reader);
@@ -196,14 +228,18 @@ export class SelectedRows {
 
   #same(key: ReadKey, store: DocumentAccess, selection: Selection, rows: ManySelectionRows) {
     if (key.type !== selection.type || key.ids !== selection.ids) return false;
-    if (key.revision !== rows.reader.revision || key.classification !== rows.classification) {
-      return false;
-    }
+    for (const [id, layer] of key.layers) if (store.getLayer(id) !== layer) return false;
+    for (const [id, group] of key.groups) if (store.getGroup(id) !== group) return false;
+    // Read with rows of sets: kept while the same sketches hold them and no row came, left or
+    // changed its lock, whatever the writes of the shapes and the cuts of the groups written again
+    // (the write after the release included), while the rows are boxed as they were
+    const framing = rows.framing ?? rows.classification;
+    if (key.framing === framing && stillHeld(key.held, placedOf(rows.reader))) return true;
+    if (key.classification !== rows.classification) return false;
+    if (key.revision !== rows.reader.revision) return false;
     const { styleWrites, valueWrites } = rows.reader;
     if (key.styleWrites !== null && key.styleWrites !== styleWrites) return false;
     if (key.valueWrites !== null && key.valueWrites !== valueWrites) return false;
-    for (const [id, layer] of key.layers) if (store.getLayer(id) !== layer) return false;
-    for (const [id, group] of key.groups) if (store.getGroup(id) !== group) return false;
     return true;
   }
 }
@@ -252,8 +288,14 @@ function readSelectedRows(
     if (!groupsRead.has(groupId)) groupsRead.set(groupId, store.getGroup(groupId));
     return groupsRead.get(groupId)?.locked === true;
   };
+  /** The layers of the rows read (their groups are followed while the reading is held) */
+  const layersRead = new Set<string>();
   const visit = (group: RowGroup, row: number, layerId: string | undefined): void => {
     if (reader.notDrawn(group, row) || !reader.hasGeometry(group, row)) return;
+    if (!groups.has(group)) {
+      const of = layerId ?? layerOf(group);
+      if (of !== undefined) layersRead.add(of);
+    }
     groups.add(group);
     if (!unlocked || !locked) {
       const lockedRow =
@@ -341,6 +383,13 @@ function readSelectedRows(
   const moving = sets.some((set) => set !== null)
     ? { all: { ...all }, areas: { ...areas }, sets, firstAreaSet, areaCount }
     : null;
+  const held =
+    moving && placed
+      ? {
+          sets: sets.map((set, k) => (set ? placed.setKeyOf(k) : null)),
+          changes: placed.documentChanges,
+        }
+      : null;
   // The boxes as the document holds them (as drawn when no row is of a set)
   for (const set of sets) {
     if (!set) continue;
@@ -349,6 +398,7 @@ function readSelectedRows(
   }
   return {
     moving,
+    tables: groupsOfLayers(reader, layersRead),
     key: {
       type: selection.type,
       ids: selection.ids,
@@ -356,8 +406,10 @@ function readSelectedRows(
       styleWrites: readsStyles ? reader.styleWrites : null,
       valueWrites: readsValues ? reader.valueWrites : null,
       classification: rows.classification,
+      framing: rows.framing ?? rows.classification,
       layers,
       groups: groupsRead,
+      held,
     },
     value: {
       bbox: Number.isFinite(all.minX) ? boxOfExtent(all) : null,
@@ -375,6 +427,8 @@ function readSelectedRows(
 /** What a reading of the selection was read from, and what it read */
 interface SelectionRead {
   readonly key: ReadKey;
+  /** The row groups and the parts of the deltas of the layers of the rows read, as they were */
+  readonly tables: LayerGroups;
   /** The reading, with the rows of the sets of motion where the document holds them */
   readonly value: ManySelection;
   /** The boxes of the rows that stay and of the rows of each set (null for no row of a set) */
@@ -559,4 +613,81 @@ function layersOfGroups(store: DocumentAccess, reader: DrawnRows): Map<RowGroup,
     for (const part of reader.deltaParts(table)) layers.set(part.group, id);
   }
   return layers;
+}
+
+/** The row groups and the parts of the deltas of layers, in their order, by layer */
+type LayerGroups = ReadonlyMap<string, readonly RowGroup[]>;
+
+/** The row groups and the parts of the deltas of layers, as they are now */
+function groupsOfLayers(reader: DrawnRows, layers: Iterable<string>): LayerGroups {
+  const out = new Map<string, RowGroup[]>();
+  for (const id of layers) {
+    const table = reader.table(id);
+    const groups: RowGroup[] = [];
+    if (table) {
+      for (let g = 0; g < table.groupCount; g++) groups.push(table.groupAt(g));
+      for (const part of reader.deltaParts(table)) groups.push(part.group);
+    }
+    out.set(id, groups);
+  }
+  return out;
+}
+
+/** Whether the row groups and the parts of the deltas of the layers read are those read */
+function sameGroups(tables: LayerGroups, reader: DrawnRows): boolean {
+  for (const [id, groups] of tables) {
+    const table = reader.table(id);
+    if (!table) return groups.length === 0;
+    const parts = reader.deltaParts(table);
+    if (table.groupCount + parts.length !== groups.length) return false;
+    for (let g = 0; g < table.groupCount; g++) if (table.groupAt(g) !== groups[g]) return false;
+    for (const [k, part] of parts.entries()) {
+      if (part.group !== groups[table.groupCount + k]) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether a reading made with rows of sets of motion is still held: the same sketches hold every
+ * set of its rows (for the same targets), and no change of the document changed which rows are read
+ */
+function stillHeld(held: ReadKey['held'], placed: PlacedRows | null): boolean {
+  if (!held || !placed || placed.documentChanges !== held.changes) return false;
+  for (const [set, key] of held.sets.entries()) {
+    if (key !== null && placed.setKeyOf(set) !== key) return false;
+  }
+  return true;
+}
+
+/**
+ * A reading held while row groups were written again or parts of the deltas came or left: its
+ * groups are those that now hold the rows selected (every group of the layers selected; the groups
+ * of the rows of the features or the groups selected, read by their places), the rest as it was.
+ * The work is that of the rows selected, without a box read
+ */
+function withGroupsNow(
+  kept: SelectionRead,
+  store: SelectionDocument,
+  selection: Selection,
+  reader: DrawnRows,
+): SelectionRead {
+  const tables = groupsOfLayers(reader, kept.tables.keys());
+  const groups = new Set<RowGroup>();
+  const add = (ref: number): void => {
+    const place = reader.placeOf(ref);
+    if (place) groups.add(place.group);
+  };
+  if (selection.type === 'layer') {
+    for (const list of tables.values()) for (const group of list) groups.add(group);
+  } else if (selection.type === 'feature') {
+    const refs = store.rowsOfFeatureSet(selection.ids);
+    for (let i = 0; i < refs.length; i++) add(refs[i]);
+  } else if (selection.type === 'group') {
+    for (const id of selection.ids.iterate()) {
+      const group = store.getGroup(id);
+      if (group) for (const ref of reader.membersOf(group.layerId, id)) add(ref);
+    }
+  }
+  return { ...kept, tables, value: { ...kept.value, groups } };
 }

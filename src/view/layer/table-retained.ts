@@ -1421,8 +1421,9 @@ export class TableLayerRenderer {
     const ranges = partitionRowGroup(this.reader, group, (row) =>
       this.kindOfRow(cache, drawing, surfaceKind, group, row),
     );
-    // Which rows are drawn at once may change with the cut
-    this.atOnceRevision++;
+    // Which rows are drawn at once may change with the cut of a group drawn (a group of a next
+    // version, and a part of a delta, are new groups: their frames are made for them anyway)
+    if (this.pass.drawing && groupCache.part === null) this.atOnceRevision++;
     const chunks = ranges.flatMap((range) => makeChunk(range));
     const drawn = groupCache.chunks;
     // The chunks of the cut before keep drawing until the new ones are built in view, when they
