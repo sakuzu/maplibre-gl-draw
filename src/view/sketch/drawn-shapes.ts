@@ -54,8 +54,8 @@
  */
 
 import type { FeaturePatch, IdSet } from '../../api/model.js';
-import { circleBoundingBox } from '../../geometry/circle.js';
 import type { Sketch } from '../../api/sketches.js';
+import { circleBoundingBox } from '../../geometry/circle.js';
 import { drawPropertyKey } from '../../shared/properties.js';
 import type { Fields, FieldsResolver } from '../../shared/transform-fields.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
