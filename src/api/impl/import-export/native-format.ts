@@ -161,7 +161,6 @@ export async function prepareNative(
   const { groupPlaces, featureKeys } = await orderKeysOf(layers, groups, features, slices);
   const listed = new Set(layerOrder);
   const layerIds = layers.map((layer) => layer.id);
-  const broughtLayers = new Set(layerIds);
   const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [] };
 
   /** The IDs of the groups and the features, made when they are first asked for */
@@ -177,7 +176,6 @@ export async function prepareNative(
     tally,
     brings: {
       layerIds,
-      layerOrder: layerOrder.filter((id) => broughtLayers.has(id)),
       onKeptLayer,
       hasItem,
     },

@@ -83,9 +83,8 @@ export interface PreparedLoad {
    * (which an ID of a layer or a group a later item of the operation creates may not take)
    */
   readonly brings?: {
+    /** The IDs of its layers, in the order the head creates them */
     readonly layerIds: readonly string[];
-    /** The layers in the stacking order the head writes after the `default-layer` it keeps */
-    readonly layerOrder: readonly string[];
     /**
      * A feature with positions that names the `default-layer` of the document, kept by the
      * replacement; undefined when there is none, or when the data has a `default-layer`

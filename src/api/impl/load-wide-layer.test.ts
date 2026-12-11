@@ -324,17 +324,117 @@ describe('the layer decided when the head is written', () => {
     expect(draw.layers.has('z')).toBe(false);
   });
 
-  it('hands the head the first layer of the stacking order a replacement writes', async () => {
+  it('takes the features of a document of the library its feature replaced by a later replacement', async () => {
     draw.layers.setActive('other');
-    const data = {
-      ...nativeDocument,
-      layers: [docLayer('a'), docLayer('b')],
-      layerOrder: ['b', 'a'],
-      features: [],
-    } as unknown as DrawDocument;
-    store.deleteLayer(DEFAULT);
-    const results = await draw.document.loadMany([{ source: data }, { source: geojson() }]);
+    const results = await draw.document.loadMany([
+      { source: onDefault() },
+      { source: geojson(1, 'z'), options: { mode: 'replace' } },
+    ]);
     expect(results?.[1]?.changedCount).toBe(1);
-    expect(draw.features.list().map((f) => f.layerId)).toEqual(['b']);
+    expect(draw.features.list().map((f) => f.layerId)).toEqual(['z']);
+  });
+});
+
+/** An instance on its own Store with the layers given and no default-layer, the first active */
+function instance(layerIds: string[]): Draw {
+  const own = createStore();
+  const made = createDraw(createMapStub().map, { store: own, initDefaultLayer: false });
+  for (const id of layerIds) own.createLayer(storeLayer(id));
+  if (layerIds.length > 0) made.layers.setActive(layerIds[0]);
+  return made;
+}
+
+/** The layers of the features, and the active layer */
+function outcome(of: Draw) {
+  return {
+    features: of.features.list().map((f) => f.layerId),
+    groups: of.groups.list().map((g) => g.layerId),
+    active: of.layers.getActive()?.id,
+  };
+}
+
+/**
+ * The outcome of the items loaded by one `loadMany`, and the outcome of the same items loaded one
+ * after another, each on a new instance with the layers given
+ */
+async function bothWays(layerIds: string[], items: { source: unknown; options?: object }[]) {
+  const many = instance(layerIds);
+  const alone = instance(layerIds);
+  try {
+    await many.document.loadMany(items as Parameters<Draw['document']['loadMany']>[0]);
+    for (const { source, options } of items) {
+      await alone.document.load(source as DrawDocument, options);
+    }
+    return { many: outcome(many), alone: outcome(alone) };
+  } finally {
+    many.destroy();
+    alone.destroy();
+  }
+}
+
+describe('the layer that stands for an active layer a load removed', () => {
+  /** A document of the library with the layers a and b, b at the back */
+  const reordered = {
+    ...nativeDocument,
+    layers: [docLayer('a'), docLayer('b')],
+    layerOrder: ['b', 'a'],
+    features: [],
+  } as unknown as DrawDocument;
+
+  it('is the first layer the replacement creates, made active, as when the items load one by one', async () => {
+    const { many, alone } = await bothWays(['x'], [{ source: reordered }, { source: geojson() }]);
+    expect(many).toEqual({ features: ['a'], groups: [], active: 'a' });
+    expect(many).toEqual(alone);
+  });
+
+  it('takes the group of the group option, as when the items load one by one', async () => {
+    const { many, alone } = await bothWays(
+      ['x'],
+      [{ source: reordered }, { source: geojson(), options: { group: { id: 'g', name: 'g' } } }],
+    );
+    expect(many).toEqual({ features: ['a'], groups: ['a'], active: 'a' });
+    expect(many).toEqual(alone);
+  });
+
+  it('is the first layer an item creates in a document with none, as when the items load one by one', async () => {
+    const { many, alone } = await bothWays(
+      [],
+      [
+        { source: geojson(), options: { layer: { id: 'p1', name: 'p1' } } },
+        { source: geojson(), options: { layer: { id: 'p2', name: 'p2', index: 0 } } },
+        { source: geojson() },
+      ],
+    );
+    expect(many).toEqual({ features: ['p2', 'p1', 'p1'], groups: [], active: 'p1' });
+    expect(many).toEqual(alone);
+  });
+});
+
+describe('the layer that stands for an active layer, with a Store listing its layers backwards', () => {
+  it('is made active, so that the features and the active layer are in one layer', async () => {
+    const own = createStore();
+    const backwards = new Proxy(own, {
+      get(target, key) {
+        if (key === 'listLayers') return () => [...target.listLayers()].reverse();
+        const value = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const made = createDraw(createMapStub().map, { store: backwards, initDefaultLayer: false });
+    try {
+      own.createLayer(storeLayer('x'));
+      made.layers.setActive('x');
+      const data = {
+        ...nativeDocument,
+        layers: [docLayer('a'), docLayer('b')],
+        layerOrder: ['b', 'a'],
+        features: [],
+      } as unknown as DrawDocument;
+      await made.document.loadMany([{ source: data }, { source: geojson() }]);
+      expect(made.features.list().map((f) => f.layerId)).toEqual(['a']);
+      expect(made.layers.getActive()?.id).toBe('a');
+    } finally {
+      made.destroy();
+    }
   });
 });
