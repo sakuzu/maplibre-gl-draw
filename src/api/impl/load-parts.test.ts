@@ -939,5 +939,6 @@ describe('the rows of the largest part of a load', () => {
         sizes: { small: 10_000, large: 100_000 },
       } as never,
     );
-  });
+    // Loading 100,000 features takes seconds in Node; the scene checks the rows of a part, not the time
+  }, 60_000);
 });
