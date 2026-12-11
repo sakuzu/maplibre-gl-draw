@@ -1480,6 +1480,11 @@
       "path": "src/api/impl/extensions.test.ts",
       "change": "the result of document.loaded built as the declared LoadResult, with featureIds an IdSet",
       "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/document-access.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed (the scene of groups.list of 10,001 groups, the copy of the one in src/parity/reads.test.ts)",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
     }
   ]
 }
