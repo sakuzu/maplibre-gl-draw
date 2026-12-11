@@ -251,6 +251,19 @@ describe('the committing of a mode', () => {
     expect(ctx.commitFeature(point())?.id).toBe('mine');
   });
 
+  it('does not ask the ID the library made for the preview, given back by the mode', () => {
+    setup({ acceptsId: () => false });
+    draw.layers.create({});
+    enterProbe();
+    let shown: string | undefined;
+    draw.on('preview.changed', ({ feature }) => {
+      if (feature?.id !== undefined) shown = feature.id;
+    });
+    ctx.preview.set(point());
+    expect(shown).toEqual(expect.any(String));
+    expect(ctx.commitFeature(point(shown))?.id).toBe(shown);
+  });
+
   it('does not ask the ID the library made for the preview', () => {
     setup({ acceptsId: () => false });
     draw.layers.create({});
@@ -373,6 +386,9 @@ function smallPng(): string {
   bytes.writeUInt32BE(10, 20);
   return `data:image/png;base64,${bytes.toString('base64')}`;
 }
+
+/** The layer the instance starts with */
+const DEFAULT = 'default-layer';
 
 /** A layer as a document of the library writes it */
 const docLayer = (id: string, items: string[]) => ({
@@ -559,13 +575,38 @@ describe('a load of a document of the library', () => {
   });
 
   it('refuses with invalidInput, writing nothing, when no new ID is found', async () => {
-    setup({ generateId: () => 'ok-p' });
+    let made = 0;
+    setup({
+      generateId: () => {
+        made += 1;
+        return 'ok-p';
+      },
+    });
     const before = written();
     await expect(loadNative(nativeDocument())).rejects.toMatchObject({
       name: 'DrawError',
       code: 'invalidInput',
     });
     expect(written()).toEqual(before);
+    // 1,000 tries, as a GeoJSON load makes
+    expect(made).toBe(1000);
+  });
+
+  it('reads the stacking order of the document once, however many IDs it renames', async () => {
+    setup({ acceptsId: () => false, generateId: generator() });
+    const read = vi.spyOn(store, 'getLayerOrder');
+    const data = {
+      ...nativeDocument(),
+      layers: [docLayer('l', [])],
+      layerOrder: ['l'],
+      groups: [],
+      features: Array.from({ length: 50 }, (_, i) => docPoint(`p${i}`, 'l')),
+      files: undefined,
+    };
+    await loadNative(data);
+    expect(draw.features.count()).toBe(50);
+    // Far fewer reads than the 51 IDs renamed
+    expect(read.mock.calls.length).toBeLessThan(10);
   });
 
   it('wraps what acceptsId throws in invalidState, writing nothing', async () => {
@@ -609,6 +650,57 @@ describe('a load of a document of the library', () => {
     expect(draw.layers.has('wide')).toBe(false);
     expect(store.tables.getValuesPerPosition(layer.id) ?? 2).toBe(2);
     expect(draw.features.get('p')?.geometry).toEqual({ type: 'Point', coordinates: [1, 2] });
+  });
+
+  it('lets a default-layer of the data renamed stand for a wide default-layer of the document', async () => {
+    draw.destroy();
+    store = createStore();
+    draw = createDraw(createMapStub().map, {
+      store,
+      generateId: generator(),
+      initDefaultLayer: false,
+    });
+    store.createLayer(storeLayer(DEFAULT), { valuesPerPosition: 3 });
+    const data = {
+      ...nativeDocument(),
+      layers: [docLayer(DEFAULT, ['p'])],
+      layerOrder: [DEFAULT],
+      groups: [],
+      features: [docPoint('p', DEFAULT)],
+      files: undefined,
+    };
+    await loadNative(data);
+    const count = draw.layers.count();
+    expect(count).toBe(1);
+    for (let i = 0; i < 2; i++) await draw.document.load(draw.document.toJSON());
+    expect(draw.layers.count()).toBe(count);
+    expect(draw.features.get('p')?.geometry).toEqual({ type: 'Point', coordinates: [1, 2] });
+  });
+
+  it('refuses a feature that names a wide default-layer the replacement keeps, writing nothing', async () => {
+    draw.destroy();
+    store = createStore();
+    draw = createDraw(createMapStub().map, { store, initDefaultLayer: false });
+    changes = [];
+    store.createLayer(storeLayer(DEFAULT), { valuesPerPosition: 3 });
+    store.createLayer(storeLayer('other'));
+    draw.features.create({ ...point('kept'), layerId: 'other' });
+    draw.document.subscribe((change) => changes.push(change));
+    const before = written();
+    const data = {
+      ...nativeDocument(),
+      layers: [],
+      layerOrder: [],
+      groups: [],
+      features: [docPoint('p', DEFAULT)],
+      files: undefined,
+    };
+    await expect(loadNative(data)).rejects.toMatchObject({
+      name: 'DrawError',
+      code: 'invalidInput',
+    });
+    expect(written()).toEqual(before);
+    expect(changes).toEqual([]);
   });
 });
 

@@ -147,6 +147,11 @@ export async function prepareNative(
       problem.cause === undefined ? undefined : { cause: problem.cause },
     );
   }
+  // Whether the data has a default-layer, read before its IDs are renamed: one renamed (a
+  // default-layer of the document has three values or more) still stands for the document's,
+  // which is then not kept
+  const hasDefaultLayer = validated.layers.some((layer) => layer.id === DEFAULT_LAYER_ID);
+  if (!hasDefaultLayer) await checkKeptLayer(validated, store, slices);
   const { layers, layerOrder, groups, features, files } = await renameRefused(
     validated,
     store,
@@ -154,7 +159,6 @@ export async function prepareNative(
     slices,
   );
   const { groupPlaces, featureKeys } = await orderKeysOf(layers, groups, features, slices);
-  const hasDefaultLayer = layers.some((layer) => layer.id === DEFAULT_LAYER_ID);
   const listed = new Set(layerOrder);
   const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [] };
 
@@ -271,7 +275,8 @@ export async function prepareNative(
  *   data's stands for it (asked, the data's would be another layer at each load)
  * - A layer whose ID is that of a layer of the document with three values or more to a
  *   position, `acceptsId` taking it or not: created again after the clear with the same ID, it
- *   would take the number of values of the layer cleared
+ *   would take the number of values of the layer cleared. A default-layer of the data is renamed
+ *   so too, and still stands for the document's, which the replacement does not keep
  *
  * A new ID is one `generateId` makes, not asked; one the data or the document already has is made
  * again, up to `MAX_ID_ATTEMPTS` times.
@@ -298,13 +303,18 @@ async function renameRefused(
   const generateId = deps.generateId ?? createId;
   /** The IDs of the data, and the new ones made */
   const taken = new Set<string>();
+  /** The entries of the stacking order of the document */
+  let order: ReadonlySet<string> = new Set();
   const newIds = {
     // Read in the slices, and only when an ID is renamed
-    prepare: () => idsOf(validated, taken, slices),
+    async prepare() {
+      order = new Set(store.getLayerOrder());
+      await idsOf(validated, taken, slices);
+    },
     make(): string {
-      for (let attempt = 0; attempt <= MAX_ID_ATTEMPTS; attempt++) {
+      for (let attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt++) {
         const id = generateId();
-        if (!taken.has(id) && !takenInDocument(store, id)) {
+        if (!taken.has(id) && !takenInDocument(store, order, id)) {
           taken.add(id);
           return id;
         }
@@ -329,6 +339,33 @@ async function renameRefused(
 }
 
 /**
+ * Refuses data without a default-layer whose features name the default-layer of the document
+ * when that layer, kept by the replacement, has positions of other than two values: the features
+ * of the data have two, and the kept layer is written again with its own number, so they could
+ * not be written after the clear. Nothing is written yet when it throws
+ *
+ * @throws `DrawError` with the code `invalidInput`
+ */
+async function checkKeptLayer(
+  validated: ValidatedNativeData,
+  store: InstanceDocument,
+  slices: CheckSlices,
+): Promise<void> {
+  if (!store.getLayer(DEFAULT_LAYER_ID)) return;
+  const values = store.getTables().getValuesPerPosition(DEFAULT_LAYER_ID) ?? 2;
+  if (values === 2) return;
+  await slices.each(validated.features, (feature) => {
+    if (feature.layerId === DEFAULT_LAYER_ID) {
+      throw new DrawError(
+        'invalidInput',
+        `Invalid native data: feature "${feature.id}" names the layer "${DEFAULT_LAYER_ID}" of the document, whose positions have ${values} values`,
+        { id: feature.id },
+      );
+    }
+  });
+}
+
+/**
  * Adds every ID of a document of the library to `ids`, in the slices given: its layers, the
  * entries of its order, its groups, its features and its files
  */
@@ -343,10 +380,8 @@ async function idsOf(data: NativeParts, ids: Set<string>, slices: CheckSlices): 
 }
 
 /** Whether the document has the ID: a feature, a group, a layer, an entry of its order or a file */
-function takenInDocument(store: InstanceDocument, id: string): boolean {
-  return (
-    isTaken(store, id) || store.getFile(id) !== undefined || store.getLayerOrder().includes(id)
-  );
+function takenInDocument(store: InstanceDocument, order: ReadonlySet<string>, id: string): boolean {
+  return isTaken(store, id) || store.getFile(id) !== undefined || order.has(id);
 }
 
 /** A layer of the document with the values of its positions, as a replacement keeps it */

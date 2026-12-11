@@ -574,8 +574,10 @@ export function createModeContext(
         properties[DRAW_PROPERTY_KEYS.createdZoom] = map.getZoom();
       }
       const id = input.id ?? pendingId ?? undefined;
-      // An ID the mode gave is asked to acceptsId; the one the library made for the preview is not
-      const ownId = input.id === undefined && pendingId !== null && !pendingIdGiven;
+      // An ID the mode gave is asked to acceptsId; the one the library made for the preview is
+      // not, also when the mode gives it back as the ID of the shape
+      const ownId =
+        pendingId !== null && !pendingIdGiven && (input.id === undefined || input.id === pendingId);
       const feature = store.transact(() => {
         const create = () =>
           services.getDraw().features.create({
