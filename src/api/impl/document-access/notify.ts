@@ -15,7 +15,7 @@
  * change. In a part of an operation, the IDs the parts deleted are kept until the operation
  * ends, and leave the state of this client then, at once. An operation a part of which replaced
  * the whole document (`reset`) lets go, at its end, of every ID that no longer names anything,
- * whether the instance or another writer of the Store wrote it.
+ * whether the instance wrote it or it was written to the Store directly.
  */
 
 import { DrawError } from '../../../shared/errors.js';
@@ -330,7 +330,7 @@ export function createNotify(
   };
 
   /**
-   * A change with `reset` ends the other operations (the Store takes one its writer left open as
+   * A change with `reset` ends the other operations (the Store takes one that was left open as
    * ended then, and forgets the rows its clear took out): what they waited to let go of leaves
    * the state of this client now, as at their end
    */

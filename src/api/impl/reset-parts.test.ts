@@ -13,7 +13,7 @@
  * - A replacement in one transaction lets go at once, as before
  * - A deletion written to the Store directly in parts, without `reset`, leaves the state of this
  *   client part by part, as before
- * - An operation its writer does not close ends at a change with `reset` of another operation,
+ * - An operation that is left open ends at a change with `reset` of another operation,
  *   letting go of what it did not write again, and when the instance is destroyed
  *   (`releaseOpenOperations`); the deletions the parts of an operation of the instance noted end
  *   at a change with `reset` of another operation as well
@@ -230,7 +230,7 @@ describe('an operation that does not end', () => {
     part(store, left, true, () => store.clear());
     part(store, left, true, () => writeAgain(store, [point('a'), point('b')]));
     expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b', 'c']);
-    // Another writer replaces the whole document, writing `a` and `b` again
+    // Another operation replaces the whole document, writing `a` and `b` again
     store.transact(() => {
       store.clear();
       writeAgain(store, [point('a'), point('b')]);
@@ -280,7 +280,7 @@ describe('an operation that does not end', () => {
       hasMoreParts: true,
     });
     expect([...document.listHidden()]).toEqual(['a', 'b']);
-    // Another writer replaces the whole document in parts: the operation of the instance ends,
+    // Another operation replaces the whole document in parts: the operation of the instance ends,
     // and `a`, which it deleted, is let go of; `b` is kept to the end of the replacement
     const next = store.newOperationId();
     part(store, next, true, () => store.clear());
