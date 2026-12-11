@@ -478,9 +478,9 @@ and the document stays as it was.
   boolean `visible` and `locked`. Feature IDs and group IDs are unique
   across both, because `layer.items` mixes them
 - The `layerId` of a feature is a layer of the data (or `default-layer`,
-  when the document has it, unless the positions of that layer have three
-  values or more, when the load is rejected with `invalidInput`). A
-  `groupId` is a group of the data
+  when the document has it; when the positions of that layer have three
+  values or more, a feature with positions that names it makes the load
+  rejected with `invalidInput`). A `groupId` is a group of the data
 - Every entry of `files` has an `id` equal to its key and an image that
   passes [Embedded images](#embedded-images)
 - `style` is an object. Its keys are checked one by one as in
@@ -627,11 +627,14 @@ checked and converted before anything is written.
   layer the `layer` option creates; otherwise `maplibre-gl-draw:layerId`
   when it names a layer of the document, or else the active layer. With
   the `group` option, every feature goes into one layer: the given or
-  created one, else the active layer. When a layer so decided has
-  positions of three values or more, the load is rejected with
-  `invalidInput` before anything is written; in `loadMany` the layer is
-  decided as the document will be when the item is written, a layer an
-  earlier item keeps or writes again included
+  created one, else the active layer. When a document of the library
+  earlier in `loadMany` removed the active layer, the first layer of the
+  stacking order it writes stands for it. When a layer so decided for a
+  feature with positions has positions of three values or more, the load
+  is rejected with `invalidInput` before anything is written. The layer
+  is decided as the document will be when the item is written, a layer
+  an earlier item keeps or writes again included. A feature without a
+  geometry may go into such a layer
 - `groupId`, `visible`, `locked` and `style` are restored from their
   prefixed keys. A `groupId` naming a group the document does not have, or
   a group of another layer, is dropped, and so is every `groupId` with

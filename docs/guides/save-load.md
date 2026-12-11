@@ -171,13 +171,17 @@ input?.addEventListener('change', async () => {
   of the library with such a position is rejected with `invalidInput`. An
   application that must not lose the elevation looks for it before it
   passes the file to `load`, and asks the user
-- The features read have two values, so a load whose features would go
-  into a layer whose positions have three values or more is rejected
-  with `invalidInput` before anything is written. For GeoJSON and an
-  image that layer is decided as above: the layer given, the one a
-  feature names, or the active one, a layer an earlier item of
-  `loadMany` keeps or writes again included. For a document of the
-  library it is a kept `default-layer` a feature names
+- The features with positions read have two values, so a load whose
+  features with positions would go into a layer whose positions have
+  three values or more is rejected with `invalidInput` before anything
+  is written. A feature without a geometry has no position and may go
+  into such a layer. For GeoJSON and an image that layer is decided as
+  above: the layer given, the one a feature names, or the active one, a
+  layer an earlier item of `loadMany` keeps or writes again included.
+  For a document of the library it is a kept `default-layer` a feature
+  names. The layers are read as they are when the load starts to write,
+  not when `load` is called, so a load that waits behind another sees
+  the changes made in between
 
 Each load that reads something emits `document.loaded` with the same
 result, once its last part is written, and each feature it adds emits
@@ -253,9 +257,10 @@ created, never updated.
 - A document of the library becomes the document of the file. Its
   metadata is that of the file: a key of the metadata the file does not
   have is gone after the load. `default-layer` is kept when the file does
-  not have it. A feature of the file may name the kept `default-layer`,
-  unless its positions have three values or more, when the load is
-  rejected with `invalidInput`
+  not have it. A feature of the file may name the kept `default-layer`.
+  When the positions of that layer have three values or more, a feature
+  with positions that names it makes the load rejected with
+  `invalidInput`
 - GeoJSON and an image replace the features and the groups. The layers,
   their order, the metadata and the files are kept: they arrive deleted
   and created again with the same IDs
