@@ -944,7 +944,16 @@ describe('the built-in modes written to the contract', () => {
     // An image loaded without a request is not a commit of the image mode
     const loaded = (featureIds: string[]) =>
       engine.events.emit('document.loaded', {
-        result: { format: 'image', featureIds, replaced: false },
+        result: {
+          operationId: 1,
+          changedCount: featureIds.length,
+          lockedCount: 0,
+          missingCount: 0,
+          stopped: false,
+          format: 'image',
+          featureIds: createIdSet(featureIds),
+          replaced: false,
+        },
         source: 'local',
       });
     loaded([point.id]);
