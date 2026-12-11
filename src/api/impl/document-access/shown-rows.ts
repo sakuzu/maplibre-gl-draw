@@ -194,10 +194,9 @@ export function createShownRows(
     const ours = ids instanceof RowIdSet && ids.readsFrom(rowIds);
     if (ours && kept === refs.length && refs.length === ids.count()) return ids;
     if (ours && ids.holdsCopies) {
-      // Its rows there are given in the order of the rows read (`rowRefs`), each by its place
-      // among them; one deleted since the set was given is kept as it is
-      let place = 0;
-      return ownSetKept(ids, (_ref, there) => !there || keep[place++] === 1);
+      // Its rows there by their places among the rows read (`rowRefs`); an ID whose row is not
+      // there is not looked at, and stays
+      return ownSetKept(ids, (_ref, there, _id, at) => !there || keep[at] === 1);
     }
     const out = new Int32Array(kept);
     let at = 0;

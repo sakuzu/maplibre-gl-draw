@@ -189,17 +189,9 @@ export function createSelection(
       for (const id of given.iterate()) if (current.ids.has(id)) removed.add(id);
       if (removed.size === 0) return false;
       const held = heldFeatures(current);
-      const own = held ? store.rowsOfOwnFeatureSet(held) : undefined;
-      if (held && own) {
-        // The rows of the IDs removed: those there, and those deleted since, by the IDs copied
-        const out = [...store.rowsOfFeatureSet(store.featureSetOf(removed))];
-        own.copied.forEach((id, i) => {
-          if (removed.has(id)) out.push(own.copiedRefs[i]);
-        });
-        const left = store.featureSetWithoutRows(
-          held,
-          store.featureSetOfRows(Int32Array.from(out)),
-        );
+      if (held) {
+        // Taken out of the set held, by their IDs: those whose rows are not there stay as they are
+        const left = store.featureSetWithout(held, (id) => removed.has(id));
         client.setSelection(left.count() > 0 ? 'feature' : null, left);
         return true;
       }

@@ -152,7 +152,6 @@ describe.each(DOCUMENTS)('over %s', (_name, documentOf) => {
       const box = {
         startPoint: [AT[0] - 0.07, AT[1] - 0.07],
         endPoint: [AT[0] + 0.07, AT[1] + 0.07],
-        previousSelection: [],
       } as unknown as BoxSelection;
       let ids: string[] = [];
       const work = workOf(instance, () => {

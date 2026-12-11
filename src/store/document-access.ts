@@ -246,6 +246,12 @@ export interface ClientStateAccess {
    * as a set made of it. Throws for a set this layer did not make
    */
   featureSetWithRows(ids: IdSet | null, added: Int32Array): IdSet;
+  /**
+   * A set of features without the IDs `leaves` says leave it, in its order (the set itself when
+   * none does): a set this layer made keeps the IDs whose rows are not there as they are, another
+   * is read from its rows
+   */
+  featureSetWithout(ids: IdSet, leaves: (id: string) => boolean): IdSet;
   /** The IDs of the features being edited */
   getEditingIds(): readonly string[];
   /** Marks features as being edited */
@@ -256,6 +262,15 @@ export interface ClientStateAccess {
   getVertexSelection(): VertexSelection | null;
   /** Sets or clears the selected vertices */
   setSelectedVertices(selection: VertexSelection | null): void;
+  /** A box selection starts: the selection now is the one a cancel gives back */
+  beginBoxSelection(): void;
+  /** The box selection ends with the selection it made */
+  endBoxSelection(): void;
+  /**
+   * The box selection is cancelled: the selection it started from is given back (what left the
+   * document meanwhile let go of), without what cannot be seen now
+   */
+  cancelBoxSelection(): void;
   /** The current mode */
   getMode(): Mode;
   /** Records the current mode */

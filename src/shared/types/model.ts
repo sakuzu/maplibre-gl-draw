@@ -838,14 +838,6 @@ export interface BoxSelection {
   startPoint: Coordinate;
   /** The current drag position (geographic coordinates) */
   endPoint: Coordinate;
-  /** The selection state when the drag started (in order to restore it on cancel) */
-  previousSelection: string[];
-  /**
-   * The features selected when the drag started, as the set the selection held (restored on cancel
-   * in place of `previousSelection`, so that it keeps its rows a replacement written in parts takes
-   * out and writes back)
-   */
-  previousIds?: IdSet;
 }
 
 /**

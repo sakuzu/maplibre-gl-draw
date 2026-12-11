@@ -112,7 +112,10 @@ export class SelectMode implements EngineModeHandler {
     plugins?.finishPluginInteraction();
     this.#dragHandler.detach(this.#context);
 
-    if (store.getBoxSelection()) store.setBoxSelection(null);
+    if (store.getBoxSelection()) {
+      store.endBoxSelection();
+      store.setBoxSelection(null);
+    }
     if (store.getVertexSelection()) store.setSelectedVertices(null);
 
     // Clear the selection when switching modes (not notified as a change)
@@ -139,8 +142,12 @@ export class SelectMode implements EngineModeHandler {
     this.#dragHandler.cancel(this.#context);
 
     // The selection and the vertex selection follow the change by themselves (the Store
-    // drops what was deleted or hidden and the vertices whose coordinates changed)
-    if (store.getBoxSelection()) store.setBoxSelection(null);
+    // drops what was deleted or hidden and the vertices whose coordinates changed). A box
+    // selection is cancelled as by Escape: the selection it started from is given back
+    if (store.getBoxSelection()) {
+      store.cancelBoxSelection();
+      store.setBoxSelection(null);
+    }
   }
 
   // ============================================================================
@@ -304,14 +311,9 @@ export class SelectMode implements EngineModeHandler {
     if (event.modifiers.shift) {
       const geoLngLat = map.unproject([dragStartPoint.x, dragStartPoint.y]);
       const startPoint: Coordinate = [geoLngLat.lng, geoLngLat.lat];
-      const selection = store.getSelection();
-      store.setBoxSelection({
-        startPoint,
-        endPoint: startPoint,
-        previousSelection: [...selectedIds.iterate()],
-        // A feature selection as its set, restored as it is on cancel
-        ...(selection.type === 'feature' && { previousIds: selection.ids }),
-      });
+      // The selection now is the one a cancel gives back (the state of this client holds it)
+      store.beginBoxSelection();
+      store.setBoxSelection({ startPoint, endPoint: startPoint });
       map.dragPan.disable();
       map.triggerRepaint();
       return;
@@ -459,6 +461,7 @@ export class SelectMode implements EngineModeHandler {
       } else {
         store.setSelection('feature', filtered);
       }
+      store.endBoxSelection();
       store.setBoxSelection(null);
       map.dragPan.enable();
       return;
@@ -479,16 +482,8 @@ export class SelectMode implements EngineModeHandler {
   onDragCancel(): void {
     const { store } = this.#context;
 
-    const boxSelection = store.getBoxSelection();
-    if (boxSelection) {
-      if (boxSelection.previousSelection.length === 0) {
-        store.setSelection(null, []);
-      } else {
-        store.setSelection(
-          'feature',
-          boxSelection.previousIds ?? [...boxSelection.previousSelection],
-        );
-      }
+    if (store.getBoxSelection()) {
+      store.cancelBoxSelection();
       store.setBoxSelection(null);
     }
 

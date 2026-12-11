@@ -125,11 +125,7 @@ export function handleEscapeShortcut(context: EngineModeContext): void {
   if (boxSelection) {
     // Cancel when a box selection is in progress (restore the selection as it was when the drag
     // started)
-    if (boxSelection.previousSelection.length === 0) {
-      store.setSelection(null, []);
-    } else {
-      store.setSelection('feature', boxSelection.previousIds ?? boxSelection.previousSelection);
-    }
+    store.cancelBoxSelection();
     store.setBoxSelection(null);
     map.dragPan.enable();
     map.triggerRepaint();

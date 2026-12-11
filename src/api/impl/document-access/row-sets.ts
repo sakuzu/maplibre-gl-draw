@@ -99,6 +99,26 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     return set;
   };
 
+  /**
+   * The rows a change created reach the sets of features the state of this client holds (`held`):
+   * one that copied the ID of a row created holds it by the reference it has now. The IDs of the
+   * rows are read once, and only when a set copied any
+   */
+  const rowsArriveInSets = (change: RowChange, held: readonly IdSet[]): void => {
+    if (!change.rows) return;
+    const copying: RowIdSet[] = [];
+    for (const set of held) {
+      if (set instanceof RowIdSet && set.readsFrom(rowIds) && set.holdsCopies) copying.push(set);
+    }
+    if (copying.length === 0) return;
+    for (const rows of change.rows.layers.values()) {
+      if (rows.created.length === 0) continue;
+      const ids = Array.from(rows.created, (ref) => tables.getRowId(ref));
+      countWork(counts, 'rowsTouched', ids.length);
+      for (const set of copying) set.rowsCreated(rows.created, ids);
+    }
+  };
+
   /** The rows a change deleted leave the sets handed out: each copies the IDs of its own */
   const rowsLeaveSets = (change: RowChange): void => {
     if (liveSets.size === 0 || !change.rows) return;
@@ -181,6 +201,27 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
   };
 
   /**
+   * A set of rows this layer made again (see `RowIdSet.remade`): its IDs `keeps` keeps, then the
+   * rows added it does not hold, an ID whose row is not there kept with the ID it copied; the set
+   * itself when nothing changes
+   */
+  const ownSetKept = (
+    from: RowIdSet,
+    keeps: Parameters<RowIdSet['remade']>[0],
+    added?: Int32Array,
+  ): IdSet => {
+    const set = from.remade(keeps, added);
+    if (set === from) return from;
+    countWork(counts, 'objectsCreated');
+    if (set.count() > 0) {
+      setsMade += 1;
+      if (setsMade % 256 === 0) forgetGoneSets();
+      liveSets.add(new (globalThis as unknown as WeakReferences).WeakRef(set));
+    }
+    return set;
+  };
+
+  /**
    * The set of rows of a set this layer made without those of another, in its order: made of the
    * references it was made with (its rows deleted since included, with the IDs it copied of them),
    * so that it holds a row as that set does, one brought back included
@@ -193,16 +234,13 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
   };
 
   /**
-   * A set of rows this layer made with rows added (a new one of the rows added for none): made of
-   * the references it was made with (its rows deleted since included, with the IDs it copied of
-   * them), so that it holds a row as that set does, one brought back included
+   * A set of rows this layer made with the rows added it does not hold, at the end, each once (a
+   * new one of the rows added for none): its IDs whose rows are not there kept as `ownSetKept`
+   * keeps them
    */
   const featureSetWithRows = (ids: IdSet | null, added: Int32Array): IdSet => {
     if (!ids) return featureSetOfRows(uniqueRefs(added));
-    const from = ownSet(ids);
-    const set = featureSetOfRows(from.refsWith(added)) as RowIdSet;
-    set.takeCopiesOf(from);
-    return set;
+    return ownSetKept(ownSet(ids), () => true, added);
   };
 
   /** For a set of rows this layer made, whether it holds a row by its reference; null otherwise */
@@ -219,23 +257,6 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
       return refs.length === ids.count() ? ids : featureSetOfRows(refs.slice());
     }
     return featureSetOfRows(featureRowsOf(isIdSet(ids) ? ids.iterate() : ids));
-  };
-
-  /**
-   * A set of rows this layer made with the references `keeps` keeps (see `RowIdSet.refsKept`): a
-   * row deleted since it was given is kept, with the ID it copied, until its ID leaves or another
-   * row has it, so that a row a clear took out and its operation writes back stays in it. The set
-   * itself when every one is kept
-   */
-  const ownSetKept = (
-    from: RowIdSet,
-    keeps: (ref: number, there: boolean, id: () => string | undefined) => boolean,
-  ): IdSet => {
-    const refs = from.refsKept(keeps);
-    if (refs.length === from.count()) return from;
-    const set = featureSetOfRows(refs) as RowIdSet;
-    set.takeCopiesOf(from);
-    return set;
   };
 
   /**
@@ -257,8 +278,6 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
       const id = tables.getRowId(refs[i]);
       if (id !== undefined && !leaves(id)) kept[count++] = refs[i];
     }
-    const ours = ids instanceof RowIdSet && ids.readsFrom(rowIds);
-    if (ours && count === refs.length && count === ids.count()) return ids;
     return featureSetOfRows(kept.slice(0, count));
   };
 
@@ -268,9 +287,8 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
    */
   const idSetOf = (type: SelectionType, ids: Iterable<string> | IdSet): IdSet => {
     if (type !== 'feature') return makeIdSet(isIdSet(ids) ? ids.iterate() : ids);
-    if (!(ids instanceof RowIdSet && ids.readsFrom(rowIds))) return featureSetOf(ids);
-    // Every row there: the set itself, read once
-    return ids.rowRefs().length === ids.count() ? ids : ownSetKept(ids, () => true);
+    // A set this layer made is a set of IDs as it is, those whose rows are not there included
+    return ids instanceof RowIdSet && ids.readsFrom(rowIds) ? ids : featureSetOf(ids);
   };
 
   /** A set of IDs of a kind of the selection without the IDs `leaves` says leave it */
@@ -287,6 +305,7 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     rowIds,
     setOfRows,
     rowsLeaveSets,
+    rowsArriveInSets,
     featureSetOfRows,
     featureRowsOf,
     rowsOfFeatureSet,

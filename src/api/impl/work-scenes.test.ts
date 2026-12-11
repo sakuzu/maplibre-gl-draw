@@ -198,7 +198,6 @@ describe(WORK_SCENES.selectAll, () => {
     const selection = {
       startPoint: [-1.5, -1.5],
       endPoint: [1.5, 1.5],
-      previousSelection: [],
     } as unknown as BoxSelection;
     let selected = 0;
     const work = workDuring(instance.counts, () => {

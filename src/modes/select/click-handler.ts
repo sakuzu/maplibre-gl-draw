@@ -254,9 +254,11 @@ function toggleSelection(
   const current = selection.type === 'feature' ? selection.ids : null;
   const selected = current?.has(featureId) === true;
   if (current && store.rowMembershipOf(current) !== null) {
-    const clicked = store.featureSetOf([featureId]);
-    if (selected) return store.featureSetWithoutRows(current, clicked);
-    return store.featureSetWithRows(current, store.rowsOfFeatureSet(clicked));
+    if (selected) return store.featureSetWithout(current, (id) => id === featureId);
+    return store.featureSetWithRows(
+      current,
+      store.rowsOfFeatureSet(store.featureSetOf([featureId])),
+    );
   }
   return store.featureSetOf(
     (function* () {

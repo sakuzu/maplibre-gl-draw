@@ -37,12 +37,7 @@ export function createDrawingState(merge: (change: StoreChange) => void) {
     getBoxSelection: (): BoxSelection | null => drawing.boxSelection,
     setBoxSelection(box: BoxSelection | null): void {
       drawing.boxSelection = box
-        ? {
-            startPoint: [...box.startPoint],
-            endPoint: [...box.endPoint],
-            previousSelection: [...box.previousSelection],
-            ...(box.previousIds && { previousIds: box.previousIds }),
-          }
+        ? { startPoint: [...box.startPoint], endPoint: [...box.endPoint] }
         : null;
       merge({ uiStateChanged: true });
     },

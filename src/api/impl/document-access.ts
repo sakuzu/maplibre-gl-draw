@@ -337,12 +337,17 @@ export function createDocumentAccess(
     featureSetWithoutRows: (ids: IdSet, leftOut: IdSet) => sets.featureSetWithoutRows(ids, leftOut),
     featureSetWithRows: (ids: IdSet | null, added: Int32Array) =>
       sets.featureSetWithRows(ids, added),
+    featureSetWithout: (ids: IdSet, leaves: (id: string) => boolean) =>
+      sets.featureSetWithout(ids, leaves),
     getEditingIds: () => client.getEditingIds(),
     startEditing: (ids: string[]) => client.startEditing(ids),
     endEditing: (ids: string[]) => client.endEditing(ids),
     getVertexSelection: () => client.getVertexSelection(),
     setSelectedVertices: (selection: VertexSelection | null) =>
       client.setSelectedVertices(selection),
+    beginBoxSelection: () => client.beginBoxSelection(),
+    endBoxSelection: () => client.endBoxSelection(),
+    cancelBoxSelection: () => client.cancelBoxSelection(),
     getMode: () => client.getMode(),
     setMode: (mode: string) => client.setMode(mode),
     isReadOnly: () => client.isReadOnly(),
