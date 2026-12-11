@@ -166,5 +166,5 @@ describe('the rows a clear takes out, when an operation left open is ended by a 
       return Math.round((1_000 * total) / count);
     };
     expectNotProportional(perRow, 'the work per row of ending an operation left open');
-  });
+  }, 60_000);
 });

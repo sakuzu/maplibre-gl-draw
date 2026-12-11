@@ -100,10 +100,13 @@ export function createSelection(
     }
   };
 
-  /** The items of a type that can be seen, as a set (the features as their rows) */
+  /**
+   * The items of a type that can be seen, as a set (the features as their rows, each found by its
+   * ID: a set given holds the IDs, whatever reference their rows have now)
+   */
   const shownOf = (type: SelectionType, ids: IdsGiven): IdSet | readonly string[] => {
     if (type === 'feature') {
-      return store.shownFeatureSetOf(store.featureSetOf(ids.set ?? ids.iterate()));
+      return store.shownFeatureSetOf(store.featureSetFoundByIds(ids.set ?? ids.iterate()));
     }
     return [...ids.iterate()].filter((id) => isShown(store, type, id));
   };

@@ -325,6 +325,7 @@ export function createDocumentAccess(
     setSelection: (type: SelectionType | null, ids: readonly string[] | IdSet) =>
       client.setSelection(type, ids),
     featureSetOf: (ids: Iterable<string> | IdSet) => sets.featureSetOf(ids),
+    featureSetFoundByIds: (ids: Iterable<string> | IdSet) => sets.featureSetFoundByIds(ids),
     // References that repeat are the same references once: the bits given are still theirs
     featureSetOfRows: (refs: Int32Array, bits?: RowRefBits) =>
       sets.featureSetOfRows(uniqueRefs(refs), bits),

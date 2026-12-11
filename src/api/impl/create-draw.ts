@@ -203,10 +203,11 @@ export function createDrawOnEngine(
     destroy() {
       if (destroyed) return;
       try {
-        // The edit being written ends its operation first, then every edit rejects
-        edits.destroy();
-        // The operations a caller of the Store left open are taken as ended
+        // The operations under way are dropped first, so that the state of this client lets go of
+        // nothing while the instance is destroyed (those a caller of the Store left open are
+        // taken as ended); then the edit being written ends its operation, and every edit rejects
         store.releaseOpenOperations();
+        edits.destroy();
         engine.destroy();
       } finally {
         destroyed = true;

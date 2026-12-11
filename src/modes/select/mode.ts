@@ -40,7 +40,7 @@ import {
 } from '../../view/ui/helper.js';
 import type { EngineModeContext, EngineModeHandler, SnapInputKind } from '../handler.js';
 import { selectFeaturesInBox } from './box-selection.js';
-import { handleSelectClick, handleSelectDoubleClick } from './click-handler.js';
+import { filteredCandidates, handleSelectClick, handleSelectDoubleClick } from './click-handler.js';
 import { updateCursorForSelection } from './cursor-handler.js';
 import type { DragLeave } from './drag/operation.js';
 import { SelectModeDragHandler } from './drag-handler.js';
@@ -399,8 +399,7 @@ export class SelectMode implements EngineModeHandler {
     const hitFeatureId = top.feature.id;
 
     if (!selectedIds.has(hitFeatureId)) {
-      const candidates = store.featureSetOf([hitFeatureId]);
-      const filtered = this.#context.plugins?.filterSelectionCandidates(candidates) ?? candidates;
+      const filtered = filteredCandidates(this.#context, store.featureSetOf([hitFeatureId]));
       if (filtered.count() === 0) return;
       store.setSelection('feature', filtered);
     }

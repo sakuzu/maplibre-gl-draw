@@ -189,6 +189,12 @@ export interface ClientStateAccess {
    */
   featureSetOf(ids: Iterable<string> | IdSet): IdSet;
   /**
+   * The features of IDs as a set of their rows now, each found by its ID: as `featureSetOf`, but
+   * the row of an ID that a set of rows this layer made copied (its row deleted since) is found by
+   * that ID, whatever reference its row has now
+   */
+  featureSetFoundByIds(ids: Iterable<string> | IdSet): IdSet;
+  /**
    * The features of rows as a set of them, in the order given, each once. The set keeps the
    * references given when none repeats: they are not to be written afterwards. `bits`, one bit per
    * reference from the least one (the bit of a reference at `ref - least`), are those of the
