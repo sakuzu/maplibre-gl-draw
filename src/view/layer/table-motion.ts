@@ -10,14 +10,16 @@
  * holds it, with its set in the byte of its state, the shader moving it by the motion of its set
  * (`renderers/row-motion.ts`). A drawing reads the motion of a set only when it draws its kind
  * of operation within a pixel of the rows as drawn: on the flat map, the drawing in one draw reads
- * every operation (a move, a rotation, a scaling, a row that keeps its shape moved by
- * `sizeFactor`), but for two kinds of rows. A dashed or dotted row reads only a move: its pattern
- * is cut from the length of its line before each segment as its chunk holds it, which a rotation
- * and a scaling change where the line is not straight. A row that keeps its shape (a Circle, held
- * as the ring of its radius) reads a move and a scaling: a rotation turns its ring, where the
- * write draws the ring of the circle from the north again. The other drawings (by kind, on the
- * terrain, on the globe, draped) read none. The rows of a set a drawing does not read are its
- * exceptions: they are packed as drawn (the reader of the rows as drawn), listed by their set, and
+ * every operation (a move, a rotation, a scaling), but for two kinds of rows, which read only a
+ * move. A dashed or dotted row: its pattern is cut from the length of its line before each segment
+ * as its chunk holds it, which a rotation and a scaling change where the line is not straight. A
+ * row that keeps its shape (a Circle, held as the ring of its radius): the write draws the ring of
+ * the circle again from its center moved and its radius times `sizeFactor`, from which a rotation
+ * turns the ring moved, and a scaling bends it by more than a pixel at zoom 18 and 22 (the motion
+ * of the ellipsoid that moves its positions does not keep the ring a circle of the sphere it is
+ * drawn on). The other drawings (by kind, on the terrain, on the globe, draped) read none. The
+ * rows of a set a drawing does not read are its exceptions: they are packed as drawn (the reader
+ * of the rows as drawn), listed by their set, and
  * written again when the operation of their set alone changes, so that the work of a move is that
  * of the exceptions only. A row whose set the drawing comes to read, or no longer reads, is
  * written again when its targets are told (`writeOf`; a change of the kind of an operation tells
@@ -98,8 +100,7 @@ const ALL_READ: Unread = Object.freeze({ all: 0, dashed: 0, shapes: 0 });
 /**
  * The sets the drawing does not read, from the operation of each set (null for none, index 0
  * unused): every set with an operation when the drawing reads none (`fast` false), and otherwise
- * for a dashed or dotted row those of a rotation or a scaling, and for a row that keeps its shape
- * those of a rotation
+ * for a dashed or dotted row and for a row that keeps its shape those of a rotation or a scaling
  *
  * @internal
  */
@@ -116,7 +117,7 @@ export function unreadSets(
     if (!fast) all |= 1 << set;
     else if (kind !== 'translate') {
       dashed |= 1 << set;
-      if (kind === 'rotate') shapes |= 1 << set;
+      shapes |= 1 << set;
     }
   }
   return all === 0 && dashed === 0 && shapes === 0 ? ALL_READ : { all, dashed, shapes };

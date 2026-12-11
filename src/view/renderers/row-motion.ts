@@ -108,8 +108,8 @@ export const MOTION_DASHED_SHIFT = 8;
 
 /**
  * The shift of the sets a row that keeps its shape reads the motion of in `u_motion_sets` (bit
- * `16 + s` for set s): a Circle is held as the ring of its radius, which a rotation turns where
- * the write draws the ring of the circle moved from the north again
+ * `16 + s` for set s): a Circle is held as the ring of its radius, which a rotation turns and a
+ * scaling bends where the write draws the ring of the circle again about its center moved
  *
  * @internal
  */
