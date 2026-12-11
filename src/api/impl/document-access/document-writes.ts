@@ -700,6 +700,9 @@ export function createDocumentWrites(
    */
   const clearNow = (): void => {
     writePendingPlaces();
+    // The features it takes out are told one by one only while they are listened to: made now,
+    // as a row written again in the same transaction holds its new values afterwards
+    if (notify.deletedFeatures()) cache.keepTakenOut();
     notify.dropDocument();
     storeEntry.clear();
     cache.forgetAll();

@@ -136,6 +136,26 @@ export function createFeatureCache(
     return out;
   };
 
+  /**
+   * The features a clear of the layer took out, made just before it, while the change of its
+   * transaction is read: a row written again in the same transaction holds its new values
+   */
+  let takenOut: Map<string, Feature> | null = null;
+
+  /** Makes and keeps the features of every row, just before a clear takes them out */
+  const keepTakenOut = (): void => {
+    const kept = takenOut ?? new Map<string, Feature>();
+    for (const layer of store.listLayers()) {
+      const cursor = tables.scan({ layerIds: [layer.id] });
+      for (let refs = cursor.next(); refs !== null; refs = cursor.next()) {
+        for (const feature of featuresOfRows(refs)) {
+          if (!kept.has(feature.id)) kept.set(feature.id, feature);
+        }
+      }
+    }
+    takenOut = kept;
+  };
+
   /** Runs `fn` keeping the features made beyond the limit (see `DocumentPlaces.holdFeatures`) */
   function holdFeatures<T>(fn: () => T): T {
     cacheHolds += 1;
@@ -167,6 +187,13 @@ export function createFeatureCache(
     },
     /** Lets go of every feature kept made */
     forgetAll: (): void => featureCache.clear(),
+    keepTakenOut,
+    /** A feature a clear of the layer took out, as it was just before the clear */
+    takenOutBefore: (id: string): Feature | undefined => takenOut?.get(id),
+    /** Lets go of the features a clear of the layer took out, once its change is read */
+    forgetTakenOut: (): void => {
+      takenOut = null;
+    },
   };
 }
 

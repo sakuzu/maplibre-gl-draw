@@ -152,7 +152,8 @@ export function createChangeReading(
       // A row that was deleted before the change and still is (one of a group the change moved)
       // is no feature
       let updatedRefs = rows.updated.filter((ref) => readFromChange(ref) && isRowThere(ref));
-      const deletedRefs = rows.deleted.filter(readFromChange);
+      // What a replacement took out was there before the transaction, whoever wrote it again
+      const deletedRefs = change.reset ? rows.deleted : rows.deleted.filter(readFromChange);
       // A row brought back (its deletion written 0) is told as created, whoever wrote it
       const backFrom = change.previousValues?.get(layerId);
       const wasDeleted = new Set<number>();
@@ -375,8 +376,12 @@ export function createChangeReading(
       });
     }
     for (const layer of change.layers?.deleted ?? []) {
-      if (storeEntry.ownsLayer(layer.id)) continue;
-      const gone = handed.knownLayer(layer.id) ?? (layerOf(layer) as Layer);
+      // A replacement took out what was there before the transaction, as it was then: a layer
+      // written again by the instance afterwards is told as deleted and created
+      if (!change.reset && storeEntry.ownsLayer(layer.id)) continue;
+      const gone = change.reset
+        ? (layerOf(layer) as Layer)
+        : (handed.knownLayer(layer.id) ?? (layerOf(layer) as Layer));
       // A layer deleted with its items loses them first, as the instance tells its own deletion
       if (touchedLayers.delete(layer.id)) {
         if (!layers.updated) layers.updated = [];
@@ -436,8 +441,10 @@ export function createChangeReading(
       });
     }
     for (const group of change.groups?.deleted ?? []) {
-      if (storeEntry.ownsGroup(group.id)) continue;
-      const gone = handed.knownGroup(group.id) ?? (groupOf(group) as Group);
+      if (!change.reset && storeEntry.ownsGroup(group.id)) continue;
+      const gone = change.reset
+        ? (groupOf(group) as Group)
+        : (handed.knownGroup(group.id) ?? (groupOf(group) as Group));
       // A group deleted with its features loses them first
       if (touchedGroups.delete(group.id) && emptiedGroups.has(group.id)) {
         if (!groups.updated) groups.updated = [];
@@ -471,7 +478,8 @@ export function createChangeReading(
         out.layerReorder = true;
       }
     }
-    if (change.metadata && !storeEntry.ownsMetadata) {
+    // A replacement tells the metadata from before the transaction, whoever wrote it again
+    if (change.metadata && (change.reset || !storeEntry.ownsMetadata)) {
       out.metadata = {
         metadata: { ...change.metadata.metadata },
         previous: { ...change.metadata.previous },
@@ -486,7 +494,7 @@ export function createChangeReading(
         }
       }
       for (const file of change.files.deleted ?? []) {
-        if (!storeEntry.ownsFile(file.id)) {
+        if (change.reset || !storeEntry.ownsFile(file.id)) {
           if (!files.deleted) files.deleted = [];
           files.deleted.push(file);
         }
@@ -495,6 +503,7 @@ export function createChangeReading(
     }
     if (change.reset) {
       out.reset = true;
+      features.forgetTakenOut();
       features.forgetAll();
       handed.forgetAll();
     }
@@ -523,7 +532,7 @@ export function createChangeReading(
     for (let i = 0; i < refs.length; i++) {
       const id = ids[i];
       if (id === undefined) continue;
-      const feature = made.get(refs[i]) ?? features.known(id);
+      const feature = made.get(refs[i]) ?? features.takenOutBefore(id) ?? features.known(id);
       if (feature) out.push(feature);
     }
   };
