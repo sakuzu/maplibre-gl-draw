@@ -66,6 +66,9 @@ export async function prepareImage(
           : getCurrentLayerId();
     },
     targetLayerId: () => layerId,
+    targetsAt: (isThere, current) => [
+      options.layerId && isThere(options.layerId) ? options.layerId : current,
+    ],
     fileCount: 1,
     writeFiles(document, writes) {
       const id = generateFeatureId();

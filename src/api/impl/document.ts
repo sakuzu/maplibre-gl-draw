@@ -7,7 +7,7 @@
 
 import type { FeatureCollection, Geometry } from 'geojson';
 import type { BulkItemWork } from '../../operations/bulk-work.js';
-import type { DocumentAccess } from '../../store/document-access.js';
+import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
 import type { Coordinate } from '../../store/types.js';
 import type { DocumentResource } from '../document.js';
 import { DrawError } from '../errors.js';
@@ -109,7 +109,7 @@ export function createDocument(
       slot.abandon();
       throw error;
     }
-    const written = loadWork(store, prepared, edits);
+    const written = loadWork(store, prepared, edits, deps.getActiveLayerId);
     const counts = await slot.begin(written.work, LOAD_SOURCE);
     if (!counts) return null;
     const results = prepared.map((item) => resultOf(store, item, counts));
@@ -320,6 +320,7 @@ function loadWork(
   document: DocumentAccess & Parameters<PreparedLoad['head']>[0],
   prepared: readonly PreparedItem[],
   clock: Pick<BulkEdits, 'now' | 'budgetMs'>,
+  currentLayerId: () => string,
 ): { work: BulkItemWork } {
   let firstReplace = -1;
   let lastReplace = -1;
@@ -440,7 +441,8 @@ function loadWork(
   const work: BulkItemWork = {
     itemCount,
     appliesFirst: false,
-    prepare: () => checkBeforeHead(document, prepared, writesNothing, writesNoFeatures),
+    prepare: () =>
+      checkBeforeHead(document, prepared, writesNothing, writesNoFeatures, currentLayerId()),
     writeItems(from, count) {
       // Once the Store refused a write, the load writes nothing more and goes to its end
       if (refused) return count;
@@ -495,13 +497,29 @@ function loadWork(
  * - Features of a GeoJSON or an image with no layer to go into, when no layer is expected in the
  *   document as the item is written (those an earlier item creates and those a document of the
  *   library leaves counted): `invalidState`
+ * - Features of a GeoJSON or an image whose layer, as the head will decide it, has positions of
+ *   other than two values (a layer of the document, kept by a replacement or not): the features
+ *   read have two values, and the Store would refuse them once the writes started: `invalidInput`
+ *
+ * @param currentLayerId - The current layer now
  */
 function checkBeforeHead(
-  document: DocumentAccess,
+  document: InstanceDocument,
   prepared: readonly PreparedItem[],
   writesNothing: (i: number) => boolean,
   writesNoFeatures: (i: number) => boolean,
+  currentLayerId: string,
 ): void {
+  const tables = document.getTables();
+  /** The layers of the document there after the replacements so far; all of them when undefined */
+  let surviving: ReadonlySet<string> | undefined;
+  /** The layers the items so far create or bring, all of two values */
+  const newLayers = new Set<string>();
+  const isThere = (id: string): boolean =>
+    newLayers.has(id) || (surviving ? surviving.has(id) : document.getLayer(id) !== undefined);
+  /** The number of values of a position of a layer that is there */
+  const valuesOf = (id: string): number =>
+    newLayers.has(id) ? 2 : (tables.getValuesPerPosition(id) ?? 2);
   let layers = document.listLayers().length;
   let hasDefault = document.getLayer(DEFAULT_LAYER_ID) !== undefined;
   const createdLayers = new Set<string>();
@@ -524,6 +542,8 @@ function checkBeforeHead(
     }
     if (load.brings) {
       // A document of the library leaves its layers, and the default-layer it keeps
+      surviving = new Set(load.keeps(document).layers.map(({ layer }) => layer.id));
+      for (const id of load.brings.layerIds) newLayers.add(id);
       const own = load.brings.layerIds.includes(DEFAULT_LAYER_ID);
       layers = load.brings.layerIds.length + (hasDefault && !own ? 1 : 0);
       hasDefault ||= own;
@@ -532,6 +552,7 @@ function checkBeforeHead(
     if (layer) {
       layers += 1;
       createdLayers.add(layer.layer.id);
+      newLayers.add(layer.layer.id);
       if (layer.layer.id === DEFAULT_LAYER_ID) hasDefault = true;
     }
     const needsLayer =
@@ -542,6 +563,23 @@ function checkBeforeHead(
       layerId === undefined;
     if (needsLayer && layers === 0) {
       throw new DrawError('invalidState', 'There is no layer to put the feature in');
+    }
+    if (load.targetsAt && load.featureCount > 0 && !writesNoFeatures(i)) {
+      // The current layer as the head reads it: the first layer there when it is gone, which is
+      // the default-layer a replacement keeps, written first
+      const current = isThere(currentLayerId)
+        ? currentLayerId
+        : surviving?.has(DEFAULT_LAYER_ID)
+          ? DEFAULT_LAYER_ID
+          : '';
+      for (const id of load.targetsAt(isThere, current)) {
+        if (id === '' || !isThere(id) || valuesOf(id) === 2) continue;
+        throw new DrawError(
+          'invalidInput',
+          `The layer ${JSON.stringify(id)} has positions of ${valuesOf(id)} values: the features read have two`,
+          { layerId: id },
+        );
+      }
     }
   });
 }

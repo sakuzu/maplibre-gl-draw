@@ -103,6 +103,13 @@ export interface PreparedLoad {
    * `LoadOptions.group` is created); undefined when the features name their layers
    */
   targetLayerId(): string | undefined;
+  /**
+   * The layers the features of a GeoJSON or an image would go into, decided as the head decides
+   * them, before it is written: from whether a layer will be there then, and the current layer
+   * then (the empty string when it is not known). None for a document of the library, whose
+   * features name the layers it brings
+   */
+  targetsAt?(isThere: (id: string) => boolean, current: string): readonly string[];
   readonly fileCount: number;
   /** Writes the files from `from`, `count` of them; the files written */
   writeFiles(document: InstanceDocument, writes: LoadWrites, from: number, count: number): number;

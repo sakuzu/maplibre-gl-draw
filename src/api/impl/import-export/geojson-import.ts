@@ -928,6 +928,12 @@ export async function prepareGeoJSON(
       }
     },
     targetLayerId: () => target,
+    targetsAt(isThere, current) {
+      if (results.length === 0) return [];
+      if (forcedLayerId !== undefined && isThere(forcedLayerId)) return [forcedLayerId];
+      if (forcedLayerId !== undefined || groupId !== undefined) return [current];
+      return [...named].map((id) => (id !== '' && isThere(id) ? id : current));
+    },
     fileCount: files.length,
     writeFiles(document, writes, from, count) {
       for (let i = from; i < from + count; i++) writes.note(document.createFile(files[i]));
