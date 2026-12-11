@@ -170,10 +170,10 @@ input?.addEventListener('change', async () => {
   アプリケーションは、ファイルを `load` に渡す前に高さを探し、利用者に
   聞いてください
 
-何かを読んだ読み込みは、最後の部分を書いた後に、同じ結果を載せて
-`document.loaded` を出し、追加した地物ごとに `feature.created` を
-出します。読み込み 1 回ごとに反応するには、`document.loaded` を受けて
-ください ([イベント](../reference/events.md))。
+何かを読んだ読み込みは、追加した地物ごとに、その地物を書いた部分で
+`feature.created` を出し、最後の部分を書いた後に、同じ結果を載せて
+`document.loaded` を出します。読み込み 1 回ごとに反応するには、
+`document.loaded` を受けてください ([イベント](../reference/events.md))。
 
 ### 読み込みが書く間
 
@@ -259,8 +259,9 @@ for (const id of result?.featureIds.iterate() ?? []) {
 
 `draw.document.loadMany(items)` は、すべてのソースを先に読み、それから
 全部を 1 つのまとめての編集で書きます。そのため、複数のファイルの
-取り込みが 1 つの操作になり、部分に分かれても、取り消すのも送るのも
-1 回で済みます。項目は順に、`load` と同じように書きます。
+取り込みが、1 つの `operationId` を持つ 1 つの操作になります。部分に
+分かれても、取り消すのも送るのも 1 つの操作として扱えます。項目は
+順に、`load` と同じように書きます。
 
 ```ts
 declare const files: File[];

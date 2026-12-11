@@ -174,8 +174,8 @@ input?.addEventListener('change', async () => {
 
 Each load that reads something emits `document.loaded` with the same
 result, once its last part is written, and each feature it adds emits
-`feature.created`. To react once per load, listen to `document.loaded`
-([Events](../reference/events.md)).
+`feature.created` with the part that writes it. To react once per load,
+listen to `document.loaded` ([Events](../reference/events.md)).
 
 ### While a load writes
 
@@ -263,8 +263,9 @@ hidden ones.
 
 `draw.document.loadMany(items)` reads every source first and then writes
 all of them as one bulk edit, so that an import of several files is one
-operation: one step to undo and one change to send, in parts. The items
-are written in order, each as `load` would write it.
+operation, with one `operationId`: its parts are one step to undo and
+one edit to send. The items are written in order, each as `load` would
+write it.
 
 ```ts
 declare const files: File[];
