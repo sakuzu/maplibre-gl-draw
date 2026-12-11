@@ -468,6 +468,159 @@ function transformScenes(): Scene[] {
   ];
 }
 
+/** The frames a zoom takes each way, and the zoom it changes by in a frame */
+const ZOOM_FRAMES = 60;
+const ZOOM_STEP = 0.02;
+
+/** The ID of the sketch the pan with a sketch adds */
+const PAN_SKETCH_ID = 'bench-pan';
+
+/** Pans the map right and back, a step per frame */
+async function panRightAndBack(ctx: SceneContext): Promise<void> {
+  const { map } = ctx;
+  for (let i = 0; i < PAN_FRAMES * 2; i++) {
+    if (ctx.expired()) break;
+    const dx = i < PAN_FRAMES ? PAN_STEP_PX : -PAN_STEP_PX;
+    map.panBy([dx, 0], { animate: false });
+    await ctx.frame();
+  }
+}
+
+/**
+ * The scenes of the layer selected whole (`selection.set('layer', ...)`), moved by the select mode,
+ * and of the camera with and without a sketch
+ */
+function layerScenes(): { drags: Scene[]; camera: Scene[] } {
+  const prepare = async (ctx: SceneContext): Promise<void> => {
+    await ctx.openDocument();
+    ctx.draw.selection.set('layer', [LAYER_ID]);
+    await rest(ctx);
+  };
+  const middleOf = (ctx: SceneContext): [number, number] => {
+    const canvas = ctx.map.getCanvas();
+    return [canvas.clientWidth / 2, canvas.clientHeight / 2];
+  };
+  const drags = [
+    scene({
+      name: 'dragLayer',
+      label: 'Drag the layer selected from the middle of the map, a move per frame',
+      prepare,
+      async run(ctx) {
+        const [cx, cy] = middleOf(ctx);
+        const to = (step: number): [number, number] => [cx + DRAG_STEP_PX * step, cy];
+        ctx.markChanged();
+        ctx.note('selected', ctx.draw.selection.get().ids.count());
+        ctx.note('moves', await pressAndMove(ctx, [cx, cy], to, false));
+        await ctx.settle();
+      },
+    }),
+    scene({
+      name: 'pressLayer',
+      label:
+        'Press on the layer selected and start a drag (the longest input is the work of the ' +
+        'press and the start), then go back and let go',
+      prepare,
+      async run(ctx) {
+        const { map } = ctx;
+        const [cx, cy] = middleOf(ctx);
+        ctx.markChanged();
+        ctx.input(() => mouse(map, 'mousedown', cx, cy, { pressed: true }));
+        await ctx.frame();
+        ctx.input(() => mouse(map, 'mousemove', cx + DRAG_STEP_PX, cy, { pressed: true }));
+        await ctx.frame();
+        ctx.input(() => mouse(map, 'mousemove', cx, cy, { pressed: true }));
+        await ctx.frame();
+        ctx.input(() => mouse(map, 'mouseup', cx, cy, { pressed: false }));
+        await ctx.draw.waitForWrites();
+        await ctx.settle();
+      },
+    }),
+    scene({
+      name: 'releaseKept',
+      label:
+        'Drag the layer selected and let go with it selected, timed until the writes are done ' +
+        '(compare with translateLayer)',
+      prepare,
+      async run(ctx) {
+        const { map } = ctx;
+        const [cx, cy] = middleOf(ctx);
+        ctx.markChanged();
+        ctx.input(() => mouse(map, 'mousedown', cx, cy, { pressed: true }));
+        await ctx.frame();
+        let x = cx;
+        for (let step = 1; step <= DRAG_MOVES && !ctx.expired(); step++) {
+          x = cx + DRAG_STEP_PX * step;
+          const at = x;
+          ctx.input(() => mouse(map, 'mousemove', at, cy, { pressed: true }));
+          await ctx.frame();
+        }
+        const started = performance.now();
+        await ctx.inputAsync(async () => {
+          mouse(map, 'mouseup', x, cy, { pressed: false });
+          await ctx.draw.waitForWrites();
+        });
+        ctx.note('writtenMs', Math.round(performance.now() - started));
+        ctx.note('selected', ctx.draw.selection.get().ids.count());
+        await ctx.settle();
+      },
+    }),
+  ];
+  const camera = [
+    scene({
+      name: 'zoom',
+      label: 'Zoom the map in and back out, a step per frame, with no sketch',
+      async prepare(ctx) {
+        await ctx.openDocument();
+        ctx.draw.selection.clear();
+        await rest(ctx);
+      },
+      async run(ctx) {
+        const { map } = ctx;
+        for (let i = 0; i < ZOOM_FRAMES * 2; i++) {
+          if (ctx.expired()) break;
+          map.setZoom(map.getZoom() + (i < ZOOM_FRAMES ? ZOOM_STEP : -ZOOM_STEP));
+          await ctx.frame();
+        }
+        await ctx.settle();
+      },
+    }),
+    scene({
+      name: 'panWithSketch',
+      label:
+        'Pan the map right and back, a step per frame, while a sketch moves every feature 100 m ' +
+        'east (draw.sketches.add, not written)',
+      async prepare(ctx) {
+        await ctx.openDocument();
+        ctx.draw.selection.clear();
+        const grid = gridOf(ctx.n);
+        const from: [number, number] = [(grid.west + grid.east) / 2, (grid.south + grid.north) / 2];
+        const to: [number, number] = [
+          from[0] + 100 / (111_320 * Math.cos((from[1] * Math.PI) / 180)),
+          from[1],
+        ];
+        ctx.draw.sketches.add({
+          id: PAN_SKETCH_ID,
+          edit: {
+            kind: 'transform',
+            target: { layerIds: [LAYER_ID] },
+            operation: { kind: 'translate', from, to },
+          },
+        });
+        await rest(ctx);
+      },
+      async run(ctx) {
+        try {
+          await panRightAndBack(ctx);
+        } finally {
+          ctx.draw.sketches.remove(PAN_SKETCH_ID);
+        }
+        await ctx.settle();
+      },
+    }),
+  ];
+  return { drags, camera };
+}
+
 /** Notes what a bulk edit did: the features it changed, and whether it stopped */
 function noteEditCounts(
   ctx: SceneContext,
@@ -531,6 +684,8 @@ function deletionScenes(): Scene[] {
 }
 
 /** The scenes, in the order of the page */
+const LAYER_SCENES = layerScenes();
+
 export const SCENES: readonly Scene[] = [
   scene({
     name: 'open',
@@ -556,16 +711,11 @@ export const SCENES: readonly Scene[] = [
       await rest(ctx);
     },
     async run(ctx) {
-      const { map } = ctx;
-      for (let i = 0; i < PAN_FRAMES * 2; i++) {
-        if (ctx.expired()) break;
-        const dx = i < PAN_FRAMES ? PAN_STEP_PX : -PAN_STEP_PX;
-        map.panBy([dx, 0], { animate: false });
-        await ctx.frame();
-      }
+      await panRightAndBack(ctx);
       await ctx.settle();
     },
   }),
+  ...LAYER_SCENES.camera,
   scene({
     name: 'panInterleaved',
     label:
@@ -780,6 +930,7 @@ export const SCENES: readonly Scene[] = [
       await ctx.settle();
     },
   }),
+  ...LAYER_SCENES.drags,
   ...transformScenes(),
   scene({
     name: 'delete',

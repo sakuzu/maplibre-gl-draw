@@ -102,20 +102,31 @@ export function startRecording(map: maplibregl.Map): Recording {
   };
 }
 
-/** The median and the worst of some times (the median by the nearest rank) */
+/**
+ * The median, the 95th percentile and the worst of some times (the median and the percentile by
+ * the nearest rank)
+ */
 export interface Spread {
   readonly count: number;
   readonly medianMs: number;
+  /** The time 95 in 100 of the values are at most (the p95 of the intervals of the frames) */
+  readonly p95Ms: number;
   readonly worstMs: number;
 }
 
-/** The median and the worst of `values` (zeros when there are none) */
+/** The value of a rank of sorted values, by the nearest rank (`share` from 0 to 1) */
+function rankOf(sorted: readonly number[], share: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * share) - 1))];
+}
+
+/** The median, the 95th percentile and the worst of `values` (zeros when there are none) */
 export function spreadOf(values: readonly number[]): Spread {
   const sorted = [...values].sort((a, b) => a - b);
-  if (sorted.length === 0) return { count: 0, medianMs: 0, worstMs: 0 };
+  if (sorted.length === 0) return { count: 0, medianMs: 0, p95Ms: 0, worstMs: 0 };
   return {
     count: sorted.length,
     medianMs: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.5))],
+    p95Ms: rankOf(sorted, 0.95),
     worstMs: sorted[sorted.length - 1],
   };
 }

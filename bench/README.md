@@ -96,11 +96,16 @@ first part and is stopped at the next.
 | --- | --- |
 | `open` | `draw.document.load` of a document of the library |
 | `pan` | Pans the map 6 px a frame, 90 frames right and 90 back |
+| `zoom` | Zooms the map 0.02 a frame, 60 frames in and 60 back out |
+| `panWithSketch` | `pan` while a sketch moves the layer 100 m east |
 | `panInterleaved` | The same, over polygons, lines and points interleaved |
 | `panTerrain` | The same over the terrain (`terrain=1`), pitched |
 | `selectAll` | Selects every feature with `draw.selection.set` |
 | `boxSelect` | Draws a box over the view with Shift, a move a frame |
 | `drag` | Drags every feature selected, a move a frame |
+| `dragLayer` | Drags the layer selected, a move a frame |
+| `pressLayer` | Presses on the layer selected and starts a drag |
+| `releaseKept` | Drags the layer selected and lets go with it selected |
 | `translateAll` | Moves every feature selected 100 m east (`translate`) |
 | `rotateAll` | Turns every feature selected 90 degrees (`rotate`) |
 | `scaleAll` | Scales every feature selected by 2 (`scale`) |
@@ -130,7 +135,8 @@ in the middle of the map. Each scene gives:
 - the longest task: the longest time the main thread could do nothing
   else, the longest of the long tasks the browser reports (50 ms or more),
   the calls the scene timed and the drawings of the frames
-- the frames: the median and the worst of their intervals, and of the time
+- the frames: the median, the 95th percentile and the worst of their
+  intervals, the median and the worst of the time
   the map took to draw each one, read until the GPU had finished it (a
   pixel is read back after each drawing), which shows differences below
   the refresh of the display

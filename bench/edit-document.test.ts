@@ -39,6 +39,8 @@ describe('the scenes', () => {
     expect(SCENES.map((scene) => scene.name)).toEqual([
       'open',
       'pan',
+      'zoom',
+      'panWithSketch',
       'panInterleaved',
       'panTerrain',
       'selectAll',
@@ -49,6 +51,9 @@ describe('the scenes', () => {
       'updateOne',
       'updateAll',
       'drag',
+      'dragLayer',
+      'pressLayer',
+      'releaseKept',
       'translateAll',
       'rotateAll',
       'scaleAll',
