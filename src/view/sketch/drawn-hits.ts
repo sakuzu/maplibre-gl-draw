@@ -173,8 +173,10 @@ function meets(a: BoundingBox, b: BoundingBox): boolean {
 /**
  * The ways a move is written back: once for every feature (null), or, for a scaling whose factors
  * differ from `sizeFactor`, once for those that do not keep their shape and once for those that do
+ *
+ * @internal
  */
-function variantsOf(operation: TransformOperation): readonly (boolean | null)[] {
+export function variantsOf(operation: TransformOperation): readonly (boolean | null)[] {
   if (operation.kind !== 'scale') return [null];
   const { eastFactor, northFactor, sizeFactor } = operation;
   return eastFactor === sizeFactor && northFactor === sizeFactor ? [null] : [false, true];

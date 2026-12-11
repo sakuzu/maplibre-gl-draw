@@ -302,6 +302,15 @@ export class RowsRenderer {
     this.offsetUniforms = uniforms;
   }
 
+  /**
+   * The center of the camera the rows are projected from, rounded to 32-bit floats as the program
+   * takes it (null before the uniforms of the offset mode are set: each chunk is then projected
+   * from its own origin)
+   */
+  get cameraCenter(): readonly [number, number] | null {
+    return this.offsetUniforms?.centerLngLat ?? null;
+  }
+
   // === Chunks ===
 
   /**

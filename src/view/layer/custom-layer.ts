@@ -87,6 +87,7 @@ import {
   drawnRowsIn,
   type FrameState,
   manySelectedRows,
+  placedRowsIn,
   StyleZoom,
 } from './frame-state.js';
 import { createRenderScope } from './render-scope.js';
@@ -398,7 +399,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
   let setRows: { reader: DrawnRows; lit: RowHighlights } | null = null;
   const rowsOfSets = (): { reader: DrawnRows; lit: RowHighlights } | null => {
     if (!highlights || renderingConfig.storeRetained === false) return null;
-    const reader = drawnRowsIn(store, drawn);
+    const reader = placedRowsIn(store, drawn);
     if (!reader) return null;
     if (setRows?.reader !== reader) {
       setRows = { reader, lit: new RowHighlights(store, reader, highlights) };
@@ -525,9 +526,29 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       targetsChanged(targets);
       mapInstance.triggerRepaint();
     });
+    // The operation of a set alone changed: what is kept of the shapes of the rows of the set drawn
+    // otherwise than its rows moved by the shader goes (all of its target without the drawing of
+    // the rows), and the drape collects again
+    const stopMoves = drawn.subscribeMoves((set) => {
+      const table = engine.tableRetained;
+      const reader = table && placedRowsIn(store, drawn);
+      if (table && reader) {
+        const ids: string[] = [];
+        for (const ref of table.motion.cachedRowsOf(set)) {
+          const id = reader.idOf(ref);
+          if (id !== undefined) ids.push(id);
+        }
+        shapesChanged(ids);
+      } else {
+        const target = drawn.targetOfSet(set);
+        if (target) targetsChanged([target]);
+      }
+      mapInstance.triggerRepaint();
+    });
     engine.unsubscribeStore = () => {
       stopStore();
       stopDrawn();
+      stopMoves();
     };
 
     watchContextLoss(mapInstance);
@@ -603,8 +624,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     );
 
     if (renderingConfig.storeRetained !== false) {
-      // The layers are drawn from the rows of the built-in Store
-      const reader = drawnRowsIn(store, drawn);
+      // The layers are drawn from the rows of the built-in Store, as they are placed on the GPU
+      const reader = placedRowsIn(store, drawn);
       if (reader) {
         engine.tableRetained = new TableLayerRenderer({
           gl,

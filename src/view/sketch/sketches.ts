@@ -797,6 +797,20 @@ export class Sketches {
   }
 
   /**
+   * Whether a sketch other than the one that holds a set of motion names the row of a reference and
+   * its write did not write it (so that it may be drawn otherwise than the document holds it but
+   * for the set): answered as `namesRow`
+   */
+  namedOutsideSet(ref: number, set: number): boolean {
+    if (this.#toRead.length > 0) this.#readCreated();
+    for (const entry of this.#entries) {
+      if (entry.motion === set || entry.written.has(ref)) continue;
+      if (this.#namedOf(entry).has(ref)) return true;
+    }
+    return false;
+  }
+
+  /**
    * The operation a feature is drawn with: that of the sketch that moves it added last that names
    * it, null when none does or when the write of that sketch wrote its shape
    *

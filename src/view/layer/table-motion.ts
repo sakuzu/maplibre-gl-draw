@@ -1,0 +1,518 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The motion of the sets of the rows in the drawing of the layers (`TableLayerRenderer`): what it
+ * reads of the rows, the uniforms of the motions of the sets, the rows drawn otherwise than the
+ * shader moves them, and whether a chunk moved by a set meets the view
+ *
+ * The drawing reads the rows as placed (`PlacedRows`): a row of a set of motion as the document
+ * holds it, with its set in the byte of its state, the shader moving it by the motion of its set
+ * (`renderers/row-motion.ts`). A drawing reads the motion of a set only when it can draw its kind
+ * of operation: on the flat map, the drawing in one draw reads a move (`translate`); the other
+ * drawings (by kind, on the terrain, on the globe, draped) and the other operations read none.
+ * The rows of a set a drawing does not read are its exceptions: they are packed as drawn (the
+ * reader of the rows as drawn), listed by their set, and written again when the operation of
+ * their set alone changes, so that the work of a move is that of the exceptions only. A row whose
+ * set the drawing comes to read, or no longer reads, is written again when its targets are told
+ * (`writeOf`), and every row of a set when what the drawing reads changes (`frame`).
+ *
+ * A chunk holding rows of a set keeps the sets of its rows (added when a set is written, made
+ * again when the chunk is): one that does not meet the view meets it when it meets the view
+ * written back by the inverse of the motion of one of its sets (`inverseRegion`), widened for the
+ * bend of its edges (`widthOf`, for the size of the box of the chunk); never culled when either
+ * has no answer. Every place the drawing compares a chunk with the view asks here.
+ *
+ * @internal
+ */
+
+import type { BBox } from '../../geometry/types.js';
+import type { TransformOperation } from '../../shared/types/model.js';
+import {
+  type DrawnRows,
+  type InPlaceRowWrite,
+  ROW_WRITE_GEOMETRY,
+  type RowGroup,
+} from '../../store/built-in/drawn-rows.js';
+import type { BoundingBox } from '../../store/types.js';
+import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
+import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
+import { NO_ROWS_MOTION, type RowsMotion } from '../renderers/rows/rows-uniforms.js';
+import { sizeOf, widthOf } from '../sketch/drawn-bend.js';
+import { variantsOf } from '../sketch/drawn-hits.js';
+import { type InverseRegion, inverseRegion, regionMeets } from '../sketch/drawn-inverse.js';
+import type { PlacedRows } from '../sketch/drawn-shapes.js';
+import type { GroupCache, LayerCache, TableChunk } from './table-retained.js';
+import type { TableRowState } from './table-row-state.js';
+
+/**
+ * What the motion of the sets reads and writes of the drawing of the layers
+ *
+ * @internal
+ */
+export interface TableMotionHost {
+  /** What is kept of the layers drawn */
+  readonly layers: ReadonlyMap<string, LayerCache>;
+  /** Takes rows written in place, written into their chunks before the next frame */
+  rowsWritten(layerId: string, writes: readonly InPlaceRowWrite[]): void;
+  /** Asks for another frame */
+  requestRepaint(): void;
+  /** The center of the camera the program of the rows projects from (null without one) */
+  cameraCenter(): readonly [number, number] | null;
+  /** The state of the rows of the groups drawn */
+  rowState(): Pick<TableRowState, 'cacheOfGroup' | 'writeByte'>;
+}
+
+/** A write of what a chunk draws of a row (its shape, packed again) */
+interface MotionWrite {
+  what: number;
+  sameShape: boolean;
+}
+
+/** The rows of a set, by their groups */
+type SetRows = Map<RowGroup, Set<number>>;
+
+/**
+ * The motion of the sets of the rows in the drawing of the layers
+ *
+ * @internal
+ */
+export class TableMotion {
+  /** What the drawing reads of the rows: the rows as placed, its exceptions as drawn */
+  readonly reader: DrawnRows;
+  /** The rows as drawn (the rows drawn at once are culled as drawn) */
+  readonly drawn: DrawnRows;
+  private readonly placed: PlacedRows | null;
+  private readonly values = new MotionUniformValues();
+  /** The operation the uniforms of each set were written for */
+  private readonly operations: Array<TransformOperation | null> = new Array(MOTION_SETS + 1).fill(
+    null,
+  );
+  private center: readonly [number, number] | null = null;
+  /** Whether the drawing of the frame reads a move (in one draw, on the flat map, with a camera) */
+  private fast = false;
+  private framed = -1;
+  /** The motion a draw of a chunk holding rows of a set the drawing reads is given */
+  private drawMotion: RowsMotion = NO_ROWS_MOTION;
+  /** The sets the drawing does not read, for the revision of the rows as placed they are of */
+  private exceptionSets = 0;
+  private exceptionKey = Number.NaN;
+  private exceptionFast = false;
+  /** The rows of each set packed as drawn */
+  private readonly exceptions = new Map<number, SetRows>();
+  private listed = 0;
+  /** The sets of the rows of each chunk, as far as they were written */
+  private readonly masks = new WeakMap<TableChunk, number>();
+  /** The rows whose state alone changed, written in the next pass before the main one */
+  private readonly states: number[] = [];
+  /** The views written back, for the frame */
+  private readonly regions = new Map<string, InverseRegion | null>();
+
+  constructor(
+    reader: DrawnRows,
+    private readonly host: TableMotionHost,
+  ) {
+    const placed = 'motionOf' in reader ? (reader as PlacedRows) : null;
+    this.placed = placed;
+    this.drawn = placed?.drawn ?? reader;
+    this.reader = placed ? this.exceptionsAsDrawn(placed) : reader;
+    placed?.onMoves((set) => this.moved(set));
+    placed?.onStatesWritten((refs) => this.statesWritten(refs));
+  }
+
+  /**
+   * The rows as placed, those of the sets the drawing does not read as drawn (listed by their
+   * sets), the others as placed (taken off the lists)
+   */
+  private exceptionsAsDrawn(placed: PlacedRows): DrawnRows {
+    const drawn = placed.drawn;
+    const asDrawn = (group: RowGroup, row: number): boolean => {
+      const sets = this.exceptionsNow();
+      const set = sets === 0 ? 0 : placed.motionOf(group, row);
+      if (set !== 0 && ((sets >> set) & 1) !== 0) {
+        this.list(set, group, row);
+        return true;
+      }
+      if (this.listed > 0) this.unlist(group, row);
+      return false;
+    };
+    const overrides: Partial<DrawnRows> = {
+      geometryOf: (group, row) =>
+        asDrawn(group, row) ? drawn.geometryOf(group, row) : placed.geometryOf(group, row),
+      numberOf: (group, row, key) =>
+        asDrawn(group, row) ? drawn.numberOf(group, row, key) : placed.numberOf(group, row, key),
+      boxOf: (group, row, out) =>
+        asDrawn(group, row) ? drawn.boxOf(group, row, out) : placed.boxOf(group, row, out),
+      indexedBox: (group, row, out) =>
+        asDrawn(group, row)
+          ? drawn.indexedBox(group, row, out)
+          : placed.indexedBox(group, row, out),
+    };
+    return readerWith(placed, overrides);
+  }
+
+  /** The sets the drawing does not read, those of an operation it cannot draw too */
+  private exceptionsNow(): number {
+    const placed = this.placed as PlacedRows;
+    const key = placed.revision;
+    if (key === this.exceptionKey && this.fast === this.exceptionFast) return this.exceptionSets;
+    let sets = 0;
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      const motion = placed.setMotionOf(set);
+      if (motion && !(this.fast && motion.operation.kind === 'translate')) sets |= 1 << set;
+    }
+    this.exceptionKey = key;
+    this.exceptionFast = this.fast;
+    this.exceptionSets = sets;
+    return sets;
+  }
+
+  private list(set: number, group: RowGroup, row: number): void {
+    let rows = this.exceptions.get(set);
+    if (!rows) {
+      rows = new Map();
+      this.exceptions.set(set, rows);
+    }
+    let held = rows.get(group);
+    if (!held) {
+      held = new Set();
+      rows.set(group, held);
+    }
+    if (held.has(row)) return;
+    held.add(row);
+    this.listed++;
+  }
+
+  private unlist(group: RowGroup, row: number): void {
+    for (const rows of this.exceptions.values()) {
+      if (rows.get(group)?.delete(row)) this.listed--;
+    }
+  }
+
+  /** Whether a row is listed as packed as drawn */
+  private isListed(group: RowGroup, row: number): boolean {
+    if (this.listed === 0) return false;
+    for (const rows of this.exceptions.values()) if (rows.get(group)?.has(row)) return true;
+    return false;
+  }
+
+  /**
+   * Starts the drawing of a layer in a frame: what the drawing reads (every row of a set written
+   * again when it changes), and, once per frame, the uniforms of the sets whose operation, or the
+   * center of the camera, changed
+   */
+  frame(oneDraw: boolean, flat: boolean, frame: number): void {
+    const placed = this.placed;
+    if (!placed) return;
+    const center = this.host.cameraCenter();
+    const fast = oneDraw && flat && center !== null;
+    if (fast !== this.fast) {
+      this.fast = fast;
+      this.writeEverySet();
+    }
+    if (frame === this.framed) return;
+    this.framed = frame;
+    this.regions.clear();
+    const moved = center?.[0] !== this.center?.[0] || center?.[1] !== this.center?.[1];
+    this.center = center;
+    let read = 0;
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      const motion = placed.setMotionOf(set);
+      const operation = motion?.operation ?? null;
+      if (operation !== this.operations[set] || (operation && moved)) {
+        this.values.writeSet(set, operation, center ?? [0, 0], motion?.fallback ?? [0, 0]);
+        this.operations[set] = operation;
+      }
+      if (fast && operation?.kind === 'translate') read |= 1 << set;
+    }
+    this.drawMotion = read === 0 ? NO_ROWS_MOTION : { sets: read, values: this.values };
+  }
+
+  /** The motion a draw of a chunk of rows of a group is given (none for one with no set read) */
+  motionOf(groupCache: GroupCache, chunk: TableChunk): RowsMotion {
+    const motion = this.drawMotion;
+    if (motion.sets === 0 || (this.maskOf(groupCache, chunk) & motion.sets) === 0) {
+      return NO_ROWS_MOTION;
+    }
+    return motion;
+  }
+
+  /** The set of motion of a row of a group was written: the chunks holding it hold the set */
+  written(groupCache: GroupCache, row: number, byte: number): void {
+    const set = (byte & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
+    if (set === 0) return;
+    const sides = [groupCache.chunks, groupCache.retiring, groupCache.other?.chunks];
+    for (const chunks of sides) {
+      for (const chunk of chunks ?? []) {
+        const mask = this.masks.get(chunk);
+        if (mask === undefined || row < chunk.range.from || row >= chunk.range.to) continue;
+        this.masks.set(chunk, mask | (1 << set));
+      }
+    }
+  }
+
+  /** The sets of the rows of a chunk (read from the bytes of their states the first time) */
+  private maskOf(groupCache: GroupCache, chunk: TableChunk): number {
+    let mask = this.masks.get(chunk);
+    if (mask !== undefined) return mask;
+    mask = 0;
+    const { bytes } = groupCache;
+    const to = Math.min(chunk.range.to, bytes.length);
+    for (let row = chunk.range.from; row < to; row++) {
+      const set = (bytes[row] & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
+      if (set !== 0) mask |= 1 << set;
+    }
+    this.masks.set(chunk, mask);
+    return mask;
+  }
+
+  /**
+   * A row written in place: written as drawn again (its shape packed again) when it is packed as
+   * drawn now, or was
+   */
+  writeOf(groupCache: GroupCache, row: number, write: MotionWrite): void {
+    if ((write.what & ROW_WRITE_GEOMETRY) !== 0 || !this.asDrawn(groupCache.group, row)) return;
+    write.what |= ROW_WRITE_GEOMETRY;
+    write.sameShape = false;
+  }
+
+  /** Whether a row is packed as drawn now, or was */
+  private asDrawn(group: RowGroup, row: number): boolean {
+    const placed = this.placed;
+    if (!placed) return false;
+    const sets = this.exceptionsNow();
+    const set = sets === 0 ? 0 : placed.motionOf(group, row);
+    return (set !== 0 && ((sets >> set) & 1) !== 0) || this.isListed(group, row);
+  }
+
+  /**
+   * Rows took a set or left one, their shapes as placed the same (6.9): their bytes are written
+   * one at a time in the next pass before the main one (`applyStates`), and those packed as drawn
+   * now, or before, are written again
+   */
+  private statesWritten(refs: readonly number[]): void {
+    for (const ref of refs) this.states.push(ref);
+    this.host.requestRepaint();
+  }
+
+  /**
+   * Writes the bytes of the rows whose state alone changed since the last pass before the main
+   * one, there (with the rows written in place)
+   */
+  applyStates(): void {
+    if (this.states.length === 0) return;
+    const reader = this.placed as PlacedRows;
+    const redrawn: SetRows = new Map();
+    for (const ref of this.states.splice(0)) {
+      const place = reader.placeOf(ref);
+      const groupCache = place && this.host.rowState().cacheOfGroup(place.group);
+      if (!place || !groupCache) continue;
+      if (groupCache.stateVersion >= 0) this.host.rowState().writeByte(groupCache, place.row);
+      if (!this.asDrawn(place.group, place.row)) continue;
+      let held = redrawn.get(place.group);
+      if (!held) {
+        held = new Set();
+        redrawn.set(place.group, held);
+      }
+      held.add(place.row);
+    }
+    if (redrawn.size > 0) this.writeRows(redrawn);
+  }
+
+  /** Whether a chunk of a group meets a box, where it is or moved by the sets of its rows */
+  meets(groupCache: GroupCache, chunk: TableChunk, bounds: BBox): boolean {
+    if (chunk.type === 'immediate') return true;
+    const box = chunk.bounds;
+    if (box[0] <= bounds[2] && box[2] >= bounds[0] && box[1] <= bounds[3] && box[3] >= bounds[1]) {
+      return true;
+    }
+    const mask = this.placed ? this.maskOf(groupCache, chunk) & this.values.moving : 0;
+    return mask !== 0 && this.meetsMoved(mask, box, bounds);
+  }
+
+  /** Whether the chunks of a group that meet a box are built */
+  builtInView(groupCache: GroupCache, chunks: readonly TableChunk[], bounds: BBox): boolean {
+    for (const chunk of chunks) {
+      if (chunk.type === 'immediate') continue;
+      if (this.meets(groupCache, chunk, bounds) && (!chunk.batches || chunk.stale)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The frame a chunk of a group is built in: the one given, or, for a chunk that meets its view
+   * moved by its sets only, the frame over the box of the chunk (the build skips a chunk out of the
+   * view of its frame)
+   */
+  buildFrame<F extends { readonly bounds: BBox }>(
+    groupCache: GroupCache,
+    chunk: TableChunk,
+    frame: F,
+  ): F {
+    if (chunk.type === 'immediate' || !this.placed || this.values.moving === 0) return frame;
+    const box = chunk.bounds;
+    const { bounds } = frame;
+    if (box[0] <= bounds[2] && box[2] >= bounds[0] && box[1] <= bounds[3] && box[3] >= bounds[1]) {
+      return frame;
+    }
+    return this.meets(groupCache, chunk, bounds) ? { ...frame, bounds: box } : frame;
+  }
+
+  /** Whether a box moved by the motion of one of some sets meets a view */
+  private meetsMoved(mask: number, box: BBox, bounds: BBox): boolean {
+    const query: BoundingBox = {
+      minX: bounds[0],
+      minY: bounds[1],
+      maxX: bounds[2],
+      maxY: bounds[3],
+    };
+    const held = Float64Array.from(box);
+    const size = sizeOf(held);
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      const operation = this.operations[set];
+      if (((mask >> set) & 1) === 0 || !operation) continue;
+      for (const variant of variantsOf(operation)) {
+        const uniform = variant === true;
+        const key = `${set}|${uniform}|${bounds.join()}`;
+        let region = this.regions.get(key);
+        if (region === undefined) {
+          region = inverseRegion(operation, query, uniform);
+          this.regions.set(key, region);
+        }
+        if (!region) return true;
+        const width = widthOf(operation, query, region.box, uniform, size);
+        if (width === null || regionMeets(region, held, width)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The operation of a set alone changed: the uniforms are written again in the next frame, and its
+   * rows packed as drawn are written again
+   */
+  private moved(set: number): void {
+    const rows = this.exceptions.get(set);
+    if (rows) this.writeRows(rows);
+    this.host.requestRepaint();
+  }
+
+  /** What the drawing reads changed: every row of a set is written again */
+  private writeEverySet(): void {
+    const rows: SetRows = new Map();
+    for (const cache of this.host.layers.values()) {
+      for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
+        const { bytes } = groupCache;
+        for (let row = 0; row < bytes.length; row++) {
+          if ((bytes[row] & ROW_STATE_MOTION_MASK) === 0) continue;
+          let held = rows.get(groupCache.group);
+          if (!held) {
+            held = new Set();
+            rows.set(groupCache.group, held);
+          }
+          held.add(row);
+        }
+      }
+    }
+    if (rows.size > 0) this.writeRows(rows);
+  }
+
+  /** Tells the drawing the shapes of rows written */
+  private writeRows(rows: SetRows): void {
+    for (const [group, held] of rows) {
+      const layerId = this.layerOf(group);
+      if (layerId === undefined || held.size === 0) continue;
+      const writes: InPlaceRowWrite[] = [];
+      for (const row of held) {
+        writes.push({
+          group: group.handle,
+          row,
+          handle: this.drawn.refOf(group, row),
+          what: ROW_WRITE_GEOMETRY,
+          sameShape: false,
+          from: 0,
+          to: 0,
+          keys: [],
+        });
+      }
+      this.host.rowsWritten(layerId, writes);
+    }
+    this.host.requestRepaint();
+  }
+
+  /** The layer of a group drawn */
+  private layerOf(group: RowGroup): string | undefined {
+    for (const [layerId, cache] of this.host.layers) {
+      if (cache.groups.get(group.handle)?.group === group || cache.extras.has(group)) {
+        return layerId;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * The references of the rows of a set whose shapes the drawing keeps elsewhere than in its
+   * chunks of rows: those packed as drawn, and those drawn at once
+   */
+  cachedRowsOf(set: number): number[] {
+    const out: number[] = [];
+    for (const [group, held] of this.exceptions.get(set) ?? []) {
+      for (const row of held) out.push(this.drawn.refOf(group, row));
+    }
+    for (const cache of this.host.layers.values()) {
+      for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
+        for (const chunk of groupCache.chunks ?? []) {
+          if (chunk.type !== 'immediate') continue;
+          for (let row = chunk.range.from; row < chunk.range.to; row++) {
+            const byte = groupCache.bytes[row] ?? 0;
+            if ((byte & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT !== set) continue;
+            out.push(this.drawn.refOf(groupCache.group, row));
+          }
+        }
+      }
+    }
+    return out;
+  }
+}
+
+/**
+ * A reader of the rows answering some of its members otherwise, the others from the reader (its
+ * methods bound to it, once each)
+ *
+ * @internal
+ */
+export function readerWith(reader: DrawnRows, overrides: Partial<DrawnRows>): DrawnRows {
+  // Bound once per method, again when the method of the reader is another one
+  const bound = new Map<PropertyKey, { of: unknown; method: unknown }>();
+  return new Proxy(reader, {
+    get(target, property) {
+      if (Object.hasOwn(overrides, property)) {
+        return overrides[property as keyof DrawnRows];
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      if (typeof value !== 'function') return value;
+      let held = bound.get(property);
+      if (held?.of !== value) {
+        held = { of: value, method: (value as (...args: unknown[]) => unknown).bind(target) };
+        bound.set(property, held);
+      }
+      return held.method;
+    },
+    // A member it answers otherwise is written, and described, there (a spy of a test wraps it)
+    getOwnPropertyDescriptor(target, property) {
+      return Object.hasOwn(overrides, property)
+        ? Object.getOwnPropertyDescriptor(overrides, property)
+        : Reflect.getOwnPropertyDescriptor(target, property);
+    },
+    defineProperty(target, property, descriptor) {
+      return Object.hasOwn(overrides, property)
+        ? Reflect.defineProperty(overrides, property, descriptor)
+        : Reflect.defineProperty(target, property, descriptor);
+    },
+    set(target, property, value) {
+      return Object.hasOwn(overrides, property)
+        ? Reflect.set(overrides, property, value)
+        : Reflect.set(target, property, value, target);
+    },
+  });
+}

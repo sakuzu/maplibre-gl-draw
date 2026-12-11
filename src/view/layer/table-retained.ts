@@ -109,6 +109,7 @@ import {
   ROW_STATE_HIDDEN,
   ROW_STATE_HIGHLIGHT_MASK,
   ROW_STATE_HIGHLIGHT_SHIFT,
+  ROW_STATE_MOTION_MASK,
   ROW_STATE_SELECTED,
   type RowStateTexture,
   releaseRowStateTexture,
@@ -162,6 +163,7 @@ import {
   surfaceFillStep,
 } from './table-collect.js';
 import { buildKindBatch, disposeKindBatch, drawKindBatch, type KindBatch } from './table-kinds.js';
+import { readerWith, TableMotion } from './table-motion.js';
 import {
   classifyRow,
   customRendererOf,
@@ -536,6 +538,8 @@ export class TableLayerRenderer {
   private readonly lit: RowHighlights;
   /** The state of the rows of the groups, and the next versions of the groups */
   private readonly state: TableRowState;
+  /** The motion of the sets of the rows: what is read of them, the uniforms, the culling */
+  readonly motion: TableMotion;
   /** The rows written in place since the last pass before the main one, by layer and group */
   private readonly written = new Map<string, Map<RowGroupHandle, Map<number, PendingWrite>>>();
   /** What is kept for the groups of the next versions built, until they are swapped in */
@@ -603,7 +607,14 @@ export class TableLayerRenderer {
   private readonly kindHost: ChunkSchedulerHost<KindChunkState, KindBatch>;
 
   constructor(private readonly options: TableLayerRendererOptions) {
-    this.reader = options.reader;
+    this.motion = new TableMotion(options.reader, {
+      layers: this.layers,
+      rowsWritten: (layerId, writes) => this.rowsWritten(layerId, writes),
+      requestRepaint: () => options.requestRepaint(),
+      cameraCenter: () => this.rows?.cameraCenter ?? null,
+      rowState: () => this.state,
+    });
+    this.reader = this.motion.reader;
     this.store = options.store;
     const reader = this.reader;
     this.lit = options.highlights ?? new RowHighlights(options.store, reader, undefined);
@@ -621,7 +632,9 @@ export class TableLayerRenderer {
       requestRepaint: () => options.requestRepaint(),
       invalidate: (chunk, keepDrawing) => this.invalidate(chunk, keepDrawing),
       disposeGroup: (groupCache) => this.disposeGroup(groupCache),
-      builtInView,
+      builtInView: (groupCache, chunks, bounds) =>
+        this.motion.builtInView(groupCache, chunks, bounds),
+      motionWritten: (groupCache, row, byte) => this.motion.written(groupCache, row, byte),
     });
     this.drapedRows = withoutDrapedRows(reader);
     this.detach.push(reader.attachReceiver(this.receiver));
@@ -1043,6 +1056,7 @@ export class TableLayerRenderer {
         ? 'one-draw'
         : 'by-kind';
     if (deps.rows.failed && !this.byKind) this.options.drawnByKind?.();
+    this.motion.frame(drawing === 'one-draw', surface.kind === 'flat', this.frameCount);
     const cache = this.layerCache(layerId, table, layer, deps, drawing);
     cache.bounds = frame.bounds ?? world();
     cache.drawnFrame = this.frameCount;
@@ -1241,7 +1255,7 @@ export class TableLayerRenderer {
     const generation = this.surfaceGeneration;
     const anchor = getAnchorElevationGeneration(terrain);
     if (cut.generation === generation && cut.anchor === anchor) return;
-    if (!meets(chunk.bounds, this.schedule.bounds)) return;
+    if (!this.motion.meets(groupCache, chunk, this.schedule.bounds)) return;
     const rowsStyles = cache.rowsStyles;
     const rows = this.rows;
     if (!rows || !rowsStyles || !cache.slots || gpu.data.palette !== rowsStyles.palette) return;
@@ -1448,19 +1462,20 @@ export class TableLayerRenderer {
     const budget = schedule.budget;
     if (first) schedule.budget = createChunkBuildBudget(Number.POSITIVE_INFINITY);
     try {
-      for (const chunk of groupCache.chunks ?? []) this.advanceChunk(chunk);
+      for (const chunk of groupCache.chunks ?? []) this.advanceChunk(groupCache, chunk);
     } finally {
       schedule.budget = budget;
     }
   }
 
-  /** Builds a chunk in view (a step of its build, within the budget) */
-  private advanceChunk(chunk: TableChunk): void {
+  /** Builds a chunk in view, or moved into it by a set (a step of its build, within the budget) */
+  private advanceChunk(groupCache: GroupCache, chunk: TableChunk): void {
     if (chunk.type === 'immediate') return;
+    const frame = this.motion.buildFrame(groupCache, chunk, this.schedule) as ChunkSchedulerFrame;
     const pending =
       chunk.type === 'rows'
-        ? advanceChunkBuild(chunk, this.schedule as ChunkSchedulerFrame, this.rowsHost)
-        : advanceChunkBuild(chunk, this.schedule as ChunkSchedulerFrame, this.kindHost);
+        ? advanceChunkBuild(chunk, frame, this.rowsHost)
+        : advanceChunkBuild(chunk, frame, this.kindHost);
     if (pending) this.pending = true;
   }
 
@@ -1482,11 +1497,11 @@ export class TableLayerRenderer {
     for (const chunk of chunks) {
       if (chunk.type === 'rows') this.checkCut(cache, groupCache, chunk);
     }
-    if (builtInView(chunks, cache.bounds)) groupCache.shown = true;
+    if (this.motion.builtInView(groupCache, chunks, cache.bounds)) groupCache.shown = true;
     let drawn = chunks;
     const retiring = groupCache.retiring;
     if (retiring) {
-      if (builtInView(chunks, cache.bounds)) {
+      if (this.motion.builtInView(groupCache, chunks, cache.bounds)) {
         const kept = new Set(chunks);
         for (const chunk of retiring) if (!kept.has(chunk)) this.invalidate(chunk, false);
         groupCache.retiring = null;
@@ -1528,7 +1543,7 @@ export class TableLayerRenderer {
       this.recordRange(cache, groupCache, 'immediate', from, to);
       return;
     }
-    if (!meets(chunk.bounds, frame.bounds ?? world())) return;
+    if (!this.motion.meets(groupCache, chunk, frame.bounds ?? world())) return;
     // A chunk of the frames the drape paints that cannot be drawn (not built yet, or refused for
     // the share of the parts that give way) draws its points from the chunks of the other frames,
     // or waits for them
@@ -1564,6 +1579,8 @@ export class TableLayerRenderer {
         texture,
         this.pass.factors,
         draped,
+        false,
+        this.motion.motionOf(groupCache, chunk),
       );
     } else {
       drawKindBatch(
@@ -1606,7 +1623,7 @@ export class TableLayerRenderer {
       if (chunk.type !== 'rows') continue;
       const a = Math.max(from, chunk.range.from);
       const b = Math.min(to, chunk.range.to);
-      if (b <= a || !meets(chunk.bounds, frame.bounds ?? world())) continue;
+      if (b <= a || !this.motion.meets(groupCache, chunk, frame.bounds ?? world())) continue;
       const gpu = chunk.batches;
       if (gpu && !gpu.uploaded) rows.flushUploads();
       if (!gpu?.uploaded || !texture) {
@@ -1670,7 +1687,7 @@ export class TableLayerRenderer {
         for (const chunk of chunks) {
           if (chunk.type === 'rows') this.checkCut(cache, groupCache, chunk);
         }
-        if (builtInView(chunks, cache.bounds)) {
+        if (this.motion.builtInView(groupCache, chunks, cache.bounds)) {
           groupCache.shown = true;
           return chunks;
         }
@@ -1851,7 +1868,8 @@ export class TableLayerRenderer {
       if (hidden) continue;
       if (!this.reader.hasGeometry(groupCache.group, row)) continue;
       // Compared before anything of the row is made
-      if (ranges && !rowInRanges(this.reader, groupCache.group, row, ranges, this.rowBox)) continue;
+      const drawnRows = this.motion.drawn;
+      if (ranges && !rowInRanges(drawnRows, groupCache.group, row, ranges, this.rowBox)) continue;
       const id = this.reader.idOf(this.reader.refOf(groupCache.group, row));
       if (id === undefined) continue;
       const feature = this.options.drawn.over(this.atOnce.featureOf(id, this.frameCount));
@@ -2150,6 +2168,7 @@ export class TableLayerRenderer {
    * of the delta makes the part be packed again
    */
   private applyWrites(): void {
+    this.motion.applyStates();
     if (this.written.size === 0) return;
     for (const [layerId, groups] of this.written) {
       const cache = this.layers.get(layerId);
@@ -2161,9 +2180,12 @@ export class TableLayerRenderer {
         if (!groupCache) continue;
         for (const [row, write] of rows) {
           this.stats.rowsWrittenInPlace++;
-          if ((write.what & ROW_WRITE_STATE) !== 0 && groupCache.stateVersion >= 0) {
+          // The set of a row is written with its shape, before the same upload (6.6)
+          const moving = (groupCache.bytes[row] & ROW_STATE_MOTION_MASK) !== 0;
+          if (((write.what & ROW_WRITE_STATE) !== 0 || moving) && groupCache.stateVersion >= 0) {
             this.state.writeByte(groupCache, row);
           }
+          this.motion.writeOf(groupCache, row, write);
           let fits = this.applyWrite(cache, groupCache, row, write);
           // The chunks of the other side are written too, to be drawn as written when it is
           if (groupCache.other) {
@@ -2430,20 +2452,6 @@ function newGroupCache(
   };
 }
 
-/** Whether every chunk of a group that meets the view is built */
-function builtInView(chunks: readonly TableChunk[], bounds: BBox): boolean {
-  for (const chunk of chunks) {
-    if (chunk.type === 'immediate') continue;
-    if (meets(chunk.bounds, bounds) && (!chunk.batches || chunk.stale)) return false;
-  }
-  return true;
-}
-
-/** Whether two boxes meet */
-function meets(a: BBox, b: BBox): boolean {
-  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-}
-
 /** The origin of a chunk built at once: the center of its extent */
 function chunkOriginOf(bounds: BBox): [number, number] {
   return [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
@@ -2467,20 +2475,7 @@ function styleCreatedZoom(
  * the drape paints have no geometry there (they join the chunk and draw nothing in it)
  */
 function withoutDrapedRows(reader: DrawnRows): DrawnRows {
-  const bound = new Map<PropertyKey, unknown>();
   const hasGeometry = (group: RowGroup, row: number): boolean =>
     reader.hasGeometry(group, row) && !DRAPED_TYPES.has(reader.typeOf(group, row));
-  return new Proxy(reader, {
-    get(target, property) {
-      if (property === 'hasGeometry') return hasGeometry;
-      const value = Reflect.get(target, property, target) as unknown;
-      if (typeof value !== 'function') return value;
-      let method = bound.get(property);
-      if (!method) {
-        method = (value as (...args: unknown[]) => unknown).bind(target);
-        bound.set(property, method);
-      }
-      return method;
-    },
-  });
+  return readerWith(reader, { hasGeometry });
 }

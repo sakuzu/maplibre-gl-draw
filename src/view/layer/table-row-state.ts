@@ -25,6 +25,8 @@ import type { GpuLedger } from '../gpu-ledger.js';
 import {
   createRowStateTexture,
   ROW_STATE_HIGHLIGHT_MASK,
+  ROW_STATE_KEEPS_SHAPE,
+  ROW_STATE_MOTION_MASK,
   uploadRowState,
 } from '../renderers/row-state.js';
 import { type ClientState, type RowHighlights, rowByte } from './row-highlights.js';
@@ -59,9 +61,17 @@ export interface TableRowStateHost {
   invalidate(chunk: TableChunk, keepDrawing: boolean): void;
   /** Releases what is kept for a group */
   disposeGroup(groupCache: GroupCache): void;
-  /** Whether the chunks in a box are built */
-  builtInView(chunks: readonly TableChunk[], bounds: BBox): boolean;
+  /** Whether the chunks of a group in a box (or brought into it by the sets of their rows) are built */
+  builtInView(groupCache: GroupCache, chunks: readonly TableChunk[], bounds: BBox): boolean;
+  /** The set of motion of a row of a group was written (in the byte given) */
+  motionWritten(groupCache: GroupCache, row: number, byte: number): void;
 }
+
+/**
+ * The bits of the byte of a row that the drawing reads as it is, drawn by kind too: the number of
+ * the set framed in a color, the set of motion and whether the row keeps its shape (6.9)
+ */
+const READ_AS_IT_IS = ROW_STATE_HIGHLIGHT_MASK | ROW_STATE_MOTION_MASK | ROW_STATE_KEEPS_SHAPE;
 
 /**
  * The state of the rows of the drawing of the layers, and the next versions of their row groups
@@ -138,7 +148,8 @@ export class TableRowState {
 
   /**
    * Writes the byte of a row of a group, and tells what reads the bytes; a byte that changed but
-   * for the number of its set builds again a chunk drawn by kind holding it
+   * for the number of its set framed in a color and its set of motion builds again a chunk drawn by
+   * kind holding it
    *
    * @returns Whether the byte changed
    */
@@ -148,7 +159,10 @@ export class TableRowState {
     this.host.lit.written(groupCache.bytes, before, byte);
     groupCache.bytes[row] = byte;
     this.host.stats.stateRowsWritten++;
-    if (((before ^ byte) & ~ROW_STATE_HIGHLIGHT_MASK) !== 0) this.stateChanged(groupCache, row);
+    if (((before ^ byte) & ~READ_AS_IT_IS) !== 0) this.stateChanged(groupCache, row);
+    if (((before ^ byte) & ROW_STATE_MOTION_MASK) !== 0) {
+      this.host.motionWritten(groupCache, row, byte);
+    }
     return true;
   }
 
@@ -238,7 +252,7 @@ export class TableRowState {
     for (const groupCache of caches) {
       if (!groupCache.chunks || groupCache.drawing !== cache.drawing) return false;
       if (groupCache.generation !== cache.generation) return false;
-      if (!this.host.builtInView(groupCache.chunks, cache.bounds)) return false;
+      if (!this.host.builtInView(groupCache, groupCache.chunks, cache.bounds)) return false;
       if (!groupCache.texture || groupCache.dirty) return false;
     }
     return true;

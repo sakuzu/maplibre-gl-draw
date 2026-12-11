@@ -31,7 +31,7 @@ import {
   type OffsetUniforms,
   translateMatrixByLongitude,
 } from '../shaders/helpers.js';
-import type { DrawnShapes } from '../sketch/drawn-shapes.js';
+import type { DrawnShapes, PlacedRows } from '../sketch/drawn-shapes.js';
 import { anchorViewportOf, clearAnchorFrame, setAnchorFrame } from '../terrain/anchor.js';
 import type { TerrainContext, TerrainRenderState } from '../terrain/context.js';
 import {
@@ -588,10 +588,10 @@ export function manySelectedRows(
   r: Renderers,
   store: DocumentAccess & Partial<DocumentTables>,
   rowsAvailable: boolean | undefined,
-  drawn: Pick<DrawnShapes, 'rows'>,
-): DrawnRows | undefined {
+  drawn: Pick<DrawnShapes, 'placed'>,
+): PlacedRows | undefined {
   if (!drawsFromRows(r, rowsAvailable)) return undefined;
-  const rows = drawnRowsIn(store, drawn);
+  const rows = placedRowsIn(store, drawn);
   if (!rows) return undefined;
   const count = r.bulkFramesRenderer.selection.countOf(store as SelectionDocument, rows);
   return count > FEATURES_KEPT ? rows : undefined;
@@ -609,6 +609,22 @@ export function drawnRowsIn(
 ): DrawnRows | undefined {
   const reader = drawnRowsOf(store.getTables?.());
   return reader && drawn.rows(reader);
+}
+
+/**
+ * The rows of the Store of the layer as they are placed on the GPU: a row of a set of motion as the
+ * document holds it, with its set, the others as drawn (undefined for a Store that does not hand
+ * out its rows). The drawing of the rows, the frames of a selection of many features and the boxes
+ * of the sets read them; the drape reads the rows as drawn (`drawnRowsIn`)
+ *
+ * @internal
+ */
+export function placedRowsIn(
+  store: DocumentAccess & Partial<DocumentTables>,
+  drawn: Pick<DrawnShapes, 'placed'>,
+): PlacedRows | undefined {
+  const reader = drawnRowsOf(store.getTables?.());
+  return reader && drawn.placed(reader);
 }
 
 /**

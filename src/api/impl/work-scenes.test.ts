@@ -318,11 +318,13 @@ describe(WORK_SCENES.dragFrame, () => {
   });
 
   it('tells the drawing as many rows for a move of one feature', () => {
-    expectNotProportional((size) => scene(size).rowsTold, 'the rows told');
+    expectNotProportional((size) => scene(size).rowsTold, 'the rows told', { zero: true });
   });
 
   it('writes as many rows in place for a move of one feature', () => {
-    expectNotProportional((size) => scene(size).rowsWrittenInPlace, 'the rows written in place');
+    expectNotProportional((size) => scene(size).rowsWrittenInPlace, 'the rows written in place', {
+      zero: true,
+    });
   });
 
   it('makes as many objects for a move of one feature', () => {
@@ -428,8 +430,8 @@ describe(WORK_SCENES.dragFrame, () => {
 
     it(`makes as many objects at a move of the pointer of a drag of ${name}`, () => {
       expectNotProportional((size) => scene(size).move, 'the objects made');
-      // Every row of the layer is told to the drawing, which writes it in place
-      expect(scene(WORK_SIZES.large).rowsTold).toBe(WORK_SIZES.large);
+      // No row of the layer is told to the drawing: the shader moves the rows of the set
+      expect(scene(WORK_SIZES.large).rowsTold).toBe(0);
     });
 
     it(`makes as many objects to let go of a drag of ${name}`, () => {

@@ -356,7 +356,7 @@
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/layer/table-retained.ts",
       "to": "src/view/layer/table-retained.ts",
-      "note": "the drawing of the layers from their row groups and the parts of their deltas, the next versions, the state of the rows and the writes in place, written again over the reader of the built-in Store; the drape, the surfaces, the extensions and the moving sets are not brought"
+      "note": "the drawing of the layers from their row groups and the parts of their deltas, the next versions, the state of the rows and the writes in place, written again over the reader of the built-in Store; the drape, the surfaces and the extensions are not brought, nor the moving sets of that branch (the motion of the sets of rows is written anew in table-motion.ts, over the motion of row-motion.ts)"
     },
     {
       "branch": "rebuild/text-draw",
