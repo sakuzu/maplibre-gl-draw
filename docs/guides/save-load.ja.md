@@ -90,6 +90,68 @@ const rows = draw.document.toGeoJSON().features.map((f) =>
 引く関数で、たとえば `(id) => store.getFile(id)` です。渡さないと、
 画像は画素を持たずに書き出されます。
 
+### 大きな文書
+
+`toJSON()` と `toGeoJSON()` は文書全体を一度に作ります。地物が 10 万
+あると、それらとテキストを作る間、ページが止まります。
+`draw.document.stringify(format)` は、同じテキストを部分ごとに書き、
+部分と部分の間でページが描画と入力を受けられるように間を空けます。
+部分をつないだものは、`JSON.stringify(draw.document.toJSON())`
+(`native`) か `JSON.stringify(draw.document.toGeoJSON())` (`geojson`)
+のテキストです。
+
+```ts
+const parts: string[] = [];
+for await (const part of draw.document.stringify('geojson')) {
+  parts.push(part);
+}
+const blob = new Blob(parts, { type: 'application/geo+json' });
+```
+
+- 1 つの部分には `featuresPerPart` 個の地物が入ります。省くと 1,000
+  です (`stringify('native', { featuresPerPart: 500 })`)。部分の大きさは
+  時間ではなく地物の数で決まるので、頂点の多い地物や画像が多いときは、
+  小さな数を渡してください
+- 形式が `native` と `geojson` のどちらでもないときと、
+  `featuresPerPart` が 1 以上の整数でないときは、`stringify` を呼んだ
+  時にコード `invalidInput` の `DrawError` を投げます
+- 途中で止めるときは、イテレーターの `return()` を呼びます (`for await` から
+  `break` で抜けると呼ばれます)
+- 部分の間の空け方は、まとめての編集と同じです。そのため、表に出て
+  いないタブでは、ブラウザーがタイマーを遅らせるので、書き出しに時間が
+  かかります
+
+書き出す間に、文書が変わることがあります。`stringify` は、始めた時に
+ある地物を、その時の順に、その地物の部分を書く時の値で書きます。それより
+前に消された地物は書かず、後から作られた地物も書きません。`native` では、
+レイヤーと重ね順とグループは、始めた時の値で書きます。始めた後に作られた
+レイヤーかグループに移った地物と、グループが別のレイヤーに移った地物は、
+書くと読み込みがファイル全体を断るので、`stringify` はそこで止まります。
+イテレーターはコード `invalidState` の `DrawError` で失敗します。それまでに
+書いた部分は使わないでください。`geojson` の `bbox` は、地物を最初に
+読んだ時の値です。
+
+ファイルが文書の 1 つの時点を持つ必要があるときは、書き込みの途中の
+ものを待ち、書き出す間は文書を読み取り専用にします。
+
+<!-- docs-check:
+declare function save(parts: string[]): void;
+-->
+
+```ts
+await draw.waitForWrites();
+draw.setReadOnly(true);
+try {
+  const parts: string[] = [];
+  for await (const part of draw.document.stringify('native')) {
+    parts.push(part);
+  }
+  save(parts);
+} finally {
+  draw.setReadOnly(false);
+}
+```
+
 ## 読み込み
 
 `draw.document.load(source, options?)` は、`File` か `Blob`、JSON の

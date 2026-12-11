@@ -727,6 +727,32 @@ and `hovered` fire while the interaction lock is on, and `draw.hidden`
 does not apply to it. Show and hide it with `setVisible` or by removing
 it.
 
+## Writing many drawn features out
+
+The features of the document are saved with it, and with many of them,
+making the whole file at once stops the page: `document.toJSON()` and
+`document.toGeoJSON()` make every feature and the text in one go.
+`draw.document.stringify` writes the same text a part at a time, 1,000
+features a part, with a pause between two parts:
+
+```ts
+const parts: string[] = [];
+for await (const part of draw.document.stringify('native')) {
+  parts.push(part);
+}
+const file = new File(parts, 'drawing.json', { type: 'application/json' });
+```
+
+The features are those there are when it starts, each as it is when its
+part is written. When the document changes meanwhile so that the file
+could not be loaded back (with `native`, a feature moved into a layer or
+a group created after it started, or a group moved to another layer), the
+iterator rejects with a `DrawError` with the code `invalidState`; write
+the file again. For a file of one state of the document, call
+`await draw.waitForWrites()` first and keep the document read-only with
+`draw.setReadOnly(true)` until the last part. See
+[saving and loading](save-load.md#a-large-document).
+
 ## Limits
 
 - A dataset cannot be edited. Copy a row into the document with

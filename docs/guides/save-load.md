@@ -92,6 +92,70 @@ writes them in the order given, with the same rules as `toGeoJSON()`;
 image by its ID, for example `(id) => store.getFile(id)`; without it, an
 image is written without its pixels.
 
+### A large document
+
+`toJSON()` and `toGeoJSON()` make the whole document at once: with
+100,000 features, the page stops while they and the text are made.
+`draw.document.stringify(format)` writes the same text a part at a time
+instead, with a pause between two parts for the page to draw and to take
+input. The parts joined are the text of
+`JSON.stringify(draw.document.toJSON())` (`native`) or of
+`JSON.stringify(draw.document.toGeoJSON())` (`geojson`):
+
+```ts
+const parts: string[] = [];
+for await (const part of draw.document.stringify('geojson')) {
+  parts.push(part);
+}
+const blob = new Blob(parts, { type: 'application/geo+json' });
+```
+
+- A part holds `featuresPerPart` features, 1,000 when it is left out
+  (`stringify('native', { featuresPerPart: 500 })`). The size of a part
+  is counted in features, not in time: for features of many vertices or
+  many images, give a smaller number
+- A format other than `native` and `geojson`, or a `featuresPerPart`
+  that is not a whole number of 1 or more, throws a `DrawError` with the
+  code `invalidInput` when `stringify` is called
+- Stop early with `return()` on the iterator (a `break` out of
+  `for await` does it)
+- The pause between two parts is the one of the bulk edits, so in a tab
+  that is not shown, where the browser slows its timers down, writing out
+  takes longer
+
+The document may change while it is written out. `stringify` writes the
+features there are when it starts, in their order then, each as it is
+when its part is written: a feature deleted before then is left out, and
+one created afterwards is not written. With `native`, the layers, their
+order and the groups are written as they were when it started. A feature
+that has moved since into a layer or a group created after it started, or
+whose group has moved to another layer, would make the whole file
+refused by a load, so `stringify` stops there: the iterator rejects with
+a `DrawError` with the code `invalidState`. Do not keep the parts written
+before it. With `geojson`, the `bbox` is that of the features as they
+were first read.
+
+When the file must hold one state of the document, wait for the writes
+under way and keep the document read-only while it is written:
+
+<!-- docs-check:
+declare function save(parts: string[]): void;
+-->
+
+```ts
+await draw.waitForWrites();
+draw.setReadOnly(true);
+try {
+  const parts: string[] = [];
+  for await (const part of draw.document.stringify('native')) {
+    parts.push(part);
+  }
+  save(parts);
+} finally {
+  draw.setReadOnly(false);
+}
+```
+
 ## Loading
 
 `draw.document.load(source, options?)` takes a `File` or a `Blob`, a JSON
