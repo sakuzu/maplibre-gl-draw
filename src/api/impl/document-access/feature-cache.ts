@@ -142,18 +142,30 @@ export function createFeatureCache(
    */
   let takenOut: Map<string, Feature> | null = null;
 
-  /** Makes and keeps the features of every row, just before a clear takes them out */
-  const keepTakenOut = (): void => {
+  /**
+   * Makes and keeps the features of every row, just before a clear takes them out. A feature an
+   * earlier clear of the same transaction kept keeps the values it had then.
+   *
+   * @returns What lets go of the features this call kept, for a clear that did not happen
+   */
+  const keepTakenOut = (): (() => void) => {
     const kept = takenOut ?? new Map<string, Feature>();
+    const added: string[] = [];
     for (const layer of store.listLayers()) {
       const cursor = tables.scan({ layerIds: [layer.id] });
       for (let refs = cursor.next(); refs !== null; refs = cursor.next()) {
         for (const feature of featuresOfRows(refs)) {
-          if (!kept.has(feature.id)) kept.set(feature.id, feature);
+          if (kept.has(feature.id)) continue;
+          kept.set(feature.id, feature);
+          added.push(feature.id);
         }
       }
     }
     takenOut = kept;
+    return () => {
+      for (const id of added) kept.delete(id);
+      if (takenOut === kept && kept.size === 0) takenOut = null;
+    };
   };
 
   /** Runs `fn` keeping the features made beyond the limit (see `DocumentPlaces.holdFeatures`) */

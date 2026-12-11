@@ -702,9 +702,15 @@ export function createDocumentWrites(
     writePendingPlaces();
     // The features it takes out are told one by one only while they are listened to: made now,
     // as a row written again in the same transaction holds its new values afterwards
-    if (notify.deletedFeatures()) cache.keepTakenOut();
+    const letGo = notify.deletedFeatures() ? cache.keepTakenOut() : undefined;
     notify.dropDocument();
-    storeEntry.clear();
+    try {
+      storeEntry.clear();
+    } catch (error) {
+      // A clear the Store refused by throwing took nothing out
+      letGo?.();
+      throw error;
+    }
     cache.forgetAll();
     placesWritten();
     storeEntry.clearMarks();

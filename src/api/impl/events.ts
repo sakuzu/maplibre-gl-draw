@@ -473,12 +473,17 @@ function emitResourceEvents(
   }
   if (!reset) tellDeleted();
 
+  // A reset tells the layers and groups it took out before those it writes again, as for features
+  const tellLayersDeleted = (): void => {
+    for (const layer of layers?.deleted ?? []) hub.emit('layer.deleted', { layer, source });
+  };
+  if (reset) tellLayersDeleted();
   for (const layer of layers?.created ?? []) hub.emit('layer.created', { layer, source });
   for (const { layer, previous } of layers?.updated ?? []) {
     // A change of the order of its items alone is told by the moves
     if (ownValuesChanged(layer, previous)) hub.emit('layer.updated', { layer, previous, source });
   }
-  for (const layer of layers?.deleted ?? []) hub.emit('layer.deleted', { layer, source });
+  if (!reset) tellLayersDeleted();
   if (layers?.orderChanged) {
     hub.emit('layer.reordered', {
       order: [...layers.orderChanged.order],
@@ -487,6 +492,10 @@ function emitResourceEvents(
     });
   }
 
+  const tellGroupsDeleted = (): void => {
+    for (const group of groups?.deleted ?? []) hub.emit('group.deleted', { group, source });
+  };
+  if (reset) tellGroupsDeleted();
   for (const group of groups?.created ?? []) hub.emit('group.created', { group, source });
   for (const { group, previous } of groups?.updated ?? []) {
     // A change of the order of its features alone is told by the moves
@@ -497,7 +506,7 @@ function emitResourceEvents(
       hub.emit('group.moved', { group: entry.group, from: entry.from, to: entry.to, source });
     }
   }
-  for (const group of groups?.deleted ?? []) hub.emit('group.deleted', { group, source });
+  if (!reset) tellGroupsDeleted();
 
   if (changes.metadata) {
     hub.emit('metadata.updated', {

@@ -8,7 +8,7 @@
  * - Every feature it took out is told as deleted, with the values it had before the transaction,
  *   and one written again is told as deleted and created, not as updated
  * - Every layer and group it took out is told as deleted, and one written again as deleted and
- *   created, not as updated
+ *   created, not as updated, the deleted ones first
  */
 
 import { describe, expect, it } from 'vitest';
@@ -51,8 +51,7 @@ function point(id: string, properties: Record<string, unknown>, groupId?: string
  * The layer over a built-in Store holding the layers `L` and `M`, the group `g` of `a` and the
  * points `a` and `b` in `L`, with the events of an instance followed
  */
-function document() {
-  const store: Store = createStore();
+function document(store: Store = createStore()) {
   const access = createDocumentAccess(store);
   access.createLayer(layer('L'));
   access.createLayer(layer('M'));
@@ -127,6 +126,52 @@ describe('a clear in a transaction of the instance that writes IDs again', () =>
     expect(told).toContain('group.deleted g');
     expect(access.getFeature('a')?.properties).toEqual({ n: 10 });
     expect(access.getFeature('b')).toBeUndefined();
+  });
+
+  it('tells the layers and groups it took out before those it wrote again', () => {
+    const { access, told } = document();
+    access.transact(() => {
+      access.clear();
+      access.createLayer(layer('L'));
+      access.createFeature(point('a', { n: 10 }));
+      access.createGroupInFrontOf(
+        { id: 'g', layerId: 'L', name: 'g', visible: true, locked: false } as Group,
+        'a',
+      );
+      access.moveFeatures(['a'], { kind: 'group', groupId: 'g' });
+    }, 'load');
+    // A listener that applies the events in the order they arrive keeps L and g
+    expect(told.filter((entry) => entry.startsWith('layer.'))).toEqual([
+      'layer.deleted L',
+      'layer.deleted M',
+      'layer.created L',
+    ]);
+    expect(told.filter((entry) => entry.startsWith('group.'))).toEqual([
+      'group.deleted g',
+      'group.created g',
+    ]);
+  });
+
+  it('tells the values a feature has at the clear, after an earlier clear the Store refused', () => {
+    const base = createStore();
+    let refuse = true;
+    const store: Store = {
+      ...base,
+      clear() {
+        if (refuse) throw new Error('refused');
+        return base.clear();
+      },
+    };
+    const { access, deleted } = document(store);
+    expect(() => access.transact(() => access.clear(), 'load')).toThrow('refused');
+    refuse = false;
+    access.transact(() => {
+      access.deleteFeature('a');
+      access.createFeature(point('a', { n: 5 }));
+    }, 'local');
+    deleted.length = 0;
+    access.transact(() => access.clear(), 'load');
+    expect(deleted.find((feature) => feature.id === 'a')?.properties).toEqual({ n: 5 });
   });
 
   it('tells the same as a clear written to the Store directly with the same writes', () => {
