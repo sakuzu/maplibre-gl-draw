@@ -409,7 +409,7 @@ export class TableMotion {
     return motion;
   }
 
-  /** The rows of a group written that wait for their chunks, with their sets (`TableWrittenRows`) */
+  /** The rows of a group written that wait for their chunks, with their sets */
   waitingIn(groupCache: GroupCache): ReadonlyMap<number, number> | undefined {
     return this.writes.waitingIn(groupCache);
   }

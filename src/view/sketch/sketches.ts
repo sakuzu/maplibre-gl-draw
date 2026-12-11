@@ -1198,7 +1198,7 @@ export class Sketches {
     return entry.named;
   }
 
-  /** Whether a sketch other than one names the row of a reference, its write not having written it */
+  /** Whether a sketch other than one names the row of a reference, its write not writing it */
   #namedByOther(entry: Entry, ref: number): boolean {
     return this.#entries.some(
       (other) => other !== entry && !other.written.has(ref) && this.#namedOf(other).has(ref),
