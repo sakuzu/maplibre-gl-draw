@@ -424,9 +424,20 @@ function emitResourceEvents(
       hub.emit('feature.deleted', { feature: feature as Feature, source, hasMoreParts });
     }
   };
-  // A change that replaces the whole document tells what it took out before what it writes
+  const tellLayersDeleted = (): void => {
+    for (const layer of layers?.deleted ?? []) hub.emit('layer.deleted', { layer, source });
+  };
+  const tellGroupsDeleted = (): void => {
+    for (const group of groups?.deleted ?? []) hub.emit('group.deleted', { group, source });
+  };
+  // A change that replaces the whole document tells everything it took out (features, layers and
+  // groups) before anything it writes, so that a listener deletes and then creates
   const reset = changes.reset === true;
-  if (reset) tellDeleted();
+  if (reset) {
+    tellDeleted();
+    tellLayersDeleted();
+    tellGroupsDeleted();
+  }
   if (hub.has('feature.created')) {
     for (const feature of features?.created ?? []) {
       made();
@@ -473,11 +484,6 @@ function emitResourceEvents(
   }
   if (!reset) tellDeleted();
 
-  // A reset tells the layers and groups it took out before those it writes again, as for features
-  const tellLayersDeleted = (): void => {
-    for (const layer of layers?.deleted ?? []) hub.emit('layer.deleted', { layer, source });
-  };
-  if (reset) tellLayersDeleted();
   for (const layer of layers?.created ?? []) hub.emit('layer.created', { layer, source });
   for (const { layer, previous } of layers?.updated ?? []) {
     // A change of the order of its items alone is told by the moves
@@ -492,10 +498,6 @@ function emitResourceEvents(
     });
   }
 
-  const tellGroupsDeleted = (): void => {
-    for (const group of groups?.deleted ?? []) hub.emit('group.deleted', { group, source });
-  };
-  if (reset) tellGroupsDeleted();
   for (const group of groups?.created ?? []) hub.emit('group.created', { group, source });
   for (const { group, previous } of groups?.updated ?? []) {
     // A change of the order of its features alone is told by the moves

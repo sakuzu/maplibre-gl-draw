@@ -230,11 +230,12 @@ The events of one transaction are emitted in this order.
 10. `hidden.changed`, `readOnly.changed`, then `interactionLock.changed`
 11. `document.changed`
 
-In a change with `reset`, what the change took out is told before what
-it wrote again: `feature.deleted` comes before `feature.created`,
-`layer.deleted` before `layer.created`, and `group.deleted` before
-`group.created`. A listener that applies the events in the order they
-arrive keeps what the replacement kept.
+In a change with `reset`, everything the change took out is told before
+anything it wrote: first `feature.deleted`, `layer.deleted` and
+`group.deleted`, then the other events in the order above. A listener
+that applies the events in the order they arrive, and keeps features
+under their layer or group, deletes first and then creates, so it keeps
+what the replacement kept.
 
 ## Sources
 

@@ -346,6 +346,83 @@ describe('what a replacement keeps', () => {
     expect(first.groups?.deleted?.map((group) => group.id)).toEqual(['g']);
   });
 
+  it('tells everything it takes out before anything it writes, so that a listener keeping features under their layer and group keeps them', async () => {
+    for (const format of ['geojson', 'native'] as const) {
+      const { draw } = instance();
+      if (format === 'geojson') {
+        draw.layers.create({ id: 'front', name: 'front' });
+        draw.features.create({
+          id: 'x',
+          type: 'Point',
+          layerId: 'front',
+          geometry: { type: 'Point', coordinates: [1, 1] },
+        });
+        draw.groups.create({ id: 'g', name: 'g', featureIds: ['x'] });
+      } else {
+        await settled(draw.document.load(nativeDocument(3)));
+      }
+      // The features of each layer and of each group, applied in the order the events arrive
+      const byLayer = new Map<string, Set<string>>();
+      const byGroup = new Map<string, Set<string>>();
+      const add = (map: Map<string, Set<string>>, key: string | undefined, id: string) => {
+        if (key === undefined) return;
+        if (!map.has(key)) map.set(key, new Set());
+        map.get(key)?.add(id);
+      };
+      for (const layer of draw.layers.list()) byLayer.set(layer.id, new Set());
+      for (const feature of draw.features.list()) {
+        add(byLayer, feature.layerId, feature.id);
+        add(byGroup, feature.groupId, feature.id);
+      }
+      draw.on('feature.created', ({ feature }) => {
+        add(byLayer, feature.layerId, feature.id);
+        add(byGroup, feature.groupId, feature.id);
+      });
+      draw.on('feature.deleted', ({ feature }) => {
+        byLayer.get(feature.layerId)?.delete(feature.id);
+        if (feature.groupId !== undefined) byGroup.get(feature.groupId)?.delete(feature.id);
+      });
+      draw.on('layer.created', ({ layer }) => {
+        if (!byLayer.has(layer.id)) byLayer.set(layer.id, new Set());
+      });
+      draw.on('layer.deleted', ({ layer }) => byLayer.delete(layer.id));
+      draw.on('group.created', ({ group }) => {
+        if (!byGroup.has(group.id)) byGroup.set(group.id, new Set());
+      });
+      draw.on('group.deleted', ({ group }) => byGroup.delete(group.id));
+      const source =
+        format === 'geojson'
+          ? {
+              type: 'FeatureCollection' as const,
+              features: [
+                {
+                  type: 'Feature' as const,
+                  id: 'a',
+                  properties: { 'maplibre-gl-draw:layerId': 'front' },
+                  geometry: { type: 'Point' as const, coordinates: [0, 0] },
+                },
+              ],
+            }
+          : nativeDocument(3);
+      await settled(draw.document.load(source, { mode: 'replace' }));
+      const sorted = (ids: Iterable<string>) => [...ids].sort();
+      expect(sorted(byLayer.keys())).toEqual(sorted(draw.layers.list().map((layer) => layer.id)));
+      for (const layer of draw.layers.list()) {
+        const there = draw.features.list().filter((feature) => feature.layerId === layer.id);
+        expect(sorted(byLayer.get(layer.id) ?? [])).toEqual(sorted(there.map((f) => f.id)));
+      }
+      for (const group of draw.groups.list()) {
+        const there = draw.features.list().filter((feature) => feature.groupId === group.id);
+        expect(sorted(byGroup.get(group.id) ?? [])).toEqual(sorted(there.map((f) => f.id)));
+      }
+      // The comparison compares something: a feature in a layer kept, and one in a group
+      expect(draw.features.list().some((feature) => feature.groupId !== undefined)).toBe(
+        format === 'native',
+      );
+      expect(byLayer.get(format === 'geojson' ? 'front' : 'n1')?.size).toBeGreaterThan(0);
+    }
+  });
+
   it('tells the layers it keeps deleted before created, so that a listener in order keeps them', async () => {
     const { draw } = instance();
     draw.layers.create({ id: 'front', name: 'front' });
@@ -578,6 +655,8 @@ describe('the document changing while a load is written', () => {
       const loading = draw.document.load(points(400, 'p', { 'maplibre-gl-draw:groupId': 'G' }));
       await vi.advanceTimersByTimeAsync(0);
       const before = new Set(draw.features.list().map((feature) => feature.id));
+      // The first part wrote loaded features, besides the seed, into the group they name
+      expect(before.size).toBeGreaterThan(1);
       expect(draw.features.list().filter((feature) => feature.groupId === 'G').length).toBe(
         before.size,
       );
