@@ -831,9 +831,11 @@ export async function prepareGeoJSON(
   //    feature that cannot be imported is skipped with its reason instead of rejecting the whole
   //    load. The features keep the IDs of the file; the collisions are resolved when they are
   //    written.
+  // A feature that names no layer is given none here: the layer it goes into is decided once,
+  // when the head is written, as the layer current then (no layer has the empty ID)
   const converted = await convertGeoJSONFeaturesSliced(
     data.features,
-    getCurrentLayerId(),
+    '',
     generateFeatureId,
     { flattenMulti: options?.flattenMulti, keepIds: true },
     slices,
@@ -916,7 +918,9 @@ export async function prepareGeoJSON(
       } else if (forcedLayerId !== undefined || groupId !== undefined) {
         target = current;
       }
-      for (const id of named) destinations.set(id, document.getLayer(id) ? id : current);
+      for (const id of named) {
+        destinations.set(id, id !== '' && document.getLayer(id) ? id : current);
+      }
     },
     targetLayerId: () => target,
     fileCount: files.length,

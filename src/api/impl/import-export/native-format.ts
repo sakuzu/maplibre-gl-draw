@@ -161,11 +161,13 @@ export async function prepareNative(
     head(document, writes) {
       for (const layer of layers) {
         const { items: _items, ...fields } = layer;
-        writes.note(
+        const applied = writes.note(
           document.getLayer(layer.id)
             ? document.updateLayer(layer.id, fields)
             : document.createLayer(fields),
         );
+        // Nothing more is written once the Store refused a write
+        if (!applied) return;
       }
       // The whole stacking order of the data, entries that are not layers included; a layer kept
       // that the data does not list goes to the back, where it stays
@@ -173,7 +175,7 @@ export async function prepareNative(
         .listLayers()
         .map((layer) => layer.id)
         .filter((id) => !listed.has(id));
-      writes.note(document.setLayerOrder([...kept, ...layerOrder]));
+      if (!writes.note(document.setLayerOrder([...kept, ...layerOrder]))) return;
       if (upgraded.metadata) writes.note(document.setMetadata(upgraded.metadata));
     },
     targetLayerId: () => undefined,

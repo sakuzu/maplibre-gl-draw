@@ -352,21 +352,25 @@ function loadWork(
   };
   let segment = 0;
 
+  /** Writes the head of the operation; nothing more once the Store refused a write */
   const writeHead = (): void => {
     if (keeper) {
       const kept = keeper.keeps(document);
-      writes.note(document.clear());
+      if (!writes.note(document.clear())) return;
       for (const { layer, options } of kept.layers) {
-        writes.note(document.createLayer(layer, options));
+        if (!writes.note(document.createLayer(layer, options))) return;
       }
-      if (kept.layerOrder) writes.note(document.setLayerOrder([...kept.layerOrder]));
+      if (kept.layerOrder && !writes.note(document.setLayerOrder([...kept.layerOrder]))) return;
       if (kept.metadata && Object.keys(kept.metadata).length > 0) {
-        writes.note(document.setMetadata(kept.metadata));
+        if (!writes.note(document.setMetadata(kept.metadata))) return;
       }
-      for (const file of kept.files) writes.note(document.createFile(file));
+      for (const file of kept.files) {
+        if (!writes.note(document.createFile(file))) return;
+      }
     }
-    prepared.forEach(({ load, layer, group }, i) => {
-      if (writesNothing(i)) return;
+    for (let i = 0; i < prepared.length; i++) {
+      const { load, layer, group } = prepared[i];
+      if (writesNothing(i)) continue;
       if (layer && writes.note(document.createLayer(layer.layer))) {
         load.tally.layerId = layer.layer.id;
         if (layer.index !== undefined) {
@@ -375,13 +379,16 @@ function loadWork(
           writes.note(document.setLayerOrder(order));
         }
       }
+      if (refused) return;
       load.head(document, writes);
+      if (refused) return;
       const layerId = load.targetLayerId();
       // No group is created when nothing is read, or the features are not written
       if (group && layerId !== undefined && load.featureCount > 0 && !writesNoFeatures(i)) {
-        if (writes.note(document.createGroup({ ...group, layerId }))) load.tally.groupId = group.id;
+        if (!writes.note(document.createGroup({ ...group, layerId }))) return;
+        load.tally.groupId = group.id;
       }
-    });
+    }
   };
 
   /**

@@ -166,6 +166,43 @@ function nativeDocument(count: number, metadata: Record<string, unknown> = {}): 
   } as unknown as DrawDocument;
 }
 
+/** A document of the library with the layer `n1` and `count` points, all in the group `g1` */
+function nativeGrouped(count: number): DrawDocument {
+  const ids = Array.from({ length: count }, (_, i) => `n${i}`);
+  return {
+    version: '4.0.0',
+    metadata: {},
+    layers: [{ id: 'n1', name: 'n1', visible: true, locked: false, opacity: 1, items: ['g1'] }],
+    layerOrder: ['n1'],
+    groups: [{ id: 'g1', layerId: 'n1', name: 'g', visible: true, locked: false, featureIds: ids }],
+    features: ids.map((id, i) => ({
+      id,
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [i * 0.001, 1] },
+      properties: {},
+      layerId: 'n1',
+      groupId: 'g1',
+      style: {},
+      visible: true,
+      locked: false,
+    })),
+    files: {},
+  } as unknown as DrawDocument;
+}
+
+/**
+ * Expects the features written after a group was deleted or moved to be outside every group, in
+ * the layer they were loaded into
+ */
+function expectWrittenOutside(draw: Draw, before: Set<string>, layerId: string, total: number) {
+  const after = draw.features.list().filter((feature) => !before.has(feature.id));
+  expect(after.length).toBe(total - before.size);
+  for (const feature of after) {
+    expect(feature.groupId).toBeUndefined();
+    expect(feature.layerId).toBe(layerId);
+  }
+}
+
 /** The changes of one operation */
 function ofOperation(changes: DocumentChange[], operationId: number): DocumentChange[] {
   return changes.filter((change) => change.operationId === operationId);
@@ -307,6 +344,22 @@ describe('what a replacement keeps', () => {
     expect(first.layers?.created?.map((layer) => layer.id)).toEqual(['default-layer']);
     expect(first.layers?.updated ?? []).toEqual([]);
     expect(first.groups?.deleted?.map((group) => group.id)).toEqual(['g']);
+  });
+
+  it('tells the layers it keeps deleted before created, so that a listener in order keeps them', async () => {
+    const { draw } = instance();
+    draw.layers.create({ id: 'front', name: 'front' });
+    const mirror = new Set(draw.layers.list().map((layer) => layer.id));
+    draw.on('layer.created', ({ layer }) => mirror.add(layer.id));
+    draw.on('layer.deleted', ({ layer }) => mirror.delete(layer.id));
+    await settled(draw.document.load(points(0), { mode: 'replace' }));
+    expect([...mirror].sort()).toEqual(['default-layer', 'front']);
+    expect(
+      draw.layers
+        .list()
+        .map((layer) => layer.id)
+        .sort(),
+    ).toEqual([...mirror].sort());
   });
 
   it('keeps the layers, their order, the metadata and the files for GeoJSON and an image', async () => {
@@ -455,6 +508,25 @@ describe('the document changing while a load is written', () => {
     expect(result?.skipped?.[0]).toEqual({ index: written, reason: 'layer deleted before write' });
   });
 
+  it('skips every feature left when every layer is deleted between the parts', async () => {
+    const { draw, base } = instance();
+    draw.layers.create({ id: 'other', name: 'other' });
+    const loading = draw.document.load(points(400));
+    await vi.advanceTimersByTimeAsync(0);
+    const written = draw.features.count();
+    expect(written).toBeGreaterThan(0);
+    base.transact(() => {
+      for (const layer of base.listLayers()) base.deleteLayer(layer.id);
+    }, 'remote');
+    const result = await settled(loading);
+    expect(result?.stopped).toBe(false);
+    expect(result?.featureIds.count()).toBe(written);
+    expect(result?.skipped?.length).toBe(400 - written);
+    expect(result?.skipped?.every((s) => s.reason === 'layer deleted before write')).toBe(true);
+    // Nothing is written into a layer of its own choosing
+    expect(draw.features.count()).toBe(0);
+  });
+
   it('writes the rest outside a group deleted or moved between the parts', async () => {
     for (const change of ['delete', 'move'] as const) {
       const { draw } = instance();
@@ -463,17 +535,59 @@ describe('the document changing while a load is written', () => {
       await vi.advanceTimersByTimeAsync(0);
       const written = draw.features.count();
       expect(written).toBeGreaterThan(0);
+      const before = new Set(draw.features.list().map((feature) => feature.id));
       if (change === 'delete') {
         draw.groups.delete('G');
       } else {
         draw.groups.move('G', { layerId: 'other' });
       }
       await settled(loading);
-      const inGroup = draw.features
-        .list()
-        .filter((feature) => feature.groupId === 'G' && feature.id.startsWith('p'));
-      expect(inGroup.length).toBeLessThanOrEqual(written);
-      expect(draw.features.count()).toBeGreaterThanOrEqual(400);
+      expectWrittenOutside(draw, before, 'default-layer', 400);
+    }
+  });
+
+  it('writes the rest outside a group of a document of the library deleted or moved between the parts', async () => {
+    for (const change of ['delete', 'move'] as const) {
+      const { draw } = instance();
+      const loading = draw.document.load(nativeGrouped(400));
+      await vi.advanceTimersByTimeAsync(0);
+      const before = new Set(draw.features.list().map((feature) => feature.id));
+      expect(before.size).toBeGreaterThan(0);
+      expect(before.size).toBeLessThan(400);
+      if (change === 'delete') {
+        draw.groups.delete('g1');
+      } else {
+        draw.layers.create({ id: 'other', name: 'other' });
+        draw.groups.move('g1', { layerId: 'other' });
+      }
+      await settled(loading);
+      expectWrittenOutside(draw, before, 'n1', 400);
+    }
+  });
+
+  it('writes the rest outside a group the features name, deleted or moved between the parts', async () => {
+    for (const change of ['delete', 'move'] as const) {
+      const { draw } = instance();
+      draw.layers.create({ id: 'other', name: 'other' });
+      draw.features.create({
+        id: 'seed',
+        type: 'Point',
+        geometry: { type: 'Point', coordinates: [1, 1] },
+      });
+      draw.groups.create({ id: 'G', name: 'G', featureIds: ['seed'] });
+      const loading = draw.document.load(points(400, 'p', { 'maplibre-gl-draw:groupId': 'G' }));
+      await vi.advanceTimersByTimeAsync(0);
+      const before = new Set(draw.features.list().map((feature) => feature.id));
+      expect(draw.features.list().filter((feature) => feature.groupId === 'G').length).toBe(
+        before.size,
+      );
+      if (change === 'delete') {
+        draw.groups.delete('G');
+      } else {
+        draw.groups.move('G', { layerId: 'other' });
+      }
+      await settled(loading);
+      expectWrittenOutside(draw, before, 'default-layer', 401);
     }
   });
 
@@ -487,6 +601,24 @@ describe('the document changing while a load is written', () => {
     await settled(loading);
     const layers = new Set(draw.features.list().map((feature) => feature.layerId));
     expect([...layers]).toEqual(['default-layer']);
+  });
+
+  it('writes the features that name no layer into the layer active when its head is written', async () => {
+    const { draw } = instance();
+    draw.layers.create({ id: 'second', name: 'second' });
+    draw.layers.setActive('default-layer');
+    const big = draw.document.load(points(400));
+    const small = draw.document.load(points(3, 'q'));
+    await vi.advanceTimersByTimeAsync(0);
+    // The small load is checked, and waits in the queue
+    draw.layers.setActive('second');
+    await settled(big);
+    await settled(small);
+    expect(['q0', 'q1', 'q2'].map((id) => draw.features.get(id)?.layerId)).toEqual([
+      'second',
+      'second',
+      'second',
+    ]);
   });
 
   it('refuses with alreadyExists when the ID of layer is taken during the check', async () => {
@@ -659,6 +791,35 @@ describe('loadMany with a replacement after the first item', () => {
         .sort(),
     ).toEqual(['b0', 'b1', 'c0', 'c1', 'c2', 'c3']);
     expect(loaded).toEqual(results);
+  });
+
+  it('writes the layer and the group of every item in the first part', async () => {
+    const { draw, changes } = instance();
+    const results = await settled(
+      draw.document.loadMany([
+        {
+          source: points(300, 'a'),
+          options: { layer: { id: 'LA', name: 'A' }, group: { id: 'GA', name: 'A' } },
+        },
+        {
+          source: points(300, 'b'),
+          options: { layer: { id: 'LB', name: 'B' }, group: { id: 'GB', name: 'B' } },
+        },
+      ]),
+    );
+    expect(results?.map((result) => [result.layerId, result.groupId])).toEqual([
+      ['LA', 'GA'],
+      ['LB', 'GB'],
+    ]);
+    expectOneOperation(changes, false);
+    expect(changes.length).toBeGreaterThan(2);
+    const [first] = changes;
+    expect(first.layers?.created?.map((layer) => layer.id)).toEqual(['LA', 'LB']);
+    expect(first.groups?.created?.map((group) => group.id)).toEqual(['GA', 'GB']);
+    for (const later of changes.slice(1)) {
+      expect(later.layers?.created ?? []).toEqual([]);
+      expect(later.groups?.created ?? []).toEqual([]);
+    }
   });
 
   it('writes nothing of the items before a later document of the library', async () => {

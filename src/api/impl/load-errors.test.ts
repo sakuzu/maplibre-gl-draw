@@ -42,14 +42,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** An instance over a Store whose creation of files can be refused, and what it told */
+/** An instance over a Store whose creation of files and layers can be refused, and what it told */
 function instance(options: { layers?: boolean } = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   const base = createStore();
   let refuseFiles = false;
+  let refuseLayers = false;
+  /** The files the load tried to create */
+  const fileCalls: string[] = [];
   const store: Store = {
     ...base,
-    createFile: (file) => (refuseFiles ? false : base.createFile(file)),
+    createFile: (file) => {
+      fileCalls.push(file.id);
+      return refuseFiles ? false : base.createFile(file);
+    },
+    createLayer: (layer, layerOptions) =>
+      refuseLayers ? false : base.createLayer(layer, layerOptions),
   };
   const engine = createEngine(
     createMapStub().map as unknown as Parameters<typeof createEngine>[0],
@@ -67,8 +75,12 @@ function instance(options: { layers?: boolean } = {}) {
     base,
     draw,
     told,
+    fileCalls,
     refuseFiles: () => {
       refuseFiles = true;
+    },
+    refuseLayers: () => {
+      refuseLayers = true;
     },
   };
 }
@@ -285,5 +297,57 @@ describe('a Store that refuses to create a file', () => {
     };
     const result = await settled(host.draw.document.load(data as never));
     expect(result).toMatchObject({ stopped: true, replaced: true });
+  });
+
+  it('writes nothing more of the head once it refuses a file a replacement keeps', async () => {
+    const host = instance();
+    for (const id of ['f1', 'f2']) {
+      host.base.createFile({ id, mimeType: 'image/png', dataURL: PNG });
+    }
+    host.refuseFiles();
+    const result = await settled(
+      host.draw.document.load(points(3), {
+        mode: 'replace',
+        layer: { id: 'L', name: 'L' },
+        group: { id: 'G', name: 'G' },
+      }),
+    );
+    expect(result).toMatchObject({ stopped: true, replaced: true });
+    expect(host.fileCalls).toEqual(['f1']);
+    expect(host.draw.layers.get('L')).toBeUndefined();
+    expect(host.draw.groups.get('G')).toBeUndefined();
+    expect(host.draw.features.count()).toBe(0);
+  });
+
+  it('writes nothing more of the head once it refuses the layer of the options', async () => {
+    const host = instance();
+    host.refuseLayers();
+    const result = await settled(
+      host.draw.document.load(points(3), {
+        layer: { id: 'L', name: 'L' },
+        group: { id: 'G', name: 'G' },
+      }),
+    );
+    expect(result).toBeNull();
+    expect(host.draw.groups.get('G')).toBeUndefined();
+    expect(host.draw.features.count()).toBe(0);
+  });
+
+  it('writes nothing more of the head once it refuses a layer of a document of the library', async () => {
+    const host = instance();
+    host.refuseLayers();
+    const data = {
+      ...nativeDocument(),
+      metadata: { title: 'from the file' },
+      layers: [
+        { id: 'default-layer', name: 'd', visible: true, locked: false, opacity: 1, items: [] },
+        ...nativeDocument().layers,
+      ],
+      layerOrder: ['default-layer', 'n1'],
+    };
+    const result = await settled(host.draw.document.load(data as never));
+    expect(result).toMatchObject({ stopped: true, replaced: true });
+    expect(host.draw.metadata.get().title).not.toBe('from the file');
+    expect(host.draw.features.count()).toBe(0);
   });
 });
