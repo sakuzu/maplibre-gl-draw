@@ -142,7 +142,7 @@ export interface BulkFrameRows {
   readonly revision: string;
   /**
    * The classification of the rows alone: given, the instances of a group read as placed are made
-   * again only when that group changed (`frameKeyOf`)
+   * again only when that group changed (`FrameKeys`)
    */
   readonly classification?: string;
   /**

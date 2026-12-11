@@ -7,10 +7,11 @@
  * points, the change and the frame drawn after it. The rows of the set keep the shape
  * the document holds in their chunks and the program of the rows moves them, so the rows the
  * Store reads, the objects made, the chunks built and the rows written in place do not grow with
- * the features of the layer.
+ * the features of the layer. Nor do the instances of the frames of the rows of a selection made
+ * again, nor the boxes of the sets framed in a color read again.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import {
   createCountedInstance,
@@ -20,6 +21,7 @@ import {
   WORK_SIZES,
   workDuring,
 } from '../../test-utils.js';
+import { BulkFramesRenderer } from '../ui/bulk-frames.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -123,5 +125,84 @@ describe(`${WORK_SCENES.dragFrame}: a change of the operation alone of a sketch 
     expectNotProportional((size) => moveWork(size).rowsWrittenInPlace, 'the rows written', {
       zero: true,
     });
+  });
+});
+
+/** What a change of the operation of the sketch did to the frames and to the boxes of the sets */
+interface FrameWork {
+  /** The instances of the frames of the rows made again */
+  instancesBuilt: number;
+  /** The whole boxes of the sets read again */
+  readings: number;
+  /** Whether the frames of the rows of the selection were drawn */
+  framed: boolean;
+}
+
+const framesMeasured = new Map<number, FrameWork>();
+
+/**
+ * The frames of the selection and the boxes of the sets at a change of the operation alone of a
+ * sketch of the select mode that moves the layer of `size` points, the layer selected and every
+ * point in a set framed in a color
+ */
+function frameWork(size: number): FrameWork {
+  const known = framesMeasured.get(size);
+  if (known) return known;
+  const instance = createCountedInstance();
+  instances.push(instance);
+  const { draw, engine } = instance;
+  const ids = (draw.features.createMany(gridPoints(size)) ?? []).map((f) => f.id);
+  const layerIds = [draw.layers.list()[0].id];
+  draw.highlights.set({ id: 'all', target: ids, color: '#ff0000' });
+  const draws = vi.spyOn(BulkFramesRenderer.prototype, 'drawGroups');
+  draw.selection.set('layer', layerIds);
+  settle(instance);
+  const put = (x: number): void => {
+    engine.sketches.put({
+      id: `${DRAW_PROPERTY_PREFIX}move`,
+      edit: {
+        kind: 'transform',
+        target: { layerIds },
+        operation: { kind: 'translate', from: [0, 0], to: [x, 0] },
+      },
+    });
+  };
+  put(0.1);
+  settle(instance);
+  const renderer = draws.mock.contexts.at(-1) as BulkFramesRenderer | undefined;
+  const boxes = engine.customLayer.getSetBoxes();
+  if (!boxes) throw new Error('the instance has no sets');
+  const built = renderer?.instancesBuilt ?? 0;
+  const readings = boxes.readings.get('all') ?? 0;
+  put(0.2);
+  instance.map.render();
+  // The box of the set is read where it is drawn and asked for
+  draw.highlights.getBox('all');
+  const result = {
+    instancesBuilt: (renderer?.instancesBuilt ?? 0) - built,
+    readings: (boxes.readings.get('all') ?? 0) - readings,
+    framed: renderer !== undefined && built > 0,
+  };
+  draws.mockRestore();
+  framesMeasured.set(size, result);
+  return result;
+}
+
+describe(`${WORK_SCENES.dragFrame}: the frames and the boxes of the sets at a change of the operation alone`, () => {
+  it('draws the frames of the rows for the selection of the large layer', () => {
+    expect(frameWork(WORK_SIZES.large).framed).toBe(true);
+  });
+
+  it('makes no instance of the frames again', () => {
+    expectNotProportional((size) => frameWork(size).instancesBuilt, 'the instances made', {
+      zero: true,
+    });
+  });
+
+  it('reads no box of a set again', () => {
+    expectNotProportional((size) => frameWork(size).readings, 'the boxes read', { zero: true });
+    // A reading reads every row of the set: one is as many rows as the set has
+    expect(frameWork(WORK_SIZES.small).readings).toBe(0);
+    expect(frameWork(WORK_SIZES.large).readings).toBe(0);
   });
 });
