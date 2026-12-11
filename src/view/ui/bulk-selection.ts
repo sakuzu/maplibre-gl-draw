@@ -340,12 +340,27 @@ export class SelectedRows {
     return has;
   }
 
-  /** Forgets what was read */
-  clear(): void {
+  /** The rows whose boxes the reading held keeps (`SetRowBoxes`), counted for the tests */
+  get boxesKept(): number {
+    let rows = 0;
+    for (const boxes of this.#read?.follows?.boxes ?? []) rows += boxes?.size ?? 0;
+    return rows;
+  }
+
+  /**
+   * Forgets the reading held, with the boxes of the rows it kept, and the rows of the IDs selected
+   * (a frame where the selection is not of many features): it is read again when many are
+   */
+  release(): void {
     this.#member = null;
-    this.#count = null;
     this.#read = null;
     this.#moved = null;
+  }
+
+  /** Forgets what was read */
+  clear(): void {
+    this.release();
+    this.#count = null;
   }
 
   #same(key: ReadKey, store: DocumentAccess, selection: Selection, rows: ManySelectionRows) {

@@ -290,6 +290,8 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // A selection of many features is drawn from its rows: the frames of its rows on the GPU, and
   // the frame of all of them with its handles from what is read of the rows selected
   const many = f.manySelected ? manySelectionOf(deps, f, f.manySelected) : null;
+  // A reading of many features held (the boxes of its rows kept under a write) goes once fewer are
+  if (!f.manySelected) r.bulkFramesRenderer.selection.release();
   // The frames of the sets framed in a color: of their rows on the GPU, of the features drawn one
   // at a time from those features, up to the number the sets hold over every set
   const sets = setFramesOf(deps, f, many);
