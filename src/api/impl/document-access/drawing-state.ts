@@ -41,6 +41,7 @@ export function createDrawingState(merge: (change: StoreChange) => void) {
             startPoint: [...box.startPoint],
             endPoint: [...box.endPoint],
             previousSelection: [...box.previousSelection],
+            ...(box.previousIds && { previousIds: box.previousIds }),
           }
         : null;
       merge({ uiStateChanged: true });

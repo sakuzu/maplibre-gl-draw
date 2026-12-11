@@ -128,7 +128,7 @@ export function handleEscapeShortcut(context: EngineModeContext): void {
     if (boxSelection.previousSelection.length === 0) {
       store.setSelection(null, []);
     } else {
-      store.setSelection('feature', boxSelection.previousSelection);
+      store.setSelection('feature', boxSelection.previousIds ?? boxSelection.previousSelection);
     }
     store.setBoxSelection(null);
     map.dragPan.enable();

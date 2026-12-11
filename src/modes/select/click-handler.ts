@@ -242,7 +242,9 @@ function handleFeatureClick(
 
 /**
  * Toggling the selection with Shift+click: the features selected with the feature added at the
- * end, or without it when it is selected, read from the set without an array of its IDs
+ * end, or without it when it is selected, read from the set without an array of its IDs. A set of
+ * rows the layer made is changed as it is, so that it keeps its rows a replacement written in
+ * parts takes out and writes back
  */
 function toggleSelection(
   store: EngineModeContext['store'],
@@ -251,6 +253,11 @@ function toggleSelection(
 ): IdSet {
   const current = selection.type === 'feature' ? selection.ids : null;
   const selected = current?.has(featureId) === true;
+  if (current && store.rowMembershipOf(current) !== null) {
+    const clicked = store.featureSetOf([featureId]);
+    if (selected) return store.featureSetWithoutRows(current, clicked);
+    return store.featureSetWithRows(current, store.rowsOfFeatureSet(clicked));
+  }
   return store.featureSetOf(
     (function* () {
       if (current) {

@@ -13,21 +13,29 @@
  * - A replacement in one transaction lets go at once, as before
  * - A deletion written to the Store directly in parts, without `reset`, leaves the state of this
  *   client part by part, as before
- * - An operation that is left open ends at a change with `reset` of another operation,
- *   letting go of what it did not write again, and when the instance is destroyed
- *   (`releaseOpenOperations`); the deletions the parts of an operation of the instance noted end
- *   at a change with `reset` of another operation as well
+ * - An operation that is left open ends at a change with `reset` of another operation, which drops
+ *   its mark without letting go of anything: what no part wrote again is let go of at the end of
+ *   that replacement when it is written in parts, or at once when it is one transaction; an
+ *   operation left open ends as well when the instance is destroyed (`releaseOpenOperations`), and
+ *   the deletions the parts of an operation of the instance noted end at a change with `reset` of
+ *   another operation as well
+ * - Shift and a click, and a box selection cancelled, between the parts change the selection as it
+ *   is held, the features a part took out included
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DragNormalizedEvent } from '../../dispatcher/types.js';
+import type { EngineModeContext } from '../../modes/handler.js';
+import { handleEscapeShortcut } from '../../modes/select/shortcut-handler.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
-import { createMapStub, rowWrites } from '../../test-utils.js';
+import { createMapStub, createSyntheticInput, rowWrites } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { Feature, Layer } from '../model.js';
 import { createDrawOnEngine } from './create-draw.js';
 import { createDocumentAccess } from './document-access.js';
+import type { Engine } from './engine.js';
 import { createEngine } from './engine.js';
 
 const draws: Draw[] = [];
@@ -52,10 +60,15 @@ function layer(id: string): Layer {
 
 /** A point of the layer `L` */
 function point(id: string): Feature {
+  return pointAt(id, [0.5, 0.5]);
+}
+
+/** A point of the layer `L`, at the place given */
+function pointAt(id: string, at: [number, number]): Feature {
   return {
     id,
     type: 'Point',
-    geometry: { type: 'Point', coordinates: [0.5, 0.5] },
+    geometry: { type: 'Point', coordinates: at },
     properties: {},
     layerId: 'L',
     groupId: undefined,
@@ -97,7 +110,7 @@ function instance(features: readonly Feature[] = ['a', 'b'].map(point)) {
   engine.enterDefaultMode();
   draws.push(draw);
   store.transact(() => writeAgain(store, features), 'remote');
-  return { store, draw, document: engine.context.store };
+  return { store, draw, engine, document: engine.context.store };
 }
 
 /** The layer over a built-in Store that holds the layer `L` and the points `a` and `b` */
@@ -111,6 +124,26 @@ function layerOverStore() {
 /** One part of an operation, written to the Store directly */
 function part(store: Store, operationId: number, more: boolean, fn: () => void = () => {}): void {
   store.transact(fn, 'remote', { operationId, hasMoreParts: more });
+}
+
+/** A Shift-drag event at a position, of a drag that starts at `from`, through the input router */
+function shiftDrag(
+  engine: Engine,
+  type: DragNormalizedEvent['type'],
+  from: [number, number],
+  lngLat: [number, number],
+): void {
+  const point = engine.map.project(lngLat);
+  const start = engine.map.project(from);
+  engine.inputRouter.dispatch({
+    type,
+    point: { x: point.x, y: point.y },
+    lngLat: { lng: lngLat[0], lat: lngLat[1] },
+    originalEvent: {} as MouseEvent,
+    modifiers: { shift: true, ctrl: false, alt: false, meta: false },
+    dragStartPoint: { x: start.x, y: start.y },
+    dragStartLngLat: { lng: from[0], lat: from[1] },
+  });
 }
 
 /** The state of this client the tests hold IDs in */
@@ -247,6 +280,71 @@ describe('a replacement of the whole document written in parts to the Store', ()
       expect(held(document)).toEqual(['a']);
     },
   );
+});
+
+describe('a selection made with the pointer between the parts of a replacement', () => {
+  /** An instance with `a` and `b` selected, after the first part of a replacement writes `c` */
+  function betweenParts() {
+    const made = instance([point('a'), point('b'), pointAt('c', [1.5, 1.5])]);
+    made.draw.selection.set('feature', ['a', 'b']);
+    const operationId = made.store.newOperationId();
+    part(made.store, operationId, true, () => {
+      made.store.clear();
+      writeAgain(made.store, [pointAt('c', [1.5, 1.5])]);
+    });
+    const end = () =>
+      part(made.store, operationId, false, () => writeAgain(made.store, [point('a'), point('b')]));
+    return { ...made, end };
+  }
+
+  it('adds with Shift and a click to what is held', () => {
+    const { draw, engine, end } = betweenParts();
+    createSyntheticInput(engine).click([1.5, 1.5], { modifiers: { shift: true } });
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b', 'c']);
+    end();
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('takes out with Shift and a click only what is clicked', () => {
+    const { draw, engine, end } = betweenParts();
+    const input = createSyntheticInput(engine);
+    input.click([1.5, 1.5], { modifiers: { shift: true } });
+    input.click([1.5, 1.5], { modifiers: { shift: true } });
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+    end();
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+  });
+
+  it('gives back what is held when a box selection is cancelled with Escape', () => {
+    const { draw, engine, end } = betweenParts();
+    shiftDrag(engine, 'dragstart', [2, 2], [2, 2]);
+    shiftDrag(engine, 'dragmove', [2, 2], [1, 1]);
+    createSyntheticInput(engine).key('Escape');
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+    end();
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+  });
+
+  it('gives back what is held when the Escape shortcut cancels a box selection', () => {
+    const { draw, engine, document, end } = betweenParts();
+    shiftDrag(engine, 'dragstart', [2, 2], [2, 2]);
+    shiftDrag(engine, 'dragmove', [2, 2], [1, 1]);
+    // The handler of the shortcut, called as the mode calls it, with what it reads
+    handleEscapeShortcut({ store: document, map: engine.map } as unknown as EngineModeContext);
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+    end();
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+  });
+
+  it('gives back what is held when a box selection is cancelled', () => {
+    const { draw, engine, end } = betweenParts();
+    shiftDrag(engine, 'dragstart', [2, 2], [2, 2]);
+    shiftDrag(engine, 'dragmove', [2, 2], [1, 1]);
+    shiftDrag(engine, 'dragcancel', [2, 2], [1, 1]);
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+    end();
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+  });
 });
 
 describe('a deletion written in parts to the Store without reset', () => {
@@ -467,4 +565,20 @@ describe('another write between the parts of a replacement', () => {
       expect(changes).toHaveBeenCalledTimes(told);
     },
   );
+});
+
+describe('an item hidden between the parts of a replacement', () => {
+  it('leaves the selection, the rows a part took out and the others kept in their order', () => {
+    const { store, draw } = instance(['a', 'b', 'c', 'd'].map(point));
+    draw.selection.set('feature', ['a', 'b', 'c', 'd']);
+    const operationId = store.newOperationId();
+    part(store, operationId, true, () => {
+      store.clear();
+      writeAgain(store, [point('c'), point('d')]);
+    });
+    draw.hidden.add('d');
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b', 'c']);
+    part(store, operationId, false, () => writeAgain(store, [point('a'), point('b')]));
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b', 'c']);
+  });
 });

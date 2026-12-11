@@ -219,6 +219,11 @@ export class RowIdSet implements IdSet {
     return bytes;
   }
 
+  /** Whether the set copied the ID of a row deleted since it was given */
+  get holdsCopies(): boolean {
+    return this.#copied.size > 0;
+  }
+
   /** The IDs of the rows of the set deleted since it was given, which it copied */
   copiedIds(): string[] {
     return [...this.#copied.values()];

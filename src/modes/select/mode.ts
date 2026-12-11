@@ -304,10 +304,13 @@ export class SelectMode implements EngineModeHandler {
     if (event.modifiers.shift) {
       const geoLngLat = map.unproject([dragStartPoint.x, dragStartPoint.y]);
       const startPoint: Coordinate = [geoLngLat.lng, geoLngLat.lat];
+      const selection = store.getSelection();
       store.setBoxSelection({
         startPoint,
         endPoint: startPoint,
         previousSelection: [...selectedIds.iterate()],
+        // A feature selection as its set, restored as it is on cancel
+        ...(selection.type === 'feature' && { previousIds: selection.ids }),
       });
       map.dragPan.disable();
       map.triggerRepaint();
@@ -481,7 +484,10 @@ export class SelectMode implements EngineModeHandler {
       if (boxSelection.previousSelection.length === 0) {
         store.setSelection(null, []);
       } else {
-        store.setSelection('feature', [...boxSelection.previousSelection]);
+        store.setSelection(
+          'feature',
+          boxSelection.previousIds ?? [...boxSelection.previousSelection],
+        );
       }
       store.setBoxSelection(null);
     }
