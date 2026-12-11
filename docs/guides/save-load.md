@@ -451,11 +451,12 @@ const owned = createDraw(map, { generateId, acceptsId: (id) => mine.has(id) });
 console.log(owned.features.count());
 ```
 
-Give a function that takes only the IDs the application owns. An ID of
-another document or another writer can have the same form as yours, and
-an ID your `generateId` may make later must not be taken now: when it is,
-the generator can return an ID the document already has, and its promise
-to be unique is broken. The ID of the `default-layer`, the entries of the
+Give a function that takes only the IDs the application made for this
+document. An ID that comes from elsewhere, such as one of another
+document, can have the same form as yours. An ID your `generateId` may
+make later must not be taken now either: when it is, the generator can
+return an ID the document already has, and its promise to be unique is
+broken. The ID of the `default-layer`, the entries of the
 stacking order that are not layers, the IDs the library makes,
 `features.restore` and the writes to the Store directly are not asked.
 `layers.create` takes the ID of a layer of the instance that a change

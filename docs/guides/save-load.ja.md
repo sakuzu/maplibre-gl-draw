@@ -444,10 +444,10 @@ const owned = createDraw(map, { generateId, acceptsId: (id) => mine.has(id) });
 console.log(owned.features.count());
 ```
 
-アプリケーションが持ち主である ID だけを受ける関数を渡してください。
-ほかの文書やほかの書き手の ID も、自分の ID と同じ形をしていることが
-あります。また、自分の `generateId` が後で作りうる ID を今受けては
-いけません。受けると、`generateId` が文書にすでにある ID を返すことが
+アプリケーションがこの文書のために作った ID だけを受ける関数を渡して
+ください。ほかの文書の ID のように、よそから来た ID も、自分の ID と
+同じ形をしていることがあります。また、自分の `generateId` が後で
+作りうる ID を今受けてはいけません。受けると、`generateId` が文書にすでにある ID を返すことが
 あり、一意である約束が崩れます。`default-layer` の ID、重ね順の
 レイヤーでない項目、ライブラリーが作る ID、`features.restore`、Store に
 直に書いた変更は問いません。`layers.create` は、このインスタンスが持って
