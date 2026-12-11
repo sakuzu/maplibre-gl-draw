@@ -472,6 +472,12 @@ function transformScenes(): Scene[] {
 const ZOOM_FRAMES = 60;
 const ZOOM_STEP = 0.02;
 
+/** The margin of the box of a selection, and the distance of its rotate handle (CSS px, defaults) */
+const BOX_MARGIN = 10;
+const ROTATE_HANDLE_DISTANCE = 10;
+/** The angle the pointer turns by about the middle of the box in a move of a turn (degrees) */
+const TURN_STEP_DEG = 3;
+
 /** The ID of the sketch the pan with a sketch adds */
 const PAN_SKETCH_ID = 'bench-pan';
 
@@ -499,6 +505,46 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
   const middleOf = (ctx: SceneContext): [number, number] => {
     const canvas = ctx.map.getCanvas();
     return [canvas.clientWidth / 2, canvas.clientHeight / 2];
+  };
+  /**
+   * Presses a handle of the box of the layer selected, moves the pointer to `to` in steps (one per
+   * frame) and lets go, timed until the writes are done; notes the kind of the operation of the
+   * drag before the release (it tells the handle was hit)
+   */
+  const dragHandle = async (
+    ctx: SceneContext,
+    from: readonly [number, number],
+    to: (step: number) => readonly [number, number],
+  ): Promise<void> => {
+    const { map, draw } = ctx;
+    ctx.markChanged();
+    ctx.note('selected', draw.selection.get().ids.count());
+    ctx.input(() => mouse(map, 'mousedown', from[0], from[1], { pressed: true }));
+    await ctx.frame();
+    let last = from;
+    for (let step = 1; step <= DRAG_MOVES && !ctx.expired(); step++) {
+      const [x, y] = to(step);
+      last = [x, y];
+      ctx.input(() => mouse(map, 'mousemove', x, y, { pressed: true }));
+      await ctx.frame();
+    }
+    const edit = draw.sketches.list().find((sketch) => sketch.edit.kind === 'transform')?.edit;
+    ctx.note('operation', edit?.kind === 'transform' ? edit.operation.kind : 'none');
+    const started = performance.now();
+    await ctx.inputAsync(async () => {
+      mouse(map, 'mouseup', last[0], last[1], { pressed: false });
+      await draw.waitForWrites();
+    });
+    ctx.note('writtenMs', Math.round(performance.now() - started));
+    await ctx.settle();
+  };
+  /** The box of the layer selected on the screen: west, north, east and south (CSS px) */
+  const screenBox = (ctx: SceneContext): [number, number, number, number] => {
+    const box = ctx.draw.selection.getBBox();
+    if (!box) throw new Error('nothing is selected');
+    const northWest = ctx.map.project([box[0], box[3]]);
+    const southEast = ctx.map.project([box[2], box[1]]);
+    return [northWest.x, northWest.y, southEast.x, southEast.y];
   };
   const drags = [
     scene({
@@ -562,6 +608,44 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
         ctx.note('writtenMs', Math.round(performance.now() - started));
         ctx.note('selected', ctx.draw.selection.get().ids.count());
         await ctx.settle();
+      },
+    }),
+    scene({
+      name: 'rotateLayer',
+      label:
+        'Turn the layer selected by its rotate handle, a move per frame, and let go with it ' +
+        'selected, timed until the writes are done',
+      prepare,
+      async run(ctx) {
+        const { map } = ctx;
+        const [west, north, east, south] = screenBox(ctx);
+        const middle = [(west + east) / 2, (north + south) / 2];
+        // The handle: above the middle of the top of the box with its margin, by its distance in
+        // the degrees of a tile of 256 px (as the select mode places it)
+        const top = map.unproject([middle[0], north - BOX_MARGIN]);
+        const lat = top.lat + (ROTATE_HANDLE_DISTANCE * 360) / (256 * 2 ** map.getZoom());
+        const radius = middle[1] - map.project([top.lng, lat]).y;
+        const at = (step: number): [number, number] => {
+          const angle = (step * TURN_STEP_DEG * Math.PI) / 180;
+          return [middle[0] + radius * Math.sin(angle), middle[1] - radius * Math.cos(angle)];
+        };
+        await dragHandle(ctx, at(0), at);
+      },
+    }),
+    scene({
+      name: 'scaleLayer',
+      label:
+        'Scale the layer selected by its south-east handle, a move per frame, and let go with it ' +
+        'selected, timed until the writes are done',
+      prepare,
+      async run(ctx) {
+        const [, , east, south] = screenBox(ctx);
+        // The handle: the south-east corner of the box with its margin
+        const at = (step: number): [number, number] => [
+          east + BOX_MARGIN + DRAG_STEP_PX * step,
+          south + BOX_MARGIN + DRAG_STEP_PX * step,
+        ];
+        await dragHandle(ctx, at(0), at);
       },
     }),
   ];

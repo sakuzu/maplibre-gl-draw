@@ -106,6 +106,8 @@ first part and is stopped at the next.
 | `dragLayer` | Drags the layer selected, a move a frame |
 | `pressLayer` | Presses on the layer selected and starts a drag |
 | `releaseKept` | Drags the layer selected and lets go with it selected |
+| `rotateLayer` | Turns the layer selected by its rotate handle, kept selected |
+| `scaleLayer` | Scales the layer selected by a corner handle, kept selected |
 | `translateAll` | Moves every feature selected 100 m east (`translate`) |
 | `rotateAll` | Turns every feature selected 90 degrees (`rotate`) |
 | `scaleAll` | Scales every feature selected by 2 (`scale`) |

@@ -54,6 +54,8 @@ describe('the scenes', () => {
       'dragLayer',
       'pressLayer',
       'releaseKept',
+      'rotateLayer',
+      'scaleLayer',
       'translateAll',
       'rotateAll',
       'scaleAll',
