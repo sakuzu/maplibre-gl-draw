@@ -459,6 +459,10 @@ return an ID the document already has, and its promise to be unique is
 broken. The ID of the `default-layer`, the entries of the
 stacking order that are not layers, the IDs the library makes,
 `features.restore` and the writes to the Store directly are not asked.
+Whatever `acceptsId` says, a document of the library that replaces the
+document gives one of its layers a new ID when the document has a layer
+with that ID whose positions have three values or more, the
+`default-layer` included, which the layer of the file then replaces.
 `layers.create` takes the ID of a layer of the instance that a change
 deleted without asking, so that the layer can be created again before
 `features.restore` brings its features back. The option is given only
