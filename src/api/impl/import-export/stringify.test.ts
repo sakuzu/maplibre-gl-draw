@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../../../store/built-in/create-store.js';
 import type { InstanceDocument } from '../../../store/document-access.js';
 import type { Feature, Layer } from '../../../store/types.js';
-import { createResourceDeps, expectNotProportional, WORK_SIZES } from '../../../test-utils.js';
+import { compareWork, countsOf, createResourceDeps, WORK_SIZES } from '../../../test-utils.js';
 import type { DocumentResource } from '../../document.js';
 import { DrawError } from '../../errors.js';
 import { createBulkEdits } from '../bulk-edits.js';
@@ -60,7 +60,7 @@ function instance() {
   const edits = createBulkEdits(store, rows, { schedule: (fn) => tasks.push(fn) });
   const deps = createResourceDeps(store);
   const document = createDocument(deps, { edits });
-  return { store, edits, tasks, document, groups: createGroups(deps) };
+  return { rows, store, edits, tasks, document, groups: createGroups(deps) };
 }
 
 type Instance = ReturnType<typeof instance>;
@@ -312,6 +312,44 @@ describe('the features written', () => {
       expect(second).toBe(true);
     },
   );
+
+  it('of geojson come in a task after the last features of the first reading', async () => {
+    const parts = instance();
+    parts.store.createLayer(layer('l1'));
+    addPoints(parts.store, 4);
+    const text = parts.document.stringify('geojson', { featuresPerPart: 3 });
+    let came = false;
+    const first = text.next().then((result) => {
+      came = true;
+      return result;
+    });
+    // A task after the first 3 features read, then one after the fourth, before the first part
+    for (let i = 0; i < 2; i++) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(came).toBe(false);
+      expect(parts.tasks).toHaveLength(1);
+      parts.tasks.shift()?.();
+    }
+    expect((await first).done).toBe(false);
+    expect(parts.tasks).toHaveLength(0);
+  });
+
+  it('of geojson are those there are when it starts, the first reading cut by tasks', async () => {
+    const parts = instance();
+    parts.store.createLayer(layer('l1'));
+    addPoints(parts.store, 6);
+    const text = parts.document.stringify('geojson', { featuresPerPart: 2 });
+    const first = text.next();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    // The first reading has read p0 and p1 and waits for its task
+    expect(parts.tasks).toHaveLength(1);
+    parts.store.deleteFeature('p1');
+    parts.store.deleteFeature('p4');
+    parts.store.createFeature(feature('created'));
+    const written = [(await settled(parts.tasks, first)).value, ...(await partsOf(parts, text))];
+    const data = JSON.parse(written.join(''));
+    expect(data.features.map((f: { id: string }) => f.id)).toEqual(['p0', 'p2', 'p3', 'p5']);
+  });
 });
 
 describe('the wrong format or options', () => {
@@ -425,21 +463,28 @@ describe('native, when the document changes', () => {
 
   const invalidState = { name: 'DrawError', code: 'invalidState' };
 
-  it('stops at a feature moved to a layer created after it started', async () => {
-    const parts = await started();
-    parts.store.createLayer(layer('new'));
-    parts.store.updateFeature('p0', { layerId: 'new' });
-    await expect(partsOf(parts, parts.text)).rejects.toMatchObject(invalidState);
-  });
+  // p0 is the first feature, read again when it is reached; p2 comes from the iterator
+  it.each(['p0', 'p2'])(
+    'stops at a feature moved to a layer created after it started (%s)',
+    async (id) => {
+      const parts = await started();
+      parts.store.createLayer(layer('new'));
+      parts.store.updateFeature(id, { layerId: 'new' });
+      await expect(partsOf(parts, parts.text)).rejects.toMatchObject(invalidState);
+    },
+  );
 
-  it('stops at a feature put in a group created after it started', async () => {
-    const parts = await started();
-    parts.store.createGroupWith(
-      { id: 'new', layerId: 'l1', name: 'new', visible: true, locked: false },
-      ['p0'],
-    );
-    await expect(partsOf(parts, parts.text)).rejects.toMatchObject(invalidState);
-  });
+  it.each(['p0', 'p2'])(
+    'stops at a feature put in a group created after it started (%s)',
+    async (id) => {
+      const parts = await started();
+      parts.store.createGroupWith(
+        { id: 'new', layerId: 'l1', name: 'new', visible: true, locked: false },
+        [id],
+      );
+      await expect(partsOf(parts, parts.text)).rejects.toMatchObject(invalidState);
+    },
+  );
 
   it('stops at a feature of a group moved to another layer', async () => {
     const parts = await started();
@@ -464,6 +509,15 @@ describe('native, when the document changes', () => {
 });
 
 describe('the largest part', () => {
+  /** Throws unless the amount at 100,000 features is less than twice the one at 10,000 */
+  const expectNotProportionalAt = (small: number, large: number, what: string): void => {
+    const { ratio } = compareWork((size) => (size === WORK_SIZES.small ? small : large));
+    expect(
+      ratio,
+      `${what} grows with the number of features: ${small} at 10,000, ${large} at 100,000`,
+    ).toBeLessThan(2);
+  };
+
   it('holds no more features with ten times the features', { timeout: 120_000 }, async () => {
     for (const format of ['native', 'geojson'] as const) {
       const largest = async (size: number): Promise<number> => {
@@ -473,11 +527,58 @@ describe('the largest part', () => {
         const written = await partsOf(parts, parts.document.stringify(format));
         return Math.max(...written.map((part) => occurrences(part, FEATURE_MARK[format])));
       };
-      const small = await largest(10_000);
-      const large = await largest(100_000);
-      expectNotProportional(
-        (size) => (size === WORK_SIZES.small ? small : large),
-        `the features of a part of ${format} (10,000 and 100,000 features)`,
+      expectNotProportionalAt(
+        await largest(10_000),
+        await largest(100_000),
+        `the features of a part of ${format}`,
+      );
+    }
+  });
+
+  it('does no more work in a task with ten times the features', { timeout: 120_000 }, async () => {
+    for (const format of ['native', 'geojson'] as const) {
+      /**
+       * The most rows read and objects made, as the Store counts them, in one task (with the
+       * microtasks it runs), after the first: the first copies the items and starts the reading of
+       * the features, in proportion to them (6.10)
+       */
+      const largest = async (size: number): Promise<number> => {
+        const parts = instance();
+        parts.store.createLayer(layer('l1'));
+        addPoints(parts.store, size);
+        const counts = countsOf(parts.rows);
+        const amount = (): number => counts.rowsTouched + counts.objectsCreated;
+        let mark = amount();
+        let first = true;
+        let most = 0;
+        /** Ends a task: what it did since the last one */
+        const taskEnded = (): void => {
+          const now = amount();
+          if (!first) most = Math.max(most, now - mark);
+          first = false;
+          mark = now;
+        };
+        const text = parts.document.stringify(format);
+        for (;;) {
+          const next = text.next();
+          let done = false;
+          const ended = () => {
+            done = true;
+          };
+          next.then(ended, ended);
+          for (;;) {
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            taskEnded();
+            if (done) break;
+            parts.tasks.shift()?.();
+          }
+          if ((await next).done) return most;
+        }
+      };
+      expectNotProportionalAt(
+        await largest(10_000),
+        await largest(100_000),
+        `the work of a task of ${format}`,
       );
     }
   });

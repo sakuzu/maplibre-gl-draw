@@ -21,8 +21,8 @@
  *   feature would be lost from the file
  * - `geojson` reads the features twice: first their geometries alone, for the box of the
  *   collection and for which of them are shown (in the order they are drawn) or hidden, a task
- *   given back every `featuresPerPart` features; then the features shown and the hidden ones in
- *   that order, each with the values it has when it is reached
+ *   given back every `featuresPerPart` features and after the last of them; then the features
+ *   shown and the hidden ones in that order, each with the values it has when it is reached
  */
 
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
@@ -320,6 +320,9 @@ function* geoJSONPieces(
         shown = shownCheck(store);
       }
     }
+    // The features read since the last pause are a slice of their own: the first part comes in a
+    // task after them
+    if (read > 0) yield PAUSE;
   } finally {
     release();
   }
