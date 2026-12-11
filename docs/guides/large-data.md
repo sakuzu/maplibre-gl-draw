@@ -743,8 +743,9 @@ for await (const part of draw.document.stringify('native')) {
 const file = new File(parts, 'drawing.json', { type: 'application/json' });
 ```
 
-The features are those there are when it starts, each as it is when its
-part is written. When the document changes meanwhile so that the file
+It starts when the first part is asked for, not when it is called. The
+features are those there are then, each as it is when its part is
+written. When the document changes meanwhile so that the file
 could not be loaded back (with `native`, a feature moved into a layer or
 a group created after it started, or a group moved to another layer), the
 iterator rejects with a `DrawError` with the code `invalidState`; write

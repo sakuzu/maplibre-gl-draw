@@ -123,10 +123,12 @@ const blob = new Blob(parts, { type: 'application/geo+json' });
   that is not shown, where the browser slows its timers down, writing out
   takes longer
 
-The document may change while it is written out. `stringify` writes the
-features there are when it starts, in their order then, each as it is
-when its part is written: a feature deleted before then is left out, and
-one created afterwards is not written. With `native`, the layers, their
+The document may change while it is written out. `stringify` starts when
+the first part is asked for, not when it is called: a change made between
+the two is in the text. It writes the features there are when it starts,
+in their order then, each as it is when its part is written: a feature
+deleted before then is left out, and one created afterwards is not
+written. With `native`, the layers, their
 order and the groups are written as they were when it started. A feature
 that has moved since into a layer or a group created after it started, or
 whose group has moved to another layer, would make the whole file
