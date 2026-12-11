@@ -297,20 +297,23 @@ async function renameRefused(
   if (acceptsId === undefined && wide.size === 0) return validated;
   const generateId = deps.generateId ?? createId;
   /** The IDs of the data, and the new ones made */
-  let taken: Set<string> | undefined;
-  const newId = (): string => {
-    taken ??= idsOf(validated);
-    for (let attempt = 0; attempt <= MAX_ID_ATTEMPTS; attempt++) {
-      const id = generateId();
-      if (!taken.has(id) && !takenInDocument(store, id)) {
-        taken.add(id);
-        return id;
+  const taken = new Set<string>();
+  const newIds = {
+    // Read in the slices, and only when an ID is renamed
+    prepare: () => idsOf(validated, taken, slices),
+    make(): string {
+      for (let attempt = 0; attempt <= MAX_ID_ATTEMPTS; attempt++) {
+        const id = generateId();
+        if (!taken.has(id) && !takenInDocument(store, id)) {
+          taken.add(id);
+          return id;
+        }
       }
-    }
-    throw new DrawError(
-      'invalidInput',
-      'Failed to generate a unique id for the document of the library',
-    );
+      throw new DrawError(
+        'invalidInput',
+        'Failed to generate a unique id for the document of the library',
+      );
+    },
   };
   const { parts } = await renameNativeIds(
     validated,
@@ -319,19 +322,24 @@ async function renameRefused(
       if (kind === 'layer' && id === DEFAULT_LAYER_ID) return false;
       return acceptsId !== undefined && !acceptsId(id);
     },
-    newId,
+    newIds,
     slices,
   );
   return parts;
 }
 
-/** Every ID of a document of the library: its layers, the entries of its order, its groups, its features and its files */
-function idsOf(data: NativeParts): Set<string> {
-  const ids = new Set<string>(data.layerOrder);
+/**
+ * Adds every ID of a document of the library to `ids`, in the slices given: its layers, the
+ * entries of its order, its groups, its features and its files
+ */
+async function idsOf(data: NativeParts, ids: Set<string>, slices: CheckSlices): Promise<void> {
+  for (const id of data.layerOrder) ids.add(id);
+  const add = (item: { id: string }): void => {
+    ids.add(item.id);
+  };
   for (const items of [data.layers, data.groups, data.features, data.files]) {
-    for (const item of items) ids.add(item.id);
+    await slices.each(items, add);
   }
-  return ids;
 }
 
 /** Whether the document has the ID: a feature, a group, a layer, an entry of its order or a file */

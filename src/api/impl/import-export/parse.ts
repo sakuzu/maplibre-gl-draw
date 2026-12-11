@@ -212,7 +212,7 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
         files: [...named.values()],
       },
       (kind) => kind !== 'layer' || layerId === undefined,
-      generateId,
+      { make: generateId },
     );
 
     // The layers, from the back; none when every feature goes into one layer

@@ -32,6 +32,14 @@ export interface NativeRenames {
   readonly files: ReadonlyMap<string, string>;
 }
 
+/** What makes the new IDs of a renaming */
+export interface NewIds {
+  /** Readies the making, once, before the first new ID is made (only when one is) */
+  prepare?(): Promise<void>;
+  /** Makes a new ID */
+  make(): string;
+}
+
 /**
  * Gives new IDs to the features, groups, layers and files of a document of the library that
  * `renames` names, and rewrites every reference to them that the library knows: the layer and
@@ -41,8 +49,8 @@ export interface NativeRenames {
  * the properties are left as they are. Nothing given is changed: what is renamed is copied.
  *
  * @param renames - Whether an ID gets a new one, asked once for each layer, group, feature and
- *   file, in that order
- * @param newId - Makes a new ID
+ *   file, in that order, before any new ID is made
+ * @param newIds - Makes the new IDs, in the same order
  * @param slices - The slices the work on the features and the items is cut into (none when left
  *   out)
  * @internal
@@ -50,7 +58,7 @@ export interface NativeRenames {
 export async function renameNativeIds(
   parts: NativeParts,
   renames: (kind: NativeIdKind, id: string) => boolean,
-  newId: () => string,
+  newIds: NewIds,
   slices: CheckSlices = atOnce(),
 ): Promise<{ parts: NativeParts; renamed: NativeRenames }> {
   const layerIds = new Map<string, string>();
@@ -58,7 +66,7 @@ export async function renameNativeIds(
   const featureIds = new Map<string, string>();
   const fileIds = new Map<string, string>();
   const ask = (kind: NativeIdKind, ids: Map<string, string>) => (item: { id: string }) => {
-    if (!ids.has(item.id) && renames(kind, item.id)) ids.set(item.id, newId());
+    if (!ids.has(item.id) && renames(kind, item.id)) ids.set(item.id, '');
   };
   await slices.each(parts.layers, ask('layer', layerIds));
   await slices.each(parts.groups, ask('group', groupIds));
@@ -67,6 +75,12 @@ export async function renameNativeIds(
   const renamed = { features: featureIds, groups: groupIds, layers: layerIds, files: fileIds };
   if (layerIds.size + groupIds.size + featureIds.size + fileIds.size === 0) {
     return { parts, renamed };
+  }
+  await newIds.prepare?.();
+  for (const ids of [layerIds, groupIds, featureIds, fileIds]) {
+    await slices.each([...ids.keys()], (id) => {
+      ids.set(id, newIds.make());
+    });
   }
 
   const layerOf = (id: string): string => layerIds.get(id) ?? id;
