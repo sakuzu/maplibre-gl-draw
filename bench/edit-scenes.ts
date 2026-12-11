@@ -284,9 +284,13 @@ async function rest(ctx: SceneContext): Promise<void> {
 }
 
 /**
- * The scenes that write the document out as text a part at a time (draw.document.stringify): a
- * part is timed from the call that asks for it until it comes, the task it waits for included.
- * When the time of the scene runs out, the text is stopped with `return()`
+ * The scenes that write the document out as text a part at a time (draw.document.stringify).
+ * A part is made in a task of its own, after a wait for that task, so the time from asking for a
+ * part until it comes is not the time of the part: the longest task of the scene is the measure
+ * of a part. The scene notes the number of parts, the bytes, the time of the whole text, and for
+ * GeoJSON the time until its first part comes (its first reading, of the geometries alone, then
+ * the first part, the waits for their tasks included). When the time of the scene runs out, the
+ * text is stopped with `return()`
  */
 function stringifyScenes(): Scene[] {
   const formats = [
@@ -305,20 +309,28 @@ function stringifyScenes(): Scene[] {
       async run(ctx) {
         const text = ctx.draw.document.stringify(format);
         let bytes = 0;
+        let parts = 0;
+        let firstPartMs: number | null = null;
+        const t0 = performance.now();
         await ctx.inputAsync(async () => {
           for (;;) {
             if (ctx.expired()) {
               await text.return?.();
               return;
             }
-            const t0 = performance.now();
             const next = await text.next();
             if (next.done) return;
-            ctx.part(performance.now() - t0);
+            firstPartMs ??= performance.now() - t0;
+            parts += 1;
             bytes += next.value.length;
           }
         });
+        ctx.note('totalMs', Math.round(performance.now() - t0));
+        ctx.note('parts', parts);
         ctx.note('bytes', bytes);
+        if (format === 'geojson' && firstPartMs !== null) {
+          ctx.note('firstPartMs', Math.round(firstPartMs));
+        }
         await ctx.settle();
       },
     }),
