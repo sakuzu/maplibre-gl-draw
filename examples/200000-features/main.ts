@@ -56,9 +56,9 @@ const ui = createDrawUI(draw, { locale, basemaps: BASEMAPS, basemap: initialBase
 // their lots, parks, and places on some of the houses, in three layers with a style rule each
 const { document: city, counts } = createCity(CENTER, HALF_SIZE_KM, PARK_AT_KM);
 
-// 5. One load writes them all in one transaction: one change, one redraw. Creating them with
-// `draw.features.createMany` is one transaction too. Then the park in front is selected, with
-// its vertex handles
+// 5. One load writes them all as one operation in parts, so that the map keeps drawing and
+// taking input: each part is one change and one redraw. `draw.features.createMany` would write
+// them in one transaction instead. Then the park in front is selected, with its vertex handles
 const started = performance.now();
 const loaded = draw.document.load(city).then(() => {
   const ms = Math.round(performance.now() - started);

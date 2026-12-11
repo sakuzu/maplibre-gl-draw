@@ -31,9 +31,11 @@ The layer panel of the standard UI lists up to 1,000 features in a layer
 its features in a row under the layer instead of a row for each, and a
 building is selected on the map. The city is made in code (`data.ts`)
 with a seeded random number generator, so it is the same on every visit
-(4). `draw.document.load` writes the 208,073 features in one transaction
-(5): one change, one event and one redraw. `draw.features.createMany` is
-one transaction too. The park is selected from the code once the load is
+(4). `draw.document.load` writes the 208,073 features as one operation
+in parts (5), so that the map keeps drawing and taking input while they
+arrive: each part is one change and one redraw, and `document.loaded`
+comes after the last one. `draw.features.createMany` writes them in one
+transaction instead. The park is selected from the code once the load is
 done, on a wide screen (from 48rem) only.
 
 ::: code-group

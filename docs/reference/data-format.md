@@ -489,8 +489,12 @@ The stacking order is replaced as a whole with `layerOrder`, so no entry of
 the previous document is left on it. `default-layer`, when the document has
 it, is kept and goes to the back when `layerOrder` does not list it.
 
-The load is one transaction with the source `load`. The result has
-`format: 'native'` and `replaced: true`.
+The load is one operation with the source `load`, written in parts. Its
+first part clears the document (a change with `reset: true`) and writes
+the layers, `layerOrder` and `metadata` of the file; the files, the groups
+and the features follow. The metadata is that of the file: a key the file
+does not have is not kept. The result has `format: 'native'` and
+`replaced: true`.
 
 ## GeoJSON
 
@@ -648,10 +652,12 @@ checked and converted before anything is written.
   that cannot be imported rejects the whole load: a bad one means the file
   was altered, and one the browser cannot encode would be lost
 
-The load is one transaction with the source `load`. With
-`mode: 'replace'` the same transaction deletes every feature and group of
-the document and keeps the layers, so an ID of the file may be one of the
-features it replaces. The result has `format: 'geojson'`, the IDs of the
+The load is one operation with the source `load`, written in parts. With
+`mode: 'replace'` its first part clears the document (a change with
+`reset: true`) and writes the layers, their order, the metadata and the
+files again with the same IDs and values, so every feature and group of
+the document is gone and an ID of the file may be one of the features it
+replaces. The result has `format: 'geojson'`, the IDs of the
 new features, `skipped` with the features left out, and `replaced: true`
 only with `mode: 'replace'`.
 
@@ -750,7 +756,8 @@ it is larger than 4096 px. When the browser cannot encode WebP, an image with
 no transparent pixel is converted to JPEG, and one with a transparent pixel
 is kept in the format the browser returns (such as PNG). With
 `mode: 'replace'`, the features and groups that were there before are
-deleted afterwards.
+gone: the load clears the document first and writes the layers, their
+order, the metadata and the files again with the same IDs.
 
-The load is one transaction with the source `load`. The result has
+The load is one operation with the source `load`. The result has
 `format: 'image'` and `replaced: false`, or `true` with `mode: 'replace'`.

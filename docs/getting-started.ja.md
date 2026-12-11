@@ -209,7 +209,7 @@ document.querySelector('#save')?.addEventListener('click', () => {
 const saved = localStorage.getItem(STORAGE_KEY);
 if (saved !== null) {
   const result = await draw.document.load(JSON.parse(saved));
-  console.log(`loaded ${result?.featureIds.length ?? 0} features`);
+  console.log(`loaded ${result?.featureIds.count() ?? 0} features`);
   for (const { index, reason } of result?.skipped ?? []) {
     console.warn(`feature ${index} was skipped: ${reason}`);
   }
@@ -221,7 +221,11 @@ if (saved !== null) {
 そのレイヤーに (このライブラリーが書き出した GeoJSON は指しています)、
 そうでなければアクティブなレイヤーに入ります。読めない地物 (知らない
 geometry の型や不正な座標) は除かれて `skipped` に並び、残りは読み込まれ
-ます。読み込んだ地物は、すべて 1 回の `document.changed` で届きます。
+ます。読み込みは 1 つの操作です。大きな読み込みは、ページが応答を
+続けられるように部分に分けて書き、部分ごとに同じ `operationId` を持つ
+`document.changed` が届きます。`document.loaded` は最後の部分を書いた
+後に届きます。結果の `featureIds` は `IdSet` で、`count()`、`has()`、
+`iterate()` で読みます。
 
 GeoJSON は地物ごとの属性とスタイルを保ちますが、レイヤーとグループ
 そのものや、その順序は保ちません。それも保つには独自の形式を使います。

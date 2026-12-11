@@ -74,8 +74,9 @@ draw.transact(() => {
 });
 ```
 
-A GeoJSON file is read in one step with `draw.document.load`, which also
-writes all its features in one change ([save and load](save-load.md)).
+A GeoJSON file is read in one step with `draw.document.load`. It writes
+all its features as one operation, in parts that keep the map responding,
+and the drawing follows each part ([save and load](save-load.md)).
 
 ## Keeping the geometry
 

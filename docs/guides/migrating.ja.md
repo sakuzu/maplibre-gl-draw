@@ -668,6 +668,58 @@ Store を差し替えるときは、これまでどおり `options.store` に渡
 書いてあったとおりの振る舞いです)。回避のために `{ diff: false }` で
 `setStyle` を呼んでいたアプリは、そのままでも外しても構いません。
 
+## 2.x から 3.0 へ
+
+### 読み込み
+
+`LoadResult.featureIds` は、`DocumentChange` の ID と同じく、配列では
+なく `IdSet` になりました。`count()`、`has()`、`iterate()`、`toArray()`
+で読みます。`toArray()` は 10,000 を超える ID で `tooManyItems` を
+投げるので、大きな読み込みの ID は `iterate()` で読んでください。
+
+<!-- docs-check: skip -->
+
+```ts
+// 2.x
+console.log(result.featureIds.length);
+```
+
+<!-- docs-check:
+declare const file: File;
+-->
+
+```ts
+// 3.0
+const result = await draw.document.load(file);
+console.log(result?.featureIds.count());
+for (const id of result?.featureIds.iterate() ?? []) console.log(id);
+```
+
+読み込みは、`features.translate` と同じく、まとめての編集になり
+ました。同じ `operationId` を持つ部分に分け、部分と部分の間を空けて
+書くので、大きな読み込みは何回かの `document.changed` になります。
+`LoadResult` は編集の数 (`operationId`、`changedCount`、`stopped`
+など) も持ちます。読み込みの 1 回の `document.changed` をその全部と
+みなしていたコードは、`hasMoreParts` の無い変更を待つか、
+`document.loaded` を受けてください。Promise は、後の task で書く部分を
+書き終えてから決まります。フェイクタイマーを使う試験は、読み込みを待つ間に
+時計を進めてください。`draw.transact` の中で呼んだ読み込みは、その
+トランザクションには入りません。
+
+置き換えは、最初の部分で文書の全部を空にするようになり、その部分は
+`reset: true` を持ちます。
+
+- GeoJSON と画像では、レイヤー、その重ね順、メタデータ、ファイルは
+  今までどおり残りますが、リスナーには、同じ ID で削除されてから
+  作られたものとして届きます。2.x は地物とグループの削除だけを送って
+  いました
+- ライブラリーの文書では、メタデータはファイルのとおりになります。
+  ファイルに無い key は消えます。2.x は置き換える前の文書の key を
+  残していました
+
+部分と部分の間に起きうることは
+[保存と読み込み](save-load.ja.md#読み込みが書く間) にあります。
+
 ## mapbox-gl-draw や terra-draw から
 
 モード、地物の store、イベント、独自のモードといった考え方は、

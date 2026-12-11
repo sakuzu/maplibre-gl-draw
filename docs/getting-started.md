@@ -211,7 +211,7 @@ give it: GeoJSON, the native format, a JSON string or a `File`.
 const saved = localStorage.getItem(STORAGE_KEY);
 if (saved !== null) {
   const result = await draw.document.load(JSON.parse(saved));
-  console.log(`loaded ${result?.featureIds.length ?? 0} features`);
+  console.log(`loaded ${result?.featureIds.count() ?? 0} features`);
   for (const { index, reason } of result?.skipped ?? []) {
     console.warn(`feature ${index} was skipped: ${reason}`);
   }
@@ -223,7 +223,11 @@ the features to the ones already there. They go into the active layer,
 unless they name a layer that exists (a GeoJSON written by this library
 does). A feature that cannot be read (an unknown geometry type, invalid
 coordinates) is left out and listed in `skipped`, and the rest are
-loaded. All the loaded features arrive in one `document.changed`.
+loaded. A load is one operation: a large one is written in parts, each a
+`document.changed` with the same `operationId`, so that the page keeps
+responding, and `document.loaded` arrives once the last part is written.
+`featureIds` of the result is an `IdSet`, read with `count()`, `has()`
+and `iterate()`.
 
 GeoJSON keeps each feature with its properties and style, but not the
 layers and groups themselves or their order. To keep those as well, use

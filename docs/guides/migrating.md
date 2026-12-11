@@ -657,6 +657,58 @@ diffed `map.setStyle` (the drawing stays on top of the new style, as the
 documentation always said). An app that called `setStyle` with
 `{ diff: false }` to work around that can keep doing so or drop it.
 
+## From 2.x to 3.0
+
+### Loads
+
+`LoadResult.featureIds` is an `IdSet` instead of an array, as the IDs of
+a `DocumentChange` are. Read it with `count()`, `has()`, `iterate()` or
+`toArray()`; `toArray()` throws `tooManyItems` above 10,000 IDs, so read
+the IDs of a large load with `iterate()`.
+
+<!-- docs-check: skip -->
+
+```ts
+// 2.x
+console.log(result.featureIds.length);
+```
+
+<!-- docs-check:
+declare const file: File;
+-->
+
+```ts
+// 3.0
+const result = await draw.document.load(file);
+console.log(result?.featureIds.count());
+for (const id of result?.featureIds.iterate() ?? []) console.log(id);
+```
+
+A load is now a bulk edit, as `features.translate` is. It is written in
+parts that share one `operationId`, with a pause between two parts, so a
+large load is several `document.changed`, and `LoadResult` carries the
+counts of the edit (`operationId`, `changedCount`, `stopped` and the
+others). Code that took the one `document.changed` of a load as all of
+it waits for the change without `hasMoreParts`, or listens to
+`document.loaded`. The promise resolves only after the parts, which are
+written in later tasks: a test that uses fake timers runs them while it
+waits for a load. A load called inside `draw.transact` is not part of
+that transaction.
+
+A replacement now clears the whole document in its first part, which
+carries `reset: true`:
+
+- with GeoJSON and an image, the layers, their order, the metadata and
+  the files are kept as before, but a listener receives them deleted and
+  created again with the same IDs, where 2.x sent only the deletion of
+  the features and the groups
+- with a document of the library, the metadata becomes that of the file:
+  a key the file does not have is gone, where 2.x kept the keys of the
+  document it replaced
+
+See [Saving and loading](save-load.md#while-a-load-writes) for what can
+happen between two parts.
+
 ## From mapbox-gl-draw or terra-draw
 
 The concepts carry over: modes, a store of features, events and custom
