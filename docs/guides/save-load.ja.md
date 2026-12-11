@@ -410,9 +410,50 @@ console.log(app.features.count(), parsed.features.length);
 
 この関数は、空でない文字列を返します。その文字列は文書が続く間
 一意で、名付けたものを消した後も使い回してはいけません。
-`features.create` の `id` のように、コードが渡した ID はそのまま
-使います。`parseGeoJSON` と `parseNative` にも同じ関数を渡すと、文書の
-ID がすべて 1 か所から来ます。
+`features.create` の `id` のように、コードが渡した ID は、`acceptsId`
+が受けるならそのまま使います。`parseGeoJSON` と `parseNative` にも
+同じ関数を渡すと、文書の ID がすべて 1 か所から来ます。
+
+オプション `acceptsId` は、その対になるものです。ライブラリーが作って
+いない ID を残してよいかを決めます。何かを書く前に問われるのは、
+`features.create`、`layers.create`、`groups.create` とそれぞれの
+`createMany` に渡した `id`、モードが確定する形の ID、読み込みの
+`layer.id` と `group.id`、読み込みが持ってくる ID (ライブラリーの形の
+文書の地物、グループ、レイヤー、ファイルのすべてと、GeoJSON の地物の
+すべて) です。`true` を返したときだけ受けます。受けない ID を渡した
+作成は、`DrawError` (コード `invalidInput`) を投げ、何も書きません。
+読み込みは、その地物、グループ、レイヤー、ファイルに `generateId` で
+新しい ID を振り、それを指す参照 (地物のレイヤーとグループ、グループの
+レイヤー、レイヤーの並び、グループの中の地物、重ね順、画像のファイル)
+も新しい ID に替えます。プロパティーの値に書かれた ID はそのままです。
+この関数が投げたときは、作成はその誤りを投げ、読み込みは
+`invalidState` で断ります (投げた誤りを cause に持ちます)。どちらも
+何も書きません。
+
+```ts
+import { createDraw } from '@sakuzu/maplibre-gl-draw';
+
+/** このアプリケーションが作った ID。独自のデータベースが持つ物の代わり */
+const mine = new Set<string>();
+const generateId = () => {
+  const id = crypto.randomUUID();
+  mine.add(id);
+  return id;
+};
+const owned = createDraw(map, { generateId, acceptsId: (id) => mine.has(id) });
+console.log(owned.features.count());
+```
+
+アプリケーションが持ち主である ID だけを受ける関数を渡してください。
+ほかの文書やほかの書き手の ID も、自分の ID と同じ形をしていることが
+あります。また、自分の `generateId` が後で作りうる ID を今受けては
+いけません。受けると、`generateId` が文書にすでにある ID を返すことが
+あり、一意である約束が崩れます。`default-layer` の ID、重ね順の
+レイヤーでない項目、ライブラリーが作る ID、`features.restore`、Store に
+直に書いた変更は問いません。`layers.create` は、このインスタンスが持って
+いて変更が消したレイヤーの ID を、問わずに受けます。そのレイヤーを
+作り直してから、`features.restore` でその地物を戻せるようにするため
+です。このオプションは、インスタンスを作るときにしか指定できません。
 
 ## 地図にドロップされたファイル
 

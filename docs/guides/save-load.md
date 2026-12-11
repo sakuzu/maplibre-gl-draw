@@ -417,8 +417,51 @@ console.log(app.features.count(), parsed.features.length);
 The generator must return a non-empty string that is unique for the
 lifetime of the document and never reused, also after the thing it named
 was deleted. An ID the code gives, such as `id` of `features.create`, is
-used as it is. Give the same generator to `parseGeoJSON` and
-`parseNative`, so that every ID of the document comes from one place.
+used as it is when `acceptsId` takes it. Give the same generator to
+`parseGeoJSON` and `parseNative`, so that every ID of the document comes
+from one place.
+
+The option `acceptsId` is its counterpart: it decides whether an ID the
+library did not make can be kept. It is asked before anything is written,
+for the `id` given to `features.create`, `layers.create`,
+`groups.create` and their `createMany`, for the ID of the shape a mode
+commits, for `layer.id` and `group.id` of a load, and for the IDs a load
+brings: every feature, group, layer and file of a document of the library,
+and every GeoJSON feature. Only `true` takes the ID. A creation whose ID it
+does not take throws `DrawError` with the code `invalidInput` and writes
+nothing. A load gives such a feature, group, layer or file a new ID from
+`generateId` instead, and the references to it (the layer and the group of
+a feature, the layer of a group, the items of a layer, the members of a
+group, the stacking order and the file of an Image) name the new ID; an
+ID written in the values of the properties is left as it is. When it
+throws, a creation throws that error, and a load rejects with
+`invalidState`, the error as its cause. Neither writes anything.
+
+```ts
+import { createDraw } from '@sakuzu/maplibre-gl-draw';
+
+/** The IDs this application made, as a database of its own would keep them */
+const mine = new Set<string>();
+const generateId = () => {
+  const id = crypto.randomUUID();
+  mine.add(id);
+  return id;
+};
+const owned = createDraw(map, { generateId, acceptsId: (id) => mine.has(id) });
+console.log(owned.features.count());
+```
+
+Give a function that takes only the IDs the application owns. An ID of
+another document or another writer can have the same form as yours, and
+an ID your `generateId` may make later must not be taken now: when it is,
+the generator can return an ID the document already has, and its promise
+to be unique is broken. The ID of the `default-layer`, the entries of the
+stacking order that are not layers, the IDs the library makes,
+`features.restore` and the writes to the Store directly are not asked.
+`layers.create` takes the ID of a layer of the instance that a change
+deleted without asking, so that the layer can be created again before
+`features.restore` brings its features back. The option is given only
+when the instance is created.
 
 ## Files dropped on the map
 
