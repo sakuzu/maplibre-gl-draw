@@ -348,13 +348,15 @@ export class ClientState {
   /**
    * Follows a change of the document, whatever wrote it: the IDs it deleted are forgotten,
    * what it hid leaves the selection, and the vertex selection follows its vertices (and ends
-   * when its feature is gone or none of them can be followed)
+   * when its feature is gone or none of them can be followed). A change with `reset` reaches it
+   * only when it is not a part of an operation written in parts: the notification takes `reset`
+   * off a part, and calls {@link ClientState.forgetGoneAll} when the operation ends
    */
   followDocument(changes: StoreChange): void {
     this.#write(() => {
       if (changes.reset === true) {
         // What the replacement took out is not listed whole: each ID the state holds is asked
-        this.#forgetGone();
+        this.forgetGoneAll();
       } else if (
         changes.features?.deleted?.length ||
         changes.groups?.deleted?.length ||
@@ -372,14 +374,13 @@ export class ClientState {
     });
   }
 
-  // Private
-
   /**
    * Forgets the IDs of the selection, of the features being edited and of the hidden items that
    * no longer name anything, each asked of the document: nothing is read while the state holds
-   * none, and an ID written again by the change stays
+   * none, and an ID written again stays. Called for a replacement of the whole document, at once
+   * or at the end of the operation written in parts that replaced it
    */
-  #forgetGone(): void {
+  forgetGoneAll(): void {
     if (
       this.#selection.ids.count() === 0 &&
       this.#editingIds.length === 0 &&
@@ -394,6 +395,8 @@ export class ClientState {
     ]);
     this.forgetAll(ids);
   }
+
+  // Private
 
   /** Runs a write of the state as one operation of the Store it is attached to */
   #write(fn: () => void): void {

@@ -31,6 +31,7 @@
 import type { WorkCounts } from '../../shared/work-counts.js';
 import { workCountsOf } from '../../shared/work-counts.js';
 import type {
+  LayerRowOptions,
   Store as RowStore,
   RowValues,
   StoreTransactOptions,
@@ -238,7 +239,8 @@ export function createDocumentAccess(
     // The function the edits written in parts set, called before a write reads the feature
     applyEditFirst: (id: string) => writes.beforeWrite(id),
     deleteFeature: (id: string) => write(() => writes.deleteFeatureNow(id)),
-    createLayer: (value: Layer) => write(() => writes.createLayerRow(value)),
+    createLayer: (value: Layer, options?: LayerRowOptions) =>
+      write(() => writes.createLayerRow(value, options)),
     updateLayer: (id: string, updates: Partial<Layer>) =>
       write(() => writes.updateLayerRow(id, updates)),
     deleteLayer: (id: string) => write(() => writes.deleteLayerRow(id)),
@@ -250,6 +252,7 @@ export function createDocumentAccess(
     createFile: (file: FileData) => write(() => writes.createFileNow(file)),
     deleteFile: (id: string) => write(() => writes.deleteFileNow(id)),
     setMetadata: (metadata: Partial<Metadata>) => write(() => writes.setMetadataNow(metadata)),
+    clear: () => write(() => writes.clearNow()),
     subscribe: (listener) => notify.subscribe(listener),
     transact: <T>(fn: () => T, source?: UpdateSource, options?: StoreTransactOptions): T =>
       notify.transact(fn, source ?? notify.writeSource(), options),

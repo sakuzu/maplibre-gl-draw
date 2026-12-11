@@ -15,6 +15,7 @@ import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
 import type {
   FeatureRowField,
   FeatureTables,
+  LayerRowOptions,
   Store as RowStore,
   StoreGroup,
 } from '../../../store/built-in/types.js';
@@ -473,12 +474,12 @@ export function createDocumentWrites(
     mergeDocument({ groups: { deleted: [group] } });
   };
 
-  const createLayerRow = (layer: Layer): void => {
+  const createLayerRow = (layer: Layer, options?: LayerRowOptions): void => {
     if (store.getLayer(layer.id)) {
       throw new Error(`Layer with id "${layer.id}" already exists`);
     }
     // The ID was found free: a Store that does not create the layer refuses it
-    storeEntry.createLayer(storedLayerOf(layer));
+    storeEntry.createLayer(storedLayerOf(layer), options);
     storeEntry.markLayer(layer.id);
     storeEntry.markWrote();
     placesWritten();
@@ -690,6 +691,21 @@ export function createDocumentWrites(
     });
   };
 
+  /**
+   * Clears the whole document (the `clear` of the Store). What the layer keeps of the document
+   * before it goes with it: the features kept made, the keys of the ends, and what the writes of
+   * the layer marked (the rows, the layers and the groups they wrote are gone, and what the clear
+   * took out is read from the change of the Store, as one written there directly)
+   */
+  const clearNow = (): void => {
+    writePendingPlaces();
+    storeEntry.clear();
+    cache.forgetAll();
+    placesWritten();
+    storeEntry.clearMarks();
+    storeEntry.markWrote();
+  };
+
   return {
     write,
     beforeWrite,
@@ -720,6 +736,7 @@ export function createDocumentWrites(
     createFileNow,
     deleteFileNow,
     setMetadataNow,
+    clearNow,
   };
 }
 

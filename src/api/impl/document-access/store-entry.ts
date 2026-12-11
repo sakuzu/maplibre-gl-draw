@@ -15,6 +15,7 @@
 
 import { DrawError } from '../../../shared/errors.js';
 import type {
+  LayerRowOptions,
   NewRows,
   Store as RowStore,
   RowValues,
@@ -325,8 +326,13 @@ export class StoreEntry {
     this.#stored(this.#store.writeRows(values));
   }
 
-  createLayer(layer: StoredLayer): void {
-    this.#stored(this.#store.createLayer(layer));
+  createLayer(layer: StoredLayer, options?: LayerRowOptions): void {
+    this.#stored(this.#store.createLayer(layer, options));
+  }
+
+  clear(): void {
+    this.#store.clear();
+    this.#applied += 1;
   }
 
   updateLayer(id: string, updates: Partial<StoredLayer>): void {

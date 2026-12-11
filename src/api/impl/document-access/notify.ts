@@ -13,7 +13,9 @@
  * the instance gives) here too, in the transaction that tells them, once they are in the change
  * being told: so what the state of this client changes in following them is told in the same
  * change. In a part of an operation, the IDs the parts deleted are kept until the operation
- * ends, and leave the state of this client then, at once.
+ * ends, and leave the state of this client then, at once. An operation a part of which replaced
+ * the whole document (`reset`) lets go, at its end, of every ID that no longer names anything,
+ * whether the instance or another writer of the Store wrote it.
  */
 
 import { DrawError } from '../../../shared/errors.js';
@@ -297,37 +299,86 @@ export function createNotify(
   let partScope: { readonly operationId: number; more: boolean } | null = null;
 
   /**
-   * The IDs the parts of each operation written in parts deleted: they leave the selection, the
-   * editing and the items this client hides at once, when the last part of the operation is told
+   * The operations written in parts whose end the state of this client waits for, by their
+   * number: those of the instance, and those written to the Store directly a part of which
+   * replaced the whole document. `gone` holds the IDs the parts of the instance deleted, and
+   * `replaced` says a part replaced the whole document (`reset`). At the end of the operation the
+   * IDs deleted leave the selection, the editing and the items this client hides at once, or,
+   * for an operation that replaced the whole document, every ID they hold that names nothing
    */
-  const goneInParts = new Map<number, Set<string>>();
+  const openOperations = new Map<number, { gone: Set<string> | null; replaced: boolean }>();
 
-  /** Notes the IDs a change of a part deleted, for the end of its operation */
+  /** Notes the IDs a change of a part of the instance deleted, for the end of its operation */
   const noteGoneInPart = (operationId: number, change: StoreChange): void => {
-    let gone = goneInParts.get(operationId);
+    let open = openOperations.get(operationId);
+    if (open?.replaced) return;
     for (const list of [change.features?.deleted, change.groups?.deleted, change.layers?.deleted]) {
       if (!list || list.length === 0) continue;
-      gone ??= new Set();
-      for (const item of list) gone.add(item.id);
+      open ??= { gone: null, replaced: false };
+      open.gone ??= new Set();
+      for (const item of list) open.gone.add(item.id);
     }
-    if (gone) goneInParts.set(operationId, gone);
+    if (open) openOperations.set(operationId, open);
   };
 
-  /** The IDs the parts of an operation deleted leave the state of this client, at once */
-  const forgetGoneInParts = (operationId: number): void => {
-    const gone = goneInParts.get(operationId);
-    goneInParts.delete(operationId);
-    if (gone && gone.size > 0) client.forgetAll(gone);
+  /** An operation ends: what it waited to let go of leaves the state of this client, at once */
+  const endOperation = (operationId: number): void => {
+    const open = openOperations.get(operationId);
+    openOperations.delete(operationId);
+    if (open?.replaced) client.forgetGoneAll();
+    else if (open?.gone && open.gone.size > 0) client.forgetAll(open.gone);
+  };
+
+  /**
+   * A change with `reset` ends the other operations (the Store takes one its writer left open as
+   * ended then, and forgets the rows its clear took out): what they waited to let go of leaves
+   * the state of this client now, as at their end
+   */
+  const endOthers = (operationId: number | undefined): void => {
+    for (const open of [...openOperations.keys()]) if (open !== operationId) endOperation(open);
+  };
+
+  /**
+   * Follows a change in the state of this client. A part of an operation (`part`) with `reset`
+   * marks the operation as one that replaced the whole document, and the vertex selection ends
+   * (the geometry of its feature may be written anew); a part of a marked operation, or of an
+   * operation of the instance (`own`), is followed without what it deleted and without `reset`,
+   * until its end. A change in no part, a replacement in one part, and a part written to the
+   * Store directly of an operation not marked are followed as they are
+   */
+  const followChange = (
+    change: StoreChange,
+    part: { readonly operationId: number; readonly more: boolean } | null,
+    own: boolean,
+  ): void => {
+    const reset = change.reset === true;
+    if (reset) endOthers(part?.operationId);
+    let open = part ? openOperations.get(part.operationId) : undefined;
+    if (!part || (reset && !part.more && !open) || (!reset && !open && !own)) {
+      client.followDocument(change);
+      return;
+    }
+    if (reset) {
+      open ??= { gone: null, replaced: false };
+      open.replaced = true;
+      open.gone = null;
+      openOperations.set(part.operationId, open);
+      if (client.getVertexSelection()) client.setSelectedVertices(null);
+    }
+    if (own) noteGoneInPart(part.operationId, change);
+    client.followDocument(withoutDeleted(change));
+    if (!part.more) endOperation(part.operationId);
   };
 
   /**
    * A change as the state of this client follows it in a part of an operation: without what it
-   * deleted, which the end of the operation forgets, and with only the updates of groups and
-   * layers that show or hide them (the others, such as an order that lost a feature, would take
-   * what no longer exists out of the selection now)
+   * deleted and without `reset`, which the end of the operation lets go of, and with only the
+   * updates of groups and layers that show or hide them (the others, such as an order that lost a
+   * feature, would take what no longer exists out of the selection now)
    */
   const withoutDeleted = (change: StoreChange): StoreChange => {
     const followed: StoreChange = { ...change };
+    delete followed.reset;
     if (change.features?.deleted) followed.features = { ...change.features, deleted: undefined };
     if (change.groups) {
       followed.groups = {
@@ -354,8 +405,8 @@ export function createNotify(
   const followDocument = (): void => {
     const part = partScope;
     if (isEmptyChange(documentPending)) {
-      if (part && !part.more && goneInParts.has(part.operationId)) {
-        busTransact(() => forgetGoneInParts(part.operationId), busSource);
+      if (part && !part.more && openOperations.has(part.operationId)) {
+        busTransact(() => endOperation(part.operationId), busSource);
       }
       return;
     }
@@ -364,15 +415,9 @@ export function createNotify(
     documentFolds = newFolds();
     busTransact(() => {
       appendChange(pending, change, pendingFolds);
-      if (!part) {
-        client.followDocument(change);
-        return;
-      }
-      // A part of an operation: what it deleted leaves the state of this client once the
+      // In a part of an operation, what it deleted leaves the state of this client once the
       // operation ends, in one write
-      noteGoneInPart(part.operationId, change);
-      client.followDocument(withoutDeleted(change));
-      if (!part.more) forgetGoneInParts(part.operationId);
+      followChange(change, part, true);
     }, busSource);
   };
 
@@ -662,12 +707,13 @@ export function createNotify(
       }
       const { source } = change;
       const placed = places;
+      const part = { operationId: change.operationId, more: change.hasMoreParts };
       afterTold.push(() =>
         client.hold(() =>
           busTransact(() => {
             if (placed) movesBefore.mergeIntoRowPlaces(placed);
             appendChange(pending, foreign, pendingFolds);
-            client.followDocument(foreign);
+            followChange(foreign, part, false);
           }, source),
         ),
       );
@@ -759,7 +805,7 @@ export function createNotify(
     },
     releaseOpenOperations(): void {
       partsTold.clear();
-      goneInParts.clear();
+      openOperations.clear();
     },
     /** Calls a listener once the Store has told a replacement, after the subscribers of the layer */
     onReset: (listener: () => void): (() => void) =>

@@ -19,6 +19,7 @@ import type { IdSet } from '../api/model.js';
 import type {
   FeatureRowField,
   FeatureTables,
+  LayerRowOptions,
   RowValues,
   StoreTransactOptions,
 } from './built-in/types.js';
@@ -124,8 +125,11 @@ export interface DocumentWrites {
   applyEditFirst?(id: string): void;
   /** Deletes a feature */
   deleteFeature(id: string): boolean;
-  /** Creates a layer */
-  createLayer(layer: Layer): boolean;
+  /**
+   * Creates a layer; `options` gives the number of values of its positions and what the third
+   * value is (2 values when left out), as the `createLayer` of the Store takes them
+   */
+  createLayer(layer: Layer, options?: LayerRowOptions): boolean;
   /** Updates a layer */
   updateLayer(id: string, updates: Partial<Layer>): boolean;
   /** Deletes a layer with its content */
@@ -144,6 +148,12 @@ export interface DocumentWrites {
   deleteFile(id: string): boolean;
   /** Sets the metadata, merging */
   setMetadata(metadata: Partial<Metadata>): boolean;
+  /**
+   * Clears the whole document, as the `clear` of the Store does (the rows, the groups, the
+   * layers, the stacking order, the files and the metadata): the change of its transaction has
+   * `reset`. The features the layer keeps made are let go of
+   */
+  clear(): boolean;
   /**
    * Subscribes to the changes of the document and of the local state
    *
