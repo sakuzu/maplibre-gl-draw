@@ -156,7 +156,11 @@ export interface DrawnShapes {
   placed(reader: DrawnRows): PlacedRows;
   /** Tells `listener` the sets of motion whose operation alone changed (no target is told) */
   subscribeMoves(listener: SketchMovesListener): () => void;
-  /** The target of the sketch that holds a set of motion, as it holds it (null for none) */
+  /**
+   * The target of the sketch that holds a set of motion, as it holds it (null for none): what the
+   * layer drops the shapes it keeps of when the operation of the set alone changes and its rows
+   * are not drawn from their tables (no row is told then)
+   */
   targetOfSet(set: number): HeldTarget | null;
   /** A feature as it is drawn (the same object when no sketch moves it) */
   over<F extends Feature | undefined>(feature: F): F;

@@ -392,6 +392,8 @@ export interface MotionFrame {
  * @param center K, the center the projection takes the offsets from
  * @param fallback R when the image of no position settles on K: the center of the box the rows
  *   had before they moved
+ * @param found Whether R is the point whose image settles on K when there is one (false: R is
+ *   `fallback` however the image settles, as the formula is checked from it)
  * @internal
  */
 export function motionFrameOf(
@@ -399,27 +401,12 @@ export function motionFrameOf(
   uniform: boolean,
   center: readonly [number, number],
   fallback: readonly [number, number],
+  found = true,
 ): MotionFrame | null {
   const affine = affineOf(operation, uniform);
   if (!affine) return null;
-  const reference = referenceOf(affine.L, affine.t, center) ?? fallback;
+  const reference = (found ? referenceOf(affine.L, affine.t, center) : null) ?? fallback;
   return frameAt(affine.L, affine.t, center, reference);
-}
-
-/**
- * The values of the motion of an operation for a center of the camera, from a reference point
- * given (null when the operation moves no position)
- *
- * @internal
- */
-export function motionFrameFrom(
-  operation: TransformOperation,
-  uniform: boolean,
-  center: readonly [number, number],
-  reference: readonly [number, number],
-): MotionFrame | null {
-  const affine = affineOf(operation, uniform);
-  return affine ? frameAt(affine.L, affine.t, center, reference) : null;
 }
 
 /**

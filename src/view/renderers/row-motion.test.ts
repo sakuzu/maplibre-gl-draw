@@ -30,7 +30,6 @@ import type { TransformInput, TransformOperation } from '../../shared/types/mode
 import {
   type MotionFrame,
   MotionUniformValues,
-  motionFrameFrom,
   motionFrameOf,
   motionSlotOf,
   moveOffsetFloat32,
@@ -179,10 +178,7 @@ function worstGap(
       const span = 450 / (TILE * 2 ** zoom);
       center = f32(fromWorld([w[0] + (2 * next() - 1) * span, w[1] + (2 * next() - 1) * span]));
     }
-    const frame =
-      reference === 'found'
-        ? motionFrameOf(operation, uniform, center, fallback)
-        : motionFrameFrom(operation, uniform, center, fallback);
+    const frame = motionFrameOf(operation, uniform, center, fallback, reference === 'found');
     if (!frame) throw new Error('no motion');
     // The origin of the chunk: near where the center is moved from, or the center of the selection
     const origin: LngLat =
