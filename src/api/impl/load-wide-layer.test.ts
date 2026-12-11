@@ -13,6 +13,9 @@
  *   a layer an earlier document of the library brings, and features without a geometry
  * - The layer and its values read when the head is written, not when the load is called, and the
  *   current layer the check decides handed to the head
+ * - The layer that stands for an active layer the load removed: the first layer a replacement
+ *   creates, or else the first layer an item creates, made active, as when the items are loaded
+ *   one by one
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
