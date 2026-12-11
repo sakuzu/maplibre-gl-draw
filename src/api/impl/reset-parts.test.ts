@@ -864,6 +864,21 @@ describe('a selection made with the pointer between the parts of a replacement',
     expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
   });
 
+  it('looks up no ID the selection copied when a part comes while a box selection starts from it', () => {
+    // The selection is then held twice (as the selection and as what the box gives back): it is
+    // told the part once, with no look up of the IDs it copied
+    const touched = (boxing: boolean) => {
+      const { store, draw, engine, operationId } = betweenParts();
+      if (boxing) shiftDrag(engine, 'dragstart', [2, 2], [2, 2]);
+      const work = workDuring(countsOf(store), () =>
+        part(store, operationId, true, () => writeAgain(store, [pointAt('z', [1.5, 1.5])])),
+      );
+      expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
+      return work.rowsTouched;
+    };
+    expect(touched(true)).toBe(touched(false));
+  });
+
   it('gives back, once the replacement ended, only what came back', () => {
     const { store, draw, engine, operationId } = betweenParts();
     shiftDrag(engine, 'dragstart', [2, 2], [2, 2]);
@@ -1008,6 +1023,73 @@ describe('an operation that does not end', () => {
     expect(document.getSelection().ids.toArray()).toEqual(['a', 'b']);
     expect(told).toEqual([]);
   });
+});
+
+/** Writes back a deleted row a token keeps, with its reference (`deleted` 0), to the Store directly */
+function writeBack(store: Store, id: string): void {
+  const row = store.tables.findRow(id);
+  if (!row?.deleted) throw new Error(`No deleted row of ${id}`);
+  store.writeRows({ rows: Int32Array.of(row.ref), fields: new Map(), deleted: Uint8Array.of(0) });
+}
+
+describe('a feature deleted in an operation in parts and written back with its reference', () => {
+  const WHEN = [
+    {
+      name: 'in a transaction of its own',
+      back: (store: Store) => store.transact(() => writeBack(store, 'a'), 'remote'),
+    },
+    {
+      name: 'in a later part of the operation',
+      back: (store: Store, operationId: number) =>
+        part(store, operationId, true, () => writeBack(store, 'a')),
+    },
+  ];
+
+  describe.each(KINDS.filter(({ items }) => items === 'feature'))('$name', ({ hold, held }) => {
+    it.each(WHEN)('is held through it and after the end, written back $name', ({ back }) => {
+      const { store, draw } = instance();
+      // A listener that keeps the rows deleted, so that they can be written back
+      store.subscribe(() => {}, { keepDeletedRows: true });
+      hold(draw, ['a', 'b']);
+      const operationId = store.newOperationId();
+      part(store, operationId, true, () => rowWrites(store).deleteFeature('a'));
+      expect(held(draw)).toEqual(['a', 'b']);
+      back(store, operationId);
+      expect(held(draw)).toEqual(['a', 'b']);
+      part(store, operationId, false);
+      expect(held(draw)).toEqual(['a', 'b']);
+    });
+  });
+
+  it.each(WHEN)(
+    'agrees in has, the rows drawn, add and Delete, written back $name',
+    async ({ back }) => {
+      const { store, draw, document } = instance();
+      store.subscribe(() => {}, { keepDeletedRows: true });
+      draw.selection.set('feature', ['a', 'b']);
+      const operationId = store.newOperationId();
+      part(store, operationId, true, () => rowWrites(store).deleteFeature('a'));
+      back(store, operationId);
+      const agrees = () => {
+        const { ids } = draw.selection.get();
+        expect([ids.has('a'), ids.has('b')]).toEqual([true, true]);
+        expect(drawnOf(draw, document)).toEqual(['a', 'b']);
+        // Held already: nothing to add
+        expect(draw.selection.add(['a'])).toBe(false);
+      };
+      agrees();
+      part(store, operationId, false);
+      agrees();
+      // An unrelated change after it
+      store.transact(() => writeAgain(store, [point('z')]), 'remote');
+      agrees();
+      const deleted = draw.selection.delete();
+      await vi.runAllTimersAsync();
+      await deleted;
+      expect([draw.features.get('a'), draw.features.get('b')]).toEqual([undefined, undefined]);
+      expect(draw.features.get('z')).toBeDefined();
+    },
+  );
 });
 
 describe('the rows of the selection read while a replacement in parts goes on', () => {

@@ -240,6 +240,29 @@ export class RowIdSet implements IdSet {
   }
 
   /**
+   * Holds again the rows a change wrote back with their references whose IDs the set copied, while
+   * the change is followed: a deleted row written back is told as updated, not created. The work is
+   * that of the rows updated, and an ID is read only for a row whose ID the set copied
+   *
+   * @param refs - The references of the rows updated
+   * @returns How many rows of the set were found again
+   */
+  rowsBack(refs: Int32Array): number {
+    if (this.#copied.size === 0) return 0;
+    let found = 0;
+    for (let i = 0; i < refs.length; i++) {
+      const at = refs[i];
+      const id = this.#copied.get(at);
+      if (id === undefined || this.#rows.getRowRef(id) !== at) continue;
+      if (this.#rows.getRowId(at) !== id) continue;
+      this.#unmove(at);
+      this.#uncopy(at, id);
+      found += 1;
+    }
+    return found;
+  }
+
+  /**
    * The set is told the rows the change being told creates (`rowsCreated`), as a set the state of
    * the client holds: from now on until the next change, its rows are read without looking up the
    * IDs it copied. A set that was not told the change before looks each ID it copied up once now: a
@@ -251,7 +274,8 @@ export class RowIdSet implements IdSet {
   follows(): number {
     const told = this.#rows.told;
     if (!told) return 0;
-    const current = this.#toldAt === told.count - 1;
+    // Told the change before, or this change already (a set held twice)
+    const current = this.#toldAt >= told.count - 1;
     this.#toldAt = told.count;
     if (current || this.#copied.size === 0) return 0;
     const looked = this.#copied.size;

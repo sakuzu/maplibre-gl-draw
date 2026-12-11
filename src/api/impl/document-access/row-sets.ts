@@ -103,21 +103,27 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
   };
 
   /**
-   * The rows a change created reach the sets of features the state of this client holds (`held`),
-   * told of every change (see `RowIdSet.follows`): one that copied the ID of a row created holds
-   * it by the reference it has now, or as a row it holds again when the reference is the same. The
-   * IDs of the rows are read once, and only when a set copied any
+   * The rows a change created or wrote back reach the sets of features the state of this client
+   * holds (`held`, each once), told of every change (see `RowIdSet.follows`): one that copied the
+   * ID of a row created holds it by the reference it has now, or as a row it holds again when the
+   * reference is the same, and one that copied the ID of a row written back with its reference
+   * (told as updated) holds it again. The IDs of the rows created are read once, and only when a
+   * set copied any; the rows updated are looked up in the IDs a set copied
    */
   const rowsArriveInSets = (change: RowChange, held: readonly IdSet[]): void => {
     told.count += 1;
     const copying: RowIdSet[] = [];
-    for (const set of held) {
+    for (const set of new Set(held)) {
       if (!(set instanceof RowIdSet && set.readsFrom(rowIds))) continue;
       countWork(counts, 'rowsTouched', set.follows());
       if (set.holdsCopies) copying.push(set);
     }
     if (copying.length === 0 || !change.rows) return;
     for (const rows of change.rows.layers.values()) {
+      if (rows.updated.length > 0) {
+        countWork(counts, 'rowsTouched', rows.updated.length);
+        for (const set of copying) set.rowsBack(rows.updated);
+      }
       if (rows.created.length === 0) continue;
       const ids = Array.from(rows.created, (ref) => tables.getRowId(ref));
       countWork(counts, 'rowsTouched', ids.length);
