@@ -482,7 +482,9 @@ describe('the IDs of features deleted and created again in one transaction', () 
     draw.features.delete('parcel-2');
     const changes: StoreChange[] = [];
     draw.getStore().subscribe((change) => changes.push(change));
-    await draw.document.load(saved);
+    const loading = draw.document.load(saved);
+    await vi.runAllTimersAsync();
+    await loading;
     expect(draw.document.toJSON()).toEqual(saved);
     expect(draw.features.get('parcel-1')?.properties).toEqual({ n: 1 });
     expect(draw.features.get('pin')?.properties).toEqual({ label: 'A' });
@@ -490,13 +492,19 @@ describe('the IDs of features deleted and created again in one transaction', () 
       'parcel-1',
       'parcel-2',
     ]);
-    // One change, in which the rows of the IDs there were come back as written
+    // One change, in which the rows of the IDs there were are taken out and written again
     expect(changes).toHaveLength(1);
     const rows = changes[0].rows?.layers.get('front');
     const refOf = (id: string) => draw.getStore().tables.getRowRef(id) as number;
-    expect([...(rows?.updated ?? [])]).toEqual(
+    expect([...(rows?.deleted ?? [])]).toEqual(
       expect.arrayContaining([refOf('parcel-1'), refOf('pin')]),
     );
+    expect([...(rows?.created ?? [])]).toEqual(
+      expect.arrayContaining([refOf('parcel-1'), refOf('pin')]),
+    );
+    for (const id of ['parcel-1', 'pin']) {
+      expect([...(rows?.updated ?? [])]).not.toContain(refOf(id));
+    }
     expect([...(rows?.created ?? [])]).toContain(refOf('parcel-2'));
   });
 
@@ -506,7 +514,9 @@ describe('the IDs of features deleted and created again in one transaction', () 
     draw.groups.delete('pair');
     const saved = draw.document.toJSON();
     draw.groups.create({ id: 'later', featureIds: ['parcel-2', 'pin'] });
-    await draw.document.load(saved);
+    const loading = draw.document.load(saved);
+    await vi.runAllTimersAsync();
+    await loading;
     expect(draw.document.toJSON()).toEqual(saved);
     expect(draw.groups.has('later')).toBe(false);
   });
@@ -517,7 +527,9 @@ describe('the IDs of features deleted and created again in one transaction', () 
     const saved = draw.document.toJSON();
     draw.layers.create({ id: 'later', name: 'Later' });
     draw.features.move('pin', { layerId: 'later' });
-    await draw.document.load(saved);
+    const loading = draw.document.load(saved);
+    await vi.runAllTimersAsync();
+    await loading;
     expect(draw.document.toJSON()).toEqual(saved);
     expect(draw.layers.get('later')).toBeUndefined();
   });
@@ -576,7 +588,9 @@ describe('the keys of the metadata', () => {
     const saved = draw.document.toJSON();
     expect(saved.metadata).toEqual({ title: 'T', 'example:author': { id: 1 }, plain: [1, 2] });
     const reopened = instanceOver().draw;
-    await reopened.document.load(saved);
+    const loading = reopened.document.load(saved);
+    await vi.runAllTimersAsync();
+    await loading;
     expect(reopened.metadata.get()).toEqual(saved.metadata);
     expect(reopened.document.toJSON().metadata).toEqual(saved.metadata);
   });
@@ -648,7 +662,9 @@ describe('a key of the style of an extension', () => {
     // Saved and loaded, every value is the same
     const saved = draw.document.toJSON();
     const reopened = instanceOver().draw;
-    await reopened.document.load(saved);
+    const loading = reopened.document.load(saved);
+    await vi.runAllTimersAsync();
+    await loading;
     const styles = ['p0', 'p1', 'p2', 'p3'].map((id) => draw.features.get(id)?.style);
     expect(['p0', 'p1', 'p2', 'p3'].map((id) => reopened.features.get(id)?.style)).toEqual(styles);
     expect(styles.map((style) => (style as Record<string, unknown>)['example:dashed'])).toEqual([
