@@ -50,6 +50,7 @@
 
 import { affineOf } from '../../shared/math/enu-transform.js';
 import type { TransformOperation } from '../../shared/types/model.js';
+import { ROW_STATE_MOTION_MASK } from './row-state.js';
 
 const DEGREE = Math.PI / 180;
 const RADIAN = 180 / Math.PI;
@@ -97,6 +98,24 @@ export function motionSlotOf(set: number, keepsShape: boolean): number {
 }
 
 /**
+ * The shift of the sets a dashed or dotted row reads the motion of in `u_motion_sets` (bit
+ * `8 + s` for set s): the pattern of such a row is cut from the length of its line before each
+ * segment as the chunk holds it, which only a move leaves as the write would leave it
+ *
+ * @internal
+ */
+export const MOTION_DASHED_SHIFT = 8;
+
+/**
+ * The shift of the sets a row that keeps its shape reads the motion of in `u_motion_sets` (bit
+ * `16 + s` for set s): a Circle is held as the ring of its radius, which a rotation turns where
+ * the write draws the ring of the circle moved from the north again
+ *
+ * @internal
+ */
+export const MOTION_SHAPES_SHIFT = 16;
+
+/**
  * The GLSL of the motions: `rowMotionOffset(state, offset)` moves the offset of a position of a
  * row from the origin of its chunk by the motion of the set of the row, when the bit of the set
  * is in `u_motion_sets` (it gives the offset as it is otherwise). A moved position is from the
@@ -106,12 +125,16 @@ export function motionSlotOf(set: number, keepsShape: boolean): number {
  * every position the vertex projects after it must be moved the same way (they are all of one
  * row).
  * `rowMotionState(row)` reads the state of the row of the vertex once, into `g_motion_state`, for
- * the positions read after it. Include it after `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and
- * `ROW_STATE_MOTION_GLSL`.
+ * the positions read after it. `rowMotionReads(dashed)` then takes the set off that state when the
+ * drawing does not read the motion of the set for a row like it (a dashed or dotted row, a row
+ * that keeps its shape): the drawing packs such a row as it is drawn. Include it after
+ * `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and `ROW_STATE_MOTION_GLSL`.
  *
  * The uniforms, slot k of set s being `2 (s − 1)`, plus 1 for a row that keeps its shape:
  *
- * - `u_motion_sets`: bit s, the drawing reads the motion of set s
+ * - `u_motion_sets`: bit s, the drawing reads the motion of set s; bit `8 + s`
+ *   ({@link MOTION_DASHED_SHIFT}), a dashed or dotted row reads it too; bit `16 + s`
+ *   ({@link MOTION_SHAPES_SHIFT}), a row that keeps its shape reads it too
  * - `u_motion_rows[3k + i]`: the row i of the matrix, and in w the values A and B of S
  *   (`(N_S + h_S) sin φ_S`, `(N_S + h_S) cos φ_S`) in the first two
  * - `u_motion_offsets[k]`: `O − R` and `S − K` (degrees)
@@ -226,6 +249,17 @@ uint g_motion_state = 0u;
 uint rowMotionState(int row) {
     g_motion_state = readRowState(row);
     return g_motion_state;
+}
+
+// Takes the set off the state of the row of the vertex when the drawing does not read the motion
+// of its set for a row like it: a dashed or dotted row (\`dashed\`), a row that keeps its shape
+void rowMotionReads(bool dashed) {
+    int motionSet = rowStateMotion(g_motion_state);
+    if (motionSet == 0) return;
+    bool reads = (!dashed || ((u_motion_sets >> (${MOTION_DASHED_SHIFT} + motionSet)) & 1) != 0)
+        && (!rowStateKeepsShape(g_motion_state)
+            || ((u_motion_sets >> (${MOTION_SHAPES_SHIFT} + motionSet)) & 1) != 0);
+    if (!reads) g_motion_state = g_motion_state & ~${ROW_STATE_MOTION_MASK}u;
 }
 
 // The offset of a position of a row from the origin of its chunk, moved by the motion of the set

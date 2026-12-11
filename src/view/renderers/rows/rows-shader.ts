@@ -39,7 +39,11 @@
  *
  * A row in a set of motion (bits 1 to 3 of the state of the row) whose motion the drawing reads
  * (`u_motion_sets`) has every position moved where it is read (`rowsCoord`), by the motion of its
- * set (`row-motion.ts`): the branches take the positions moved as they take any.
+ * set (`row-motion.ts`): the branches take the positions moved as they take any. A dashed or
+ * dotted row (the pattern in the widths of its style: of a line for a segment, of a polygon for
+ * its other kinds) and a row that keeps its shape read only the sets the drawing reads for such
+ * rows (`rowMotionReads`, once the style of the row is read): the drawing packs the others as
+ * they are drawn.
  *
  * The blending is the one of the layer, so the branches differ only in what they emit. The
  * shaders never read `gl_InstanceID`: a range of rows is drawn by pointing the instance
@@ -608,6 +612,7 @@ void main() {
     int style = int(rowStyle.x + 0.5);
     float createdZoom = rowStyle.y;
     bool hasCreatedZoom = rowStyle.z > 0.5;
+    rowMotionReads(kind != ${ROWS_KIND.point} && rowsStyle(style, kind == ${ROWS_KIND.segment} ? 1 : 2).w > 0.5);
     // On a frame that draws the polygons and the lines flat, they get no elevation
     if (u_surfaces_flat > 0.5 && kind != ${ROWS_KIND.point}) {
         g_anchor_elevation_m = 0.0;

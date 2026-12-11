@@ -8,14 +8,20 @@
  *
  * The drawing reads the rows as placed (`PlacedRows`): a row of a set of motion as the document
  * holds it, with its set in the byte of its state, the shader moving it by the motion of its set
- * (`renderers/row-motion.ts`). A drawing reads the motion of a set only when it can draw its kind
- * of operation: on the flat map, the drawing in one draw reads a move (`translate`); the other
- * drawings (by kind, on the terrain, on the globe, draped) and the other operations read none.
- * The rows of a set a drawing does not read are its exceptions: they are packed as drawn (the
- * reader of the rows as drawn), listed by their set, and written again when the operation of
- * their set alone changes, so that the work of a move is that of the exceptions only. A row whose
- * set the drawing comes to read, or no longer reads, is written again when its targets are told
- * (`writeOf`), and every row of a set when what the drawing reads changes (`frame`).
+ * (`renderers/row-motion.ts`). A drawing reads the motion of a set only when it draws its kind
+ * of operation within a pixel of the rows as drawn: on the flat map, the drawing in one draw reads
+ * every operation (a move, a rotation, a scaling, a row that keeps its shape moved by
+ * `sizeFactor`), but for two kinds of rows. A dashed or dotted row reads only a move: its pattern
+ * is cut from the length of its line before each segment as its chunk holds it, which a rotation
+ * and a scaling change where the line is not straight. A row that keeps its shape (a Circle, held
+ * as the ring of its radius) reads a move and a scaling: a rotation turns its ring, where the
+ * write draws the ring of the circle from the north again. The other drawings (by kind, on the
+ * terrain, on the globe, draped) read none. The rows of a set a drawing does not read are its
+ * exceptions: they are packed as drawn (the reader of the rows as drawn), listed by their set, and
+ * written again when the operation of their set alone changes, so that the work of a move is that
+ * of the exceptions only. A row whose set the drawing comes to read, or no longer reads, is
+ * written again when its targets are told (`writeOf`; a change of the kind of an operation tells
+ * them), and every row of a set when what the drawing reads changes (`frame`).
  *
  * A chunk holding rows of a set keeps the sets of its rows (added when a set is written, made
  * again when the chunk is): one that does not meet the view meets it when it meets the view
@@ -76,6 +82,46 @@ type RowPlace = NonNullable<ReturnType<DrawnRows['placeOf']>>;
 /** The rows of a set, by their groups */
 type SetRows = Map<RowGroup, Set<number>>;
 
+/** The sets of motion the drawing does not read (bit s for set s), by the kind of the rows */
+interface Unread {
+  /** For every row */
+  readonly all: number;
+  /** For a dashed or dotted row */
+  readonly dashed: number;
+  /** For a row that keeps its shape */
+  readonly shapes: number;
+}
+
+/** Nothing unread */
+const ALL_READ: Unread = Object.freeze({ all: 0, dashed: 0, shapes: 0 });
+
+/**
+ * The sets the drawing does not read, from the operation of each set (null for none, index 0
+ * unused): every set with an operation when the drawing reads none (`fast` false), and otherwise
+ * for a dashed or dotted row those of a rotation or a scaling, and for a row that keeps its shape
+ * those of a rotation
+ *
+ * @internal
+ */
+export function unreadSets(
+  fast: boolean,
+  operations: readonly (TransformOperation | null)[],
+): Unread {
+  let all = 0;
+  let dashed = 0;
+  let shapes = 0;
+  for (let set = 1; set <= MOTION_SETS; set++) {
+    const kind = operations[set]?.kind;
+    if (kind === undefined) continue;
+    if (!fast) all |= 1 << set;
+    else if (kind !== 'translate') {
+      dashed |= 1 << set;
+      if (kind === 'rotate') shapes |= 1 << set;
+    }
+  }
+  return all === 0 && dashed === 0 && shapes === 0 ? ALL_READ : { all, dashed, shapes };
+}
+
 /**
  * The motion of the sets of the rows in the drawing of the layers
  *
@@ -99,7 +145,7 @@ export class TableMotion {
   /** The motion a draw of a chunk holding rows of a set the drawing reads is given */
   private drawMotion: RowsMotion = NO_ROWS_MOTION;
   /** The sets the drawing does not read, for the revision of the rows as placed they are of */
-  private exceptionSets = 0;
+  private exceptionSets: Unread = ALL_READ;
   private exceptionKey = Number.NaN;
   private exceptionFast = false;
   /** The rows of each set packed as drawn */
@@ -111,6 +157,8 @@ export class TableMotion {
   private readonly states: number[] = [];
   /** The views written back, for the frame */
   private readonly regions = new Map<string, InverseRegion | null>();
+  /** The layer of each group asked whether its rows are dashed */
+  private readonly layersOf = new WeakMap<RowGroup, LayerCache>();
 
   constructor(
     reader: DrawnRows,
@@ -131,9 +179,8 @@ export class TableMotion {
   private exceptionsAsDrawn(placed: PlacedRows): DrawnRows {
     const drawn = placed.drawn;
     const asDrawn = (group: RowGroup, row: number): boolean => {
-      const sets = this.exceptionsNow();
-      const set = sets === 0 ? 0 : placed.motionOf(group, row);
-      if (set !== 0 && ((sets >> set) & 1) !== 0) {
+      const set = this.exceptionOf(group, row);
+      if (set !== 0) {
         this.list(set, group, row);
         return true;
       }
@@ -155,20 +202,62 @@ export class TableMotion {
     return readerWith(placed, overrides);
   }
 
-  /** The sets the drawing does not read, those of an operation it cannot draw too */
-  private exceptionsNow(): number {
+  /** The sets the drawing does not read, by the kind of the rows */
+  private exceptionsNow(): Unread {
     const placed = this.placed as PlacedRows;
     const key = placed.revision;
     if (key === this.exceptionKey && this.fast === this.exceptionFast) return this.exceptionSets;
-    let sets = 0;
+    const operations: Array<TransformOperation | null> = [null];
     for (let set = 1; set <= MOTION_SETS; set++) {
-      const motion = placed.setMotionOf(set);
-      if (motion && !(this.fast && motion.operation.kind === 'translate')) sets |= 1 << set;
+      operations.push(placed.setMotionOf(set)?.operation ?? null);
     }
     this.exceptionKey = key;
     this.exceptionFast = this.fast;
-    this.exceptionSets = sets;
-    return sets;
+    this.exceptionSets = unreadSets(this.fast, operations);
+    return this.exceptionSets;
+  }
+
+  /**
+   * The set of a row the drawing packs as drawn (0 for a row it packs as placed): a row of a set
+   * the drawing does not read, or does not read for a dashed or dotted row, or for a row that keeps
+   * its shape, as the program of the rows tells them apart (`rowMotionReads`)
+   */
+  private exceptionOf(group: RowGroup, row: number): number {
+    const unread = this.exceptionsNow();
+    if (unread === ALL_READ) return 0;
+    const placed = this.placed as PlacedRows;
+    const set = placed.motionOf(group, row);
+    if (set === 0) return 0;
+    const bit = 1 << set;
+    if ((unread.all & bit) !== 0) return set;
+    if ((unread.shapes & bit) !== 0 && placed.keepsShapeOf(group, row)) return set;
+    return (unread.dashed & bit) !== 0 && this.dashedRow(group, row) ? set : 0;
+  }
+
+  /**
+   * Whether a row is drawn dashed or dotted in the drawing in one draw: the pattern of the line, or
+   * of the outline of the polygon, its style gives (the pattern in the widths of the style it is
+   * packed with, which the program of the rows reads)
+   */
+  private dashedRow(group: RowGroup, row: number): boolean {
+    const reader = this.placed as PlacedRows;
+    const type = reader.typeOf(group, row);
+    const line = type === 'LineString' || type === 'Freehand' || type === 'MultiLineString';
+    if (!line && type !== 'Polygon' && type !== 'MultiPolygon' && type !== 'Circle') return false;
+    let cache = this.layersOf.get(group);
+    if (!cache) {
+      const layerId = this.layerOf(group);
+      cache = layerId === undefined ? undefined : this.host.layers.get(layerId);
+      if (!cache) return false;
+      this.layersOf.set(group, cache);
+    }
+    const slots = cache.slots;
+    if (!slots) return false;
+    const style = reader.styleNumberOf(group, row);
+    const ruleColor = slots.ruleColorOf(group, row);
+    return line
+      ? slots.line(style, type, ruleColor).stroke.lineStyle !== 'solid'
+      : slots.polygon(style, type, ruleColor).dashedStroke;
   }
 
   private list(set: number, group: RowGroup, row: number): void {
@@ -227,9 +316,19 @@ export class TableMotion {
         this.values.writeSet(set, operation, center ?? [0, 0], motion?.fallback ?? [0, 0]);
         this.operations[set] = operation;
       }
-      if (fast && operation?.kind === 'translate') read |= 1 << set;
+      if (operation) read |= 1 << set;
     }
-    this.drawMotion = read === 0 ? NO_ROWS_MOTION : { sets: read, values: this.values };
+    const unread = unreadSets(fast, this.operations);
+    read &= ~unread.all;
+    this.drawMotion =
+      read === 0
+        ? NO_ROWS_MOTION
+        : {
+            sets: read,
+            dashed: read & ~unread.dashed,
+            shapes: read & ~unread.shapes,
+            values: this.values,
+          };
   }
 
   /** The motion a draw of a chunk of rows of a group is given (none for one with no set read) */
@@ -282,11 +381,8 @@ export class TableMotion {
 
   /** Whether a row is packed as drawn now, or was */
   private asDrawn(group: RowGroup, row: number): boolean {
-    const placed = this.placed;
-    if (!placed) return false;
-    const sets = this.exceptionsNow();
-    const set = sets === 0 ? 0 : placed.motionOf(group, row);
-    return (set !== 0 && ((sets >> set) & 1) !== 0) || this.isListed(group, row);
+    if (!this.placed) return false;
+    return this.exceptionOf(group, row) !== 0 || this.isListed(group, row);
   }
 
   /**
