@@ -2,18 +2,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The uniforms of the program of the rows fit the vertex uniforms every WebGL2 has
+ * The uniforms of the program of the rows, and of the program of the frames of the rows, fit the
+ * vertex uniforms every WebGL2 has
  *
  * WebGL2 gives a vertex shader at least 256 uniform vectors (`MAX_VERTEX_UNIFORM_VECTORS`). The
  * motions of the sets of motion take 84 of them (`row-motion.ts`: 7 sets, two motions each, six
  * vectors a motion). The program of the rows is built with the preludes maplibre hands to a
  * custom layer (Mercator and globe, taken from a map running in the page), in both variants (with
- * and without the dashes), and linked on the WebGL2 of headless Chromium. Its active uniforms are
+ * and without the dashes), and linked on the WebGL2 of headless Chromium; so is the program of the
+ * frames of the rows (`ui/bulk-frames.ts`), which moves the frames by the same motions, in both
+ * projections (it has no other variant). The active uniforms of each are
  * counted as vectors, an element of a scalar or a vector type one vector, of a matrix one vector
  * a column, of a sampler one: the count is of the whole program, the uniforms of the fragment
  * stage too, so it is no less than what the vertex stage takes.
  *
- * - Every variant counts fewer than 256 vectors, and no more than the browser gives
+ * - Every variant of both programs counts fewer than 256 vectors, and no more than the browser
+ *   gives
  * - The uniforms of the motions are active (the count holds them)
  *
  * The browser is the one playwright-core installs (`npx playwright-core install
@@ -27,6 +31,7 @@ import { type Browser, chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { browserTimeout } from '../../../test-utils.js';
 import type { ShaderData } from '../../shaders/helpers.js';
+import { BULK_FRAMES_FRAGMENT_SOURCE, buildBulkFramesVertexSource } from '../../ui/bulk-frames.js';
 import { MOTION_SLOTS } from '../row-motion.js';
 import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
 
@@ -178,6 +183,8 @@ async function countOnPage(
 describe('the uniforms of the program of the rows', () => {
   let browser: Browser | null = null;
   let counts: UniformCount[] = [];
+  /** The counts of the program of the frames of the rows */
+  let frameCounts: UniformCount[] = [];
 
   beforeAll(async () => {
     try {
@@ -200,6 +207,14 @@ describe('the uniforms of the program of the rows', () => {
       })),
     );
     counts = await countOnPage(page, programs);
+    frameCounts = await countOnPage(
+      page,
+      preludes.map((prelude) => ({
+        name: `frames ${prelude.variantName}`,
+        vertex: buildBulkFramesVertexSource(prelude.vertexShaderPrelude, prelude.define),
+        fragment: BULK_FRAMES_FRAGMENT_SOURCE,
+      })),
+    );
   }, browserTimeout(60_000));
 
   afterAll(async () => {
@@ -227,6 +242,26 @@ describe('the uniforms of the program of the rows', () => {
     for (const count of counts) {
       // The sets read, and six vectors a motion
       expect(count.motionVectors, count.name).toBe(1 + 6 * MOTION_SLOTS);
+    }
+  });
+
+  it('links the program of the frames in both projections', () => {
+    expect(frameCounts.map((c) => c.name).sort()).toEqual(['frames globe', 'frames mercator']);
+    expect(frameCounts.filter((c) => !c.linked)).toEqual([]);
+  });
+
+  it('counts fewer vectors for the program of the frames than every WebGL2 gives', () => {
+    for (const count of frameCounts) {
+      expect(count.vectors, count.name).toBeLessThan(WEBGL2_VERTEX_UNIFORM_VECTORS);
+      expect(count.vectors, count.name).toBeLessThanOrEqual(count.max);
+      // The sets read, the pass of the second origin, and six vectors a motion
+      expect(count.motionVectors, count.name).toBe(2 + 6 * MOTION_SLOTS);
+    }
+    // The record of 10.1: the counts are kept in the report of the work
+    if (process.env.RECORD_UNIFORMS) {
+      for (const { name, vectors, motionVectors } of [...counts, ...frameCounts]) {
+        process.stdout.write(`${name}: ${vectors} vectors, ${motionVectors} of the motions\n`);
+      }
     }
   });
 });
