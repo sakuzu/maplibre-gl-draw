@@ -34,6 +34,7 @@ import {
   ROW_WRITE_GEOMETRY,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
+import type { LayerRun } from '../../store/document-access.js';
 import type { BoundingBox } from '../../store/types.js';
 import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
@@ -68,6 +69,9 @@ interface MotionWrite {
   what: number;
   sameShape: boolean;
 }
+
+/** Where a row is drawn */
+type RowPlace = NonNullable<ReturnType<DrawnRows['placeOf']>>;
 
 /** The rows of a set, by their groups */
 type SetRows = Map<RowGroup, Set<number>>;
@@ -301,13 +305,17 @@ export class TableMotion {
    */
   applyStates(): void {
     if (this.states.length === 0) return;
-    const reader = this.placed as PlacedRows;
     const redrawn: SetRows = new Map();
-    for (const ref of this.states.splice(0)) {
-      const place = reader.placeOf(ref);
-      const groupCache = place && this.host.rowState().cacheOfGroup(place.group);
-      if (!place || !groupCache) continue;
-      if (groupCache.stateVersion >= 0) this.host.rowState().writeByte(groupCache, place.row);
+    const places = this.placesOf(this.states.splice(0));
+    const rowState = this.host.rowState();
+    let groupCache: GroupCache | undefined;
+    let written = false;
+    for (const place of places) {
+      if (groupCache?.group !== place.group) groupCache = rowState.cacheOfGroup(place.group);
+      if (!groupCache) continue;
+      if (groupCache.stateVersion >= 0 && rowState.writeByte(groupCache, place.row, false)) {
+        written = true;
+      }
       if (!this.asDrawn(place.group, place.row)) continue;
       let held = redrawn.get(place.group);
       if (!held) {
@@ -316,7 +324,37 @@ export class TableMotion {
       }
       held.add(place.row);
     }
+    if (written) this.host.requestRepaint();
     if (redrawn.size > 0) this.writeRows(redrawn);
+  }
+
+  /**
+   * The places of the rows of references (those with none left out), their locks read at once,
+   * one read of the values of each run of rows of one layer (`readLocks`), so that writing their
+   * bytes one at a time reads the lock of none of them alone
+   */
+  private placesOf(refs: readonly number[]): RowPlace[] {
+    const reader = this.placed as PlacedRows;
+    const places: RowPlace[] = [];
+    const runs: LayerRun[] = [];
+    let from = 0;
+    const rows = new Int32Array(refs.length);
+    for (const ref of refs) {
+      const place = reader.placeOf(ref);
+      if (!place) continue;
+      const at = places.length;
+      if (at > from && place.layerId !== places[from].layerId) {
+        runs.push({ layerId: places[from].layerId, rows: rows.subarray(from, at) });
+        from = at;
+      }
+      rows[at] = ref;
+      places.push(place);
+    }
+    if (places.length > from) {
+      runs.push({ layerId: places[from].layerId, rows: rows.subarray(from, places.length) });
+    }
+    reader.readLocks(runs);
+    return places;
   }
 
   /** Whether a chunk of a group meets a box, where it is or moved by the sets of its rows */

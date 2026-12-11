@@ -351,6 +351,8 @@ export function createContext(
     fieldsOf,
     // The locks of the document: a locked feature a sketch names is drawn as the document holds it
     isRowLocked: (ref) => store.isRowLocked(ref),
+    lockedRowsOf: (runs) => store.lockedRowsOf(runs),
+    fieldsReader,
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
     rowsOf: (ids) => store.rowsOfFeatureSet(ids),

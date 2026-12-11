@@ -57,7 +57,7 @@ import type { FeaturePatch, IdSet } from '../../api/model.js';
 import type { Sketch } from '../../api/sketches.js';
 import { circleBoundingBox } from '../../geometry/circle.js';
 import { drawPropertyKey } from '../../shared/properties.js';
-import type { Fields, FieldsResolver } from '../../shared/transform-fields.js';
+import type { Fields, FieldsReader, FieldsResolver } from '../../shared/transform-fields.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
 import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import { setView } from '../../shared/utils/set-view.js';
@@ -73,8 +73,10 @@ import {
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
+import type { DocumentPlaces, LayerRun } from '../../store/document-access.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
+import { SetLocks } from './set-locks.js';
 import {
   drawnFeature,
   drawnIndexedBox,
@@ -117,6 +119,12 @@ export interface PlacedRows extends DrawnRows {
   motionOf(group: RowGroup, row: number): number;
   /** Whether a row keeps its shape when it is scaled (its type moves it so) */
   keepsShapeOf(group: RowGroup, row: number): boolean;
+  /**
+   * Reads the locks of the rows of runs of one layer at once (one read of the values of each run),
+   * before their sets are read one at a time (`motionOf`): kept as `motionOf` keeps the lock it
+   * reads, so that it reads none of these rows again
+   */
+  readLocks(runs: readonly LayerRun[]): void;
   /**
    * The sketch that moves a row moved by a sketch without a set alone (no patch, no vertex placed
    * and no lock applies to it); null for any other row, which is placed as it is drawn or moved by
@@ -253,6 +261,18 @@ export interface DrawnShapesDeps {
    * without the feature being made)
    */
   readonly isRowLocked: (ref: number) => boolean;
+  /**
+   * Whether the rows of runs of one layer are there and locked, one read of the values of each run
+   * (`lockedRowsOf`): the locks of the rows whose sets are written are read so (`readLocks`).
+   * Without it, each is read alone (`isRowLocked`)
+   */
+  readonly lockedRowsOf?: DocumentPlaces['lockedRowsOf'];
+  /**
+   * The fields of the features read from their types, the feature given to `appliesTo` read only
+   * when a type asks for it: whether a row keeps its shape reads its ID only then. Without it, the
+   * ID of each row is read
+   */
+  readonly fieldsReader?: FieldsReader;
   /** Whether a feature is locked: by itself, by its group or by its layer */
   readonly isFeatureLocked: (feature: Feature) => boolean;
   /** The reference of the row of a feature (undefined for none) */
@@ -428,21 +448,13 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
 
   /**
    * Whether a row of a set is locked, kept until the locks may have changed (`lockChanges`) or no
-   * sketch holds a set: read once per row while a set is held
+   * sketch holds a set: read once per row while a set is held, those of the rows whose sets are
+   * written read at once (`readLocks`)
    */
-  const locks = new Map<number, boolean>();
-  let locksAt = -1;
-  const lockedOfSet = (ref: number): boolean => {
-    if (locksAt !== lockChanges) {
-      locks.clear();
-      locksAt = lockChanges;
-    }
-    let locked = locks.get(ref);
-    if (locked === undefined) {
-      locked = isRowLocked(ref);
-      locks.set(ref, locked);
-    }
-    return locked;
+  const locks = new SetLocks(isRowLocked, deps.lockedRowsOf);
+  const lockedOfSet = (ref: number): boolean => locks.locked(ref, lockChanges);
+  const readLocks = (runs: readonly LayerRun[]): void => {
+    if (sketches.motionSets.any) locks.readRuns(runs, lockChanges);
   };
 
   /**
@@ -451,7 +463,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
    */
   const setOfRef = (ref: number): number => {
     if (!sketches.motionSets.any) {
-      if (locks.size > 0) locks.clear();
+      locks.clear();
       return 0;
     }
     const { transform, update, places, motion } = sketches.atRow(ref);
@@ -577,6 +589,17 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   /** The fields of the feature of a row */
   const fieldsOfRow = (reader: DrawnRows, group: RowGroup, row: number): Fields =>
     fieldsOf(reader.typeOf(group, row), reader.idOf(reader.refOf(group, row)) ?? '');
+
+  /**
+   * Whether a row keeps its shape: its fields read from its type, its ID read only when its type
+   * asks for its feature (when the fields are read from the types)
+   */
+  const keepsShapeOf = (reader: DrawnRows, group: RowGroup, row: number): boolean => {
+    const read = deps.fieldsReader;
+    if (!read) return fieldsOfRow(reader, group, row).uniform;
+    const featureOf = (ref: number) => deps.featureOf(reader.idOf(ref) ?? '');
+    return read(reader.typeOf(group, row), featureOf, reader.refOf(group, row)).uniform;
+  };
 
   /**
    * A row moved by an operation as the write would write it: its geometry moved (a form of its
@@ -1058,7 +1081,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
           ? reader.indexedBox(group, row, out)
           : drawn.indexedBox(group, row, out),
       motionOf,
-      keepsShapeOf: (group, row) => fieldsOfRow(reader, group, row).uniform,
+      keepsShapeOf: (group, row) => keepsShapeOf(reader, group, row),
+      readLocks,
       movingSketchOf(group, row) {
         if (sketches.empty) return null;
         const ref = reader.refOf(group, row);

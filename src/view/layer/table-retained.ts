@@ -622,7 +622,7 @@ export class TableLayerRenderer {
     this.state = new TableRowState({
       gl: options.gl,
       ledger: options.ledger,
-      reader,
+      reader: options.reader,
       lit: this.lit,
       stats: this.stats,
       layers: this.layers,

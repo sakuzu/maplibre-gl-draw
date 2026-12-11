@@ -41,7 +41,11 @@ export interface TableRowStateHost {
   readonly gl: WebGL2RenderingContext;
   /** Where the textures of the state of the rows are recorded */
   readonly ledger: GpuLedger;
-  /** What the drawing reads of the rows of the built-in Store */
+  /**
+   * What the state reads of the rows of the built-in Store: the rows as placed, as the drawing is
+   * given them (the state reads no shape, which alone the drawing reads otherwise for the rows it
+   * packs as drawn, `TableMotion.reader`), so that a byte of a row is read without that wrapper
+   */
   readonly reader: DrawnRows;
   /** The rows of the sets framed in a color */
   readonly lit: RowHighlights;
@@ -127,14 +131,20 @@ export class TableRowState {
     );
   }
 
-  /** Writes the byte of one row of a group again */
-  writeByte(groupCache: GroupCache, row: number): void {
+  /**
+   * Writes the byte of one row of a group again, and asks for another frame when it changed
+   * (unless `repaint` is false: what writes many rows asks once)
+   *
+   * @returns Whether the byte changed
+   */
+  writeByte(groupCache: GroupCache, row: number, repaint = true): boolean {
     const layerId = this.layerOf(groupCache);
-    if (layerId === undefined || row >= groupCache.bytes.length) return;
-    if (!this.setByte(groupCache, row, this.byteOf(layerId, groupCache, row))) return;
+    if (layerId === undefined || row >= groupCache.bytes.length) return false;
+    if (!this.setByte(groupCache, row, this.byteOf(layerId, groupCache, row))) return false;
     groupCache.dirty = true;
     this.statesWritten = true;
-    this.host.requestRepaint();
+    if (repaint) this.host.requestRepaint();
+    return true;
   }
 
   /** The layer of a group cache */
