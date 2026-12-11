@@ -321,7 +321,7 @@
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/renderers/row-state.ts",
       "to": "src/view/renderers/row-state.ts",
-      "note": "the texture of one byte per row and its upload; the moving sets, their motions and the GPU of the extensions are not brought"
+      "note": "the texture of one byte per row and its upload; the bits of the set of motion of a row (the moving set of that branch, seven sets in three bits) and of a row that keeps its shape, with the GLSL that reads them; the translations of the moving sets, the rotations and the scales of their rows and the GPU of the extensions are not brought, and the motions are in row-motion.ts"
     },
     {
       "branch": "rebuild/text-draw",

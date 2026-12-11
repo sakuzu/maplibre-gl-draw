@@ -15,11 +15,14 @@
  *
  * - bit 0: the row is not drawn (hidden, by itself, by its group or on this client, deleted, or
  *   read elsewhere)
- * - bits 1 to 3: the set of rows moving together the row is in (0 for none). Nothing writes it
- *   yet: the drawing writes 0
+ * - bits 1 to 3: the set of motion of the row (0 for none, 1 to 7): the drawing of the rows moves
+ *   the row by the motion of the `transform` sketch of the set (`row-motion.ts`), where it reads
+ *   it
  * - bit 4: the row is selected (the drawing of the rows draws it as it draws any row; the frames
  *   of a selection of many features are drawn for the rows with it, `ui/bulk-frames.ts`)
- * - bits 5 to 7: not used
+ * - bit 5: the row keeps its shape when it is scaled (a circle, an image, a type that declares
+ *   it): it moves by the second motion of its set, by `sizeFactor` along the east and the north
+ * - bits 6 and 7: not used
  * - bits 8 to 15: the number of the set of features framed in a color the row is in (0 for none,
  *   1 to 255; the drawing of the rows draws it as it draws any row, and the frames of the sets are
  *   drawn for the rows with a number, `ui/bulk-frames.ts`)
@@ -40,12 +43,14 @@ export const ROW_STATE_TEXTURE_UNIT = 1;
 
 /** The bit of a row that is not drawn */
 export const ROW_STATE_HIDDEN = 1;
-/** The first bit of the set of rows moving together a row is in */
-export const ROW_STATE_MOVE_SHIFT = 1;
-/** The bits of the set of rows moving together a row is in */
-export const ROW_STATE_MOVE_MASK = 7 << ROW_STATE_MOVE_SHIFT;
+/** The first bit of the set of motion of a row */
+export const ROW_STATE_MOTION_SHIFT = 1;
+/** The bits of the set of motion of a row */
+export const ROW_STATE_MOTION_MASK = 7 << ROW_STATE_MOTION_SHIFT;
 /** The bit of a row selected */
 export const ROW_STATE_SELECTED = 1 << 4;
+/** The bit of a row that keeps its shape when it is scaled */
+export const ROW_STATE_KEEPS_SHAPE = 1 << 5;
 /** The first bit of the number of the set framed in a color a row is in */
 export const ROW_STATE_HIGHLIGHT_SHIFT = 8;
 /** The bits of the number of the set framed in a color a row is in */
@@ -77,6 +82,21 @@ bool rowStateHidden(uint state) {
 export const ROW_STATE_SELECTED_GLSL = `
 bool rowStateSelected(uint state) {
     return (state & ${ROW_STATE_SELECTED}u) != 0u;
+}
+`;
+
+/**
+ * The GLSL that reads the set of motion of a row from its value (0 for none, 1 to 7) and whether
+ * the row keeps its shape: `rowStateMotion(state)`, `rowStateKeepsShape(state)` (after
+ * {@link ROW_STATE_GLSL})
+ */
+export const ROW_STATE_MOTION_GLSL = `
+int rowStateMotion(uint state) {
+    return int((state >> ${ROW_STATE_MOTION_SHIFT}u) & 7u);
+}
+
+bool rowStateKeepsShape(uint state) {
+    return (state & ${ROW_STATE_KEEPS_SHAPE}u) != 0u;
 }
 `;
 
