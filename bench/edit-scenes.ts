@@ -543,7 +543,7 @@ export const SCENES: readonly Scene[] = [
     async run(ctx, document) {
       const result = await ctx.inputAsync(() => ctx.draw.document.load(document));
       ctx.markOpened();
-      ctx.note('features', result?.featureIds.length ?? 0);
+      ctx.note('features', result?.featureIds.count() ?? 0);
       await ctx.settle();
     },
   }),
@@ -815,7 +815,7 @@ export const SCENES: readonly Scene[] = [
       const result = await ctx.inputAsync(() =>
         ctx.draw.document.load(file, { layerId: LAYER_ID }),
       );
-      ctx.note('features', result?.featureIds.length ?? 0);
+      ctx.note('features', result?.featureIds.count() ?? 0);
       await ctx.settle();
     },
   }),

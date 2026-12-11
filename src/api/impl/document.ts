@@ -6,21 +6,26 @@
  */
 
 import type { FeatureCollection, Geometry } from 'geojson';
+import type { BulkItemWork } from '../../operations/bulk-work.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { Coordinate } from '../../store/types.js';
 import type { DocumentResource } from '../document.js';
 import { DrawError } from '../errors.js';
+import type { EditCounts } from '../features.js';
 import type { DrawDocument, LoadOptions, LoadResult, LoadSource } from '../model.js';
+import type { BulkEdits } from './bulk-edits.js';
 import type { GroupShell } from './groups.js';
 import { prepareGroupShell } from './groups.js';
+import { makeIdSet } from './id-set.js';
+import { type CheckSlices, createCheckSlices } from './import-export/check-slices.js';
 import { isNativeFormat, toFeatureCollection } from './import-export/format-detection.js';
 import { exportGeoJSON } from './import-export/geojson-export.js';
 import { prepareGeoJSON } from './import-export/geojson-import.js';
 import { prepareImage } from './import-export/image-import.js';
 import { exportNative, prepareNative } from './import-export/native-format.js';
-import type { PreparedLoad } from './import-export/types.js';
+import { DOCUMENT_REPLACED, type LoadWrites, type PreparedLoad } from './import-export/types.js';
 import type { PreparedLayer } from './layers.js';
-import { insertLayer, prepareLayer } from './layers.js';
+import { prepareLayer } from './layers.js';
 import type { ResourceDeps } from './shared.js';
 import { invalidInput, isRecord, isTaken, notFound } from './shared.js';
 
@@ -33,27 +38,76 @@ const LOAD_SOURCE = 'load';
 /** The keys of the group of the options of a load */
 const GROUP_KEYS = ['id', 'name', 'visible', 'locked'] as const;
 
+/** The layer a replacement by a document of the library keeps when the data does not have it */
+const DEFAULT_LAYER_ID = 'default-layer';
+
 /** A load read and checked, with the layer and the group it creates when it is written */
 interface PreparedItem {
   load: PreparedLoad;
   layer: PreparedLayer | undefined;
   group: GroupShell | undefined;
+  /** The layer `LoadOptions.layerId` names */
+  layerId: string | undefined;
+}
+
+/** What `draw.document` writes with besides the dependencies of the resources */
+export interface DocumentOptions {
+  /** The bulk edits of the instance, which write the loads */
+  readonly edits: BulkEdits;
+  /**
+   * Called after each load that read something, once its last part is written, with the result
+   * of each item and the source its writes carried
+   */
+  readonly onLoaded?: (result: LoadResult, source: string) => void;
+  /** Subscribes to the changes of the document (the events of the instance) */
+  readonly subscribe?: DocumentResource['subscribe'];
 }
 
 /**
  * Creates `draw.document`
  *
- * @param onLoaded - Called after each load that read something, with the result and the source
- *   its writes carried
- * @param subscribe - Subscribes to the changes of the document (the events of the instance)
  * @internal
  */
 export function createDocument(
   deps: Pick<ResourceDeps, 'store' | 'autoNameGenerator' | 'generateId' | 'getActiveLayerId'>,
-  onLoaded?: (result: LoadResult, source: string) => void,
-  subscribe?: DocumentResource['subscribe'],
+  { edits, onLoaded, subscribe }: DocumentOptions,
 ): DocumentResource {
   const { store } = deps;
+
+  /**
+   * Reads the sources of a load, checks them and writes them as one bulk edit, in the place the
+   * load took in the queue of the bulk edits when it was called; null when the document is
+   * read-only. Every failure is a DrawError, and one before the first part writes nothing
+   */
+  const loadItems = async (
+    items: readonly { source: LoadSource; options?: LoadOptions }[],
+  ): Promise<LoadResult[] | null> => {
+    const slot = edits.reserve();
+    const slices = createCheckSlices(edits);
+    // Everything is read before anything is written, so a failure writes nothing
+    const prepared: PreparedItem[] = [];
+    try {
+      const pending = new Set<string>();
+      const createdLayers = new Set<string>();
+      for (const { source, options } of items) {
+        const item = await prepare(source, options, pending, createdLayers, slices);
+        if (!item) {
+          slot.abandon();
+          return null;
+        }
+        prepared.push(item);
+      }
+    } catch (error) {
+      slot.abandon();
+      throw error;
+    }
+    const written = loadWork(store, prepared, edits);
+    const counts = await slot.begin(written.work, LOAD_SOURCE);
+    if (!counts) return null;
+    const results = prepared.map((item) => resultOf(store, item, counts));
+    for (const result of results) onLoaded?.(result, LOAD_SOURCE);
+    return results;
+  };
 
   /**
    * Reads a source, or null when the document is read-only; every failure is a DrawError
@@ -67,55 +121,14 @@ export function createDocument(
     options: LoadOptions | undefined,
     pending: Set<string>,
     createdLayers: Set<string>,
+    slices: CheckSlices,
   ) => {
     try {
-      return await read(source, options, pending, createdLayers);
+      return await read(source, options, pending, createdLayers, slices);
     } catch (error) {
       // Whatever went wrong, the promise rejects with a DrawError
       throw asDrawError('invalidInput', error);
     }
-  };
-
-  /**
-   * Writes the loads that were read in one transaction and announces each one, or returns
-   * null when the document became read-only while they were read, or the Store refused a write
-   */
-  const writeAll = (prepared: readonly PreparedItem[]): LoadResult[] | null => {
-    if (store.isReadOnly()) return null;
-    // An ID given to a new layer or group may have been taken while the sources were read;
-    // nothing may throw once the writing has started
-    for (const { layer, group } of prepared) {
-      for (const id of [layer?.layer.id, group?.id]) {
-        if (id !== undefined && isTaken(store, id)) {
-          throw new DrawError('alreadyExists', `The ID ${JSON.stringify(id)} is already taken`, {
-            id,
-          });
-        }
-      }
-    }
-    // A write the Store refuses stops the load: what it wrote before stays, and nothing is loaded
-    const results = store.transactUntilRefused(() => prepared.map(writeItem), LOAD_SOURCE);
-    if (results === null) return null;
-    for (const result of results) onLoaded?.(result, LOAD_SOURCE);
-    return results;
-  };
-
-  /** Writes one load: its new layer first, then its features, then the group of them */
-  const writeItem = ({ load, layer, group }: PreparedItem): LoadResult => {
-    if (layer) insertLayer(store, layer);
-    const result: LoadResult = load.write(store);
-    if (layer) result.layerId = layer.layer.id;
-    const first = store.getFeature(result.featureIds[0] ?? '');
-    if (group && first) {
-      // The features of a grouped load are all in one layer
-      const featureIds = result.featureIds.filter(
-        (id) => store.getFeature(id)?.layerId === first.layerId,
-      );
-      // The group stands where the frontmost of them stood
-      store.createGroupWith({ ...group, layerId: first.layerId }, featureIds);
-      result.groupId = group.id;
-    }
-    return result;
   };
 
   return {
@@ -127,8 +140,7 @@ export function createDocument(
     },
 
     async load(source, options) {
-      const prepared = await prepare(source, options, new Set(), new Set());
-      return prepared ? (writeAll([prepared])?.[0] ?? null) : null;
+      return (await loadItems([{ source, options }]))?.[0] ?? null;
     },
 
     async loadMany(items) {
@@ -138,16 +150,7 @@ export function createDocument(
           throw invalidInput('Each item must be an object with a source');
         }
       }
-      // Everything is read before anything is written, so a failure writes nothing
-      const prepared: PreparedItem[] = [];
-      const pending = new Set<string>();
-      const createdLayers = new Set<string>();
-      for (const { source, options } of items) {
-        const item = await prepare(source, options, pending, createdLayers);
-        if (!item) return null;
-        prepared.push(item);
-      }
-      return writeAll(prepared);
+      return loadItems(items);
     },
 
     toJSON: (): DrawDocument => exportNative(store),
@@ -160,6 +163,7 @@ export function createDocument(
     given: LoadOptions | undefined,
     pending: Set<string>,
     createdLayers: Set<string>,
+    slices: CheckSlices,
   ): Promise<PreparedItem | null> {
     const options = given ?? {};
     if (!isRecord(options as unknown)) throw invalidInput('The options must be an object');
@@ -192,11 +196,12 @@ export function createDocument(
     if (group) pending.add(group.id);
     if (store.isReadOnly()) return null;
     const load = await readLoad(source, options, layer?.layer.id ?? options.layerId, {
-      grouped: group !== undefined,
+      groupId: group?.id,
       creates: layer !== undefined || group !== undefined,
       reservedIds: pending,
+      slices,
     });
-    return { load, layer, group };
+    return { load, layer, group, layerId: options.layerId };
   }
 
   /**
@@ -209,7 +214,12 @@ export function createDocument(
     source: LoadSource,
     options: LoadOptions,
     layerId: string | undefined,
-    extra: { grouped: boolean; creates: boolean; reservedIds: ReadonlySet<string> },
+    extra: {
+      groupId: string | undefined;
+      creates: boolean;
+      reservedIds: ReadonlySet<string>;
+      slices: CheckSlices;
+    },
   ): Promise<PreparedLoad> {
     const mode = options.mode;
 
@@ -218,15 +228,13 @@ export function createDocument(
       store,
       autoNameGenerator: deps.autoNameGenerator,
       generateFeatureId: deps.generateId,
-      // The layer of the options, unless another load of the same transaction removed it
-      getCurrentLayerId: () =>
-        layerId !== undefined && store.getLayer(layerId) ? layerId : deps.getActiveLayerId(),
+      getCurrentLayerId: deps.getActiveLayerId,
+      slices: extra.slices,
     };
 
     if (read.kind === 'image') {
       if (!options.coordinate) throw invalidInput('An image needs the coordinate option');
-      const replace = mode === 'replace';
-      const prepared = await prepareImage(
+      return prepareImage(
         read.file,
         {
           coordinate: options.coordinate as Coordinate,
@@ -235,11 +243,8 @@ export function createDocument(
           flattenMulti: options.flattenMulti,
         },
         importDeps,
-        // With replace, the features and groups go in the transaction that adds the image
-        replace ? () => deleteFeaturesAndGroups(store) : undefined,
+        { replace: mode === 'replace', groupId: extra.groupId },
       );
-      if (!replace) return prepared;
-      return { write: (document) => ({ ...prepared.write(document), replaced: true }) };
     }
 
     const { data } = read;
@@ -251,7 +256,7 @@ export function createDocument(
         throw invalidInput('A document of the library brings its own layers and groups');
       }
       try {
-        return await prepareNative(data, { store });
+        return await prepareNative(data, { store, slices: extra.slices });
       } catch (error) {
         throw asDrawError('invalidInput', error);
       }
@@ -263,22 +268,286 @@ export function createDocument(
         'The source is neither a document of the library nor GeoJSON',
       );
     }
-    // The layer given to the load wins over the one a feature names; with replace, the
-    // features and groups are replaced in the transaction that writes the new ones
+    // The layer given to the load wins over the one a feature names
     return prepareGeoJSON(collection, importDeps, {
       flattenMulti: options.flattenMulti,
       layerId,
       replace: mode === 'replace',
-      oneGroup: extra.grouped,
+      groupId: extra.groupId,
       reservedIds: extra.reservedIds,
     });
   }
 }
 
-/** Deletes every feature and group of the document, keeping the layers */
-function deleteFeaturesAndGroups(store: DocumentAccess): void {
-  for (const feature of store.listFeatures()) store.deleteFeature(feature.id);
-  for (const group of store.listGroups()) store.deleteGroup(group.id);
+/** Where the items of a load are: the head is item 0, then those of each load in their order */
+interface Segment {
+  readonly item: number;
+  readonly kind: 'files' | 'groups' | 'features';
+  /** The first item of the segment */
+  readonly start: number;
+  readonly count: number;
+}
+
+/**
+ * The work of the bulk edit of a load: its items are the head of the operation (item 0), then
+ * the files, the groups and the features of each load in the order of the loads. A load that a
+ * later replacement of the same operation would replace writes only what that replacement
+ * keeps: nothing before a document of the library, its head and its files before a GeoJSON or an
+ * image, so that the document at the end is the one the loads written one after another give
+ *
+ * The head clears the document for a replacement, with what it keeps written again, and then
+ * writes the head of each load: the layer of `LoadOptions.layer`, the head of the load, and the
+ * group of `LoadOptions.group`. What the checks before it refuse (`prepare`) writes nothing.
+ */
+function loadWork(
+  document: DocumentAccess & Parameters<PreparedLoad['head']>[0],
+  prepared: readonly PreparedItem[],
+  clock: Pick<BulkEdits, 'now' | 'budgetMs'>,
+): { work: BulkItemWork } {
+  let firstReplace = -1;
+  let lastReplace = -1;
+  let lastNative = -1;
+  prepared.forEach(({ load }, i) => {
+    if (!load.replace) return;
+    if (firstReplace < 0) firstReplace = i;
+    lastReplace = i;
+    if (load.format === 'native') lastNative = i;
+  });
+  /** Whether a load writes nothing (a later document of the library replaces all of it) */
+  const writesNothing = (i: number): boolean => i < lastNative;
+  /** Whether a load writes no group nor feature (a later replacement replaces them) */
+  const writesNoFeatures = (i: number): boolean => i < lastReplace;
+  // What a replacement keeps of the document: what the last document of the library keeps, or
+  // else what a GeoJSON or an image keeps
+  const keeper = prepared[lastNative >= 0 ? lastNative : firstReplace]?.load;
+
+  const segments: Segment[] = [];
+  let itemCount = 1;
+  prepared.forEach(({ load }, i) => {
+    if (writesNothing(i)) return;
+    const counts: [Segment['kind'], number][] = [['files', load.fileCount]];
+    if (!writesNoFeatures(i)) {
+      counts.push(['groups', load.groupCount], ['features', load.featureCount]);
+    }
+    for (const [kind, count] of counts) {
+      if (count === 0) continue;
+      segments.push({ item: i, kind, start: itemCount, count });
+      itemCount += count;
+    }
+  });
+  /** The features of each load the writes went through */
+  const featuresDone = prepared.map(() => 0);
+  let wroteAny = false;
+  let refused = false;
+  let failure: { readonly error: unknown } | undefined;
+  const writes: LoadWrites = {
+    note(applied) {
+      if (applied) wroteAny = true;
+      else refused = true;
+      return applied;
+    },
+    get refused() {
+      return refused;
+    },
+  };
+  let segment = 0;
+
+  const writeHead = (): void => {
+    if (keeper) {
+      const kept = keeper.keeps(document);
+      writes.note(document.clear());
+      for (const { layer, options } of kept.layers) {
+        writes.note(document.createLayer(layer, options));
+      }
+      if (kept.layerOrder) writes.note(document.setLayerOrder([...kept.layerOrder]));
+      if (kept.metadata && Object.keys(kept.metadata).length > 0) {
+        writes.note(document.setMetadata(kept.metadata));
+      }
+      for (const file of kept.files) writes.note(document.createFile(file));
+    }
+    prepared.forEach(({ load, layer, group }, i) => {
+      if (writesNothing(i)) return;
+      if (layer && writes.note(document.createLayer(layer.layer))) {
+        load.tally.layerId = layer.layer.id;
+        if (layer.index !== undefined) {
+          const order = document.getLayerOrder().filter((id) => id !== layer.layer.id);
+          order.splice(Math.min(layer.index, order.length), 0, layer.layer.id);
+          writes.note(document.setLayerOrder(order));
+        }
+      }
+      load.head(document, writes);
+      const layerId = load.targetLayerId();
+      // No group is created when nothing is read, or the features are not written
+      if (group && layerId !== undefined && load.featureCount > 0 && !writesNoFeatures(i)) {
+        if (writes.note(document.createGroup({ ...group, layerId }))) load.tally.groupId = group.id;
+      }
+    });
+  };
+
+  /**
+   * Brings the group of `LoadOptions.group` to the front of its layer before its first feature is
+   * written, where the features land: the features of the earlier items went in front of it
+   */
+  const frontOfLayer = (groupId: string | undefined): void => {
+    const group = groupId === undefined ? undefined : document.getGroup(groupId);
+    if (!group || groupId === undefined) return;
+    const count = document.countItems(group.layerId);
+    if (document.listItemIds(group.layerId, count - 1, count)[0] === groupId) return;
+    writes.note(document.moveGroups([groupId], group.layerId, undefined));
+  };
+
+  /** Writes items of one segment from the item `at`, `most` of them at most; those written */
+  const writeSegment = (at: number, most: number): number => {
+    while (at >= segments[segment].start + segments[segment].count) segment += 1;
+    const { item, kind, start, count } = segments[segment];
+    const { load } = prepared[item];
+    const from = at - start;
+    // A file is heavy: one at a time, so that the time is read after each
+    const n = Math.min(count - from, most, kind === 'files' ? 1 : most);
+    if (kind === 'files') return load.writeFiles(document, writes, from, n);
+    if (kind === 'groups') return load.writeGroups(document, writes, from, n);
+    if (from === 0) frontOfLayer(load.tally.groupId);
+    const wrote = load.writeFeatures(document, writes, from, n);
+    featuresDone[item] = from + wrote;
+    failure ??= load.failure();
+    return wrote;
+  };
+
+  const work: BulkItemWork = {
+    itemCount,
+    appliesFirst: false,
+    prepare: () => checkBeforeHead(document, prepared, writesNothing, writesNoFeatures),
+    writeItems(from, count) {
+      // Once the Store refused a write, the load writes nothing more and goes to its end
+      if (refused) return count;
+      const started = clock.now();
+      let done = 0;
+      while (done < count) {
+        if (from + done === 0) {
+          writeHead();
+          done += 1;
+        } else {
+          const most = count - done;
+          const wrote = writeSegment(from + done, most);
+          done += wrote;
+          if (failure) return done;
+        }
+        if (refused) return count;
+        if (clock.now() - started >= clock.budgetMs) break;
+      }
+      return done;
+    },
+    outcome() {
+      if (failure) return failure;
+      if (refused) return wroteAny ? 'stopped' : 'refused';
+      return undefined;
+    },
+    end(stopped) {
+      let changed = 0;
+      prepared.forEach(({ load }, i) => {
+        // The features a change with reset of another operation kept the load from writing
+        if (!stopped && !refused && !writesNothing(i) && !writesNoFeatures(i)) {
+          for (let k = featuresDone[i]; k < load.featureCount; k++) {
+            load.tally.skipped.push({ index: load.indexOf(k), reason: DOCUMENT_REPLACED });
+          }
+        }
+        if (!writesNothing(i)) load.end(document, stopped);
+        changed += load.tally.changedCount;
+      });
+      return changed;
+    },
+    createdIds: () => prepared.flatMap(({ load }) => load.tally.featureIds),
+  };
+  return { work };
+}
+
+/**
+ * The checks of a load just before its head is written, the items in their order: what they
+ * refuse writes nothing
+ *
+ * - A `layerId` no longer in the document, nor created by an earlier item: `notFound`
+ * - An ID of `layer` or `group` taken in the document, or brought by an earlier document of the
+ *   library: `alreadyExists`
+ * - Features of a GeoJSON or an image with no layer to go into, when no layer is expected in the
+ *   document as the item is written (those an earlier item creates and those a document of the
+ *   library leaves counted): `invalidState`
+ */
+function checkBeforeHead(
+  document: DocumentAccess,
+  prepared: readonly PreparedItem[],
+  writesNothing: (i: number) => boolean,
+  writesNoFeatures: (i: number) => boolean,
+): void {
+  let layers = document.listLayers().length;
+  let hasDefault = document.getLayer(DEFAULT_LAYER_ID) !== undefined;
+  const createdLayers = new Set<string>();
+  const brought: NonNullable<PreparedLoad['brings']>[] = [];
+  prepared.forEach(({ load, layer, group, layerId }, i) => {
+    if (writesNothing(i)) return;
+    if (layerId !== undefined && !document.getLayer(layerId) && !createdLayers.has(layerId)) {
+      throw notFound('layer', layerId);
+    }
+    for (const id of [layer?.layer.id, group?.id]) {
+      if (id === undefined) continue;
+      const taken =
+        isTaken(document as Parameters<typeof isTaken>[0], id) ||
+        brought.some((b) => b.layerIds.includes(id) || b.hasItem(id));
+      if (taken) {
+        throw new DrawError('alreadyExists', `The ID ${JSON.stringify(id)} is already taken`, {
+          id,
+        });
+      }
+    }
+    if (load.brings) {
+      // A document of the library leaves its layers, and the default-layer it keeps
+      const own = load.brings.layerIds.includes(DEFAULT_LAYER_ID);
+      layers = load.brings.layerIds.length + (hasDefault && !own ? 1 : 0);
+      hasDefault ||= own;
+      brought.push(load.brings);
+    }
+    if (layer) {
+      layers += 1;
+      createdLayers.add(layer.layer.id);
+      if (layer.layer.id === DEFAULT_LAYER_ID) hasDefault = true;
+    }
+    const needsLayer =
+      load.format !== 'native' &&
+      load.featureCount > 0 &&
+      !writesNoFeatures(i) &&
+      layer === undefined &&
+      layerId === undefined;
+    if (needsLayer && layers === 0) {
+      throw new DrawError('invalidState', 'There is no layer to put the feature in');
+    }
+  });
+}
+
+/** The result of one item of a load, from what it wrote and the counts of the operation */
+function resultOf(store: DocumentAccess, item: PreparedItem, counts: EditCounts): LoadResult {
+  const { load } = item;
+  const { tally } = load;
+  const result: LoadResult = {
+    operationId: counts.operationId,
+    changedCount: tally.changedCount,
+    lockedCount: 0,
+    missingCount: 0,
+    stopped: counts.stopped,
+    format: load.format,
+    featureIds: makeIdSet(tally.featureIds),
+    replaced: load.replace,
+  };
+  if (counts.createdIds) result.createdIds = counts.createdIds;
+  // The features left out, in the order of the input, each once
+  const skipped = [...tally.skipped]
+    .sort((a, b) => a.index - b.index)
+    .filter(
+      (s, k, all) => k === 0 || s.index !== all[k - 1].index || s.reason !== all[k - 1].reason,
+    );
+  if (load.format === 'geojson' || skipped.length > 0) result.skipped = skipped;
+  // The layer and the group created, when they are in the document at the end
+  if (tally.layerId !== undefined && store.getLayer(tally.layerId)) result.layerId = tally.layerId;
+  if (tally.groupId !== undefined && store.getGroup(tally.groupId)) result.groupId = tally.groupId;
+  return result;
 }
 
 /** Reads a file or a string into data, or keeps an image file as it is */

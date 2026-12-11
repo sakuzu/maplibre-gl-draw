@@ -36,7 +36,7 @@ function report(result: LoadResult | null): void {
     return;
   }
   const replaced = result.replaced ? ', in place of the drawing' : '';
-  console.log(`Loaded ${result.featureIds.length} features (${result.format})${replaced}`);
+  console.log(`Loaded ${result.featureIds.count()} features (${result.format})${replaced}`);
   for (const { index, reason } of result.skipped ?? []) {
     console.warn(`Left out feature ${index}: ${reason}`);
   }

@@ -8,6 +8,7 @@
 import type { FeatureCollection, Geometry } from 'geojson';
 import type { DocumentChange } from './events.js';
 import type { UpdateSource } from './extension/store.js';
+import type { FeaturesCollection } from './features.js';
 import type { DrawDocument, LoadOptions, LoadResult, LoadSource } from './model.js';
 
 /**
@@ -20,13 +21,17 @@ export interface DocumentResource {
    * `options.mode` decides whether the document is replaced or the features are added; it is
    * `replace` for a document of the library and `merge` for GeoJSON when it is left out.
    *
-   * The source is read (and an image decoded) first; then every write is one transaction with
-   * the source `load`, whatever the format: one `document.changed` and one notification of the
-   * Store, one step for a subscriber that records changes. A load that fails writes nothing.
-   * The layer of `options.layer` and the group of `options.group` are created in that
-   * transaction too.
+   * The source is read (and an image decoded) first, and checked whole: a load that fails
+   * writes nothing; a `File` or a `Blob` is read whole first, as any other source. Then it is
+   * written as one bulk edit with the source `load`, whatever the
+   * format: one operation, in parts for many features, each part a `document.changed` with the
+   * `operationId` of the load and the last one without `hasMoreParts` (see
+   * {@link FeaturesCollection}). A replacement (`mode: 'replace'`) marks its first change
+   * `reset`. The layer of `options.layer` and the group of `options.group` are created in its
+   * first part. A load that the document turning read-only stops keeps the parts written
+   * (`stopped`).
    *
-   * @returns What was read, or `null` when the document is read-only
+   * @returns What was read and written, or `null` when the document is read-only
    * @throws `DrawError` (the promise rejects; every failure is a `DrawError`) with the code
    *   `unsupportedFormat` when the source cannot be read (text that is not JSON, data that is
    *   neither a document of the library nor GeoJSON, an image file that cannot be decoded), or
@@ -38,9 +43,9 @@ export interface DocumentResource {
    */
   load(source: LoadSource, options?: LoadOptions): Promise<LoadResult | null>;
   /**
-   * Reads several sources and writes all of them in one transaction with the source `load`:
-   * one `document.changed` and one notification of the Store, so that an import of several
-   * files is one step to undo and one change to send. Every source is read first, in order; the
+   * Reads several sources and writes all of them as one bulk edit with the source `load`, as
+   * `load` writes one: one operation, so that an import of several files is one edit. Every
+   * source is read first, in order; the
    * writes then follow in the same order, each as `load` would write it, against the document
    * the earlier items left (a document of the library replaces what the earlier items wrote).
    * `document.loaded` arrives once per item, after the writes.
@@ -49,7 +54,7 @@ export interface DocumentResource {
    * items can fill one new layer and a group of it. A layer named by `layerId` that an earlier
    * item removed is replaced with the active layer. With `layer` and `group` in the options of
    * the items, an import of one layer per file and one group per folder is still one
-   * transaction.
+   * operation.
    *
    * @param items - The sources, each with the options `load` takes
    * @returns What was read from each item, in the order of the items, or `null` when the

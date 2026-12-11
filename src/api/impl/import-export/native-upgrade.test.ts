@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Data } from '../../../store/types.js';
-import { createResourceDeps, createTestDocument } from '../../../test-utils.js';
+import { createResourceDeps, createTestEdits } from '../../../test-utils.js';
 import { createDocument } from '../document.js';
 import { NATIVE_VERSION } from './constants.js';
 import { upgradeNativeData } from './native-upgrade.js';
@@ -98,7 +98,7 @@ function document2() {
 }
 
 function createTestContext() {
-  const store = createTestDocument();
+  const { store, edits } = createTestEdits();
   store.createLayer({
     id: 'default-layer',
     name: 'Layer 1',
@@ -108,7 +108,7 @@ function createTestContext() {
     styleRule: undefined,
     metadata: undefined,
   });
-  return { store, document: createDocument(createResourceDeps(store), () => {}) };
+  return { store, document: createDocument(createResourceDeps(store), { edits }) };
 }
 
 describe('upgradeNativeData', () => {

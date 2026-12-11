@@ -25,6 +25,7 @@ import {
   getStyleRuleChannel as getRuleChannel,
 } from '../view/style-rule.js';
 import type { DrawErrorCode } from './errors.js';
+import type { EditCounts } from './features.js';
 import { makeIdSet } from './impl/id-set.js';
 import {
   convertFeaturesToGeoJSON,
@@ -583,14 +584,15 @@ export interface LoadOptions {
    */
   layerId?: string;
   /**
-   * A layer to create for the features, written in the same transaction as them; every
+   * A layer to create for the features, written in the first part of the load (see
+   * `document.load`); every
    * feature goes into it, as with `layerId`, and `LoadResult.layerId` gives its ID. It cannot
    * be given together with `layerId` (`invalidInput`), nor with a document of the library,
    * which brings its own layers.
    */
   layer?: LayerInput;
   /**
-   * A group to create for the features, written in the same transaction as them: every
+   * A group to create for the features, written in the first part of the load: every
    * feature read goes into it, and it stands where they land in their layer. The features all
    * go into one layer (the one of `layer` or `layerId`, else the active one), and a group a
    * GeoJSON feature names is not kept. `LoadResult.groupId` gives its ID; no group is created
@@ -605,20 +607,15 @@ export interface LoadOptions {
   flattenMulti?: boolean;
 }
 
-/** A GeoJSON feature that `document.load` left out, and why. */
-export interface SkippedFeature {
-  /** The index of the feature in the input */
-  index: number;
-  /** Why it was left out, in English, for logs */
-  reason: string;
-}
-
-/** What `document.load` read. */
-export interface LoadResult {
+/**
+ * What `document.load` read and wrote: the counts of its edit, and what it read. A load writes
+ * new features and checks no target, so `lockedCount` and `missingCount` are always 0.
+ */
+export interface LoadResult extends EditCounts {
   /** The format that was detected */
   format: 'native' | 'geojson' | 'image';
-  /** The IDs of the features that were read */
-  featureIds: string[];
+  /** The IDs of the features that were written, in the order of the input */
+  featureIds: IdSet;
   /** Whether the document was replaced */
   replaced: boolean;
   /** The GeoJSON features that were left out */
@@ -627,6 +624,14 @@ export interface LoadResult {
   layerId?: string;
   /** The ID of the group created from `LoadOptions.group`, when something was read */
   groupId?: string;
+}
+
+/** A GeoJSON feature that `document.load` left out, and why. */
+export interface SkippedFeature {
+  /** The index of the feature in the input */
+  index: number;
+  /** Why it was left out, in English, for logs */
+  reason: string;
 }
 
 // ============================================================================

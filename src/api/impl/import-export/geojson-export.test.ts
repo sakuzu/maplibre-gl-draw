@@ -13,9 +13,10 @@ import type { Geometry } from 'geojson';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstanceDocument } from '../../../store/document-access.js';
 import type { Feature, Layer } from '../../../store/types.js';
-import { createResourceDeps, createTestDocument } from '../../../test-utils.js';
+import { createResourceDeps, createTestEdits } from '../../../test-utils.js';
 import type { DocumentResource } from '../../document.js';
 import { featuresToGeoJSON, featureToGeoJSON } from '../../model.js';
+import type { BulkEdits } from '../bulk-edits.js';
 import { createDocument } from '../document.js';
 
 const layer = (id: string, visible = true): Layer => ({
@@ -56,11 +57,12 @@ const CLOCKWISE_SQUARE = [
 ];
 
 let store: InstanceDocument;
+let edits: BulkEdits;
 let doc: DocumentResource;
 
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  store = createTestDocument();
+  ({ store, edits } = createTestEdits());
   store.createLayer(layer('l1'));
   store.createLayer(layer('l2'));
   store.createLayer(layer('l3', false));
@@ -185,7 +187,7 @@ beforeEach(() => {
     ['polygon'],
   );
   store.setLocallyHidden('locally-hidden', true);
-  doc = createDocument(createResourceDeps(store));
+  doc = createDocument(createResourceDeps(store), { edits });
 });
 
 afterEach(() => {

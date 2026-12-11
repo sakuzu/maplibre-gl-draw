@@ -259,12 +259,6 @@
       "hits": 1
     },
     {
-      "where": "src/api/document.ts",
-      "term": "\\b(undo|redo)\\b(?! vertex)",
-      "reason": "the published version describes an undo kept by an application or an extension here",
-      "hits": 1
-    },
-    {
       "where": "src/api/extension/context.ts",
       "term": "\\b(undo|redo)\\b(?! vertex)",
       "reason": "the undo and redo of the vertices of the shape being drawn, a feature of the library",
@@ -557,30 +551,6 @@
       "term": "\\b(undo|redo)\\b(?! vertex)",
       "reason": "the published version describes an undo kept by an application or an extension here",
       "hits": 1
-    },
-    {
-      "where": "declarations/main/DocumentResource.loadMany",
-      "term": "\\bsend",
-      "reason": "the published version describes what an application or an extension does with the changes (an import is one change to send)",
-      "hits": 1,
-      "why": "a declaration that waits; to be judged: it presumes that something sends the changes",
-      "lines": [null]
-    },
-    {
-      "where": "declarations/main/DocumentResource.loadMany",
-      "term": "\\bundo(?! vertex)",
-      "reason": "the published version describes an undo kept by an application or an extension here",
-      "hits": 1,
-      "why": "a declaration that waits (one step to undo)",
-      "lines": [null]
-    },
-    {
-      "where": "declarations/main/DocumentResource.loadMany",
-      "term": "\\b(undo|redo)\\b(?! vertex)",
-      "reason": "the published version describes an undo kept by an application or an extension here",
-      "hits": 1,
-      "why": "the same word as the row above, by the list of everywhere",
-      "lines": [null]
     },
     {
       "where": "declarations/main/LegendEntry",

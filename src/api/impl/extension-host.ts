@@ -461,7 +461,7 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       draw.on('document.loaded', ({ result }) => {
         if (!requested || result.format !== 'image') return;
         requested = false;
-        for (const id of result.featureIds) {
+        for (const id of result.featureIds.iterate()) {
           const feature = featureOf(id);
           if (feature) announceDrawCommit(feature);
         }

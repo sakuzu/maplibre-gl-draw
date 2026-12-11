@@ -93,7 +93,7 @@ export function createSwitches(draw: Draw, map: maplibregl.Map, ja: boolean): Ac
           return;
         }
         const result = await draw.document.load(JSON.parse(saved));
-        console.info(result ? `Opened ${result.featureIds.length} features` : 'Read-only');
+        console.info(result ? `Opened ${result.featureIds.count()} features` : 'Read-only');
       },
     },
   ];

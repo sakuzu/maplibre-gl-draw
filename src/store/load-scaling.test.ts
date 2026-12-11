@@ -5,24 +5,24 @@
  * N scaling regression test of load
  *
  * Verifies that `draw.document.load` (a native bulk import) stays linear in the number of
- * features,
- * not by the absolute time but by "the ratio of the elapsed time when N is multiplied by
- * 4". To be robust against differences between machines, the threshold is 8x, halfway
- * between linear (4x) and quadratic (16x), and it fails if it goes back to quadratic.
+ * features, not by the absolute time but by the ratio of the time per feature when N is
+ * multiplied by 10: below 2 times, where a quadratic load would be about 10 times.
  *
  * The measured path is shaped the same as in a browser. That is, the events of the instance
- * follow the Store, and "an idempotent subscriber that scans the whole store every time" (the
- * equivalent of recomputing a list in the application) is wired to the event that arrives
- * once per transaction (`document.changed`); those of the layers, the groups and the metadata
- * are followed too, and only counted. If a bulk import were split into N transactions, the
- * subscriber would scan O(N) for each one, O(N^2) in total. The purpose of this test is to
- * detect that regression.
+ * follow the Store, and a subscriber reads what each change of the load wrote
+ * (`document.changed`, once per part); those of the layers, the groups and the metadata are
+ * followed too, and only counted. A load is written in parts of one operation, and the number
+ * of parts grows with N: a subscriber that scanned the whole document on each part would be
+ * O(N^2) in total, so the subscriber reads only the features the part wrote. The test detects a
+ * load whose own work per part grows with the document.
  *
  * One more test is placed here, which looks at whether the membership decision of
  * layer.order is O(1) with the store alone (see the describe below).
  */
 
 import { describe, expect, it } from 'vitest';
+import type { DocumentChange } from '../api/events.js';
+import { createBulkEdits } from '../api/impl/bulk-edits.js';
 import { createDocument } from '../api/impl/document.js';
 import { createDocumentAccess } from '../api/impl/document-access.js';
 import { connectStoreEvents, createEventHub } from '../api/impl/events.js';
@@ -121,10 +121,10 @@ function generate(count: number): Data {
   return { version: '3.0.0', layers, layerOrder: layers.map((l) => l.id), groups, features };
 }
 
-// Measurement equivalent to a browser: the events of the instance follow the Store, with an
-// O(N) idempotent subscriber on the event that arrives once per transaction, and returns the elapsed time of
-// 1 load. Because the minimum is taken to resist noise, it returns the time of a single run
-// and the caller repeats it.
+// Measurement equivalent to a browser: the events of the instance follow the Store, with a
+// subscriber that reads what each part wrote, and returns the elapsed time of 1 load. Because
+// the minimum is taken to resist noise, it returns the time of a single run and the caller
+// repeats it.
 async function measureLoadOnce(data: Data): Promise<number> {
   // The built-in Store, with the layer over it the instance makes
   const rows = createStore();
@@ -138,15 +138,17 @@ async function measureLoadOnce(data: Data): Promise<number> {
     metadata: undefined,
   });
   const store = createDocumentAccess(rows);
-  const document = createDocument(createResourceDeps(store), () => {});
+  const document = createDocument(createResourceDeps(store), {
+    edits: createBulkEdits(store, rows),
+  });
 
   const events = createEventHub();
   const stop = connectStoreEvents(events, store);
-  // An O(N) idempotent subscriber equivalent to recomputing a list in the frontend. If
-  // the load is split into many transactions it is called N times and becomes quadratic.
-  const emitLike = () => {
+  // A subscriber that reads the features each part wrote, as an application that follows the
+  // changes does
+  const emitLike = (change: DocumentChange) => {
     let acc = 0;
-    for (const f of store.listFeatures()) acc += f.id.length;
+    for (const id of change.features.created.iterate()) acc += id.length;
     if (acc < 0) throw new Error('unreachable');
   };
   events.on('document.changed', emitLike);
@@ -184,22 +186,20 @@ async function minLoadMs(data: Data, reps: number): Promise<number> {
 }
 
 describe('load scaling (regression prevention)', () => {
-  it('keeps the load time under 11 times even when N is multiplied by 4 (not quadratic)', async () => {
+  it('keeps the time per feature under 2 times when N is multiplied by 10 (not quadratic)', async () => {
     const small = generate(1000);
-    const large = generate(4000);
+    const large = generate(10000);
 
     // Warm-up (to exclude the outliers of JIT / the first compilation).
     await measureLoadOnce(small);
     await measureLoadOnce(large);
 
     const tSmall = await minLoadMs(small, 5);
-    const tLarge = await minLoadMs(large, 5);
+    const tLarge = await minLoadMs(large, 3);
 
-    const ratio = tLarge / tSmall;
-    // About 4x if linear. About 16x if quadratic. The bound sits between the two with room
-    // for the noise of a shared CI runner (a 2-core runner measured 8.2x on a linear load):
-    // above 11x it is regarded as a quadratic regression and fails.
-    expect(ratio).toBeLessThan(11);
+    // The same time per feature if linear; 10 times if quadratic
+    const ratio = tLarge / 10000 / (tSmall / 1000);
+    expect(ratio).toBeLessThan(2);
   });
 });
 

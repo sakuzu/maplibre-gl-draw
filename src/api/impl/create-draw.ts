@@ -125,11 +125,11 @@ export function createDrawOnEngine(
     drag: createDragResource(sketchDeps),
     metadata: createMetadata(deps),
     options: { get: drawOptions.get, update: drawOptions.update },
-    document: createDocument(
-      deps,
-      (result, source) => events.emit('document.loaded', { result, source }),
-      (listener, subscribeOptions) => events.subscribe(listener, subscribeOptions),
-    ),
+    document: createDocument(deps, {
+      edits,
+      onLoaded: (result, source) => events.emit('document.loaded', { result, source }),
+      subscribe: (listener, subscribeOptions) => events.subscribe(listener, subscribeOptions),
+    }),
     extensions: engine.extensions.collections,
 
     getMap: () => map,

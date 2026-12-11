@@ -41,7 +41,7 @@ draw.on('feature.updated', ({ feature, previous }) => {
 // 2. Load the GeoJSON: each feature keeps its properties, of any JSON type
 const loaded = await draw.document.load(PLACES);
 if (loaded === null) throw new Error('The drawing is read-only');
-const [market] = loaded.featureIds;
+const [market] = loaded.featureIds.toArray();
 
 // 3. Change attributes from code: `properties` is merged key by key, and a key given as
 // `undefined` is removed. This is what the Attributes tab does when a value is changed

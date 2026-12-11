@@ -208,7 +208,7 @@ container.addEventListener('drop', async (e) => {
       zoom: map.getZoom(),
       layerId: draw.layers.getActive()?.id,
     });
-    console.info(result ? `${file.name}: ${result.featureIds.length} features` : 'Read-only');
+    console.info(result ? `${file.name}: ${result.featureIds.count()} features` : 'Read-only');
   }
 });
 

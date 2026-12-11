@@ -288,12 +288,14 @@ describe('document.changed', () => {
   });
 
   it('document.loaded carries the result and the source of the writes', async () => {
-    const result = await draw.document.load({
+    const loading = draw.document.load({
       type: 'FeatureCollection',
       features: [
         { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [1, 2] } },
       ],
     });
+    await vi.runAllTimersAsync();
+    const result = await loading;
     expect(payloadsOf(events, 'document.loaded')).toEqual([{ result, source: 'load' }]);
     // The features of the load arrive in one document.changed with the same source
     const changes = payloadsOf(events, 'document.changed');

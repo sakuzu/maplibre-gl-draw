@@ -89,9 +89,9 @@ describe('a feature deleted and created again with its ID in one transaction', (
     expectUpdatedOnce(host);
   });
 
-  it('is updated once when a load replaces the features with the same IDs', async () => {
+  it('is deleted and created again when a load replaces the features with the same IDs', async () => {
     const host = instance();
-    await host.draw.document.load(
+    const loading = host.draw.document.load(
       {
         type: 'FeatureCollection',
         features: [
@@ -105,7 +105,15 @@ describe('a feature deleted and created again with its ID in one transaction', (
       },
       { mode: 'replace' },
     );
-    expectUpdatedOnce(host);
+    await vi.runAllTimersAsync();
+    await loading;
+    // The replacement clears the document first: the feature is a new one with the same ID
+    const now = host.draw.features.get('a') as Feature;
+    expect(now.properties).toMatchObject({ n: 2 });
+    expect(host.told.filter((entry) => entry.id === 'a').map((entry) => entry.kind)).toEqual([
+      'deleted',
+      'created',
+    ]);
     // The feature the load does not bring back is deleted
     expect(host.told.filter((entry) => entry.id === 'b').map((entry) => entry.kind)).toEqual([
       'deleted',

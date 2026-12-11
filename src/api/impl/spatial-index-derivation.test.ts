@@ -13,6 +13,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import { describe, expect, it } from 'vitest';
 import { drawLineMode } from '../../modes/draw/line.js';
 import { createModeHarness, keyInput, pointerInput } from '../../test-utils.js';
+import { createBulkEdits } from './bulk-edits.js';
 import { createDocument } from './document.js';
 import type { Context } from './engine-context.js';
 import { createContext } from './engine-context.js';
@@ -44,7 +45,9 @@ function depsOf(context: Context): ResourceDeps {
 describe('the spatial index derived from the Store', () => {
   it('stays empty when GeoJSON is loaded while read-only', async () => {
     const context = createContext(map);
-    const io = createDocument(depsOf(context), () => {});
+    const io = createDocument(depsOf(context), {
+      edits: createBulkEdits(context.store, context.exposedStore),
+    });
     context.store.setReadOnly(true);
 
     await io.load({
@@ -60,7 +63,9 @@ describe('the spatial index derived from the Store', () => {
 
   it('keeps the existing features when the native format is loaded while read-only', async () => {
     const context = createContext(map);
-    const io = createDocument(depsOf(context), () => {});
+    const io = createDocument(depsOf(context), {
+      edits: createBulkEdits(context.store, context.exposedStore),
+    });
     const features = createFeatures(depsOf(context));
     features.create({
       id: 'kept',
