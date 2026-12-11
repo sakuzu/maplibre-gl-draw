@@ -54,11 +54,23 @@ interface Scene {
   writePart(part: number): void;
 }
 
+/** Moves a layer by a sketch of the select mode (it holds set 1) */
+function putSketch(instance: Instance, id: string): void {
+  instance.engine.sketches.put({
+    id,
+    edit: {
+      kind: 'transform',
+      target: { layerIds: [instance.draw.layers.list()[0].id] },
+      operation: { kind: 'translate', from: [0, 0], to: [0.1, 0] },
+    },
+  });
+}
+
 /**
  * A layer of points and Circles moved by a sketch of the select mode (it holds set 1), marked as
- * being written
+ * being written (none with `sketched` false)
  */
-function scene(): Scene {
+function scene(sketched = true): Scene {
   const instance = createCountedInstance();
   instances.push(instance);
   const { draw, engine } = instance;
@@ -77,16 +89,11 @@ function scene(): Scene {
   const points = ids.filter((_, i) => i % CIRCLE_EVERY !== 0);
   settle(instance);
   const id = `${DRAW_PROPERTY_PREFIX}move`;
-  engine.sketches.put({
-    id,
-    edit: {
-      kind: 'transform',
-      target: { layerIds: [draw.layers.list()[0].id] },
-      operation: { kind: 'translate', from: [0, 0], to: [0.1, 0] },
-    },
-  });
-  settle(instance);
-  engine.sketches.markBeingWritten(id);
+  if (sketched) {
+    putSketch(instance, id);
+    settle(instance);
+    engine.sketches.markBeingWritten(id);
+  }
   const renderer = engine.customLayer.getTableRenderer() as unknown as {
     pendingCaches: Map<unknown, PendingCache[]>;
   };
@@ -147,6 +154,25 @@ describe('a next version of a row group of a layer a sketch with a set moves', (
     waits.mockRestore();
     settle(instance);
     expect(pending()).toEqual([]);
+  });
+
+  it('makes the bytes of a version that waits with the set of a sketch put while it waits', () => {
+    const made = scene(false);
+    const { instance, id, pending } = made;
+    const waits = waitingVersion(made);
+    const waiting = pending();
+    expect(rowsWithSet(waiting)).toBe(0);
+    const swaps = vi.spyOn(TableRowState.prototype, 'versionSwapped');
+    putSketch(instance, id);
+    instance.map.render();
+    expect(pending()).toEqual(waiting);
+    // Every row of the version is moved by the set of the sketch (none of the layer is hidden)
+    const rows = waiting.reduce((n, cache) => n + cache.bytes.length, 0);
+    expect(rowsWithSet(waiting)).toBe(rows);
+    waits.mockRestore();
+    settle(instance);
+    expect(swaps).toHaveBeenCalled();
+    expect(rowsWithSet(waiting)).toBe(rows);
   });
 
   it('makes the bytes of a version that waits no more while the sets are the same', () => {
