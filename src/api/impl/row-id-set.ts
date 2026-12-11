@@ -17,8 +17,9 @@
  * an ID copied that a change creates again is held by the reference it has from then on
  * (`rowsCreated`, told the rows each change creates while it is followed, for the sets the state
  * of the client holds): one written back with its reference is the row of the set again, its ID
- * no longer copied. A set not told so finds a row written back with its reference by its ID when
- * its rows are read. While no row has an ID copied, the set has the ID (`has`) but gives no row
+ * no longer copied, whether the change creates it or writes it back as updated (`rowsBack`, told
+ * the rows each change updates while the set copies an ID). A set not told so finds a row written
+ * back with its reference by its ID when its rows are read. While no row has an ID copied, the set has the ID (`has`) but gives no row
  * for it.
  */
 
@@ -91,7 +92,7 @@ export class RowIdSet implements IdSet {
   #withBack: { readonly back: readonly number[]; readonly refs: Int32Array } | null = null;
   /**
    * The count of the changes told (`RowIds.told`) when the set was last told the rows a change
-   * created (`follows`), -1 for never: while it is the count now, the set found every row of an ID
+   * created or wrote back (`follows`), -1 for never: while it is the count now, the set found every row of an ID
    * it copied that came back, and its rows are read without looking any up
    */
   #toldAt = -1;
@@ -263,8 +264,9 @@ export class RowIdSet implements IdSet {
   }
 
   /**
-   * The set is told the rows the change being told creates (`rowsCreated`), as a set the state of
-   * the client holds: from now on until the next change, its rows are read without looking up the
+   * The set is told the rows the change being told creates (`rowsCreated`) and the rows it writes
+   * back with their references, told as updated (`rowsBack`), as a set the state of the client
+   * holds: from now on until the next change, its rows are read without looking up the
    * IDs it copied. A set that was not told the change before looks each ID it copied up once now: a
    * row back with its reference is no longer copied, and one created again with another reference
    * is held by it. Nothing for rows whose changes are not counted
@@ -578,8 +580,8 @@ export class RowIdSet implements IdSet {
    * restore wrote back with its reference and its ID, which is the row of that feature again.
    * Whether a row copied is back is read again at each call (one look up of its ID, and the ID of
    * its row only the first time that ID names it), as a restore copies nothing, nor a row copied
-   * deleted again; but not for a set told the rows each change creates (`follows`), which found
-   * them then
+   * deleted again; but not for a set told the rows each change creates or writes back (`follows`),
+   * which found them then
    *
    * @returns The references the set holds, as they are when none is deleted, or the same array
    *   while the same rows copied are back and no other ID is copied (not to be written)
