@@ -30,6 +30,7 @@ import type { TransformInput, TransformOperation } from '../../shared/types/mode
 import {
   type MotionFrame,
   MotionUniformValues,
+  motionFrameAt,
   motionFrameOf,
   motionSlotOf,
   moveOffsetFloat32,
@@ -37,6 +38,17 @@ import {
 } from './row-motion.js';
 
 const DEG = Math.PI / 180;
+
+/** The values of the motion of an operation from the point a set falls back to, whatever settles */
+function fromFallback(
+  operation: TransformOperation,
+  uniform: boolean,
+  center: readonly [number, number],
+  fallback: readonly [number, number],
+): MotionFrame | null {
+  const affine = affineOf(operation, uniform);
+  return affine ? motionFrameAt(affine.L, affine.t, center, fallback) : null;
+}
 const TILE = 512;
 
 type LngLat = [number, number];
@@ -178,7 +190,10 @@ function worstGap(
       const span = 450 / (TILE * 2 ** zoom);
       center = f32(fromWorld([w[0] + (2 * next() - 1) * span, w[1] + (2 * next() - 1) * span]));
     }
-    const frame = motionFrameOf(operation, uniform, center, fallback, reference === 'found');
+    const frame =
+      reference === 'found'
+        ? motionFrameOf(operation, uniform, center, fallback)
+        : fromFallback(operation, uniform, center, fallback);
     if (!frame) throw new Error('no motion');
     // The origin of the chunk: near where the center is moved from, or the center of the selection
     const origin: LngLat =

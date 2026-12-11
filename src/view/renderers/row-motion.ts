@@ -392,8 +392,6 @@ export interface MotionFrame {
  * @param center K, the center the projection takes the offsets from
  * @param fallback R when the image of no position settles on K: the center of the box the rows
  *   had before they moved
- * @param found Whether R is the point whose image settles on K when there is one (false: R is
- *   `fallback` however the image settles, as the formula is checked from it)
  * @internal
  */
 export function motionFrameOf(
@@ -401,12 +399,11 @@ export function motionFrameOf(
   uniform: boolean,
   center: readonly [number, number],
   fallback: readonly [number, number],
-  found = true,
 ): MotionFrame | null {
   const affine = affineOf(operation, uniform);
   if (!affine) return null;
-  const reference = (found ? referenceOf(affine.L, affine.t, center) : null) ?? fallback;
-  return frameAt(affine.L, affine.t, center, reference);
+  const reference = referenceOf(affine.L, affine.t, center) ?? fallback;
+  return motionFrameAt(affine.L, affine.t, center, reference);
 }
 
 /**
@@ -416,7 +413,7 @@ export function motionFrameOf(
  * @internal
  */
 export function stillMotionFrame(center: readonly [number, number]): MotionFrame {
-  return frameAt(
+  return motionFrameAt(
     Float64Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1),
     Float64Array.of(0, 0, 0),
     center,
@@ -473,8 +470,13 @@ export function referenceOf(
   return bestGap <= REFERENCE_GAP ? best : null;
 }
 
-/** The values of the motion of an affine map of the earth-centred coordinates, from R */
-function frameAt(
+/**
+ * The values of the motion of an affine map of the earth-centred coordinates (`affineOf`) for a
+ * center of the camera, from a reference point R
+ *
+ * @internal
+ */
+export function motionFrameAt(
   L: Float64Array,
   t: Float64Array,
   center: readonly [number, number],
