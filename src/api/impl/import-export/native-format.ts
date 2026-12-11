@@ -191,9 +191,11 @@ export async function prepareNative(
         const place = groupPlaces.get(fields.id) as { layerId: string; key: string };
         // A layer deleted since the head was written takes no group
         if (!document.getLayer(place.layerId)) continue;
-        writes.note(
+        const applied = writes.note(
           document.placeGroup({ ...fields, layerId: place.layerId }, place.layerId, place.key),
         );
+        // Nothing more is written once the Store refused a write
+        if (!applied) return i - from + 1;
       }
       return count;
     },

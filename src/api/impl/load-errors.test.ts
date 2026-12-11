@@ -48,6 +48,9 @@ function instance(options: { layers?: boolean } = {}) {
   const base = createStore();
   let refuseFiles = false;
   let refuseLayers = false;
+  let refuseGroups = false;
+  /** The groups the load tried to create */
+  const groupCalls: string[] = [];
   /** The files the load tried to create */
   const fileCalls: string[] = [];
   const store: Store = {
@@ -58,6 +61,10 @@ function instance(options: { layers?: boolean } = {}) {
     },
     createLayer: (layer, layerOptions) =>
       refuseLayers ? false : base.createLayer(layer, layerOptions),
+    createGroup: (group) => {
+      groupCalls.push(group.id);
+      return refuseGroups ? false : base.createGroup(group);
+    },
   };
   const engine = createEngine(
     createMapStub().map as unknown as Parameters<typeof createEngine>[0],
@@ -76,11 +83,15 @@ function instance(options: { layers?: boolean } = {}) {
     draw,
     told,
     fileCalls,
+    groupCalls,
     refuseFiles: () => {
       refuseFiles = true;
     },
     refuseLayers: () => {
       refuseLayers = true;
+    },
+    refuseGroups: () => {
+      refuseGroups = true;
     },
   };
 }
@@ -349,5 +360,41 @@ describe('a Store that refuses to create a file', () => {
     expect(result).toMatchObject({ stopped: true, replaced: true });
     expect(host.draw.metadata.get().title).not.toBe('from the file');
     expect(host.draw.features.count()).toBe(0);
+  });
+
+  it('writes no more groups of a document of the library once it refuses one', async () => {
+    const host = instance();
+    host.refuseGroups();
+    const groups = Array.from({ length: 50 }, (_, i) => `g${i}`);
+    const data = {
+      ...nativeDocument(),
+      layers: [{ ...nativeDocument().layers[0], items: ['n0', ...groups] }],
+      groups: groups.map((id) => ({
+        id,
+        layerId: 'n1',
+        name: id,
+        visible: true,
+        locked: false,
+        featureIds: [],
+      })),
+    };
+    const result = await settled(host.draw.document.load(data as never));
+    expect(result).toMatchObject({ stopped: true, replaced: true });
+    expect(host.groupCalls).toEqual(['g0']);
+    expect(host.draw.features.count()).toBe(0);
+  });
+
+  it('writes no more files of a document of the library once it refuses one', async () => {
+    const host = instance();
+    host.refuseFiles();
+    const data = {
+      ...nativeDocument(),
+      files: Object.fromEntries(
+        ['f1', 'f2', 'f3'].map((id) => [id, { id, mimeType: 'image/png', dataURL: PNG }]),
+      ),
+    };
+    const result = await settled(host.draw.document.load(data as never));
+    expect(result).toMatchObject({ stopped: true, replaced: true });
+    expect(host.fileCalls).toEqual(['f1']);
   });
 });
