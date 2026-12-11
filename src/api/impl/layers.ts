@@ -13,6 +13,7 @@ import { DrawError } from '../errors.js';
 import type { EditOptions } from '../features.js';
 import type { LayersCollection } from '../layers.js';
 import type { Layer, LayerFilter, LayerInput, LayerPatch } from '../model.js';
+import { requireAccepted } from './accepted-ids.js';
 import type { ResourceDeps } from './shared.js';
 import {
   filterEntries,
@@ -158,7 +159,7 @@ export function createLayers(
     },
 
     create(input) {
-      const prepared = prepareLayer(deps, input, new Set());
+      const prepared = prepareLayer(deps, input, new Set(), deps.acceptedIds?.acceptsLayerId);
       if (store.isReadOnly()) return null;
       return createAll([prepared])?.[0] ?? null;
     },
@@ -167,7 +168,7 @@ export function createLayers(
       if (!Array.isArray(inputs)) throw invalidInput('The inputs must be an array');
       const pending = new Set<string>();
       const prepared = inputs.map((input) => {
-        const entry = prepareLayer(deps, input, pending);
+        const entry = prepareLayer(deps, input, pending, deps.acceptedIds?.acceptsLayerId);
         pending.add(entry.layer.id);
         return entry;
       });
@@ -288,12 +289,15 @@ export function insertLayer(store: DocumentAccess, { layer, index }: PreparedLay
  * Checks an input and builds the layer to store; throws DrawError on a wrong input
  *
  * @param pending - The IDs taken by the other entries of the same write
+ * @param accepts - What asks whether a given ID can be used (`acceptsId`), when the document can
+ *   be written, before the check that it is not taken
  * @internal
  */
 export function prepareLayer(
   deps: Pick<ResourceDeps, 'store' | 'generateId' | 'autoNameGenerator'>,
   input: LayerInput,
   pending: ReadonlySet<string>,
+  accepts: ((id: string) => boolean) | undefined,
 ): PreparedLayer {
   const { store } = deps;
   requireRecord(input, 'The input');
@@ -307,6 +311,7 @@ export function prepareLayer(
     id = deps.generateId();
   } else {
     id = requireId(input.id);
+    requireAccepted(store, id, accepts);
     if (isTaken(store, id) || pending.has(id) || store.getLayerOrder().includes(id)) {
       throw new DrawError('alreadyExists', `The ID ${JSON.stringify(id)} is already taken`, {
         id,

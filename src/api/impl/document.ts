@@ -69,10 +69,18 @@ export interface DocumentOptions {
  * @internal
  */
 export function createDocument(
-  deps: Pick<ResourceDeps, 'store' | 'autoNameGenerator' | 'generateId' | 'getActiveLayerId'>,
+  deps: Pick<
+    ResourceDeps,
+    'store' | 'autoNameGenerator' | 'generateId' | 'getActiveLayerId' | 'acceptedIds'
+  >,
   { edits, onLoaded, subscribe }: DocumentOptions,
 ): DocumentResource {
   const { store } = deps;
+  /**
+   * Whether an ID the load brings or is given can be kept (`acceptsId`, what it throws a
+   * DrawError); none when every ID is
+   */
+  const acceptsId = deps.acceptedIds?.asks ? deps.acceptedIds.acceptsLoaded : undefined;
 
   /**
    * Reads the sources of a load, checks them and writes them as one bulk edit, in the place the
@@ -182,16 +190,19 @@ export function createDocument(
     ) {
       throw notFound('layer', options.layerId);
     }
-    // The new layer and group take their IDs now, so that the items of one write differ
+    // The new layer and group take their IDs now, so that the items of one write differ; an ID
+    // given to them is asked as the creations ask it
     const layer =
-      options.layer !== undefined ? prepareLayer(deps, options.layer, pending) : undefined;
+      options.layer !== undefined
+        ? prepareLayer(deps, options.layer, pending, acceptsId)
+        : undefined;
     if (layer) {
       pending.add(layer.layer.id);
       createdLayers.add(layer.layer.id);
     }
     const group =
       options.group !== undefined
-        ? prepareGroupShell(deps, options.group, GROUP_KEYS, pending)
+        ? prepareGroupShell(deps, options.group, GROUP_KEYS, pending, acceptsId)
         : undefined;
     if (group) pending.add(group.id);
     if (store.isReadOnly()) return null;

@@ -305,6 +305,7 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
     },
     getWritableLayerId: context.getWritableLayerId,
     generateId: context.generateFeatureId,
+    acceptedIds: context.acceptedIds,
     // Read when a feature is committed, so a change of the option applies at once
     get scaleWithZoom() {
       return context.options.scaleWithZoom;

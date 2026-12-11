@@ -73,7 +73,10 @@ export function createDrawOnEngine(
     getStyleOptions: drawOptions.getStyle,
     getZoom: () => map.getZoom(),
     spatialIndex: context.spatialIndex,
+    acceptedIds: context.acceptedIds,
   };
+  // The layers a change deletes, which layers.create takes again without asking acceptsId
+  const stopNotingLayers = store.subscribe((change) => context.acceptedIds.noteChange(change));
   // The edits of any number of features, written in parts, one at a time (made by the engine)
   const { edits } = engine;
   // The bulk edits of the features read the computation set and the fields of the features, and
@@ -207,6 +210,7 @@ export function createDrawOnEngine(
         // nothing while the instance is destroyed (those a caller of the Store left open are
         // taken as ended); then the edit being written ends its operation, and every edit rejects
         store.releaseOpenOperations();
+        stopNotingLayers();
         edits.destroy();
         engine.destroy();
       } finally {

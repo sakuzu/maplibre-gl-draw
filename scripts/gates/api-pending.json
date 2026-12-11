@@ -8,13 +8,6 @@
     "1": {
       "main:doc:(entry)": "29ab2e4c690b728af274dcf08e697cc5c316c80bf2097c54be702b0b5b4ecb06"
     },
-    "4": {
-      "main:added:DrawOptions.acceptsId": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
-    },
-    "5": {
-      "main:doc:DrawOptions.generateId": "e65c6824c5494c1ba63ca2140df1d7f05846a6e3e8bf4afe7079e28d80e55b73",
-      "main:doc:RuntimeOptions": "0862bc11072641012241f70f831bc1b0e57aae8bd38da8f5fc59f7247f37175e"
-    },
     "6": {
       "main:doc:DrawProperties{0}.maplibre-gl-draw:rotation": "dd91426b461df5b79b54903796238dee9051fb791295389239d64f7315d99388",
       "main:doc:DrawProperties{0}.maplibre-gl-draw:scale": "3e20fa66ad593d19a1df83fb23b018d4479f67cebb712747772ac25f744e1251"

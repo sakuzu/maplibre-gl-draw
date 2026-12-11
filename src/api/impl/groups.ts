@@ -9,6 +9,7 @@ import type { Group as StoredGroup } from '../../store/types.js';
 import { DrawError } from '../errors.js';
 import type { GroupsCollection } from '../groups.js';
 import type { Group, GroupFilter, GroupInput, GroupPatch, MoveTarget } from '../model.js';
+import { requireAccepted } from './accepted-ids.js';
 import { requireRange } from './layers.js';
 import { moveGroups, resolveMoveTarget } from './placement.js';
 import type { ResourceDeps } from './shared.js';
@@ -217,6 +218,8 @@ export type GroupShell = Omit<StoredGroup, 'layerId'>;
  *
  * @param keys - The keys the input may have
  * @param pending - The IDs taken by the other entries of the same write
+ * @param accepts - What asks whether a given ID can be used (`acceptsId`), when the document can
+ *   be written, before the check that it is not taken
  * @internal
  */
 export function prepareGroupShell(
@@ -224,6 +227,7 @@ export function prepareGroupShell(
   input: Omit<GroupInput, 'featureIds'>,
   keys: readonly string[],
   pending: ReadonlySet<string>,
+  accepts: ((id: string) => boolean) | undefined,
 ): GroupShell {
   const { store } = deps;
   requireRecord(input, 'The input');
@@ -237,6 +241,7 @@ export function prepareGroupShell(
     id = deps.generateId();
   } else {
     id = requireId(input.id);
+    requireAccepted(store, id, accepts);
     if (isTaken(store, id) || pending.has(id)) {
       throw new DrawError('alreadyExists', `The ID ${JSON.stringify(id)} is already taken`, {
         id,
@@ -284,7 +289,7 @@ function prepareGroup(
   if (members.some((feature) => feature.layerId !== layerId)) {
     throw invalidInput('The features of a group must be in the same layer');
   }
-  const shell = prepareGroupShell(deps, input, INPUT_KEYS, pending);
+  const shell = prepareGroupShell(deps, input, INPUT_KEYS, pending, deps.acceptedIds?.accepts);
   return {
     group: { ...shell, layerId },
     featureIds: store.sortInStackingOrder(ids),

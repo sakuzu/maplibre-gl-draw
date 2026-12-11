@@ -356,6 +356,7 @@ describe('options.update', () => {
       null,
       { defaultMode: 'select' },
       { store: {} },
+      { acceptsId: () => true },
       { snapping: { tolerancePx: -1 } },
       { snapping: { kinds: { corner: true } } },
       { style: { polygon: { fillColor: 'nope' } } },
