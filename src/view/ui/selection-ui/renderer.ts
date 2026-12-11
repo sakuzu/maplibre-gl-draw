@@ -182,20 +182,24 @@ export class SelectionUIRenderer {
 
   /**
    * Draw the box of a set framed in a color: a box `[west, south, east, north]` with the margin
-   * given (CSS px), in the color given, with the width and the dashes given, and no handle
+   * given (CSS px), in the color given, with the width and the dashes given, and no handle; or, with
+   * `corners` (top left, top right, bottom right, bottom left, one pair after the other), the quad
+   * of those corners in its place
    */
   drawSetBox(
     box: readonly [number, number, number, number],
     color: readonly number[],
     style: { readonly width: number; readonly margin: number; readonly dash: readonly number[] },
     zoom: number,
+    corners?: ArrayLike<number> | null,
   ): void {
     const [west, south, east, north] = box;
+    const at = corners ?? [west, north, east, north, east, south, west, south];
     const bbox: BoundingBoxCoords = {
-      topLeft: [west, north],
-      topRight: [east, north],
-      bottomRight: [east, south],
-      bottomLeft: [west, south],
+      topLeft: [at[0], at[1]],
+      topRight: [at[2], at[3]],
+      bottomRight: [at[4], at[5]],
+      bottomLeft: [at[6], at[7]],
       center: [(west + east) / 2, (south + north) / 2],
     };
     const stroke: StrokeStyle = {

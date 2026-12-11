@@ -357,7 +357,9 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
       const renderer = r.selectionUIRenderer;
       renderer.setTransform(createCoordinateTransform(map, deps.anchorProjector));
       renderer.setProjectionData(copy.projectionData);
-      for (const { set, box } of boxes) renderer.drawSetBox(box, set.rgb, boxStyle, f.zoom);
+      for (const { set, box, corners } of boxes) {
+        renderer.drawSetBox(box, set.rgb, boxStyle, f.zoom, corners);
+      }
     }
     if (many) {
       r.bulkFramesRenderer.drawGroups(
@@ -528,6 +530,7 @@ export function readManySelection(
   const selection = deps.renderers.bulkFramesRenderer.selection.read(store as SelectionDocument, {
     reader,
     featureOf: (id) => deps.drawn.over(store.getFeature(id)),
+    documentFeatureOf: (id) => store.getFeature(id),
     boxedByFeature: (type) => boxedByFeature(rows, type),
     classification,
     extensions,
@@ -565,6 +568,7 @@ function readDrawnGroups(
   const rows: BulkFrameRows = {
     reader,
     revision: `${reader.revision}|${classification}`,
+    classification,
     framedByFeature: (type) =>
       type === 'Image' ||
       customRenderers.has(type) ||

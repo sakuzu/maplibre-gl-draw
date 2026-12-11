@@ -14,6 +14,13 @@
  * locked (no handle is drawn then, and nothing is moved) and whether one of them is, the number of
  * them, and the row groups that hold them.
  *
+ * Read from the rows as placed (`PlacedRows`), the rows of a set of motion are read with the boxes
+ * the document holds, apart from the other rows: the boxes are those of the other rows widened by
+ * the corners of the box of the rows of each set moved by the operation of the set
+ * (`movedCorners`), moved again whenever an operation changes, without the rows read again. The
+ * rows of a locked feature take no set, so the box of a selection with locked features is the box
+ * of the rows moved and that of the rows that stay.
+ *
  * The select mode answers the pointer from the same reading, so that what can be grabbed is what is
  * drawn. It is read again only when the selection changes, when the rows of the Store change, when the
  * rows are classified again, when a layer or a group of the rows selected changes (its lock), and
@@ -27,8 +34,10 @@
 
 import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
-import type { Feature, Group, Layer, Selection } from '../../store/types.js';
+import type { Feature, Group, Layer, Selection, TransformOperation } from '../../store/types.js';
 import { drawnRowBox } from '../layer/table-partition.js';
+import { MOTION_SETS } from '../renderers/row-motion.js';
+import { movedCorners, movedFive, placedOf } from './bulk-frames-motion.js';
 import { getSelectedFeatureIdSet, type SelectionDocument } from './helper.js';
 import type { BoundingBoxCoords, SelectionExtensionRegistry } from './selection-ui/index.js';
 import { computeBoundingBox, hasZeroArea } from './selection-ui/index.js';
@@ -74,6 +83,11 @@ export interface ManySelectionRows {
   readonly reader: DrawnRows;
   /** A feature as it is drawn (for a row whose box is that of its feature) */
   featureOf(id: string): Feature | undefined;
+  /**
+   * A feature as the document holds it, for a row of a set of motion whose box is that of its
+   * feature (as it is drawn when omitted)
+   */
+  documentFeatureOf?(id: string): Feature | undefined;
   /** Whether the box of a row of a type is that of its feature (not that of its row) */
   boxedByFeature(type: string): boolean;
   /** Changes whenever the rows are classified again (which rows are framed from their features) */
@@ -105,7 +119,9 @@ interface ReadKey {
  */
 export class SelectedRows {
   #count: { type: Selection['type']; ids: unknown; revision: number; count: number } | null = null;
-  #read: { key: ReadKey; value: ManySelection } | null = null;
+  #read: SelectionRead | null = null;
+  /** The reading moved by the operations of the sets it was moved for last */
+  #moved: { operations: Array<TransformOperation | null>; value: ManySelection } | null = null;
   /** The readings made, counted for the tests */
   readings = 0;
 
@@ -148,18 +164,34 @@ export class SelectedRows {
   /** What the frame of the selection of many features is drawn with (read again on a change) */
   read(store: SelectionDocument, rows: ManySelectionRows): ManySelection {
     const selection = store.getSelection();
-    const kept = this.#read;
-    if (kept && this.#same(kept.key, store, selection, rows)) return kept.value;
-    const read = readSelectedRows(store, selection, rows);
-    this.readings++;
-    this.#read = read;
-    return read.value;
+    let kept = this.#read;
+    if (!kept || !this.#same(kept.key, store, selection, rows)) {
+      kept = readSelectedRows(store, selection, rows);
+      this.readings++;
+      this.#read = kept;
+      this.#moved = null;
+    }
+    const moving = kept.moving;
+    const placed = placedOf(rows.reader);
+    if (!moving || !placed) return kept.value;
+    const operations: Array<TransformOperation | null> = [];
+    for (let set = 0; set <= MOTION_SETS; set++) {
+      operations.push(moving.sets[set] ? (placed.setMotionOf(set)?.operation ?? null) : null);
+    }
+    const moved = this.#moved;
+    if (moved?.operations.every((operation, set) => operation === operations[set])) {
+      return moved.value;
+    }
+    const value = movedSelection(kept.value, moving, operations);
+    this.#moved = { operations, value };
+    return value;
   }
 
   /** Forgets what was read */
   clear(): void {
     this.#count = null;
     this.#read = null;
+    this.#moved = null;
   }
 
   #same(key: ReadKey, store: DocumentAccess, selection: Selection, rows: ManySelectionRows) {
@@ -181,8 +213,13 @@ function readSelectedRows(
   store: SelectionDocument,
   selection: Selection,
   rows: ManySelectionRows,
-): { key: ReadKey; value: ManySelection } {
+): SelectionRead {
   const reader = rows.reader;
+  const placed = placedOf(reader);
+  /** The boxes of the rows of each set of motion, as the document holds them */
+  const sets: Array<SetExtents | null> = new Array(MOTION_SETS + 1).fill(null);
+  let firstAreaSet = 0;
+  const documentRows = { ...rows, featureOf: rows.documentFeatureOf ?? rows.featureOf };
   const layers = new Map<string, Layer | undefined>();
   const groupsRead = new Map<string, Group | undefined>();
   const groups = new Set<RowGroup>();
@@ -226,24 +263,34 @@ function readSelectedRows(
       if (lockedRow) locked = true;
       else unlocked = true;
     }
-    readRowBox(reader, group, row, rows, box, read);
+    const motion = placed ? placed.motionOf(group, row) : 0;
+    readRowBox(reader, group, row, motion === 0 ? rows : documentRows, box, read);
     if (read.styles) readsStyles = true;
     if (read.values) readsValues = true;
+    let into: SetExtents = { all, areas };
+    if (motion !== 0) {
+      into = sets[motion] ?? { all: newExtent(), areas: newExtent() };
+      sets[motion] = into;
+    }
     const { type, feature: bbox } = read;
     if (bbox) {
       const area = !hasZeroArea(bbox);
       for (const [x, y] of [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]) {
-        widen(all, x, y, x, y);
-        if (area) widen(areas, x, y, x, y);
+        widen(into.all, x, y, x, y);
+        if (area) widen(into.areas, x, y, x, y);
       }
-      if (area && areaCount++ === 0) firstArea = bbox;
+      if (area && areaCount++ === 0) {
+        firstArea = bbox;
+        firstAreaSet = motion;
+      }
       return;
     }
     if (!read.row) return;
-    widen(all, box[0], box[1], box[2], box[3]);
+    widen(into.all, box[0], box[1], box[2], box[3]);
     if (box[0] === box[2] && box[1] === box[3]) return;
-    widen(areas, box[0], box[1], box[2], box[3]);
+    widen(into.areas, box[0], box[1], box[2], box[3]);
     if (areaCount++ > 0) return;
+    firstAreaSet = motion;
     firstArea = boxOfExtent({ minX: box[0], minY: box[1], maxX: box[2], maxY: box[3] });
     // The box of a Circle is around its position
     if (type === 'Circle' && reader.boxOf(group, row, box)) {
@@ -291,7 +338,17 @@ function readSelectedRows(
       break;
   }
 
+  const moving = sets.some((set) => set !== null)
+    ? { all: { ...all }, areas: { ...areas }, sets, firstAreaSet, areaCount }
+    : null;
+  // The boxes as the document holds them (as drawn when no row is of a set)
+  for (const set of sets) {
+    if (!set) continue;
+    widen(all, set.all.minX, set.all.minY, set.all.maxX, set.all.maxY);
+    widen(areas, set.areas.minX, set.areas.minY, set.areas.maxX, set.areas.maxY);
+  }
   return {
+    moving,
     key: {
       type: selection.type,
       ids: selection.ids,
@@ -312,6 +369,83 @@ function readSelectedRows(
       count: getSelectedFeatureIdSet(store).count(),
       groups,
     },
+  };
+}
+
+/** What a reading of the selection was read from, and what it read */
+interface SelectionRead {
+  readonly key: ReadKey;
+  /** The reading, with the rows of the sets of motion where the document holds them */
+  readonly value: ManySelection;
+  /** The boxes of the rows that stay and of the rows of each set (null for no row of a set) */
+  readonly moving: MovingRows | null;
+}
+
+/** The boxes of all of the rows and of those with an area, of the rows of a set or of the others */
+interface SetExtents {
+  readonly all: Extent;
+  readonly areas: Extent;
+}
+
+/** The boxes of a selection with rows of sets of motion */
+interface MovingRows {
+  /** The rows of no set */
+  readonly all: Extent;
+  readonly areas: Extent;
+  /** The rows of each set, as the document holds them (by the number of the set) */
+  readonly sets: ReadonlyArray<SetExtents | null>;
+  /** The set of the feature whose box is the box of the areas when it is the only area */
+  readonly firstAreaSet: number;
+  readonly areaCount: number;
+}
+
+/**
+ * A reading of a selection with rows of sets of motion, the boxes of the rows of each set moved by
+ * the operation of the set: the box of all of them is the box of the corners of those boxes moved
+ * and of the boxes of the rows that stay, and so is the box of the areas; the box of the only area
+ * of a set is its box with its corners and its center moved
+ */
+function movedSelection(
+  value: ManySelection,
+  moving: MovingRows,
+  operations: ReadonlyArray<TransformOperation | null>,
+): ManySelection {
+  const all = { ...moving.all };
+  const areas = { ...moving.areas };
+  const widenMoved = (into: Extent, from: Extent, operation: TransformOperation | null): void => {
+    if (!Number.isFinite(from.minX)) return;
+    if (!operation) {
+      widen(into, from.minX, from.minY, from.maxX, from.maxY);
+      return;
+    }
+    const at = movedCorners(operation, from.minX, from.minY, from.maxX, from.maxY);
+    for (let i = 0; i < 8; i += 2) widen(into, at[i], at[i + 1], at[i], at[i + 1]);
+  };
+  for (let set = 1; set < moving.sets.length; set++) {
+    const extents = moving.sets[set];
+    if (!extents) continue;
+    widenMoved(all, extents.all, operations[set] ?? null);
+    widenMoved(areas, extents.areas, operations[set] ?? null);
+  }
+  let areaBbox = moving.areaCount > 1 ? boxOfExtent(areas) : value.areaBbox;
+  const only = moving.areaCount === 1 ? operations[moving.firstAreaSet] : null;
+  if (only && value.areaBbox) {
+    // Every corner moved (the box of a turned image is turned), and the center (that of a Circle
+    // is its position)
+    const { topLeft, topRight, bottomRight, bottomLeft, center } = value.areaBbox;
+    const at = movedFive(only, [topLeft, topRight, bottomRight, bottomLeft, center]);
+    areaBbox = {
+      topLeft: [at[0], at[1]],
+      topRight: [at[2], at[3]],
+      bottomRight: [at[4], at[5]],
+      bottomLeft: [at[6], at[7]],
+      center: [at[8], at[9]],
+    };
+  }
+  return {
+    ...value,
+    bbox: Number.isFinite(all.minX) ? boxOfExtent(all) : null,
+    areaBbox,
   };
 }
 

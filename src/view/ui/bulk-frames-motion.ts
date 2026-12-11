@@ -1,0 +1,358 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The frames of the rows of a selection of many features moved with the rows of the sets of motion
+ *
+ * The frames are drawn from the rows as placed (`PlacedRows`): a row of a set of motion with the
+ * box the document holds, any other row with the box it is drawn with. The vertex shader of the
+ * frames reads the set of the row in the byte of its state and moves the corners of its box by the
+ * motion of the set, with the formulas the rows are moved by (`renderers/row-motion.ts`), then
+ * widens the quad they make by the margin along its sides, in the pixels of the latitude of its
+ * center (as `applyMarginToBoundingBox` widens a quad on the map plane): a frame of a row moved
+ * leans as the row turns. A row of one position has its point moved. A row of no set is framed as
+ * before, to the bit.
+ *
+ * The motions are written once per draw of the frames, when the operation of a set or the center
+ * of the camera changed, and the offset of the origin of a group from the reference point of each
+ * motion before each draw of a group. A group holds a second origin for the rows far across the
+ * antimeridian: those rows, when moved, are drawn in a second draw of the group with the offset of
+ * that origin.
+ *
+ * The instances of a group are made again only when the shapes of its rows as placed were written
+ * (`FrameKeys`), so that a change of the operation of a set alone makes no instance. The boxes moved on the CPU (the frame
+ * of all of the features selected, the boxes of the sets framed in a color) move their corners
+ * with the built-in computation (`movedCorners`).
+ *
+ * @internal
+ */
+
+import type { TransformOperation } from '../../shared/types/model.js';
+import {
+  type DrawnRows,
+  ROW_WRITE_GEOMETRY,
+  ROW_WRITE_STYLE,
+  ROW_WRITE_VALUES,
+  type RowGroupHandle,
+} from '../../store/built-in/drawn-rows.js';
+import type { DrawnRowGroup } from '../layer/table-retained.js';
+import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
+import { movedFeatures } from '../sketch/drawn-inverse.js';
+import type { PlacedRows } from '../sketch/drawn-shapes.js';
+
+/**
+ * The reader of the rows as placed of a reader of the rows (null for a reader of the rows as drawn,
+ * which moves no row by a set)
+ *
+ * @internal
+ */
+export function placedOf(reader: DrawnRows): PlacedRows | null {
+  return 'motionOf' in reader ? (reader as PlacedRows) : null;
+}
+
+/** The starts of the positions of 5 features of one position each */
+const FIVE = new Int32Array([0, 1, 2, 3, 4, 5]);
+
+/**
+ * Five points moved by an operation with the built-in computation, one pair after the other
+ *
+ * @internal
+ */
+export function movedFive(
+  operation: TransformOperation,
+  points: readonly (readonly number[])[],
+): Float64Array {
+  return movedFeatures(operation, new Float64Array(points.flat()), FIVE, null);
+}
+
+/**
+ * The corners and the center of a box moved by an operation with the built-in computation: top
+ * left, top right, bottom right, bottom left and the center, one pair after the other
+ *
+ * @internal
+ */
+export function movedCorners(
+  operation: TransformOperation,
+  west: number,
+  south: number,
+  east: number,
+  north: number,
+): Float64Array {
+  const positions = new Float64Array([
+    west,
+    north,
+    east,
+    north,
+    east,
+    south,
+    west,
+    south,
+    (west + east) / 2,
+    (south + north) / 2,
+  ]);
+  return movedFeatures(operation, positions, FIVE, null);
+}
+
+/** What a group of frames is made again for: its key, and the writes of styles and attributes */
+interface FrameKey {
+  readonly key: string;
+  readonly styles: number;
+  readonly values: number;
+}
+
+/**
+ * The keys the instances of the frames of the groups are made from
+ *
+ * With the rows as placed, the key of a group changes with the shapes of its rows written (told by
+ * the rows as placed, the rows a sketch without a set moves included), with the parts of the
+ * deltas, and with the classification of the rows; the writes of styles and of attributes are
+ * counted per group. The instances of a group are then kept when another group changes, and none
+ * is made again when the operation of a set alone changes (no row is told then). Without them,
+ * the key is the revision of the rows, and the writes are those of the whole reader.
+ *
+ * @internal
+ */
+export class FrameKeys {
+  private placed: PlacedRows | null = null;
+  private stop: Array<() => void> = [];
+  /** Advances whenever another reader is followed (the counts start again) */
+  private epoch = 0;
+  private deltas = 0;
+  /** The writes of the shapes, the styles and the attributes of the rows of each group */
+  private readonly writes = new Map<RowGroupHandle, [number, number, number]>();
+
+  /** The key of the instances of a group */
+  of(
+    rows: {
+      readonly reader: DrawnRows;
+      readonly revision: string;
+      readonly classification?: string;
+    },
+    entry: Pick<DrawnRowGroup, 'group' | 'generation'>,
+  ): FrameKey {
+    const placed = placedOf(rows.reader);
+    if (!placed || rows.classification === undefined) {
+      const { styleWrites, valueWrites } = rows.reader;
+      return {
+        key: `${rows.revision}|${entry.generation}`,
+        styles: styleWrites,
+        values: valueWrites,
+      };
+    }
+    this.follow(placed);
+    const counts = this.writes.get(entry.group.handle);
+    return {
+      key: `${rows.classification}|${entry.generation}|${this.epoch}.${this.deltas}|${counts?.[0] ?? 0}`,
+      styles: counts?.[1] ?? 0,
+      values: counts?.[2] ?? 0,
+    };
+  }
+
+  /** Stops following the rows */
+  release(): void {
+    for (const stop of this.stop.splice(0)) stop();
+    this.placed = null;
+    this.writes.clear();
+  }
+
+  private follow(placed: PlacedRows): void {
+    if (placed === this.placed) return;
+    this.release();
+    this.placed = placed;
+    this.epoch++;
+    this.stop.push(
+      placed.onRowsWritten((_layerId, writes) => {
+        for (const { group, what } of writes) {
+          let counts = this.writes.get(group);
+          if (!counts) {
+            counts = [0, 0, 0];
+            this.writes.set(group, counts);
+          }
+          if ((what & ROW_WRITE_GEOMETRY) !== 0) counts[0]++;
+          if ((what & ROW_WRITE_STYLE) !== 0) counts[1]++;
+          if ((what & ROW_WRITE_VALUES) !== 0) counts[2]++;
+        }
+      }),
+      placed.onDeltaChanged(() => {
+        this.deltas++;
+      }),
+    );
+  }
+}
+
+/**
+ * The GLSL that moves the frames of the rows of the sets of motion, for the vertex shader of the
+ * frames: included after its globals (`g_corners`, `g_origin_lat`, `g_shift`), after
+ * `ROW_STATE_MOTION_GLSL` and `ROW_MOTION_GLSL`
+ *
+ * - `frameMotionDrawn(state, second)`: whether the frame of a row is drawn in the draw of the
+ *   group (`u_motion_pass` 0: every frame but those of the rows moved from the second origin; 1:
+ *   only those)
+ * - `frameMotionAt(state, at)`: the point of a row of one position, moved by the motion of its set
+ *   (from the center of the camera then, `g_shift` set to 0)
+ * - `frameMotionCorners(state, bounds)`: the corners of the frame of a row with an extent, with the
+ *   margin, into `g_corners`
+ *
+ * @internal
+ */
+export const FRAME_MOTION_GLSL = `
+uniform int u_motion_pass;
+
+bool frameMotionDrawn(uint state, bool second) {
+    int motionSet = rowStateMotion(state);
+    bool moved = second && motionSet != 0 && ((u_motion_sets >> motionSet) & 1) != 0;
+    return u_motion_pass == 1 ? moved : !moved;
+}
+
+vec2 frameMotionAt(uint state, vec2 at) {
+    vec2 moved = rowMotionOffset(state, at);
+    if (g_origin_shift_on < 0.5) g_shift = vec2(0.0);
+    return moved;
+}
+
+void frameMotionCorners(uint state, vec4 bounds) {
+    vec2 c0 = rowMotionOffset(state, bounds.xw);
+    if (g_origin_shift_on > 0.5) {
+        // Not moved: the box widened by the margin on the map plane, in the pixels of the latitude
+        // of its center
+        float latitude = g_origin_lat + (bounds.y + bounds.w) * 0.5;
+        vec2 margin = vec2(u_deg_per_px, u_deg_per_px * cos(radians(latitude))) * u_margin;
+        g_corners[0] = vec2(bounds.x - margin.x, bounds.w + margin.y);
+        g_corners[1] = vec2(bounds.z + margin.x, bounds.w + margin.y);
+        g_corners[2] = vec2(bounds.z + margin.x, bounds.y - margin.y);
+        g_corners[3] = vec2(bounds.x - margin.x, bounds.y - margin.y);
+        return;
+    }
+    // Moved: the corners from the center of the camera, the quad widened along its sides by the
+    // margin, in the pixels of the latitude of its center
+    vec2 c1 = rowMotionOffset(state, bounds.zw);
+    vec2 c2 = rowMotionOffset(state, bounds.zy);
+    vec2 c3 = rowMotionOffset(state, bounds.xy);
+    g_shift = vec2(0.0);
+    g_origin_lat = u_center_lnglat.y;
+    float latitude = g_origin_lat + (c0.y + c1.y + c2.y + c3.y) * 0.25;
+    vec2 perPx = vec2(u_deg_per_px, u_deg_per_px * cos(radians(latitude)));
+    vec2 q0 = c0 / perPx;
+    vec2 q1 = c1 / perPx;
+    vec2 q2 = c2 / perPx;
+    vec2 q3 = c3 / perPx;
+    vec2 right = q1 - q0;
+    if (length(right) == 0.0) right = q2 - q3;
+    vec2 down = q3 - q0;
+    if (length(down) == 0.0) down = q2 - q1;
+    bool hasRight = length(right) > 0.0;
+    bool hasDown = length(down) > 0.0;
+    right = hasRight ? normalize(right) : vec2(1.0, 0.0);
+    down = hasDown ? normalize(down) : vec2(0.0, -1.0);
+    if (!hasRight && hasDown) right = vec2(-down.y, down.x);
+    if (hasRight && !hasDown) down = vec2(right.y, -right.x);
+    g_corners[0] = (q0 + (-right - down) * u_margin) * perPx;
+    g_corners[1] = (q1 + (right - down) * u_margin) * perPx;
+    g_corners[2] = (q2 + (right + down) * u_margin) * perPx;
+    g_corners[3] = (q3 + (-right + down) * u_margin) * perPx;
+}
+`;
+
+/** The locations of the uniforms of the motions in the program of the frames */
+interface MotionLocations {
+  readonly sets: WebGLUniformLocation | null;
+  readonly rows: WebGLUniformLocation | null;
+  readonly offsets: WebGLUniformLocation | null;
+  readonly from: WebGLUniformLocation | null;
+  readonly to: WebGLUniformLocation | null;
+  readonly pass: WebGLUniformLocation | null;
+}
+
+/**
+ * The motions of the sets as the program of the frames reads them: written from the operations of
+ * the sets of the rows as placed, for the center of the camera of the draw
+ *
+ * @internal
+ */
+export class FrameMotion {
+  private readonly values = new MotionUniformValues();
+  /** The operation the values of each set were written for */
+  private readonly operations: Array<TransformOperation | null> = new Array(MOTION_SETS + 1).fill(
+    null,
+  );
+  private center: readonly [number, number] | null = null;
+  private locations: MotionLocations | null = null;
+  /** The revision of the values last written to the program (NaN: none) */
+  private written = Number.NaN;
+  /** The sets the program reads the motion of in the draws of this frame (bit s for set s) */
+  private sets = 0;
+
+  /** Looks up the uniforms of a program made */
+  locate(gl: WebGL2RenderingContext, program: WebGLProgram): void {
+    const at = (name: string) => gl.getUniformLocation(program, name);
+    this.locations = {
+      sets: at('u_motion_sets'),
+      rows: at('u_motion_rows'),
+      offsets: at('u_motion_offsets'),
+      from: at('u_motion_from'),
+      to: at('u_motion_to'),
+      pass: at('u_motion_pass'),
+    };
+    this.written = Number.NaN;
+  }
+
+  /** Forgets the program (it went) */
+  release(): void {
+    this.locations = null;
+    this.written = Number.NaN;
+  }
+
+  /**
+   * Writes the motions of the sets of the rows of a reader for the center of the camera of the
+   * draws to come (the program in use): every set that moves its rows is read
+   */
+  begin(gl: WebGL2RenderingContext, reader: DrawnRows, center: readonly [number, number]): void {
+    const placed = placedOf(reader);
+    const moved = center[0] !== this.center?.[0] || center[1] !== this.center?.[1];
+    this.center = center;
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      const motion = placed?.setMotionOf(set) ?? null;
+      const operation = motion?.operation ?? null;
+      if (operation !== this.operations[set] || (operation && moved)) {
+        this.values.writeSet(set, operation, center, motion?.fallback ?? center);
+        this.operations[set] = operation;
+      }
+    }
+    this.sets = placed ? this.values.moving : 0;
+    const loc = this.locations;
+    if (!loc) return;
+    if (loc.sets) gl.uniform1i(loc.sets, this.sets);
+    if (loc.pass) gl.uniform1i(loc.pass, 0);
+    if (this.sets === 0 || this.written === this.values.revision) return;
+    if (loc.rows) gl.uniform4fv(loc.rows, this.values.rows);
+    if (loc.from) gl.uniform4fv(loc.from, this.values.from);
+    if (loc.to) gl.uniform4fv(loc.to, this.values.to);
+    this.written = this.values.revision;
+  }
+
+  /**
+   * Draws the frames of a group (`draw`): with the offset of its origin from the reference points
+   * of the motions, and once more for the rows moved from its second origin when it has one
+   */
+  drawGroup(
+    gl: WebGL2RenderingContext,
+    origin: readonly [number, number],
+    second: readonly [number, number],
+    draw: () => void,
+  ): void {
+    const loc = this.locations;
+    if (this.sets === 0 || !loc) {
+      draw();
+      return;
+    }
+    this.values.writeOrigin(origin);
+    if (loc.offsets) gl.uniform4fv(loc.offsets, this.values.offsets);
+    draw();
+    if (second === origin) return;
+    this.values.writeOrigin(second);
+    if (loc.offsets) gl.uniform4fv(loc.offsets, this.values.offsets);
+    if (loc.pass) gl.uniform1i(loc.pass, 1);
+    draw();
+    if (loc.pass) gl.uniform1i(loc.pass, 0);
+  }
+}

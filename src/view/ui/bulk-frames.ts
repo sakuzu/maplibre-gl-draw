@@ -69,10 +69,12 @@ import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import { GpuLedger } from '../gpu-ledger.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
+import { ROW_MOTION_GLSL } from '../renderers/row-motion.js';
 import {
   ROW_HIDDEN_POSITION_GLSL,
   ROW_STATE_GLSL,
   ROW_STATE_HIGHLIGHT_GLSL,
+  ROW_STATE_MOTION_GLSL,
   ROW_STATE_SELECTED_GLSL,
   RowStateUniforms,
 } from '../renderers/row-state.js';
@@ -89,6 +91,7 @@ import {
 } from '../shaders/helpers.js';
 import { ProjectionUniformManager } from '../shaders/projection.js';
 import type { TerrainContext } from '../terrain/context.js';
+import { FRAME_MOTION_GLSL, FrameKeys, FrameMotion } from './bulk-frames-motion.js';
 import { SelectedRows } from './bulk-selection.js';
 import { SET_COLORS_GLSL, type SetColors, SetColorsTexture } from './set-colors.js';
 
@@ -137,6 +140,11 @@ export interface BulkFrameRows {
   readonly reader: DrawnRows;
   /** Changes whenever the instances are to be made again (the rows, their classification) */
   readonly revision: string;
+  /**
+   * The classification of the rows alone: given, the instances of a group read as placed are made
+   * again only when that group changed (`frameKeyOf`)
+   */
+  readonly classification?: string;
   /**
    * Whether the rows of a type are framed from their features (the images, the custom types, a
    * type whose box is worked out by a calculator registered for it)
@@ -380,6 +388,12 @@ export class BulkFramesRenderer {
   draws = 0;
   /** The draw calls made for the sets framed in a color, counted for the tests */
   setDraws = 0;
+  /** The instances made (one a row framed), counted for the tests */
+  instancesBuilt = 0;
+  /** The motions of the sets of the rows the program reads */
+  private readonly motion = new FrameMotion();
+  /** The keys the instances of the groups are made from */
+  private readonly keys = new FrameKeys();
 
   constructor(gl: WebGL2RenderingContext, ledger?: GpuLedger, pixelRatio?: PixelRatioInput) {
     this.gl = gl;
@@ -460,6 +474,7 @@ export class BulkFramesRenderer {
       if (!frames || frames.count === 0 || !frames.vao) continue;
       if (!begun) {
         if (!this.begin(view, segmentLength)) return made;
+        this.motion.begin(this.gl, rows.reader, view.offsetUniforms?.centerLngLat ?? [0, 0]);
         begun = true;
       }
       const gl = this.gl;
@@ -479,7 +494,9 @@ export class BulkFramesRenderer {
       if (loc.u_segments) gl.uniform1i(loc.u_segments, segments);
       this.rowState?.bind(entry.texture);
       gl.bindVertexArray(frames.vao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 4 * segments * VERTICES_PER_SIDE, frames.count);
+      this.motion.drawGroup(gl, origin, second, () =>
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 4 * segments * VERTICES_PER_SIDE, frames.count),
+      );
       gl.bindVertexArray(null);
       made++;
       if (this.setColors) this.setDraws++;
@@ -512,6 +529,8 @@ export class BulkFramesRenderer {
     }
     this.palette.release();
     this.variantName = '';
+    this.motion.release();
+    this.keys.release();
     this.rowState = null;
     this.ghosts = null;
     this.locations = {};
@@ -599,6 +618,7 @@ export class BulkFramesRenderer {
     this.projection.getLocations(program);
     this.rowState = new RowStateUniforms(gl, program);
     this.ghosts = new TerrainOcclusionUniforms(gl, program);
+    this.motion.locate(gl, program);
     const locations: Partial<Record<UniformName, WebGLUniformLocation | null>> = {};
     for (const name of UNIFORMS) locations[name] = gl.getUniformLocation(program, name);
     this.locations = locations;
@@ -607,9 +627,8 @@ export class BulkFramesRenderer {
 
   /** The instances of a group (made again when the rows changed, or what they were made from) */
   private framesOf(entry: DrawnRowGroup, rows: BulkFrameRows): GroupFrames | null {
-    const revision = `${rows.revision}|${entry.generation}`;
+    const { key: revision, styles: styleWrites, values: valueWrites } = this.keys.of(rows, entry);
     const known = this.frames.get(entry.group);
-    const { styleWrites, valueWrites } = rows.reader;
     if (
       known &&
       known.revision === revision &&
@@ -623,6 +642,7 @@ export class BulkFramesRenderer {
       this.frames.delete(entry.group);
     }
     const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    this.instancesBuilt += built.count;
     const gl = this.gl;
     let buffer: WebGLBuffer | null = null;
     let vao: WebGLVertexArrayObject | null = null;
@@ -736,7 +756,7 @@ export function buildBulkFramesVertexSource(prelude: string, define: string): st
   return `#version 300 es
 ${prelude}
 ${define}
-${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${SET_COLORS_GLSL}${TERRAIN_OCCLUSION_GLSL}
+${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${SET_COLORS_GLSL}${TERRAIN_OCCLUSION_GLSL}
 
 // The box of the row from the origin of its group: west, south, east, north
 layout(location = 0) in vec4 a_bounds;
@@ -787,7 +807,7 @@ int g_per_side = 1;
 // The latitude of the origin of the row, and the origin from the camera
 float g_origin_lat = 0.0;
 vec2 g_shift = vec2(0.0);
-
+${FRAME_MOTION_GLSL}
 // Projects a position from the origin of the row
 vec4 projectFromOrigin(vec2 offset) {
     return project_position_to_clipspace_from_offset(offset + g_shift, u_projection_matrix);
@@ -860,6 +880,10 @@ void main() {
         gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
         return;
     }
+    if (!frameMotionDrawn(state, second)) {
+        gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
+        return;
+    }
     int quad = gl_VertexID / ${VERTICES_PER_SIDE};
     int vertex = gl_VertexID - quad * ${VERTICES_PER_SIDE};
     bool atEnd = vertex == 2 || vertex == 4 || vertex == 5;
@@ -897,7 +921,8 @@ void main() {
             }
         }
         vec2 offset = corner * u_ratio + normal * across * expanded * scale;
-        vec4 centerClip = projectFromOrigin(a_bounds.xy);
+        vec2 at = frameMotionAt(state, a_bounds.xy);
+        vec4 centerClip = projectFromOrigin(at);
         if (centerClip.w <= 0.0) {
             gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
             return;
@@ -905,7 +930,7 @@ void main() {
         // Hidden by the terrain from the camera: as faint as the point (its ground read from the
         // atlas, as the frame stands on it)
         if (u_ghost_on > 0.5) {
-            vec2 anchor = shade_mercator_offset(a_bounds.xy + g_shift);
+            vec2 anchor = shade_mercator_offset(at + g_shift);
             v_ghost = terrainGhostOpacity(anchor, dem_elevation_meters(anchor) * u_elevation_params.x);
         }
         gl_Position = vec4(
@@ -922,14 +947,8 @@ void main() {
         return;
     }
 
-    // A row with an extent: its box widened by the margin on the map plane, in the pixels of the
-    // latitude of its center
-    float latitude = g_origin_lat + (a_bounds.y + a_bounds.w) * 0.5;
-    vec2 margin = vec2(u_deg_per_px, u_deg_per_px * cos(radians(latitude))) * u_margin;
-    g_corners[0] = vec2(a_bounds.x - margin.x, a_bounds.w + margin.y);
-    g_corners[1] = vec2(a_bounds.z + margin.x, a_bounds.w + margin.y);
-    g_corners[2] = vec2(a_bounds.z + margin.x, a_bounds.y - margin.y);
-    g_corners[3] = vec2(a_bounds.x - margin.x, a_bounds.y - margin.y);
+    // A row with an extent: its box (moved with its row) widened by the margin
+    frameMotionCorners(state, a_bounds);
     // On the terrain and on the globe the sides are cut into segments no longer than those of
     // the surface
     if (u_segment_length > 0.0 && u_segments > 1) {

@@ -391,7 +391,14 @@
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/ui/bulk-frames.ts",
       "to": "src/view/ui/bulk-frames.ts",
-      "note": "only the frames of the rows drawn in one instanced draw per row group, four sides a row, from the boxes of the rows and the byte of their state, with the miters and the coverage of the line of the frames; the boxes are read through the reader of the drawing, the ledger is that of the instance, the rows framed are marked as selected by the selection itself, and the move of the rows by their moving set, the scale of the frame of the map and the frame of a point turned are not brought"
+      "note": "only the frames of the rows drawn in one instanced draw per row group, four sides a row, from the boxes of the rows and the byte of their state, with the miters and the coverage of the line of the frames; the boxes are read through the reader of the drawing, the ledger is that of the instance, the rows framed are marked as selected by the selection itself, the move of the frames of the rows by their set of motion is in bulk-frames-motion.ts, and the scale of the frame of the map and the frame of a point turned are not brought"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
+      "from": "src/view/ui/bulk-frames.ts",
+      "to": "src/view/ui/bulk-frames-motion.ts",
+      "note": "the corners of the box of a row moved as the row is and widened by the margin along the sides of the quad they make, in the pixels of the latitude of its center; moved by the motions of the sets of row-motion.ts in place of the moving sets of that branch, the margin on the map plane as the frames of the rows lay it, the unmoved frames as they were; the motions written per draw for the center of the camera, the second draw of the rows from the second origin of a group, the keys of the instances per group and the corners of a box moved on the CPU are new"
     },
     {
       "branch": "rebuild/text-draw",

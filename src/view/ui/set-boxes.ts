@@ -26,6 +26,13 @@
  * rows (a Store that gives none, or with `rendering.cacheGeometry` off), every box is read again
  * when the document, a sketch or a set changes, from the features of the sets.
  *
+ * While a sketch holds a set of motion, the rows it moves are read where the document holds them
+ * (the rows as placed), kept apart by their set of motion (`set-box-motion.ts`), whatever the size
+ * of the set framed in a color: the box drawn is the box of the other rows widened by the corners
+ * of the box of each set of motion moved by its operation, so that a change of the operation alone
+ * reads no row. A row that takes a set of motion or leaves one is told as its state written
+ * (`PlacedRows.onStatesWritten`), and read alone as a row written is.
+ *
  * It needs no GL: a box is read before the map draws, as the frames read it in a frame.
  *
  * @internal
@@ -37,9 +44,11 @@ import { isLocallyHidden } from '../../store/local-visibility.js';
 import type { Feature, StoreChange } from '../../store/types.js';
 import type { HighlightSet, HighlightSets } from '../highlight-sets.js';
 import type { RowHighlights, SetRowsRead } from '../layer/row-highlights.js';
-import type { DrawnShapes } from '../sketch/drawn-shapes.js';
+import type { DrawnShapes, PlacedRows } from '../sketch/drawn-shapes.js';
+import { placedOf } from './bulk-frames-motion.js';
 import { newRowBoxRead, readRowBox } from './bulk-selection.js';
 import { computeBoundingBox, type SelectionExtensionRegistry } from './selection-ui/index.js';
+import { SetBoxMotion } from './set-box-motion.js';
 
 /**
  * What the boxes of the sets are read from
@@ -52,7 +61,7 @@ export interface SetBoxesDeps {
     DocumentAccess,
     'getFeature' | 'getLayer' | 'getGroup' | 'isHidden' | 'listHidden' | 'subscribe'
   >;
-  readonly drawn: Pick<DrawnShapes, 'over' | 'subscribe'>;
+  readonly drawn: Pick<DrawnShapes, 'over' | 'subscribe' | 'subscribeMoves'>;
   /**
    * The rows as they are drawn and the reading of the rows of the sets (null without the rows: a
    * Store that gives none, or with `rendering.cacheGeometry` off), asked whenever a box is read
@@ -77,6 +86,11 @@ export interface SetBox {
   readonly box: Box;
   /** The features of the set drawn, counted in the box */
   readonly count: number;
+  /**
+   * The corners of the quad drawn in place of the box, when every feature of the set moves with
+   * one set of motion (top left, top right, bottom right, bottom left; null for the box itself)
+   */
+  readonly corners: Float64Array | null;
 }
 
 /** What is kept of a set */
@@ -97,6 +111,8 @@ interface Entry {
   readonly edges: Int32Array;
   /** The rows of the set written, moved or come in since the box was read, to be read alone */
   readonly pending: Set<number>;
+  /** The rows that move with a set of motion, kept apart from the box (`box` is that of the others) */
+  readonly motion: SetBoxMotion;
 }
 
 /** The most rows of a set read alone instead of the whole set: an eighth of it, or 64 */
@@ -190,11 +206,12 @@ export class SetBoxes {
   constructor(deps: SetBoxesDeps) {
     this.#deps = deps;
     this.#detach.push(deps.store.subscribe((change) => this.#storeChanged(change)));
-    this.#detach.push(
-      deps.drawn.subscribe(() => {
-        if (!this.#followed) this.#allStale = true;
-      }),
-    );
+    // Without the rows, the features are read as they are drawn: a change of the operation of a
+    // set alone moves them too
+    const stale = () => {
+      if (!this.#followed) this.#allStale = true;
+    };
+    this.#detach.push(deps.drawn.subscribe(stale), deps.drawn.subscribeMoves(stale));
   }
 
   /** The box of the set of an ID as it is drawn now (null for no set of it, or none drawn) */
@@ -204,7 +221,8 @@ export class SetBoxes {
       if (entry.set.id !== id) continue;
       this.#readIfStale(entry);
       // A copy: the box kept is the one drawn
-      return entry.box ? [...entry.box] : null;
+      const { box } = this.#shown(entry);
+      return box ? [...box] : null;
     }
     return null;
   }
@@ -218,10 +236,19 @@ export class SetBoxes {
     const out: SetBox[] = [];
     for (const entry of this.#entries.values()) {
       this.#readIfStale(entry);
-      const { box, count, set } = entry;
-      if (box && (count >= 2 || (!set.frames && count >= 1))) out.push({ set, box, count });
+      const { count, set } = entry;
+      const { box, corners } = this.#shown(entry);
+      if (box && (count >= 2 || (!set.frames && count >= 1)))
+        out.push({ set, box, count, corners });
     }
     return out;
+  }
+
+  /** The box of a set as it is drawn: with the rows of the sets of motion moved */
+  #shown(entry: Entry): { box: Box | null; corners: Float64Array | null } {
+    if (entry.motion.count === 0) return { box: entry.box, corners: null };
+    const placed = this.#followed && placedOf(this.#followed);
+    return entry.motion.shown(entry.box, (set) => placed?.setMotionOf(set)?.operation ?? null);
   }
 
   /** Stops following the document (the instance goes) */
@@ -368,6 +395,14 @@ export class SetBoxes {
     this.#followed = reader;
     this.#allStale = true;
     if (!reader) return;
+    const placed = placedOf(reader);
+    if (placed) {
+      this.#detachRows.push(
+        placed.onStatesWritten((refs) => {
+          if (this.#followsRows()) this.#rowsTouched(refs);
+        }),
+      );
+    }
     this.#detachRows.push(
       reader.onRowsWritten((_layerId, writes) => {
         if (this.#followsRows()) this.#rowsTouched(writes.map((write) => write.handle));
@@ -391,6 +426,8 @@ export class SetBoxes {
     let count = 0;
     entry.edges.fill(-1);
     entry.counted = null;
+    const { motion } = entry;
+    motion.clear();
     if (reader && rows && rows.refs.length > FEATURES_KEPT) {
       const counted = new CountedRows(rows.refs);
       const read = this.#rowReading(reader);
@@ -398,16 +435,17 @@ export class SetBoxes {
         const ref = rows.refs[i];
         if (!read(ref)) continue;
         counted.add(ref);
-        widenBy(extent, entry.edges, ref, read.box);
+        if (read.motion !== 0) motion.add(read.motion, ref, read.box);
+        else widenBy(extent, entry.edges, ref, read.box);
         count++;
       }
       entry.counted = counted;
     } else {
       const ids = reader && rows ? idsOfRows(reader, rows.refs) : entry.set.ids.iterate();
-      count = this.#readFeatures(ids, extent);
+      count = this.#readFeatures(ids, extent, reader && placedOf(reader), motion);
     }
     entry.count = count;
-    entry.box = boxOfExtent(extent, count);
+    entry.box = boxOfExtent(extent, count - motion.count);
   }
 
   /**
@@ -420,7 +458,7 @@ export class SetBoxes {
     const rows = entry.rows;
     const counted = entry.counted;
     if (!reader || !rows || !counted) return false;
-    const { edges } = entry;
+    const { edges, motion } = entry;
     const extent = extentOfBox(entry.box);
     const read = this.#rowReading(reader);
     let count = entry.count;
@@ -428,30 +466,48 @@ export class SetBoxes {
       if (!rows.bits.has(ref)) continue;
       const drawn = read(ref);
       const was = counted.has(ref);
+      const before = was ? motion.setOf(ref) : 0;
+      const now = drawn ? read.motion : 0;
+      // A row that leaves the rows of a set of motion, or the other rows
+      if (before !== 0 && before !== now && !motion.remove(ref)) return false;
+      if (was && before === 0 && (!drawn || now !== 0) && isEdge(edges, ref)) return false;
       if (!drawn) {
         if (was) {
           counted.delete(ref);
           count--;
         }
-        if (isEdge(edges, ref)) return false;
         continue;
       }
       if (!was) {
         counted.add(ref);
         count++;
       }
+      if (now !== 0) {
+        if (!motion.add(now, ref, read.box)) return false;
+        continue;
+      }
       if (movesSideIn(extent, edges, ref, read.box)) return false;
       widenBy(extent, edges, ref, read.box);
     }
     entry.count = count;
-    entry.box = boxOfExtent(extent, count);
+    entry.box = boxOfExtent(extent, count - motion.count);
     this.partReadings.set(entry.set.id, (this.partReadings.get(entry.set.id) ?? 0) + 1);
     return true;
   }
 
-  /** Widens an extent by the features of IDs drawn, as they are drawn; the features counted */
-  #readFeatures(ids: Iterable<string>, extent: Extent): number {
+  /**
+   * Widens an extent by the features of IDs drawn, as they are drawn, those of the rows of a set of
+   * motion (read from the rows as placed) counted apart as the document holds them; the features
+   * counted
+   */
+  #readFeatures(
+    ids: Iterable<string>,
+    extent: Extent,
+    placed: PlacedRows | null,
+    motion: SetBoxMotion,
+  ): number {
     const { store, drawn, extensions } = this.#deps;
+    const box = new Float64Array(4);
     let count = 0;
     for (const id of ids) {
       const held = store.getFeature(id);
@@ -460,13 +516,22 @@ export class SetBoxes {
       this.#noteShown(held.layerId, store.getLayer(held.layerId)?.visible !== false);
       // A feature the document hides is drawn by no sketch; a patch drawn over it may hide it
       if (!shown(held, store)) continue;
-      const feature = drawn.over(held);
+      const set = placed ? setOfFeature(placed, id) : 0;
+      const feature = set !== 0 ? held : drawn.over(held);
       if (feature.visible === false) continue;
       const bbox = computeBoundingBox(feature, extensions);
       if (!bbox) continue;
+      box.set([Infinity, Infinity, -Infinity, -Infinity]);
       for (const [x, y] of [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]) {
-        widen(extent, x, y, x, y);
+        box.set([
+          Math.min(box[0], x),
+          Math.min(box[1], y),
+          Math.max(box[2], x),
+          Math.max(box[3], y),
+        ]);
       }
+      if (set !== 0) motion.add(set, -1, box);
+      else widen(extent, box[0], box[1], box[2], box[3]);
       count++;
     }
     return count;
@@ -477,8 +542,11 @@ export class SetBoxes {
    * box as it is drawn in `box` (`[west, south, east, north]`), false when it is not (gone, not
    * drawn, without a geometry, or hidden in the document or on this client)
    */
-  #rowReading(reader: DrawnRows): ((ref: number) => boolean) & { readonly box: Float64Array } {
+  #rowReading(
+    reader: DrawnRows,
+  ): ((ref: number) => boolean) & { readonly box: Float64Array; readonly motion: number } {
     const deps = this.#deps;
+    const placed = placedOf(reader);
     const { store } = deps;
     const hidden = this.#hidden;
     const layers = new Map<string, boolean>();
@@ -500,7 +568,11 @@ export class SetBoxes {
       featureOf: (id: string) => deps.drawn.over(store.getFeature(id)),
       extensions: deps.extensions,
     };
+    // A row of a set of motion is read as the document holds it, that of its feature too
+    const documentRows = { ...rows, featureOf: (id: string) => store.getFeature(id) };
+    const out = { box, motion: 0 };
     const reading = (ref: number): boolean => {
+      out.motion = 0;
       const place = reader.placeOf(ref);
       if (!place) return false;
       const { group, row, layerId } = place;
@@ -512,7 +584,8 @@ export class SetBoxes {
         if (id !== undefined && hidden.has(id)) return false;
         if (groupId !== undefined && hidden.has(groupId)) return false;
       }
-      readRowBox(reader, group, row, rows, rowBox, read);
+      out.motion = placed ? placed.motionOf(group, row) : 0;
+      readRowBox(reader, group, row, out.motion === 0 ? rows : documentRows, rowBox, read);
       const bbox = read.feature;
       if (bbox) {
         box[0] = Number.POSITIVE_INFINITY;
@@ -531,7 +604,10 @@ export class SetBoxes {
       box.set(rowBox);
       return true;
     };
-    return Object.assign(reading, { box });
+    return Object.defineProperties(reading, {
+      box: { get: () => out.box },
+      motion: { get: () => out.motion },
+    }) as typeof reading & { readonly box: Float64Array; readonly motion: number };
   }
 }
 
@@ -547,6 +623,13 @@ function shown(
   if (store.getLayer(feature.layerId)?.visible === false) return false;
   if (feature.groupId === undefined) return true;
   return store.getGroup(feature.groupId)?.visible !== false;
+}
+
+/** The set of motion of the row of the feature of an ID, read from the rows as placed (0: none) */
+function setOfFeature(placed: PlacedRows, id: string): number {
+  const ref = placed.refOfId(id);
+  const place = ref === undefined ? undefined : placed.placeOf(ref);
+  return place ? placed.motionOf(place.group, place.row) : 0;
 }
 
 /** The IDs of the features of rows */
@@ -591,6 +674,7 @@ function newEntry(set: HighlightSet): Entry {
     counted: null,
     edges: new Int32Array([-1, -1, -1, -1]),
     pending: new Set(),
+    motion: new SetBoxMotion(),
   };
 }
 
@@ -610,7 +694,8 @@ function markStale(entry: Entry): void {
 function takeNewRows(entry: Entry, now: SetRowsRead): 'gone' | 'compared' | null {
   const before = entry.rows;
   const counted = entry.counted;
-  if (entry.stale || !before || !counted) return null;
+  // The rows of a set of motion are not counted out one by one: the set is read whole
+  if (entry.stale || !before || !counted || entry.motion.count > 0) return null;
   if (before.refs.length <= FEATURES_KEPT || now.refs.length <= FEATURES_KEPT) return null;
   const limit = pendingLimit(now.refs.length);
   if (now.previous === before && now.gone) {
