@@ -1345,6 +1345,21 @@
       "path": "src/e2e/examples.e2e.test.ts",
       "change": "the native format written as version 4.0.0, whose features may have the geometry null (the version of the document the example downloads)",
       "unit": "the work 10.2 of the library: rows without a geometry and sourceKey"
+    },
+    {
+      "path": "src/api/impl/store-index-work.test.ts",
+      "change": "the previous selection of a box selection held by the state of the client as a type of selection and its set, no longer an array of IDs (only where the test makes a box selection with previousSelection)",
+      "unit": "the import and export work, stage 1: a replacement written in parts keeps the selection"
+    },
+    {
+      "path": "src/api/impl/work-scenes.test.ts",
+      "change": "the previous selection of a box selection held by the state of the client as a type of selection and its set, no longer an array of IDs (only where the test makes a box selection with previousSelection)",
+      "unit": "the import and export work, stage 1: a replacement written in parts keeps the selection"
+    },
+    {
+      "path": "src/view/ui/bulk-frames-work.test.ts",
+      "change": "the previous selection of a box selection held by the state of the client as a type of selection and its set, no longer an array of IDs (only where the test makes a box selection with previousSelection)",
+      "unit": "the import and export work, stage 1: a replacement written in parts keeps the selection"
     }
   ]
 }
