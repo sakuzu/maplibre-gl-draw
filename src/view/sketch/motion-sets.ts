@@ -22,6 +22,9 @@
  * - A set given back that the drawing still draws rows with (rows written that wait for their
  *   chunks, `TableWrittenRows`) is kept from the sketches added until it no longer does (`keep`)
  *
+ * What the sketches change of where they move rows is told apart (`shifts`), for what reads many
+ * rows once and keeps what it read while the same sketches hold the same sets.
+ *
  * The generation advances whenever the rows that name a set may change (a set taken or given back,
  * another target of a sketch that holds one, a row of it written), so that what was made of the
  * sets of the rows can tell it is older.
@@ -32,6 +35,7 @@
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { FEATURES_KEPT } from '../../store/document-access.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
+import { SketchShifts } from './sketch-shifts.js';
 
 /** The sets of the sketches of the drags of the select mode */
 const SELECT_FIRST = 1;
@@ -54,6 +58,8 @@ export function isSelectSketch(id: string): boolean {
  * @internal
  */
 export class MotionSets {
+  /** What the sketches changed of where they move rows (`SketchShifts`) */
+  readonly shifts = new SketchShifts();
   /** The ID of the sketch that holds each set, by its number (null for none; index 0 unused) */
   readonly #holders: Array<string | null> = new Array(MOTION_SETS + 1).fill(null);
   #generation = 0;

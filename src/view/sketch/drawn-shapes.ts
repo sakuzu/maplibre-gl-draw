@@ -87,6 +87,7 @@ import {
   type RowAt,
   type RowTools,
 } from './sketch-kinds.js';
+import type { SketchShifts } from './sketch-shifts.js';
 import type { DrawnEdit, HeldTarget, Sketches, SketchMovesListener } from './sketches.js';
 
 /**
@@ -154,11 +155,12 @@ export interface PlacedRows extends DrawnRows {
    */
   readonly documentChanges: number;
   /**
-   * Advances whenever which sketch moves a row may have changed, or how a sketch without a set
-   * draws it (`Sketches.arrangement`): not when the operation of a set alone changes, nor when the
-   * write of a sketch writes rows only it names
+   * What the sketches changed of where they move rows (`SketchShifts`): which sketch of a set moves
+   * a row may have changed, rows written moved by a set from their places written, the targets of
+   * sketches without a set touched. Not the operation of a set alone, nor a write of rows only the
+   * sketch that writes them names
    */
-  readonly arrangement: number;
+  readonly shifts: SketchShifts;
   /**
    * Advances whenever the rows that name a set may change (`MotionSets.generation`): what was made
    * of the sets of the rows before is older
@@ -1125,7 +1127,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     const fallbacks = new Map<number, { id: string; target: object; at: [number, number] }>();
     const overrides: Omit<
       PlacedRows,
-      keyof Omit<DrawnRows, PlacedOwn> | 'documentChanges' | 'arrangement' | 'setsGeneration'
+      keyof Omit<DrawnRows, PlacedOwn> | 'documentChanges' | 'setsGeneration'
     > = {
       drawn,
       geometryOf: (group, row) =>
@@ -1178,6 +1180,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       // The point a set falls back to is kept per holder and target: what it is kept in is the key
       setKeyOf: (set) => (placed.setMotionOf(set) ? (fallbacks.get(set) ?? null) : null),
       keepSets: (mask) => sketches.motionSets.keep(mask),
+      shifts: sketches.motionSets.shifts,
       onMoves: subscribeMoves,
       onStatesWritten(listener) {
         stateListeners.add(listener);
@@ -1236,7 +1239,6 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       get: () => reader.revision + placedRevision(),
     });
     Object.defineProperty(placed, 'documentChanges', { get: () => documentChanges });
-    Object.defineProperty(placed, 'arrangement', { get: () => sketches.arrangement });
     Object.defineProperty(placed, 'setsGeneration', { get: () => sketches.motionSets.generation });
     return Object.assign(placed, overrides);
   };

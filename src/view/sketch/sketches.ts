@@ -377,7 +377,6 @@ export class Sketches {
   readonly motionSets = new MotionSets();
   readonly #deps: SketchesDeps;
   #revision = 0;
-  #arrangement = 0;
   /**
    * The references of the rows the changes of the document created, or brought back, since the
    * rows the sketches given by IDs name were last asked: read by their IDs when they are asked next
@@ -429,17 +428,6 @@ export class Sketches {
   /** Changes with every change of what the sketches draw */
   get revision(): number {
     return this.#revision;
-  }
-
-  /**
-   * Changes whenever which sketch moves a row may have changed, or how a sketch without a set of
-   * motion draws it: a sketch added or removed, a sketch without a set put again, a sketch with a
-   * set put again over other rows, a row the write of a sketch wrote that another sketch names.
-   * Not when the operation of a set alone changes, nor when the write of a sketch writes rows no
-   * other sketch names (they are written where its set drew them)
-   */
-  get arrangement(): number {
-    return this.#arrangement;
   }
 
   /** Whether no sketch is shown */
@@ -549,7 +537,7 @@ export class Sketches {
         added.motion = this.motionSets.take(input.id, () => added.set.count());
       }
       this.#entries.push(added);
-      this.#arrangement++;
+      this.#shifted(added);
       this.#readKinds();
       this.#changed([this.#heldOf(added)], whatOf(sketch) | this.#overBits(), reshapes(input.edit));
       return sketch;
@@ -584,7 +572,7 @@ export class Sketches {
     if (!sameRows) what |= overBefore | this.#overBits();
     else if (sameOverlays) what &= ~ROW_WRITE_STYLE;
     if (entry.motion !== 0 && !sameRows) this.motionSets.changed();
-    if (entry.motion === 0 || !sameRows) this.#arrangement++;
+    if (entry.motion === 0 || !sameRows) this.#shifted(entry, sameRows);
     // The operation of a sketch of a set of motion alone changed: no row is told
     if (moved && sameRows && sameOverlays) {
       this.#revision++;
@@ -617,7 +605,7 @@ export class Sketches {
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
     this.motionSets.release(entry.motion);
-    this.#arrangement++;
+    this.#shifted(entry);
     if (this.#entries.length === 0) this.#forgetRows();
     const over = this.#overBits();
     this.#readKinds();
@@ -688,7 +676,7 @@ export class Sketches {
             entry.writtenSet = null;
             if (entry.motion !== 0) this.motionSets.changed();
             // Drawn by another sketch that names it from now
-            if (entries.length > 1 && this.#namedByOther(entry, ref)) this.#arrangement++;
+            if (entries.length > 1) this.#crossed(entry, ref);
             if (over !== 0) {
               written ??= [];
               written.push(ref);
@@ -1198,11 +1186,24 @@ export class Sketches {
     return entry.named;
   }
 
-  /** Whether a sketch other than one names the row of a reference, its write not writing it */
-  #namedByOther(entry: Entry, ref: number): boolean {
-    return this.#entries.some(
-      (other) => other !== entry && !other.written.has(ref) && this.#namedOf(other).has(ref),
-    );
+  /**
+   * A row the write of a sketch wrote: when a sketch other than it names the row, its write not
+   * writing it, the row is drawn by the sketches as they are now (`SketchShifts.cross`)
+   */
+  #crossed(entry: Entry, ref: number): void {
+    const named = (other: Entry) => other !== entry && !other.written.has(ref);
+    if (this.#entries.some((other) => named(other) && this.#namedOf(other).has(ref))) {
+      this.motionSets.shifts.cross(ref, this.atRow(ref));
+    }
+  }
+
+  /**
+   * A sketch was added, removed, or put again over the same rows or not: which sketch of a set
+   * moves its rows may have changed (it holds a set, or its rows changed), or its rows are touched
+   */
+  #shifted(entry: Entry, sameRows = true): void {
+    const refs = () => this.#namedOf(entry).targetOf(() => this.#deps.rowsOf(entry.set)).refs;
+    this.motionSets.shifts.shifted(entry.motion !== 0 || !sameRows, refs);
   }
 
   /** Forgets what the write of a sketch wrote */
