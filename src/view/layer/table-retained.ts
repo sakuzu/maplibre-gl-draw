@@ -109,7 +109,6 @@ import {
   ROW_STATE_HIDDEN,
   ROW_STATE_HIGHLIGHT_MASK,
   ROW_STATE_HIGHLIGHT_SHIFT,
-  ROW_STATE_MOTION_MASK,
   ROW_STATE_SELECTED,
   type RowStateTexture,
   releaseRowStateTexture,
@@ -613,6 +612,7 @@ export class TableLayerRenderer {
       requestRepaint: () => options.requestRepaint(),
       cameraCenter: () => this.rows?.cameraCenter ?? null,
       rowState: () => this.state,
+      rowsPacked: () => this.stats.rowsPacked,
     });
     this.reader = this.motion.reader;
     this.store = options.store;
@@ -659,7 +659,7 @@ export class TableLayerRenderer {
         const groupCache = pass.groupCache as GroupCache;
         return this.rowsJob(cache, groupCache, state.range, origin);
       },
-      adoptJob: () => {},
+      adoptJob: () => this.motion.writes.adopted(pass.groupCache),
       disposeBatches: (chunk) => {
         this.dropCheck(chunk);
         this.rows?.disposeChunk(chunk);
@@ -1506,6 +1506,7 @@ export class TableLayerRenderer {
         const kept = new Set(chunks);
         for (const chunk of retiring) if (!kept.has(chunk)) this.invalidate(chunk, false);
         groupCache.retiring = null;
+        this.motion.writes.adopted(groupCache);
       } else {
         drawn = retiring;
         this.pending = true;
@@ -2181,12 +2182,8 @@ export class TableLayerRenderer {
         if (!groupCache) continue;
         for (const [row, write] of rows) {
           this.stats.rowsWrittenInPlace++;
-          // The set of a row is written with its shape, before the same upload (6.6)
-          const moving = (groupCache.bytes[row] & ROW_STATE_MOTION_MASK) !== 0;
-          if (((write.what & ROW_WRITE_STATE) !== 0 || moving) && groupCache.stateVersion >= 0) {
-            this.state.writeByte(groupCache, row);
-          }
           this.motion.writeOf(groupCache, row, write);
+          const packed = this.stats.rowsPacked;
           let fits = this.applyWrite(cache, groupCache, row, write);
           // The chunks of the other side are written too, to be drawn as written when it is
           if (groupCache.other) {
@@ -2194,6 +2191,8 @@ export class TableLayerRenderer {
               this.onOtherSide(groupCache, () => this.applyWrite(cache, groupCache, row, write)) &&
               fits;
           }
+          // The set of a row is written with its shape, before the same upload (6.6)
+          this.motion.writes.written(groupCache, row, write.what, fits, packed);
           if (fits) continue;
           if (part) {
             // Packed again before the next frame

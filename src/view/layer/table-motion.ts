@@ -54,6 +54,7 @@ import { type InverseRegion, inverseRegion, regionMeets } from '../sketch/drawn-
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import type { GroupCache, LayerCache, TableChunk } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
+import { TableWrittenRows } from './table-written-rows.js';
 
 /**
  * What the motion of the sets reads and writes of the drawing of the layers
@@ -70,7 +71,9 @@ export interface TableMotionHost {
   /** The center of the camera the program of the rows projects from (null without one) */
   cameraCenter(): readonly [number, number] | null;
   /** The state of the rows of the groups drawn */
-  rowState(): Pick<TableRowState, 'cacheOfGroup' | 'writeByte'>;
+  rowState(): Pick<TableRowState, 'cacheOfGroup' | 'writeByte' | 'upload'>;
+  /** The rows packed into chunks so far (`TableWorkStats.rowsPacked`) */
+  rowsPacked(): number;
 }
 
 /** A write of what a chunk draws of a row (its shape, packed again) */
@@ -163,6 +166,8 @@ export class TableMotion {
   private readonly regions = new Map<string, InverseRegion | null>();
   /** The layer of each group asked whether its rows are dashed */
   private readonly layersOf = new WeakMap<RowGroup, LayerCache>();
+  /** The bytes of the rows of a set written in place, written with their shapes (6.6) */
+  readonly writes: TableWrittenRows;
 
   constructor(
     reader: DrawnRows,
@@ -172,6 +177,12 @@ export class TableMotion {
     this.placed = placed;
     this.drawn = placed?.drawn ?? reader;
     this.reader = placed ? this.exceptionsAsDrawn(placed) : reader;
+    this.writes = new TableWrittenRows({
+      layers: host.layers,
+      rowState: () => host.rowState(),
+      rowsPacked: () => host.rowsPacked(),
+      meets: (groupCache, chunk, bounds) => this.meets(groupCache, chunk, bounds),
+    });
     placed?.onMoves((set) => this.moved(set));
     placed?.onStatesWritten((refs) => this.statesWritten(refs));
   }
@@ -448,6 +459,7 @@ export class TableMotion {
    * one, there (with the rows written in place)
    */
   applyStates(): void {
+    this.writes.settle();
     if (this.states.length === 0) return;
     const redrawn: SetRows = new Map();
     const places = this.placesOf(this.states.splice(0));

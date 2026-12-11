@@ -158,6 +158,12 @@ export class TableRowState {
     return true;
   }
 
+  /** Writes the texture of the state of the rows of a group drawn now (in the main pass) */
+  upload(groupCache: GroupCache): void {
+    const layerId = this.layerOf(groupCache);
+    if (layerId !== undefined) this.uploadState(this.host.gl, layerId, groupCache);
+  }
+
   /** The layer of a group cache */
   private layerOf(groupCache: GroupCache): string | undefined {
     for (const [layerId, cache] of this.host.layers) {
