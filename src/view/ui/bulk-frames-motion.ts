@@ -161,7 +161,7 @@ export function movedFrameBoxes(
     moved.uniform.push(placed.keepsShapeOf(group, row) ? 1 : 0);
     count++;
   }
-  const before = waiting ? (row: number, out: Float64Array) => waiting.boxOf(row, out) : null;
+  const before = waiting?.boxOf ?? null;
   if (count === 0) return before;
   const at = new Map<number, number>();
   const boxes = new Float64Array(count * 4);
@@ -221,9 +221,10 @@ export interface WaitedRows {
   has(row: number): boolean;
   /**
    * Writes the box a crossed row is framed by to `out`: the box it had before it was written
-   * (false when it is not crossed, or the instances before did not frame it)
+   * (false when it is not crossed, or the instances before did not frame it). None when no row
+   * of the group is framed so
    */
-  boxOf(row: number, out: Float64Array): boolean;
+  readonly boxOf?: (row: number, out: Float64Array) => boolean;
 }
 
 /** The floats of an instance of a frame */
@@ -258,13 +259,14 @@ export function waitedRows(
       from[1] + data[at + 3],
     ]);
   }
+  const boxOf = (row: number, out: Float64Array): boolean => {
+    const box = boxes.get(row);
+    if (box) out.set(box);
+    return box !== undefined;
+  };
   return {
     has: (row) => waiting.has(row) && !waiting.crossed.has(row),
-    boxOf(row, out) {
-      const box = boxes.get(row);
-      if (box) out.set(box);
-      return box !== undefined;
-    },
+    ...(boxes.size > 0 && { boxOf }),
   };
 }
 
