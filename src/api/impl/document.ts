@@ -23,6 +23,7 @@ import { exportGeoJSON } from './import-export/geojson-export.js';
 import { prepareGeoJSON } from './import-export/geojson-import.js';
 import { prepareImage } from './import-export/image-import.js';
 import { exportNative, prepareNative } from './import-export/native-format.js';
+import { stringifyDocument } from './import-export/stringify.js';
 import { DOCUMENT_REPLACED, type LoadWrites, type PreparedLoad } from './import-export/types.js';
 import type { PreparedLayer } from './layers.js';
 import { prepareLayer } from './layers.js';
@@ -169,6 +170,8 @@ export function createDocument(
     toJSON: (): DrawDocument => exportNative(store),
 
     toGeoJSON: (): FeatureCollection<Geometry | null> => exportGeoJSON(store),
+
+    stringify: (format, options) => stringifyDocument(store, edits, format, options),
   };
 
   async function read(

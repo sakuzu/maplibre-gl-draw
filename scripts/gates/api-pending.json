@@ -2,7 +2,7 @@
   "description": "What the build does not match yet. `declarations`: the differences between the declarations the build emits and the fixed files of api/, by the number of the change that explains them; a key is <entry>:<kind>:<declaration>, the kind being removed (the build has it, the fixed file does not), added (the fixed file has it, the build does not), sig (the type differs), doc (only the TSDoc differs) or export, and its value is the digest of what the build has there now (scripts/gates/api.mjs prints it), so that a waiting declaration keeps the form it has until its change gives it the fixed form. `samples`: the samples of api/samples/ that do not type-check against the build yet, with the number of their type errors, which may not grow. `entries`: the entries of package.json that are not there yet. The list only gets shorter: the work that makes the build match removes its rows.",
   "entries": [],
   "samples": {
-    "sample-main-usage.ts": 4
+    "sample-main-usage.ts": 3
   },
   "declarations": {
     "1": {
@@ -11,10 +11,6 @@
     "6": {
       "main:doc:DrawProperties{0}.maplibre-gl-draw:rotation": "dd91426b461df5b79b54903796238dee9051fb791295389239d64f7315d99388",
       "main:doc:DrawProperties{0}.maplibre-gl-draw:scale": "3e20fa66ad593d19a1df83fb23b018d4479f67cebb712747772ac25f744e1251"
-    },
-    "55": {
-      "main:doc:DocumentResource.toGeoJSON": "c83bca8b38265d64b38cfb4da9a95750491992a872c138f09a4058fa8d2e1107",
-      "main:doc:DocumentResource.toJSON": "6191e3a013210741c7395c56a4f0493296334db1d3810b9d29f03a355a74a3ba"
     },
     "81": {
       "main:added:ExtensionsCollections.fileProviders": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
@@ -59,9 +55,6 @@
     },
     "151": {
       "geometry:doc:(entry)": "e42eb927943dc75ea11870c70074a18bec6b289c51f6626cf0524746ec9cfdf7"
-    },
-    "160": {
-      "main:added:DocumentResource.stringify": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
     },
     "162": {
       "main:doc:NameGenerator": "37ab835d682a911f1bd3ef1e10883ba4cc05056de63ef090975410bfc6629557"

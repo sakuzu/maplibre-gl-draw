@@ -86,13 +86,43 @@ export interface DocumentResource {
     listener: (change: DocumentChange) => void,
     options?: DocumentSubscribeOptions,
   ): () => void;
-  /** The whole document in the format of the library. */
+  /**
+   * The whole document in the format of the library, made at once: for a large document, it is
+   * written out a part at a time with {@link DocumentResource.stringify} instead.
+   */
   toJSON(): DrawDocument;
   /**
-   * The whole document as GeoJSON. The values of the library are kept in `properties` under
-   * the prefixed keys.
+   * The whole document as GeoJSON, made at once. The values of the library are kept in
+   * `properties` under the prefixed keys. For a large document, see
+   * {@link DocumentResource.stringify}.
    */
   toGeoJSON(): FeatureCollection<Geometry | null>;
+  /**
+   * Writes the whole document out as text, given as an iterator of strings, a part at a time,
+   * for a document of any size: the
+   * parts joined are the text of `JSON.stringify(draw.document.toJSON())` (`native`) or of
+   * `JSON.stringify(draw.document.toGeoJSON())` (`geojson`), and the map is drawn between two
+   * parts, so that 100,000 features are never made at once.
+   *
+   * It writes the features there are when it starts, in their order then, each with the
+   * values it has when it is reached, as {@link FeaturesCollection.iterate} reads them: a
+   * feature deleted before it is reached is left out, and one created afterwards is not
+   * written. A file that must hold one state of the document is written after
+   * `draw.waitForWrites()`, with the document read-only while it is written.
+   *
+   * @param format - `native` for the format of the library, `geojson` for GeoJSON
+   * @param options - `featuresPerPart` is the number of features written in one part (1,000
+   *   when it is left out)
+   * @returns An iterator of the parts of the text
+   * @throws `DrawError` with the code `invalidInput` when the format or the options have the
+   *   wrong value
+   */
+  stringify(
+    format: 'native' | 'geojson',
+    options?: {
+      featuresPerPart?: number;
+    },
+  ): AsyncIterableIterator<string>;
 }
 
 /** What the changes of a subscriber of `draw.document.subscribe` carry besides the IDs. */
