@@ -961,13 +961,22 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         for (const listener of rowListeners) listener(layerId, rows);
       }
     };
-    /** The rows told with a set, by their references */
+    /** The rows told with a set, by their references: their chunks hold the document's shapes */
     const setRows = new Set<number>();
     /**
+     * The rows told with the shape a sketch draws them with and no set, by their references: their
+     * chunks hold that shape (a sketch without a set moves them, or a patch or vertices placed
+     * apply to them)
+     */
+    const otherRows = new Set<number>();
+    /** Both a shape and a set written */
+    const SHAPE_AND_STATE = ROW_WRITE_GEOMETRY | ROW_WRITE_STATE;
+    /**
      * What of a row told is written as placed. A row of a set is written its set (its state), and
-     * its shape only when another sketch names it (its chunk may hold the shape that sketch drew):
-     * the document holds the shape it is placed with. A row that was of a set and is drawn as the
-     * document holds it is written its state only (its chunk holds that shape). Any other row is
+     * its shape when its chunk may hold a shape a sketch drew (it was told so, or another sketch
+     * names it): the document holds the shape it is placed with. A row that was of a set is
+     * written its state only when it is drawn as the document holds it (its chunk holds that
+     * shape), and its shape with its state when a sketch draws it otherwise. Any other row is
      * written as it is told
      */
     const whatOfRow: WhatOfRow = (_group, _row, ref, what) => {
@@ -975,9 +984,19 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       // tells it (read where the byte of the row is)
       const set = setOfRef(ref);
       const wasSet = setRows.size > 0 && setRows.delete(ref);
-      if (set !== 0) setRows.add(ref);
-      if (set !== 0 && sketches.namedOutsideSet(ref, set)) return what | ROW_WRITE_STATE;
-      if (set === 0 && (!wasSet || drawnOtherwise(ref))) return what;
+      const wasOther = otherRows.size > 0 && otherRows.delete(ref);
+      if (set !== 0) {
+        setRows.add(ref);
+        if (wasOther || sketches.namedOutsideSet(ref, set)) return what | SHAPE_AND_STATE;
+        states.push(ref);
+        return 0;
+      }
+      // Kept only while a set is held: a set taken later over a row a sketch draws otherwise finds
+      // that sketch naming the row (`namedOutsideSet`)
+      const otherwise = (wasSet || sketches.motionSets.any) && drawnOtherwise(ref);
+      if (otherwise) otherRows.add(ref);
+      if (!wasSet) return what;
+      if (otherwise) return what | SHAPE_AND_STATE;
       states.push(ref);
       return 0;
     };
@@ -1051,7 +1070,17 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
           tell(rowWritesOf(reader, targets, what, reshaped, whatOfRow));
           tellStates();
         });
-        stopMoves ??= subscribeMoves((set) => tell(stackedWritesOf(reader, set)));
+        stopMoves ??= subscribeMoves((set) => {
+          const writes = stackedWritesOf(reader, set);
+          // Told with the shape a sketch draws them with, and no set
+          for (const rows of writes.values()) {
+            for (const { handle } of rows) {
+              setRows.delete(handle);
+              otherRows.add(handle);
+            }
+          }
+          tell(writes);
+        });
         return () => {
           stopWrites();
           rowListeners.delete(listener);

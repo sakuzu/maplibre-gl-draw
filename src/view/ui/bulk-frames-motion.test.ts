@@ -18,6 +18,8 @@ import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
+import type { RowsChunkData } from '../renderers/rows/rows-format.js';
+import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import { type BulkFrameRows, BulkFramesRenderer, buildFrameInstances } from './bulk-frames.js';
 import { movedCorners } from './bulk-frames-motion.js';
 
@@ -323,5 +325,130 @@ describe('the sets of the pictures of a move of many features', () => {
     sketches.remove('filler-0');
     // A set freed: the move added without one keeps none
     expect(sketches.motionSets.holderOf(3)).toBeNull();
+  });
+});
+
+/** The coordinates of every chunk as uploaded, with the writes in place uploaded after */
+function watchCoords(): WeakMap<RowsChunk, Float32Array> {
+  const coords = new WeakMap<RowsChunk, Float32Array>();
+  const proto = RowsRenderer.prototype as unknown as Record<
+    string,
+    (...args: unknown[]) => unknown
+  >;
+  const upload = proto.uploadChunk;
+  vi.spyOn(proto, 'uploadChunk').mockImplementation(function (this: unknown, ...args: unknown[]) {
+    const chunk = args[0] as RowsChunk;
+    const data = chunk.packed as RowsChunkData | null;
+    if (data && !chunk.disposed) coords.set(chunk, data.coords.slice(0, data.coordCount * 2));
+    return upload.apply(this, args);
+  });
+  const patches = proto.uploadPatches;
+  vi.spyOn(proto, 'uploadPatches').mockImplementation(function (this: unknown, ...args: unknown[]) {
+    const chunk = args[0] as RowsChunk;
+    const mirror = coords.get(chunk);
+    if (mirror && chunk.writes && chunk.uploaded && !chunk.disposed) {
+      chunk.writes.coords.forEach((texel: number, values: Float32Array, at: number) => {
+        mirror[texel * 2] = values[at];
+        mirror[texel * 2 + 1] = values[at + 1];
+      });
+    }
+    return patches.apply(this, args);
+  });
+  return coords;
+}
+
+/** What the chunks of an instance hold: the coordinates of each, as on the GPU */
+function chunkCoords(instance: Instance, mirrors: WeakMap<RowsChunk, Float32Array>): number[][] {
+  const renderer = instance.engine.customLayer.getTableRenderer() as unknown as {
+    layers: Map<
+      string,
+      {
+        groups: Map<unknown, { chunks: Array<{ batches: RowsChunk | null }> | null }>;
+        extras: Map<unknown, { chunks: Array<{ batches: RowsChunk | null }> | null }>;
+      }
+    >;
+  };
+  const out: number[][] = [];
+  for (const layer of renderer.layers.values()) {
+    for (const group of [...layer.groups.values(), ...layer.extras.values()]) {
+      for (const chunk of group.chunks ?? []) {
+        if (!chunk.batches) continue;
+        const mirror = mirrors.get(chunk.batches);
+        if (!mirror) throw new Error('a chunk was not uploaded');
+        out.push([...mirror]);
+      }
+    }
+  }
+  return out;
+}
+
+describe('a row of a set covered by a later sketch, once that sketch is removed', () => {
+  /**
+   * Moves the layer selected with a sketch that holds a set, covers the first features with a
+   * later sketch, removes it, and gives what the chunks held with the set alone, with the later
+   * sketch and after it, and the instances of the frames made at its removal
+   */
+  function coveredThenRemoved(
+    cover: (sketches: Instance['engine']['sketches'], ids: string[]) => void,
+  ) {
+    const mirrors = watchCoords();
+    const { instance, ids, layerIds, frames } = selectedLayer();
+    const sketches = instance.engine.sketches;
+    sketches.put({ id: 'many', edit: moveOf({ layerIds }, 0.1) });
+    settle(instance);
+    expect(sketches.motionSets.holderOf(3)).toBe('many');
+    const alone = chunkCoords(instance, mirrors);
+    cover(sketches, ids);
+    settle(instance);
+    const covered = chunkCoords(instance, mirrors);
+    const built = frames.renderer().instancesBuilt;
+    sketches.remove('few');
+    settle(instance);
+    return {
+      instance,
+      ids,
+      frames,
+      alone,
+      covered,
+      after: chunkCoords(instance, mirrors),
+      built: frames.renderer().instancesBuilt - built,
+    };
+  }
+
+  it('holds the shape the document holds again, after a sketch without a set', () => {
+    const scene = coveredThenRemoved((sketches, ids) => {
+      sketches.put({ id: 'few', edit: moveOf(ids.slice(0, 3), 0.5) });
+      expect(sketches.motionSets.holderOf(4)).toBeNull();
+    });
+    const { instance, ids, frames } = scene;
+    // Covered: the rows held where the later sketch draws them, with no set
+    expect(scene.covered).not.toEqual(scene.alone);
+    // Removed: the rows held where the document holds them, moved by the set of the first
+    expect(scene.after).toEqual(scene.alone);
+    expect(writtenSet(instance, ids[0])).toBe(3);
+    expect(renderedAt(instance, ids[0])[0]).toBeCloseTo(heldAt(instance, ids[0])[0] + 0.1, 6);
+    // The frames of their group are made again, where the document holds the rows
+    expect(scene.built).toBeGreaterThan(0);
+    expectAt(framedPoints(instance, frames.rows()).get(ids[0]), heldAt(instance, ids[0]));
+  });
+
+  it('holds the shape the document holds again, after a patch of its geometry', () => {
+    const scene = coveredThenRemoved((sketches, ids) => {
+      sketches.put({
+        id: 'few',
+        edit: {
+          kind: 'update',
+          featureId: ids[0],
+          patch: { geometry: { type: 'Point', coordinates: [3.35, 3.5] } },
+        },
+      });
+    });
+    const { instance, ids, frames } = scene;
+    expect(scene.covered).not.toEqual(scene.alone);
+    expect(scene.after).toEqual(scene.alone);
+    expect(writtenSet(instance, ids[0])).toBe(3);
+    expect(renderedAt(instance, ids[0])[0]).toBeCloseTo(heldAt(instance, ids[0])[0] + 0.1, 6);
+    expect(scene.built).toBeGreaterThan(0);
+    expectAt(framedPoints(instance, frames.rows()).get(ids[0]), heldAt(instance, ids[0]));
   });
 });
