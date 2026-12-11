@@ -135,11 +135,11 @@ export interface FrameState {
   readonly manySelected?: DrawnRows;
   /**
    * When there are sets of features framed in a color and the layers are drawn from their rows,
-   * the rows they are read from: the frames of their rows are drawn on the GPU
+   * the rows they are read from, as they are placed: the frames of their rows are drawn on the GPU
    * (`ui/bulk-frames.ts`); without it the features drawn in the frame that are in a set are framed
    * one at a time
    */
-  readonly highlighted?: DrawnRows;
+  readonly highlighted?: PlacedRows;
   readonly customRendererContext: FrameDrawContext;
   readonly layerAwareRenderers: LayeredOverlayRenderer[];
   readonly otherRenderers: EngineOverlayRenderer[];
@@ -413,9 +413,10 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   // When many features are selected, the selection UI is drawn from the rows selected
   // (frame-render.ts): neither their IDs nor their features are read here
   const manySelected = manySelectedRows(r, store, input.rowsAvailable, input.drawn);
-  // The sets of features framed in a color are drawn from the rows they are in
+  // The sets of features framed in a color are drawn from the rows they are in, as they are placed
+  // (a row of a set of motion where the document holds it, moved by the program of the frames)
   const highlighted =
-    useRows && (input.highlights?.size ?? 0) > 0 ? drawnRowsIn(store, input.drawn) : undefined;
+    useRows && (input.highlights?.size ?? 0) > 0 ? placedRowsIn(store, input.drawn) : undefined;
   // The selection of a group or a layer is read with the reads by position of the layer
   const selectionStore = store as SelectionDocument;
 
@@ -518,6 +519,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     displayList: input.displayList,
     center: centerLngLat,
     mainMatrixArray,
+    // The features selected one by one are framed where they are drawn
     rows: useRows ? drawnRowsIn(store, input.drawn) : undefined,
     excluded,
     interleavedQuadIds,

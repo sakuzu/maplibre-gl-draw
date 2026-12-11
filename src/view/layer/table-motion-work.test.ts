@@ -206,3 +206,80 @@ describe(`${WORK_SCENES.dragFrame}: the frames and the boxes of the sets at a ch
     expect(frameWork(WORK_SIZES.large).readings).toBe(0);
   });
 });
+
+/** What a change of the operation of a sketch did to the frames of the sets, nothing selected */
+interface SetFrameWork {
+  /** The instances of the frames of the rows made again */
+  instancesBuilt: number;
+  /** Whether the frames of the sets were drawn from the rows */
+  framed: boolean;
+  /** The set the sketch holds */
+  set: number;
+}
+
+const setFramesMeasured = new Map<string, SetFrameWork>();
+
+/**
+ * The frames of a set framed in a color at a change of the operation alone of a sketch that moves
+ * the layer of `size` points, every point in the set and nothing selected (the frames are drawn
+ * for the set alone): a sketch of the select mode (it holds set 1 at any size), or a sketch of an
+ * extension, as the sketch of a peer (it holds a set when it names more features than are kept)
+ */
+function setFrameWork(size: number, id = `${DRAW_PROPERTY_PREFIX}move`): SetFrameWork {
+  const name = `${id}@${size}`;
+  const known = setFramesMeasured.get(name);
+  if (known) return known;
+  const instance = createCountedInstance();
+  instances.push(instance);
+  const { draw, engine } = instance;
+  const ids = (draw.features.createMany(gridPoints(size)) ?? []).map((f) => f.id);
+  const layerIds = [draw.layers.list()[0].id];
+  draw.highlights.set({ id: 'all', target: ids, color: '#ff0000' });
+  const draws = vi.spyOn(BulkFramesRenderer.prototype, 'drawSets');
+  settle(instance);
+  const put = (x: number): void => {
+    engine.sketches.put({
+      id,
+      edit: {
+        kind: 'transform',
+        target: { layerIds },
+        operation: { kind: 'translate', from: [0, 0], to: [x, 0] },
+      },
+    });
+  };
+  put(0.1);
+  settle(instance);
+  const renderer = draws.mock.contexts.at(-1) as BulkFramesRenderer | undefined;
+  const built = renderer?.instancesBuilt ?? 0;
+  put(0.2);
+  instance.map.render();
+  const result = {
+    instancesBuilt: (renderer?.instancesBuilt ?? 0) - built,
+    framed: renderer !== undefined && built > 0,
+    set: [1, 2, 3, 4, 5, 6, 7].find((k) => engine.sketches.motionSets.holderOf(k) === id) ?? 0,
+  };
+  draws.mockRestore();
+  setFramesMeasured.set(name, result);
+  return result;
+}
+
+describe(`${WORK_SCENES.dragFrame}: the frames of a set at a change of the operation alone, nothing selected`, () => {
+  it('draws the frames of the set from the rows', () => {
+    expect(setFrameWork(WORK_SIZES.small).framed).toBe(true);
+    expect(setFrameWork(WORK_SIZES.large).framed).toBe(true);
+  });
+
+  it('makes no instance of the frames again', () => {
+    expectNotProportional((size) => setFrameWork(size).instancesBuilt, 'the instances made', {
+      zero: true,
+    });
+    expect(setFrameWork(WORK_SIZES.large).instancesBuilt).toBe(0);
+  });
+
+  it('makes no instance again for the sketch of a peer that holds a set', () => {
+    const work = setFrameWork(WORK_SIZES.large, 'peer');
+    expect(work.set).toBe(3);
+    expect(work.framed).toBe(true);
+    expect(work.instancesBuilt).toBe(0);
+  });
+});
