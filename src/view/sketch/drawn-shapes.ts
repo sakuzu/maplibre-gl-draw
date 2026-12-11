@@ -1059,12 +1059,11 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         const edit = id === null ? undefined : sketches.get(id)?.edit;
         if (id === null || edit?.kind !== 'transform') return null;
         let kept = fallbacks.get(set);
-        const target = kept?.id === id ? heldOfSet(set)?.set : undefined;
-        if (!kept || target !== kept.target) {
-          const held = heldOfSet(set);
-          const rows = held ? sketches.targetRows(id) : null;
-          if (!held || !rows) return null;
-          kept = { id, target: held.set, at: centerOfRows(reader, rows.refs) };
+        const target = sketches.targetSetOf(id);
+        if (kept?.id !== id || target !== kept.target) {
+          const rows = target ? sketches.targetRows(id) : null;
+          if (!target || !rows) return null;
+          kept = { id, target, at: centerOfRows(reader, rows.refs) };
           fallbacks.set(set, kept);
         }
         return { operation: edit.operation, fallback: kept.at };

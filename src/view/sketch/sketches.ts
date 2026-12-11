@@ -1290,6 +1290,14 @@ export class Sketches {
     return this.#namedOf(entry).targetOf(() => this.#deps.rowsOf(entry.set), refresh);
   }
 
+  /**
+   * The set of the target of a sketch as it read it, the same object while its target is the same
+   * (null for no sketch of this ID): read without the rows it names or those written
+   */
+  targetSetOf(id: string): IdSet | null {
+    return this.#entryOf(id)?.set ?? null;
+  }
+
   /** Tells `listener` the features whose drawing changed */
   subscribe(listener: SketchesListener): () => void {
     this.#listeners.add(listener);

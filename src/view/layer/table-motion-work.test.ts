@@ -333,3 +333,81 @@ describe(`${WORK_SCENES.dragFrame}: a write of the document while a sketch with 
     expectNotProportional(boxesAtWrite, 'the boxes of rows read', { zero: true });
   });
 });
+
+/** What the frame after each part of the write of the target of a sketch with a set did */
+interface PartFrame {
+  rowsTouched: number;
+  objectsCreated: number;
+  /** The numbers copied into new arrays of 32-bit integers (sets of rows made of references) */
+  refsCopied: number;
+}
+
+/**
+ * The frames after five parts of 500 rows each of the write of the target of a sketch of the select
+ * mode (it holds set 1, marked as being written) that moves a layer of 5,000 points: the parts
+ * write the rows of the target the sketch draws, as the write after a release does
+ */
+function partFrames(): PartFrame[] {
+  const instance = createCountedInstance();
+  instances.push(instance);
+  const { draw, engine } = instance;
+  const ids = (draw.features.createMany(gridPoints(20_000)) ?? []).map((f) => f.id);
+  const layerIds = [draw.layers.list()[0].id];
+  settle(instance);
+  const id = `${DRAW_PROPERTY_PREFIX}move`;
+  engine.sketches.put({
+    id,
+    edit: {
+      kind: 'transform',
+      target: { layerIds },
+      operation: { kind: 'translate', from: [0, 0], to: [0.1, 0] },
+    },
+  });
+  settle(instance);
+  engine.sketches.markBeingWritten(id);
+  const from = Int32Array.from.bind(Int32Array);
+  let copied = 0;
+  const copies = vi.spyOn(Int32Array, 'from').mockImplementation(((...args: unknown[]) => {
+    const out = (from as (...a: unknown[]) => Int32Array)(...args);
+    copied += out.length;
+    return out;
+  }) as typeof Int32Array.from);
+  const frames: PartFrame[] = [];
+  for (let part = 0; part < 5; part++) {
+    draw.features.updateMany(
+      ids.slice(part * 4_000, part * 4_000 + 500).map((fid, i) => ({
+        id: fid,
+        patch: { geometry: { type: 'Point', coordinates: [1 + i * 1e-4, part] } },
+      })) as never,
+    );
+    copied = 0;
+    const work = workDuring(instance.counts, () => settle(instance));
+    frames.push({
+      rowsTouched: work.rowsTouched,
+      objectsCreated: work.objectsCreated,
+      refsCopied: copied,
+    });
+  }
+  copies.mockRestore();
+  return frames;
+}
+
+describe(`${WORK_SCENES.releasePart}: the frames after the parts of the write of a sketch with a set`, () => {
+  it('do no more work after a later part than after the second', () => {
+    // From the second part on, each part is followed by the same work of the next version of the
+    // group it wrote: what the frames read of the sketch must not add the rows written before
+    const [, second, ...later] = partFrames();
+    expect(second.rowsTouched).toBeGreaterThan(0);
+    for (const [k, frame] of later.entries()) {
+      expect(frame.rowsTouched, `the rows read after part ${k + 2}`).toBeLessThanOrEqual(
+        second.rowsTouched,
+      );
+      expect(frame.objectsCreated, `the objects made after part ${k + 2}`).toBeLessThanOrEqual(
+        second.objectsCreated,
+      );
+      expect(frame.refsCopied, `the references copied after part ${k + 2}`).toBeLessThanOrEqual(
+        second.refsCopied,
+      );
+    }
+  });
+});
