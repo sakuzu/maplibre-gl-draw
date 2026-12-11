@@ -6,13 +6,10 @@
  */
 
 import { getDrawProperty } from '../../../shared/properties.js';
+import { createId } from '../../../shared/utils/id.js';
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import { createOrderKeyBetween } from '../../../store/built-in/order-keys.js';
-import type {
-  CreatedPlace,
-  DocumentAccess,
-  InstanceDocument,
-} from '../../../store/document-access.js';
+import type { CreatedPlace, InstanceDocument } from '../../../store/document-access.js';
 import type {
   Data,
   DocumentFeature,
@@ -22,14 +19,19 @@ import type {
 } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, DocumentLayer } from '../../model.js';
+import { isTaken } from '../shared.js';
 import { atOnce, type CheckSlices } from './check-slices.js';
 import { NATIVE_VERSION } from './constants.js';
+import { type NativeParts, renameNativeIds } from './native-renames.js';
 import { upgradeNativeDataSliced } from './native-upgrade.js';
-import { validateNativeDataSliced } from './native-validation.js';
+import { type ValidatedNativeData, validateNativeDataSliced } from './native-validation.js';
 import { type KeptLayer, LAYER_DELETED, type LoadTally, type PreparedLoad } from './types.js';
 
 /** The layer a replacement keeps when the data does not have it */
 const DEFAULT_LAYER_ID = 'default-layer';
+
+/** How many times a new ID that is taken is made again before the load gives up */
+const MAX_ID_ATTEMPTS = 1000;
 
 /** A layer of the document: its fields, with the items it holds after its opacity */
 function documentLayerOf(store: InstanceDocument, layer: Layer): DocumentLayer {
@@ -108,12 +110,21 @@ export function exportNative(store: InstanceDocument, options?: ExportOptions): 
  * their own, the features written a batch at a time at their keys. The `default-layer` of the
  * document is kept when the data does not have it, at the back of the stacking order.
  *
- * @param deps - The layer over the Store, and the slices the check is cut into (none when left
- *   out)
+ * A feature, group, layer or file of the data whose ID `acceptsId` does not take gets a new ID
+ * here, the references to it naming the new one (see `renameRefused`).
+ *
+ * @param deps - The layer over the Store, the slices the check is cut into (none when left
+ *   out), whether an ID of the data can be kept (`acceptsId`, what it throws a DrawError; every
+ *   ID when it is left out) and what makes a new ID (a ULID when it is left out)
  */
 export async function prepareNative(
   data: Data,
-  deps: { store: DocumentAccess; slices?: CheckSlices },
+  deps: {
+    store: InstanceDocument;
+    slices?: CheckSlices;
+    acceptsId?: (id: string) => boolean;
+    generateId?: () => string;
+  },
 ): Promise<PreparedLoad> {
   const { store } = deps;
   const slices = deps.slices ?? atOnce();
@@ -125,18 +136,23 @@ export async function prepareNative(
   if (store.getLayer(DEFAULT_LAYER_ID)) retainedLayerIds.add(DEFAULT_LAYER_ID);
   // Data of an earlier major version is brought to the current one first
   const upgraded = (await upgradeNativeDataSliced(data, slices)) as Data;
-  const { layers, layerOrder, groups, features, files, fileProblems } =
-    await validateNativeDataSliced(upgraded, retainedLayerIds, slices);
+  const validated = await validateNativeDataSliced(upgraded, retainedLayerIds, slices);
   // A file whose image cannot be imported refuses the whole load, as a malformed field does;
   // an image the browser cannot encode is refused as unsupportedFormat, the same as when an
   // image file is loaded
-  for (const [key, problem] of fileProblems) {
+  for (const [key, problem] of validated.fileProblems) {
     throw new DrawError(
       problem.code,
       `Invalid native data: file "${key}" ${problem.detail}`,
       problem.cause === undefined ? undefined : { cause: problem.cause },
     );
   }
+  const { layers, layerOrder, groups, features, files } = await renameRefused(
+    validated,
+    store,
+    deps,
+    slices,
+  );
   const { groupPlaces, featureKeys } = await orderKeysOf(layers, groups, features, slices);
   const hasDefaultLayer = layers.some((layer) => layer.id === DEFAULT_LAYER_ID);
   const listed = new Set(layerOrder);
@@ -244,6 +260,85 @@ export async function prepareNative(
     failure: () => undefined,
     end() {},
   };
+}
+
+/**
+ * The data with new IDs for what it brings that cannot keep its ID, the references naming the new
+ * ones (`renameNativeIds`), in the slices of the check:
+ *
+ * - A feature, group, layer or file whose ID `acceptsId` does not take. The ID of the
+ *   `default-layer` is not asked: the document's is written again by a replacement, and the
+ *   data's stands for it (asked, the data's would be another layer at each load)
+ * - A layer whose ID is that of a layer of the document with three values or more to a
+ *   position, `acceptsId` taking it or not: created again after the clear with the same ID, it
+ *   would take the number of values of the layer cleared
+ *
+ * A new ID is one `generateId` makes, not asked; one the data or the document already has is made
+ * again, up to `MAX_ID_ATTEMPTS` times.
+ *
+ * @throws `DrawError` with the code `invalidInput` when no new ID is found, and what `acceptsId`
+ *   throws
+ */
+async function renameRefused(
+  validated: ValidatedNativeData,
+  store: InstanceDocument,
+  deps: { acceptsId?: (id: string) => boolean; generateId?: () => string },
+  slices: CheckSlices,
+): Promise<NativeParts> {
+  const { acceptsId } = deps;
+  const tables = store.getTables();
+  const wide = new Set(
+    validated.layers
+      .map((layer) => layer.id)
+      .filter(
+        (id) => store.getLayer(id) !== undefined && (tables.getValuesPerPosition(id) ?? 2) >= 3,
+      ),
+  );
+  if (acceptsId === undefined && wide.size === 0) return validated;
+  const generateId = deps.generateId ?? createId;
+  /** The IDs of the data, and the new ones made */
+  let taken: Set<string> | undefined;
+  const newId = (): string => {
+    taken ??= idsOf(validated);
+    for (let attempt = 0; attempt <= MAX_ID_ATTEMPTS; attempt++) {
+      const id = generateId();
+      if (!taken.has(id) && !takenInDocument(store, id)) {
+        taken.add(id);
+        return id;
+      }
+    }
+    throw new DrawError(
+      'invalidInput',
+      'Failed to generate a unique id for the document of the library',
+    );
+  };
+  const { parts } = await renameNativeIds(
+    validated,
+    (kind, id) => {
+      if (kind === 'layer' && wide.has(id)) return true;
+      if (kind === 'layer' && id === DEFAULT_LAYER_ID) return false;
+      return acceptsId !== undefined && !acceptsId(id);
+    },
+    newId,
+    slices,
+  );
+  return parts;
+}
+
+/** Every ID of a document of the library: its layers, the entries of its order, its groups, its features and its files */
+function idsOf(data: NativeParts): Set<string> {
+  const ids = new Set<string>(data.layerOrder);
+  for (const items of [data.layers, data.groups, data.features, data.files]) {
+    for (const item of items) ids.add(item.id);
+  }
+  return ids;
+}
+
+/** Whether the document has the ID: a feature, a group, a layer, an entry of its order or a file */
+function takenInDocument(store: InstanceDocument, id: string): boolean {
+  return (
+    isTaken(store, id) || store.getFile(id) !== undefined || store.getLayerOrder().includes(id)
+  );
 }
 
 /** A layer of the document with the values of its positions, as a replacement keeps it */

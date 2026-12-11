@@ -442,10 +442,10 @@ export interface GeoJSONConvertOptions {
   /** Whether Multi* geometries are expanded into features with a single geometry */
   flattenMulti?: boolean;
   /**
-   * Whether a feature keeps the ID the input gives it (a load resolves the collisions when it
-   * writes); when false, every feature gets a new ID
+   * Whether a feature keeps the ID the input gives it, asked for each ID given (a load resolves
+   * the collisions when it writes); a feature whose ID is not kept gets a new ID
    */
-  keepIds: boolean;
+  keepsId: (id: string) => boolean;
 }
 
 /**
@@ -495,7 +495,7 @@ export function convertGeoJSONToFeature(
         ? String(rawId)
         : undefined;
   const takeId = (): string =>
-    options.keepIds && sourceId !== undefined ? sourceId : generateId();
+    sourceId !== undefined && options.keepsId(sourceId) ? sourceId : generateId();
   const rawLayerId = properties?.[`${DRAW_PROPERTY_PREFIX}layerId`];
   const featureLayerId = typeof rawLayerId === 'string' && rawLayerId !== '' ? rawLayerId : layerId;
   const rawGroupId = properties?.[`${DRAW_PROPERTY_PREFIX}groupId`];
@@ -821,6 +821,11 @@ export async function prepareGeoJSON(
     generateFeatureId: () => string;
     getCurrentLayerId: () => string;
     slices?: CheckSlices;
+    /**
+     * Whether a feature keeps the ID the input gives it (`acceptsId`, what it throws a
+     * DrawError); every ID is kept when it is left out
+     */
+    acceptsId?: (id: string) => boolean;
   },
   options?: GeoJSONImportOptions,
 ): Promise<PreparedLoad> {
@@ -829,15 +834,15 @@ export async function prepareGeoJSON(
 
   // 1. Validate and convert everything, and decode the embedded images, before writing. A
   //    feature that cannot be imported is skipped with its reason instead of rejecting the whole
-  //    load. The features keep the IDs of the file; the collisions are resolved when they are
-  //    written.
+  //    load. The features keep the IDs of the file that acceptsId takes, the others getting new
+  //    ones; the collisions are resolved when they are written.
   // A feature that names no layer is given none here: the layer it goes into is decided once,
   // when the head is written, as the layer current then (no layer has the empty ID)
   const converted = await convertGeoJSONFeaturesSliced(
     data.features,
     '',
     generateFeatureId,
-    { flattenMulti: options?.flattenMulti, keepIds: true },
+    { flattenMulti: options?.flattenMulti, keepsId: deps.acceptsId ?? (() => true) },
     slices,
   );
   const { results } = converted;

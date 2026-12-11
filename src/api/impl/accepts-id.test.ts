@@ -20,7 +20,7 @@ import type { Draw } from '../draw.js';
 import { DrawError } from '../errors.js';
 import type { DocumentChange } from '../events.js';
 import type { ModeContext } from '../extension/context.js';
-import type { FeatureValues } from '../model.js';
+import type { DrawDocument, FeatureValues, Layer } from '../model.js';
 import type { DrawOptions } from '../options.js';
 import { createDraw } from './create-draw.js';
 
@@ -356,5 +356,292 @@ describe('the option', () => {
       'invalidInput',
     );
     expect(codeOf(() => draw.features.create(point('bad-f')))).toBe('invalidInput');
+  });
+});
+
+// ============================================================================
+// Loads
+// ============================================================================
+
+/** A 10 by 10 PNG header, enough for the check of an embedded image (it is not scaled down) */
+function smallPng(): string {
+  const bytes = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write('IHDR', 12, 'latin1');
+  bytes.writeUInt32BE(10, 16);
+  bytes.writeUInt32BE(10, 20);
+  return `data:image/png;base64,${bytes.toString('base64')}`;
+}
+
+/** A layer as a document of the library writes it */
+const docLayer = (id: string, items: string[]) => ({
+  id,
+  name: id,
+  visible: true,
+  locked: false,
+  opacity: 1,
+  items,
+});
+
+/** A point as a document of the library writes it */
+const docPoint = (id: string, layerId: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  type: 'Point',
+  geometry: { type: 'Point', coordinates: [1, 2] },
+  layerId,
+  properties: {},
+  style: {},
+  visible: true,
+  locked: false,
+  ...extra,
+});
+
+/** A document of the library with a layer, a group, two points, an image and its file */
+function nativeDocument() {
+  return {
+    version: '4.0.0',
+    created: '2026-01-01T00:00:00.000Z',
+    modified: '2026-01-01T00:00:00.000Z',
+    layers: [docLayer('bad-l', ['bad-g', 'ok-p', 'bad-img']), docLayer('ok-l', [])],
+    layerOrder: ['bad-entry', 'bad-l', 'ok-l'],
+    groups: [
+      {
+        id: 'bad-g',
+        name: 'g',
+        visible: true,
+        locked: false,
+        layerId: 'bad-l',
+        featureIds: ['bad-p'],
+      },
+    ],
+    features: [
+      docPoint('bad-p', 'bad-l', {
+        groupId: 'bad-g',
+        properties: { ref: 'bad-p', layer: 'bad-l' },
+      }),
+      docPoint('ok-p', 'bad-l'),
+      docPoint('bad-img', 'bad-l', {
+        type: 'Image',
+        properties: {
+          'maplibre-gl-draw:imageFileId': 'bad-file',
+          'maplibre-gl-draw:imageWidth': 10,
+          'maplibre-gl-draw:imageHeight': 10,
+        },
+      }),
+    ],
+    files: { 'bad-file': { id: 'bad-file', mimeType: 'image/png', dataURL: smallPng() } },
+  };
+}
+
+/** Loads a document of the library written by hand */
+const loadNative = (data: unknown) => draw.document.load(data as DrawDocument);
+
+/** The document written out, without the times it was written */
+function written(): unknown {
+  const { created: _created, modified: _modified, ...rest } = draw.document.toJSON();
+  return rest;
+}
+
+/** A generator of the IDs `new-1`, `new-2` and so on, after the ones given */
+function generator(first: string[] = []) {
+  const queue = [...first];
+  let n = 0;
+  return () => queue.shift() ?? `new-${++n}`;
+}
+
+describe('a load of a document of the library', () => {
+  beforeEach(() => setup({ generateId: generator() }));
+
+  it('gives what acceptsId does not take a new ID, the references naming it', async () => {
+    const result = await loadNative(nativeDocument());
+    expect(result?.changedCount).toBe(3);
+    expect(documentIds().filter((id) => id.startsWith('bad'))).toEqual([]);
+
+    const layer = draw.layers.list().find((l) => l.name === 'bad-l') as Layer;
+    const [group] = draw.groups.list();
+    const point = draw.features.list({ type: 'Point' });
+    const [image] = draw.features.list({ type: 'Image' });
+    const [file] = store.listFiles();
+    expect(layer.id).toMatch(/^new-/);
+    expect(group).toMatchObject({ id: expect.stringMatching(/^new-/), layerId: layer.id });
+    expect(point.map((f) => [f.layerId, f.groupId])).toEqual([
+      [layer.id, group.id],
+      [layer.id, undefined],
+    ]);
+    const renamed = point.find((f) => f.groupId !== undefined);
+    expect(renamed?.id).toMatch(/^new-/);
+    expect(draw.groups.listFeatureIds(group.id, { start: 0, end: 1 })).toEqual([renamed?.id]);
+    expect(draw.layers.listItemIds(layer.id, { start: 0, end: 3 })).toEqual([
+      group.id,
+      'ok-p',
+      image.id,
+    ]);
+    expect(image.id).toMatch(/^new-/);
+    expect(file.id).toMatch(/^new-/);
+    expect(image.properties['maplibre-gl-draw:imageFileId']).toBe(file.id);
+    // The entry of the order that is not a layer, and the values of the properties, as they are
+    expect(store.getLayerOrder()).toEqual(['default-layer', 'bad-entry', layer.id, 'ok-l']);
+    expect(renamed?.properties).toMatchObject({ ref: 'bad-p', layer: 'bad-l' });
+    // The IDs asked: the layers, the group, the features and the file
+    expect(asked).toEqual(['bad-l', 'ok-l', 'bad-g', 'bad-p', 'ok-p', 'bad-img', 'bad-file']);
+  });
+
+  it('keeps the order of a group, and the layer of a group no layer lists', async () => {
+    const data = {
+      ...nativeDocument(),
+      layers: [docLayer('bad-l', [])],
+      layerOrder: ['bad-l'],
+      groups: [
+        {
+          id: 'bad-g',
+          name: 'g',
+          visible: true,
+          locked: false,
+          layerId: 'bad-l',
+          featureIds: ['bad-q', 'bad-p'],
+        },
+      ],
+      features: ['bad-p', 'bad-q'].map((id) =>
+        docPoint(id, 'bad-l', { groupId: 'bad-g', properties: { ref: id } }),
+      ),
+      files: undefined,
+    };
+    await loadNative(data);
+    const [group] = draw.groups.list();
+    const layer = draw.layers.list().find((l) => l.name === 'bad-l') as Layer;
+    expect(group.layerId).toBe(layer.id);
+    const members = draw.groups.listFeatureIds(group.id, { start: 0, end: 2 });
+    expect(members.map((id) => draw.features.get(id)?.properties.ref)).toEqual(['bad-q', 'bad-p']);
+  });
+
+  it('gives the same document when what it wrote is written out and loaded again', async () => {
+    await loadNative(nativeDocument());
+    const first = written();
+    await draw.document.load(draw.document.toJSON());
+    expect(written()).toEqual(first);
+  });
+
+  it('keeps the default-layer, so that a load again adds no layer', async () => {
+    setup({ acceptsId: () => false, generateId: generator() });
+    expect(draw.layers.list().map((layer) => layer.id)).toEqual(['default-layer']);
+    draw.features.create(point());
+    for (let i = 0; i < 2; i++) await draw.document.load(draw.document.toJSON());
+    expect(draw.layers.list().map((layer) => layer.id)).toEqual(['default-layer']);
+    expect(draw.features.list().map((feature) => feature.layerId)).toEqual(['default-layer']);
+  });
+
+  it('leaves a reference to the default-layer of the document as it is', async () => {
+    const data = {
+      ...nativeDocument(),
+      layers: [],
+      layerOrder: [],
+      groups: [],
+      features: [docPoint('bad-p', 'default-layer')],
+      files: undefined,
+    };
+    await loadNative(data);
+    expect(draw.features.list().map((f) => [f.id, f.layerId])).toEqual([
+      ['new-1', 'default-layer'],
+    ]);
+  });
+
+  it('makes a new ID again when it is one the data keeps or the document has', async () => {
+    setup({ generateId: generator(['ok-p', 'kept']) });
+    draw.features.create(point('kept'));
+    const data = { ...nativeDocument(), layers: [docLayer('bad-l', [])], layerOrder: ['bad-l'] };
+    data.groups = [];
+    data.features = [docPoint('ok-p', 'bad-l'), docPoint('bad-p', 'bad-l')];
+    data.files = {} as never;
+    await loadNative(data);
+    expect(draw.layers.list().map((layer) => layer.id)).toEqual(['default-layer', 'new-1']);
+    expect(draw.features.list().map((f) => f.id)).toEqual(['ok-p', 'new-2']);
+  });
+
+  it('refuses with invalidInput, writing nothing, when no new ID is found', async () => {
+    setup({ generateId: () => 'ok-p' });
+    const before = written();
+    await expect(loadNative(nativeDocument())).rejects.toMatchObject({
+      name: 'DrawError',
+      code: 'invalidInput',
+    });
+    expect(written()).toEqual(before);
+  });
+
+  it('wraps what acceptsId throws in invalidState, writing nothing', async () => {
+    const thrown = new Error('no');
+    setup({
+      acceptsId: (id) => {
+        if (id === 'bad-p') throw thrown;
+        return true;
+      },
+    });
+    const before = written();
+    const error = await loadNative(nativeDocument()).catch((e) => e);
+    expect(error).toMatchObject({ name: 'DrawError', code: 'invalidState' });
+    expect(error.details.cause).toBe(thrown);
+    expect(written()).toEqual(before);
+    expect(changes).toEqual([]);
+  });
+
+  it('takes no value other than true', async () => {
+    setup({ acceptsId: (() => 1) as never, generateId: generator() });
+    await loadNative(nativeDocument());
+    expect(draw.features.list().every((feature) => feature.id.startsWith('new-'))).toBe(true);
+  });
+
+  it('gives a layer of the data a new ID when the document has one of three values with it', async () => {
+    draw.destroy();
+    store = createStore();
+    draw = createDraw(createMapStub().map, { store, generateId: generator() });
+    store.createLayer(storeLayer('wide'), { valuesPerPosition: 3 });
+    const data = {
+      ...nativeDocument(),
+      layers: [docLayer('wide', ['p'])],
+      layerOrder: ['wide'],
+      groups: [],
+      features: [docPoint('p', 'wide')],
+      files: undefined,
+    };
+    await loadNative(data);
+    const layer = draw.layers.list().find((l) => l.name === 'wide') as Layer;
+    expect(layer.id).toBe('new-1');
+    expect(draw.layers.has('wide')).toBe(false);
+    expect(store.tables.getValuesPerPosition(layer.id) ?? 2).toBe(2);
+    expect(draw.features.get('p')?.geometry).toEqual({ type: 'Point', coordinates: [1, 2] });
+  });
+});
+
+describe('a load of GeoJSON', () => {
+  const geojson = {
+    type: 'FeatureCollection' as const,
+    features: ['bad-a', 'ok-b', 'bad-c'].map((id) => ({
+      type: 'Feature' as const,
+      id,
+      properties: { ref: id },
+      geometry: point().geometry,
+    })),
+  };
+
+  it('gives a feature whose ID acceptsId does not take a new ID', async () => {
+    setup({ generateId: generator() });
+    const result = await draw.document.load(geojson);
+    expect(result?.featureIds.toArray()).toEqual(['new-1', 'ok-b', 'new-2']);
+    expect(draw.features.get('new-1')?.properties.ref).toBe('bad-a');
+    expect(asked).toEqual(['bad-a', 'ok-b', 'bad-c']);
+  });
+
+  it('wraps what acceptsId throws in invalidState, writing nothing', async () => {
+    const thrown = new Error('no');
+    setup({
+      acceptsId: () => {
+        throw thrown;
+      },
+    });
+    const error = await draw.document.load(geojson).catch((e) => e);
+    expect(error).toMatchObject({ name: 'DrawError', code: 'invalidState' });
+    expect(error.details.cause).toBe(thrown);
+    expect(draw.features.count()).toBe(0);
+    expect(changes).toEqual([]);
   });
 });

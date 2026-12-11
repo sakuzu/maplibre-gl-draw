@@ -8,10 +8,11 @@
  * The steps are those of a load (the conversion of GeoJSON, the validation of native data and
  * the decoding of embedded images), so the two cannot read a source differently. What a parse
  * adds is the renaming: every feature, group, layer and file gets a new ID, and the references
- * between them are rewritten to the new IDs.
+ * between them are rewritten to the new IDs. The renaming of a document of the library is the
+ * one a load does to the IDs `acceptsId` does not take (see native-renames.ts).
  */
 
-import { readDrawProperty, setDrawProperty } from '../../../shared/properties.js';
+import { readDrawProperty } from '../../../shared/properties.js';
 import { createId } from '../../../shared/utils/id.js';
 import type { DocumentFeature, FileData } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
@@ -19,6 +20,7 @@ import type { DocumentGroup, GroupInput, LayerInput, ParsedDocument } from '../.
 import { invalidInput, isRecord, onlyKeys, optionalBoolean, requireId } from '../shared.js';
 import { isNativeFormat, toFeatureCollection } from './format-detection.js';
 import { convertGeoJSONFeatures, decodeEmbeddedImages } from './geojson-import.js';
+import { renameNativeIds } from './native-renames.js';
 import { upgradeNativeData } from './native-upgrade.js';
 import { validateNativeData } from './native-validation.js';
 import { setOwnProperty } from './own-property.js';
@@ -99,7 +101,7 @@ export function parseGeoJSONInput(input: unknown, options?: unknown): Promise<Pa
       collection.features,
       target,
       generateId,
-      { flattenMulti, keepIds: false },
+      { flattenMulti, keepsId: () => false },
     );
     const skipped: Skipped = converted.map(({ index, reason, detail }) => ({
       index,
@@ -175,38 +177,8 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
     const validated = await validateNativeData(upgraded, new Set());
     const skipped: Skipped = [];
 
-    // The layers, from the back, with new IDs; none when every feature goes into one layer
-    const layerIds = new Map<string, string>();
-    const layers: LayerInput[] = [];
-    if (layerId === undefined) {
-      const byId = new Map(validated.layers.map((layer) => [layer.id, layer]));
-      for (const entry of validated.layerOrder) {
-        const layer = byId.get(entry);
-        if (!layer) continue;
-        const id = generateId();
-        layerIds.set(layer.id, id);
-        layers.push({
-          id,
-          name: layer.name,
-          visible: layer.visible,
-          locked: layer.locked,
-          opacity: layer.opacity,
-          ...(layer.styleRule !== undefined && { styleRule: layer.styleRule }),
-          ...(layer.metadata !== undefined && { metadata: layer.metadata }),
-        });
-      }
-    }
-
-    const groupIds = new Map<string, string>();
-    for (const group of validated.groups) groupIds.set(group.id, generateId());
-
-    // The features, with new IDs, their references rewritten; a feature whose image file
-    // cannot be imported is left out
-    const files = new Map(validated.files.map((file) => [file.id, file]));
-    const fileIds = new Map<string, string>();
-    const featureIds = new Map<string, string>();
-    const features: DocumentFeature[] = [];
-    const parsedFiles: FileData[] = [];
+    // A feature whose image file cannot be imported is left out, and takes no new ID
+    const kept: DocumentFeature[] = [];
     validated.features.forEach((feature, index) => {
       const fileId = readDrawProperty(feature.properties, 'imageFileId');
       const problem = fileId === undefined ? undefined : validated.fileProblems.get(fileId);
@@ -218,37 +190,64 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
         });
         return;
       }
-      const id = generateId();
-      featureIds.set(feature.id, id);
-      const properties = { ...feature.properties };
-      const file = fileId === undefined ? undefined : files.get(fileId);
-      if (fileId !== undefined && file) {
-        let newFileId = fileIds.get(fileId);
-        if (newFileId === undefined) {
-          newFileId = generateId();
-          fileIds.set(fileId, newFileId);
-          parsedFiles.push({ ...file, id: newFileId });
-        }
-        setDrawProperty(properties, 'imageFileId', newFileId);
-      }
-      features.push({
-        ...feature,
-        id,
-        layerId: layerId ?? layerIds.get(feature.layerId) ?? '',
-        groupId: feature.groupId === undefined ? undefined : groupIds.get(feature.groupId),
-        properties,
-      });
+      kept.push(feature);
     });
+    // The files the features kept name, in the order they are first named
+    const fileById = new Map(validated.files.map((file) => [file.id, file]));
+    const named = new Map<string, FileData>();
+    for (const feature of kept) {
+      const fileId = readDrawProperty(feature.properties, 'imageFileId');
+      const file = fileId === undefined ? undefined : fileById.get(fileId);
+      if (fileId !== undefined && file && !named.has(fileId)) named.set(fileId, file);
+    }
 
-    const groups = parseGroups(validated.groups, validated.features, groupIds, featureIds);
+    // Every feature, group, file and layer gets a new ID, the references naming it; the layers
+    // keep theirs when every feature goes into one layer, as they are not read then
+    const { parts, renamed } = await renameNativeIds(
+      {
+        layers: validated.layers,
+        layerOrder: validated.layerOrder,
+        groups: validated.groups,
+        features: kept,
+        files: [...named.values()],
+      },
+      (kind) => kind !== 'layer' || layerId === undefined,
+      generateId,
+    );
+
+    // The layers, from the back; none when every feature goes into one layer
+    const layers: LayerInput[] = [];
+    if (layerId === undefined) {
+      const byId = new Map(parts.layers.map((layer) => [layer.id, layer]));
+      for (const entry of parts.layerOrder) {
+        const layer = byId.get(entry);
+        if (!layer) continue;
+        layers.push({
+          id: layer.id,
+          name: layer.name,
+          visible: layer.visible,
+          locked: layer.locked,
+          opacity: layer.opacity,
+          ...(layer.styleRule !== undefined && { styleRule: layer.styleRule }),
+          ...(layer.metadata !== undefined && { metadata: layer.metadata }),
+        });
+      }
+    }
+    const features = parts.features.map((feature) =>
+      layerId === undefined ? feature : { ...feature, layerId },
+    );
+    const groups = parseGroups(validated.groups, kept, renamed.groups, renamed.features);
 
     // Every ID of the input with the new one of what was read
     const idMap = createIdMap();
     const keptGroups = new Set(groups.map((group) => group.id));
-    for (const [from, to] of featureIds) recordId(idMap.features, from, to);
-    for (const [from, to] of groupIds) if (keptGroups.has(to)) recordId(idMap.groups, from, to);
-    for (const [from, to] of fileIds) recordId(idMap.files, from, to);
-    for (const [from, to] of layerIds) recordId(idMap.layers, from, to);
+    for (const [from, to] of renamed.features) recordId(idMap.features, from, to);
+    for (const [from, to] of renamed.groups) {
+      if (keptGroups.has(to)) recordId(idMap.groups, from, to);
+    }
+    for (const [from, to] of renamed.files) recordId(idMap.files, from, to);
+    for (const [from, to] of renamed.layers) recordId(idMap.layers, from, to);
+    const parsedFiles = [...parts.files];
 
     return { features, groups, files: parsedFiles, layers, skipped, idMap };
   });

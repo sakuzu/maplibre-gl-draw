@@ -241,6 +241,7 @@ export function createDocument(
       generateFeatureId: deps.generateId,
       getCurrentLayerId: deps.getActiveLayerId,
       slices: extra.slices,
+      acceptsId,
     };
 
     if (read.kind === 'image') {
@@ -267,7 +268,12 @@ export function createDocument(
         throw invalidInput('A document of the library brings its own layers and groups');
       }
       try {
-        return await prepareNative(data, { store, slices: extra.slices });
+        return await prepareNative(data, {
+          store,
+          slices: extra.slices,
+          acceptsId,
+          generateId: deps.generateId,
+        });
       } catch (error) {
         throw asDrawError('invalidInput', error);
       }
