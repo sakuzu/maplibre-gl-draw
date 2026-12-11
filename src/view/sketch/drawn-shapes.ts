@@ -490,7 +490,9 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   /**
    * How a row is drawn: the patch, the vertices placed and the move applied to it (null for none,
    * and for a locked row). A row no sketch names is told by its reference, without its ID being
-   * read (`Sketches.namesRow`)
+   * read (`Sketches.namesRow`). The lock of a row of a set is the one kept for the sets
+   * (`lockedOfSet`), so that the rows of a set the drawing packs as drawn (its exceptions) read no
+   * lock alone
    */
   const editOfRow = (reader: DrawnRows, group: RowGroup, row: number): DrawnEdit | null => {
     if (sketches.empty) return null;
@@ -498,7 +500,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     if (!sketches.namesRow(ref)) return null;
     const id = reader.idOf(ref);
     const edit = id === undefined ? null : sketches.drawnEditOf(id, ref);
-    return edit && !isRowLocked(ref) ? edit : null;
+    if (!edit) return null;
+    return (setOfRef(ref) !== 0 ? lockedOfSet(ref) : isRowLocked(ref)) ? null : edit;
   };
 
   /**
