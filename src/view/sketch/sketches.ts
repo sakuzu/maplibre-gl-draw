@@ -377,6 +377,7 @@ export class Sketches {
   readonly motionSets = new MotionSets();
   readonly #deps: SketchesDeps;
   #revision = 0;
+  #arrangement = 0;
   /**
    * The references of the rows the changes of the document created, or brought back, since the
    * rows the sketches given by IDs name were last asked: read by their IDs when they are asked next
@@ -428,6 +429,17 @@ export class Sketches {
   /** Changes with every change of what the sketches draw */
   get revision(): number {
     return this.#revision;
+  }
+
+  /**
+   * Changes whenever which sketch moves a row may have changed, or how a sketch without a set of
+   * motion draws it: a sketch added or removed, a sketch without a set put again, a sketch with a
+   * set put again over other rows, a row the write of a sketch wrote that another sketch names.
+   * Not when the operation of a set alone changes, nor when the write of a sketch writes rows no
+   * other sketch names (they are written where its set drew them)
+   */
+  get arrangement(): number {
+    return this.#arrangement;
   }
 
   /** Whether no sketch is shown */
@@ -537,6 +549,7 @@ export class Sketches {
         added.motion = this.motionSets.take(input.id, () => added.set.count());
       }
       this.#entries.push(added);
+      this.#arrangement++;
       this.#readKinds();
       this.#changed([this.#heldOf(added)], whatOf(sketch) | this.#overBits(), reshapes(input.edit));
       return sketch;
@@ -571,6 +584,7 @@ export class Sketches {
     if (!sameRows) what |= overBefore | this.#overBits();
     else if (sameOverlays) what &= ~ROW_WRITE_STYLE;
     if (entry.motion !== 0 && !sameRows) this.motionSets.changed();
+    if (entry.motion === 0 || !sameRows) this.#arrangement++;
     // The operation of a sketch of a set of motion alone changed: no row is told
     if (moved && sameRows && sameOverlays) {
       this.#revision++;
@@ -603,6 +617,7 @@ export class Sketches {
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
     this.motionSets.release(entry.motion);
+    this.#arrangement++;
     if (this.#entries.length === 0) this.#forgetRows();
     const over = this.#overBits();
     this.#readKinds();
@@ -656,6 +671,8 @@ export class Sketches {
     // whether it deleted rows: they are read again when they are next counted
     let touched = false;
     let deleted = false;
+    /** Whether a row written is named by another sketch (it is drawn by that one from now) */
+    let crossed = false;
     for (const layer of change.layers()) {
       if (layer.created.length > 0 || layer.updated.length > 0) touched = true;
       if (layer.deleted.length > 0) deleted = true;
@@ -672,6 +689,7 @@ export class Sketches {
             entry.written.add(ref);
             entry.writtenSet = null;
             if (entry.motion !== 0) this.motionSets.changed();
+            if (!crossed && entries.length > 1) crossed = this.#namedByOther(entry, ref);
             if (over !== 0) {
               written ??= [];
               written.push(ref);
@@ -680,6 +698,7 @@ export class Sketches {
         }
       }
     }
+    if (crossed) this.#arrangement++;
     if (touched) for (const { named } of entries) named?.noteChanged();
     else if (deleted) for (const { named } of entries) named?.noteDeleted();
     if (written) {
@@ -1179,6 +1198,15 @@ export class Sketches {
     }
     entry.named = new NamedRows(rows, this.#exceptRows(entry));
     return entry.named;
+  }
+
+  /** Whether a sketch other than one names the row of a reference, its write not having written it */
+  #namedByOther(entry: Entry, ref: number): boolean {
+    for (const other of this.#entries) {
+      if (other === entry || other.written.has(ref)) continue;
+      if (this.#namedOf(other).has(ref)) return true;
+    }
+    return false;
   }
 
   /** Forgets what the write of a sketch wrote */

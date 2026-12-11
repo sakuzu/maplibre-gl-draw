@@ -154,6 +154,12 @@ export interface PlacedRows extends DrawnRows {
    */
   readonly documentChanges: number;
   /**
+   * Advances whenever which sketch moves a row may have changed, or how a sketch without a set
+   * draws it (`Sketches.arrangement`): not when the operation of a set alone changes, nor when the
+   * write of a sketch writes rows only it names
+   */
+  readonly arrangement: number;
+  /**
    * Advances whenever the rows that name a set may change (`MotionSets.generation`): what was made
    * of the sets of the rows before is older
    */
@@ -1114,7 +1120,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     const fallbacks = new Map<number, { id: string; target: object; at: [number, number] }>();
     const overrides: Omit<
       PlacedRows,
-      keyof Omit<DrawnRows, PlacedOwn> | 'documentChanges' | 'setsGeneration'
+      keyof Omit<DrawnRows, PlacedOwn> | 'documentChanges' | 'arrangement' | 'setsGeneration'
     > = {
       drawn,
       geometryOf: (group, row) =>
@@ -1224,6 +1230,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       get: () => reader.revision + placedRevision(),
     });
     Object.defineProperty(placed, 'documentChanges', { get: () => documentChanges });
+    Object.defineProperty(placed, 'arrangement', { get: () => sketches.arrangement });
     Object.defineProperty(placed, 'setsGeneration', { get: () => sketches.motionSets.generation });
     return Object.assign(placed, overrides);
   };

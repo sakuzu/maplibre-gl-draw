@@ -35,8 +35,10 @@
  * sets move them, the rows written included (they are written where the sets drew them). Only a
  * change of the document that creates or deletes rows or writes their locks, their visibility,
  * their types or their parents (`PlacedRows.documentChanges`), a lock of a layer or of a group, the
- * selection, or which types are boxed by their features reads it again, as does the removal of the
- * sketch (its set given back): once, from the document. Meanwhile, the row groups written again and
+ * selection, or which types are boxed by their features reads it again, as does a change of the
+ * sketches other than the operation of a set (`PlacedRows.arrangement`: a sketch added, as a drag
+ * started again while the write arrives, or a sketch without a set put again; a row written that
+ * another sketch names) and the removal of the sketch (its set given back): once, from the document. Meanwhile, the row groups written again and
  * the parts of the deltas that came in take the places of those they replace in its groups (read by
  * the places of the rows selected, not by their boxes).
  *
@@ -130,11 +132,17 @@ interface ReadKey {
   readonly groups: ReadonlyMap<string, Group | undefined>;
   /**
    * What each set of motion the rows of which were read was held for (`PlacedRows.setKeyOf`, by
-   * the number of the set; null for a set none of them was in), and the changes of the document
-   * it was read after (`PlacedRows.documentChanges`): while the same sketches hold those sets, the
-   * reading is kept whatever the shapes of the rows written (null without a row of a set)
+   * the number of the set; null for a set none of them was in), the changes of the document it
+   * was read after (`PlacedRows.documentChanges`) and the arrangement of the sketches it was read
+   * in (`PlacedRows.arrangement`): while the same sketches hold those sets and no other sketch came,
+   * went or moves rows otherwise, the reading is kept whatever the shapes of the rows written
+   * (null without a row of a set)
    */
-  readonly held: { readonly sets: ReadonlyArray<object | null>; readonly changes: number } | null;
+  readonly held: {
+    readonly sets: ReadonlyArray<object | null>;
+    readonly changes: number;
+    readonly arrangement: number;
+  } | null;
 }
 
 /**
@@ -388,6 +396,7 @@ function readSelectedRows(
       ? {
           sets: sets.map((set, k) => (set ? placed.setKeyOf(k) : null)),
           changes: placed.documentChanges,
+          arrangement: placed.arrangement,
         }
       : null;
   // The boxes as the document holds them (as drawn when no row is of a set)
@@ -650,10 +659,13 @@ function sameGroups(tables: LayerGroups, reader: DrawnRows): boolean {
 
 /**
  * Whether a reading made with rows of sets of motion is still held: the same sketches hold every
- * set of its rows (for the same targets), and no change of the document changed which rows are read
+ * set of its rows (for the same targets), no sketch came, went or was put again but for the
+ * operation of its set, no row its write wrote is drawn by another sketch, and no change of the
+ * document changed which rows are read
  */
 function stillHeld(held: ReadKey['held'], placed: PlacedRows | null): boolean {
   if (!held || !placed || placed.documentChanges !== held.changes) return false;
+  if (placed.arrangement !== held.arrangement) return false;
   for (const [set, key] of held.sets.entries()) {
     if (key !== null && placed.setKeyOf(set) !== key) return false;
   }
