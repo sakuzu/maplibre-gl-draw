@@ -38,9 +38,10 @@
  * selection, or which types are boxed by their features reads it again, as does a change of the
  * sketches other than the operation of a set (`PlacedRows.arrangement`: a sketch added, as a drag
  * started again while the write arrives, or a sketch without a set put again; a row written that
- * another sketch names) and the removal of the sketch (its set given back): once, from the document. Meanwhile, the row groups written again and
- * the parts of the deltas that came in take the places of those they replace in its groups (read by
- * the places of the rows selected, not by their boxes).
+ * another sketch names) and the removal of the sketch (its set given back): once, from the
+ * document. Meanwhile, the row groups that left (those a next version replaced, the parts of the
+ * deltas that left) leave its groups, and those that came take places in them when they hold a row
+ * selected (read from the rows of the groups that came, not from the rows selected).
  *
  * @internal
  */
@@ -134,9 +135,9 @@ interface ReadKey {
    * What each set of motion the rows of which were read was held for (`PlacedRows.setKeyOf`, by
    * the number of the set; null for a set none of them was in), the changes of the document it
    * was read after (`PlacedRows.documentChanges`) and the arrangement of the sketches it was read
-   * in (`PlacedRows.arrangement`): while the same sketches hold those sets and no other sketch came,
-   * went or moves rows otherwise, the reading is kept whatever the shapes of the rows written
-   * (null without a row of a set)
+   * in (`PlacedRows.arrangement`): while the same sketches hold those sets and no other sketch
+   * came, went or moves rows otherwise, the reading is kept whatever the shapes of the rows
+   * written (null without a row of a set)
    */
   readonly held: {
     readonly sets: ReadonlyArray<object | null>;
@@ -154,6 +155,8 @@ interface ReadKey {
 export class SelectedRows {
   #count: { type: Selection['type']; ids: unknown; revision: number; count: number } | null = null;
   #read: SelectionRead | null = null;
+  /** Whether a row is selected, for the selection of features or groups of its IDs */
+  #member: { ids: unknown; reader: DrawnRows; has: RowMember } | null = null;
   /** The reading moved by the operations of the sets it was moved for last */
   #moved: { operations: Array<TransformOperation | null>; value: ManySelection } | null = null;
   /** The readings made, counted for the tests */
@@ -207,7 +210,7 @@ export class SelectedRows {
     } else if (kept.key.held && !sameGroups(kept.tables, rows.reader)) {
       // Kept while the sketches hold the sets: the row groups written again and the parts of the
       // deltas come in its groups in place of those they replace
-      kept = withGroupsNow(kept, store, selection, rows.reader);
+      kept = withGroupsNow(kept, this.#memberOf(store, selection, rows.reader), rows.reader);
       this.#read = kept;
       this.#moved = null;
     }
@@ -227,8 +230,36 @@ export class SelectedRows {
     return value;
   }
 
+  /**
+   * Whether the row of a reference is selected, for a selection of features or of groups (made
+   * once per selection): by the reference alone for a set of rows the document made, else by the
+   * ID of the row (a set of the references of the rows selected, made once) or by its group
+   */
+  #memberOf(store: SelectionDocument, selection: Selection, reader: DrawnRows): RowMember {
+    const known = this.#member;
+    if (known?.ids === selection.ids && known.reader === reader) return known.has;
+    let has: RowMember = () => false;
+    if (selection.type === 'feature') {
+      const ids = selection.ids;
+      const own = store.rowMembershipOf(ids);
+      let refs: Set<number> | null = null;
+      has =
+        own ??
+        ((ref) => {
+          refs ??= new Set(store.rowsOfFeatureSet(ids));
+          return refs.has(ref);
+        });
+    } else if (selection.type === 'group') {
+      const groups = new Set(selection.ids.iterate());
+      has = (_ref, group, row) => groups.has(reader.groupIdOf(group, row) ?? '');
+    }
+    this.#member = { ids: selection.ids, reader, has };
+    return has;
+  }
+
   /** Forgets what was read */
   clear(): void {
+    this.#member = null;
     this.#count = null;
     this.#read = null;
     this.#moved = null;
@@ -672,34 +703,50 @@ function stillHeld(held: ReadKey['held'], placed: PlacedRows | null): boolean {
   return true;
 }
 
+/** Whether the row of a reference (at a place) is selected */
+type RowMember = (ref: number, group: RowGroup, row: number) => boolean;
+
 /**
- * A reading held while row groups were written again or parts of the deltas came or left: its
- * groups are those that now hold the rows selected (every group of the layers selected; the groups
- * of the rows of the features or the groups selected, read by their places), the rest as it was.
- * The work is that of the rows selected, without a box read
+ * A reading held while row groups were written again or parts of the deltas came or left: the
+ * groups that left take no place in its groups, and the groups that came (the groups of a next
+ * version swapped in, the parts of the deltas that came) take one when they hold a row selected
+ * (every group of the layers selected), the rest as it was. The work is that of the groups of the
+ * layers, and of the rows of the groups that came: those of a next version (made again whole) and
+ * those of the parts (the rows written that left their places); none of the rows selected is read
  */
-function withGroupsNow(
-  kept: SelectionRead,
-  store: SelectionDocument,
-  selection: Selection,
-  reader: DrawnRows,
-): SelectionRead {
+function withGroupsNow(kept: SelectionRead, member: RowMember, reader: DrawnRows): SelectionRead {
   const tables = groupsOfLayers(reader, kept.tables.keys());
-  const groups = new Set<RowGroup>();
-  const add = (ref: number): void => {
-    const place = reader.placeOf(ref);
-    if (place) groups.add(place.group);
-  };
-  if (selection.type === 'layer') {
-    for (const list of tables.values()) for (const group of list) groups.add(group);
-  } else if (selection.type === 'feature') {
-    const refs = store.rowsOfFeatureSet(selection.ids);
-    for (let i = 0; i < refs.length; i++) add(refs[i]);
-  } else if (selection.type === 'group') {
-    for (const id of selection.ids.iterate()) {
-      const group = store.getGroup(id);
-      if (group) for (const ref of reader.membersOf(group.layerId, id)) add(ref);
+  const before = new Set<RowGroup>();
+  for (const list of kept.tables.values()) for (const group of list) before.add(group);
+  const now = new Set<RowGroup>();
+  for (const list of tables.values()) for (const group of list) now.add(group);
+  const layer = kept.key.type === 'layer';
+  const groups = new Set<RowGroup>(layer ? now : []);
+  if (!layer) {
+    for (const group of kept.value.groups) if (now.has(group)) groups.add(group);
+    for (const [id, list] of tables) {
+      const table = reader.table(id);
+      const parts = table ? reader.deltaParts(table) : [];
+      for (const group of list) {
+        if (before.has(group)) continue;
+        const gone = parts.find((part) => part.group === group)?.gone;
+        if (holdsSelected(group, gone, member, reader)) groups.add(group);
+      }
     }
   }
   return { ...kept, tables, value: { ...kept.value, groups } };
+}
+
+/** Whether a row group (or a part of a delta, its rows gone left out) holds a row selected */
+function holdsSelected(
+  group: RowGroup,
+  gone: Uint8Array | undefined,
+  member: RowMember,
+  reader: DrawnRows,
+): boolean {
+  for (let row = 0; row < group.data.length; row++) {
+    if (gone?.[row] === 1) continue;
+    if (member(reader.refOf(group, row), group, row)) return true;
+  }
+  return false;
 }
