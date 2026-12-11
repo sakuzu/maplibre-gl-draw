@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The work of a change of the operation alone of a sketch that holds a set of motion, as a drag of
+ * a layer selected makes it at every move of the pointer: on a layer of 1,000 and of 10,000
+ * points, the change and the frame drawn after it. The rows of the set keep the shape
+ * the document holds in their chunks and the program of the rows moves them, so the rows the
+ * Store reads, the objects made, the chunks built and the rows written in place do not grow with
+ * the features of the layer.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
+import {
+  createCountedInstance,
+  expectNotProportional,
+  gridPoints,
+  WORK_SCENES,
+  WORK_SIZES,
+  workDuring,
+} from '../../test-utils.js';
+
+type Instance = ReturnType<typeof createCountedInstance>;
+
+const instances: Instance[] = [];
+
+afterEach(() => {
+  for (const instance of instances.splice(0)) instance.draw.destroy();
+});
+
+/** Draws frames until the drawing has no work left */
+function settle(instance: Instance): void {
+  for (let frame = 0; frame < 60; frame++) {
+    instance.map.render();
+    if (!instance.draw.hasPendingWork()) return;
+  }
+  throw new Error('the drawing still has work after 60 frames');
+}
+
+/** What a change of the operation of the sketch, and the frame after it, did */
+interface MoveWork {
+  rowsTouched: number;
+  objectsCreated: number;
+  chunksBuilt: number;
+  rowsWrittenInPlace: number;
+  /** The set the sketch holds */
+  set: number;
+}
+
+const measured = new Map<number, MoveWork>();
+
+/**
+ * The work of a change of the operation alone of a sketch of the select mode (it holds set 1)
+ * that moves the layer of `size` points, nothing selected (the frames of a selection are not
+ * counted)
+ */
+function moveWork(size: number): MoveWork {
+  const known = measured.get(size);
+  if (known) return known;
+  const instance = createCountedInstance();
+  instances.push(instance);
+  const { draw, engine } = instance;
+  draw.features.createMany(gridPoints(size));
+  settle(instance);
+  const layerIds = [draw.layers.list()[0].id];
+  const put = (x: number): void => {
+    engine.sketches.put({
+      id: `${DRAW_PROPERTY_PREFIX}move`,
+      edit: {
+        kind: 'transform',
+        target: { layerIds },
+        operation: { kind: 'translate', from: [0, 0], to: [x, 0] },
+      },
+    });
+  };
+  // Added: its targets are told once
+  put(0.1);
+  settle(instance);
+  const renderer = engine.customLayer.getTableRenderer();
+  if (!renderer) throw new Error('the instance draws no rows');
+  const { stats } = renderer;
+  const built = stats.chunksBuilt;
+  const inPlace = stats.rowsWrittenInPlace;
+  const work = workDuring(instance.counts, () => {
+    put(0.2);
+    instance.map.render();
+  });
+  const result = {
+    rowsTouched: work.rowsTouched,
+    objectsCreated: work.objectsCreated,
+    chunksBuilt: stats.chunksBuilt - built,
+    rowsWrittenInPlace: stats.rowsWrittenInPlace - inPlace,
+    set: engine.sketches.motionSets.holderOf(1) === `${DRAW_PROPERTY_PREFIX}move` ? 1 : 0,
+  };
+  measured.set(size, result);
+  return result;
+}
+
+describe(`${WORK_SCENES.dragFrame}: a change of the operation alone of a sketch with a set`, () => {
+  it('holds a set at both sizes (a sketch of the select mode)', () => {
+    expect(moveWork(WORK_SIZES.small).set).toBe(1);
+    expect(moveWork(WORK_SIZES.large).set).toBe(1);
+  });
+
+  it('reads as many rows of the Store', () => {
+    expectNotProportional((size) => moveWork(size).rowsTouched, 'the rows read', { zero: true });
+  });
+
+  it('makes as many objects', () => {
+    expectNotProportional((size) => moveWork(size).objectsCreated, 'the objects made', {
+      zero: true,
+    });
+  });
+
+  it('builds no chunk', () => {
+    expectNotProportional((size) => moveWork(size).chunksBuilt, 'the chunks built', {
+      zero: true,
+    });
+  });
+
+  it('writes no row in place', () => {
+    expectNotProportional((size) => moveWork(size).rowsWrittenInPlace, 'the rows written', {
+      zero: true,
+    });
+  });
+});
