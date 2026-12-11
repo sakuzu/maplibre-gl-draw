@@ -1013,8 +1013,13 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       const ref = reader.refOf(group, row);
       return sketches.namesRow(ref) ? motionOfRef(ref) : 0;
     };
-    /** The point a set falls back to, kept while the rows of its target are the same */
-    const fallbacks = new Map<number, { id: string; rows: object; at: [number, number] }>();
+    /**
+     * The point a set falls back to: the center of the box of the rows of its target where the
+     * document held them when it was first asked for that target (the box the target started
+     * from), kept while the same sketch holds the set with the same target, so that a write of the
+     * document reads no row of the target again
+     */
+    const fallbacks = new Map<number, { id: string; target: object; at: [number, number] }>();
     const overrides: Omit<PlacedRows, keyof Omit<DrawnRows, PlacedOwn>> = {
       drawn,
       geometryOf: (group, row) =>
@@ -1044,11 +1049,14 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       setMotionOf(set) {
         const id = sketches.motionSets.holderOf(set);
         const edit = id === null ? undefined : sketches.get(id)?.edit;
-        const rows = id === null ? null : sketches.targetRows(id);
-        if (id === null || edit?.kind !== 'transform' || !rows) return null;
+        if (id === null || edit?.kind !== 'transform') return null;
         let kept = fallbacks.get(set);
-        if (kept?.id !== id || kept.rows !== rows) {
-          kept = { id, rows, at: centerOfRows(reader, rows.refs) };
+        const target = kept?.id === id ? heldOfSet(set)?.set : undefined;
+        if (!kept || target !== kept.target) {
+          const held = heldOfSet(set);
+          const rows = held ? sketches.targetRows(id) : null;
+          if (!held || !rows) return null;
+          kept = { id, target: held.set, at: centerOfRows(reader, rows.refs) };
           fallbacks.set(set, kept);
         }
         return { operation: edit.operation, fallback: kept.at };

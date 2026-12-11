@@ -13,6 +13,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
+import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import {
   createCountedInstance,
   expectNotProportional,
@@ -281,5 +282,54 @@ describe(`${WORK_SCENES.dragFrame}: the frames of a set at a change of the opera
     expect(work.set).toBe(3);
     expect(work.framed).toBe(true);
     expect(work.instancesBuilt).toBe(0);
+  });
+});
+
+const writesMeasured = new Map<number, number>();
+
+/**
+ * The boxes of rows the reader of the rows of the document gives in the frame after a write of one
+ * feature of another layer, while a sketch of the select mode (it holds set 1) moves the layer of
+ * `size` points: the point a set falls back to is decided from the target once, not again at a
+ * write of the document
+ */
+function boxesAtWrite(size: number): number {
+  const known = writesMeasured.get(size);
+  if (known !== undefined) return known;
+  const instance = createCountedInstance();
+  instances.push(instance);
+  const { draw, engine } = instance;
+  draw.features.createMany(gridPoints(size));
+  const layerIds = [draw.layers.list()[0].id];
+  draw.layers.create({ id: 'other', name: 'other' });
+  const [other] = (draw.features.createMany([
+    { type: 'Point', geometry: { type: 'Point', coordinates: [5, 5] }, layerId: 'other' },
+  ] as never) ?? []) as Array<{ id: string }>;
+  settle(instance);
+  engine.sketches.put({
+    id: `${DRAW_PROPERTY_PREFIX}move`,
+    edit: {
+      kind: 'transform',
+      target: { layerIds },
+      operation: { kind: 'translate', from: [0, 0], to: [0.1, 0] },
+    },
+  });
+  settle(instance);
+  const base = drawnRowsOf(engine.context.store.getTables());
+  if (!base) throw new Error('the Store hands out no rows');
+  const boxes = vi.spyOn(base, 'boxOf');
+  draw.features.update(other.id, {
+    geometry: { type: 'Point', coordinates: [5.1, 5] },
+  } as never);
+  instance.map.render();
+  const result = boxes.mock.calls.length;
+  boxes.mockRestore();
+  writesMeasured.set(size, result);
+  return result;
+}
+
+describe(`${WORK_SCENES.dragFrame}: a write of the document while a sketch with a set moves a layer`, () => {
+  it('reads no row of the target again for the point its set falls back to', () => {
+    expectNotProportional(boxesAtWrite, 'the boxes of rows read', { zero: true });
   });
 });
