@@ -151,7 +151,7 @@ export async function prepareNative(
   // default-layer of the document has three values or more) still stands for the document's,
   // which is then not kept
   const hasDefaultLayer = validated.layers.some((layer) => layer.id === DEFAULT_LAYER_ID);
-  if (!hasDefaultLayer) await checkKeptLayer(validated, store, slices);
+  const onKeptLayer = hasDefaultLayer ? undefined : await featureOnDefaultLayer(validated, slices);
   const { layers, layerOrder, groups, features, files } = await renameRefused(
     validated,
     store,
@@ -160,6 +160,8 @@ export async function prepareNative(
   );
   const { groupPlaces, featureKeys } = await orderKeysOf(layers, groups, features, slices);
   const listed = new Set(layerOrder);
+  const layerIds = layers.map((layer) => layer.id);
+  const broughtLayers = new Set(layerIds);
   const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [] };
 
   /** The IDs of the groups and the features, made when they are first asked for */
@@ -173,7 +175,12 @@ export async function prepareNative(
     format: 'native',
     replace: true,
     tally,
-    brings: { layerIds: layers.map((layer) => layer.id), hasItem },
+    brings: {
+      layerIds,
+      layerOrder: layerOrder.filter((id) => broughtLayers.has(id)),
+      onKeptLayer,
+      hasItem,
+    },
     keeps(document) {
       const kept = hasDefaultLayer ? undefined : document.getLayer(DEFAULT_LAYER_ID);
       return { layers: kept ? [keptLayerOf(document, kept)] : [], files: [] };
@@ -339,30 +346,22 @@ async function renameRefused(
 }
 
 /**
- * Refuses data without a default-layer whose features name the default-layer of the document
- * when that layer, kept by the replacement, has positions of other than two values: the features
- * of the data have two, and the kept layer is written again with its own number, so they could
- * not be written after the clear. Nothing is written yet when it throws
- *
- * @throws `DrawError` with the code `invalidInput`
+ * The first feature with positions of data without a default-layer that names the default-layer
+ * of the document, in the slices given. Whether that layer, kept by the replacement, takes them
+ * is decided when the head of the load is about to be written (`checkBeforeHead`): the number of
+ * values of its positions may change while the load waits
  */
-async function checkKeptLayer(
+async function featureOnDefaultLayer(
   validated: ValidatedNativeData,
-  store: InstanceDocument,
   slices: CheckSlices,
-): Promise<void> {
-  if (!store.getLayer(DEFAULT_LAYER_ID)) return;
-  const values = store.getTables().getValuesPerPosition(DEFAULT_LAYER_ID) ?? 2;
-  if (values === 2) return;
+): Promise<string | undefined> {
+  let found: string | undefined;
   await slices.each(validated.features, (feature) => {
-    if (feature.layerId === DEFAULT_LAYER_ID) {
-      throw new DrawError(
-        'invalidInput',
-        `Invalid native data: feature "${feature.id}" names the layer "${DEFAULT_LAYER_ID}" of the document, whose positions have ${values} values`,
-        { id: feature.id },
-      );
+    if (found === undefined && feature.layerId === DEFAULT_LAYER_ID && feature.geometry !== null) {
+      found = feature.id;
     }
   });
+  return found;
 }
 
 /**

@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Tests of a load of GeoJSON or of an image into a layer whose positions have three values: the
- * features read have two, so the load is refused with `invalidInput` in its check, before
- * anything is written and before anything is told
+ * Tests of a load whose features with positions would go into a layer whose positions have three
+ * values: the features read have two, so the load is refused with `invalidInput` in the check
+ * just before its head is written, before anything is written and before anything is told
  *
  * - The layer given to the load, the active layer, and the layer the features name
  * - In `loadMany`: a layer an earlier document of the library keeps, a layer an earlier GeoJSON
  *   replacement writes again with its values, and an earlier item that would have been written
  * - What is still taken: a layer of two values next to a layer of three, a load with no feature,
- *   and a layer an earlier document of the library brings
+ *   a layer an earlier document of the library brings, and features without a geometry
+ * - The layer and its values read when the head is written, not when the load is called, and the
+ *   current layer the check decides handed to the head
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,12 +89,22 @@ function geojson(count = 1, layer?: string) {
   };
 }
 
+/** A layer as a document of the library writes it */
+const docLayer = (id: string, items: string[] = []) => ({
+  id,
+  name: id,
+  visible: true,
+  locked: false,
+  opacity: 1,
+  items,
+});
+
 /** A document of the library with the layer `z` and its point `p`, and no default-layer */
 const nativeDocument = {
   version: '4.0.0',
   created: '2026-01-01T00:00:00.000Z',
   modified: '2026-01-01T00:00:00.000Z',
-  layers: [{ id: 'z', name: 'z', visible: true, locked: false, opacity: 1, items: ['p'] }],
+  layers: [docLayer('z', ['p'])],
   layerOrder: ['z'],
   groups: [],
   features: [
@@ -214,5 +226,115 @@ describe('a loadMany with a layer of three values', () => {
     expect(results?.[1]?.changedCount).toBe(1);
     expect(draw.features.list().map((f) => f.layerId)).toEqual(['z', 'z']);
     expect(draw.layers.has(DEFAULT)).toBe(true);
+  });
+});
+
+/** A GeoJSON of features without a geometry, each naming the layer given when there is one */
+function unlocated(count: number, layer?: string) {
+  return {
+    type: 'FeatureCollection' as const,
+    features: Array.from({ length: count }, () => ({
+      type: 'Feature' as const,
+      properties: layer === undefined ? {} : { 'maplibre-gl-draw:layerId': layer },
+      geometry: null,
+    })),
+  };
+}
+
+/** The document of the library with its point `p` naming the default-layer it does not have */
+const onDefault = (geometry: unknown = { type: 'Point', coordinates: [1, 2] }) =>
+  ({
+    ...nativeDocument,
+    layers: [docLayer('z')],
+    features: [{ ...nativeDocument.features[0], layerId: DEFAULT, geometry }],
+  }) as unknown as DrawDocument;
+
+describe('features without positions', () => {
+  it('takes a GeoJSON of features without a geometry into a layer of three values', async () => {
+    const result = await draw.document.load(unlocated(2), { layerId: DEFAULT });
+    expect(result?.changedCount).toBe(2);
+    const layers = draw.features.list().map((f) => f.layerId);
+    expect(layers.sort()).toEqual([DEFAULT, DEFAULT, 'other']);
+  });
+
+  it('takes a GeoJSON whose features without a geometry name the wide layer, the others not', async () => {
+    const data = unlocated(2, DEFAULT);
+    data.features.push(...(geojson(2, 'other').features as never[]));
+    const result = await draw.document.load(data);
+    expect(result?.changedCount).toBe(4);
+    const counts = draw.features.list().map((f) => f.layerId);
+    expect(counts.filter((id) => id === DEFAULT)).toHaveLength(2);
+    expect(counts.filter((id) => id === 'other')).toHaveLength(3);
+  });
+
+  it('takes a document of the library whose feature without a geometry names the kept wide layer', async () => {
+    const result = await draw.document.load(onDefault(null));
+    expect(result?.changedCount).toBe(1);
+    expect(draw.features.get('p')?.layerId).toBe(DEFAULT);
+  });
+});
+
+describe('the layer decided when the head is written', () => {
+  it('refuses a load whose active layer turned wide after the call', async () => {
+    draw.layers.setActive('other');
+    const load = draw.document.load(geojson());
+    draw.layers.setActive(DEFAULT);
+    await expectRefused(load);
+  });
+
+  it('takes a load whose active layer turned to one of two values after the call', async () => {
+    const load = draw.document.load(geojson());
+    draw.layers.setActive('other');
+    expect((await load)?.changedCount).toBe(1);
+    expect(draw.features.list().map((f) => f.layerId)).toEqual(['other', 'other']);
+  });
+
+  it('refuses a load whose layer was created again with three values after the call', async () => {
+    store.createLayer(storeLayer('w'));
+    const load = draw.document.load(geojson(), { layerId: 'w' });
+    store.deleteLayer('w');
+    store.createLayer(storeLayer('w'), { valuesPerPosition: 3 });
+    changes.length = 0;
+    await expectRefused(load, 'w');
+  });
+
+  it('refuses a document of the library whose kept default-layer turned wide while it waited', async () => {
+    draw.destroy();
+    store = createStore();
+    draw = createDraw(createMapStub().map, { store, initDefaultLayer: false });
+    store.createLayer(storeLayer(DEFAULT));
+    store.createLayer(storeLayer('other'));
+    draw.layers.setActive('other');
+    let swapped = false;
+    draw.document.subscribe(() => {
+      if (swapped) return;
+      swapped = true;
+      // Between the parts of the first load, after the second one was read
+      setTimeout(() => {
+        store.deleteLayer(DEFAULT);
+        store.createLayer(storeLayer(DEFAULT), { valuesPerPosition: 3 });
+      }, 0);
+    });
+    const first = draw.document.load(geojson(5000), { layerId: 'other' });
+    const second = draw.document.load(onDefault());
+    expect((await first)?.changedCount).toBe(5000);
+    await expect(second).rejects.toMatchObject({ code: 'invalidInput', details: { id: 'p' } });
+    expect(swapped).toBe(true);
+    expect(draw.features.count()).toBe(5000);
+    expect(draw.layers.has('z')).toBe(false);
+  });
+
+  it('hands the head the first layer of the stacking order a replacement writes', async () => {
+    draw.layers.setActive('other');
+    const data = {
+      ...nativeDocument,
+      layers: [docLayer('a'), docLayer('b')],
+      layerOrder: ['b', 'a'],
+      features: [],
+    } as unknown as DrawDocument;
+    store.deleteLayer(DEFAULT);
+    const results = await draw.document.loadMany([{ source: data }, { source: geojson() }]);
+    expect(results?.[1]?.changedCount).toBe(1);
+    expect(draw.features.list().map((f) => f.layerId)).toEqual(['b']);
   });
 });

@@ -84,6 +84,13 @@ export interface PreparedLoad {
    */
   readonly brings?: {
     readonly layerIds: readonly string[];
+    /** The layers in the stacking order the head writes after the `default-layer` it keeps */
+    readonly layerOrder: readonly string[];
+    /**
+     * A feature with positions that names the `default-layer` of the document, kept by the
+     * replacement; undefined when there is none, or when the data has a `default-layer`
+     */
+    readonly onKeptLayer: string | undefined;
     hasItem(id: string): boolean;
   };
   /**
@@ -96,8 +103,12 @@ export interface PreparedLoad {
    * Writes the head of the load, in the first part of the operation: the layers, the stacking
    * order and the metadata of a document of the library; the layer the features go into, decided
    * once, for a GeoJSON and an image. It clears nothing
+   *
+   * @param currentLayerId - The current layer the check of the load decided for this item, which
+   *   a feature goes into when it has no layer of its own there; the current layer of the
+   *   instance when left out
    */
-  head(document: InstanceDocument, writes: LoadWrites): void;
+  head(document: InstanceDocument, writes: LoadWrites, currentLayerId?: string): void;
   /**
    * The layer every feature of the load goes into, once the head is written (where the group of
    * `LoadOptions.group` is created); undefined when the features name their layers
@@ -106,8 +117,8 @@ export interface PreparedLoad {
   /**
    * The layers the features of a GeoJSON or an image would go into, decided as the head decides
    * them, before it is written: from whether a layer will be there then, and the current layer
-   * then (the empty string when it is not known). None for a document of the library, whose
-   * features name the layers it brings
+   * then (the empty string when it is not known). Only the features with positions count. None
+   * for a document of the library, whose features name the layers it brings
    */
   targetsAt?(isThere: (id: string) => boolean, current: string): readonly string[];
   readonly fileCount: number;

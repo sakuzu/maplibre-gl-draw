@@ -882,6 +882,12 @@ export async function prepareGeoJSON(
   // The layers the features name, resolved once when the head is written
   const named = new Set<string>();
   for (const { feature } of results) named.add(feature.layerId);
+  // The layers the features with positions name: a feature without a geometry has no position,
+  // so it may go into a layer of any number of values
+  const namedWithPositions = new Set<string>();
+  for (const { feature } of results) {
+    if (feature.geometry !== null) namedWithPositions.add(feature.layerId);
+  }
 
   const forcedLayerId = options?.layerId;
   const groupId = options?.groupId;
@@ -914,8 +920,8 @@ export async function prepareGeoJSON(
     replace: options?.replace === true,
     tally,
     keeps: keepsOfDocument,
-    head(document) {
-      const current = getCurrentLayerId();
+    head(document, _writes, currentLayerId) {
+      const current = currentLayerId ?? getCurrentLayerId();
       // A layer given to the load wins over the one a feature names; one an earlier item of the
       // operation removed falls back to the current layer, as do all the features of a group
       if (forcedLayerId !== undefined && document.getLayer(forcedLayerId)) {
@@ -929,10 +935,10 @@ export async function prepareGeoJSON(
     },
     targetLayerId: () => target,
     targetsAt(isThere, current) {
-      if (results.length === 0) return [];
+      if (namedWithPositions.size === 0) return [];
       if (forcedLayerId !== undefined && isThere(forcedLayerId)) return [forcedLayerId];
       if (forcedLayerId !== undefined || groupId !== undefined) return [current];
-      return [...named].map((id) => (id !== '' && isThere(id) ? id : current));
+      return [...namedWithPositions].map((id) => (id !== '' && isThere(id) ? id : current));
     },
     fileCount: files.length,
     writeFiles(document, writes, from, count) {
