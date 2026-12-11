@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The uniforms of the program of the rows fit the vertex uniforms every WebGL2 has
+ *
+ * WebGL2 gives a vertex shader at least 256 uniform vectors (`MAX_VERTEX_UNIFORM_VECTORS`). The
+ * motions of the sets of motion take 84 of them (`row-motion.ts`: 7 sets, two motions each, six
+ * vectors a motion). The program of the rows is built with the preludes maplibre hands to a
+ * custom layer (Mercator and globe, taken from a map running in the page), in both variants (with
+ * and without the dashes), and linked on the WebGL2 of headless Chromium. Its active uniforms are
+ * counted as vectors, an element of a scalar or a vector type one vector, of a matrix one vector
+ * a column, of a sampler one: the count is of the whole program, the uniforms of the fragment
+ * stage too, so it is no less than what the vertex stage takes.
+ *
+ * - Every variant counts fewer than 256 vectors, and no more than the browser gives
+ * - The uniforms of the motions are active (the count holds them)
+ *
+ * The browser is the one playwright-core installs (`npx playwright-core install
+ * chromium-headless-shell`).
+ */
+
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { type Browser, chromium, type Page } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { browserTimeout } from '../../../test-utils.js';
+import type { ShaderData } from '../../shaders/helpers.js';
+import { MOTION_SLOTS } from '../row-motion.js';
+import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
+
+/** The uniform vectors every WebGL2 gives a vertex shader */
+const WEBGL2_VERTEX_UNIFORM_VECTORS = 256;
+
+const maplibreDist = join(
+  dirname(createRequire(import.meta.url).resolve('maplibre-gl/package.json')),
+  'dist',
+);
+const ORIGIN = 'http://rows-uniforms.test';
+
+/** What the page counts of a program linked */
+interface UniformCount {
+  name: string;
+  linked: boolean;
+  log: string;
+  /** The vectors of the active uniforms of the program */
+  vectors: number;
+  /** The vectors of the active uniforms of the motions */
+  motionVectors: number;
+  /** MAX_VERTEX_UNIFORM_VECTORS of the browser */
+  max: number;
+}
+
+/** Serves the maplibre build to the page, so the page can run a real map */
+async function openPage(browser: Browser): Promise<Page> {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(browserTimeout(30_000));
+  await page.route(`${ORIGIN}/**`, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') {
+      return route.fulfill({
+        contentType: 'text/html',
+        body:
+          '<!doctype html><div id="map" style="width:256px;height:256px"></div>' +
+          '<script type="module">' +
+          "import * as maplibre from '/maplibre-gl.mjs';" +
+          "maplibre.setWorkerUrl('/maplibre-gl-worker.mjs');" +
+          'window.maplibre = maplibre;' +
+          '</script>',
+      });
+    }
+    return route.fulfill({
+      contentType: 'text/javascript',
+      body: await readFile(join(maplibreDist, path.slice(1))),
+    });
+  });
+  await page.goto(`${ORIGIN}/`);
+  await page.waitForFunction(() => 'maplibre' in window);
+  return page;
+}
+
+/** The preludes maplibre hands to a custom layer, in Mercator and on the globe */
+async function capturePreludes(page: Page): Promise<ShaderData[]> {
+  return page.evaluate(async (renderTimeout) => {
+    const maplibre = (window as unknown as { maplibre: typeof import('maplibre-gl') }).maplibre;
+    const map = new maplibre.Map({
+      container: 'map',
+      style: {
+        version: 8,
+        sources: {},
+        layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#fff' } }],
+      },
+      center: [0, 0],
+      zoom: 1,
+    });
+    const seen = new Map<string, ShaderData>();
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('maplibre did not render')), renderTimeout);
+      map.on('load', () => {
+        map.addLayer({
+          id: 'capture',
+          type: 'custom',
+          renderingMode: '3d',
+          render(_gl: unknown, options: { shaderData: ShaderData }) {
+            const { variantName, vertexShaderPrelude, define } = options.shaderData;
+            seen.set(variantName, { variantName, vertexShaderPrelude, define });
+            if (seen.size >= 2) {
+              clearTimeout(timer);
+              resolve();
+            } else {
+              map.setProjection({ type: 'globe' });
+              map.triggerRepaint();
+            }
+          },
+        });
+      });
+    });
+    map.remove();
+    return [...seen.values()];
+  }, browserTimeout(15_000));
+}
+
+/** Links programs on the page's WebGL2 and counts the vectors of their active uniforms */
+async function countOnPage(
+  page: Page,
+  programs: Array<{ name: string; vertex: string; fragment: string }>,
+): Promise<UniformCount[]> {
+  return page.evaluate((list) => {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) throw new Error('WebGL2 is not available in the browser');
+    const columns = new Map<number, number>([
+      [gl.FLOAT_MAT2, 2],
+      [gl.FLOAT_MAT3, 3],
+      [gl.FLOAT_MAT4, 4],
+      [gl.FLOAT_MAT2x3, 2],
+      [gl.FLOAT_MAT2x4, 2],
+      [gl.FLOAT_MAT3x2, 3],
+      [gl.FLOAT_MAT3x4, 3],
+      [gl.FLOAT_MAT4x2, 4],
+      [gl.FLOAT_MAT4x3, 4],
+    ]);
+    const max = gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) as number;
+    return list.map(({ name, vertex, fragment }) => {
+      const shader = (type: number, source: string): WebGLShader => {
+        const s = gl.createShader(type) as WebGLShader;
+        gl.shaderSource(s, source);
+        gl.compileShader(s);
+        return s;
+      };
+      const vs = shader(gl.VERTEX_SHADER, vertex);
+      const fs = shader(gl.FRAGMENT_SHADER, fragment);
+      const program = gl.createProgram() as WebGLProgram;
+      gl.attachShader(program, vs);
+      gl.attachShader(program, fs);
+      gl.linkProgram(program);
+      const linked = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
+      let vectors = 0;
+      let motionVectors = 0;
+      if (linked) {
+        const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
+        for (let i = 0; i < count; i++) {
+          const info = gl.getActiveUniform(program, i);
+          if (!info) continue;
+          const taken = info.size * (columns.get(info.type) ?? 1);
+          vectors += taken;
+          if (info.name.startsWith('u_motion_')) motionVectors += taken;
+        }
+      }
+      const log = linked
+        ? ''
+        : `${gl.getShaderInfoLog(vs)} ${gl.getShaderInfoLog(fs)} ${gl.getProgramInfoLog(program)}`;
+      return { name, linked, log, vectors, motionVectors, max };
+    });
+  }, programs);
+}
+
+describe('the uniforms of the program of the rows', () => {
+  let browser: Browser | null = null;
+  let counts: UniformCount[] = [];
+
+  beforeAll(async () => {
+    try {
+      browser = await chromium.launch({
+        args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+      });
+    } catch (error) {
+      throw new Error(
+        `Headless Chromium could not be started. Install it with ` +
+          `\`npx playwright-core install chromium-headless-shell\`.\n${String(error)}`,
+      );
+    }
+    const page = await openPage(browser);
+    const preludes = await capturePreludes(page);
+    const programs = preludes.flatMap((prelude) =>
+      [false, true].map((withDashes) => ({
+        name: `${prelude.variantName}${withDashes ? ' with dashes' : ''}`,
+        vertex: buildRowsVertexSource(prelude.vertexShaderPrelude, prelude.define, withDashes),
+        fragment: buildRowsFragmentSource(withDashes),
+      })),
+    );
+    counts = await countOnPage(page, programs);
+  }, browserTimeout(60_000));
+
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  it('links the four variants', () => {
+    expect(counts.map((c) => c.name).sort()).toEqual([
+      'globe',
+      'globe with dashes',
+      'mercator',
+      'mercator with dashes',
+    ]);
+    expect(counts.filter((c) => !c.linked)).toEqual([]);
+  });
+
+  it('counts fewer vectors than every WebGL2 gives a vertex shader', () => {
+    for (const count of counts) {
+      expect(count.vectors, count.name).toBeLessThan(WEBGL2_VERTEX_UNIFORM_VECTORS);
+      expect(count.vectors, count.name).toBeLessThanOrEqual(count.max);
+    }
+  });
+
+  it('holds the uniforms of the motions in the count', () => {
+    for (const count of counts) {
+      // The sets read, and six vectors a motion
+      expect(count.motionVectors, count.name).toBe(1 + 6 * MOTION_SLOTS);
+    }
+  });
+});

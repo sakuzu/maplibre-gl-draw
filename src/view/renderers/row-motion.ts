@@ -100,10 +100,11 @@ export function motionSlotOf(set: number, keepsShape: boolean): number {
  * The GLSL of the motions: `rowMotionOffset(state, offset)` moves the offset of a position of a
  * row from the origin of its chunk by the motion of the set of the row, when the bit of the set
  * is in `u_motion_sets` (it gives the offset as it is otherwise). A moved position is from the
- * center of the camera: it sets `g_origin_shift_on` of `OFFSET_MODE_GLSL` to 0, so that the
- * projection takes it from there without adding the shift of the origin (`u_origin_shift`, which
- * may be as large as the move, and would cost its float32 step), and every position the vertex
- * projects after it must be moved the same way (they are all of one row).
+ * center of the camera: it sets `g_origin_shift_on` to 0, so that the projection of
+ * {@link ROW_MOTION_PROJECT_GLSL} takes it from there without adding the shift of the origin
+ * (`u_origin_shift`, which may be as large as the move, and would cost its float32 step), and
+ * every position the vertex projects after it must be moved the same way (they are all of one
+ * row).
  * `rowMotionState(row)` reads the state of the row of the vertex once, into `g_motion_state`, for
  * the positions read after it. Include it after `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and
  * `ROW_STATE_MOTION_GLSL`.
@@ -125,6 +126,10 @@ uniform vec4 u_motion_rows[${MOTION_SLOTS * 3}];
 uniform vec4 u_motion_offsets[${MOTION_SLOTS}];
 uniform vec4 u_motion_from[${MOTION_SLOTS}];
 uniform vec4 u_motion_to[${MOTION_SLOTS}];
+
+// 1 while the positions the vertex projects are from the origin of its chunk (u_origin_shift is
+// added to them), 0 once they are from the center of the camera (a moved row)
+float g_origin_shift_on = 1.0;
 
 const float MOTION_E2 = ${glslNumber(ECCENTRICITY_SQUARED)};
 const float MOTION_A = ${glslNumber(SEMI_MAJOR_AXIS)};
@@ -232,6 +237,55 @@ vec2 rowMotionOffset(uint state, vec2 offset) {
     int slot = 2 * (motionSet - 1) + (rowStateKeepsShape(state) ? 1 : 0);
     g_origin_shift_on = 0.0;
     return rowMotionMove(slot, offset);
+}
+`;
+
+/**
+ * The GLSL that projects the positions of a row from its offsets, moved or not:
+ * `rowMotionProject`, `rowMotionShade` and `rowMotionEmitShade` are
+ * `project_position_to_clipspace_from_offset` and `shade_mercator_offset` of `OFFSET_MODE_GLSL`
+ * and `emitShadeOffset` of `TERRAIN_SHADE_VERTEX_GLSL`, with the shift of the origin multiplied by
+ * `g_origin_shift_on` of {@link ROW_MOTION_GLSL}. Multiplying by 1 changes no bit, so an unmoved
+ * row projects as with those; they are copied here instead of changed there because the programs
+ * of the other drawings include those as they are. `rowMotionFromOrigin` gives a moved offset
+ * from the origin of the chunk again, for `terrain_occlusion_opacity` of `TERRAIN_OCCLUSION_GLSL`.
+ * Include it after `OFFSET_MODE_GLSL`, `TERRAIN_SHADE_VERTEX_GLSL` and {@link ROW_MOTION_GLSL}.
+ *
+ * @internal
+ */
+export const ROW_MOTION_PROJECT_GLSL = `
+vec4 rowMotionProject(vec2 offset, mat4 viewProjectionMatrix) {
+    vec2 shifted = offset + u_origin_shift * g_origin_shift_on;
+    if (u_projection_transition > 0.0) {
+        vec2 lngLat = shifted + u_center_lnglat;
+        vec2 mercator = lngLatToMercator(lngLat);
+        return projectTileWithElevation(mercator, terrain_elevation_at(mercator));
+    }
+    if (u_use_offset_mode > 0.5) {
+        return project_offset_to_clipspace(shifted, viewProjectionMatrix);
+    }
+    vec2 lngLat = shifted + u_center_lnglat;
+    vec2 mercator = lngLatToMercator(lngLat);
+    return projectTileWithElevation(mercator, terrain_elevation_at(mercator));
+}
+
+vec2 rowMotionShade(vec2 offset) {
+    vec2 shifted = offset + u_origin_shift * g_origin_shift_on;
+    if (u_projection_transition > 0.0 || u_use_offset_mode <= 0.5) {
+        return lngLatToMercator(shifted + u_center_lnglat) - u_center_mercator;
+    }
+    return project_offset(vec3(shifted, 0.0)).xy;
+}
+
+void rowMotionEmitShade(vec2 offset) {
+    v_shade_offset = rowMotionShade(offset);
+}
+
+// The offset from the origin of the chunk again, for the GLSL that adds the shift of the origin
+// itself (terrain_occlusion_opacity): a moved one loses the float32 step of the shift there, far
+// below what its sample of the elevation tells apart; an unmoved one is given as it is
+vec2 rowMotionFromOrigin(vec2 offset) {
+    return offset - u_origin_shift * (1.0 - g_origin_shift_on);
 }
 `;
 

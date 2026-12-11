@@ -13,6 +13,7 @@ import { getRenderFrame } from '../../shaders/frame.js';
 import type { TerrainContext } from '../../terrain/context.js';
 import type { RetainedDrawFactors } from '../draw-factors.js';
 import { lineStationsOnMercatorPlane } from '../line/line-geometry.js';
+import type { MotionUniformValues } from '../row-motion.js';
 import type { RowsChunk } from './rows-renderer.js';
 
 /** A texture of a chunk written to the GPU */
@@ -55,6 +56,11 @@ export interface RowsUniformLocations {
   readonly surfacesFlat: WebGLUniformLocation | null;
   readonly pointsOnly: WebGLUniformLocation | null;
   readonly fillCull: WebGLUniformLocation | null;
+  readonly motionSets: WebGLUniformLocation | null;
+  readonly motionRows: WebGLUniformLocation | null;
+  readonly motionOffsets: WebGLUniformLocation | null;
+  readonly motionFrom: WebGLUniformLocation | null;
+  readonly motionTo: WebGLUniformLocation | null;
 }
 
 /**
@@ -78,7 +84,30 @@ export interface RowsUniformMemo {
   surfacesFlat: number;
   pointsOnly: number;
   fillCull: number;
+  motionSets: number;
+  /** The values of the motions last written, and their revision then */
+  motionValues: MotionUniformValues | null;
+  motionRevision: number;
 }
+
+/**
+ * The motions a draw of rows reads (`row-motion.ts`): the sets of motion the drawing reads the
+ * motion of (bit s for set s, `u_motion_sets`; only those `values` has a motion of count) and the
+ * values of the motions
+ *
+ * @internal
+ */
+export interface RowsMotion {
+  readonly sets: number;
+  readonly values: MotionUniformValues | null;
+}
+
+/**
+ * A draw of rows that reads no motion: every row is drawn where it is
+ *
+ * @internal
+ */
+export const NO_ROWS_MOTION: RowsMotion = Object.freeze({ sets: 0, values: null });
 
 /**
  * Writes the uniforms of a draw into a variant of the program (those of the frame once per frame,
@@ -95,6 +124,7 @@ export function writeRowsUniforms(
   factors: RetainedDrawFactors,
   stations: number,
   pointsOnly: boolean,
+  motion: RowsMotion = NO_ROWS_MOTION,
 ): void {
   const locations = program.locations;
   const memo = program.memo;
@@ -149,7 +179,9 @@ export function writeRowsUniforms(
   const state = terrain.renderState;
   const stationStep = state.active && state.stepMeters > 0 ? state.stepMeters : 0;
   const stationGrid = stationStep > 0 ? 0 : Math.max(globeGridOf(terrain, 'line'), 0);
-  const values: Array<[WebGLUniformLocation | null, keyof RowsUniformMemo, number]> = [
+  const values: Array<
+    [WebGLUniformLocation | null, Exclude<keyof RowsUniformMemo, 'motionValues'>, number]
+  > = [
     [locations.stations, 'stations', stations],
     [locations.stationStep, 'stationStep', stationStep],
     [locations.stationGrid, 'stationGrid', stationGrid],
@@ -173,6 +205,38 @@ export function writeRowsUniforms(
       memo[key] = value;
     }
   }
+  writeRowsMotion(gl, program, chunk.data.origin, motion, stale);
+}
+
+/**
+ * Writes the motions of a draw: the sets read, and when one is, the values of the motions (those
+ * that do not depend on the chunk when they changed, the offsets of the origin of the chunk from
+ * the reference points for every draw)
+ */
+function writeRowsMotion(
+  gl: WebGL2RenderingContext,
+  program: { readonly locations: RowsUniformLocations; readonly memo: RowsUniformMemo },
+  origin: readonly [number, number],
+  motion: RowsMotion,
+  stale: boolean,
+): void {
+  const { locations, memo } = program;
+  const values = motion.values;
+  const sets = values ? motion.sets & values.moving : 0;
+  if (locations.motionSets && (stale || memo.motionSets !== sets)) {
+    gl.uniform1i(locations.motionSets, sets);
+    memo.motionSets = sets;
+  }
+  if (sets === 0 || !values) return;
+  if (stale || memo.motionValues !== values || memo.motionRevision !== values.revision) {
+    if (locations.motionRows) gl.uniform4fv(locations.motionRows, values.rows);
+    if (locations.motionFrom) gl.uniform4fv(locations.motionFrom, values.from);
+    if (locations.motionTo) gl.uniform4fv(locations.motionTo, values.to);
+    memo.motionValues = values;
+    memo.motionRevision = values.revision;
+  }
+  values.writeOrigin(origin);
+  if (locations.motionOffsets) gl.uniform4fv(locations.motionOffsets, values.offsets);
 }
 
 /**
@@ -197,6 +261,9 @@ export function emptyMemo(): RowsUniformMemo {
     surfacesFlat: Number.NaN,
     pointsOnly: Number.NaN,
     fillCull: Number.NaN,
+    motionSets: Number.NaN,
+    motionValues: null,
+    motionRevision: Number.NaN,
   };
 }
 
@@ -233,5 +300,10 @@ export function locationsOf(
     surfacesFlat: at('u_surfaces_flat'),
     pointsOnly: at('u_points_only'),
     fillCull: at('u_fill_cull'),
+    motionSets: at('u_motion_sets'),
+    motionRows: at('u_motion_rows'),
+    motionOffsets: at('u_motion_offsets'),
+    motionFrom: at('u_motion_from'),
+    motionTo: at('u_motion_to'),
   };
 }

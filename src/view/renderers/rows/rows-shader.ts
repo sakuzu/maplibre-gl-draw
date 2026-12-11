@@ -37,6 +37,10 @@
  * of the point). Those frames can draw the points of a chunk of the other frames only
  * (`u_points_only`): the drape paints the rest of it.
  *
+ * A row in a set of motion (bits 1 to 3 of the state of the row) whose motion the drawing reads
+ * (`u_motion_sets`) has every position moved where it is read (`rowsCoord`), by the motion of its
+ * set (`row-motion.ts`): the branches take the positions moved as they take any.
+ *
  * The blending is the one of the layer, so the branches differ only in what they emit. The
  * shaders never read `gl_InstanceID`: a range of rows is drawn by pointing the instance
  * attributes at its first instance, so the place of an instance in a draw means nothing.
@@ -58,7 +62,8 @@ import {
 import { DASH_COEFFICIENTS } from '../line/dash.js';
 import { POINT_AA_PADDING_PX, POINT_MIN_OUTER_PX } from '../point/point-instance.js';
 import { POINT_SDF_GLSL } from '../point/point-sdf.js';
-import { ROW_HIDDEN_POSITION_GLSL, ROW_STATE_GLSL } from '../row-state.js';
+import { ROW_MOTION_GLSL, ROW_MOTION_PROJECT_GLSL } from '../row-motion.js';
+import { ROW_HIDDEN_POSITION_GLSL, ROW_STATE_GLSL, ROW_STATE_MOTION_GLSL } from '../row-state.js';
 import {
   ROWS_KIND,
   ROWS_KIND_SHIFT,
@@ -101,7 +106,7 @@ export function buildRowsVertexSource(prelude: string, define: string, withDashe
   return `#version 300 es
 ${dashedDefine(withDashes)}${prelude}
 ${define}
-${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${TERRAIN_SHADE_VERTEX_GLSL}${ROW_STATE_GLSL}${TERRAIN_OCCLUSION_GLSL}
+${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${TERRAIN_SHADE_VERTEX_GLSL}${ROW_STATE_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${TERRAIN_OCCLUSION_GLSL}${ROW_MOTION_PROJECT_GLSL}
 
 // The vertex of the strip: a corner (0 to 3) for every kind, and for a segment the side (its
 // lowest bit) and the station along it (the rest)
@@ -205,7 +210,7 @@ vec2 stationMercatorToLngLat(vec2 mercator) {
 // the straight line of the Mercator plane on the globe (the path maplibre draws an edge along)
 vec2 stationOffset(vec2 a, vec2 b, float t) {
     if (u_station_mercator < 0.5) return mix(a, b, t);
-    vec2 base = u_origin_shift + u_center_lnglat;
+    vec2 base = u_origin_shift * g_origin_shift_on + u_center_lnglat;
     vec2 la = a + base;
     vec2 lb = b + base;
     la.y = clamp(la.y, -STATION_MAX_LAT, STATION_MAX_LAT);
@@ -216,7 +221,7 @@ vec2 stationOffset(vec2 a, vec2 b, float t) {
 
 vec2 rowsCoord(float index) {
     int i = int(index + 0.5);
-    return texelFetch(u_coords, ${texelPlaceGlsl('i', 'u_coord_mask', 'u_coord_shift')}, 0).xy;
+    return rowMotionOffset(g_motion_state, texelFetch(u_coords, ${texelPlaceGlsl('i', 'u_coord_mask', 'u_coord_shift')}, 0).xy);
 }
 
 vec4 rowsStyle(int style, int texel) {
@@ -224,9 +229,7 @@ vec4 rowsStyle(int style, int texel) {
     return texelFetch(u_styles, ${texelPlaceGlsl('i', String(ROWS_STYLE_WIDTH - 1), String(widthShift(ROWS_STYLE_WIDTH)))}, 0);
 }
 
-vec4 rowsProject(vec2 offset) {
-    return project_position_to_clipspace_from_offset(offset, u_projection_matrix);
-}
+vec4 rowsProject(vec2 offset) { return rowMotionProject(offset, u_projection_matrix); }
 
 vec2 clipToScreen(vec4 clip) {
     vec2 ndc = clip.xy / clip.w;
@@ -245,7 +248,7 @@ vec2 quadCorner() {
 #ifdef ROWS_DASHED
 // The length of a segment as the lines dashed on the CPU measure it, in CSS px at zoom 0
 float dashLength0(vec2 a, vec2 b) {
-    vec2 base = u_origin_shift + u_center_lnglat;
+    vec2 base = u_origin_shift * g_origin_shift_on + u_center_lnglat;
     float latitude = (a.y + b.y) * 0.5 + base.y;
     float cosLatitude = max(cos(latitude * PI / 180.0), 1e-6);
     float perDegree = ${glslFloat(DEFAULT_TILE_SIZE)} / 360.0;
@@ -302,7 +305,7 @@ vec4 dashNeighbor(vec2 from, vec2 to, float wFrom, float wTo, float lengthCss, v
 
 void drawPoint(int style) {
     vec2 offset = rowsCoord(a_head.x);
-    emitShadeOffset(offset);
+    rowMotionEmitShade(offset);
     // Packed for the surface, the point stands at the elevation it carries
     if (u_surface > 0.5) {
         g_anchor_elevation_m = a_tail.w;
@@ -330,6 +333,7 @@ void drawPoint(int style) {
     // Hidden by the terrain on a frame the drape paints: faint, its fill and its stroke (the
     // vertices past the fourth repeat it, and draw nothing)
     if (u_ghost_on > 0.5 && u_surface > 0.5 && g_vertex < 4) {
+        vec2 offset = rowMotionFromOrigin(offset);
         float ghost = terrain_occlusion_opacity(offset, a_tail.w);
         v_color.a *= ghost;
         v_color2.a *= ghost;
@@ -411,7 +415,7 @@ void drawSegment(int kind, int style, float createdZoom, bool hasCreatedZoom) {
             normal = vec2(-segmentDir.y, segmentDir.x);
         }
     }
-    emitShadeOffset(currentOffset);
+    rowMotionEmitShade(currentOffset);
 
     vec3 miter0 = vec3(normal, 1.0);
     vec3 miter1 = vec3(normal, 1.0);
@@ -519,7 +523,7 @@ void drawOutline(int style, float createdZoom, bool hasCreatedZoom) {
     vec2 pos = rowsCoord(first ? a_head.y : a_head.z);
     vec2 prev = rowsCoord(first ? a_head.x : a_head.y);
     vec2 next = rowsCoord(first ? a_head.z : a_tail.x);
-    emitShadeOffset(pos);
+    rowMotionEmitShade(pos);
 
     vec4 clipPos = rowsProject(pos);
     vec4 clipPrev = rowsProject(prev);
@@ -560,7 +564,7 @@ void drawOutline(int style, float createdZoom, bool hasCreatedZoom) {
 void drawFill(int style) {
     float index = g_corner == 0 ? a_head.x : (g_corner == 1 ? a_head.y : (g_corner == 2 ? a_head.z : a_tail.x));
     vec2 pos = rowsCoord(index);
-    emitShadeOffset(pos);
+    rowMotionEmitShade(pos);
     gl_Position = rowsProject(pos);
     v_color = rowsStyle(style, 0);
 }
@@ -589,7 +593,7 @@ void main() {
 
     // The state of the row: a hidden row draws nothing; nor does a row that is not a point when
     // only the points are drawn
-    if (rowStateHidden(readRowState(row)) || (u_points_only > 0.5 && kind != ${ROWS_KIND.point})) {
+    if (rowStateHidden(rowMotionState(row)) || (u_points_only > 0.5 && kind != ${ROWS_KIND.point})) {
         emitShadeOffset(vec2(0.0));
         gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
         return;

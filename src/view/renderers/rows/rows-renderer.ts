@@ -77,6 +77,8 @@ import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js
 import {
   emptyMemo,
   locationsOf,
+  NO_ROWS_MOTION,
+  type RowsMotion,
   type RowsUniformLocations,
   type RowsUniformMemo,
   UNIT_COORDS,
@@ -562,6 +564,8 @@ export class RowsRenderer {
    *   analytic drape paints)
    * @param pointsOnly Whether only its points are drawn (a chunk of the other frames drawn on a
    *   frame the drape paints, which paints the rest of it)
+   * @param motion The motions of the sets of motion the drawing reads for it (none when omitted:
+   *   every row is drawn where it is)
    * The chunk is drawn with the variant of the program that cuts the dashes when it is marked
    * dashed, with the one without them otherwise
    *
@@ -577,6 +581,7 @@ export class RowsRenderer {
     factors: RetainedDrawFactors = NEUTRAL_DRAW_FACTORS,
     ghosts = false,
     pointsOnly = false,
+    motion: RowsMotion = NO_ROWS_MOTION,
   ): boolean {
     const program = chunk.dashed ? this.dashedProgram : this.program;
     if (!chunk.uploaded || !program) return false;
@@ -608,7 +613,17 @@ export class RowsRenderer {
       program.projection.setUniforms(projectionData, zoom, center);
     }
     const stations = this.stationsOf(chunk);
-    writeRowsUniforms(gl, this.terrain, program, chunk, zoom, factors, stations, pointsOnly);
+    writeRowsUniforms(
+      gl,
+      this.terrain,
+      program,
+      chunk,
+      zoom,
+      factors,
+      stations,
+      pointsOnly,
+      motion,
+    );
     program.ghosts.write(ghosts && data.lines.surface, this.terrain, center);
     program.rowState.bind(rowState);
     this.bindTextures(chunk);

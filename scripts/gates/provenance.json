@@ -307,7 +307,7 @@
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/renderers/rows/rows-shader.ts",
       "to": "src/view/renderers/rows/rows-shader.ts",
-      "note": "the branches of the kinds and the dashes of the segments of the program of the rows, written again on the projection and the formulas of the renderers of the features (flat map only); the globe, the terrain, the ground and the pictures are not brought"
+      "note": "the branches of the kinds and the dashes of the segments of the program of the rows, written again on the projection and the formulas of the renderers of the features (flat map only); the globe, the terrain, the ground and the pictures are not brought; a row of a set of motion has its positions moved where they are read (rowsCoord), by the GLSL of row-motion.ts, where that branch moved the rows of its moving sets in the GLSL of the state of the rows"
     },
     {
       "branch": "rebuild/text-draw",
