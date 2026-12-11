@@ -1445,6 +1445,41 @@
       "path": "bench/edit-document.test.ts",
       "change": "the stringify scenes (native and geojson) added to the list of the scenes",
       "unit": "the import and export work, stage 4: stringify"
+    },
+    {
+      "path": "src/api/impl/create-draw.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/document-rows.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed; and the replacement with the same IDs expecting its features as deleted and created, not updated, as a replacement takes the rows out and writes them again",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/generate-id.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/store-contract.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/parity/reads.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed (the scene of groups.list of 10,001 groups)",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/events.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/extensions.test.ts",
+      "change": "the result of document.loaded built as the declared LoadResult, with featureIds an IdSet",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
     }
   ]
 }
