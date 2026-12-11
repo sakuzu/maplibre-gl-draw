@@ -355,7 +355,7 @@ export function buildFrameInstances(
     count++;
   }
   return {
-    data: values.subarray(0, count * FLOATS_PER_ROW),
+    data: count === n ? values : values.slice(0, count * FLOATS_PER_ROW),
     origin: origin ?? [0, 0],
     second: second ?? origin ?? [0, 0],
     count,
