@@ -131,6 +131,20 @@ function exportGeometry(geometry: GeoJSON.Geometry): GeoJSON.Geometry | null {
 }
 
 /**
+ * The geometry of a feature as it is exported (see `exportGeometry`): null for a feature without
+ * one (null, or the one a row without one is read with), which is an unlocated feature, and
+ * undefined for a geometry GeoJSON export does not hold, which leaves the feature out
+ *
+ * The one conversion of a geometry of the exports: `convertFeatureToGeoJSON` and the box of
+ * `draw.document.stringify` go through it.
+ */
+export function exportedGeometryOf(feature: DocumentFeature): GeoJSON.Geometry | null | undefined {
+  const source = documentFeatureOf(feature).geometry;
+  if (source === null) return null;
+  return exportGeometry(source) ?? undefined;
+}
+
+/**
  * Converts an internal Feature into a GeoJSON Feature
  *
  * Conforms to docs/reference/data-format.md. The geometry and the properties are written as
@@ -180,10 +194,9 @@ export function convertFeatureToGeoJSON(
 
   // A feature without a geometry (null, or the one a row without one is read with) is an
   // unlocated feature
-  const source = documentFeatureOf(feature).geometry;
-  const geometry = source && exportGeometry(source);
-  if (source && !geometry) {
-    console.warn(`Unsupported geometry for GeoJSON export: ${source.type}`);
+  const geometry = exportedGeometryOf(feature);
+  if (geometry === undefined) {
+    console.warn(`Unsupported geometry for GeoJSON export: ${feature.geometry?.type}`);
     return null;
   }
 
@@ -191,7 +204,7 @@ export function convertFeatureToGeoJSON(
   // the round trip through the featureType marker, which carries the type name as it is (a
   // name such as MyShape keeps its inner capital). The import restores the type from it. A
   // feature without a geometry has no geometry to give its type, so the marker carries it.
-  if (!source || feature.type !== source.type) {
+  if (geometry === null || feature.type !== geometry.type) {
     properties[`${DRAW_PROPERTY_PREFIX}featureType`] = feature.type;
   }
 
@@ -277,6 +290,30 @@ export function convertFeaturesToGeoJSON(
 function featureCollectionBBox(
   features: GeoJSON.Feature<GeoJSON.Geometry | null>[],
 ): GeoJSON.BBox | null {
+  const box = createBBoxBuilder();
+  for (const { geometry } of features) box.add(geometry);
+  return box.result();
+}
+
+/**
+ * The bounding box of exported geometries, added one at a time: the box of the collection of
+ * `toGeoJSON` and of `draw.document.stringify`
+ *
+ * @internal
+ */
+export interface BBoxBuilder {
+  /** Adds the positions of an exported geometry (none for null) */
+  add(geometry: GeoJSON.Geometry | null): void;
+  /** [west, south, east, north] of the positions added; null when none was added */
+  result(): GeoJSON.BBox | null;
+}
+
+/**
+ * Makes an empty {@link BBoxBuilder}
+ *
+ * @internal
+ */
+export function createBBoxBuilder(): BBoxBuilder {
   let west = Number.POSITIVE_INFINITY;
   let south = Number.POSITIVE_INFINITY;
   let east = Number.NEGATIVE_INFINITY;
@@ -293,8 +330,10 @@ function featureCollectionBBox(
     }
     for (const item of value) visit(item);
   };
-  for (const { geometry } of features) {
-    if (geometry !== null && geometry.type !== 'GeometryCollection') visit(geometry.coordinates);
-  }
-  return west <= east ? [west, south, east, north] : null;
+  return {
+    add(geometry) {
+      if (geometry !== null && geometry.type !== 'GeometryCollection') visit(geometry.coordinates);
+    },
+    result: () => (west <= east ? [west, south, east, north] : null),
+  };
 }

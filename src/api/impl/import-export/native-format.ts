@@ -15,6 +15,7 @@ import type {
   DocumentFeature,
   ExportOptions,
   FileData,
+  Group,
   Layer,
 } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
@@ -33,8 +34,13 @@ const DEFAULT_LAYER_ID = 'default-layer';
 /** How many times a new ID that is taken is made again before the load gives up */
 const MAX_ID_ATTEMPTS = 1000;
 
-/** A layer of the document: its fields, with the items it holds after its opacity */
-function documentLayerOf(store: InstanceDocument, layer: Layer): DocumentLayer {
+/**
+ * A layer of the document: its fields, with the items it holds after its opacity (a copy of
+ * them)
+ *
+ * @internal
+ */
+export function documentLayerOf(store: InstanceDocument, layer: Layer): DocumentLayer {
   const items = store.listItemIds(layer.id, 0, store.countItems(layer.id));
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(layer)) {
@@ -46,16 +52,55 @@ function documentLayerOf(store: InstanceDocument, layer: Layer): DocumentLayer {
 }
 
 /**
+ * A group of the document: its fields, with the features it lists after them (a copy of them)
+ *
+ * @internal
+ */
+export function documentGroupOf(store: InstanceDocument, group: Group): DocumentGroup {
+  return {
+    ...group,
+    featureIds: store.listGroupFeatureIds(group.id, 0, store.countGroupFeatures(group.id)),
+  };
+}
+
+/**
+ * The ID of the file an Image feature shows; undefined for another feature, and an Image
+ * without one. The files a document written out holds are those its features name so
+ *
+ * @internal
+ */
+export function imageFileIdOf(feature: DocumentFeature): string | undefined {
+  if (feature.type !== 'Image') return undefined;
+  return getDrawProperty(feature, 'imageFileId') || undefined;
+}
+
+/**
+ * The files of the document of the IDs given, by their ID, in the order of the document: the
+ * `files` of a document written out
+ *
+ * @internal
+ */
+export function documentFilesOf(
+  store: InstanceDocument,
+  usedFileIds: ReadonlySet<string>,
+): Record<string, FileData> {
+  const filesRecord: Record<string, FileData> = {};
+  for (const file of store.listFiles()) {
+    if (usedFileIds.has(file.id)) {
+      filesRecord[file.id] = file;
+    }
+  }
+  return filesRecord;
+}
+
+/**
  * Exports the current data in the native format
  */
 export function exportNative(store: InstanceDocument, options?: ExportOptions): Data {
   let features = store.listFeatures();
   const layers = store.listLayers().map((layer) => documentLayerOf(store, layer));
   // A group of the document lists its features, after its other fields
-  const groups = store.listGroups().map((group) => ({
-    ...group,
-    featureIds: store.listGroupFeatureIds(group.id, 0, store.countGroupFeatures(group.id)),
-  }));
+  const groups = store.listGroups().map((group) => documentGroupOf(store, group));
 
   if (options?.featureIds && options.featureIds.length > 0) {
     const featureIdSet = new Set(options.featureIds);
@@ -69,19 +114,10 @@ export function exportNative(store: InstanceDocument, options?: ExportOptions): 
   // Get only the files that are in use
   const usedFileIds = new Set<string>();
   for (const feature of features) {
-    const imageFileId = getDrawProperty(feature, 'imageFileId');
-    if (feature.type === 'Image' && imageFileId) {
-      usedFileIds.add(imageFileId);
-    }
+    const imageFileId = imageFileIdOf(feature);
+    if (imageFileId) usedFileIds.add(imageFileId);
   }
-
-  const files = store.listFiles();
-  const filesRecord: Record<string, FileData> = {};
-  for (const file of files) {
-    if (usedFileIds.has(file.id)) {
-      filesRecord[file.id] = file;
-    }
-  }
+  const filesRecord = documentFilesOf(store, usedFileIds);
 
   const metadata = store.getMetadata();
   const now = new Date().toISOString();

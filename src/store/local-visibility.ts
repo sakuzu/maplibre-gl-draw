@@ -44,14 +44,18 @@ export function isLocallyHidden(feature: Feature, store: LocalHiddenStore): bool
   return false;
 }
 
+/** The minimal interface that shownCheck requires. */
+export type ShownStore = Pick<OrderedStore, 'getLayer' | 'getGroup'>;
+
 /**
- * The features the document shows, in stacking order: listFeaturesInOrder without the ones
- * whose own visible flag, or the one of their group or layer, is off. Local hiding is not
- * applied.
+ * Whether a feature is shown by the document: its own visible flag, and the one of its group
+ * and of its layer, are on. Each layer and group is read once, when the first of their features
+ * is judged. Local hiding is not applied, nor whether the layer is on the stacking order (the
+ * caller judges the features of the layers on it).
  *
  * @internal
  */
-export function listShownFeatures(store: OrderedStore): Feature[] {
+export function shownCheck(store: ShownStore): (feature: Feature) => boolean {
   const layers = new Map<string, boolean>();
   const groups = new Map<string, boolean>();
   const layerShown = (id: string): boolean => {
@@ -70,14 +74,21 @@ export function listShownFeatures(store: OrderedStore): Feature[] {
     }
     return shown;
   };
-  return store
-    .listFeaturesInOrder()
-    .filter(
-      (feature) =>
-        feature.visible &&
-        layerShown(feature.layerId) &&
-        (feature.groupId === undefined || groupShown(feature.groupId)),
-    );
+  return (feature) =>
+    feature.visible &&
+    layerShown(feature.layerId) &&
+    (feature.groupId === undefined || groupShown(feature.groupId));
+}
+
+/**
+ * The features the document shows, in stacking order: listFeaturesInOrder (the features of the
+ * layers on the stacking order) without the ones {@link shownCheck} does not show. Local hiding
+ * is not applied.
+ *
+ * @internal
+ */
+export function listShownFeatures(store: OrderedStore): Feature[] {
+  return store.listFeaturesInOrder().filter(shownCheck(store));
 }
 
 /**
