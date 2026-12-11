@@ -202,8 +202,52 @@ export class TableMotion {
         asDrawn(group, row)
           ? drawn.indexedBox(group, row, out)
           : placed.indexedBox(group, row, out),
+      // The rows of a next version are not told again as placed (`PlacedRows`), but those it
+      // packed as drawn, written again once it is swapped in
+      attachReceiver: (receiver) =>
+        placed.attachReceiver({
+          uploaded: (version) => receiver.uploaded(version),
+          swapped: (version) => {
+            receiver.swapped(version);
+            this.swapped(version.replaces, version.groups ?? []);
+          },
+          dropped: (version) => {
+            receiver.dropped(version);
+            this.swapped(version.groups ?? [], []);
+          },
+        }),
     };
     return readerWith(placed, overrides);
+  }
+
+  /**
+   * Row groups took the places of others (a next version swapped in; none for one dropped): the
+   * rows of the groups put in that their chunks packed as drawn are written again (the operations
+   * of their sets may have changed since they were packed), and the lists forget the groups taken
+   * out. The work is that of those rows: no other row of a set is told again
+   */
+  private swapped(out: readonly RowGroup[], put: readonly RowGroup[]): void {
+    if (this.listed === 0) return;
+    const redrawn: SetRows = new Map();
+    for (const rows of this.exceptions.values()) {
+      for (const group of out) {
+        const held = rows.get(group);
+        if (!held) continue;
+        this.listed -= held.size;
+        rows.delete(group);
+      }
+      for (const group of put) {
+        const held = rows.get(group);
+        if (!held) continue;
+        let into = redrawn.get(group);
+        if (!into) {
+          into = new Set();
+          redrawn.set(group, into);
+        }
+        for (const row of held) into.add(row);
+      }
+    }
+    if (redrawn.size > 0) this.writeRows(redrawn);
   }
 
   /** The sets the drawing does not read, by the kind of the rows */

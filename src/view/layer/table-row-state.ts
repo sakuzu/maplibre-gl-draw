@@ -29,6 +29,7 @@ import {
   ROW_STATE_MOTION_MASK,
   uploadRowState,
 } from '../renderers/row-state.js';
+import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { type ClientState, type RowHighlights, rowByte } from './row-highlights.js';
 import type { GroupCache, LayerCache, TableChunk, TableWorkStats } from './table-retained.js';
 
@@ -87,8 +88,18 @@ export class TableRowState {
   statesWritten = false;
   /** Advances whenever what this client hides or selects of a group or a layer changes */
   clientGeneration = 0;
+  /** The generation of the sets of motion the bytes of each group were made with (6.6) */
+  private readonly setsMadeAt = new WeakMap<GroupCache, number>();
 
   constructor(private readonly host: TableRowStateHost) {}
+
+  /**
+   * The generation of the sets of motion of the rows read (`PlacedRows.setsGeneration`; 0 for rows
+   * read as drawn, which name no set)
+   */
+  private setsGeneration(): number {
+    return (this.host.reader as Partial<Pick<PlacedRows, 'setsGeneration'>>).setsGeneration ?? 0;
+  }
 
   /** Writes the byte of the row of the feature of an id (in the group it is read from) */
   writeRowOf(id: string): void {
@@ -204,6 +215,7 @@ export class TableRowState {
     groupCache.stateVersion = group.stateVersion;
     groupCache.clientGeneration = this.clientGeneration;
     groupCache.marks = groupCache.part?.goneCount ?? 0;
+    this.setsMadeAt.set(groupCache, this.setsGeneration());
     if (changed) groupCache.dirty = true;
   }
 
@@ -220,17 +232,30 @@ export class TableRowState {
       }
     }
     for (const [version, caches] of this.host.pendingCaches) {
-      for (const groupCache of caches) this.uploadState(gl, version.table.tableId, groupCache);
+      for (const groupCache of caches)
+        this.uploadState(gl, version.table.tableId, groupCache, true);
     }
   }
 
-  /** Writes the texture of the state of the rows of a group when its state changed */
-  uploadState(gl: WebGL2RenderingContext, layerId: string, groupCache: GroupCache): void {
+  /**
+   * Writes the texture of the state of the rows of a group when its state changed. A group of a
+   * next version that waits (`waiting`) is not written a byte at a time (`writeByte` reaches the
+   * groups drawn only): its bytes are made again when the sets of motion of the rows changed since
+   * they were made, so that it is swapped in with the sets of now (`versionUploaded` waits for its
+   * texture written)
+   */
+  uploadState(
+    gl: WebGL2RenderingContext,
+    layerId: string,
+    groupCache: GroupCache,
+    waiting = false,
+  ): void {
     const group = groupCache.group;
     if (
       groupCache.stateVersion !== group.stateVersion ||
       groupCache.clientGeneration !== this.clientGeneration ||
-      (groupCache.part !== null && groupCache.marks !== groupCache.part.goneCount)
+      (groupCache.part !== null && groupCache.marks !== groupCache.part.goneCount) ||
+      (waiting && this.setsMadeAt.get(groupCache) !== this.setsGeneration())
     ) {
       const first = groupCache.stateVersion < 0;
       this.remakeBytes(layerId, groupCache);

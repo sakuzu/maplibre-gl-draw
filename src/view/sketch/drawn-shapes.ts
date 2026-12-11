@@ -151,6 +151,11 @@ export interface PlacedRows extends DrawnRows {
    * of rows alone does not advance it
    */
   readonly documentChanges: number;
+  /**
+   * Advances whenever the rows that name a set may change (`MotionSets.generation`): what was made
+   * of the sets of the rows before is older
+   */
+  readonly setsGeneration: number;
   /** Tells `listener` the sets whose operation alone changed */
   onMoves(listener: SketchMovesListener): () => void;
   /**
@@ -743,6 +748,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     reader: DrawnRows,
     version: GroupVersion,
     whatOfRow: WhatOfRow = sameWhat,
+    ofSet: WhatOfRow | null = null,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
     countWork(counts, 'objectsCreated', 1);
@@ -757,7 +763,9 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         if (!editOfRow(reader, group, row)) continue;
         const ref = reader.refOf(group, row);
         const place = reader.placeOf(ref);
-        const rowWhat = whatOfRow(group, row, ref, what);
+        // A row of a set is answered by `ofSet`, when given
+        const answer = ofSet !== null && setOfRef(ref) !== 0 ? ofSet : whatOfRow;
+        const rowWhat = answer(group, row, ref, what);
         if (rowWhat === 0) continue;
         const write = place && rowWriteOf(reader, group, row, rowWhat, reshaped);
         if (write) addWrite(out, place.layerId, write);
@@ -1072,6 +1080,16 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       states.push(ref);
       return 0;
     };
+    /**
+     * What of a row of a set of a group a next version put in is written as placed: the version
+     * packed it as placed, its set in its state (made with the sets of now, `uploadState`), so it
+     * is told only when its chunk may hold a shape a sketch drew; its state is not told again
+     */
+    const whatOfSwapped: WhatOfRow = (_group, _row, ref, what) => {
+      const wasOther = otherRows.size > 0 && otherRows.delete(ref);
+      setRows.add(ref);
+      return wasOther || sketches.namedOutsideSet(ref, setOfRef(ref)) ? what | SHAPE_AND_STATE : 0;
+    };
     /** The rows whose state alone changed, told after the rows written, and who is told them */
     const states: number[] = [];
     const stateListeners = new Set<(refs: readonly number[]) => void>();
@@ -1092,7 +1110,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
      * document reads no row of the target again
      */
     const fallbacks = new Map<number, { id: string; target: object; at: [number, number] }>();
-    const overrides: Omit<PlacedRows, keyof Omit<DrawnRows, PlacedOwn> | 'documentChanges'> = {
+    const overrides: Omit<
+      PlacedRows,
+      keyof Omit<DrawnRows, PlacedOwn> | 'documentChanges' | 'setsGeneration'
+    > = {
       drawn,
       geometryOf: (group, row) =>
         motionOf(group, row) !== 0 ? reader.geometryOf(group, row) : drawn.geometryOf(group, row),
@@ -1189,7 +1210,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
             receiver.swapped(version);
             if (sketches.empty) return;
             forgetWritten();
-            tell(sketchedRowsOf(reader, version, whatOfRow));
+            tell(sketchedRowsOf(reader, version, whatOfRow, whatOfSwapped));
             tellStates();
           },
           dropped: (version) => receiver.dropped(version),
@@ -1200,6 +1221,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       get: () => reader.revision + placedRevision(),
     });
     Object.defineProperty(placed, 'documentChanges', { get: () => documentChanges });
+    Object.defineProperty(placed, 'setsGeneration', { get: () => sketches.motionSets.generation });
     return Object.assign(placed, overrides);
   };
 

@@ -395,9 +395,11 @@ function partFrames(): PartFrame[] {
 describe(`${WORK_SCENES.releasePart}: the frames after the parts of the write of a sketch with a set`, () => {
   it('do no more work after a later part than after the second', () => {
     // From the second part on, each part is followed by the same work of the next version of the
-    // group it wrote: what the frames read of the sketch must not add the rows written before
+    // group it wrote: what the frames read of the sketch must not add the rows written before. The
+    // rows of the set the version put in are not told again (their states are made with the sets
+    // of now), so no row of the Store is read; the references of the version are copied
     const [, second, ...later] = partFrames();
-    expect(second.rowsTouched).toBeGreaterThan(0);
+    expect(second.refsCopied).toBeGreaterThan(0);
     for (const [k, frame] of later.entries()) {
       expect(frame.rowsTouched, `the rows read after part ${k + 2}`).toBeLessThanOrEqual(
         second.rowsTouched,
