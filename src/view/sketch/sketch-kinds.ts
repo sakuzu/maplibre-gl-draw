@@ -302,6 +302,8 @@ export interface RowSketches {
   dragged: boolean;
   /** Whether a sketch of vertices places vertices of it */
   places: boolean;
+  /** The set of motion the sketch that moves it holds (0 for none, and when none moves it) */
+  motion: number;
 }
 
 /** What a sketch names as it is given: its target, its placements, or the ID of its feature */

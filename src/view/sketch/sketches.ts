@@ -75,25 +75,28 @@ import type { TransformOperation } from '../../shared/types/model.js';
 import { eitherOf, idSetOfIds, idSetView } from '../../shared/utils/id-set-view.js';
 import { setView } from '../../shared/utils/set-view.js';
 import type { VertexPlace } from '../../shared/utils/vertex-placements.js';
-import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
 import type { StyleOverlays } from './drawn-styles.js';
+import { MotionSets } from './motion-sets.js';
 import { NamedRows, type TargetRows } from './named-rows.js';
+import {
+  exceptOf,
+  isLayersTarget,
+  movesOnly,
+  NO_OVERLAYS,
+  overlaysOf,
+  reshapes,
+  sameLayers,
+  samePlace,
+  sameStrings,
+  sameStyle,
+  whatOf,
+} from './sketch-compare.js';
 import { type Given, kindOf, type RowSketches } from './sketch-kinds.js';
 
 export type { Sketch, SketchEdit } from '../../api/sketches.js';
+export type { SketchTarget } from './sketch-compare.js';
 export type { RowSketches } from './sketch-kinds.js';
-
-/**
- * The features a sketch that moves them names: IDs, a set of IDs, or the features of layers but
- * some
- *
- * @internal
- */
-export type SketchTarget = Extract<SketchEdit, { kind: 'transform' }>['target'];
-
-/** A target of the features of layers */
-type LayersTarget = Extract<SketchTarget, { readonly layerIds: readonly string[] }>;
 
 /**
  * Features whose drawing changed, as a sketch holds them: the set of its target, but those of
@@ -302,6 +305,8 @@ interface Entry {
    * for its edit (null until it is asked)
    */
   aloneEdit: { readonly edit: SketchEdit; readonly drawn: DrawnEdit } | null;
+  /** The set of motion it holds (`motion-sets.ts`; 0 for none), taken when it was added */
+  motion: number;
 }
 
 /**
@@ -319,68 +324,13 @@ export type SketchesListener = (
 ) => void;
 
 /**
- * Whether a sketch may draw shapes of another number of positions: a vertex added, or a geometry
- * a patch gives
+ * Who is told that the operation of the sketch that holds a set of motion alone changed (its
+ * target, the features it leaves out, its look, its mark, its rows written and the kind of its
+ * operation the same): the rows it draws are told nothing
+ *
+ * @internal
  */
-function reshapes(edit: SketchEdit): boolean {
-  return kindOf(edit).reshapes(edit);
-}
-
-/** Whether two placements name the same vertex in the same way */
-function samePlace(a: VertexPlace, b: VertexPlace): boolean {
-  return (
-    getVertexPart(a.vertex) === getVertexPart(b.vertex) &&
-    a.vertex.ring === b.vertex.ring &&
-    a.vertex.index === b.vertex.index &&
-    (a.added === true) === (b.added === true)
-  );
-}
-
-/** Whether a target names the features of layers */
-function isLayersTarget(given: Given): given is LayersTarget {
-  return (
-    typeof given === 'object' &&
-    !Array.isArray(given) &&
-    (given as Partial<LayersTarget>).layerIds !== undefined &&
-    typeof (given as Partial<IdSet>).iterate !== 'function'
-  );
-}
-
-/** Whether two arrays of strings hold the same strings in the same order */
-function sameStrings(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, i) => value === b[i]);
-}
-
-/** Whether two arrays of layer IDs name the same layers */
-function sameLayers(a: readonly string[], b: readonly string[]): boolean {
-  const first = new Set(a);
-  const second = new Set(b);
-  return first.size === second.size && [...first].every((id) => second.has(id));
-}
-
-/** Whether two looks hold the same keys with the same values */
-function sameStyle(
-  a: Readonly<Partial<FeatureStyle>> | undefined,
-  b: Readonly<Partial<FeatureStyle>> | undefined,
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  const record = (style: object) => style as Record<string, unknown>;
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((key) => key in b && Object.is(record(a)[key], record(b)[key]))
-  );
-}
-
-/** The features left out, as a set: the set given, or a set of the IDs of an array */
-function exceptOf(target: SketchTarget): IdSet | null {
-  if (!isLayersTarget(target) || target.exceptIds === undefined) return null;
-  const { exceptIds } = target;
-  return Array.isArray(exceptIds)
-    ? idSetOfIds(exceptIds as readonly string[])
-    : (exceptIds as IdSet);
-}
+export type SketchMovesListener = (set: number) => void;
 
 /**
  * The most rows the changes of the document are kept of for the sketches given by IDs, each list
@@ -400,9 +350,6 @@ function exceptOf(target: SketchTarget): IdSet | null {
  */
 const ROWS_KEPT = 4_096;
 
-/** No look put over a feature */
-const NO_OVERLAYS: StyleOverlays = Object.freeze([]);
-
 /** No sketch of vertices that names a feature */
 const NO_PLACING: Drawing['placing'] = Object.freeze([]);
 
@@ -417,33 +364,6 @@ type TransformEdit = Extract<SketchEdit, { kind: 'transform' }>;
 type UpdateEdit = Extract<SketchEdit, { kind: 'update' }>;
 
 /**
- * The looks a sketch puts over its features, in order: those of its patch, then its own (the
- * list before when they hold the same values)
- */
-function overlaysOf(sketch: Sketch, before: StyleOverlays | null): StyleOverlays {
-  const patch = patchStyleOf(sketch.edit);
-  const list = [patch, sketch.style].filter((style) => style !== undefined);
-  if (list.length === 0) return NO_OVERLAYS;
-  const same =
-    before !== null &&
-    before.length === list.length &&
-    before.every((overlay, i) => sameStyle(overlay, list[i]));
-  return same ? before : Object.freeze(list);
-}
-
-/** What of the rows of a sketch it may draw otherwise: its kind, and its look */
-function whatOf(sketch: Sketch): number {
-  return kindOf(sketch.edit).what(sketch.edit) | (sketch.style ? ROW_WRITE_STYLE : 0);
-}
-
-/** The look a patch puts over a feature (undefined for none) */
-function patchStyleOf(edit: SketchEdit): Readonly<Partial<FeatureStyle>> | undefined {
-  return edit.kind === 'update'
-    ? (edit.patch.style as Partial<FeatureStyle> | undefined)
-    : undefined;
-}
-
-/**
  * The sketches of one instance
  *
  * @internal
@@ -452,6 +372,9 @@ export class Sketches {
   /** The sketches, in the order they were added */
   readonly #entries: Entry[] = [];
   readonly #listeners = new Set<SketchesListener>();
+  readonly #moveListeners = new Set<SketchMovesListener>();
+  /** The holders of the sets of motion */
+  readonly motionSets = new MotionSets();
   readonly #deps: SketchesDeps;
   #revision = 0;
   /**
@@ -490,7 +413,13 @@ export class Sketches {
    */
   readonly stackingWork = { objectsMade: 0 };
   /** What `atRow` gives, one object for every call */
-  readonly #row: RowSketches = { update: null, transform: null, dragged: false, places: false };
+  readonly #row: RowSketches = {
+    update: null,
+    transform: null,
+    dragged: false,
+    places: false,
+    motion: 0,
+  };
 
   constructor(deps: SketchesDeps) {
     this.#deps = deps;
@@ -601,8 +530,12 @@ export class Sketches {
         named: null,
         alone: null,
         aloneEdit: null,
+        motion: 0,
       };
       this.#read(added, input);
+      if (input.edit.kind === 'transform') {
+        added.motion = this.motionSets.take(input.id, () => added.set.count());
+      }
       this.#entries.push(added);
       this.#readKinds();
       this.#changed([this.#heldOf(added)], whatOf(sketch) | this.#overBits(), reshapes(input.edit));
@@ -616,6 +549,7 @@ export class Sketches {
     entry.overlays = overlaysOf(sketch, entry.overlays);
     const writtenBefore = entry.written.size;
     const exceptBefore = entry.except;
+    const moved = entry.motion !== 0 && movesOnly(entry.sketch, sketch);
     if (!this.#sameTarget(entry, given)) this.#read(entry, input);
     else if (input.edit.kind === 'transform') entry.except = this.#sameExcept(entry, input.edit);
     if (entry.set !== before.set) entry.named = null;
@@ -636,6 +570,13 @@ export class Sketches {
       writtenBefore === entry.written.size;
     if (!sameRows) what |= overBefore | this.#overBits();
     else if (sameOverlays) what &= ~ROW_WRITE_STYLE;
+    if (entry.motion !== 0 && !sameRows) this.motionSets.changed();
+    // The operation of a sketch of a set of motion alone changed: no row is told
+    if (moved && sameRows && sameOverlays) {
+      this.#revision++;
+      for (const listener of this.#moveListeners) listener(entry.motion);
+      return sketch;
+    }
     // Another set, or other features left out: every feature of both is told
     const targets: HeldTarget[] =
       before.set !== after.set
@@ -661,6 +602,7 @@ export class Sketches {
     const at = this.#entries.findIndex((entry) => entry.sketch.id === id);
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
+    this.motionSets.release(entry.motion);
     if (this.#entries.length === 0) this.#forgetRows();
     const over = this.#overBits();
     this.#readKinds();
@@ -729,6 +671,7 @@ export class Sketches {
           if (any || layer.wroteShape(ref)) {
             entry.written.add(ref);
             entry.writtenSet = null;
+            if (entry.motion !== 0) this.motionSets.changed();
             if (over !== 0) {
               written ??= [];
               written.push(ref);
@@ -1265,6 +1208,7 @@ export class Sketches {
     const out = this.#row;
     out.update = out.transform = null;
     out.dragged = out.places = false;
+    out.motion = 0;
     const entries = this.#entries;
     if (this.#toRead.length > 0) this.#readCreated();
     let decided = 0;
@@ -1282,6 +1226,7 @@ export class Sketches {
       else {
         out.transform = entry.sketch;
         out.dragged = entry.drag !== null;
+        out.motion = entry.motion;
       }
     }
     if (out.update?.patch.geometry !== undefined) out.places = false;
@@ -1335,6 +1280,12 @@ export class Sketches {
   subscribe(listener: SketchesListener): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  /** Tells `listener` the sets of motion whose operation alone changed */
+  subscribeMoves(listener: SketchMovesListener): () => void {
+    this.#moveListeners.add(listener);
+    return () => this.#moveListeners.delete(listener);
   }
 
   #entryOf(id: string): Entry | undefined {

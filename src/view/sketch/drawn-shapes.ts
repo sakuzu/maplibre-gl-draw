@@ -42,10 +42,19 @@
  * version are built before it is swapped in: once it is, the rows of them a sketch draws are told
  * again, as the tables tell again the rows written in place of those groups meanwhile.
  *
+ * The drawing of the rows reads them through the reader of the rows as placed (`placed`): the rows
+ * a sketch that holds a set of motion moves (`motion-sets.ts`) are given where the document holds
+ * them, with the number of their set (`motionOf`), for the shader to move them; every other row as
+ * it is drawn. A change of the operation of such a sketch alone is told apart (`subscribeMoves`):
+ * the reader of the rows as placed tells no row of it, but those its operation draws otherwise
+ * (a row it moves under a patch or vertices placed), and its revision does not change; the reader
+ * of the rows as drawn tells its rows as before, to whoever listens to it.
+ *
  * @internal
  */
 
 import type { FeaturePatch, IdSet } from '../../api/model.js';
+import type { Sketch } from '../../api/sketches.js';
 import type { Fields, FieldsResolver } from '../../shared/transform-fields.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
 import { idSetOfIds } from '../../shared/utils/id-set-view.js';
@@ -61,6 +70,7 @@ import {
   ROW_WRITE_STYLE,
   type RowGeometryAt,
   type RowGroup,
+  type RowGroupHandle,
 } from '../../store/built-in/drawn-rows.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
@@ -74,7 +84,55 @@ import {
   type RowAt,
   type RowTools,
 } from './sketch-kinds.js';
-import type { DrawnEdit, HeldTarget, Sketches } from './sketches.js';
+import type { DrawnEdit, HeldTarget, Sketches, SketchMovesListener } from './sketches.js';
+
+/**
+ * The operation of a set of motion, and the point the motion falls back to near a pole (the center
+ * of the box of the rows of its sketch as the document holds them, `row-motion.ts`)
+ *
+ * @internal
+ */
+export interface SetMotion {
+  readonly operation: TransformOperation;
+  readonly fallback: readonly [number, number];
+}
+
+/**
+ * The reader of the rows as they are placed on the GPU: a row the sketch of a set of motion moves
+ * where the document holds it, any other row as it is drawn (`geometryOf`, `numberOf`, `boxOf`,
+ * `indexedBox`); the looks, the rows not drawn and the locks as they are drawn. The rows told as
+ * written are those whose shape as placed changed, or whose set may have changed (told with
+ * `ROW_WRITE_STATE`, without `ROW_WRITE_GEOMETRY` when their shape as placed is the same)
+ *
+ * @internal
+ */
+export interface PlacedRows extends DrawnRows {
+  /** The reader of the rows as drawn over the same rows */
+  readonly drawn: DrawnRows;
+  /**
+   * The set of motion of a row (0 to 7): that of the sketch that moves it when it holds one, and
+   * no patch, no vertex placed and no lock applies to the row; 0 otherwise
+   */
+  motionOf(group: RowGroup, row: number): number;
+  /** Whether a row keeps its shape when it is scaled (its type moves it so) */
+  keepsShapeOf(group: RowGroup, row: number): boolean;
+  /**
+   * The sketch that moves a row whose set is 0 (a sketch without a set, or one whose move is
+   * applied under a patch or vertices placed); null for any other row
+   */
+  movingSketchOf(group: RowGroup, row: number): Sketch | null;
+  /** The box of the positions of a row as the document holds it (false for none) */
+  documentBoxOf(group: RowGroup, row: number, out: Float64Array): boolean;
+  /**
+   * Changes whenever what a row group gives changes (a row of it told as written, as the drawing of
+   * the rows always listens): not with a change of the operation of a set alone
+   */
+  groupRevision(handle: RowGroupHandle): number;
+  /** The operation of the sketch that holds a set (null for none) */
+  setMotionOf(set: number): SetMotion | null;
+  /** Tells `listener` the sets whose operation alone changed */
+  onMoves(listener: SketchMovesListener): () => void;
+}
 
 /**
  * The shapes as they are drawn, for one instance
@@ -88,6 +146,10 @@ export interface DrawnShapes {
    * changed told with the rows written in place. Every other member is that of `reader`
    */
   rows(reader: DrawnRows): DrawnRows;
+  /** The reader of the rows as they are placed on the GPU, over the reader of the rows */
+  placed(reader: DrawnRows): PlacedRows;
+  /** Tells `listener` the sets of motion whose operation alone changed (no target is told) */
+  subscribeMoves(listener: SketchMovesListener): () => void;
   /** A feature as it is drawn (the same object when no sketch moves it) */
   over<F extends Feature | undefined>(feature: F): F;
   /**
@@ -199,6 +261,24 @@ export interface DrawnShapesDeps {
   readonly counts?: WorkCounts;
 }
 
+/**
+ * What of a row of a reference told is written (`ROW_WRITE_GEOMETRY` and the others), from what the
+ * sketches may draw otherwise
+ */
+type WhatOfRow = (group: RowGroup, row: number, ref: number, what: number) => number;
+
+/** Every row told with what the sketches may draw otherwise */
+const sameWhat: WhatOfRow = (_group, _row, _ref, what) => what;
+
+/** The members the reader of the rows as placed gives otherwise than that of the rows as drawn */
+type PlacedOwn =
+  | 'geometryOf'
+  | 'numberOf'
+  | 'boxOf'
+  | 'indexedBox'
+  | 'onRowsWritten'
+  | 'attachReceiver';
+
 /** The number of positions of a row */
 function positionCount({ reader, at }: RowGeometryAt): number {
   return reader.depth === 0 ? 1 : reader.vertexStart(at + 1) - reader.vertexStart(at);
@@ -303,6 +383,42 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const revision = (): number => sketches.revision + lockChanges;
   /** The readers of the rows as drawn, one per reader of the rows */
   const readers = new WeakMap<DrawnRows, DrawnRows>();
+  /** The readers of the rows as placed, one per reader of the rows */
+  const placedReaders = new WeakMap<DrawnRows, PlacedRows>();
+  /** The changes of the operation of a set alone so far, and who is told them */
+  let moves = 0;
+  const moveListeners = new Set<SketchMovesListener>();
+  sketches.subscribeMoves((set) => {
+    moves++;
+    for (const listener of moveListeners) listener(set);
+  });
+  const subscribeMoves = (listener: SketchMovesListener): (() => void) => {
+    moveListeners.add(listener);
+    return () => {
+      moveListeners.delete(listener);
+    };
+  };
+  /** Changes with every change of what the sketches place: not with the operation of a set alone */
+  const placedRevision = (): number => sketches.revision - moves + lockChanges;
+
+  /**
+   * The set of motion of the row of a reference: that of the sketch that moves it, when it holds
+   * one and no patch, no vertex placed and no lock applies to the row (0 otherwise), read from the
+   * references of the rows the sketches name (`Sketches.atRow`), without an ID read
+   */
+  const motionOfRef = (ref: number): number => {
+    if (!sketches.motionSets.any) return 0;
+    const { transform, update, places, motion } = sketches.atRow(ref);
+    if (motion === 0 || transform === null || update !== null || places) return 0;
+    return isRowLocked(ref) ? 0 : motion;
+  };
+
+  /** The target of the sketch that holds a set, as it holds it (null for none) */
+  const heldOfSet = (set: number): HeldTarget | null => {
+    const id = sketches.motionSets.holderOf(set);
+    const at = id === null ? -1 : sketches.list().findIndex((sketch) => sketch.id === id);
+    return at < 0 ? null : (sketches.held()[at] ?? null);
+  };
 
   /**
    * How a row is drawn: the patch, the vertices placed and the move applied to it (null for none,
@@ -490,6 +606,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     targets: readonly HeldTarget[],
     what: number,
     reshaped: boolean,
+    whatOfRow: WhatOfRow = sameWhat,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
     countWork(counts, 'objectsCreated', 1);
@@ -503,7 +620,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         seen?.add(ref);
         const place = reader.placeOf(ref);
         if (!place) continue;
-        const write = rowWriteOf(reader, place.group, place.row, what, reshaped);
+        const rowWhat = whatOfRow(place.group, place.row, ref, what);
+        const write = rowWriteOf(reader, place.group, place.row, rowWhat, reshaped);
         if (write) addWrite(out, place.layerId, write);
       }
     }
@@ -519,6 +637,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const sketchedRowsOf = (
     reader: DrawnRows,
     version: GroupVersion,
+    whatOfRow: WhatOfRow = sameWhat,
   ): Map<string, InPlaceRowWrite[]> => {
     const out = new Map<string, InPlaceRowWrite[]>();
     countWork(counts, 'objectsCreated', 1);
@@ -531,12 +650,53 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     for (const group of version.groups ?? []) {
       for (let row = 0; row < group.data.length; row++) {
         if (!editOfRow(reader, group, row)) continue;
-        const place = reader.placeOf(reader.refOf(group, row));
-        const write = place && rowWriteOf(reader, group, row, what, reshaped);
+        const ref = reader.refOf(group, row);
+        const place = reader.placeOf(ref);
+        const rowWhat = whatOfRow(group, row, ref, what);
+        const write = place && rowWriteOf(reader, group, row, rowWhat, reshaped);
         if (write) addWrite(out, place.layerId, write);
       }
     }
     return out;
+  };
+
+  /**
+   * The rows a set draws otherwise than the shader moves them (its move applied under a patch or
+   * vertices placed), as rows whose positions were written: read from the features the sketches
+   * of a patch and of vertices name, so that the work is that of those features
+   */
+  const stackedWritesOf = (reader: DrawnRows, set: number): Map<string, InPlaceRowWrite[]> => {
+    const out = new Map<string, InPlaceRowWrite[]>();
+    const what = ROW_WRITE_GEOMETRY | (sketches.styles ? ROW_WRITE_STYLE : 0);
+    for (const { edit } of sketches.list()) {
+      if (edit.kind === 'transform') continue;
+      const ids = edit.kind === 'update' ? [edit.featureId] : edit.vertices.map((v) => v.featureId);
+      for (const id of ids) {
+        const ref = rowOf(id);
+        if (ref === undefined || sketches.atRow(ref).motion !== set || motionOfRef(ref) !== 0) {
+          continue;
+        }
+        const place = reader.placeOf(ref);
+        const write = place && rowWriteOf(reader, place.group, place.row, what, sketches.reshapes);
+        if (place && write) addWrite(out, place.layerId, write);
+      }
+    }
+    return out;
+  };
+
+  /** The center of the box of rows as the document holds them ([0, 0] for none) */
+  const centerOfRows = (reader: DrawnRows, refs: Int32Array): [number, number] => {
+    const box = new Float64Array(4);
+    let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < refs.length; i++) {
+      const place = reader.placeOf(refs[i]);
+      if (!place || !reader.boxOf(place.group, place.row, box)) continue;
+      minX = Math.min(minX, box[0]);
+      minY = Math.min(minY, box[1]);
+      maxX = Math.max(maxX, box[2]);
+      maxY = Math.max(maxY, box[3]);
+    }
+    return minX <= maxX ? [(minX + maxX) / 2, (minY + maxY) / 2] : [0, 0];
   };
 
   /** The features the move of a sketch of a drag of this client is applied to, each once */
@@ -607,6 +767,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     /** The listeners of the rows written in place, told the rows whose drawing a sketch changed */
     const rowListeners = new Set<Parameters<DrawnRows['onRowsWritten']>[0]>();
     let stopShapes: (() => void) | null = null;
+    let stopMoves: (() => void) | null = null;
     const tell = (writes: Map<string, InPlaceRowWrite[]>): void => {
       for (const [layerId, rows] of writes) {
         if (rows.length === 0) continue;
@@ -686,12 +847,20 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         stopShapes ??= subscribe((targets, what, reshaped) =>
           tell(rowWritesOf(reader, targets, what, reshaped)),
         );
+        // The rows of a set whose operation alone changed are drawn elsewhere too
+        stopMoves ??= subscribeMoves((set) => {
+          const held = heldOfSet(set);
+          const what = ROW_WRITE_GEOMETRY | (sketches.styles ? ROW_WRITE_STYLE : 0);
+          if (held) tell(rowWritesOf(reader, [held], what, sketches.reshapes));
+        });
         return () => {
           stopWrites();
           rowListeners.delete(listener);
           if (rowListeners.size > 0) return;
           stopShapes?.();
+          stopMoves?.();
           stopShapes = null;
+          stopMoves = null;
         };
       },
       // The groups of a next version are drawn from chunks built before it is swapped in: the
@@ -715,15 +884,142 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return Object.assign(drawn, overrides);
   };
 
-  return {
-    rows(reader) {
-      let drawn = readers.get(reader);
-      if (!drawn) {
-        drawn = rowsAsDrawn(reader);
-        readers.set(reader, drawn);
+  const drawnOf = (reader: DrawnRows): DrawnRows => {
+    let drawn = readers.get(reader);
+    if (!drawn) {
+      drawn = rowsAsDrawn(reader);
+      readers.set(reader, drawn);
+    }
+    return drawn;
+  };
+
+  const rowsAsPlaced = (reader: DrawnRows): PlacedRows => {
+    const drawn = drawnOf(reader);
+    const placed = Object.create(drawn) as PlacedRows;
+    const rowListeners = new Set<Parameters<DrawnRows['onRowsWritten']>[0]>();
+    let stopShapes: (() => void) | null = null;
+    let stopMoves: (() => void) | null = null;
+    const groupRevisions = new Map<RowGroupHandle, number>();
+    const bump = (writes: readonly InPlaceRowWrite[]): void => {
+      for (const { group } of writes)
+        groupRevisions.set(group, (groupRevisions.get(group) ?? 0) + 1);
+    };
+    const tell = (writes: Map<string, InPlaceRowWrite[]>): void => {
+      for (const [layerId, rows] of writes) {
+        if (rows.length === 0) continue;
+        bump(rows);
+        for (const listener of rowListeners) listener(layerId, rows);
       }
-      return drawn;
+    };
+    /** The rows told as placed otherwise than the document holds them, by their references */
+    const placedOtherwise = new Set<number>();
+    /**
+     * What of a row told is written as placed: its shape when it is placed otherwise than the
+     * document holds it, or was when it was last told; its state (its set) in any case
+     */
+    const whatOfRow: WhatOfRow = (group, row, ref, what) => {
+      const now = motionOfRef(ref) === 0 && editOfRow(reader, group, row) !== null;
+      const was = placedOtherwise.delete(ref);
+      if (now) placedOtherwise.add(ref);
+      return now || was ? what | ROW_WRITE_STATE : (what & ~ROW_WRITE_GEOMETRY) | ROW_WRITE_STATE;
+    };
+    /** The rows of a version swapped in: those of a set are placed as the document holds them */
+    const whatOfSwapped: WhatOfRow = (_group, _row, ref, what) =>
+      motionOfRef(ref) === 0 ? what : (what & ~ROW_WRITE_GEOMETRY) | ROW_WRITE_STATE;
+    const motionOf = (group: RowGroup, row: number): number => {
+      if (!sketches.motionSets.any) return 0;
+      const ref = reader.refOf(group, row);
+      return sketches.namesRow(ref) ? motionOfRef(ref) : 0;
+    };
+    /** The point a set falls back to, kept while the rows of its target are the same */
+    const fallbacks = new Map<number, { id: string; rows: object; at: [number, number] }>();
+    const overrides: Omit<PlacedRows, keyof Omit<DrawnRows, PlacedOwn>> = {
+      drawn,
+      geometryOf: (group, row) =>
+        motionOf(group, row) !== 0 ? reader.geometryOf(group, row) : drawn.geometryOf(group, row),
+      numberOf: (group, row, key) =>
+        motionOf(group, row) !== 0
+          ? reader.numberOf(group, row, key)
+          : drawn.numberOf(group, row, key),
+      boxOf: (group, row, out) =>
+        motionOf(group, row) !== 0 ? reader.boxOf(group, row, out) : drawn.boxOf(group, row, out),
+      indexedBox: (group, row, out) =>
+        motionOf(group, row) !== 0
+          ? reader.indexedBox(group, row, out)
+          : drawn.indexedBox(group, row, out),
+      motionOf,
+      keepsShapeOf: (group, row) => fieldsOfRow(reader, group, row).uniform,
+      movingSketchOf(group, row) {
+        if (sketches.empty) return null;
+        const ref = reader.refOf(group, row);
+        if (!sketches.namesRow(ref)) return null;
+        const { transform, update, places, motion } = sketches.atRow(ref);
+        if (!transform || (motion !== 0 && !update && !places) || isRowLocked(ref)) return null;
+        return transform;
+      },
+      documentBoxOf: (group, row, out) => reader.boxOf(group, row, out),
+      groupRevision: (handle) => groupRevisions.get(handle) ?? 0,
+      setMotionOf(set) {
+        const id = sketches.motionSets.holderOf(set);
+        const edit = id === null ? undefined : sketches.get(id)?.edit;
+        const rows = id === null ? null : sketches.targetRows(id);
+        if (id === null || edit?.kind !== 'transform' || !rows) return null;
+        let kept = fallbacks.get(set);
+        if (kept?.id !== id || kept.rows !== rows) {
+          kept = { id, rows, at: centerOfRows(reader, rows.refs) };
+          fallbacks.set(set, kept);
+        }
+        return { operation: edit.operation, fallback: kept.at };
+      },
+      onMoves: subscribeMoves,
+      onRowsWritten(listener) {
+        const stopWrites = reader.onRowsWritten((layerId, writes) => {
+          bump(writes);
+          listener(layerId, writes);
+        });
+        rowListeners.add(listener);
+        stopShapes ??= subscribe((targets, what, reshaped) =>
+          tell(rowWritesOf(reader, targets, what, reshaped, whatOfRow)),
+        );
+        stopMoves ??= subscribeMoves((set) => tell(stackedWritesOf(reader, set)));
+        return () => {
+          stopWrites();
+          rowListeners.delete(listener);
+          if (rowListeners.size > 0) return;
+          stopShapes?.();
+          stopMoves?.();
+          stopShapes = null;
+          stopMoves = null;
+        };
+      },
+      attachReceiver(receiver) {
+        return reader.attachReceiver({
+          uploaded: (version) => receiver.uploaded(version),
+          swapped: (version) => {
+            receiver.swapped(version);
+            if (!sketches.empty) tell(sketchedRowsOf(reader, version, whatOfSwapped));
+          },
+          dropped: (version) => receiver.dropped(version),
+        });
+      },
+    };
+    Object.defineProperty(placed, 'revision', {
+      get: () => reader.revision + placedRevision(),
+    });
+    return Object.assign(placed, overrides);
+  };
+
+  return {
+    rows: drawnOf,
+    placed(reader) {
+      let placed = placedReaders.get(reader);
+      if (!placed) {
+        placed = rowsAsPlaced(reader);
+        placedReaders.set(reader, placed);
+      }
+      return placed;
     },
+    subscribeMoves,
     over,
     subscribe,
     readChange,
