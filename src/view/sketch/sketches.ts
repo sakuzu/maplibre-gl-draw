@@ -671,8 +671,6 @@ export class Sketches {
     // whether it deleted rows: they are read again when they are next counted
     let touched = false;
     let deleted = false;
-    /** Whether a row written is named by another sketch (it is drawn by that one from now) */
-    let crossed = false;
     for (const layer of change.layers()) {
       if (layer.created.length > 0 || layer.updated.length > 0) touched = true;
       if (layer.deleted.length > 0) deleted = true;
@@ -689,7 +687,8 @@ export class Sketches {
             entry.written.add(ref);
             entry.writtenSet = null;
             if (entry.motion !== 0) this.motionSets.changed();
-            if (!crossed && entries.length > 1) crossed = this.#namedByOther(entry, ref);
+            // Drawn by another sketch that names it from now
+            if (entries.length > 1 && this.#namedByOther(entry, ref)) this.#arrangement++;
             if (over !== 0) {
               written ??= [];
               written.push(ref);
@@ -698,7 +697,6 @@ export class Sketches {
         }
       }
     }
-    if (crossed) this.#arrangement++;
     if (touched) for (const { named } of entries) named?.noteChanged();
     else if (deleted) for (const { named } of entries) named?.noteDeleted();
     if (written) {
@@ -1202,11 +1200,9 @@ export class Sketches {
 
   /** Whether a sketch other than one names the row of a reference, its write not having written it */
   #namedByOther(entry: Entry, ref: number): boolean {
-    for (const other of this.#entries) {
-      if (other === entry || other.written.has(ref)) continue;
-      if (this.#namedOf(other).has(ref)) return true;
-    }
-    return false;
+    return this.#entries.some(
+      (other) => other !== entry && !other.written.has(ref) && this.#namedOf(other).has(ref),
+    );
   }
 
   /** Forgets what the write of a sketch wrote */
