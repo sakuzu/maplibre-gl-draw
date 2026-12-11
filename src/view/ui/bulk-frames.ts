@@ -91,7 +91,12 @@ import {
 } from '../shaders/helpers.js';
 import { ProjectionUniformManager } from '../shaders/projection.js';
 import type { TerrainContext } from '../terrain/context.js';
-import { FRAME_MOTION_GLSL, FrameKeys, FrameMotion } from './bulk-frames-motion.js';
+import {
+  FRAME_MOTION_GLSL,
+  FrameKeys,
+  FrameMotion,
+  movedFrameBoxes,
+} from './bulk-frames-motion.js';
 import { SelectedRows } from './bulk-selection.js';
 import { SET_COLORS_GLSL, type SetColors, SetColorsTexture } from './set-colors.js';
 
@@ -302,12 +307,13 @@ export function buildFrameInstances(
   let readsValues = false;
   /** The extents of the markers by type and style, made once per group */
   const extents = new Map<string, PointHalf>();
+  const moved = movedFrameBoxes(reader, group);
   for (let row = 0; row < n; row++) {
     if (!reader.hasGeometry(group, row)) continue;
     const type = reader.typeOf(group, row);
     if (framedByFeature(rows, type, () => drawnAtOnce(row))) continue;
     if (type === 'Circle') readsValues = true;
-    if (!drawnRowBox(reader, group, row, box)) continue;
+    if (!moved?.(row, box) && !drawnRowBox(reader, group, row, box)) continue;
     if (!POSITION_TYPES.has(type) && box[0] === 0 && box[1] === 0 && box[2] === 0 && box[3] === 0) {
       // The selection UI gives such a feature no frame
       continue;

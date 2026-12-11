@@ -20,19 +20,24 @@
  * that origin.
  *
  * The instances of a group are made again only when the shapes of its rows as placed were written
- * (`FrameKeys`), so that a change of the operation of a set alone makes no instance. The boxes moved on the CPU (the frame
- * of all of the features selected, the boxes of the sets framed in a color) move their corners
- * with the built-in computation (`movedCorners`).
+ * (`FrameKeys`), so that a change of the operation of a set alone makes no instance. A row moved by
+ * a sketch without a set alone is framed by the box the document holds it in, its corners and its
+ * center moved by the operation of that sketch on the CPU (`movedFrameBoxes`): the instances of its
+ * group are made again whenever that sketch changes, as its rows are told written then. The boxes
+ * moved on the CPU (the frame of all of the features selected, the boxes of the sets framed in a
+ * color) move their corners with the built-in computation (`movedCorners`).
  *
  * @internal
  */
 
+import type { Sketch } from '../../api/sketches.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import {
   type DrawnRows,
   ROW_WRITE_GEOMETRY,
   ROW_WRITE_STYLE,
   ROW_WRITE_VALUES,
+  type RowGroup,
   type RowGroupHandle,
 } from '../../store/built-in/drawn-rows.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
@@ -95,6 +100,92 @@ export function movedCorners(
   return movedFeatures(operation, positions, fiveStarts(), null);
 }
 
+/** The rows of a group moved by one sketch without a set: their corners and centers, one by one */
+interface MovedRows {
+  readonly rows: number[];
+  readonly positions: number[];
+  readonly uniform: number[];
+}
+
+/** The positions of the corners and the center of a box, as a feature of five positions */
+const CORNERS_AND_CENTER = 5;
+
+/**
+ * The boxes the frames of the rows of a group moved by a sketch without a set alone are made from
+ * (`PlacedRows.movingSketchOf`): the box each row has where the document holds it
+ * (`PlacedRows.documentBoxOf`), its corners and its center moved by the operation of the sketch
+ * with the built-in computation, the rows of each sketch in one computation (`movedFeatures`; a
+ * row that keeps its shape moved so). The box of a frame is the box around the moved corners, and
+ * a row of one position is framed at its moved point. Null when no row of the group is moved so
+ * (and for a reader of the rows as drawn); otherwise what writes the box of a row to `out`, false
+ * for a row not moved so
+ *
+ * @internal
+ */
+export function movedFrameBoxes(
+  reader: DrawnRows,
+  group: RowGroup,
+): ((row: number, out: Float64Array) => boolean) | null {
+  const placed = placedOf(reader);
+  if (!placed) return null;
+  const bySketch = new Map<Sketch, MovedRows>();
+  const box = new Float64Array(4);
+  let count = 0;
+  for (let row = 0; row < group.data.length; row++) {
+    const sketch = placed.movingSketchOf(group, row);
+    if (sketch?.edit.kind !== 'transform' || !placed.documentBoxOf(group, row, box)) continue;
+    let moved = bySketch.get(sketch);
+    if (!moved) {
+      moved = { rows: [], positions: [], uniform: [] };
+      bySketch.set(sketch, moved);
+    }
+    const [west, south, east, north] = box;
+    moved.rows.push(row);
+    moved.positions.push(west, north, east, north, east, south, west, south);
+    moved.positions.push((west + east) / 2, (south + north) / 2);
+    moved.uniform.push(placed.keepsShapeOf(group, row) ? 1 : 0);
+    count++;
+  }
+  if (count === 0) return null;
+  const at = new Map<number, number>();
+  const boxes = new Float64Array(count * 4);
+  let next = 0;
+  for (const [sketch, { rows, positions, uniform }] of bySketch) {
+    if (sketch.edit.kind !== 'transform') continue;
+    const starts = new Int32Array(rows.length + 1);
+    for (let i = 0; i <= rows.length; i++) starts[i] = i * CORNERS_AND_CENTER;
+    const out = movedFeatures(
+      sketch.edit.operation,
+      Float64Array.from(positions),
+      starts,
+      Uint8Array.from(uniform),
+    );
+    for (let i = 0; i < rows.length; i++) {
+      const p = i * CORNERS_AND_CENTER * 2;
+      const point = positions[p] === positions[p + 2] && positions[p + 1] === positions[p + 5];
+      const b = next * 4;
+      boxes[b] = boxes[b + 1] = Number.POSITIVE_INFINITY;
+      boxes[b + 2] = boxes[b + 3] = Number.NEGATIVE_INFINITY;
+      // A row of one position: its point moved (the center); a box: around its corners moved
+      for (let k = point ? 4 : 0; k < (point ? 5 : 4); k++) {
+        const x = out[p + k * 2];
+        const y = out[p + k * 2 + 1];
+        boxes[b] = Math.min(boxes[b], x);
+        boxes[b + 1] = Math.min(boxes[b + 1], y);
+        boxes[b + 2] = Math.max(boxes[b + 2], x);
+        boxes[b + 3] = Math.max(boxes[b + 3], y);
+      }
+      at.set(rows[i], next++);
+    }
+  }
+  return (row, target) => {
+    const i = at.get(row);
+    if (i === undefined) return false;
+    target.set(boxes.subarray(i * 4, i * 4 + 4));
+    return true;
+  };
+}
+
 /** What a group of frames is made again for: its key, and the writes of styles and attributes */
 interface FrameKey {
   readonly key: string;
@@ -103,14 +194,16 @@ interface FrameKey {
 }
 
 /**
- * The keys the instances of the frames of the groups are made from
+ * The keys the instances of the frames of the groups are made from: the revision of each row group
  *
  * With the rows as placed, the key of a group changes with the shapes of its rows written (told by
  * the rows as placed, the rows a sketch without a set moves included), with the parts of the
  * deltas, and with the classification of the rows; the writes of styles and of attributes are
- * counted per group. The instances of a group are then kept when another group changes, and none
- * is made again when the operation of a set alone changes (no row is told then). Without them,
- * the key is the revision of the rows, and the writes are those of the whole reader.
+ * counted per group apart, for a group whose instances read styles or attributes alone is made
+ * again for them (a write of the style of a line changes no instance). The instances of a group
+ * are then kept when another group changes, and none is made again when the operation of a set
+ * alone changes (no row is told then). Without them, the key is the revision of the rows, and the
+ * writes are those of the whole reader.
  *
  * @internal
  */

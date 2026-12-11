@@ -12,7 +12,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SketchEdit } from '../../index.js';
+import type { SketchEdit, TransformOperation } from '../../index.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
@@ -20,6 +20,7 @@ import type { DrawnRowGroup } from '../layer/table-retained.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
+import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { type BulkFrameRows, BulkFramesRenderer, buildFrameInstances } from './bulk-frames.js';
 import { movedCorners } from './bulk-frames-motion.js';
 
@@ -450,5 +451,160 @@ describe('a row of a set covered by a later sketch, once that sketch is removed'
     expect(renderedAt(instance, ids[0])[0]).toBeCloseTo(heldAt(instance, ids[0])[0] + 0.1, 6);
     expect(scene.built).toBeGreaterThan(0);
     expectAt(framedPoints(instance, frames.rows()).get(ids[0]), heldAt(instance, ids[0]));
+  });
+});
+
+/** The box the instance of the row of each feature frames, as `[west, south, east, north]` */
+function framedBoxes(instance: Instance, rows: BulkFrameRows): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  instance.engine.customLayer.getTableRenderer()?.forEachDrawnGroup((entry) => {
+    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    for (let i = 0; i < built.count; i++) {
+      const values = built.data.subarray(i * FLOATS, (i + 1) * FLOATS);
+      const ref = rows.reader.refOf(entry.group, values[4]);
+      if (rows.reader.placeOf(ref)?.group !== entry.group) continue;
+      const from = values[7] >= 2 ? built.second : built.origin;
+      out.set(rows.reader.idOf(ref) as string, [
+        values[0] + from[0],
+        values[1] + from[1],
+        values[2] + from[0],
+        values[3] + from[1],
+      ]);
+    }
+  });
+  return out;
+}
+
+/** The box around the corners of a box moved by an operation, as `[west, south, east, north]` */
+function movedHull(operation: TransformOperation, box: readonly number[]): number[] {
+  const moved = movedCorners(operation, box[0], box[1], box[2], box[3]);
+  const corners = [0, 1, 2, 3].map((k) => [moved[k * 2], moved[k * 2 + 1]]);
+  return boxOfPoints(corners);
+}
+
+/** The box of the outer ring of an area as it is drawn */
+function drawnBox(instance: Instance, id: string): number[] {
+  const geometry = instance.draw.rendered.get(id)?.geometry as GeoJSON.Polygon | undefined;
+  if (!geometry) throw new Error(`${id} is not drawn`);
+  return boxOfPoints(geometry.coordinates[0]);
+}
+
+function expectBox(actual: readonly number[] | undefined, expected: readonly number[]): void {
+  expect(actual).toBeDefined();
+  // The instance holds Float32 offsets from its origin
+  for (let i = 0; i < 4; i++) expect(actual?.[i]).toBeCloseTo(expected[i], 5);
+}
+
+describe('the frames of rows moved by a sketch without a set, from the boxes the document holds', () => {
+  /** A layer of points selected, with a diamond, a Circle and a square among them */
+  function shapesScene() {
+    const instance = instanceOf();
+    const { draw } = instance;
+    const ids = idsOf(draw.features.createMany(gridPoints(COUNT) as never));
+    const [diamond, circle, square] = idsOf(
+      draw.features.createMany([
+        {
+          type: 'Polygon',
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [0.2, 0],
+                [0.3, 0.1],
+                [0.2, 0.2],
+                [0.1, 0.1],
+                [0.2, 0],
+              ],
+            ],
+          },
+        },
+        {
+          type: 'Circle',
+          geometry: { type: 'Point', coordinates: [0.5, 0.1] },
+          properties: { 'maplibre-gl-draw:radiusMeters': 2_000 },
+        },
+        {
+          type: 'Polygon',
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [0.6, 0.3],
+                [0.7, 0.3],
+                [0.7, 0.4],
+                [0.6, 0.4],
+                [0.6, 0.3],
+              ],
+            ],
+          },
+        },
+      ] as never),
+    );
+    settle(instance);
+    const frames = watchFrames();
+    draw.selection.set('layer', [draw.layers.list()[0].id]);
+    settle(instance);
+    return { instance, ids, diamond, circle, square, frames };
+  }
+
+  it('frame a turned row by the box around the corners of its box turned', () => {
+    const { instance, diamond, frames } = shapesScene();
+    const operation: TransformOperation = {
+      kind: 'rotate',
+      center: [0.2, 0.1],
+      counterclockwiseDegrees: 45,
+    };
+    instance.engine.sketches.put({
+      id: 'few',
+      edit: { kind: 'transform', target: [diamond], operation },
+    });
+    settle(instance);
+    expect(instance.engine.sketches.motionSets.holderOf(3)).toBeNull();
+    const framed = framedBoxes(instance, frames.rows()).get(diamond);
+    expectBox(framed, movedHull(operation, [0.1, 0, 0.3, 0.2]));
+    // Wider than the box of the diamond turned, which is about the box it had
+    const drawn = drawnBox(instance, diamond);
+    expect((framed?.[2] ?? 0) - (framed?.[0] ?? 0)).toBeGreaterThan(drawn[2] - drawn[0] + 0.05);
+  });
+
+  it('frame a Circle moved by the box of its circle moved', () => {
+    const { instance, circle, frames } = shapesScene();
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [0.3, 0] };
+    const box = new Float64Array(4);
+    const reader = frames.rows().reader as PlacedRows;
+    const base = drawnRowsOf(instance.engine.context.store.getTables());
+    const place = base?.placeOf(base.refOfId(circle) as number);
+    if (!place) throw new Error('the circle has no row');
+    // The box the document holds it in covers its circle
+    expect(reader.documentBoxOf(place.group, place.row, box)).toBe(true);
+    const held = [...box];
+    expect(held[2] - held[0]).toBeGreaterThan(0.03);
+    instance.engine.sketches.put({
+      id: 'few',
+      edit: { kind: 'transform', target: [circle], operation },
+    });
+    settle(instance);
+    expect(reader.movingSketchOf(place.group, place.row)?.id).toBe('few');
+    expectBox(framedBoxes(instance, frames.rows()).get(circle), movedHull(operation, held));
+  });
+
+  it('frame a row under a patch where it is drawn, its move applied under the patch', () => {
+    const { instance, square, frames } = shapesScene();
+    const sketches = instance.engine.sketches;
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [0.3, 0] };
+    sketches.put({ id: 'few', edit: { kind: 'transform', target: [square], operation } });
+    sketches.put({
+      id: 'patch',
+      edit: { kind: 'update', featureId: square, patch: { style: { strokeColor: '#ff00ff' } } },
+    });
+    settle(instance);
+    const reader = frames.rows().reader as PlacedRows;
+    const base = drawnRowsOf(instance.engine.context.store.getTables());
+    const place = base?.placeOf(base.refOfId(square) as number);
+    if (!place) throw new Error('the square has no row');
+    expect(reader.movingSketchOf(place.group, place.row)).toBeNull();
+    const drawn = drawnBox(instance, square);
+    expect(drawn[0]).toBeCloseTo(0.9, 3);
+    expectBox(framedBoxes(instance, frames.rows()).get(square), drawn);
   });
 });

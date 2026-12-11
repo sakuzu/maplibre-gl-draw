@@ -156,18 +156,15 @@ describe('the readers of the rows while a sketch with a set moves features', () 
     // The looks the sketch puts over it, as the rows as drawn give them
     expect(placed.styleNumberOf(group, row)).toBe(placed.drawn.styleNumberOf(group, row));
     expect(placed.styleNumberOf(group, row)).not.toBe(base.styleNumberOf(group, row));
-    // The operation of its set, and the revision of its group the same after a change of the
-    // operation alone
+    // The operation of its set, and the revision the same after a change of the operation alone
     expect(placed.setMotionOf(1)?.operation).toEqual({
       kind: 'translate',
       from: [0, 0],
       to: [0.4, 0.2],
     });
     const revision = placed.revision;
-    const groupRevision = placed.groupRevision(group.handle);
     move(0.5, 0.3);
     expect(placed.revision).toBe(revision);
-    expect(placed.groupRevision(group.handle)).toBe(groupRevision);
     expect(placed.drawn.revision).not.toBe(revision);
   });
 });

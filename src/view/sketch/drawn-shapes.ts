@@ -54,7 +54,9 @@
  */
 
 import type { FeaturePatch, IdSet } from '../../api/model.js';
+import { circleBoundingBox } from '../../geometry/circle.js';
 import type { Sketch } from '../../api/sketches.js';
+import { drawPropertyKey } from '../../shared/properties.js';
 import type { Fields, FieldsResolver } from '../../shared/transform-fields.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
 import { idSetOfIds } from '../../shared/utils/id-set-view.js';
@@ -70,7 +72,6 @@ import {
   ROW_WRITE_STYLE,
   type RowGeometryAt,
   type RowGroup,
-  type RowGroupHandle,
 } from '../../store/built-in/drawn-rows.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
@@ -117,17 +118,16 @@ export interface PlacedRows extends DrawnRows {
   /** Whether a row keeps its shape when it is scaled (its type moves it so) */
   keepsShapeOf(group: RowGroup, row: number): boolean;
   /**
-   * The sketch that moves a row whose set is 0 (a sketch without a set, or one whose move is
-   * applied under a patch or vertices placed); null for any other row
+   * The sketch that moves a row moved by a sketch without a set alone (no patch, no vertex placed
+   * and no lock applies to it); null for any other row, which is placed as it is drawn or moved by
+   * its set
    */
   movingSketchOf(group: RowGroup, row: number): Sketch | null;
-  /** The box of the positions of a row as the document holds it (false for none) */
-  documentBoxOf(group: RowGroup, row: number, out: Float64Array): boolean;
   /**
-   * Changes whenever what a row group gives changes (a row of it told as written, as the drawing of
-   * the rows always listens): not with a change of the operation of a set alone
+   * The box of a row as the document holds it: of its positions, and of its circle for a Circle
+   * (false for none)
    */
-  groupRevision(handle: RowGroupHandle): number;
+  documentBoxOf(group: RowGroup, row: number, out: Float64Array): boolean;
   /** The operation of the sketch that holds a set (null for none) */
   setMotionOf(set: number): SetMotion | null;
   /** Tells `listener` the sets whose operation alone changed */
@@ -274,6 +274,9 @@ export interface DrawnShapesDeps {
  * sketches may draw otherwise
  */
 type WhatOfRow = (group: RowGroup, row: number, ref: number, what: number) => number;
+
+/** The key of the radius of a Circle among the numbers of its row */
+const RADIUS_KEY = drawPropertyKey('radiusMeters');
 
 /** Every row told with what the sketches may draw otherwise */
 const sameWhat: WhatOfRow = (_group, _row, _ref, what) => what;
@@ -949,15 +952,9 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     const rowListeners = new Set<Parameters<DrawnRows['onRowsWritten']>[0]>();
     let stopShapes: (() => void) | null = null;
     let stopMoves: (() => void) | null = null;
-    const groupRevisions = new Map<RowGroupHandle, number>();
-    const bump = (writes: readonly InPlaceRowWrite[]): void => {
-      for (const { group } of writes)
-        groupRevisions.set(group, (groupRevisions.get(group) ?? 0) + 1);
-    };
     const tell = (writes: Map<string, InPlaceRowWrite[]>): void => {
       for (const [layerId, rows] of writes) {
         if (rows.length === 0) continue;
-        bump(rows);
         for (const listener of rowListeners) listener(layerId, rows);
       }
     };
@@ -1041,11 +1038,18 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         const ref = reader.refOf(group, row);
         if (!sketches.namesRow(ref)) return null;
         const { transform, update, places, motion } = sketches.atRow(ref);
-        if (!transform || (motion !== 0 && !update && !places) || isRowLocked(ref)) return null;
+        if (!transform || motion !== 0 || update || places || isRowLocked(ref)) return null;
         return transform;
       },
-      documentBoxOf: (group, row, out) => reader.boxOf(group, row, out),
-      groupRevision: (handle) => groupRevisions.get(handle) ?? 0,
+      documentBoxOf(group, row, out) {
+        if (!reader.boxOf(group, row, out)) return false;
+        if (reader.typeOf(group, row) !== 'Circle') return true;
+        const radius = reader.numberOf(group, row, RADIUS_KEY);
+        const circle =
+          radius !== undefined && radius > 0 ? circleBoundingBox([out[0], out[1]], radius) : null;
+        if (circle) out.set(circle);
+        return true;
+      },
       setMotionOf(set) {
         const id = sketches.motionSets.holderOf(set);
         const edit = id === null ? undefined : sketches.get(id)?.edit;
@@ -1069,10 +1073,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         };
       },
       onRowsWritten(listener) {
-        const stopWrites = reader.onRowsWritten((layerId, writes) => {
-          bump(writes);
-          listener(layerId, writes);
-        });
+        const stopWrites = reader.onRowsWritten(listener);
         rowListeners.add(listener);
         stopShapes ??= subscribe((targets, what, reshaped) => {
           tell(rowWritesOf(reader, targets, what, reshaped, whatOfRow));
