@@ -273,6 +273,54 @@ function motionsOf(operation: TransformOperation): [Motion | null, Motion | null
   }
 }
 
+/**
+ * The affine map of the earth-centred coordinates at height 0 that an operation moves the
+ * positions by, `Y = L X + t`: `L = B_to M B_fromᵀ` and `t = O_to − L O_from`, where `B` is the
+ * matrix whose columns are the east, north and up of a frame, `O` its earth-centred origin, and
+ * `M` the map of the east, north and up between the frames
+ *
+ * It is the map {@link applyBuiltInTransform} applies to each position, without what it does per
+ * position: a position that is bit for bit the center stays as it is, the longitude is taken
+ * nearest to the one expected, and the height is dropped.
+ *
+ * @param uniform Whether it is the map of the features that keep their shape (moved by
+ *   `sizeFactor` along both the east and the north)
+ * @returns `L` row first and `t`; null for an operation that moves no position (for the features
+ *   that keep their shape, a scaling whose `sizeFactor` is 1)
+ * @internal
+ */
+export function affineOf(
+  operation: TransformOperation,
+  uniform: boolean,
+): { readonly L: Float64Array; readonly t: Float64Array } | null {
+  const motion = motionsOf(operation)[uniform ? 1 : 0];
+  if (!motion) return null;
+  const f = motion.from;
+  const to = motion.to;
+  const L = new Float64Array(9);
+  for (let i = 0; i < 3; i++) {
+    // Row i of B_to M
+    const east = to[3 + i] as number;
+    const north = to[6 + i] as number;
+    const m0 = east * motion.a + north * motion.c;
+    const m1 = east * motion.b + north * motion.d;
+    const m2 = (to[9 + i] as number) * motion.up;
+    for (let j = 0; j < 3; j++) {
+      L[i * 3 + j] =
+        m0 * (f[3 + j] as number) + m1 * (f[6 + j] as number) + m2 * (f[9 + j] as number);
+    }
+  }
+  const t = new Float64Array(3);
+  for (let i = 0; i < 3; i++) {
+    t[i] =
+      (to[i] as number) -
+      ((L[i * 3] as number) * (f[0] as number) +
+        (L[i * 3 + 1] as number) * (f[1] as number) +
+        (L[i * 3 + 2] as number) * (f[2] as number));
+  }
+  return { L, t };
+}
+
 /** Whether two numbers have the same bits */
 function sameBits(a: number, b: number): boolean {
   return a === b && (a !== 0 || 1 / a === 1 / b);
