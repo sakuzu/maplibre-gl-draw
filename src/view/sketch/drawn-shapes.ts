@@ -98,6 +98,8 @@ import type { DrawnEdit, HeldTarget, Sketches, SketchMovesListener } from './ske
 export interface SetMotion {
   readonly operation: TransformOperation;
   readonly fallback: readonly [number, number];
+  /** Whether the sketch that holds the set is being written (its rows written leave the set) */
+  readonly written: boolean;
 }
 
 /**
@@ -1149,7 +1151,8 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       },
       setMotionOf(set) {
         const id = sketches.motionSets.holderOf(set);
-        const edit = id === null ? undefined : sketches.get(id)?.edit;
+        const sketch = id === null ? undefined : sketches.get(id);
+        const edit = sketch?.edit;
         if (id === null || edit?.kind !== 'transform') return null;
         let kept = fallbacks.get(set);
         const target = sketches.targetSetOf(id);
@@ -1159,7 +1162,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
           kept = { id, target, at: centerOfRows(reader, rows.refs) };
           fallbacks.set(set, kept);
         }
-        return { operation: edit.operation, fallback: kept.at };
+        return { operation: edit.operation, fallback: kept.at, written: !!sketch?.isBeingWritten };
       },
       // The point a set falls back to is kept per holder and target: what it is kept in is the key
       setKeyOf: (set) => (placed.setMotionOf(set) ? (fallbacks.get(set) ?? null) : null),

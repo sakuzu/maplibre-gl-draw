@@ -31,7 +31,11 @@
  * of the set framed in a color: the box drawn is the box of the other rows widened by the corners
  * of the box of each set of motion moved by its operation, so that a change of the operation alone
  * reads no row. A row that takes a set of motion or leaves one is told as its state written
- * (`PlacedRows.onStatesWritten`), and read alone as a row written is.
+ * (`PlacedRows.onStatesWritten`), and read alone as a row written is. During the write of the
+ * sketch (the write after a release), a row a part writes leaves its set of motion: it widens the
+ * box of the other rows, and the box of the set of motion is kept as it was, not narrowed, so that
+ * a part reads the rows it wrote alone; the set framed in a color is read whole again once, when
+ * the sketch is no longer written (it goes).
  *
  * It needs no GL: a box is read before the map draws, as the frames read it in a frame.
  *
@@ -415,6 +419,8 @@ export class SetBoxes {
   }
 
   #readIfStale(entry: Entry): void {
+    // Rows left a set while its sketch was written: read whole once the sketch is no longer written
+    if (entry.motion.left !== 0 && !this.#stillWritten(entry.motion.left)) markStale(entry);
     if (!entry.stale && entry.pending.size > 0 && !this.#readPending(entry)) markStale(entry);
     entry.pending.clear();
     if (!entry.stale) return;
@@ -448,6 +454,15 @@ export class SetBoxes {
     entry.box = boxOfExtent(extent, count - motion.count);
   }
 
+  /** Whether the sketches of the sets of a mask (a bit by set) still hold them, being written */
+  #stillWritten(sets: number): boolean {
+    const placed = this.#followed && placedOf(this.#followed);
+    for (let set = 1; sets >> set !== 0; set++) {
+      if ((sets & (1 << set)) !== 0 && !placed?.setMotionOf(set)?.written) return false;
+    }
+    return true;
+  }
+
   /**
    * Reads the rows kept of a set read from its rows alone, and widens its box by them and counts
    * them again; false when the whole set is to be read again (a row that set a side of the box
@@ -461,6 +476,7 @@ export class SetBoxes {
     const { edges, motion } = entry;
     const extent = extentOfBox(entry.box);
     const read = this.#rowReading(reader);
+    const placed = placedOf(reader);
     let count = entry.count;
     for (const ref of entry.pending) {
       if (!rows.bits.has(ref)) continue;
@@ -468,8 +484,12 @@ export class SetBoxes {
       const was = counted.has(ref);
       const before = was ? motion.setOf(ref) : 0;
       const now = drawn ? read.motion : 0;
-      // A row that leaves the rows of a set of motion, or the other rows
-      if (before !== 0 && before !== now && !motion.remove(ref)) return false;
+      // A row that leaves the rows of a set of motion, or the other rows. One written by a part
+      // of the write of the sketch of its set widens the box, and the box of the set is kept (6.8)
+      if (before !== 0 && before !== now) {
+        if (drawn && now === 0 && placed?.setMotionOf(before)?.written) motion.leave(ref);
+        else if (!motion.remove(ref)) return false;
+      }
       if (was && before === 0 && (!drawn || now !== 0) && isEdge(edges, ref)) return false;
       if (!drawn) {
         if (was) {

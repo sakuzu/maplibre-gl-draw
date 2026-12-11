@@ -51,6 +51,8 @@ export class SetBoxMotion {
   private readonly counts = new Int32Array(MOTION_SETS + 1);
   /** The set of each row counted in the box of a set, by its reference */
   private readonly sets = new Map<number, number>();
+  /** The sets rows left while their sketch was written, their boxes kept (a bit by set) */
+  private leftSets = 0;
   /** The box shown for the operations it was moved by last */
   private shownFor: {
     rest: Box | null;
@@ -79,7 +81,13 @@ export class SetBoxMotion {
     this.edges.fill(-1);
     this.counts.fill(0);
     this.sets.clear();
+    this.leftSets = 0;
     this.shownFor = null;
+  }
+
+  /** The sets rows left while their sketch was written (a bit by set) */
+  get left(): number {
+    return this.leftSets;
   }
 
   /** The set of motion of a row counted in a box of a set (0 for none) */
@@ -144,6 +152,20 @@ export class SetBoxMotion {
     return (
       edges[at] !== ref && edges[at + 1] !== ref && edges[at + 2] !== ref && edges[at + 3] !== ref
     );
+  }
+
+  /**
+   * Takes a row out of its set as a part of the write of the sketch of the set writes it (6.8): the
+   * box of the set is kept as it is, not narrowed (the row is drawn where the set moves its place,
+   * whose box it is in), until the set framed in a color is read again when the sketch goes
+   */
+  leave(ref: number): void {
+    const set = this.sets.get(ref);
+    if (set === undefined) return;
+    this.sets.delete(ref);
+    this.counts[set]--;
+    this.leftSets |= 1 << set;
+    this.shownFor = null;
   }
 
   /**
