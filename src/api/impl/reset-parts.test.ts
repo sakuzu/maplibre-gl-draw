@@ -22,6 +22,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store } from '../../store/built-in/types.js';
+import type { InstanceDocument } from '../../store/document-access.js';
 import { createMapStub, rowWrites } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { Feature, Layer } from '../model.js';
@@ -96,7 +97,7 @@ function instance(features: readonly Feature[] = ['a', 'b'].map(point)) {
   engine.enterDefaultMode();
   draws.push(draw);
   store.transact(() => writeAgain(store, features), 'remote');
-  return { store, draw };
+  return { store, draw, document: engine.context.store };
 }
 
 /** The layer over a built-in Store that holds the layer `L` and the points `a` and `b` */
@@ -195,15 +196,57 @@ describe('a replacement of the whole document written in parts to the Store', ()
     expect(draw.selection.get().ids.toArray()).toEqual(['ln']);
   });
 
-  it('lets go at once in a replacement written in one transaction, as before', () => {
-    const { store, draw } = instance();
-    draw.selection.set('feature', ['a', 'b']);
-    store.transact(() => {
-      store.clear();
-      writeAgain(store, [point('a')]);
-    }, 'remote');
-    expect(draw.selection.get().ids.toArray()).toEqual(['a']);
-  });
+  it.each(KINDS)(
+    'lets go at once in a replacement written in one transaction, as before ($name)',
+    ({ hold, held }) => {
+      const { store, draw } = instance();
+      hold(draw, ['a', 'b']);
+      store.transact(() => {
+        store.clear();
+        writeAgain(store, [point('a')]);
+      }, 'remote');
+      expect(held(draw)).toEqual(['a']);
+    },
+  );
+
+  it.each([
+    {
+      name: 'the selection',
+      hold: (doc: InstanceDocument) => doc.setSelection('feature', ['a', 'b']),
+      held: (doc: InstanceDocument) => doc.getSelection().ids.toArray(),
+    },
+    {
+      name: 'the items this client hides',
+      hold: (doc: InstanceDocument) => {
+        doc.setLocallyHidden('a', true);
+        doc.setLocallyHidden('b', true);
+      },
+      held: (doc: InstanceDocument) => [...doc.listHidden()],
+    },
+  ])(
+    'keeps $name through a clear of the layer over the Store in a part of an operation of the instance',
+    ({ hold, held }) => {
+      const { store, document } = layerOverStore();
+      hold(document);
+      const told: unknown[] = [];
+      document.subscribe((change) => {
+        if (change.selection || change.uiStateChanged) told.push(change);
+      });
+      const operationId = store.newOperationId();
+      const ownPart = (more: boolean, fn: () => void) =>
+        document.transact(fn, 'local', { operationId, hasMoreParts: more });
+      ownPart(true, () => document.clear());
+      expect(held(document)).toEqual(['a', 'b']);
+      ownPart(true, () => {
+        document.createLayer(layer('L'));
+        document.createFeature(point('a'));
+      });
+      expect(held(document)).toEqual(['a', 'b']);
+      expect(told).toEqual([]);
+      ownPart(false, () => {});
+      expect(held(document)).toEqual(['a']);
+    },
+  );
 });
 
 describe('a deletion written in parts to the Store without reset', () => {
@@ -241,19 +284,79 @@ describe('an operation that does not end', () => {
     expect(draw.selection.get().ids.toArray()).toEqual(['a']);
   });
 
-  it('ends at the first part of a replacement of another operation written in parts', () => {
+  it('ends at a replacement of another operation written in parts, which lets go at its end', () => {
     const { store, draw } = instance(['a', 'b', 'c'].map(point));
     draw.hidden.addMany(['a', 'b', 'c']);
     const left = store.newOperationId();
     part(store, left, true, () => store.clear());
     expect(draw.hidden.list().toArray()).toEqual(['a', 'b', 'c']);
-    // The operation left open wrote nothing again: what it took out is let go of as it ends,
-    // before the replacement after it writes `a` and `b` anew
+    // The operation left open wrote nothing again; the replacement after it writes `a` and `b`
     const next = store.newOperationId();
     part(store, next, true, () => store.clear());
-    expect(draw.hidden.list().toArray()).toEqual([]);
+    expect(draw.hidden.list().toArray()).toEqual(['a', 'b', 'c']);
     part(store, next, false, () => writeAgain(store, [point('a'), point('b')]));
-    expect(draw.hidden.list().toArray()).toEqual([]);
+    expect(draw.hidden.list().toArray()).toEqual(['a', 'b']);
+  });
+
+  it('lets go of a selected feature whose ID comes back as another row', () => {
+    const { store, draw, document } = instance(['a', 'b', 'c'].map(point));
+    draw.selection.set('feature', ['a', 'b', 'c']);
+    const left = store.newOperationId();
+    part(store, left, true, () => store.clear());
+    // The operation left open ends here: the rows it took out never come back, and `a` and `b`
+    // are written as new rows
+    const next = store.newOperationId();
+    part(store, next, true, () => store.clear());
+    part(store, next, false, () => writeAgain(store, [point('a'), point('b')]));
+    // The selection lists the IDs of the rows it holds, and no other (a row given the reference
+    // of a row taken out may be held again as the row of its ID)
+    const { ids } = draw.selection.get();
+    const rows = document.rowsOfFeatureSet(ids);
+    const tables = document.getTables();
+    expect(ids.toArray()).toEqual(Array.from(rows, (ref) => tables.getRowId(ref)));
+    expect(ids.has('c')).toBe(false);
+  });
+
+  describe.each(KINDS.slice(1))('$name', ({ hold, held }) => {
+    it('keeps what an operation left open wrote again and a replacement in parts after it writes again', () => {
+      const { store, draw } = instance(['a', 'b', 'c'].map(point));
+      hold(draw, ['a', 'b', 'c']);
+      const left = store.newOperationId();
+      part(store, left, true, () => store.clear());
+      part(store, left, true, () => writeAgain(store, [point('a'), point('b')]));
+      const next = store.newOperationId();
+      part(store, next, true, () => store.clear());
+      expect(held(draw)).toEqual(['a', 'b', 'c']);
+      part(store, next, false, () => writeAgain(store, [point('a'), point('b')]));
+      expect(held(draw)).toEqual(['a', 'b']);
+    });
+  });
+
+  it('keeps the selection without telling a change in the first part of a replacement after an operation left open', () => {
+    const { store, draw } = instance(['a', 'b', 'c'].map(point));
+    draw.selection.set('feature', ['a', 'b', 'c']);
+    const left = store.newOperationId();
+    part(store, left, true, () => store.clear());
+    part(store, left, true, () => writeAgain(store, [point('a'), point('b')]));
+    const told = vi.fn();
+    draw.on('selection.changed', told);
+    const next = store.newOperationId();
+    part(store, next, true, () => store.clear());
+    expect(told).not.toHaveBeenCalled();
+    expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('ends when the instance is destroyed', () => {
+    const { store, draw, document } = instance();
+    draw.hidden.addMany(['a', 'b']);
+    const left = store.newOperationId();
+    part(store, left, true, () => store.clear());
+    part(store, left, true, () => writeAgain(store, [point('a'), point('b')]));
+    draw.destroy();
+    // No longer marked: what a later part deletes leaves at once (the layer over the Store still
+    // follows the Store; the instance no longer reads it)
+    part(store, left, true, () => rowWrites(store).deleteFeature('b'));
+    expect([...document.listHidden()]).toEqual(['a']);
   });
 
   it('ends when the instance is destroyed (its open operations released)', () => {
@@ -291,4 +394,77 @@ describe('an operation that does not end', () => {
     document.transact(() => {}, 'local', { operationId: own });
     expect([...document.listHidden()]).toEqual(['b']);
   });
+});
+
+describe('another write between the parts of a replacement', () => {
+  it.each([
+    {
+      name: 'a deletion of the instance',
+      between: (draw: Draw) => draw.features.delete('c'),
+      kept: ['a', 'b'],
+      told: 0,
+    },
+    {
+      name: 'a deletion written to the Store directly in a transaction of its own',
+      between: (_draw: Draw, store: Store) =>
+        store.transact(() => rowWrites(store).deleteFeature('c'), 'remote'),
+      kept: ['a', 'b'],
+      told: 0,
+    },
+    {
+      name: 'an item this client hides',
+      between: (draw: Draw) => draw.hidden.add('c'),
+      kept: ['a', 'b'],
+      told: 0,
+    },
+    {
+      name: 'a deletion of the instance written as an operation of its own',
+      between: async (draw: Draw) => {
+        await draw.features.deleteMany(['c']);
+      },
+      kept: ['a', 'b'],
+      told: 0,
+    },
+    {
+      name: 'a part of the replacement that hides another feature',
+      between: (_draw: Draw, store: Store, operationId: number) =>
+        part(store, operationId, true, () =>
+          rowWrites(store).updateFeature('c', { visible: false }),
+        ),
+      kept: ['a', 'b'],
+      told: 0,
+    },
+    {
+      name: 'a feature added to the selection',
+      between: (draw: Draw) => draw.selection.add(['c']),
+      kept: ['a', 'b', 'c'],
+      told: 1,
+    },
+    {
+      name: 'a feature taken out of the selection before it is written back',
+      between: (draw: Draw) => draw.selection.remove(['b']),
+      kept: ['a'],
+      told: 1,
+    },
+  ])(
+    'keeps the selection the replacement writes back through $name',
+    async ({ between, kept, told }) => {
+      const { store, draw } = instance(['a', 'b', 'c'].map(point));
+      draw.selection.set('feature', ['a', 'b']);
+      const changes = vi.fn();
+      draw.on('selection.changed', changes);
+      const operationId = store.newOperationId();
+      part(store, operationId, true, () => {
+        store.clear();
+        writeAgain(store, [point('c')]);
+      });
+      const written = between(draw, store, operationId);
+      await vi.runAllTimersAsync();
+      await written;
+      expect(changes).toHaveBeenCalledTimes(told);
+      part(store, operationId, false, () => writeAgain(store, [point('a'), point('b')]));
+      expect(draw.selection.get().ids.toArray()).toEqual(kept);
+      expect(changes).toHaveBeenCalledTimes(told);
+    },
+  );
 });

@@ -8,6 +8,8 @@
  * - `clear` clears the document as the `clear` of the Store does, told as one change with `reset`;
  *   the features the layer keeps made are let go of, so that a feature written again with its ID
  *   in the same transaction is read with its new values, and one not written again is not read
+ * - `clear` drops what the writes before it in the same transaction made in the change being
+ *   built, which tells only what was there before the transaction as taken out
  * - `clear` writes nothing while read-only
  * - `createLayer` creates the layer with the number of values of its positions and the meaning of
  *   the third value given, and with 2 values when none is given
@@ -87,6 +89,26 @@ describe('the clear of the layer over the Store', () => {
     expect(access.getFeature('a')?.properties).toEqual({ n: 10 });
     expect(access.getFeature('b')).toBeUndefined();
     expect(access.listFeatures().map((feature) => feature.id)).toEqual(['a']);
+  });
+
+  it('tells no write made before it in the same transaction', () => {
+    const { access } = document();
+    const told: StoreChange[] = [];
+    access.subscribe((change) => told.push(change));
+    access.transact(() => {
+      access.createFeature(point('x', {}));
+      access.updateFeature('a', { properties: { n: 5 } });
+      access.clear();
+      access.createLayer(layer('L'));
+      access.createFeature(point('a', { n: 10 }));
+    });
+    expect(told).toHaveLength(1);
+    const [change] = told;
+    expect(change.reset).toBe(true);
+    expect(change.features?.created?.map((feature) => feature.id)).toEqual(['a']);
+    expect(change.features?.updated ?? []).toEqual([]);
+    expect(change.layers?.created?.map((created) => created.id)).toEqual(['L']);
+    expect(access.getFeature('x')).toBeUndefined();
   });
 
   it('writes nothing while read-only', () => {

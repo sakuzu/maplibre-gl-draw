@@ -331,11 +331,18 @@ export function createNotify(
 
   /**
    * A change with `reset` ends the other operations (the Store takes one that was left open as
-   * ended then, and forgets the rows its clear took out): what they waited to let go of leaves
-   * the state of this client now, as at their end
+   * ended then). The IDs the parts of the instance deleted leave the state of this client now, as
+   * at their end. An operation that replaced the whole document is dropped without letting go of
+   * anything: the replacement lets go of every ID that names nothing, at once when it is not
+   * written in parts and at its end otherwise, and a row the new replacement takes out and writes
+   * back stays held until then
    */
   const endOthers = (operationId: number | undefined): void => {
-    for (const open of [...openOperations.keys()]) if (open !== operationId) endOperation(open);
+    for (const [other, open] of [...openOperations]) {
+      if (other === operationId) continue;
+      if (open.replaced) openOperations.delete(other);
+      else endOperation(other);
+    }
   };
 
   /**
@@ -756,6 +763,15 @@ export function createNotify(
     /** Adds what the writes did while the places of many rows waited to the change being built */
     appendDocument: (change: StoreChange): void =>
       appendChange(documentPending, change, documentFolds),
+    /**
+     * Drops what the writes of the instance made in the change being built: a clear takes out what
+     * they wrote, and its change (with `reset`) tells what was there before the transaction
+     */
+    dropDocument: (): void => {
+      releaseTokensOf(documentPending);
+      documentPending = {};
+      documentFolds = newFolds();
+    },
     /** Notes a feature a write put in another place, in the change being built */
     noteMovedInDocument: (id: string, ref: number): void =>
       noteMoved(notesFor(documentPending), id, ref),

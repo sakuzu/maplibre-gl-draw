@@ -222,10 +222,34 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
   };
 
   /**
-   * The set of features without the IDs `leaves` says leave it, in its order, read from its rows
-   * (the set itself when none leaves it and its rows are all there)
+   * A set of rows this layer made with the references `keeps` keeps (see `RowIdSet.refsKept`): a
+   * row deleted since it was given is kept, with the ID it copied, until its ID leaves or another
+   * row has it, so that a row a clear took out and its operation writes back stays in it. The set
+   * itself when every one is kept
+   */
+  const ownSetKept = (
+    from: RowIdSet,
+    keeps: (ref: number, there: boolean, id: () => string | undefined) => boolean,
+  ): IdSet => {
+    const refs = from.refsKept(keeps);
+    if (refs.length === from.count()) return from;
+    const set = featureSetOfRows(refs) as RowIdSet;
+    set.takeCopiesOf(from);
+    return set;
+  };
+
+  /**
+   * The set of features without the IDs `leaves` says leave it, in its order (the set itself when
+   * none leaves it). A set of rows this layer made keeps its rows deleted since it was given (see
+   * `ownSetKept`); another is read from its rows
    */
   const featureSetWithout = (ids: IdSet, leaves: (id: string) => boolean): IdSet => {
+    if (ids instanceof RowIdSet && ids.readsFrom(rowIds)) {
+      return ownSetKept(ids, (_ref, _there, idOf) => {
+        const id = idOf();
+        return id !== undefined && !leaves(id);
+      });
+    }
     const refs = rowsOfFeatureSet(ids);
     const kept = new Int32Array(refs.length);
     let count = 0;
@@ -238,9 +262,16 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     return featureSetOfRows(kept.slice(0, count));
   };
 
-  /** A set of IDs of a kind of the selection: of the rows of features, or of the IDs given */
-  const idSetOf = (type: SelectionType, ids: Iterable<string> | IdSet): IdSet =>
-    type === 'feature' ? featureSetOf(ids) : makeIdSet(isIdSet(ids) ? ids.iterate() : ids);
+  /**
+   * A set of IDs of a kind of the selection: of the rows of features, or of the IDs given. A set of
+   * rows this layer made keeps its rows deleted since it was given (see `ownSetKept`)
+   */
+  const idSetOf = (type: SelectionType, ids: Iterable<string> | IdSet): IdSet => {
+    if (type !== 'feature') return makeIdSet(isIdSet(ids) ? ids.iterate() : ids);
+    if (!(ids instanceof RowIdSet && ids.readsFrom(rowIds))) return featureSetOf(ids);
+    // Every row there: the set itself, read once
+    return ids.rowRefs().length === ids.count() ? ids : ownSetKept(ids, () => true);
+  };
 
   /** A set of IDs of a kind of the selection without the IDs `leaves` says leave it */
   const idSetWithoutOf = (
@@ -265,6 +296,7 @@ export function createRowSets(tables: FeatureTables, counts: WorkCounts | undefi
     featureSetWithRows,
     featureSetOf,
     featureSetWithout,
+    ownSetKept,
   };
 }
 

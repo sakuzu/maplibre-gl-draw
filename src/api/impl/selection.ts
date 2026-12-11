@@ -108,6 +108,16 @@ export function createSelection(
     return [...ids.iterate()].filter((id) => isShown(store, type, id));
   };
 
+  /**
+   * The features selected, as the set of rows the layer made: it holds the rows deleted since it
+   * was given whose IDs may come back (a replacement written in parts writes them back), which a
+   * set made again of its IDs would lose. Null for a selection of another type or none
+   */
+  const heldFeatures = (selection: { type: SelectionType | null; ids: IdSet }): IdSet | null =>
+    selection.type === 'feature' && store.rowMembershipOf(selection.ids) !== null
+      ? selection.ids
+      : null;
+
   return {
     get: () => client.getSelection(),
 
@@ -156,6 +166,14 @@ export function createSelection(
       const added: string[] = [];
       for (const id of iterateOf(shown)) if (!current.ids.has(id)) added.push(id);
       if (added.length === 0) return false;
+      const held = heldFeatures(current);
+      if (held) {
+        client.setSelection(
+          'feature',
+          store.featureSetWithRows(held, store.rowsOfFeatureSet(store.featureSetOf(added))),
+        );
+        return true;
+      }
       const all = (function* () {
         yield* current.ids.iterate();
         yield* added;
@@ -170,6 +188,21 @@ export function createSelection(
       const removed = new Set<string>();
       for (const id of given.iterate()) if (current.ids.has(id)) removed.add(id);
       if (removed.size === 0) return false;
+      const held = heldFeatures(current);
+      const own = held ? store.rowsOfOwnFeatureSet(held) : undefined;
+      if (held && own) {
+        // The rows of the IDs removed: those there, and those deleted since, by the IDs copied
+        const out = [...store.rowsOfFeatureSet(store.featureSetOf(removed))];
+        own.copied.forEach((id, i) => {
+          if (removed.has(id)) out.push(own.copiedRefs[i]);
+        });
+        const left = store.featureSetWithoutRows(
+          held,
+          store.featureSetOfRows(Int32Array.from(out)),
+        );
+        client.setSelection(left.count() > 0 ? 'feature' : null, left);
+        return true;
+      }
       const kept = (function* () {
         for (const id of current.ids.iterate()) if (!removed.has(id)) yield id;
       })();

@@ -266,6 +266,37 @@ export class RowIdSet implements IdSet {
   }
 
   /**
+   * The references the set was made with that `keeps` keeps, in its order, each given with whether
+   * its row is there and its ID (read only when asked for). A row deleted since the set was given (its ID copied) is given as
+   * not there while no other row has its ID: it may come back with its reference (a clear keeps the
+   * references of the rows of its operation until the operation ends). One whose ID another row has
+   * now never comes back, and is left out. A set made of the references takes the IDs this one
+   * copied (`takeCopiesOf`). Those of the set as they are when every one is kept (not to be written)
+   */
+  refsKept(
+    keeps: (ref: number, there: boolean, id: () => string | undefined) => boolean,
+  ): Int32Array {
+    const refs = this.#refs;
+    const out = new Int32Array(refs.length);
+    let count = 0;
+    for (let i = 0; i < refs.length; i++) {
+      const ref = refs[i];
+      const copied = this.#copied.get(ref);
+      let kept: boolean;
+      if (copied === undefined) {
+        kept = keeps(ref, true, () => this.#rows.getRowId(ref));
+      } else if (this.#isBack(ref)) {
+        kept = keeps(ref, true, () => copied);
+      } else {
+        // Away while no other row has its ID: it may come back with its reference
+        kept = this.#rows.getRowRef(copied) === undefined && keeps(ref, false, () => copied);
+      }
+      if (kept) out[count++] = ref;
+    }
+    return count === refs.length ? refs : out.slice(0, count);
+  }
+
+  /**
    * Takes the IDs another set copied of its rows deleted, for the references this set holds: so
    * that a set made of references of another (`refsWithout`) holds a row of them as that one does,
    * a row brought back again and a reference taken by another feature never

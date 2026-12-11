@@ -693,12 +693,14 @@ export function createDocumentWrites(
 
   /**
    * Clears the whole document (the `clear` of the Store). What the layer keeps of the document
-   * before it goes with it: the features kept made, the keys of the ends, and what the writes of
-   * the layer marked (the rows, the layers and the groups they wrote are gone, and what the clear
-   * took out is read from the change of the Store, as one written there directly)
+   * before it goes with it: the features kept made, the keys of the ends, what the writes of the
+   * layer marked, and what they made in the change being built (the rows, the layers and the
+   * groups they wrote are gone, and what the clear took out is read from the change of the Store,
+   * as one written there directly)
    */
   const clearNow = (): void => {
     writePendingPlaces();
+    notify.dropDocument();
     storeEntry.clear();
     cache.forgetAll();
     placesWritten();
