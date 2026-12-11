@@ -95,6 +95,8 @@ import {
   FRAME_MOTION_GLSL,
   FrameKeys,
   FrameMotion,
+  type FramesMade,
+  framesFresh,
   movedFrameBoxes,
 } from './bulk-frames-motion.js';
 import { SelectedRows } from './bulk-selection.js';
@@ -105,7 +107,9 @@ const FRAMES_PART = 'frames';
 
 /**
  * The floats of the instance of a row: its box from the origin of its group, its row, its marker,
- * and its kind (bit 0: a row of one position; bit 1: its box is taken from the second origin)
+ * and its kind (bit 0: a row of one position; bit 1: its box is taken from the second origin; bit
+ * 2: the byte of its state waits for its chunk built again, `table-written-rows.ts`: its box is
+ * the box it was written with, and the set its byte still names is not read)
  */
 const FLOATS_PER_ROW = 8;
 const STRIDE = FLOATS_PER_ROW * 4;
@@ -210,13 +214,8 @@ export interface BulkFramesView {
   readonly ghosts?: boolean;
 }
 
-/** The instances of the framed rows of a group */
-interface GroupFrames {
-  readonly revision: string;
-  /** The writes of styles they were made after (null: made from no style) */
-  readonly styleWrites: number | null;
-  /** The writes of attributes they were made after (null: made from no attribute) */
-  readonly valueWrites: number | null;
+/** The instances of the framed rows of a group, and what they were made from */
+interface GroupFrames extends FramesMade {
   readonly buffer: WebGLBuffer | null;
   readonly vao: WebGLVertexArrayObject | null;
   readonly origin: [number, number];
@@ -286,6 +285,7 @@ export function buildFrameInstances(
   group: RowGroup,
   rows: BulkFrameRows,
   drawnAtOnce: (row: number) => boolean,
+  waiting?: ReadonlyMap<number, number>,
 ): {
   data: Float32Array;
   origin: [number, number];
@@ -320,11 +320,11 @@ export function buildFrameInstances(
     }
     if (!origin) origin = [Math.fround(box[0]), Math.fround(box[1])];
     let from = origin;
-    let kind = 0;
+    let kind = waiting?.has(row) ? 4 : 0;
     if (Math.abs(box[0] - origin[0]) > 180) {
       second ??= [Math.fround(box[0]), Math.fround(box[1])];
       from = second;
-      kind = 2;
+      kind += 2;
     }
     const at = count * FLOATS_PER_ROW;
     values[at] = box[0] - from[0];
@@ -633,21 +633,15 @@ export class BulkFramesRenderer {
 
   /** The instances of a group (made again when the rows changed, or what they were made from) */
   private framesOf(entry: DrawnRowGroup, rows: BulkFrameRows): GroupFrames | null {
-    const { key: revision, styles: styleWrites, values: valueWrites } = this.keys.of(rows, entry);
+    const key = this.keys.of(rows, entry);
     const known = this.frames.get(entry.group);
-    if (
-      known &&
-      known.revision === revision &&
-      (known.styleWrites === null || known.styleWrites === styleWrites) &&
-      (known.valueWrites === null || known.valueWrites === valueWrites)
-    ) {
-      return known;
-    }
+    if (known && framesFresh(known, key, entry)) return known;
     if (known) {
       this.release(known);
       this.frames.delete(entry.group);
     }
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const { waiting } = entry;
+    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row), waiting);
     this.instancesBuilt += built.count;
     const gl = this.gl;
     let buffer: WebGLBuffer | null = null;
@@ -677,9 +671,11 @@ export class BulkFramesRenderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
     }
     const frames: GroupFrames = {
-      revision,
-      styleWrites: built.readsStyles ? styleWrites : null,
-      valueWrites: built.readsValues ? valueWrites : null,
+      revision: key.key,
+      styleWrites: built.readsStyles ? key.styles : null,
+      valueWrites: built.readsValues ? key.values : null,
+      waiting,
+      waits: waiting?.changes ?? 0,
       buffer,
       vao,
       origin: built.origin,
@@ -767,7 +763,8 @@ ${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${
 // The box of the row from the origin of its group: west, south, east, north
 layout(location = 0) in vec4 a_bounds;
 // x: the row in its group; y and z: the half extent of the marker of a row of one position
-// (CSS px); w: its kind (bit 0: a row of one position; bit 1: its box is from the second origin)
+// (CSS px); w: its kind (bit 0: a row of one position; bit 1: its box is from the second origin;
+// bit 2: its byte waits, its set not read)
 layout(location = 1) in vec4 a_meta;
 
 uniform vec2 u_viewport;
@@ -864,15 +861,15 @@ void main() {
     v_dist = 0.0;
     v_distance = 0.0;
     v_ghost = 1.0;
-    bool second = a_meta.w > 1.5;
-    float point = second ? a_meta.w - 2.0 : a_meta.w;
+    bool second = mod(a_meta.w, 4.0) > 1.5;
+    float point = mod(a_meta.w, 2.0);
     v_point = point;
     g_origin_lat = second ? u_origins.y : u_origins.x;
     g_shift = second ? u_shifts.zw : u_shifts.xy;
     float halfWidth = u_width / 2.0;
     float expanded = halfWidth + 1.0;
     v_width = halfWidth;
-    uint state = readRowState(int(a_meta.x));
+    uint state = frameMotionState(readRowState(int(a_meta.x)), a_meta.w);
     v_color = u_color;
     if (u_sets > 0.5) {
         // The frame of a set: in the color of the number of the set of the row, none for no set

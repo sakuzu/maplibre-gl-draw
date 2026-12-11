@@ -54,7 +54,9 @@ import { type InverseRegion, inverseRegion, regionMeets } from '../sketch/drawn-
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import type { GroupCache, LayerCache, TableChunk } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
-import { TableWrittenRows } from './table-written-rows.js';
+import { TableWrittenRows, type WaitingOf, type WaitingRows } from './table-written-rows.js';
+
+export type { WaitingOf };
 
 /**
  * What the motion of the sets reads and writes of the drawing of the layers
@@ -410,7 +412,7 @@ export class TableMotion {
   }
 
   /** The rows of a group written that wait for their chunks, with their sets */
-  waitingIn(groupCache: GroupCache): ReadonlyMap<number, number> | undefined {
+  waitingIn(groupCache: GroupCache): WaitingRows | undefined {
     return this.writes.waitingIn(groupCache);
   }
 

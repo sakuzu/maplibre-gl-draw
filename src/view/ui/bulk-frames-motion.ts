@@ -27,6 +27,12 @@
  * moved on the CPU (the frame of all of the features selected, the boxes of the sets framed in a
  * color) move their corners with the built-in computation (`movedCorners`).
  *
+ * A row written whose byte waits for its chunk built again (`table-written-rows.ts`) still names
+ * its set, so that the GPU draws it from the shape its chunk holds, moved by the set, while its
+ * instance is made from the box it was written with: its instance says so (bit 2 of its kind), and
+ * the shader reads no set for it, so that its frame is not moved twice. The instances of a group
+ * are made again when a row of it starts or stops waiting (`framesFresh`).
+ *
  * @internal
  */
 
@@ -41,7 +47,9 @@ import {
   type RowGroupHandle,
 } from '../../store/built-in/drawn-rows.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
+import type { WaitingOf, WaitingRows } from '../layer/table-written-rows.js';
 import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
+import { ROW_STATE_MOTION_MASK } from '../renderers/row-state.js';
 import { movedFeatures } from '../sketch/drawn-inverse.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 
@@ -194,6 +202,37 @@ interface FrameKey {
 }
 
 /**
+ * What the instances of a group were made from: its key, the writes of styles and of attributes
+ * (null: made from none), and its rows whose bytes waited (`table-written-rows.ts`) with the count
+ * of their changes
+ *
+ * @internal
+ */
+export interface FramesMade {
+  readonly revision: string;
+  readonly styleWrites: number | null;
+  readonly valueWrites: number | null;
+  readonly waiting: WaitingRows | undefined;
+  readonly waits: number;
+}
+
+/**
+ * Whether the instances of a group are still those of its key and of its rows waiting: a row that
+ * starts or stops waiting makes them again, for the frame of a row waiting is not moved by its set
+ *
+ * @internal
+ */
+export function framesFresh(made: FramesMade, key: FrameKey, entry: WaitingOf): boolean {
+  return (
+    made.revision === key.key &&
+    (made.styleWrites === null || made.styleWrites === key.styles) &&
+    (made.valueWrites === null || made.valueWrites === key.values) &&
+    made.waiting === entry.waiting &&
+    made.waits === (entry.waiting?.changes ?? 0)
+  );
+}
+
+/**
  * The keys the instances of the frames of the groups are made from: the revision of each row group
  *
  * With the rows as placed, the key of a group changes with the shapes of its rows written (told by
@@ -291,6 +330,9 @@ export class FrameKeys {
  * frames: included after its globals (`g_corners`, `g_origin_lat`, `g_shift`), after
  * `ROW_STATE_MOTION_GLSL` and `ROW_MOTION_GLSL`
  *
+ * - `frameMotionState(state, kind)`: the state of a row, its set left out for a row whose byte
+ *   waits (bit 2 of its kind): its instance holds the box it was written with, where its set draws
+ *   the row from the shape its chunk still holds
  * - `frameMotionDrawn(state, second)`: whether the frame of a row is drawn in the draw of the
  *   group (`u_motion_pass` 0: every frame but those of the rows moved from the second origin; 1:
  *   only those)
@@ -303,6 +345,10 @@ export class FrameKeys {
  */
 export const FRAME_MOTION_GLSL = `
 uniform int u_motion_pass;
+
+uint frameMotionState(uint state, float kind) {
+    return kind > 3.5 ? state & ~${ROW_STATE_MOTION_MASK}u : state;
+}
 
 bool frameMotionDrawn(uint state, bool second) {
     int motionSet = rowStateMotion(state);

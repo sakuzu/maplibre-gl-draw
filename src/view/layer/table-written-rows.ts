@@ -19,7 +19,10 @@
  * motion of the set is kept for the drawing when its sketch goes, and the set is not taken by
  * another sketch (`TableWrittenRowsHost.keepSets`) until no row waiting names it. A row whose chunk
  * is out of the view (it is not built there) does not wait for it: the batches its chunk kept are
- * dropped, so that the chunk is built again with the row written before it is drawn again.
+ * dropped, so that the chunk is built again with the row written before it is drawn again. When
+ * the drawing of the rows goes (`dispose`: refreshed, its style swapped, its context lost), the rows
+ * waiting are forgotten and the sets they kept given back: the drawing made in its place packs the
+ * rows as written.
  *
  * The work is that of the rows written, and of the rows waiting of a group when one of its chunks
  * is swapped.
@@ -45,9 +48,37 @@ export interface TableWrittenRowsHost {
   keepSets(mask: number): void;
 }
 
+/**
+ * The rows of a group whose bytes wait, with the set each waits with, and a count that advances
+ * whenever a row starts or stops waiting (what is made from them is made again then)
+ */
+export interface WaitingRows extends ReadonlyMap<number, number> {
+  readonly changes: number;
+}
+
+/** The rows of a group drawn whose bytes wait (none for no row), as a group drawn gives them */
+export interface WaitingOf {
+  readonly waiting?: WaitingRows;
+}
+
+/** The rows of a group whose bytes wait, counting their changes */
+class Waiting extends Map<number, number> implements WaitingRows {
+  changes = 0;
+
+  override set(row: number, set: number): this {
+    this.changes++;
+    return super.set(row, set);
+  }
+
+  override delete(row: number): boolean {
+    this.changes++;
+    return super.delete(row);
+  }
+}
+
 export class TableWrittenRows {
   /** The rows whose bytes wait, by the group drawn they are in, with the set each waits with */
-  private readonly waiting = new Map<GroupCache, Map<number, number>>();
+  private readonly waiting = new Map<GroupCache, Waiting>();
   /** The number of the rows waiting with each set (by the number of the set) */
   private readonly counts = new Array<number>(MOTION_SETS + 1).fill(0);
   /** The sets the rows waiting name (bit s for set s) */
@@ -61,8 +92,20 @@ export class TableWrittenRows {
   }
 
   /** The rows of a group that wait, with the set each waits with (none for no row) */
-  waitingIn(groupCache: GroupCache): ReadonlyMap<number, number> | undefined {
+  waitingIn(groupCache: GroupCache): WaitingRows | undefined {
     return this.waiting.get(groupCache);
+  }
+
+  /**
+   * Forgets every row waiting, and gives back the sets they kept (the drawing of the rows goes:
+   * the one made in its place packs the rows as they are written)
+   */
+  dispose(): void {
+    this.waiting.clear();
+    this.counts.fill(0);
+    if (this.named === 0) return;
+    this.named = 0;
+    this.host.keepSets(0);
   }
 
   /**
@@ -86,7 +129,7 @@ export class TableWrittenRows {
     }
     let rows = this.waiting.get(groupCache);
     if (!rows) {
-      rows = new Map();
+      rows = new Waiting();
       this.waiting.set(groupCache, rows);
     }
     if (rows.has(row)) return;
@@ -130,7 +173,7 @@ export class TableWrittenRows {
    *
    * @returns Whether a byte was written
    */
-  private release(groupCache: GroupCache, rows: Map<number, number>, bounds: BBox | null): boolean {
+  private release(groupCache: GroupCache, rows: Waiting, bounds: BBox | null): boolean {
     const rowState = this.host.rowState();
     let written = false;
     for (const [row, set] of rows) {

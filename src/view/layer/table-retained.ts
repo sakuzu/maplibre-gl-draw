@@ -162,7 +162,7 @@ import {
   surfaceFillStep,
 } from './table-collect.js';
 import { buildKindBatch, disposeKindBatch, drawKindBatch, type KindBatch } from './table-kinds.js';
-import { readerWith, TableMotion } from './table-motion.js';
+import { readerWith, TableMotion, type WaitingOf } from './table-motion.js';
 import {
   classifyRow,
   customRendererOf,
@@ -618,7 +618,7 @@ export class TableLayerRenderer {
     this.store = options.store;
     const reader = this.reader;
     this.lit = options.highlights ?? new RowHighlights(options.store, reader, undefined);
-    this.detach.push(this.lit.attach());
+    this.detach.push(this.lit.attach(), () => this.motion.writes.dispose());
     this.state = new TableRowState({
       gl: options.gl,
       ledger: options.ledger,
@@ -922,8 +922,7 @@ export class TableLayerRenderer {
     this.pendingCaches.clear();
     for (const cache of this.layers.values()) this.releaseLayer(cache);
     this.layers.clear();
-    for (const detach of this.detach) detach();
-    this.detach.length = 0;
+    for (const detach of this.detach.splice(0)) detach();
     this.written.clear();
     this.atOnce.clear();
     this.renderers = null;
@@ -954,6 +953,7 @@ export class TableLayerRenderer {
           generation: cache.generation + this.atOnceRevision,
           highlighted: this.lit.holds(groupCache.bytes),
           drawnAtOnce: (row) => this.drawnAtOnceIn(groupCache, row),
+          waiting: this.motion.waitingIn(groupCache),
         });
       }
     }
@@ -2391,7 +2391,7 @@ export class TableLayerRenderer {
  *
  * @internal
  */
-export interface DrawnRowGroup {
+export interface DrawnRowGroup extends WaitingOf {
   readonly layerId: string;
   readonly group: RowGroup;
   /** The texture of the state of its rows (null before it is made) */
