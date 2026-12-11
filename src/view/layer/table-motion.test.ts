@@ -350,3 +350,60 @@ describe('making the bytes of every row of a group again', () => {
     expect(Number.isFinite(without) && Number.isFinite(withSet)).toBe(true);
   });
 });
+
+describe('the rows a sketch without a set drew, once its write wrote them', () => {
+  /**
+   * The rows written in place when an extension takes a set over a layer of 3,000 points: on a
+   * fresh instance, or after a third drag of the select mode (sets 1 and 2 held elsewhere) moved
+   * the layer without a set, its write wrote every row and it was removed
+   */
+  function writtenAtPress(afterDrag: boolean): number {
+    const instance = createCountedInstance();
+    instances.push(instance);
+    const { draw, engine } = instance;
+    const ids = (draw.features.createMany(gridPoints(3_000)) ?? []).map((f) => f.id);
+    const layerIds = [draw.layers.list()[0].id];
+    draw.layers.create({ id: 'b', name: 'b' });
+    const others = (
+      draw.features.createMany(pointsAt(5, 5, 2).map((f) => ({ ...f, layerId: 'b' })) as never) ??
+      []
+    ).map((f) => (f as Feature).id);
+    settle(instance);
+    const sketches = engine.sketches;
+    const moveOf = (target: unknown, x: number) =>
+      ({
+        kind: 'transform',
+        target,
+        operation: { kind: 'translate', from: [0, 0], to: [x, 0] },
+      }) as never;
+    if (afterDrag) {
+      sketches.put({ id: `${DRAW_PROPERTY_PREFIX}1`, edit: moveOf([others[0]], 0.1) });
+      sketches.put({ id: `${DRAW_PROPERTY_PREFIX}2`, edit: moveOf([others[1]], 0.1) });
+      const third = `${DRAW_PROPERTY_PREFIX}3`;
+      sketches.put({ id: third, edit: moveOf({ layerIds }, 0.1) });
+      settle(instance);
+      expect([1, 2].map((set) => sketches.motionSets.holderOf(set))).not.toContain(third);
+      sketches.markBeingWritten(third);
+      draw.features.updateMany(
+        ids.map((id, i) => ({
+          id,
+          patch: { geometry: { type: 'Point', coordinates: [(i % 100) * 0.01 + 0.1, i * 1e-4] } },
+        })) as never,
+      );
+      settle(instance);
+      sketches.remove(third);
+      settle(instance);
+    }
+    const { stats } = rendererOf(instance);
+    const before = stats.rowsWrittenInPlace;
+    sketches.put({ id: 'extension', edit: moveOf({ layerIds }, 0.2) });
+    settle(instance);
+    expect(sketches.motionSets.holderOf(3)).toBe('extension');
+    return stats.rowsWrittenInPlace - before;
+  }
+
+  it('are written no shape when a set is taken over them later', () => {
+    expect(writtenAtPress(false)).toBe(0);
+    expect(writtenAtPress(true)).toBe(0);
+  });
+});

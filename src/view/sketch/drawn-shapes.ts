@@ -970,6 +970,28 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
      * apply to them)
      */
     const otherRows = new Set<number>();
+    /**
+     * The rows a sketch drew otherwise whose shapes the document wrote since, by their references:
+     * read when rows are next told (the sketches read the change after the rows are written)
+     */
+    const rewritten = new Set<number>();
+    const noteWritten = (_layerId: string, writes: readonly InPlaceRowWrite[]): void => {
+      if (otherRows.size === 0) return;
+      for (const { handle, what } of writes) {
+        if ((what & ROW_WRITE_GEOMETRY) !== 0 && otherRows.has(handle)) rewritten.add(handle);
+      }
+    };
+    let stopWritten: (() => void) | null = null;
+    /**
+     * Forgets the rows written since that no sketch draws otherwise any more (the write of the
+     * sketch that drew them wrote them): their chunks hold the shapes written. The work is that of
+     * the rows written
+     */
+    const forgetWritten = (): void => {
+      if (rewritten.size === 0) return;
+      for (const ref of rewritten) if (!drawnOtherwise(ref)) otherRows.delete(ref);
+      rewritten.clear();
+    };
     /** Both a shape and a set written */
     const SHAPE_AND_STATE = ROW_WRITE_GEOMETRY | ROW_WRITE_STATE;
     /**
@@ -1079,10 +1101,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         const stopWrites = reader.onRowsWritten(listener);
         rowListeners.add(listener);
         stopShapes ??= subscribe((targets, what, reshaped) => {
+          forgetWritten();
           tell(rowWritesOf(reader, targets, what, reshaped, whatOfRow));
           tellStates();
         });
         stopMoves ??= subscribeMoves((set) => {
+          forgetWritten();
           const writes = stackedWritesOf(reader, set);
           // Told with the shape a sketch draws them with, and no set
           for (const rows of writes.values()) {
@@ -1093,14 +1117,17 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
           }
           tell(writes);
         });
+        stopWritten ??= reader.onRowsWritten(noteWritten);
         return () => {
           stopWrites();
           rowListeners.delete(listener);
           if (rowListeners.size > 0) return;
           stopShapes?.();
           stopMoves?.();
+          stopWritten?.();
           stopShapes = null;
           stopMoves = null;
+          stopWritten = null;
         };
       },
       attachReceiver(receiver) {
@@ -1109,6 +1136,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
           swapped: (version) => {
             receiver.swapped(version);
             if (sketches.empty) return;
+            forgetWritten();
             tell(sketchedRowsOf(reader, version, whatOfRow));
             tellStates();
           },
