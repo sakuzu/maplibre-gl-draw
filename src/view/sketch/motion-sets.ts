@@ -118,6 +118,11 @@ export class MotionSets {
     this.#generation++;
   }
 
+  /** The sets the drawing keeps (bit s for set s; `keep`) */
+  get kept(): number {
+    return this.#kept;
+  }
+
   /**
    * The sets the drawing still draws rows with (bit s for set s): none of them is given to a sketch
    * added until it is no longer kept

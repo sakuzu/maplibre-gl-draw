@@ -30,8 +30,13 @@
  * A row written whose byte waits for its chunk built again (`table-written-rows.ts`) still names
  * its set, so that the GPU draws it from the shape its chunk holds, moved by the set, while its
  * instance is made from the box it was written with: its instance says so (bit 2 of its kind), and
- * the shader reads no set for it, so that its frame is not moved twice. The instances of a group
- * are made again when a row of it starts or stops waiting (`framesFresh`).
+ * the shader reads no set for it, so that its frame is not moved twice. A row waiting that the rows
+ * as placed still moved by a set when it was written (crossed: written by one sketch, moved by the
+ * set of another) is drawn from where it was before the write, moved by its set: its instance keeps
+ * the box it had before the write (taken from the instances made before, `waitedRows`), without the
+ * bit, so that its frame is moved by its set as the row is. The instances of a group are made again
+ * when a row of it starts or stops waiting (`framesFresh`). A set the drawing keeps for its rows
+ * waiting (`PlacedRows.keptSets`) keeps its motion when its sketch goes, as it does for the rows.
  *
  * @internal
  */
@@ -126,13 +131,15 @@ const CORNERS_AND_CENTER = 5;
  * row that keeps its shape moved so). The box of a frame is the box around the moved corners, and
  * a row of one position is framed at its moved point. Null when no row of the group is moved so
  * (and for a reader of the rows as drawn); otherwise what writes the box of a row to `out`, false
- * for a row not moved so
+ * for a row not moved so. A crossed row waiting (`waiting`) is framed by the box it had before
+ * its write (`WaitedRows.boxOf`)
  *
  * @internal
  */
 export function movedFrameBoxes(
   reader: DrawnRows,
   group: RowGroup,
+  waiting?: WaitedRows,
 ): ((row: number, out: Float64Array) => boolean) | null {
   const placed = placedOf(reader);
   if (!placed) return null;
@@ -154,7 +161,8 @@ export function movedFrameBoxes(
     moved.uniform.push(placed.keepsShapeOf(group, row) ? 1 : 0);
     count++;
   }
-  if (count === 0) return null;
+  const before = waiting ? (row: number, out: Float64Array) => waiting.boxOf(row, out) : null;
+  if (count === 0) return before;
   const at = new Map<number, number>();
   const boxes = new Float64Array(count * 4);
   let next = 0;
@@ -187,10 +195,76 @@ export function movedFrameBoxes(
     }
   }
   return (row, target) => {
+    if (before?.(row, target)) return true;
     const i = at.get(row);
     if (i === undefined) return false;
     target.set(boxes.subarray(i * 4, i * 4 + 4));
     return true;
+  };
+}
+
+/** The instances of a group made before, as they were uploaded */
+export interface FramesBefore {
+  readonly data: Float32Array;
+  readonly origin: readonly [number, number];
+  /** The second origin, of the rows more than 180 degrees of longitude away from the first */
+  readonly second: readonly [number, number];
+}
+
+/**
+ * The rows of a group whose bytes wait, as the instances of the frames are made from them
+ *
+ * @internal
+ */
+export interface WaitedRows {
+  /** Whether the frame of a row is drawn where it was written, its set not read (bit 2) */
+  has(row: number): boolean;
+  /**
+   * Writes the box a crossed row is framed by to `out`: the box it had before it was written
+   * (false when it is not crossed, or the instances before did not frame it)
+   */
+  boxOf(row: number, out: Float64Array): boolean;
+}
+
+/** The floats of an instance of a frame */
+const INSTANCE_FLOATS = 8;
+
+/**
+ * How the instances of a group frame its rows waiting (none for no row waiting): a row whose set no
+ * longer moves it as placed is framed where it was written, its set not read; a crossed row by the
+ * box its instance had in the instances made before (`before`), its set read, which is where its
+ * chunk still draws it before the write. Those instances were made before it was written, or
+ * since, while it waited, from that box. The work is that of the instances before, when a row of
+ * the group is crossed
+ *
+ * @internal
+ */
+export function waitedRows(
+  waiting: WaitingRows | undefined,
+  before: FramesBefore | undefined,
+): WaitedRows | undefined {
+  if (!waiting) return undefined;
+  const boxes = new Map<number, [number, number, number, number]>();
+  const data = before && waiting.crossed.size > 0 ? before.data : null;
+  for (let at = 0; data && at < data.length; at += INSTANCE_FLOATS) {
+    const row = data[at + 4];
+    if (!waiting.crossed.has(row)) continue;
+    const from =
+      data[at + 7] % 4 >= 2 ? (before as FramesBefore).second : (before as FramesBefore).origin;
+    boxes.set(row, [
+      from[0] + data[at],
+      from[1] + data[at + 1],
+      from[0] + data[at + 2],
+      from[1] + data[at + 3],
+    ]);
+  }
+  return {
+    has: (row) => waiting.has(row) && !waiting.crossed.has(row),
+    boxOf(row, out) {
+      const box = boxes.get(row);
+      if (box) out.set(box);
+      return box !== undefined;
+    },
   };
 }
 
@@ -427,6 +501,10 @@ export class FrameMotion {
   private readonly operations: Array<TransformOperation | null> = new Array(MOTION_SETS + 1).fill(
     null,
   );
+  /** The point the values of each set fall back to (`SetMotion.fallback`) */
+  private readonly fallbacks: Array<readonly [number, number]> = new Array(MOTION_SETS + 1).fill([
+    0, 0,
+  ]);
   private center: readonly [number, number] | null = null;
   private locations: MotionLocations | null = null;
   /** The revision of the values last written to the program (NaN: none) */
@@ -456,18 +534,24 @@ export class FrameMotion {
 
   /**
    * Writes the motions of the sets of the rows of a reader for the center of the camera of the
-   * draws to come (the program in use): every set that moves its rows is read
+   * draws to come (the program in use): every set that moves its rows is read, and a set the
+   * drawing keeps for its rows waiting keeps the motion it had when its sketch goes (the rows are
+   * drawn with it until they land)
    */
   begin(gl: WebGL2RenderingContext, reader: DrawnRows, center: readonly [number, number]): void {
     const placed = placedOf(reader);
     const moved = center[0] !== this.center?.[0] || center[1] !== this.center?.[1];
     this.center = center;
+    const kept = placed?.keptSets() ?? 0;
     for (let set = 1; set <= MOTION_SETS; set++) {
       const motion = placed?.setMotionOf(set) ?? null;
-      const operation = motion?.operation ?? null;
+      const keep = motion === null && ((kept >> set) & 1) !== 0;
+      const operation = keep ? this.operations[set] : (motion?.operation ?? null);
+      const fallback = keep ? this.fallbacks[set] : (motion?.fallback ?? center);
       if (operation !== this.operations[set] || (operation && moved)) {
-        this.values.writeSet(set, operation, center, motion?.fallback ?? center);
+        this.values.writeSet(set, operation, center, fallback);
         this.operations[set] = operation;
+        this.fallbacks[set] = fallback;
       }
     }
     this.sets = placed ? this.values.moving : 0;

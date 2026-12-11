@@ -95,9 +95,12 @@ import {
   FRAME_MOTION_GLSL,
   FrameKeys,
   FrameMotion,
+  type FramesBefore,
   type FramesMade,
   framesFresh,
   movedFrameBoxes,
+  type WaitedRows,
+  waitedRows,
 } from './bulk-frames-motion.js';
 import { SelectedRows } from './bulk-selection.js';
 import { SET_COLORS_GLSL, type SetColors, SetColorsTexture } from './set-colors.js';
@@ -109,7 +112,8 @@ const FRAMES_PART = 'frames';
  * The floats of the instance of a row: its box from the origin of its group, its row, its marker,
  * and its kind (bit 0: a row of one position; bit 1: its box is taken from the second origin; bit
  * 2: the byte of its state waits for its chunk built again, `table-written-rows.ts`: its box is
- * the box it was written with, and the set its byte still names is not read)
+ * the box it was written with, and the set its byte still names is not read; a crossed row waiting
+ * keeps the box it had before the write, its set read, without the bit: `waitedRows`)
  */
 const FLOATS_PER_ROW = 8;
 const STRIDE = FLOATS_PER_ROW * 4;
@@ -215,12 +219,9 @@ export interface BulkFramesView {
 }
 
 /** The instances of the framed rows of a group, and what they were made from */
-interface GroupFrames extends FramesMade {
+interface GroupFrames extends FramesMade, FramesBefore {
   readonly buffer: WebGLBuffer | null;
   readonly vao: WebGLVertexArrayObject | null;
-  readonly origin: [number, number];
-  /** The second origin, of the rows more than 180 degrees of longitude away from the first */
-  readonly second: [number, number];
   readonly count: number;
   /** The longest side of the box of a row framed, in Mercator units */
   readonly longest: number;
@@ -277,6 +278,7 @@ const UNIFORMS: readonly UniformName[] = [
  * sides of the antimeridian) is taken from a second origin, its own box, so that no offset of a
  * row holds the whole turn of the world, which Float32 holds to about a pixel only
  *
+ * @param waiting - How its rows whose bytes wait are framed (`waitedRows`)
  * @returns The data, the two origins and the number of rows framed, and whether a style (the
  *   extent of a marker) and an attribute (the radius of a Circle) were read
  * @internal
@@ -285,7 +287,7 @@ export function buildFrameInstances(
   group: RowGroup,
   rows: BulkFrameRows,
   drawnAtOnce: (row: number) => boolean,
-  waiting?: ReadonlyMap<number, number>,
+  waiting?: WaitedRows,
 ): {
   data: Float32Array;
   origin: [number, number];
@@ -307,7 +309,7 @@ export function buildFrameInstances(
   let readsValues = false;
   /** The extents of the markers by type and style, made once per group */
   const extents = new Map<string, PointHalf>();
-  const moved = movedFrameBoxes(reader, group);
+  const moved = movedFrameBoxes(reader, group, waiting);
   for (let row = 0; row < n; row++) {
     if (!reader.hasGeometry(group, row)) continue;
     const type = reader.typeOf(group, row);
@@ -640,8 +642,8 @@ export class BulkFramesRenderer {
       this.release(known);
       this.frames.delete(entry.group);
     }
-    const { waiting } = entry;
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row), waiting);
+    const waited = waitedRows(entry.waiting, known);
+    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row), waited);
     this.instancesBuilt += built.count;
     const gl = this.gl;
     let buffer: WebGLBuffer | null = null;
@@ -674,8 +676,9 @@ export class BulkFramesRenderer {
       revision: key.key,
       styleWrites: built.readsStyles ? key.styles : null,
       valueWrites: built.readsValues ? key.values : null,
-      waiting,
-      waits: waiting?.changes ?? 0,
+      waiting: entry.waiting,
+      waits: entry.waiting?.changes ?? 0,
+      data: built.data,
       buffer,
       vao,
       origin: built.origin,

@@ -14,6 +14,14 @@
  * the frame that draws the new chunk. A row that goes to the delta keeps its set where it is read
  * now: the delta draws it with the byte of now, and its copy here is hidden when it does.
  *
+ * A row waiting is drawn from the shape its chunk held before the write, moved by the set it waits
+ * with. When the row as placed is no longer moved after the write (the write of the sketch that
+ * held its set), that is where it was written. When it is still moved by a set (crossed: written by
+ * one sketch, moved by the set of another, as under a drag started again while the write of the
+ * one before arrives), it is not: it is drawn from where it was before the write, moved by its
+ * set. Such a row is marked (`WaitingRows.crossed`), so that what is drawn of it elsewhere (its GPU
+ * frame) is drawn from where it was before the write too.
+ *
  * While a row waits, its set is its own: every other write of its byte keeps the set it waits with
  * (`waitingSet`: the bytes of its group made again, the bytes told when the sketch goes), the
  * motion of the set is kept for the drawing when its sketch goes, and the set is not taken by
@@ -46,6 +54,8 @@ export interface TableWrittenRowsHost {
   meets(groupCache: GroupCache, chunk: TableChunk, bounds: BBox): boolean;
   /** The sets the rows waiting name changed (bit s for set s): they are kept from other sketches */
   keepSets(mask: number): void;
+  /** Whether the row of a group as placed is moved by a set (written by a sketch it is not) */
+  moves(groupCache: GroupCache, row: number): boolean;
 }
 
 /**
@@ -54,6 +64,11 @@ export interface TableWrittenRowsHost {
  */
 export interface WaitingRows extends ReadonlyMap<number, number> {
   readonly changes: number;
+  /**
+   * The rows waiting that the rows as placed still moved by a set when they were written: drawn
+   * from where they were before the write, moved by their sets
+   */
+  readonly crossed: ReadonlySet<number>;
 }
 
 /** The rows of a group drawn whose bytes wait (none for no row), as a group drawn gives them */
@@ -64,6 +79,7 @@ export interface WaitingOf {
 /** The rows of a group whose bytes wait, counting their changes */
 class Waiting extends Map<number, number> implements WaitingRows {
   changes = 0;
+  readonly crossed = new Set<number>();
 
   override set(row: number, set: number): this {
     this.changes++;
@@ -72,6 +88,7 @@ class Waiting extends Map<number, number> implements WaitingRows {
 
   override delete(row: number): boolean {
     this.changes++;
+    this.crossed.delete(row);
     return super.delete(row);
   }
 }
@@ -134,6 +151,7 @@ export class TableWrittenRows {
     }
     if (rows.has(row)) return;
     const set = (groupCache.bytes[row] & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
+    if (this.host.moves(groupCache, row)) rows.crossed.add(row);
     rows.set(row, set);
     this.counted(set, 1);
   }
