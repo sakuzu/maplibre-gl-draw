@@ -540,7 +540,7 @@ describe('the largest part', () => {
       /**
        * The most rows read and objects made, as the Store counts them, in one task (with the
        * microtasks it runs), after the first: the first copies the items and starts the reading of
-       * the features, in proportion to them (6.10)
+       * the features, which grow with the document by design
        */
       const largest = async (size: number): Promise<number> => {
         const parts = instance();
