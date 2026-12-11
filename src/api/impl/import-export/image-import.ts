@@ -8,34 +8,36 @@
 import { drawProperties } from '../../../shared/properties.js';
 import { processImageFile } from '../../../shared/utils/image.js';
 import type { AutoNameGenerator } from '../../../shared/utils/name-generator.js';
-import type { DocumentAccess } from '../../../store/document-access.js';
-import type { Feature, FileData, LoadOptions, LoadResult } from '../../../store/types.js';
+import type { Feature, LoadOptions } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
-import type { PreparedLoad } from './types.js';
+import { keepsOfDocument } from './geojson-import.js';
+import { LAYER_DELETED, type LoadTally, type PreparedLoad } from './types.js';
 
 /**
- * Decodes an image file for a load that creates an Image feature; the writes are left to the
- * transaction of the caller
+ * Decodes an image file for a load that creates an Image feature: what is left is to write its
+ * items (see `PreparedLoad`), one file and one feature. The layer is decided when the head is
+ * written; the IDs and the automatic name are taken when the items are written, so that a load
+ * that fails before takes nothing. The feature written is selected at the end of the load
  *
- * @param beforeWrite - Runs first when the image is written, such as the deletion of a replace
+ * @param load - Whether the load replaces the document (it keeps what a GeoJSON keeps), and the
+ *   group the image goes into, created by the load (`LoadOptions.group`)
  */
 export async function prepareImage(
   file: File,
   options: LoadOptions,
   deps: {
-    store: DocumentAccess;
     autoNameGenerator: AutoNameGenerator;
     generateFeatureId: () => string;
     getCurrentLayerId: () => string;
   },
-  beforeWrite?: () => void,
+  load: { readonly replace?: boolean; readonly groupId?: string } = {},
 ): Promise<PreparedLoad> {
   const coordinate = options.coordinate;
   if (!coordinate) {
     throw new DrawError('invalidInput', 'Image files require coordinate option');
   }
 
-  const { store, autoNameGenerator, generateFeatureId, getCurrentLayerId } = deps;
+  const { autoNameGenerator, generateFeatureId, getCurrentLayerId } = deps;
   let processed: Awaited<ReturnType<typeof processImageFile>>;
   try {
     processed = await processImageFile(file);
@@ -46,49 +48,81 @@ export async function prepareImage(
     });
   }
 
-  // The IDs, the layer and the automatic name are taken when the image is written, so that a
-  // load that fails later takes nothing
-  const write = (): LoadResult => {
-    const fileId = generateFeatureId();
-    const fileData: FileData = {
-      id: fileId,
-      mimeType: processed.mimeType,
-      dataURL: processed.dataUrl,
-    };
-    const featureId = generateFeatureId();
-    const layerId =
-      options.layerId && store.getLayer(options.layerId) ? options.layerId : getCurrentLayerId();
-    const autoName = autoNameGenerator.generateName('Image');
-    const feature: Feature = {
-      groupId: undefined,
-      id: featureId,
-      type: 'Image',
-      geometry: { type: 'Point', coordinates: coordinate },
-      layerId,
-      properties: {
-        ...drawProperties({
-          imageFileId: fileId,
-          imageWidth: processed.width,
-          imageHeight: processed.height,
-          createdZoom: options.zoom ?? 1,
-        }),
-        ...(autoName !== undefined && { name: autoName }),
-      },
-      locked: false,
-      visible: true,
-      style: {},
-    };
+  const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [] };
+  /** The layer of the image, decided when the head is written */
+  let layerId = '';
+  /** The ID of the file of the image, taken when it is written */
+  let fileId: string | undefined;
 
-    beforeWrite?.();
-    store.createFile(fileData);
-    store.createFeature(feature);
-    store.setSelection('feature', [featureId]);
-
-    return {
-      format: 'image',
-      featureIds: [featureId],
-      replaced: false,
-    };
+  return {
+    format: 'image',
+    replace: load.replace === true,
+    tally,
+    keeps: keepsOfDocument,
+    head(document) {
+      layerId =
+        options.layerId && document.getLayer(options.layerId)
+          ? options.layerId
+          : getCurrentLayerId();
+    },
+    targetLayerId: () => layerId,
+    fileCount: 1,
+    writeFiles(document, writes) {
+      const id = generateFeatureId();
+      if (
+        writes.note(
+          document.createFile({ id, mimeType: processed.mimeType, dataURL: processed.dataUrl }),
+        )
+      ) {
+        fileId = id;
+      }
+      return 1;
+    },
+    groupCount: 0,
+    writeGroups: () => 0,
+    featureCount: 1,
+    writeFeatures(document, writes) {
+      if (!document.getLayer(layerId)) {
+        tally.skipped.push({ index: 0, reason: LAYER_DELETED });
+        return 1;
+      }
+      const featureId = generateFeatureId();
+      const autoName = autoNameGenerator.generateName('Image');
+      // The group of the load, when it is there in the layer of the image
+      const { groupId } = load;
+      const inGroup = groupId !== undefined && document.getGroup(groupId)?.layerId === layerId;
+      const feature: Feature = {
+        groupId: inGroup ? groupId : undefined,
+        id: featureId,
+        type: 'Image',
+        geometry: { type: 'Point', coordinates: coordinate },
+        layerId,
+        properties: {
+          ...drawProperties({
+            imageFileId: fileId ?? '',
+            imageWidth: processed.width,
+            imageHeight: processed.height,
+            createdZoom: options.zoom ?? 1,
+          }),
+          ...(autoName !== undefined && { name: autoName }),
+        },
+        locked: false,
+        visible: true,
+        style: {},
+      };
+      if (writes.note(document.createFeature(feature))) {
+        tally.featureIds.push(featureId);
+        tally.changedCount += 1;
+      }
+      return 1;
+    },
+    indexOf: () => 0,
+    failure: () => undefined,
+    end(document) {
+      const [featureId] = tally.featureIds;
+      if (featureId !== undefined && document.hasFeature(featureId)) {
+        document.setSelection('feature', [featureId]);
+      }
+    },
   };
-  return { write };
 }

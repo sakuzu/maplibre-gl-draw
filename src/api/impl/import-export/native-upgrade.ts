@@ -15,6 +15,7 @@
 import { DRAW_PROPERTY_NAMES, drawPropertyKey } from '../../../shared/properties.js';
 import { geometryFromCoordinates } from '../../../shared/utils/coordinates.js';
 import type { FeatureCoordinates } from '../../../store/types.js';
+import type { CheckSlices } from './check-slices.js';
 import { NATIVE_VERSION } from './constants.js';
 import { foldLegacyImageStyle } from './legacy-image-style.js';
 
@@ -69,7 +70,7 @@ function warnNewerMinor(version: unknown, known: string): void {
  * - a group gets the `layerId` of the layer whose items list it (or of its first member, and
  *   `''` when it has neither)
  */
-function upgradeFrom2(data: Json): Json {
+function upgradeFrom2(data: Json, upgraded?: unknown[]): Json {
   const layers = Array.isArray(data.layers)
     ? data.layers.map((layer: unknown) => {
         if (!isRecord(layer) || !('order' in layer) || 'items' in layer) return layer;
@@ -78,11 +79,8 @@ function upgradeFrom2(data: Json): Json {
       })
     : data.layers;
 
-  const features = Array.isArray(data.features)
-    ? data.features.map((feature: unknown) =>
-        isRecord(feature) ? upgradeFeature(feature) : feature,
-      )
-    : data.features;
+  const features =
+    upgraded ?? (Array.isArray(data.features) ? data.features.map(upgradeEntry) : data.features);
 
   const layerOfItem = new Map<string, string>();
   if (Array.isArray(layers)) {
@@ -117,6 +115,11 @@ function upgradeFrom2(data: Json): Json {
     : data.groups;
 
   return { ...data, version: '3.0.0', layers, groups, features };
+}
+
+/** An entry of the features of version 2 in the shape of version 3 (one that is not an object as it is) */
+function upgradeEntry(feature: unknown): unknown {
+  return isRecord(feature) ? upgradeFeature(feature) : feature;
 }
 
 /** A feature of version 2 in the shape of version 3 */
@@ -196,6 +199,37 @@ export function upgradeNativeData(data: unknown): unknown {
     warnNewerMinor(result.version, known.last);
     if (!known.step) break;
     result = known.step(result);
+  }
+  return result;
+}
+
+/**
+ * Upgrades native data as `upgradeNativeData` does, in the slices of the check of a load: the
+ * features of data of version 2 are brought to version 3 with a task given back between two
+ * slices
+ *
+ * @throws `DrawError` with the code `invalidState` once the instance is destroyed
+ */
+export async function upgradeNativeDataSliced(
+  data: unknown,
+  slices: CheckSlices,
+): Promise<unknown> {
+  if (!isRecord(data)) return data;
+  let result: Json = data;
+  for (let major = majorOf(result.version); major !== null; major = majorOf(result.version)) {
+    const known = NATIVE_MAJORS.get(major);
+    if (!known) break;
+    warnNewerMinor(result.version, known.last);
+    if (!known.step) break;
+    if (known.step === upgradeFrom2 && Array.isArray(result.features)) {
+      const features: unknown[] = [];
+      await slices.each(result.features as unknown[], (feature) => {
+        features.push(upgradeEntry(feature));
+      });
+      result = upgradeFrom2(result, features);
+    } else {
+      result = known.step(result);
+    }
   }
   return result;
 }

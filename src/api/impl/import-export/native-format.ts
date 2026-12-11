@@ -8,23 +8,27 @@
 import { getDrawProperty } from '../../../shared/properties.js';
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import { createOrderKeyBetween } from '../../../store/built-in/order-keys.js';
-import type { DocumentAccess, InstanceDocument } from '../../../store/document-access.js';
+import type {
+  CreatedPlace,
+  DocumentAccess,
+  InstanceDocument,
+} from '../../../store/document-access.js';
 import type {
   Data,
   DocumentFeature,
   ExportOptions,
   FileData,
   Layer,
-  LoadResult,
 } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, DocumentLayer } from '../../model.js';
+import { AT_ONCE, type CheckSlices } from './check-slices.js';
 import { NATIVE_VERSION } from './constants.js';
-import { upgradeNativeData } from './native-upgrade.js';
-import { validateNativeData } from './native-validation.js';
-import type { PreparedLoad } from './types.js';
+import { upgradeNativeDataSliced } from './native-upgrade.js';
+import { validateNativeDataSliced } from './native-validation.js';
+import { type KeptLayer, LAYER_DELETED, type LoadTally, type PreparedLoad } from './types.js';
 
-/** The layer that survives the replacement (it is updated in place when the data has it) */
+/** The layer a replacement keeps when the data does not have it */
 const DEFAULT_LAYER_ID = 'default-layer';
 
 /** A layer of the document: its fields, with the items it holds after its opacity */
@@ -95,29 +99,34 @@ export function exportNative(store: InstanceDocument, options?: ExportOptions): 
 }
 
 /**
- * Reads the native format for a load that replaces the existing data: everything is checked
- * here, and the writes are left to the transaction of the caller
+ * Reads the native format for a load that replaces the document: everything is checked here,
+ * in the slices given, and the keys of the order of the groups and the features are made, so
+ * that what is left is to write the items of the load (see `PreparedLoad`)
+ *
+ * The head writes the layers of the data, its stacking order and its metadata (a key the data
+ * does not have is gone with the clear); the files, the groups and the features are items of
+ * their own, the features written a batch at a time at their keys. The `default-layer` of the
+ * document is kept when the data does not have it, at the back of the stacking order.
+ *
+ * @param deps - The layer over the Store, and the slices the check is cut into (none when left
+ *   out)
  */
 export async function prepareNative(
   data: Data,
-  deps: { store: DocumentAccess },
+  deps: { store: DocumentAccess; slices?: CheckSlices },
 ): Promise<PreparedLoad> {
   const { store } = deps;
+  const slices = deps.slices ?? AT_ONCE;
 
-  // Validate before applying. Since store.transact does not roll back, if an exception
-  // is thrown on invalid data after the existing data has been cleared, the existing data
-  // is lost. Everything the steps below rely on (the shape of the layers, groups, features
-  // and files, the references between them, and the uniqueness of the ids) is checked
-  // before the destructive operation, so a problem throws while the existing data is
-  // still intact.
+  // Everything the writes rely on (the shape of the layers, groups, features and files, the
+  // references between them, and the uniqueness of the ids) is checked before anything is
+  // written, so a problem throws while the document is still intact
   const retainedLayerIds = new Set<string>();
   if (store.getLayer(DEFAULT_LAYER_ID)) retainedLayerIds.add(DEFAULT_LAYER_ID);
   // Data of an earlier major version is brought to the current one first
-  const upgraded = upgradeNativeData(data) as Data;
-  const { layers, layerOrder, groups, features, files, fileProblems } = await validateNativeData(
-    upgraded,
-    retainedLayerIds,
-  );
+  const upgraded = (await upgradeNativeDataSliced(data, slices)) as Data;
+  const { layers, layerOrder, groups, features, files, fileProblems } =
+    await validateNativeDataSliced(upgraded, retainedLayerIds, slices);
   // A file whose image cannot be imported refuses the whole load, as a malformed field does;
   // an image the browser cannot encode is refused as unsupportedFormat, the same as when an
   // image file is loaded
@@ -128,89 +137,147 @@ export async function prepareNative(
       problem.cause === undefined ? undefined : { cause: problem.cause },
     );
   }
-  const featureIds = features.map((f) => f.id);
-  // A kept layer the data does not list goes to the back, where it stays when the data does
-  // not mention it (every layer must be on the stacking order to be drawn)
-  const retainedUnlisted = [...retainedLayerIds].filter((id) => !layerOrder.includes(id));
+  const { groupPlaces, featureKeys } = await orderKeysOf(layers, groups, features, slices);
+  const hasDefaultLayer = layers.some((layer) => layer.id === DEFAULT_LAYER_ID);
+  const listed = new Set(layerOrder);
+  const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [] };
 
-  // The writes, in the transaction of the caller, which makes them one change
-  const write = (document: InstanceDocument): LoadResult => {
-    // 1. Clear the existing data
-    const existingFeatures = store.listFeatures();
-    for (const feature of existingFeatures) {
-      store.deleteFeature(feature.id);
-    }
-
-    const existingGroups = store.listGroups();
-    for (const group of existingGroups) {
-      store.deleteGroup(group.id);
-    }
-
-    const existingLayers = store.listLayers();
-    for (const layer of existingLayers) {
-      if (layer.id !== DEFAULT_LAYER_ID) {
-        store.deleteLayer(layer.id);
-      }
-    }
-
-    // The files belong to the features that were just removed, and the data brings its own
-    // (leaving them would also make a file id of the data collide)
-    for (const file of store.listFiles()) {
-      store.deleteFile(file.id);
-    }
-
-    // 2. Import the layers, with no item yet
-    for (const layer of layers) {
-      const { items: _items, ...fields } = layer;
-      if (store.getLayer(layer.id)) {
-        store.updateLayer(layer.id, fields);
-      } else {
-        store.createLayer(fields);
-      }
-    }
-
-    // 3. Import the groups and the features at the places the orders of the data give them
-    placeItems(document, layers, groups, features);
-
-    // 4. Import the files
-    for (const file of files) {
-      store.createFile(file);
-    }
-
-    // 5. Replace the whole stacking order. Entries that are not layers are replaced too, so
-    //    nothing of the previous document is left on it
-    store.setLayerOrder([...retainedUnlisted, ...layerOrder]);
-
-    // 6. Import the metadata
-    if (upgraded.metadata) {
-      store.setMetadata(upgraded.metadata);
-    }
-
-    return {
-      format: 'native',
-      featureIds,
-      replaced: true,
-    };
+  /** The IDs of the groups and the features, made when they are first asked for */
+  let itemIds: Set<string> | undefined;
+  const hasItem = (id: string): boolean => {
+    itemIds ??= new Set([...groups.map((g) => g.id), ...features.map((f) => f.id)]);
+    return itemIds.has(id);
   };
-  return { write };
+
+  return {
+    format: 'native',
+    replace: true,
+    tally,
+    brings: { layerIds: layers.map((layer) => layer.id), hasItem },
+    keeps(document) {
+      const kept = hasDefaultLayer ? undefined : document.getLayer(DEFAULT_LAYER_ID);
+      return { layers: kept ? [keptLayerOf(document, kept)] : [], files: [] };
+    },
+    head(document, writes) {
+      for (const layer of layers) {
+        const { items: _items, ...fields } = layer;
+        writes.note(
+          document.getLayer(layer.id)
+            ? document.updateLayer(layer.id, fields)
+            : document.createLayer(fields),
+        );
+      }
+      // The whole stacking order of the data, entries that are not layers included; a layer kept
+      // that the data does not list goes to the back, where it stays
+      const kept = document
+        .listLayers()
+        .map((layer) => layer.id)
+        .filter((id) => !listed.has(id));
+      writes.note(document.setLayerOrder([...kept, ...layerOrder]));
+      if (upgraded.metadata) writes.note(document.setMetadata(upgraded.metadata));
+    },
+    targetLayerId: () => undefined,
+    fileCount: files.length,
+    writeFiles(document, writes, from, count) {
+      for (let i = from; i < from + count; i++) writes.note(document.createFile(files[i]));
+      return count;
+    },
+    groupCount: groups.length,
+    writeGroups(document, writes, from, count) {
+      for (let i = from; i < from + count; i++) {
+        const { featureIds: _featureIds, ...fields } = groups[i];
+        const place = groupPlaces.get(fields.id) as { layerId: string; key: string };
+        // A layer deleted since the head was written takes no group
+        if (!document.getLayer(place.layerId)) continue;
+        writes.note(
+          document.placeGroup({ ...fields, layerId: place.layerId }, place.layerId, place.key),
+        );
+      }
+      return count;
+    },
+    featureCount: features.length,
+    writeFeatures(document, writes, from, count) {
+      const batch: DocumentFeature[] = [];
+      const places: CreatedPlace[] = [];
+      const layerThere = new Map<string, boolean>();
+      const groupThere = new Map<string, boolean>();
+      for (let i = from; i < from + count; i++) {
+        const feature = features[i];
+        let there = layerThere.get(feature.layerId);
+        if (there === undefined) {
+          there = document.getLayer(feature.layerId) !== undefined;
+          layerThere.set(feature.layerId, there);
+        }
+        if (!there) {
+          tally.skipped.push({ index: i, reason: LAYER_DELETED });
+          continue;
+        }
+        const { groupId } = feature;
+        if (groupId !== undefined) {
+          let inLayer = groupThere.get(groupId);
+          if (inLayer === undefined) {
+            inLayer = document.getGroup(groupId)?.layerId === feature.layerId;
+            groupThere.set(groupId, inLayer);
+          }
+          if (!inLayer) {
+            // A group deleted or moved to another layer since: the feature goes into its layer,
+            // at the front
+            batch.push({ ...feature, groupId: undefined });
+            places.push({ inFrontOf: groupId });
+            continue;
+          }
+        }
+        batch.push(feature);
+        places.push({ key: featureKeys[i] });
+      }
+      if (batch.length > 0 && writes.note(document.createFeaturesAt(batch, places))) {
+        for (const feature of batch) tally.featureIds.push(feature.id);
+        tally.changedCount += batch.length;
+      }
+      return count;
+    },
+    indexOf: (i) => i,
+    failure: () => undefined,
+    end() {},
+  };
+}
+
+/** A layer of the document with the values of its positions, as a replacement keeps it */
+export function keptLayerOf(document: InstanceDocument, layer: Layer): KeptLayer {
+  const tables = document.getTables();
+  const valuesPerPosition = tables.getValuesPerPosition(layer.id);
+  const thirdValue = tables.getThirdValue(layer.id);
+  return {
+    layer,
+    options: {
+      ...(valuesPerPosition !== undefined && { valuesPerPosition }),
+      ...(thirdValue !== undefined && valuesPerPosition === 3 && { thirdValue }),
+    },
+  };
 }
 
 /**
- * Creates the groups and the features of a document read at the places its orders give them:
- * the keys of the order are made from the orders of the document, from the back of each
- * container. The items of a layer are those its order lists, then the groups no layer lists and
- * the features in no group no order lists, in front of them in the order of the data; the
- * features of a group are those it lists, then the others that name it, in the order of the
- * data. The groups are created with their keys and no feature, then the features in the order of
- * the data, at their keys: one write per layer
+ * The keys of the order of the groups and the features of a document read, made from the orders
+ * of the document, from the back of each container, in the slices given. The items of a layer are
+ * those its order lists, then the groups no layer lists and the features in no group no order
+ * lists, in front of them in the order of the data; the features of a group are those it lists,
+ * then the others that name it, in the order of the data
+ *
+ * @returns The layer and the key of each group, and the key of each feature, by its index
  */
-function placeItems(
-  document: InstanceDocument,
+async function orderKeysOf(
   layers: readonly DocumentLayer[],
   groups: readonly DocumentGroup[],
   features: readonly DocumentFeature[],
-): void {
-  const featureById = new Map(features.map((feature) => [feature.id, feature]));
+  slices: CheckSlices,
+): Promise<{
+  groupPlaces: Map<string, { layerId: string; key: string }>;
+  featureKeys: string[];
+}> {
+  const featureAt = new Map<string, number>();
+  await slices.each(features, (feature, i) => {
+    featureAt.set(feature.id, i);
+  });
   const groupById = new Map(groups.map((group) => [group.id, group]));
   /** The key given last in each container */
   const lastKeys = new Map<string, string>();
@@ -219,50 +286,43 @@ function placeItems(
     lastKeys.set(container, key);
     return key;
   };
-  /** The layer and the key of each group */
   const groupPlaces = new Map<string, { layerId: string; key: string }>();
-  const featureKeys = new Map<string, string>();
+  const featureKeys: string[] = new Array(features.length);
   const placeGroupIn = (group: DocumentGroup, layerId: string): void => {
     if (!groupPlaces.has(group.id)) groupPlaces.set(group.id, { layerId, key: nextKey(layerId) });
   };
-  const placeFeatureIn = (feature: DocumentFeature, container: string): void => {
-    if (!featureKeys.has(feature.id)) featureKeys.set(feature.id, nextKey(container));
+  const placeFeatureIn = (i: number, container: string): void => {
+    if (featureKeys[i] === undefined) featureKeys[i] = nextKey(container);
   };
   // The items the orders of the layers list, from the back
   for (const layer of layers) {
-    for (const itemId of layer.items) {
+    await slices.each(layer.items, (itemId) => {
       const group = groupById.get(itemId);
       if (group) {
         placeGroupIn(group, layer.id);
-        continue;
+        return;
       }
-      const feature = featureById.get(itemId);
+      const i = featureAt.get(itemId);
+      const feature = i === undefined ? undefined : features[i];
       if (feature?.groupId === undefined && feature?.layerId === layer.id) {
-        placeFeatureIn(feature, layer.id);
+        placeFeatureIn(i as number, layer.id);
       }
-    }
+    });
   }
   // In front of them, the groups no layer lists, then the features in no group no order lists
   for (const group of groups) placeGroupIn(group, group.layerId);
-  for (const feature of features) {
-    if (feature.groupId === undefined) placeFeatureIn(feature, feature.layerId);
-  }
+  await slices.each(features, (feature, i) => {
+    if (feature.groupId === undefined) placeFeatureIn(i, feature.layerId);
+  });
   // The features of each group in its order, then the others that name it
   for (const group of groups) {
-    for (const id of group.featureIds) {
-      const feature = featureById.get(id);
-      if (feature?.groupId === group.id) placeFeatureIn(feature, group.id);
-    }
+    await slices.each(group.featureIds, (id) => {
+      const i = featureAt.get(id);
+      if (i !== undefined && features[i].groupId === group.id) placeFeatureIn(i, group.id);
+    });
   }
-  for (const feature of features) placeFeatureIn(feature, feature.groupId ?? feature.layerId);
-
-  for (const group of groups) {
-    const { featureIds: _featureIds, ...fields } = group;
-    const place = groupPlaces.get(group.id) as { layerId: string; key: string };
-    document.placeGroup({ ...fields, layerId: place.layerId }, place.layerId, place.key);
-  }
-  document.createFeaturesAt(
-    features,
-    features.map((feature) => ({ key: featureKeys.get(feature.id) as string })),
-  );
+  await slices.each(features, (feature, i) => {
+    placeFeatureIn(i, feature.groupId ?? feature.layerId);
+  });
+  return { groupPlaces, featureKeys };
 }

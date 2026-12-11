@@ -13,6 +13,7 @@
 import type { Data, DocumentFeature, FileData, Layer } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, DocumentLayer } from '../../model.js';
+import { AT_ONCE, type CheckSlices, describeValuesProblem } from './check-slices.js';
 import { NATIVE_VERSION } from './constants.js';
 import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
@@ -140,6 +141,7 @@ function validateFeature(
  */
 async function validateFiles(
   files: unknown,
+  slices: CheckSlices,
 ): Promise<{ files: FileData[]; fileProblems: Map<string, EmbeddedFileProblem> }> {
   const result: FileData[] = [];
   const fileProblems = new Map<string, EmbeddedFileProblem>();
@@ -160,6 +162,8 @@ async function validateFiles(
     } else {
       result.push({ ...(file as unknown as FileData), ...content });
     }
+    // An image is a slice of its own
+    await slices.yield();
   }
   return { files: result, fileProblems };
 }
@@ -207,9 +211,35 @@ export interface ValidatedNativeData {
  *   another major version. A file whose image cannot be imported does not throw: it is
  *   returned in `fileProblems`
  */
-export async function validateNativeData(
+export function validateNativeData(
   data: Data,
   retainedLayerIds: ReadonlySet<string>,
+): Promise<ValidatedNativeData> {
+  return validate(data, retainedLayerIds, AT_ONCE, false);
+}
+
+/**
+ * Validates native data as `validateNativeData` does, in the slices of the check of a load, a
+ * task given back between two of them, and checks besides that the properties and the style of
+ * every feature are values the Store holds (`describeValuesProblem`)
+ *
+ * @throws As `validateNativeData` throws, and `DrawError` with the code `invalidState` once the
+ *   instance is destroyed
+ */
+export function validateNativeDataSliced(
+  data: Data,
+  retainedLayerIds: ReadonlySet<string>,
+  slices: CheckSlices,
+): Promise<ValidatedNativeData> {
+  return validate(data, retainedLayerIds, slices, true);
+}
+
+/** Validates native data in the slices given, the values of the features too when asked */
+async function validate(
+  data: Data,
+  retainedLayerIds: ReadonlySet<string>,
+  slices: CheckSlices,
+  checksValues: boolean,
 ): Promise<ValidatedNativeData> {
   validateVersion(data.version);
   if (!Array.isArray(data.features)) fail('features is not an array');
@@ -217,7 +247,10 @@ export async function validateNativeData(
   if (data.groups !== undefined && !Array.isArray(data.groups)) fail('groups is not an array');
   if (data.metadata !== undefined && !isRecord(data.metadata)) fail('metadata is not an object');
 
-  const layers = (data.layers ?? []).map(validateLayer);
+  const layers: DocumentLayer[] = [];
+  await slices.each(data.layers ?? [], (layer, index) => {
+    layers.push(validateLayer(layer, index));
+  });
   const layerIds = new Set(retainedLayerIds);
   const seenLayerIds = new Set<string>();
   for (const layer of layers) {
@@ -229,21 +262,32 @@ export async function validateNativeData(
 
   // Feature and group IDs share the entries of layer.items, so they must not collide either
   const itemIds = new Set<string>();
-  const groups = (data.groups ?? []).map(validateGroup);
+  const groups: DocumentGroup[] = [];
   const groupIds = new Set<string>();
+  await slices.each(data.groups ?? [], (entry, index) => {
+    groups.push(validateGroup(entry, index));
+  });
   for (const group of groups) {
     if (itemIds.has(group.id)) fail(`duplicate group id "${group.id}"`);
     itemIds.add(group.id);
     groupIds.add(group.id);
   }
 
-  const features = data.features.map((entry, index) => {
+  const features: DocumentFeature[] = [];
+  await slices.each(data.features, (entry, index) => {
     const feature = validateFeature(entry, index, layerIds, groupIds);
     if (itemIds.has(feature.id)) fail(`duplicate feature id "${feature.id}"`);
     itemIds.add(feature.id);
-    return feature;
+    if (checksValues) {
+      const problem = describeValuesProblem(
+        feature.properties,
+        feature.style as Record<string, unknown>,
+      );
+      if (problem) fail(`feature "${feature.id}" has ${problem}`);
+    }
+    features.push(feature);
   });
 
-  const { files, fileProblems } = await validateFiles(data.files);
+  const { files, fileProblems } = await validateFiles(data.files, slices);
   return { layers, layerOrder, groups, features, files, fileProblems };
 }
