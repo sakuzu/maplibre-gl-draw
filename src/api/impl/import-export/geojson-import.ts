@@ -24,7 +24,7 @@ import type { AutoNameGenerator } from '../../../shared/utils/name-generator.js'
 import type { DocumentAccess, InstanceDocument } from '../../../store/document-access.js';
 import type { Coordinate, Feature, FeatureStyle, FileData } from '../../../store/types.js';
 import { DrawError, type DrawErrorCode } from '../../errors.js';
-import { AT_ONCE, type CheckSlices, describeValuesProblem } from './check-slices.js';
+import { atOnce, type CheckSlices, describeValuesProblem } from './check-slices.js';
 import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
 import { COORDINATE_DEPTH, describeCoordinateProblem } from './geometry-validation.js';
@@ -768,7 +768,7 @@ function convertInto(
  */
 export async function decodeEmbeddedImages(
   results: readonly IndexedConversion[],
-  slices: CheckSlices = AT_ONCE,
+  slices: CheckSlices = atOnce(),
 ): Promise<Array<{ result: IndexedConversion; problem: EmbeddedFileProblem }>> {
   const problems: Array<{ result: IndexedConversion; problem: EmbeddedFileProblem }> = [];
   for (const result of results) {
@@ -825,7 +825,7 @@ export async function prepareGeoJSON(
   options?: GeoJSONImportOptions,
 ): Promise<PreparedLoad> {
   const { autoNameGenerator, generateFeatureId, getCurrentLayerId } = deps;
-  const slices = deps.slices ?? AT_ONCE;
+  const slices = deps.slices ?? atOnce();
 
   // 1. Validate and convert everything, and decode the embedded images, before writing. A
   //    feature that cannot be imported is skipped with its reason instead of rejecting the whole

@@ -283,9 +283,6 @@ function destroyedError(): DrawError {
 /** Nothing: the body of a transaction that only carries its options */
 const nothing = (): void => {};
 
-/** The target of an edit whose work makes its items */
-const NO_ROWS = new Int32Array(0);
-
 /** A promise with its functions, and one that resolves when the edit has ended */
 function settlement() {
   let resolve: (counts: EditCounts | null) => void = () => {};
@@ -315,6 +312,8 @@ export function createBulkEdits(
 ): BulkEdits {
   const { tables } = store;
   const counts: WorkCounts | undefined = workCountsOf(store);
+  /** The target of an edit whose work makes its items */
+  const NO_ROWS = new Int32Array(0);
   const budget = options.budgetMs ?? BULK_PART_BUDGET_MS;
   const now = options.now ?? (() => performance.now());
   const schedule = options.schedule ?? ((fn: () => void) => void setTimeout(fn, 0));

@@ -22,7 +22,7 @@ import type {
 } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, DocumentLayer } from '../../model.js';
-import { AT_ONCE, type CheckSlices } from './check-slices.js';
+import { atOnce, type CheckSlices } from './check-slices.js';
 import { NATIVE_VERSION } from './constants.js';
 import { upgradeNativeDataSliced } from './native-upgrade.js';
 import { validateNativeDataSliced } from './native-validation.js';
@@ -116,7 +116,7 @@ export async function prepareNative(
   deps: { store: DocumentAccess; slices?: CheckSlices },
 ): Promise<PreparedLoad> {
   const { store } = deps;
-  const slices = deps.slices ?? AT_ONCE;
+  const slices = deps.slices ?? atOnce();
 
   // Everything the writes rely on (the shape of the layers, groups, features and files, the
   // references between them, and the uniqueness of the ids) is checked before anything is

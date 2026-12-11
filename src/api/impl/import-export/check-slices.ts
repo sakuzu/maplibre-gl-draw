@@ -93,13 +93,15 @@ export function createCheckSlices(clock: SliceClock): CheckSlices {
  *
  * @internal
  */
-export const AT_ONCE: CheckSlices = {
-  async each(items, each) {
-    for (let i = 0; i < items.length; i++) each(items[i], i);
-  },
-  async pass() {},
-  async yield() {},
-};
+export function atOnce(): CheckSlices {
+  return {
+    async each(items, each) {
+      for (let i = 0; i < items.length; i++) each(items[i], i);
+    },
+    async pass() {},
+    async yield() {},
+  };
+}
 
 /**
  * Why the properties or the style of a feature read are not values the Store holds (null when

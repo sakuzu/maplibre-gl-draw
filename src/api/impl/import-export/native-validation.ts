@@ -13,7 +13,7 @@
 import type { Data, DocumentFeature, FileData, Layer } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, DocumentLayer } from '../../model.js';
-import { AT_ONCE, type CheckSlices, describeValuesProblem } from './check-slices.js';
+import { atOnce, type CheckSlices, describeValuesProblem } from './check-slices.js';
 import { NATIVE_VERSION } from './constants.js';
 import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
@@ -215,7 +215,7 @@ export function validateNativeData(
   data: Data,
   retainedLayerIds: ReadonlySet<string>,
 ): Promise<ValidatedNativeData> {
-  return validate(data, retainedLayerIds, AT_ONCE, false);
+  return validate(data, retainedLayerIds, atOnce(), false);
 }
 
 /**
