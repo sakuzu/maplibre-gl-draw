@@ -3,12 +3,16 @@
 
 /**
  * The rows of a set of motion the drawing in one draw on the flat map moves by the motion of the
- * set, by the kind of its operation: every row reads a move; a dashed or dotted line, a polygon
- * with a dashed outline (the pattern is cut from the lengths of the line the chunk holds) and a
- * Circle (the write draws its ring again about its center moved) read neither a rotation nor a
- * scaling. The drawing packs those as drawn and lists them by their
- * set; the motion a draw of a chunk is given carries the sets each kind of row reads. A change of
- * the kind of the operation of a sketch makes the lists again.
+ * set, by the kind of its operation: every row but a Circle reads a move; a dashed or dotted line
+ * and a polygon with a dashed outline (the pattern is cut from the lengths of the line the chunk
+ * holds) read neither a rotation nor a scaling; a Circle reads none (the write draws its ring again
+ * about its center moved). The drawing packs those as drawn and lists them by their set; the
+ * motion a draw of a chunk is given carries the sets each kind of row reads. A change of the kind
+ * of the operation of a sketch makes the lists again.
+ *
+ * A layer of Circles of 20 km and points moved from Tokyo to Sapporo: the drawing draws each Circle
+ * as it is drawn, at Sapporo, and a change of the operation alone writes the Circles again and no
+ * other row, as many whatever the number of the points.
  *
  * And the work of a change of the operation alone of a rotation and of a scaling of a layer of
  * points, as that of a move: the rows read, the objects made, the chunks built and the rows
@@ -172,19 +176,21 @@ const SCALE: TransformOperation = {
 };
 
 describe('the rows the drawing in one draw on the flat map moves by the motion of a set', () => {
-  it('are every row for a move', () => {
+  it('are every row but the Circles for a move', () => {
     const { instance, kindOf, draws } = mixedScene();
     put(instance, TRANSLATE);
     settle(instance);
     expect(instance.engine.sketches.motionSets.holderOf(3)).toBe('turn');
-    expect([...exceptionKinds(instance, kindOf)]).toEqual([]);
+    const kinds = exceptionKinds(instance, kindOf);
+    expect([...kinds.keys()]).toEqual(['circle']);
+    expect(kinds.get('circle')).toBeGreaterThanOrEqual(PER_KIND - 1);
     draws.mockClear();
     instance.map.render();
     const motions = motionsOfSet(draws);
     expect(motions.length).toBeGreaterThan(0);
     for (const motion of motions) {
       expect(motion.dashed & (1 << 3)).not.toBe(0);
-      expect(motion.shapes & (1 << 3)).not.toBe(0);
+      expect(motion.shapes & (1 << 3)).toBe(0);
     }
   });
 
@@ -243,7 +249,7 @@ describe('the rows the drawing in one draw on the flat map moves by the motion o
     ]);
     put(instance, TRANSLATE);
     settle(instance);
-    expect([...exceptionKinds(instance, kindOf)]).toEqual([]);
+    expect([...exceptionKinds(instance, kindOf).keys()]).toEqual(['circle']);
     // The set was kept through the changes of the kind
     expect(instance.engine.sketches.motionSets.holderOf(3)).toBe('turn');
   });
@@ -259,6 +265,83 @@ describe('the rows the drawing in one draw on the flat map moves by the motion o
     const exceptions = rendererOf(instance).motion.cachedRowsOf(3).length;
     expect(exceptions).toBeGreaterThan(0);
     expect(stats.rowsWrittenInPlace - inPlace).toBe(exceptions);
+  });
+});
+
+const TOKYO: [number, number] = [139.7, 35.68];
+const SAPPORO: [number, number] = [141.3544, 43.0621];
+
+/** The Circles of the layer moved from Tokyo to Sapporo */
+const CIRCLES = 60;
+
+/**
+ * An instance with a layer of `points` points and `CIRCLES` Circles of 20 km around Tokyo, moved
+ * to Sapporo by the sketch of an extension (it holds set 3), and the IDs of the Circles
+ */
+function sapporoScene(points: number) {
+  const instance = createCountedInstance();
+  instances.push(instance);
+  const inputs: unknown[] = [];
+  for (let i = 0; i < points; i++) {
+    inputs.push({
+      type: 'Point',
+      geometry: {
+        type: 'Point',
+        coordinates: [TOKYO[0] - 0.5 + (i % 50) * 0.02, TOKYO[1] - 0.5 + Math.floor(i / 50) * 0.01],
+      },
+    });
+  }
+  for (let i = 0; i < CIRCLES; i++) {
+    inputs.push({
+      type: 'Circle',
+      geometry: {
+        type: 'Point',
+        coordinates: [TOKYO[0] + (i % 10) * 0.05, TOKYO[1] + Math.floor(i / 10) * 0.05],
+      },
+      properties: { [`${DRAW_PROPERTY_PREFIX}radiusMeters`]: 20_000 },
+    });
+  }
+  const made = instance.draw.features.createMany(inputs as never) as unknown as Array<{
+    id: string;
+  }>;
+  settle(instance);
+  put(instance, { kind: 'translate', from: TOKYO, to: SAPPORO });
+  settle(instance);
+  expect(instance.engine.sketches.motionSets.holderOf(3)).toBe('turn');
+  return { instance, circles: made.slice(points).map((feature) => feature.id) };
+}
+
+describe('a layer of Circles moved from Tokyo to Sapporo by a set of motion', () => {
+  it('draws each Circle as it is drawn, at Sapporo, and no other row so', () => {
+    const { instance, circles } = sapporoScene(1_100);
+    const { motion } = rendererOf(instance);
+    const base = drawnRowsOf(instance.engine.context.store.getTables());
+    if (!base) throw new Error('the instance has no rows');
+    const listed = new Set(motion.cachedRowsOf(3).map((ref) => base.idOf(ref)));
+    expect([...listed].sort()).toEqual([...circles].sort());
+    const read = new Float64Array(4);
+    const drawn = new Float64Array(4);
+    for (const id of circles) {
+      const place = base.placeOf(base.refOfId(id) as number);
+      if (!place) throw new Error(`${id} has no row`);
+      expect(motion.reader.boxOf(place.group, place.row, read)).toBe(true);
+      expect(motion.drawn.boxOf(place.group, place.row, drawn)).toBe(true);
+      expect([...read]).toEqual([...drawn]);
+      // At Sapporo, where the document holds it at Tokyo
+      expect(read[1]).toBeGreaterThan(42);
+    }
+  });
+
+  it('writes the Circles again at a change of the operation alone, whatever the points', () => {
+    const written = [1_100, 4_400].map((points) => {
+      const { instance } = sapporoScene(points);
+      const { stats } = rendererOf(instance);
+      const inPlace = stats.rowsWrittenInPlace;
+      put(instance, { kind: 'translate', from: TOKYO, to: [SAPPORO[0] + 0.1, SAPPORO[1]] });
+      settle(instance);
+      return stats.rowsWrittenInPlace - inPlace;
+    });
+    expect(written).toEqual([CIRCLES, CIRCLES]);
   });
 });
 

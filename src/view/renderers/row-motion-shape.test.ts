@@ -10,15 +10,15 @@
  * motion of the set for the rows that keep their shape (bit 5). The write moves the center with
  * the same motion and multiplies the radius by `sizeFactor`, and the ring is drawn about it again.
  *
- * For a move, each position of the ring moved through the float32 copy of the motion in
+ * For a short move, each position of the ring moved through the float32 copy of the motion in
  * JavaScript is within a pixel of the same position of the ring written, at zoom 18 and 22 (the
  * center of the camera within 450 pixels of the position) and at the zoom where the circle fits a
  * screen of 1,000 pixels, for circles of 300 m around Tokyo.
  *
- * For a rotation and a scaling the ring moved, even in float64 (the built-in computation itself),
- * lies more than a pixel off the ring written: a rotation turns the ring, which the write draws
- * from the north again, and the motion of the ellipsoid a scaling moves the positions by does not
- * keep the ring a circle of the sphere it is drawn on. This is why a Circle reads neither
+ * For a long move, a rotation and a scaling the ring moved, even in float64 (the built-in
+ * computation itself), lies more than a pixel off the ring written: the motion of the ellipsoid
+ * does not keep the ring a circle of the sphere it is drawn on, and a rotation turns the ring,
+ * which the write draws from the north again. This is why a Circle reads no motion of a set
  * (`table-motion.ts`).
  */
 
@@ -231,5 +231,16 @@ describe('a Circle moved by a set of motion on the GPU', () => {
     const japan: TransformOperation = { ...operation, center: JAPAN };
     const [farMoved, farDone] = ringsOf([140.5, 39], 20_000, japan);
     expect(outlineGap(farMoved, farDone, 18)).toBeGreaterThan(1);
+  });
+
+  it('would draw its ring moved far more than a pixel off the ring written', () => {
+    // A circle of 20 km moved from Tokyo to Sapporo, at zoom 18
+    const operation: TransformOperation = {
+      kind: 'translate',
+      from: TOKYO,
+      to: [141.3544, 43.0621],
+    };
+    const [moved, done] = ringsOf([139.9, 36.2], 20_000, operation);
+    expect(outlineGap(moved, done, 18)).toBeGreaterThan(100);
   });
 });
