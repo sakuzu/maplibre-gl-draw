@@ -204,8 +204,8 @@ GeoJSON) while it checks it, with pauses. Leave the object as it is until
 the promise settles; a change made before then may or may not be read.
 
 Other writes may come between two parts: an edit of the user, a write of
-an extension, a change of a collaborator. The load writes each part
-against the document as it is then.
+an extension, a change another client writes to the Store. The load
+writes each part against the document as it is then.
 
 - A feature whose layer was deleted before its part was written is not
   written. It is listed in `skipped` with the reason
