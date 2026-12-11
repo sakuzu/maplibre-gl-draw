@@ -38,6 +38,7 @@ import {
   describeComparison,
   difference,
   type Picture,
+  unmatchedBetweenNeighbours,
   writePicture,
 } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
@@ -965,6 +966,9 @@ async function pagePointOf(page: Page, lngLat: [number, number]): Promise<[numbe
   }, lngLat);
 }
 
+/** The drag scenes compared within a pixel by `unmatchedBetweenNeighbours` */
+const BETWEEN_NEIGHBOURS = new Set(['drag/globe/many', 'drag/drape/many']);
+
 for (const map of DRAG_MAPS) {
   describe(`the pictures of a drag of a feature on the ${map} map`, () => {
     let page: Page;
@@ -1025,7 +1029,12 @@ for (const map of DRAG_MAPS) {
         expect(after.geometry).not.toEqual(scene.document.features[0].geometry);
         // It moved while it was dragged, and stays where it was drawn once written
         expect(difference(dragged, still).pixels).toBeGreaterThan(0);
-        expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+        // The frames of many features off the flat map are moved by the program of the frames and
+        // land a fraction of a pixel from those of the features written
+        const within = BETWEEN_NEIGHBOURS.has(scene.name)
+          ? unmatchedBetweenNeighbours
+          : unmatchedWithinOnePixel;
+        expect(within(dragged, written)).toBe(0);
       });
     }
   });

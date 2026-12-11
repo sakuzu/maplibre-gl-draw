@@ -25,7 +25,12 @@ import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature, FeaturePatch, SketchInput } from '../index.js';
 import { browserTimeout } from '../test-utils.js';
-import { difference, type Picture, writePicture } from './compare-pictures.js';
+import {
+  difference,
+  type Picture,
+  unmatchedBetweenNeighbours,
+  writePicture,
+} from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
 import { MAP_SETUPS, TERRAIN_EXAGGERATION } from './picture-scenes.js';
 
@@ -419,46 +424,6 @@ for (const map of MAPS) {
       });
     }
   });
-}
-
-/**
- * The pixels of either picture whose color is not within the colors the other takes at most 1
- * pixel away (each channel between the least and the most of the 3 by 3 pixels around, within 1
- * level): a picture whose shapes lie less than a pixel from those of the other. The program of the
- * rows moves a position in Float32 from the center of the camera, the current path writes it
- * moved in Float64, so an edge may lie a few thousandths of a pixel apart, which changes the
- * coverage of the pixels of an edge smoothed by more than a level but keeps it between those of
- * its neighbours
- */
-function unmatchedBetweenNeighbours(a: Picture, b: Picture): number {
-  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
-  const { width, height } = a;
-  let unmatched = 0;
-  for (const [p, q] of [
-    [a.pixels, b.pixels],
-    [b.pixels, a.pixels],
-  ]) {
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const i = (y * width + x) * 4;
-        let within = true;
-        for (let c = 0; c < 4 && within; c++) {
-          let least = 255;
-          let most = 0;
-          for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++) {
-            for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
-              const value = q[(ny * width + nx) * 4 + c];
-              least = Math.min(least, value);
-              most = Math.max(most, value);
-            }
-          }
-          within = p[i + c] >= least - 1 && p[i + c] <= most + 1;
-        }
-        if (!within) unmatched++;
-      }
-    }
-  }
-  return unmatched;
 }
 
 /** The features of the scene of many features: more than an extension moves without a set */
