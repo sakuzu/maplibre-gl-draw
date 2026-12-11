@@ -1435,6 +1435,16 @@
       "path": "src/parity/records/selection.jsonl",
       "change": "recorded again with PARITY_RECORD=1 only for the rows src/parity/marks.json marks 51, 52 and 56",
       "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/options.test.ts",
+      "change": "acceptsId added to the list of the keys of the options (only that list)",
+      "unit": "the import and export work, stage 3: acceptsId"
+    },
+    {
+      "path": "bench/edit-document.test.ts",
+      "change": "the stringify scenes (native and geojson) added to the list of the scenes",
+      "unit": "the import and export work, stage 4: stringify"
     }
   ]
 }
