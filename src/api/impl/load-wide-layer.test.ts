@@ -191,7 +191,7 @@ describe('a loadMany with a layer of three values', () => {
   it('refuses an item into the layer an earlier GeoJSON replacement writes again', async () => {
     await expectRefused(
       draw.document.loadMany([
-        { source: geojson(), options: { layerId: 'other', replace: true } },
+        { source: geojson(), options: { layerId: 'other', mode: 'replace' } },
         { source: image(), options: { coordinate: [0, 0], layerId: DEFAULT } },
       ]),
     );
