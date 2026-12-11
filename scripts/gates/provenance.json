@@ -326,6 +326,20 @@
     {
       "branch": "rebuild/text-draw",
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
+      "from": "src/view/renderers/row-motion.ts",
+      "to": "src/view/renderers/row-motion.ts",
+      "note": "the motion of a moving set on the GPU for seven sets of motion: the reference point, the values of the uniforms, the GLSL (with the series of the sine, the cosine and the arctangent that branch kept in the GLSL of the state of the rows) and the GLSL in float32 in JavaScript; the affine map of the edit is not brought (affineOf of shared/math/enu-transform.ts gives it), the reference point is kept at its nearest to the center of the camera and falls back to a point given when it is not near, the offset of the origin of a chunk from it is written apart from the values that depend only on the camera and the operation, and a moved offset is projected from the center of the camera through g_origin_shift_on of the helpers of the shaders"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
+      "from": "src/view/renderers/row-motion.test.ts",
+      "to": "src/view/renderers/row-motion.test.ts",
+      "note": "the gap between what is drawn moved and what is written, over Tokyo and over Japan at zoom 18, 22 and the zoom that fits the selection, compared with applyBuiltInTransform in place of the edits of that branch; the scenes near the pole and across the 180 degree meridian, the reference point given in place, the motion that moves nothing of a set and a set taken away are added"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/layer/table-collect.ts",
       "to": "src/view/layer/table-collect.ts",
       "note": "the resolution of the styles of the rows and the packing of a row into a chunk drawn in one draw; the surfaces, the ground and the batches by kind are not brought"
