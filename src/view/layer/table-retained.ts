@@ -1056,7 +1056,7 @@ export class TableLayerRenderer {
         ? 'one-draw'
         : 'by-kind';
     if (deps.rows.failed && !this.byKind) this.options.drawnByKind?.();
-    this.motion.frame(drawing === 'one-draw', surface.kind === 'flat', this.frameCount);
+    this.motion.frame(drawing === 'one-draw', surface.kind === 'flat', this.frameCount, frame.zoom);
     const cache = this.layerCache(layerId, table, layer, deps, drawing);
     cache.bounds = frame.bounds ?? world();
     cache.drawnFrame = this.frameCount;

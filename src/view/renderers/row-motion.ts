@@ -98,19 +98,10 @@ export function motionSlotOf(set: number, keepsShape: boolean): number {
 }
 
 /**
- * The shift of the sets a dashed or dotted row reads the motion of in `u_motion_sets` (bit
- * `8 + s` for set s): the pattern of such a row is cut from the length of its line before each
- * segment as the chunk holds it, which only a move leaves as the write would leave it
- *
- * @internal
- */
-export const MOTION_DASHED_SHIFT = 8;
-
-/**
  * The shift of the sets a row that keeps its shape reads the motion of in `u_motion_sets` (bit
- * `16 + s` for set s): a Circle is held as the ring of its radius, which any motion of the
- * ellipsoid leaves off the ring the write draws again about its center moved (the drawing of the
- * layers reads no set for such rows now, `table-motion.ts`)
+ * `16 + s` for set s): the drawing of the layers reads the motion of a set for its Circles while
+ * their rings, placed about their centers moved, are drawn within a pixel of the rings the write
+ * draws (`row-motion-ring.ts`, `table-motion.ts`)
  *
  * @internal
  */
@@ -126,18 +117,26 @@ export const MOTION_SHAPES_SHIFT = 16;
  * every position the vertex projects after it must be moved the same way (they are all of one
  * row).
  * `rowMotionState(row)` reads the state of the row of the vertex once, into `g_motion_state`, for
- * the positions read after it. `rowMotionReads(dashed)` then takes the set off that state when the
- * drawing does not read the motion of the set for a row like it (a dashed or dotted row, a row
- * that keeps its shape): the drawing packs such a row as it is drawn. Include it after
- * `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and `ROW_STATE_MOTION_GLSL`.
+ * the positions read after it. `rowMotionCircle(center)` gives the center of the Circle of the row
+ * (an offset from the origin of its chunk), for a row that has one. `rowMotionReads()` then takes
+ * the set off that state when the drawing does not read the motion of the set for a row that keeps
+ * its shape (the drawing packs such a row as it is drawn), and reads what is the same for every
+ * position of the row: the factor of the lengths along it (`g_motion_length`: the dashes of a
+ * dashed or dotted row are cut from the lengths of its line before each segment as the chunk holds
+ * them, which a uniform scaling multiplies), and for a Circle its center moved. A position of a
+ * Circle moved is then its center moved plus its offset from its center, not turned, times
+ * `sizeFactor` along both and, along the east, the ratio of the cosines of the latitudes of the
+ * center before and after the move (the Mercator scales of the two latitudes): the write draws the
+ * ring again from the north about the center it moves, with the radius times `sizeFactor`. Include
+ * it after `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and `ROW_STATE_MOTION_GLSL`.
  *
  * The uniforms, slot k of set s being `2 (s − 1)`, plus 1 for a row that keeps its shape:
  *
- * - `u_motion_sets`: bit s, the drawing reads the motion of set s; bit `8 + s`
- *   ({@link MOTION_DASHED_SHIFT}), a dashed or dotted row reads it too; bit `16 + s`
+ * - `u_motion_sets`: bit s, the drawing reads the motion of set s; bit `16 + s`
  *   ({@link MOTION_SHAPES_SHIFT}), a row that keeps its shape reads it too
  * - `u_motion_rows[3k + i]`: the row i of the matrix, and in w the values A and B of S
- *   (`(N_S + h_S) sin φ_S`, `(N_S + h_S) cos φ_S`) in the first two
+ *   (`(N_S + h_S) sin φ_S`, `(N_S + h_S) cos φ_S`) in the first two, and the factor of the lengths
+ *   along a row in the third (`lengthFactorOf`)
  * - `u_motion_offsets[k]`: `O − R` and `S − K` (degrees)
  * - `u_motion_from[k]`, `u_motion_to[k]`: the sine and the cosine of the latitude, `w` and N of R
  *   and of S
@@ -252,25 +251,60 @@ uint rowMotionState(int row) {
     return g_motion_state;
 }
 
+// The center of the Circle of the row of the vertex, an offset from the origin of its chunk
+// (rowMotionCircle), and whether the row has one
+vec2 g_motion_center = vec2(0.0);
+bool g_motion_circle = false;
+// A Circle moved (rowMotionReads): its center moved, from the center of the camera, and the
+// factors of the offsets of its positions from its center (0 while the row is not one)
+vec2 g_motion_ring_center = vec2(0.0);
+vec2 g_motion_ring = vec2(0.0);
+// The factor of the lengths along the row of the vertex moved (the lengths of a dashed line before
+// its segments)
+float g_motion_length = 1.0;
+
+// Gives the center of the Circle of the row of the vertex
+void rowMotionCircle(vec2 center) {
+    g_motion_center = center;
+    g_motion_circle = true;
+}
+
 // Takes the set off the state of the row of the vertex when the drawing does not read the motion
-// of its set for a row like it: a dashed or dotted row (\`dashed\`), a row that keeps its shape
-void rowMotionReads(bool dashed) {
+// of its set for a row that keeps its shape, and reads the factor of the lengths along the row and
+// the center of its Circle moved
+void rowMotionReads() {
     int motionSet = rowStateMotion(g_motion_state);
-    if (motionSet == 0) return;
-    bool reads = (!dashed || ((u_motion_sets >> (${MOTION_DASHED_SHIFT} + motionSet)) & 1) != 0)
-        && (!rowStateKeepsShape(g_motion_state)
-            || ((u_motion_sets >> (${MOTION_SHAPES_SHIFT} + motionSet)) & 1) != 0);
-    if (!reads) g_motion_state = g_motion_state & ~${ROW_STATE_MOTION_MASK}u;
+    if (motionSet == 0 || ((u_motion_sets >> motionSet) & 1) == 0) return;
+    bool keeps = rowStateKeepsShape(g_motion_state);
+    if (keeps && ((u_motion_sets >> (${MOTION_SHAPES_SHIFT} + motionSet)) & 1) == 0) {
+        g_motion_state = g_motion_state & ~${ROW_STATE_MOTION_MASK}u;
+        return;
+    }
+    int k = 2 * (motionSet - 1) + (keeps ? 1 : 0);
+    g_motion_length = u_motion_rows[3 * k + 2].w;
+    if (!keeps || !g_motion_circle) return;
+    vec2 moved = rowMotionMove(k, g_motion_center);
+    // The cosines of the latitudes of the center before (from R) and after (from S) the move
+    vec4 atR = u_motion_from[k];
+    vec4 atS = u_motion_to[k];
+    vec2 before = rowSinCos((g_motion_center.y + u_motion_offsets[k].y) * MOTION_DEGREE);
+    vec2 after = rowSinCos((moved.y - u_motion_offsets[k].w) * MOTION_DEGREE);
+    float ratio = (atR.y * before.y - atR.x * before.x) / (atS.y * after.y - atS.x * after.x);
+    g_motion_ring_center = moved;
+    g_motion_ring = g_motion_length * vec2(ratio, 1.0);
+    g_motion_length *= ratio;
 }
 
 // The offset of a position of a row from the origin of its chunk, moved by the motion of the set
 // of the row when the drawing reads it (as it is otherwise); a moved one is from the center of
-// the camera, and the projection takes it from there (g_origin_shift_on)
+// the camera, and the projection takes it from there (g_origin_shift_on). A position of a Circle
+// moved is placed about its center moved
 vec2 rowMotionOffset(uint state, vec2 offset) {
     int motionSet = rowStateMotion(state);
     if (motionSet == 0 || ((u_motion_sets >> motionSet) & 1) == 0) return offset;
     int slot = 2 * (motionSet - 1) + (rowStateKeepsShape(state) ? 1 : 0);
     g_origin_shift_on = 0.0;
+    if (g_motion_ring.y > 0.0) return g_motion_ring_center + (offset - g_motion_center) * g_motion_ring;
     return rowMotionMove(slot, offset);
 }
 `;
@@ -331,6 +365,21 @@ function glslNumber(value: number): string {
 }
 
 // === float64: the values of the uniforms ===
+
+/**
+ * The factor of the lengths along a row an operation moves (the lengths of a dashed line before its
+ * segments, by which its pattern is cut): the factor of a scaling along both the east and the
+ * north, and for a row that keeps its shape `sizeFactor`; 1 for any other operation, a move and a
+ * rotation keeping the lengths. A scaling of other factors along the east and the north changes the
+ * lengths by the direction of each segment: it is given 1, and the pattern slides
+ *
+ * @internal
+ */
+export function lengthFactorOf(operation: TransformOperation | null, keepsShape: boolean): number {
+  if (operation?.kind !== 'scale') return 1;
+  if (keepsShape) return operation.sizeFactor;
+  return operation.eastFactor === operation.northFactor ? operation.eastFactor : 1;
+}
 
 /** The earth-centred coordinates of a longitude and a latitude at height 0 */
 function earthCentred(lon: number, lat: number): [number, number, number] {
@@ -614,14 +663,18 @@ export class MotionUniformValues {
       this.revision++;
       return false;
     }
-    this.writeFrame(slot, frame ?? stillMotionFrame(center));
-    this.writeFrame(slot + 1, uniform ?? stillMotionFrame(center));
+    this.writeFrame(slot, frame ?? stillMotionFrame(center), lengthFactorOf(operation, false));
+    this.writeFrame(slot + 1, uniform ?? stillMotionFrame(center), lengthFactorOf(operation, true));
     this.moving |= 1 << set;
     return true;
   }
 
-  /** Writes the values of a motion into a slot that do not depend on the chunk drawn */
-  writeFrame(slot: number, frame: MotionFrame): void {
+  /**
+   * Writes the values of a motion into a slot that do not depend on the chunk drawn
+   *
+   * @param length The factor of the lengths along a row moved by it (`lengthFactorOf`)
+   */
+  writeFrame(slot: number, frame: MotionFrame, length = 1): void {
     this.frames[slot] = frame;
     this.revision++;
     const m = frame.matrix;
@@ -631,7 +684,7 @@ export class MotionUniformValues {
       rows[at] = m[i * 3] as number;
       rows[at + 1] = m[i * 3 + 1] as number;
       rows[at + 2] = m[i * 3 + 2] as number;
-      rows[at + 3] = i === 0 ? frame.capA : i === 1 ? frame.capB : 0;
+      rows[at + 3] = i === 0 ? frame.capA : i === 1 ? frame.capB : length;
     }
     const at = slot * 4;
     this.offsets[at + 2] = frame.toOffsetLon;
@@ -774,5 +827,37 @@ export function moveOffsetFloat32(
   return [
     f(f(dLon * F_RADIAN) + (o[at + 2] as number)),
     f(f(delta * F_RADIAN) + (o[at + 3] as number)),
+  ];
+}
+
+/**
+ * A position of the ring of a Circle moved by the motion of a slot, as the GPU places it about the
+ * center moved (`rowMotionReads`, `rowMotionOffset`), every operation rounded to float32: from its
+ * offset from the origin of the chunk to its offset from the center of the camera, in degrees
+ *
+ * @param center The offset of the center of the Circle from the origin, as the chunk holds it
+ * @param offset The offset of the position from the origin, as the chunk holds it
+ * @internal
+ */
+export function moveRingFloat32(
+  values: MotionUniformValues,
+  slot: number,
+  center: readonly [number, number],
+  offset: readonly [number, number],
+): [number, number] {
+  const at = slot * 4;
+  const o = values.offsets;
+  const from = values.from;
+  const to = values.to;
+  const moved = moveOffsetFloat32(values, slot, center);
+  const [sinB, cosB] = sinCos32(f(f(center[1] + (o[at + 1] as number)) * F_DEGREE));
+  const [sinA, cosA] = sinCos32(f(f(moved[1] - (o[at + 3] as number)) * F_DEGREE));
+  const before = f(f((from[at + 1] as number) * cosB) - f((from[at] as number) * sinB));
+  const after = f(f((to[at + 1] as number) * cosA) - f((to[at] as number) * sinA));
+  const length = values.rows[(slot * 3 + 2) * 4 + 3] as number;
+  const east = f(length * f(before / after));
+  return [
+    f(moved[0] + f(f(offset[0] - center[0]) * east)),
+    f(moved[1] + f(f(offset[1] - center[1]) * length)),
   ];
 }

@@ -77,6 +77,7 @@ import type { DocumentPlaces, LayerRun } from '../../store/document-access.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
 import { SetLocks } from './set-locks.js';
+import { type CircleSpread, type RowsSpread, spreadOfRows } from './set-spread.js';
 import {
   drawnFeature,
   drawnIndexedBox,
@@ -99,6 +100,8 @@ import type { DrawnEdit, HeldTarget, Sketches, SketchMovesListener } from './ske
 export interface SetMotion {
   readonly operation: TransformOperation;
   readonly fallback: readonly [number, number];
+  /** The Circles of the rows of its target as the document holds them (null for none) */
+  readonly circles: CircleSpread | null;
   /** Whether the sketch that holds the set is being written (its rows written leave the set) */
   readonly written: boolean;
 }
@@ -815,21 +818,6 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     return out;
   };
 
-  /** The center of the box of rows as the document holds them ([0, 0] for none) */
-  const centerOfRows = (reader: DrawnRows, refs: Int32Array): [number, number] => {
-    const box = new Float64Array(4);
-    let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < refs.length; i++) {
-      const place = reader.placeOf(refs[i]);
-      if (!place || !reader.boxOf(place.group, place.row, box)) continue;
-      minX = Math.min(minX, box[0]);
-      minY = Math.min(minY, box[1]);
-      maxX = Math.max(maxX, box[2]);
-      maxY = Math.max(maxY, box[3]);
-    }
-    return minX <= maxX ? [(minX + maxX) / 2, (minY + maxY) / 2] : [0, 0];
-  };
-
   /** The features the move of a sketch of a drag of this client is applied to, each once */
   function* draggedTargets(): IterableIterator<string> {
     for (const id of sketches.dragTransformTargets().iterate()) if (isDraggedHere(id)) yield id;
@@ -1123,10 +1111,11 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     /**
      * The point a set falls back to: the center of the box of the rows of its target where the
      * document held them when it was first asked for that target (the box the target started
-     * from), kept while the same sketch holds the set with the same target, so that a write of the
-     * document reads no row of the target again
+     * from), with the spread of its Circles read in the same pass (`spreadOfRows`), kept while the
+     * same sketch holds the set with the same target, so that a write of the document reads no row
+     * of the target again
      */
-    const fallbacks = new Map<number, { id: string; target: object; at: [number, number] }>();
+    const fallbacks = new Map<number, { id: string; target: object; spread: RowsSpread }>();
     const overrides: Omit<
       PlacedRows,
       keyof Omit<DrawnRows, PlacedOwn> | 'documentChanges' | 'setsGeneration'
@@ -1174,10 +1163,11 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         if (kept?.id !== id || target !== kept.target) {
           const rows = target ? sketches.targetRows(id) : null;
           if (!target || !rows) return null;
-          kept = { id, target, at: centerOfRows(reader, rows.refs) };
+          kept = { id, target, spread: spreadOfRows(reader, rows.refs) };
           fallbacks.set(set, kept);
         }
-        return { operation: edit.operation, fallback: kept.at, written: !!sketch?.isBeingWritten };
+        const { center: fallback, circles } = kept.spread;
+        return { operation: edit.operation, fallback, circles, written: !!sketch?.isBeingWritten };
       },
       // The point a set falls back to is kept per holder and target: what it is kept in is the key
       setKeyOf: (set) => (placed.setMotionOf(set) ? (fallbacks.get(set) ?? null) : null),

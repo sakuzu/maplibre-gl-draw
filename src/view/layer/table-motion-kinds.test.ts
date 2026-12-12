@@ -3,16 +3,19 @@
 
 /**
  * The rows of a set of motion the drawing in one draw on the flat map moves by the motion of the
- * set, by the kind of its operation: every row but a Circle reads a move; a dashed or dotted line
- * and a polygon with a dashed outline (the pattern is cut from the lengths of the line the chunk
- * holds) read neither a rotation nor a scaling; a Circle reads none (the write draws its ring again
- * about its center moved). The drawing packs those as drawn and lists them by their set; the
- * motion a draw of a chunk is given carries the sets each kind of row reads. A change of the kind
- * of the operation of a sketch makes the lists again.
+ * set, by the kind of its operation (user decision 9): every row reads a move, a rotation and a
+ * scaling, a dashed or dotted line and a polygon with a dashed outline too (their patterns slide)
+ * and a Circle too (its ring placed about its center moved, `row-motion-ring.test.ts`). The
+ * drawing packs no row as drawn; the motion a draw of a chunk is given carries the set for every
+ * kind of row, a Circle included. A change of the kind of the operation of a sketch packs no row
+ * again, and a change of the operation alone writes no row.
  *
- * A layer of Circles of 20 km and points moved from Tokyo to Sapporo: the drawing draws each Circle
- * as it is drawn, at Sapporo, and a change of the operation alone writes the Circles again and no
- * other row, as many whatever the number of the points.
+ * A layer of Circles of 20 km and points moved from Tokyo to Sapporo: at zoom 18 the rings placed
+ * about the centers moved would lie more than half a pixel from the rings written, and the drawing
+ * draws each Circle as it is drawn, at Sapporo, packed as drawn; a change of the operation alone
+ * writes the Circles again and no other row, as many whatever the number of the points. At zoom 10
+ * the drawing reads the set for them, and a change of the zoom alone moves them from one to the
+ * other.
  *
  * And the work of a change of the operation alone of a rotation and of a scaling of a layer of
  * points, as that of a move: the rows read, the objects made, the chunks built and the rows
@@ -163,8 +166,6 @@ function motionsOfSet(draws: ReturnType<typeof mixedScene>['draws']): RowsMotion
   return out;
 }
 
-const PER_KIND = Math.ceil(COUNT / KINDS.length);
-
 const TRANSLATE: TransformOperation = { kind: 'translate', from: [0, 0], to: [0.1, 0] };
 const ROTATE: TransformOperation = { kind: 'rotate', center: [0, 0], counterclockwiseDegrees: 20 };
 const SCALE: TransformOperation = {
@@ -176,85 +177,37 @@ const SCALE: TransformOperation = {
 };
 
 describe('the rows the drawing in one draw on the flat map moves by the motion of a set', () => {
-  it('are every row but the Circles for a move', () => {
-    const { instance, kindOf, draws } = mixedScene();
-    put(instance, TRANSLATE);
-    settle(instance);
-    expect(instance.engine.sketches.motionSets.holderOf(3)).toBe('turn');
-    const kinds = exceptionKinds(instance, kindOf);
-    expect([...kinds.keys()]).toEqual(['circle']);
-    expect(kinds.get('circle')).toBeGreaterThanOrEqual(PER_KIND - 1);
-    draws.mockClear();
-    instance.map.render();
-    const motions = motionsOfSet(draws);
-    expect(motions.length).toBeGreaterThan(0);
-    for (const motion of motions) {
-      expect(motion.dashed & (1 << 3)).not.toBe(0);
-      expect(motion.shapes & (1 << 3)).toBe(0);
-    }
-  });
+  for (const [name, operation] of [
+    ['a move', TRANSLATE],
+    ['a rotation', ROTATE],
+    ['a scaling', SCALE],
+  ] as const) {
+    it(`are every row, the dashed and dotted ones and the Circles too, for ${name}`, () => {
+      const { instance, kindOf, draws } = mixedScene();
+      put(instance, operation);
+      settle(instance);
+      expect(instance.engine.sketches.motionSets.holderOf(3)).toBe('turn');
+      expect([...exceptionKinds(instance, kindOf).keys()]).toEqual([]);
+      draws.mockClear();
+      instance.map.render();
+      const motions = motionsOfSet(draws);
+      expect(motions.length).toBeGreaterThan(0);
+      for (const motion of motions) expect(motion.shapes & (1 << 3)).not.toBe(0);
+    });
+  }
 
-  it('are every row but the dashed and dotted ones and the Circles for a rotation', () => {
-    const { instance, kindOf, draws } = mixedScene();
-    put(instance, ROTATE);
-    settle(instance);
-    const kinds = exceptionKinds(instance, kindOf);
-    expect([...kinds.keys()].sort()).toEqual(['circle', 'dashed', 'dashedArea', 'dotted']);
-    for (const count of kinds.values()) expect(count).toBeGreaterThanOrEqual(PER_KIND - 1);
-    draws.mockClear();
-    instance.map.render();
-    const motions = motionsOfSet(draws);
-    expect(motions.length).toBeGreaterThan(0);
-    for (const motion of motions) {
-      expect(motion.dashed & (1 << 3)).toBe(0);
-      expect(motion.shapes & (1 << 3)).toBe(0);
-    }
-  });
-
-  it('are every row but the dashed and dotted ones and the Circles for a scaling', () => {
-    const { instance, kindOf, draws } = mixedScene();
-    put(instance, SCALE);
-    settle(instance);
-    const kinds = exceptionKinds(instance, kindOf);
-    expect([...kinds.keys()].sort()).toEqual(['circle', 'dashed', 'dashedArea', 'dotted']);
-    draws.mockClear();
-    instance.map.render();
-    const motions = motionsOfSet(draws);
-    expect(motions.length).toBeGreaterThan(0);
-    for (const motion of motions) {
-      expect(motion.dashed & (1 << 3)).toBe(0);
-      expect(motion.shapes & (1 << 3)).toBe(0);
-    }
-  });
-
-  it('are listed again when the kind of the operation of the sketch changes', () => {
+  it('are packed as placed whatever the kind of the operation of the sketch becomes', () => {
     const { instance, kindOf } = mixedScene();
-    put(instance, TRANSLATE);
-    settle(instance);
-    put(instance, ROTATE);
-    settle(instance);
-    expect([...exceptionKinds(instance, kindOf).keys()].sort()).toEqual([
-      'circle',
-      'dashed',
-      'dashedArea',
-      'dotted',
-    ]);
-    put(instance, SCALE);
-    settle(instance);
-    expect([...exceptionKinds(instance, kindOf).keys()].sort()).toEqual([
-      'circle',
-      'dashed',
-      'dashedArea',
-      'dotted',
-    ]);
-    put(instance, TRANSLATE);
-    settle(instance);
-    expect([...exceptionKinds(instance, kindOf).keys()]).toEqual(['circle']);
+    for (const operation of [TRANSLATE, ROTATE, SCALE, TRANSLATE]) {
+      put(instance, operation);
+      settle(instance);
+      expect([...exceptionKinds(instance, kindOf).keys()]).toEqual([]);
+    }
     // The set was kept through the changes of the kind
     expect(instance.engine.sketches.motionSets.holderOf(3)).toBe('turn');
   });
 
-  it('write the exceptions again, and no other row, at a change of the operation alone', () => {
+  it('are written in place none of them at a change of the operation alone', () => {
     const { instance } = mixedScene();
     put(instance, ROTATE);
     settle(instance);
@@ -262,9 +215,10 @@ describe('the rows the drawing in one draw on the flat map moves by the motion o
     const inPlace = stats.rowsWrittenInPlace;
     put(instance, { ...ROTATE, counterclockwiseDegrees: 25 });
     settle(instance);
-    const exceptions = rendererOf(instance).motion.cachedRowsOf(3).length;
-    expect(exceptions).toBeGreaterThan(0);
-    expect(stats.rowsWrittenInPlace - inPlace).toBe(exceptions);
+    put(instance, { ...SCALE, eastFactor: 1.3 });
+    settle(instance);
+    expect(rendererOf(instance).motion.cachedRowsOf(3).length).toBe(0);
+    expect(stats.rowsWrittenInPlace - inPlace).toBe(0);
   });
 });
 
@@ -274,13 +228,19 @@ const SAPPORO: [number, number] = [141.3544, 43.0621];
 /** The Circles of the layer moved from Tokyo to Sapporo */
 const CIRCLES = 60;
 
+/** Shows the map at a zoom from now on */
+function zoomTo(instance: Instance, zoom: number): void {
+  Object.assign(instance.map.map as object, { getZoom: () => zoom });
+}
+
 /**
  * An instance with a layer of `points` points and `CIRCLES` Circles of 20 km around Tokyo, moved
- * to Sapporo by the sketch of an extension (it holds set 3), and the IDs of the Circles
+ * to Sapporo by the sketch of an extension (it holds set 3), and the IDs of the Circles, at a zoom
  */
-function sapporoScene(points: number) {
+function sapporoScene(points: number, zoom = 18) {
   const instance = createCountedInstance();
   instances.push(instance);
+  zoomTo(instance, zoom);
   const inputs: unknown[] = [];
   for (let i = 0; i < points; i++) {
     inputs.push({
@@ -312,7 +272,7 @@ function sapporoScene(points: number) {
 }
 
 describe('a layer of Circles moved from Tokyo to Sapporo by a set of motion', () => {
-  it('draws each Circle as it is drawn, at Sapporo, and no other row so', () => {
+  it('draws each Circle as it is drawn at zoom 18, at Sapporo, and no other row so', () => {
     const { instance, circles } = sapporoScene(1_100);
     const { motion } = rendererOf(instance);
     const base = drawnRowsOf(instance.engine.context.store.getTables());
@@ -342,6 +302,24 @@ describe('a layer of Circles moved from Tokyo to Sapporo by a set of motion', ()
       return stats.rowsWrittenInPlace - inPlace;
     });
     expect(written).toEqual([CIRCLES, CIRCLES]);
+  });
+
+  it('reads the set for the Circles at zoom 10, and a change of the zoom alone changes it', () => {
+    const { instance, circles } = sapporoScene(1_100, 10);
+    const { motion, stats } = rendererOf(instance);
+    expect(motion.cachedRowsOf(3)).toEqual([]);
+    const inPlace = stats.rowsWrittenInPlace;
+    // The frame at the new zoom asks for another, which writes the Circles before it is drawn
+    zoomTo(instance, 18);
+    instance.map.render();
+    settle(instance);
+    expect(motion.cachedRowsOf(3).length).toBe(circles.length);
+    zoomTo(instance, 10);
+    instance.map.render();
+    settle(instance);
+    expect(motion.cachedRowsOf(3)).toEqual([]);
+    // The Circles alone, written as drawn then as placed
+    expect(stats.rowsWrittenInPlace - inPlace).toBe(2 * CIRCLES);
   });
 });
 

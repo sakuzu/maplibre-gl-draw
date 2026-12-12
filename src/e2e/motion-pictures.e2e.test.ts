@@ -2,20 +2,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The pictures of a layer of many features turned and scaled by the sketch of an extension on the
- * flat map, by every kind of the rows: points, solid lines, areas, dashed and dotted lines, areas
- * with a dashed outline and Circles
+ * The pictures of a layer of many features moved, turned and scaled by the sketch of an extension
+ * on the flat map, by every kind of the rows: points, solid lines, areas and Circles, and dashed and
+ * dotted lines and areas with a dashed outline
  *
- * The sketch takes a set of motion: the program of the rows moves the points, the solid lines and
- * the areas, and the drawing packs the dashed and dotted rows and the Circles as the sketch draws
- * them (the fast path). With five extensions that name more features than are kept taking the
- * sets 3 to 7 first, the same sketch takes none, and every row is drawn as the sketch draws it
- * (the current path). The two pictures are the same within a pixel
- * (`unmatchedBetweenNeighbours`). The picture of the current path is the picture of the same
- * operation written with
- * `draw.features.rotate` and `scale` once the sketches are removed (every pixel of either has one
- * of the same color at most 1 pixel away in the other), as before the sets of motion: the rows of
- * a sketch of an extension without a set draw as they did.
+ * The sketch takes a set of motion, and the program of the rows moves every row (the fast path):
+ * a Circle by its center, its ring placed about it not turned and sized as the write sizes it, and
+ * a dashed row with its pattern cut by the lengths it was packed with, times the factor of a
+ * uniform scaling. With five extensions that name more features than are kept taking the sets 3
+ * to 7 first, the same sketch takes none, and every row is drawn as the sketch draws it (the
+ * current path). The picture of the current path is the picture of the same operation written
+ * with `draw.features.translate`, `rotate` and `scale` once the sketches are removed (every pixel
+ * of either has one of the same color at most 1 pixel away in the other), as before the sets of
+ * motion: the rows of a sketch of an extension without a set draw as they did.
+ *
+ * The points, the solid lines, the areas and the Circles of the two paths are the same within a
+ * pixel: every pixel of either within 16 levels of the colors the other takes at most 1 pixel away
+ * (`offBetweenNeighbours`). The positions of the two paths differ by hundredths of a pixel (float32
+ * on the GPU against float64 on the CPU), which an edge lying on the border of two pixels turns
+ * into a few levels its neighbours do not take; an edge a pixel off is off by far more. The
+ * pattern of a dashed row on the fast path slides along the row under a rotation, a scaling of
+ * other factors along the east and the north, and a move far (the user's decision 9): its dashes
+ * are compared with the rows drawn solid on the current path, every pixel the dashes draw within a
+ * pixel of one the solid rows draw. Under a uniform scaling and a short move the pattern slides by
+ * hundredths of a pixel at most: a dash that ends on the border of a pixel may end a pixel on, and
+ * the two paths differ in a few pixels.
  *
  * The layer is not selected: the frames of its rows are not the same on the two paths. Those of
  * the rows of a set are moved by the program of the frames (a box turned is drawn turned), those
@@ -36,6 +47,7 @@ import type {
   Scaling,
   SketchInput,
   TransformOperation,
+  Translation,
 } from '../index.js';
 import { browserTimeout } from '../test-utils.js';
 import { type Picture, unmatchedBetweenNeighbours, writePicture } from './compare-pictures.js';
@@ -48,8 +60,14 @@ const SETTLE_FRAMES = 300;
 /** The size of the unit of the places, in CSS pixels of the map at the zoom of its camera */
 const UNIT_PX = 28;
 
-/** The features of the layer moved: more than an extension moves without a set */
+/** The features of the layer moved, of each document: more than an extension moves without a set */
 const MANY = 1_100;
+
+/** The levels a channel of the fast path may lie off the colors of the current path about it */
+const LEVELS = 16;
+
+/** The pixels of dashes the fast path may draw otherwise than the current path, the pattern kept */
+const DASH_ENDS = 10;
 
 /** The sketches of extensions that take the sets 3 to 7 before the move of the current path */
 const FILLERS = 5;
@@ -64,14 +82,22 @@ function at(dx: number, dy: number): [number, number] {
   return [CAMERA.center[0] + dx * unit, CAMERA.center[1] + dy * unit];
 }
 
-/** The kinds of the features of the layer moved, in turn */
-const KINDS = ['point', 'line', 'area', 'dashed', 'dotted', 'dashedArea', 'circle'] as const;
+/** The kinds of the features of the layer moved */
+type Kind = 'point' | 'line' | 'area' | 'circle' | 'dashed' | 'dotted' | 'dashedArea';
+
+/** The kinds a set moves as the sketch draws them, in turn */
+const SOLID_KINDS: readonly Kind[] = ['point', 'line', 'area', 'circle'];
+
+/** The dashed and dotted kinds, whose pattern may slide, in turn */
+const DASHED_KINDS: readonly Kind[] = ['dashed', 'dotted', 'dashedArea'];
 
 /**
- * The document of the layer of many small features of every kind, and of a layer of more points
- * out of the view that the fillers name
+ * The document of the layer of many small features of the kinds given, in turn, and of a layer of
+ * more points out of the view that the fillers name
+ *
+ * @param solid Draws the dashed and dotted kinds solid (the line where their dashes lie)
  */
-function motionDocument(): DrawDocument {
+function motionDocument(kinds: readonly Kind[], solid = false): DrawDocument {
   const columns = 44;
   const cell = 0.45;
   const features: Feature[] = [];
@@ -94,7 +120,8 @@ function motionDocument(): DrawDocument {
       properties: { 'maplibre-gl-draw:createdZoom': CAMERA.zoom, ...properties },
       style,
     });
-  for (let i = 0; i < MANY; i++) {
+  for (let i = 0; i < (kinds.length > 0 ? MANY : 0); i++) {
+    const kind = kinds[i % kinds.length] as Kind;
     const x = -10 + (i % columns) * cell;
     const y = -6 + Math.floor(i / columns) * cell;
     const id = `m${i}`;
@@ -107,7 +134,7 @@ function motionDocument(): DrawDocument {
       at(x - d, y - d),
     ];
     const bent = [at(x - 0.18, y - 0.1), at(x, y + 0.12), at(x + 0.18, y - 0.1)];
-    switch (KINDS[i % KINDS.length]) {
+    switch (kind) {
       case 'point':
         feature(
           id,
@@ -156,7 +183,7 @@ function motionDocument(): DrawDocument {
           {
             strokeColor: '#e11d48',
             strokeWidth: 2,
-            lineStyle: KINDS[i % KINDS.length] as 'dashed' | 'dotted',
+            lineStyle: solid ? 'solid' : (kind as 'dashed' | 'dotted'),
           },
         );
         break;
@@ -171,7 +198,7 @@ function motionDocument(): DrawDocument {
             fillOpacity: 0.4,
             strokeColor: '#1b1b3a',
             strokeWidth: 2,
-            lineStyle: 'dashed',
+            lineStyle: solid ? 'solid' : 'dashed',
           },
         );
         break;
@@ -222,12 +249,22 @@ function motionDocument(): DrawDocument {
   };
 }
 
-/** The operations of the scenes: a turn, and a scaling of other factors along the east and north */
-const OPERATIONS: ReadonlyArray<readonly [string, TransformOperation]> = [
-  ['rotate', { kind: 'rotate', center: at(0, 0), counterclockwiseDegrees: 8 }],
+/**
+ * The operations of the scenes: a move, a turn, a scaling of other factors along the east and the
+ * north, and a uniform scaling; whether the pattern of a dashed row may slide under it
+ */
+const OPERATIONS: ReadonlyArray<readonly [string, TransformOperation, boolean]> = [
+  ['translate', { kind: 'translate', from: at(0, 0), to: at(3, -2) }, false],
+  ['rotate', { kind: 'rotate', center: at(0, 0), counterclockwiseDegrees: 8 }, true],
   [
     'scale',
     { kind: 'scale', center: at(0, 0), eastFactor: 1.25, northFactor: 0.85, sizeFactor: 1.1 },
+    true,
+  ],
+  [
+    'scale-uniformly',
+    { kind: 'scale', center: at(0, 0), eastFactor: 1.25, northFactor: 1.25, sizeFactor: 1.25 },
+    false,
   ],
 ];
 
@@ -316,8 +353,78 @@ function unmatchedWithinOnePixel(a: Picture, b: Picture): number {
   return unmatched;
 }
 
-/** Loads the document again and adds sketches */
-async function take(sketches: SketchInput[]): Promise<Picture> {
+/**
+ * The pixels of either picture with a channel more than `levels` off the range the other takes in
+ * the 3 by 3 pixels around: `unmatchedBetweenNeighbours` with room for a few levels
+ */
+function offBetweenNeighbours(a: Picture, b: Picture, levels: number): number {
+  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
+  const { width, height } = a;
+  let off = 0;
+  for (const [p, q] of [
+    [a.pixels, b.pixels],
+    [b.pixels, a.pixels],
+  ] as const) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        let out = false;
+        for (let c = 0; c < 4 && !out; c++) {
+          let low = 255;
+          let high = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = x + dx;
+              const ny = y + dy;
+              if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+              const v = q[(ny * width + nx) * 4 + c] as number;
+              low = Math.min(low, v);
+              high = Math.max(high, v);
+            }
+          }
+          const v = p[i + c] as number;
+          out = v < low - levels || v > high + levels;
+        }
+        if (out) off++;
+      }
+    }
+  }
+  return off;
+}
+
+/**
+ * The pixels of `part` that differ from `blank` with no pixel that differs from `blank` at most 1
+ * pixel away in `whole`: what `part` draws off what `whole` draws
+ */
+function drawnOff(part: Picture, whole: Picture, blank: Picture): number {
+  if (part.width !== whole.width || part.height !== whole.height) return part.width * part.height;
+  const { width, height } = part;
+  const drawn = (p: Picture, i: number) =>
+    Math.abs((p.pixels[i] as number) - (blank.pixels[i] as number)) > 1 ||
+    Math.abs((p.pixels[i + 1] as number) - (blank.pixels[i + 1] as number)) > 1 ||
+    Math.abs((p.pixels[i + 2] as number) - (blank.pixels[i + 2] as number)) > 1 ||
+    Math.abs((p.pixels[i + 3] as number) - (blank.pixels[i + 3] as number)) > 1;
+  let off = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!drawn(part, (y * width + x) * 4)) continue;
+      let found = false;
+      for (let dy = -1; dy <= 1 && !found; dy++) {
+        for (let dx = -1; dx <= 1 && !found; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          found = drawn(whole, (ny * width + nx) * 4);
+        }
+      }
+      if (!found) off++;
+    }
+  }
+  return off;
+}
+
+/** Loads a document again and adds sketches */
+async function take(document: DrawDocument, sketches: SketchInput[]): Promise<Picture> {
   await page.evaluate(
     async ({ document, sketches }) => {
       const { draw } = window as unknown as E2EWindow;
@@ -331,13 +438,13 @@ async function take(sketches: SketchInput[]): Promise<Picture> {
       }
       for (const sketch of sketches) draw.sketches.add(sketch as SketchInput);
     },
-    { document: motionDocument(), sketches },
+    { document, sketches },
   );
   return capture();
 }
 
-/** Loads the document again and writes the operation to the layer moved */
-async function written(operation: TransformOperation): Promise<Picture> {
+/** Loads a document again and writes the operation to the layer moved */
+async function written(document: DrawDocument, operation: TransformOperation): Promise<Picture> {
   await page.evaluate(
     async ({ document, operation }) => {
       const { draw } = window as unknown as E2EWindow;
@@ -352,38 +459,45 @@ async function written(operation: TransformOperation): Promise<Picture> {
       const target = { layerIds: ['many'] };
       const { kind, ...values } = operation;
       const counts =
-        kind === 'rotate'
-          ? await draw.features.rotate(target, values as Rotation)
-          : await draw.features.scale(target, values as Scaling);
+        kind === 'translate'
+          ? await draw.features.translate(target, values as Translation)
+          : kind === 'rotate'
+            ? await draw.features.rotate(target, values as Rotation)
+            : await draw.features.scale(target, values as Scaling);
       if (!counts) throw new Error('the operation was refused');
       await draw.waitForWrites();
     },
-    { document: motionDocument(), operation },
+    { document, operation },
   );
   return capture();
 }
 
-describe('the pictures of many features of every kind turned and scaled on the flat map', () => {
+/** The sketch of the move of the layer, and the fillers that take the sets 3 to 7 before it */
+function sketchesOf(operation: TransformOperation): { move: SketchInput; fillers: SketchInput[] } {
+  return {
+    move: { id: 'move', edit: { kind: 'transform', target: { layerIds: ['many'] }, operation } },
+    fillers: Array.from({ length: FILLERS }, (_, k) => ({
+      id: `filler-${k}`,
+      edit: {
+        kind: 'transform',
+        target: { layerIds: ['filler'] },
+        operation: { kind: 'translate', from: at(0, 0), to: at(0, 0) },
+      },
+    })),
+  };
+}
+
+describe('the pictures of many features moved, turned and scaled on the flat map', () => {
   for (const [name, operation] of OPERATIONS) {
     it(`are the same moved by a set of motion as drawn by the sketch, and as written: ${name}`, {
       timeout: browserTimeout(180_000),
     }, async () => {
-      const move: SketchInput = {
-        id: 'move',
-        edit: { kind: 'transform', target: { layerIds: ['many'] }, operation },
-      };
-      const fillers: SketchInput[] = Array.from({ length: FILLERS }, (_, k) => ({
-        id: `filler-${k}`,
-        edit: {
-          kind: 'transform',
-          target: { layerIds: ['filler'] },
-          operation: { kind: 'translate', from: at(0, 0), to: at(0, 0) },
-        },
-      }));
-      const still = await take([]);
-      const fast = await take([move]);
-      const current = await take([...fillers, move]);
-      const done = await written(operation);
+      const document = motionDocument(SOLID_KINDS);
+      const { move, fillers } = sketchesOf(operation);
+      const still = await take(document, []);
+      const fast = await take(document, [move]);
+      const current = await take(document, [...fillers, move]);
+      const done = await written(document, operation);
       if (OUT) {
         await writePicture(OUT, `motion/${name}/fast`, fast);
         await writePicture(OUT, `motion/${name}/current`, current);
@@ -391,7 +505,37 @@ describe('the pictures of many features of every kind turned and scaled on the f
       }
       // The comparison tells the operation apart
       expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
-      expect(unmatchedBetweenNeighbours(fast, current)).toBe(0);
+      expect(offBetweenNeighbours(fast, still, LEVELS)).toBeGreaterThan(1_000);
+      expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
+      expect(unmatchedWithinOnePixel(current, done)).toBe(0);
+    });
+  }
+
+  for (const [name, operation, slides] of OPERATIONS) {
+    it(`draw the dashes moved by a set of motion on the rows drawn by the sketch: ${name}`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      const document = motionDocument(DASHED_KINDS);
+      const { move, fillers } = sketchesOf(operation);
+      const blank = await take(motionDocument([]), []);
+      const still = await take(document, []);
+      const fast = await take(document, [move]);
+      const current = await take(document, [...fillers, move]);
+      const solid = await take(motionDocument(DASHED_KINDS, true), [...fillers, move]);
+      const done = await written(document, operation);
+      if (OUT) {
+        await writePicture(OUT, `motion/${name}/dashed-fast`, fast);
+        await writePicture(OUT, `motion/${name}/dashed-current`, current);
+        await writePicture(OUT, `motion/${name}/dashed-solid`, solid);
+        await writePicture(OUT, `motion/${name}/dashed-written`, done);
+      }
+      expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
+      // The dashes lie on the rows: within a pixel of the rows drawn solid
+      expect(drawnOff(fast, solid, blank)).toBe(0);
+      expect(drawnOff(current, solid, blank)).toBe(0);
+      // Where the pattern does not slide, the two paths draw the same but for the ends of a few
+      // dashes
+      if (!slides) expect(unmatchedBetweenNeighbours(fast, current)).toBeLessThanOrEqual(DASH_ENDS);
       expect(unmatchedWithinOnePixel(current, done)).toBe(0);
     });
   }
