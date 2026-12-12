@@ -440,6 +440,8 @@ function expectWaitThenSet(
     if (!landed) expectTold(`building, frame ${frame}`);
   }
   expect(landed, 'the build landed').toBe(true);
+  // In the frame that swaps the chunk built in, its rows written with their sets (6.6)
+  for (const id of part) expectOnGpu(instance, id, mirrors);
   settle(instance);
   for (const id of part) expectOnGpu(instance, id, mirrors);
   return part.map((id) => rowOf(instance, id).set);
