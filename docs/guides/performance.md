@@ -204,11 +204,13 @@ frame after the change was drawn, in three runs.
 - Moving the selected feature with an arrow key was drawn about 13 ms
   after the key press (6 to 14 ms)
 
-With 100,000 features of the benchmark page (squares, lines and points in
-a grid, one run each), `draw.document.load` of a document of the library
-took 0.98 s, and of a GeoJSON file 1.3 s. The longest task of the main
-thread while they loaded was 79 ms and 93 ms; the 93 ms includes the
-`JSON.parse` of the 29.5 MB file, which cannot be split.
+With the 100,000 features of the editing benchmark (`bench/edit.html`:
+polygons, lines and points on a grid, in one layer), on the same machine
+with a map of 1280 × 800 and one run each, `draw.document.load` of a
+document of the library given as an object took 0.98 s, and of a GeoJSON
+file 1.3 s. The longest task of the main thread while they loaded was
+79 ms and 93 ms respectively; the 93 ms includes reading the 29.5 MB file
+and its `JSON.parse`, which cannot be split.
 Other devices differ; measure yours as below.
 
 ## Package size
