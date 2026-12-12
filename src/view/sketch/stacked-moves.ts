@@ -24,15 +24,18 @@
  * - When either sketch holds no set, the overlap is drawn as written
  *
  * The rows stacked under two earlier sketches or more are moved by the set of the oldest when the
- * sketches after it are composed over it in the same order, and drawn as written otherwise: no
- * extra set is taken for an overlap none of whose rows is stacked under that earlier sketch alone
- * (no row would name the set).
+ * sketches after it are composed over it in the same order, and drawn as written otherwise. The
+ * extra set of an overlap is taken even when each of its rows is stacked under another earlier
+ * sketch too: once that one has written them, the rows are stacked under this one alone, and the
+ * extra set moves them.
  *
  * Every row of the later sketch stacked on rows of earlier sketches and drawn as written is kept,
  * with the earlier sketches it is stacked under, so that a change of the operation of the later
  * sketch alone tells those rows only (the other rows of its set are moved by its set), and none
- * once the earlier sketches are removed or have written them. A later sketch given another target
- * keeps those rows again, over the earlier sketches it was stacked on when it was added.
+ * once the earlier sketches are removed or have written them (each row kept is looked at again on
+ * each move: its set may be another once some earlier sketch wrote it). A later sketch that names other
+ * rows (another target, or other features left out) keeps those rows again, over the earlier
+ * sketches it was stacked on when it was added.
  *
  * @internal
  */
@@ -241,7 +244,7 @@ export class StackedMoves<E extends StackEntry> {
       if (overlap > 0) found.push({ under, unwritten, overlap, rest });
     }
     let whole = true;
-    for (const { under, unwritten, overlap, rest } of found) {
+    for (const { under, overlap, rest } of found) {
       whole &&= rest === 0 && later.motion !== 0 && under.motion !== 0;
       touched.push(under);
       const below = this.#below.get(later) ?? [];
@@ -252,12 +255,6 @@ export class StackedMoves<E extends StackEntry> {
         this.#compose(under, later);
         continue;
       }
-      // An extra set moves the rows stacked under this sketch alone (`motionOf`): none, none taken
-      const alone = (ref: number) =>
-        unwritten(ref) &&
-        namedLater(ref) &&
-        found.every((f) => f.under === under || !f.unwritten(ref));
-      if (found.length > 1 && !rows.rowsOf(under).some(alone)) continue;
       const set = take();
       if (set !== 0) {
         const extras = this.#extras.get(later) ?? [];
@@ -300,21 +297,32 @@ export class StackedMoves<E extends StackEntry> {
       for (let mask = 1; mask < 1 << unders.length && !any; mask++) any = zeroOf(mask);
       if (!any) return;
     }
-    const seen = unders.length > 1 ? new Set<number>() : null;
     const refs: number[] = [];
     const masks: number[] = [];
-    for (const each of unders) {
-      for (const ref of rows.rowsOf(each)) {
-        if (seen?.has(ref) || !rows.names(later, ref)) continue;
-        seen?.add(ref);
-        let mask = 0;
-        for (let k = 0; k < unders.length; k++) {
-          const entry = unders[k] as E;
-          if (rows.names(entry, ref) && !entry.written.has(ref)) mask |= 1 << k;
+    const keep = (ref: number): void => {
+      let mask = 0;
+      for (let k = 0; k < unders.length; k++) {
+        const entry = unders[k] as E;
+        if (rows.names(entry, ref) && !entry.written.has(ref)) mask |= 1 << k;
+      }
+      if (mask === 0 || !zeroOf(mask)) return;
+      refs.push(ref);
+      masks.push(mask);
+    };
+    // The rows of the later sketch, each once, or those of the earlier ones when they are fewer
+    const own = rows.rowsOf(later);
+    let theirs = 0;
+    for (const each of unders) theirs += rows.rowsOf(each).length;
+    if (own.length <= theirs) {
+      for (const ref of own) if (rows.names(later, ref)) keep(ref);
+    } else {
+      const seen = unders.length > 1 ? new Set<number>() : null;
+      for (const each of unders) {
+        for (const ref of rows.rowsOf(each)) {
+          if (seen?.has(ref) || !rows.names(later, ref)) continue;
+          seen?.add(ref);
+          keep(ref);
         }
-        if (mask === 0 || !zeroOf(mask)) continue;
-        refs.push(ref);
-        masks.push(mask);
       }
     }
     if (refs.length === 0) return;
