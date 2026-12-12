@@ -724,8 +724,10 @@ interface SelectionRead {
  * of the compositions it followed (`SketchShifts.composed`), the box of every row read by its class
  * (no set, or the set of motion that moves it), which the rows told written leave and join, and the
  * rows of no set that may move (read unlocked while a set was held, or joined since)
+ *
+ * @internal
  */
-interface HeldRows {
+export interface HeldRows {
   composed: number;
   readonly boxes: ReadBoxes;
   movable: number;
@@ -1005,8 +1007,10 @@ function heldSets(placed: PlacedRows): boolean {
  * of that set (the rows of that set not written yet are moved by both operations, and those
  * written, as the set drew them, by the later operation from there: the box of the set as read,
  * moved by its operations now, holds them)
+ *
+ * @internal
  */
-function composesOver(follows: HeldRows, over: number): boolean {
+export function composesOver(follows: HeldRows, over: number): boolean {
   if (follows.movable > 0) return false;
   for (let set = 1; set <= MOTION_SETS; set++) {
     if (set !== over && (follows.boxes.of(set)?.size ?? 0) > 0) return false;

@@ -45,8 +45,6 @@ export interface ShiftLog<T> {
 export interface Composition {
   /** The set of the earlier sketch, which moves its rows not written yet by both operations */
   readonly over: number;
-  /** The set of the later sketch */
-  readonly set: number;
 }
 
 /** A log that keeps its last entries */
@@ -101,10 +99,10 @@ export class SketchShifts {
   }
 
   /**
-   * A drag of the select mode started again (its set `set`) was composed over the set of the one
-   * before (`over`), which is being written
+   * A drag of the select mode started again was composed over the set of the one before (`over`),
+   * which is being written
    */
-  compose(over: number, set: number): void {
-    this.#composed.add({ over, set });
+  compose(over: number): void {
+    this.#composed.add({ over });
   }
 }

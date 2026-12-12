@@ -343,7 +343,7 @@ export class StackedMoves<E extends StackEntry> {
     const under = touched.length === 1 ? touched[0] : undefined;
     const select = (entry: E) => entry.motion !== 0 && isSelectSketch(entry.sketch.id);
     if (under && select(added) && select(under) && this.composes(under, added)) {
-      shifts.compose(under.motion, added.motion);
+      shifts.compose(under.motion);
     } else if (added.motion !== 0 || touched.length > 0) shifts.arranged();
   }
 
