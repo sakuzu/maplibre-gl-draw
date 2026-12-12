@@ -39,7 +39,7 @@ import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import type { EngineModeContext } from '../handler.js';
 import { SelectModeDragHandler } from './drag-handler.js';
-import { handleNudgeShortcut } from './shortcut-handler.js';
+import { Nudges } from './nudge.js';
 
 const NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
 
@@ -797,10 +797,15 @@ describe('the arrow keys', () => {
     store.createFeature(square('f2', 3, 0));
   });
 
-  const key = (name: string, shift = false) =>
-    handleNudgeShortcut(context, name, { ...NO_MODIFIERS, shift });
+  // A press and its release: the move of a hold is written when the key is let go of
+  const key = (name: string, shift = false) => {
+    const nudges = new Nudges();
+    const used = nudges.press(context, name, { ...NO_MODIFIERS, shift });
+    nudges.release(name);
+    return used;
+  };
 
-  it('move the selection as features.translate to the selection writes, one press per write', async () => {
+  it('move the selection as features.translate to the selection writes, one hold per write', async () => {
     const numbers: number[] = [];
     rows.subscribe((change) => {
       if (change.rows) numbers.push(change.operationId);

@@ -13,7 +13,7 @@
  *   - cursor control        -> cursor-handler.ts
  *   - drag operations       -> drag-handler.ts (SelectModeDragHandler)
  *   - box selection         -> box-selection.ts (selectFeaturesInBox)
- *   - keyboard              -> shortcut-handler.ts
+ *   - keyboard              -> shortcut-handler.ts, nudge.ts (the arrow keys)
  *   - hit testing helpers   -> hit-helpers.ts
  */
 
@@ -51,11 +51,11 @@ import {
   selectedFeaturesAsDrawn,
   vertexHandlesHidden,
 } from './hit-helpers.js';
+import { Nudges } from './nudge.js';
 import {
   handleDeleteShortcut,
   handleEscapeShortcut,
   handleGroupShortcut,
-  handleNudgeShortcut,
   handleUngroupShortcut,
 } from './shortcut-handler.js';
 
@@ -77,6 +77,8 @@ export class SelectMode implements EngineModeHandler {
 
   #context!: EngineModeContext;
   #dragHandler = new SelectModeDragHandler();
+  /** The moves of the arrow keys held, written when let go of */
+  #nudges = new Nudges();
   #config: SelectionUIConfig = DEFAULT_SELECTION_CONFIG;
 
   // ============================================================================
@@ -108,6 +110,7 @@ export class SelectMode implements EngineModeHandler {
 
   onStop(): void {
     const { store, plugins } = this.#context;
+    this.#nudges.flush();
 
     plugins?.finishPluginInteraction();
     this.#dragHandler.detach(this.#context);
@@ -136,6 +139,7 @@ export class SelectMode implements EngineModeHandler {
    */
   onExternalStateChange(): void {
     const { store } = this.#context;
+    this.#nudges.flush();
     this.#dragHandler.cancel(this.#context);
 
     // The selection and the vertex selection follow the change by themselves (the Store
@@ -153,6 +157,9 @@ export class SelectMode implements EngineModeHandler {
    */
   onMouseDown(event: MouseNormalizedEvent): boolean {
     const { plugins, map, store } = this.#context;
+    // A move of the arrow keys held is written before a press starts anything (a drag then moves
+    // the features from where that move draws them)
+    this.#nudges.flush();
 
     // During a plugin interaction: consume clicks inside the container
     if (plugins?.isPluginInteracting()) {
@@ -291,6 +298,7 @@ export class SelectMode implements EngineModeHandler {
   // ============================================================================
 
   onDragStart(event: DragNormalizedEvent): void {
+    this.#nudges.flush();
     if (this.#context.plugins?.isPluginInteracting()) return;
 
     const { store, map } = this.#context;
@@ -511,8 +519,9 @@ export class SelectMode implements EngineModeHandler {
       return;
     }
 
-    // Arrow keys: move the selection by a few pixels. A used key is not also a map pan
-    if (handleNudgeShortcut(this.#context, event.key, event.modifiers)) {
+    // Arrow keys: move the selection by a few pixels, written when let go of (`nudge.ts`). A used
+    // key is not also a map pan
+    if (this.#nudges.press(this.#context, event.key, event.modifiers)) {
       event.originalEvent.preventDefault();
       return;
     }
@@ -540,6 +549,11 @@ export class SelectMode implements EngineModeHandler {
     if (event.key === 'Escape') {
       handleEscapeShortcut(this.#context);
     }
+  }
+
+  /** An arrow key let go of writes the move of the arrow keys held */
+  onKeyUp(event: KeyNormalizedEvent): void {
+    this.#nudges.release(event.key);
   }
 
   onMouseMove(event: MouseNormalizedEvent): void {
