@@ -23,6 +23,7 @@ import { MOTION_SETS } from '../renderers/row-motion.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
+import type { RetainedChunkJob } from '../retained/chunk-scheduler.js';
 import type { SketchInput, SketchTarget } from '../sketch/sketches.js';
 import type { TableLayerRenderer } from './table-retained.js';
 
@@ -84,18 +85,18 @@ function watchCoords(): WeakMap<RowsChunk, Float32Array> {
   return coords;
 }
 
+interface Chunk {
+  range: { from: number; to: number };
+  batches: RowsChunk | null;
+  job: unknown;
+}
+
 interface Renderer {
   state: {
-    cacheOfGroup(group: RowGroup):
-      | {
-          bytes: Uint16Array;
-          chunks: Array<{
-            range: { from: number; to: number };
-            batches: RowsChunk | null;
-          }> | null;
-        }
-      | undefined;
+    cacheOfGroup(group: RowGroup): { bytes: Uint16Array; chunks: Chunk[] | null } | undefined;
   };
+  rowsHost: { startJob(...args: unknown[]): RetainedChunkJob<RowsChunk> };
+  invalidate(chunk: Chunk, keepDrawing: boolean): void;
 }
 
 /** The moves a set moves its rows by, in the order they apply */
@@ -289,8 +290,8 @@ function twoDragsWritten() {
     sketches.markBeingWritten(DRAG(n));
     settle(instance);
   }
-  /** Writes the move of the first drag of some of its rows (all by default), in one part */
-  const writeFirst = (rows: readonly string[] = moved) => {
+  /** Writes the move of the first drag of some of its rows, in one part, and draws no frame */
+  const writeFirstNow = (rows: readonly string[]) => {
     store.transact(
       () => {
         for (const id of rows) {
@@ -301,9 +302,147 @@ function twoDragsWritten() {
       'remote',
       { operationId: operations[0] },
     );
+  };
+  /** Writes the move of the first drag of some of its rows (all by default), in one part */
+  const writeFirst = (rows: readonly string[] = moved) => {
+    writeFirstNow(rows);
     settle(instance);
   };
-  return { ...scene, writeFirst };
+  return { ...scene, writeFirst, writeFirstNow };
+}
+
+/**
+ * 3,000 points, a small sketch of the first 10 being written that holds no set (below the size of
+ * a set), and a sketch of an extension over the first 500 that holds one; `writeSmallNow` writes
+ * the move of the small sketch of some of its rows, in one part, and draws no frame
+ */
+function smallUnderExt() {
+  const scene = points(3_000);
+  const { instance, ids, at } = scene;
+  const { sketches, context } = instance.engine;
+  const { store } = instance;
+  const operationId = store.newOperationId();
+  const small = ids.slice(0, 10);
+  sketches.put({
+    id: 'small',
+    edit: { kind: 'transform', target: small, operation: move(FIRST) },
+    drag: { operationId, rows: null },
+  });
+  sketches.markBeingWritten('small');
+  settle(instance);
+  const target = ids.slice(0, 500);
+  sketches.put({ id: 'ext', edit: { kind: 'transform', target, operation: move([0, 0.01]) } });
+  settle(instance);
+  expect(
+    holders(instance).filter((each) => each === 'ext'),
+    'its set',
+  ).toEqual(['ext']);
+  const writeSmallNow = (rows: readonly string[]) => {
+    store.transact(
+      () => {
+        for (const id of rows) {
+          const coordinates = writtenBy(move(FIRST), at(id));
+          context.store.updateFeature(id, { geometry: { type: 'Point', coordinates } });
+        }
+      },
+      'remote',
+      { operationId },
+    );
+  };
+  return { ...scene, small, target, writeSmallNow };
+}
+
+/** The builds of the chunks of rows finish only while the gate is open */
+function gateBuilds(instance: Instance): { open: boolean } {
+  const gate = { open: true };
+  const host = rendererOf(instance).rowsHost;
+  const start = host.startJob;
+  host.startJob = (...args: unknown[]) => {
+    const job = start(...args);
+    return {
+      step: (deadline, now) => gate.open && job.step(deadline, now),
+      take: () => job.take(),
+      dispose: () => job.dispose(),
+    };
+  };
+  restores.push(() => {
+    host.startJob = start;
+  });
+  return gate;
+}
+
+function rendererOf(instance: Instance): Renderer {
+  const renderer = instance.engine.customLayer.getTableRenderer();
+  if (!renderer) throw new Error('the instance draws no rows');
+  return renderer as unknown as Renderer;
+}
+
+/** The row of a feature: its group cache, the chunk that draws it, and the set its state names */
+function rowOf(instance: Instance, id: string) {
+  const base = drawnRowsOf(instance.engine.context.store.getTables());
+  const place = base?.placeOf(base.refOfId(id) as number);
+  if (!place) throw new Error(`${id} has no row`);
+  const cache = rendererOf(instance).state.cacheOfGroup(place.group);
+  const chunk = cache?.chunks?.find((c) => place.row >= c.range.from && place.row < c.range.to);
+  if (!cache || !chunk) throw new Error(`${id} has no chunk`);
+  const set = (cache.bytes[place.row] & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
+  return { cache, chunk, set };
+}
+
+/**
+ * The chunk of the rows of a part is built again, its old batches drawn until the build lands
+ * (6.6), and the part arrives meanwhile. The first row written finds the chunk being built (its
+ * write starts the build again) and waits with no set; the others are written into the batches
+ * drawn, with their set. In each frame before the build lands, the GPU draws each row where it was
+ * told before (moved once, never by the set as well), and once it lands, where `draw.rendered`
+ * does, moved by the set
+ */
+function expectWaitThenSet(
+  instance: Instance,
+  mirrors: WeakMap<RowsChunk, Float32Array>,
+  part: readonly string[],
+  writeNow: (rows: readonly string[]) => void,
+): number[] {
+  const told = new Map<string, [number, number]>();
+  for (const id of part) {
+    expect(rowOf(instance, id).set, `${id} told`).toBe(0);
+    expectOnGpu(instance, id, mirrors);
+    told.set(id, drawnOnGpu(instance, id, mirrors) as [number, number]);
+  }
+  const gate = gateBuilds(instance);
+  gate.open = false;
+  const { chunk } = rowOf(instance, part[0]);
+  for (const id of part) expect(rowOf(instance, id).chunk, `${id} in one chunk`).toBe(chunk);
+  rendererOf(instance).invalidate(chunk, true);
+  instance.map.render();
+  expect(chunk.job, 'being built').not.toBeNull();
+  writeNow(part);
+  const expectTold = (when: string) => {
+    for (const id of part) {
+      const gpu = drawnOnGpu(instance, id, mirrors);
+      const want = told.get(id) as [number, number];
+      if (!gpu) throw new Error(`${when}: ${id} is not drawn on the GPU`);
+      expect(Math.abs(gpu[0] - want[0]), `${when}: ${id} on the GPU, x`).toBeLessThan(1e-6);
+      expect(Math.abs(gpu[1] - want[1]), `${when}: ${id} on the GPU, y`).toBeLessThan(1e-6);
+    }
+  };
+  for (let frame = 0; frame < 3; frame++) {
+    instance.map.render();
+    expect(chunk.job, 'still being built').not.toBeNull();
+    expect(rowOf(instance, part[0]).set, `${part[0]} waiting`).toBe(0);
+    expectTold(`waiting, frame ${frame}`);
+  }
+  gate.open = true;
+  let landed = false;
+  for (let frame = 0; frame < 20 && !landed; frame++) {
+    instance.map.render();
+    landed = !rowOf(instance, part[0]).cache.chunks?.some((c) => c.job);
+    if (!landed) expectTold(`building, frame ${frame}`);
+  }
+  expect(landed, 'the build landed').toBe(true);
+  settle(instance);
+  for (const id of part) expectOnGpu(instance, id, mirrors);
+  return part.map((id) => rowOf(instance, id).set);
 }
 
 describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketches being written`, () => {
@@ -362,37 +501,9 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
   });
 
   it('draws on the GPU where they are rendered the rows of a sketch with a set an earlier one without a set writes in two parts', () => {
-    const { instance, ids, mirrors, at } = points(3_000);
-    const { sketches, context } = instance.engine;
-    const { store } = instance;
-    // A small sketch of an extension being written: below the size of a set, it holds none
-    const operationId = store.newOperationId();
-    const small = ids.slice(0, 10);
-    sketches.put({
-      id: 'small',
-      edit: { kind: 'transform', target: small, operation: move(FIRST) },
-      drag: { operationId, rows: null },
-    });
-    sketches.markBeingWritten('small');
-    settle(instance);
-    const target = ids.slice(0, 500);
-    sketches.put({ id: 'ext', edit: { kind: 'transform', target, operation: move([0, 0.01]) } });
-    settle(instance);
-    expect(
-      holders(instance).filter((each) => each === 'ext'),
-      'its set',
-    ).toEqual(['ext']);
+    const { instance, ids, mirrors, small, target, writeSmallNow } = smallUnderExt();
     const write = (rows: readonly string[]) => {
-      store.transact(
-        () => {
-          for (const id of rows) {
-            const coordinates = writtenBy(move(FIRST), at(id));
-            context.store.updateFeature(id, { geometry: { type: 'Point', coordinates } });
-          }
-        },
-        'remote',
-        { operationId },
-      );
+      writeSmallNow(rows);
       settle(instance);
     };
     const expectAll = () => {
@@ -408,6 +519,40 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
     expectAll();
     expect(toldPerMove(instance, 'ext', target, 0.11), 'all written').toBe(0);
     expectAll();
+  });
+
+  it('draws where they were told the rows of a sketch with a set that a part of an earlier one hands to it while their chunk is built', () => {
+    const { instance, ids, mirrors, small, target, writeSmallNow } = smallUnderExt();
+    const { sketches } = instance.engine;
+    const sets = expectWaitThenSet(instance, mirrors, small.slice(0, 5), writeSmallNow);
+    const set = holders(instance).indexOf('ext') + 1;
+    expect(sets, 'the set of the extension').toEqual([set, set, set, set, set]);
+    sketches.put({ id: 'ext', edit: { kind: 'transform', target, operation: move([0, 0.02]) } });
+    settle(instance);
+    for (const id of [...small, ids[100]]) expectOnGpu(instance, id, mirrors);
+  });
+
+  it('draws where they were told the rows of a third drag that a part of the first hands to a set while their chunk is built', () => {
+    const { instance, ids, mirrors, writeFirstNow } = twoDragsWritten();
+    const { sketches } = instance.engine;
+    const target = ids.slice(0, 500);
+    const drag = { operationId: instance.store.newOperationId(), rows: null };
+    const put = (y: number) =>
+      sketches.put({
+        id: DRAG(3),
+        edit: { kind: 'transform', target, operation: move([0, y]) },
+        drag,
+      });
+    put(0.01);
+    settle(instance);
+    put(0.02);
+    settle(instance);
+    const sets = expectWaitThenSet(instance, mirrors, ids.slice(0, 5), writeFirstNow);
+    // Moved by the second drag, then the third: a set with both, the first written
+    for (const set of sets) expect(movesOfSet(instance, set), `set ${set}`).toHaveLength(2);
+    put(0.03);
+    settle(instance);
+    for (const id of ids.slice(0, 10)) expectOnGpu(instance, id, mirrors);
   });
 
   it('tells the rows of an extension sketch over both on each move, and none once the first wrote them', () => {
