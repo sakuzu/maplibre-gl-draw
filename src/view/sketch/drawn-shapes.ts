@@ -265,7 +265,9 @@ export interface DrawnShapes {
    * (`connectSketchWrites` calls both, in this order): the features a sketch names whose locks it
    * may have changed are told, but those the write of a sketch wrote, which the change itself
    * tells. `rowsChanged` says whether it created or deleted rows, or wrote their locks, their
-   * visibility, their types or their parents (`PlacedRows.documentChanges`)
+   * visibility, their types or their parents (`PlacedRows.documentChanges`): when it says it did
+   * not, the features it updated kept their locks, and none of them is told (when it is not given,
+   * each feature a sketch draws that it updated is told)
    */
   readChange(change: StoreChange, rowsChanged?: boolean): void;
 }
@@ -419,9 +421,12 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
    * The targets whose features a change of the document may have locked or unlocked: every
    * target, for a lock of a group or of a layer changed (so that their members are not listed);
    * the features a sketch draws that it updated otherwise (their own locks, or the group or the
-   * layer they were moved to or out of), as one set; none when it changed neither
+   * layer they were moved to or out of), as one set, but those the write of a sketch wrote in it
+   * when `rows` says it wrote no lock, no parent and no layer of a row (the part of a write that a
+   * drag started again draws over: those rows are told by the change); none when it changed
+   * neither
    */
-  const lockTargetsOf = (change: StoreChange): readonly HeldTarget[] => {
+  const lockTargetsOf = (change: StoreChange, rows: boolean | undefined): readonly HeldTarget[] => {
     const placeLocked =
       (change.groups?.updated?.some(({ group, previous }) => group.locked !== previous.locked) ??
         false) ||
@@ -429,7 +434,11 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         false);
     if (placeLocked) return sketches.held();
     const ids: string[] = [];
-    for (const { id } of change.features?.updated ?? []) if (sketches.draws(id)) ids.push(id);
+    const { updates } = sketches;
+    for (const { id } of change.features?.updated ?? []) {
+      const ref = rows === false ? rowOf(id) : undefined;
+      if (!(ref !== undefined && updates.wrote(ref)) && sketches.draws(id, ref)) ids.push(id);
+    }
     return ids.length > 0 ? [{ set: idSetOfIds(ids), except: null }] : [];
   };
 
@@ -439,10 +448,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
    * features the write of a sketch wrote in it are drawn as the document holds them, and are not
    * told again
    */
-  const readChange = (change: StoreChange, rowsChanged = false): void => {
-    if (rowsChanged || change.reset === true) documentChanges++;
+  const readChange = (change: StoreChange, rowsChanged?: boolean): void => {
+    if (rowsChanged === true || change.reset === true) documentChanges++;
     if (sketches.empty) return;
-    const targets = lockTargetsOf(change);
+    const targets = lockTargetsOf(change, change.reset === true ? undefined : rowsChanged);
     if (targets.length === 0) return;
     lockChanges++;
     // A locked feature is drawn as the document holds it: whatever the sketches draw of it

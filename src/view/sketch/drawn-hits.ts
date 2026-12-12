@@ -9,13 +9,15 @@
  *
  * Its queries (`findInBounds`, `findNear`, `feature`) are answered from the spatial index of the
  * document, with each feature once in the candidates. What they keep is the sizes of the features
- * of each sketch that moves them (`drawn-bend.ts`), until the next change of the document is told:
- * counted at the first query after the sketch is added, after its target changes, after a change of
- * the document created or updated rows (whichever rows, `Sketches.targetRows` gives another object
- * then), and after the spatial index makes the boxes of the types again
- * (`StoreSpatialIndex.boxEpoch`); not when its edit alone changes, nor when it leaves other features
- * out (they are counted among its target), nor for a change that only deletes rows. So a query
- * counts them at most once per change, not per query. While the instance wrote what is not told
+ * of each sketch that moves them (`drawn-bend.ts`, `drawn-sizes.ts`), until the next change of the
+ * document is told: counted at the first query after the sketch is added, after its target changes,
+ * after a change of the document created rows, and after the spatial index makes the boxes of the
+ * types again (`StoreSpatialIndex.boxEpoch`); brought up to date at the first query after a change
+ * that only updated rows, by reading the rows it updated alone (`Sketches.updates`; a part of a
+ * write while a drag started again goes on reads the rows of that part, not the target); not when
+ * its edit alone changes, nor when it leaves other features out (they are counted among its
+ * target), nor for a change that only deletes rows. So a query counts them at most once per change,
+ * not per query. While the instance wrote what is not told
  * yet (inside a transaction of the instance, whose change is told only once it ends, or after a
  * write made while a change is told), they are counted again at the first query after each write
  * of the instance the Store applied (any write, of rows or not). Besides, the points of the hit
@@ -78,6 +80,7 @@ import {
 } from './drawn-bend.js';
 import { type InverseRegion, inverseRegion, movedFeatures, regionMeets } from './drawn-inverse.js';
 import { type DrawnShapes, SKETCH_DRAWS_ELSEWHERE, SKETCH_HIDES } from './drawn-shapes.js';
+import { TargetSizes } from './drawn-sizes.js';
 import type { Sketch, Sketches } from './sketches.js';
 
 /**
@@ -110,10 +113,15 @@ export interface DrawnIndex extends SpatialIndex {
   /** Whether the patch of a sketch hides the feature of a row (no ID read) */
   hidesRow(ref: number): boolean;
   /**
-   * The work of the index, counted for the tests: how many times the points shown were made, and
-   * how many times the sizes of the features of a sketch that moves them were counted
+   * The work of the index, counted for the tests: how many times the points shown were made, how
+   * many times the sizes of the features of a sketch that moves them were counted (or brought up to
+   * date after a change), and the rows whose sizes were read doing so
    */
-  readonly work: { readonly pointsMade: number; readonly sizesCounted: number };
+  readonly work: {
+    readonly pointsMade: number;
+    readonly sizesCounted: number;
+    readonly sizeRowsRead: number;
+  };
 }
 
 /**
@@ -200,16 +208,17 @@ const IMAGE_SCALE_KEY = drawPropertyKey('scale');
 const IMAGE_ZOOM_KEY = drawPropertyKey('createdZoom');
 
 /**
- * The rows of the target of a sketch that moves features, by the sizes of their features
- * (`drawn-bend.ts`): the rows of size `s` are `refs[starts[s]]` to `refs[starts[s + 1] - 1]`,
- * counted while the spatial index made the boxes of the types `epoch` times, after the Store
- * applied `writes` writes of the instance
+ * The sizes of the rows of the target of a sketch that moves features (`drawn-sizes.ts`), brought
+ * up to date for the rows of its target `held` (`Sketches.targetRows`), while the spatial index
+ * made the boxes of the types `epoch` times, after the Store applied `writes` writes of the
+ * instance, and the changes up to `mark` (`Sketches.updates`)
  */
 interface Sizes {
-  readonly starts: Int32Array;
-  readonly refs: Int32Array;
+  readonly sizes: TargetSizes;
+  held: object;
   readonly epoch: number;
-  readonly writes: number;
+  writes: number;
+  mark: number;
 }
 
 /**
@@ -320,58 +329,56 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     return sizeOf(box);
   };
 
-  /**
-   * The sizes of the features of each sketch that moves them, by the rows of its target
-   * (`Sketches.targetRows`: the same object for one target until a change told creates or
-   * updates rows, or a count leaves out the rows deleted)
-   */
+  /** The sizes of the features of each sketch that moves them, by the set of its target */
   const sizesKept = new WeakMap<object, Sizes>();
-  /** How many times the sizes of a sketch were counted, for the tests */
-  const work = { pointsMade: 0, sizesCounted: 0 };
-  /** The sizes of no row */
-  const noSizes: Sizes = {
-    starts: new Int32Array(SIZE_COUNT + 1),
-    refs: new Int32Array(0),
-    epoch: -1,
-    writes: -1,
-  };
+  /**
+   * How many times the sizes of a sketch were counted or brought up to date, and the rows whose
+   * sizes were read doing so, for the tests
+   */
+  const work = { pointsMade: 0, sizesCounted: 0, sizeRowsRead: 0 };
 
   /**
    * The rows of the target of a sketch that moves features, by sizes: counted once for a state of
-   * the document, of its target and of the boxes of the spatial index (no ID read). While the
-   * instance wrote what is not told yet (inside a transaction of the instance, or after a write
+   * the document, of its target and of the boxes of the spatial index (no ID read). After a change
+   * told that only updated rows (`Sketches.updates`), the rows it updated alone are read again. While
+   * the instance wrote what is not told yet (inside a transaction of the instance, or after a write
    * made while a change is told), what it wrote is in the document, but its change, which gives
    * another object of the rows of the target, is not told: the sizes kept hold then only when the
    * Store applied no write of the instance since they were counted, or none since the last write
-   * told. A count leaves out the rows of a target deleted since its rows were read (another object
-   * then)
+   * told; they are counted again whole otherwise. A count leaves out the rows of a target deleted
+   * since its rows were read (another object then). Null for a sketch without rows
    */
-  const sizesOf = (sketch: Sketch): Sizes => {
+  const sizesOf = (sketch: Sketch): TargetSizes | null => {
     const held = sketches.targetRows(sketch.id);
-    if (!held) return noSizes;
+    const target = sketches.targetSetOf(sketch.id);
+    if (!held || !target) return null;
     const epoch = index.boxEpoch;
     const writes = document.writesApplied();
-    const kept = sizesKept.get(held);
-    if (kept?.epoch === epoch && (kept.writes === writes || document.writesUntold() === 0)) {
-      return kept;
+    const told = document.writesUntold() === 0;
+    const kept = sizesKept.get(target);
+    const reader = drawnRowsOf(document.getTables());
+    const box = new Float64Array(4);
+    const sizeRead = (ref: number): number => sizeOfRow(reader, ref, box, false);
+    if (kept?.epoch === epoch) {
+      if (kept.held === held && (kept.writes === writes || told)) return kept.sizes;
+      // The rows updated since, alone, once the changes are told
+      const updated = told && kept.held !== held ? sketches.updates.since(kept.mark) : null;
+      if (updated) {
+        work.sizesCounted++;
+        for (const refs of updated) {
+          for (const ref of refs) if (kept.sizes.update(ref, sizeRead)) work.sizeRowsRead++;
+        }
+        kept.held = held;
+        kept.writes = writes;
+        kept.mark = sketches.updates.mark;
+        return kept.sizes;
+      }
     }
     work.sizesCounted++;
     const rows = sketches.targetRows(sketch.id, true) ?? held;
-    const { refs } = rows;
-    const of = new Uint8Array(refs.length);
-    const starts = new Int32Array(SIZE_COUNT + 1);
-    const box = new Float64Array(4);
-    const reader = drawnRowsOf(document.getTables());
-    for (let i = 0; i < refs.length; i++) {
-      of[i] = sizeOfRow(reader, refs[i], box, false);
-      starts[of[i] + 1]++;
-    }
-    for (let size = 0; size < SIZE_COUNT; size++) starts[size + 1] += starts[size];
-    const sorted = new Int32Array(refs.length);
-    const at = starts.slice(0, SIZE_COUNT);
-    for (let i = 0; i < refs.length; i++) sorted[at[of[i]]++] = refs[i];
-    const sizes = { starts, refs: sorted, epoch, writes };
-    sizesKept.set(rows, sizes);
+    const sizes = new TargetSizes(rows.refs, sizeRead);
+    work.sizeRowsRead += rows.refs.length;
+    sizesKept.set(target, { sizes, held: rows, epoch, writes, mark: sketches.updates.mark });
     return sizes;
   };
 
@@ -472,7 +479,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
       out.push(id);
     };
     /** The sizes, asked once for the query */
-    let sizesNow: Sizes | null = null;
+    let sizesNow: TargetSizes | null | undefined;
     for (const [uniform, stacked] of chainsOf(sketch, operation)) {
       chain = stacked;
       const stages = stagesOf(operation, stacked, box, uniform === true);
@@ -486,8 +493,8 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
         }
         continue;
       }
-      sizesNow ??= sizesOf(sketch);
-      const sizes = sizesNow;
+      if (sizesNow === undefined) sizesNow = sizesOf(sketch);
+      const counts = sizesNow?.counts;
       const widthOf = widthsOf(stages, uniform === true);
       /** A row of a size whose bend has no bound: a candidate */
       const takeRow = (ref: number): void => {
@@ -497,16 +504,14 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
       };
       // The sizes whose bend has no bound: every feature of them; the others widen the query
       let widest = 0;
-      for (let size = 0; size < SIZE_COUNT; size++) {
-        const { starts, refs } = sizes;
-        if (starts[size] === starts[size + 1]) continue;
+      for (let size = 0; size < SIZE_COUNT && sizesNow; size++) {
+        if (counts?.[size] === 0) continue;
         const width = widthOf(size);
         if (!Number.isNaN(width)) {
           widest = Math.max(widest, width);
           continue;
         }
-        for (let i = starts[size]; i < starts[size + 1]; i++)
-          if (movesRow(refs[i])) takeRow(refs[i]);
+        for (const ref of sizesNow.rowsOf(size)) if (movesRow(ref)) takeRow(ref);
       }
       const { minX, minY, maxX, maxY } = region.box;
       const rects = boxRects([minX - widest, minY - widest], [maxX + widest, maxY + widest]);

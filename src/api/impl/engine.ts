@@ -220,7 +220,8 @@ export function connectSketchWrites(
         },
       });
     }
-    drawn.readChange(changes, rowsChangedBy(summary?.rowsWritten ?? []));
+    // Without a summary, what the rows wrote is not known: every feature updated is read
+    drawn.readChange(changes, summary ? rowsChangedBy(summary.rowsWritten) : undefined);
   });
 }
 

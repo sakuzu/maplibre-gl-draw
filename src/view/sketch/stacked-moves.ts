@@ -30,6 +30,8 @@
  */
 
 import type { TransformOperation } from '../../store/types.js';
+import { isSelectSketch } from './motion-sets.js';
+import type { SketchShifts } from './sketch-shifts.js';
 import type { Sketch } from './sketches.js';
 
 /** What the module reads of a sketch shown */
@@ -53,6 +55,14 @@ export interface Overlap {
   readonly overlap: number;
   /** The rows of the earlier sketch not written yet that the later one does not name */
   readonly rest: number;
+}
+
+/** What the decisions read of the rows the sketches name */
+export interface StackRows<E> {
+  /** Whether a sketch names the row of a reference (whether its write wrote it or not) */
+  names(entry: E, ref: number): boolean;
+  /** The rows of the target of a sketch (`Sketches.targetRows`) */
+  rowsOf(entry: E): Int32Array;
 }
 
 /** No sketch */
@@ -112,6 +122,11 @@ export class StackedMoves<E extends StackEntry> {
   readonly #extras = new Map<E, Extra<E>[]>();
   /** The later sketches whose overlap with an earlier one is drawn as written */
   readonly #written = new Set<E>();
+  /**
+   * The later sketches composed over every earlier sketch they are stacked on, each of whose rows
+   * not written yet they all name (`outsideOf`)
+   */
+  readonly #whole = new Set<E>();
   /** The operations a set moves its rows by before the operation on top, kept per decision */
   readonly #unders = new Map<
     number,
@@ -178,18 +193,25 @@ export class StackedMoves<E extends StackEntry> {
    * that move rows and are being written
    *
    * @param shown - The sketches shown, in the order they were added
-   * @param count - Counts the overlap of an earlier sketch with the later one
+   * @param rows - The rows the sketches name: the overlap of an earlier sketch with the later one
+   *   is counted over the rows of the target of the earlier one
    * @param take - Takes a free set of the extensions for the later sketch (0 for none)
    * @returns The earlier sketches whose rows may be moved by another set now
    */
-  decide(later: E, shown: readonly E[], count: (under: E) => Overlap, take: () => number): E[] {
+  decide(later: E, shown: readonly E[], rows: StackRows<E>, take: () => number): E[] {
     const touched: E[] = [];
     if (later.sketch.edit.kind !== 'transform') return touched;
+    let whole = true;
     for (const under of shown) {
       const { edit, isBeingWritten } = under.sketch;
       if (under === later || edit.kind !== 'transform' || !isBeingWritten) continue;
-      const { overlap, rest } = count(under);
+      const { overlap, rest } = overlapOf(
+        rows.rowsOf(under),
+        (ref) => rows.names(under, ref) && !under.written.has(ref),
+        (ref) => rows.names(later, ref),
+      );
       if (overlap === 0) continue;
+      whole &&= rest === 0 && later.motion !== 0 && under.motion !== 0;
       touched.push(under);
       const below = this.#below.get(later) ?? [];
       below.push(under);
@@ -210,7 +232,30 @@ export class StackedMoves<E extends StackEntry> {
       } else if (overlap <= rest) this.#written.add(later);
       else this.#compose(under, later);
     }
+    if (whole && touched.length > 0) this.#whole.add(later);
     return touched;
+  }
+
+  /**
+   * The rows a later sketch names outside its overlaps, when it is composed over every earlier
+   * sketch it is stacked on and names each of their rows not written yet (a drag of the select mode
+   * started again while the write of the one before arrives): the rows those wrote, and the rows of
+   * none of them. Only those change the set that moves them when it is added; the rows of the
+   * overlaps stay in the sets composed over, whose motion alone changes. Null otherwise
+   */
+  outsideOf(later: E, rows: StackRows<E>): Int32Array | null {
+    const below = this.#below.get(later);
+    if (!below || !this.#whole.has(later)) return null;
+    const out: number[] = [];
+    for (const ref of rows.rowsOf(later)) {
+      if (!rows.names(later, ref)) continue;
+      let over = false;
+      for (let k = 0; k < below.length && !over; k++) {
+        over = rows.names(below[k], ref) && !below[k].written.has(ref);
+      }
+      if (!over) out.push(ref);
+    }
+    return Int32Array.from(out);
   }
 
   #compose(under: E, later: E): void {
@@ -249,6 +294,7 @@ export class StackedMoves<E extends StackEntry> {
       touched.push(later);
     }
     this.#written.delete(entry);
+    this.#whole.delete(entry);
     this.#below.delete(entry);
     for (const [later, below] of this.#below) {
       const kept = below.filter((each) => each !== entry);
@@ -259,6 +305,39 @@ export class StackedMoves<E extends StackEntry> {
     }
     this.#unders.clear();
     return touched;
+  }
+
+  /**
+   * Tells the shifts of the sets that a sketch was added (`SketchShifts`): a drag of the select mode
+   * composed over the set of the one before, being written, or the sets arranged otherwise
+   *
+   * @param touched - The earlier sketches `decide` gave
+   */
+  arranged(added: E, touched: readonly E[], shifts: Pick<SketchShifts, 'compose' | 'arranged'>) {
+    const under = touched.length === 1 ? touched[0] : undefined;
+    const select = (entry: E) => entry.motion !== 0 && isSelectSketch(entry.sketch.id);
+    if (under && select(added) && select(under) && this.composes(under, added)) {
+      shifts.compose(under.motion, added.motion);
+    } else if (added.motion !== 0 || touched.length > 0) shifts.arranged();
+  }
+
+  /**
+   * The rows of an earlier sketch not written yet, when it is removed while later sketches are
+   * composed over its set, each naming every row of it not written yet, and it is stacked on no
+   * sketch itself: those rows alone leave its set (for the sets of the later sketches, or as the
+   * later sketches draw them); the rows it wrote are moved by the later sketches already. Null
+   * otherwise (call it before `forget`)
+   */
+  unwrittenOf(entry: E, rows: StackRows<E>): Int32Array | null {
+    const over = this.#over.get(entry);
+    if (!over || over.length === 0 || this.#below.has(entry) || this.#extras.has(entry))
+      return null;
+    if (!over.every((later) => this.#whole.has(later))) return null;
+    const out: number[] = [];
+    for (const ref of rows.rowsOf(entry)) {
+      if (rows.names(entry, ref) && !entry.written.has(ref)) out.push(ref);
+    }
+    return Int32Array.from(out);
   }
 
   /** Whether a later sketch is composed over the set of an earlier one */

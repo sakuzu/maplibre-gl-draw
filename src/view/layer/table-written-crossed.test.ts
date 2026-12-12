@@ -8,11 +8,13 @@
  * write), as its GPU frame is drawn: where the row is drawn, frame by frame
  *
  * - While its byte waits, the GPU draws the row from the shape its chunk held before the write,
- *   moved by the set of the second sketch: its frame is drawn there, from the box the row had
- *   before the write moved by that set (not from the box it was written with), and follows the
- *   second sketch as it moves
- * - When the second sketch goes while the row still waits, the row is drawn with the motion the
- *   drawing keeps for its set, and so is its frame
+ *   moved by the set it had before the write: the set of the first sketch, with the move of the
+ *   second stacked over it (the bit and the shape written land in the same frame, 6.6, and the
+ *   row does not jump, decision 9). Its frame is drawn there, from the box the row had before the
+ *   write moved by that set (not from the box it was written with), and follows the second sketch
+ *   as it moves
+ * - When the second sketch goes while the row still waits, the row is drawn by the move of the
+ *   first sketch alone, where the first write wrote it, and so is its frame
  * - Once its chunk is built, the row and its frame are drawn as written, moved by the set of the
  *   second sketch while it is there
  *
@@ -94,6 +96,8 @@ interface Frames {
 interface FramesMotion {
   sets: number;
   operations: Array<TransformOperation | null>;
+  /** The moves stacked under the operation of each set */
+  unders: Array<readonly TransformOperation[]>;
 }
 
 /** What the frames hold, read in the tests */
@@ -175,6 +179,7 @@ interface Renderer {
   motion: {
     drawMotion: { sets: number };
     operations: Array<TransformOperation | null>;
+    unders: Array<readonly TransformOperation[]>;
   };
 }
 
@@ -236,6 +241,23 @@ function shiftOf(operation: TransformOperation | null | undefined): [number, num
   return [operation.to[0] - operation.from[0], operation.to[1] - operation.from[1]];
 }
 
+/** How far the motion of a set moves: the moves stacked under its operation, then its operation */
+function shiftOfSet(
+  motion: {
+    operations: Array<TransformOperation | null>;
+    unders: Array<readonly TransformOperation[]>;
+  },
+  set: number,
+): [number, number] {
+  let [dx, dy] = shiftOf(motion.operations[set]);
+  for (const under of motion.unders[set] ?? []) {
+    const [x, y] = shiftOf(under);
+    dx += x;
+    dy += y;
+  }
+  return [dx, dy];
+}
+
 /** The set the byte of a row names */
 function setOf(instance: Instance, place: { group: RowGroup; row: number }): number {
   const cache = rendererOf(instance).state.cacheOfGroup(place.group);
@@ -256,7 +278,7 @@ function rowDrawnAt(
   const first = gpu.data.coordFirst[place.row - chunk.range.from];
   const set = setOf(instance, place);
   const read = set !== 0 && (renderer.motion.drawMotion.sets & (1 << set)) !== 0;
-  const [dx, dy] = read ? shiftOf(renderer.motion.operations[set]) : [0, 0];
+  const [dx, dy] = read ? shiftOfSet(renderer.motion, set) : [0, 0];
   return [
     gpu.data.origin[0] + mirror[first * 2] + dx,
     gpu.data.origin[1] + mirror[first * 2 + 1] + dy,
@@ -295,7 +317,7 @@ function frameDrawnAt(
   if (!made || !motion) return null;
   const set = made.kind >= 4 ? 0 : setOf(instance, place);
   const read = set !== 0 && (motion.sets & (1 << set)) !== 0;
-  const [dx, dy] = read ? shiftOf(motion.operations[set]) : [0, 0];
+  const [dx, dy] = read ? shiftOfSet(motion, set) : [0, 0];
   return [made.at[0] + dx, made.at[1] + dy];
 }
 
@@ -395,22 +417,23 @@ describe('the GPU frame of a row written that a sketch of another set moves whil
       const scene = crossedScene(framed);
       const { instance, place, put, frames, expectFramed, start } = scene;
       const [lng, lat] = start;
-      // Waiting: the GPU draws the row from where it was before the write, moved by set 2
-      expect(setOf(instance, place)).toBe(2);
+      // Waiting: the GPU draws the row from where it was before the write, moved by set 1 with
+      // the move of the second sketch stacked over it, where it was drawn before the write
+      expect(setOf(instance, place)).toBe(1);
       expect(instanceOf(place, frames)?.kind).toBeLessThan(4);
-      expectFramed('the frame it was written in', [lng, lat + DY]);
+      expectFramed('the frame it was written in', [lng + DX, lat + DY]);
       for (let frame = 0; frame < 3; frame++) {
         instance.map.render();
-        expectFramed(`waiting, frame ${frame}`, [lng, lat + DY]);
+        expectFramed(`waiting, frame ${frame}`, [lng + DX, lat + DY]);
       }
       // The second drag goes on: the row and its frame move with it, still from before the write
       put(SECOND, MOVE_ON);
       for (let frame = 0; frame < 3; frame++) {
         instance.map.render();
-        expectFramed(`dragged on, frame ${frame}`, [lng, lat + DY_ON]);
+        expectFramed(`dragged on, frame ${frame}`, [lng + DX, lat + DY_ON]);
       }
       // Its chunk built: the row is drawn as written, moved by set 2, and its frame with it
-      untilLanded(scene, [lng, lat + DY_ON], 2);
+      untilLanded(scene, [lng + DX, lat + DY_ON], 2);
       expectFramed('landed', [lng + DX, lat + DY_ON]);
     });
   }
@@ -419,14 +442,14 @@ describe('the GPU frame of a row written that a sketch of another set moves whil
     const scene = crossedScene('selection');
     const { instance, expectFramed, start } = scene;
     const [lng, lat] = start;
-    expectFramed('waiting', [lng, lat + DY]);
+    expectFramed('waiting', [lng + DX, lat + DY]);
     instance.engine.sketches.remove(SECOND);
     for (let frame = 0; frame < 3; frame++) {
       instance.map.render();
-      expectFramed(`the second sketch gone, frame ${frame}`, [lng, lat + DY]);
+      expectFramed(`the second sketch gone, frame ${frame}`, [lng + DX, lat]);
     }
     // Its chunk built: the row is drawn as written (the first sketch wrote it), with no set
-    untilLanded(scene, [lng, lat + DY], 0);
+    untilLanded(scene, [lng + DX, lat], 0);
     expectFramed('landed', [lng + DX, lat]);
   });
 });
