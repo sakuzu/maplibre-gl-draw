@@ -10,8 +10,8 @@
  *   many at 2,000 and at 20,000 features); the selection is read once, when the first sketch goes.
  *   The box is the box of the features as drawn in every part (`draw.rendered`)
  * - A sketch without a set added, put again at every move and removed over a feature not selected
- *   (the small drag of another person) reads the selection not again; over a feature selected, it
- *   reads it, and the box is the box of the features as drawn
+ *   (the small drag of another person) reads the selection not again; over a feature selected, the
+ *   reading follows the row of that feature alone, and the box is the box of the features as drawn
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -298,9 +298,10 @@ describe('the whole box of a layer selected while it is dragged and a sketch wit
     expectDrawnBox(instance, ids, 'the sketch elsewhere gone');
   });
 
-  it('reads the selection again when the sketch names a feature selected, and the box follows it', () => {
+  it('follows the feature selected the sketch names, reading the selection not again, and the box is drawn', () => {
     const { instance, ids, at, drag, selection } = draggedScene(5_000);
     const readings = selection.readings;
+    const followed = selection.followed;
     // The feature of the north-east corner, moved north out of the box of the others
     const corner = ids[ids.length - 1];
     for (let move = 1; move <= 3; move++) {
@@ -309,9 +310,12 @@ describe('the whole box of a layer selected while it is dragged and a sketch wit
       instance.map.render();
       expectDrawnBox(instance, ids, `the sketch over a feature selected, move ${move}`);
     }
-    expect(selection.readings - readings, 'the readings of the selection').toBe(3);
+    expect(selection.readings - readings, 'the readings of the selection').toBe(0);
+    // The row of the feature named, once a move
+    expect(selection.followed - followed, 'the rows followed').toBeLessThanOrEqual(3);
     instance.engine.sketches.remove(OTHER);
     instance.map.render();
     expectDrawnBox(instance, ids, 'the sketch over a feature selected gone');
+    expect(selection.readings - readings, 'the readings, the sketch gone').toBe(0);
   });
 });

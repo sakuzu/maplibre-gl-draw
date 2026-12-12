@@ -261,6 +261,11 @@ export class StackedMoves<E extends StackEntry> {
     return touched;
   }
 
+  /** Whether a later sketch is composed over the set of an earlier one */
+  composes(under: E, later: E): boolean {
+    return this.#over.get(under)?.includes(later) === true;
+  }
+
   /** Whether the overlap of a later sketch with an earlier one is drawn as written */
   writes(later: E): boolean {
     return this.#written.has(later);

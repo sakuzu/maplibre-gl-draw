@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The boxes of the rows a reading of a selection of many features keeps while a write of a sketch
- * is being written (`SetRowBoxes`, under a drag started again while the write of the one before
- * arrives, 5.4) go with the reading once the selection is no longer of many features: when nothing
- * is selected, and when fewer features than are framed one by one are (`FEATURES_KEPT`), during
- * the write or after it
+ * The boxes of the rows a reading of a selection of many features keeps (`ReadBoxes`, here under a
+ * drag started again while the write of the one before arrives, 5.4) go with the reading once the
+ * selection is no longer of many features: when nothing is selected, and when fewer features than
+ * are framed one by one are (`FEATURES_KEPT`), during the write or after it
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -122,11 +121,11 @@ describe('the boxes of the rows a reading of many features selected keeps under 
     expect(selection.boxesKept, 'a few selected').toBe(0);
     await finish();
     expect(selection.boxesKept, 'the write arrived').toBe(0);
-    // Many selected again: read again, with no box kept (no write is being written)
+    // Many selected again: read again, with the box of each row read once (none of before)
     const readings = selection.readings;
     instance.draw.selection.set('layer', [layerId]);
     settle(instance);
     expect(selection.readings).toBeGreaterThan(readings);
-    expect(selection.boxesKept).toBe(0);
+    expect(selection.boxesKept).toBe(SIZE);
   });
 });

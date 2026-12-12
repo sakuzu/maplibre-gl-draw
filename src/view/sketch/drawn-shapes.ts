@@ -148,6 +148,10 @@ export interface PlacedRows extends DrawnRows {
    * (false for none)
    */
   documentBoxOf(group: RowGroup, row: number, out: Float64Array): boolean;
+  /** Whether a sketch draws the row of a reference otherwise than the document holds it */
+  drawnOtherwise(ref: number): boolean;
+  /** The set of motion of the row of a reference (as `motionOf`), with no place looked up */
+  motionOfRow(ref: number): number;
   /** The operation of the sketch that holds a set (null for none) */
   setMotionOf(set: number): SetMotion | null;
   /**
@@ -1112,11 +1116,10 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       const refs = states.splice(0);
       for (const listener of stateListeners) listener(refs);
     };
-    const motionOf = (group: RowGroup, row: number): number => {
-      if (!sketches.motionSets.any) return 0;
-      const ref = reader.refOf(group, row);
-      return sketches.namesRow(ref) ? motionOfRef(ref) : 0;
-    };
+    const motionOfRow = (ref: number): number =>
+      sketches.motionSets.any && sketches.namesRow(ref) ? motionOfRef(ref) : 0;
+    const motionOf = (group: RowGroup, row: number): number =>
+      motionOfRow(reader.refOf(group, row));
     /**
      * The point a set falls back to: the center of the box of the rows of its target where the
      * document held them when it was first asked for that target (the box the target started
@@ -1143,6 +1146,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
           ? reader.indexedBox(group, row, out)
           : drawn.indexedBox(group, row, out),
       motionOf,
+      motionOfRow,
       keepsShapeOf: (group, row) => keepsShapeOf(reader, group, row),
       readLocks,
       movingSketchOf(group, row) {
@@ -1153,6 +1157,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         if (!transform || motion !== 0 || update || places || under.length > 0) return null;
         return isRowLocked(ref) ? null : transform;
       },
+      drawnOtherwise,
       documentBoxOf(group, row, out) {
         if (!reader.boxOf(group, row, out)) return false;
         if (reader.typeOf(group, row) !== 'Circle') return true;

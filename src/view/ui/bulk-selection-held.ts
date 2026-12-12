@@ -2,18 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The boxes of the rows of a set of motion as a reading of a selection of many features read them
- * (`bulk-selection.ts`), kept so that a row can leave them: what a reading held while the sketches
- * hold the same sets follows when a row written by the write of one sketch is moved by the set of
- * another from its place written (a drag started again while the write of the one before arrives,
- * `SketchShifts.cross`)
+ * The boxes of the rows a reading of a selection of many features read (`bulk-selection.ts`), kept
+ * so that a row can leave them and join them again: what a reading held while the sketches hold
+ * the same sets follows when a row it read is told written (a write of the document, a sketch
+ * without a set that moves it, a row written by the write of one sketch that the set of another
+ * moves from then): its box as it was read, in the class it was read in (the set of motion of its
+ * row then, 0 for none), is taken out, and its box as it is now put in, in the class of its row now.
  *
- * The box of each row read is kept with its reference. The boxes of every block of rows, and of
- * every block of blocks, are made once a row first leaves; a row that leaves has the boxes of its
- * block and of its block of blocks made again, and the box of the rows is that of the blocks of
- * blocks and of the boxes put in since. The work of a row that leaves is that of a block and of a
- * block of blocks, whatever the number of the rows read, and the box is that of the rows as they
- * are, to the bit: it is not left wider than the rows where rows left.
+ * The box of each row read is kept in the slot of its class, with its reference in one index (an
+ * array by the reference of the row, no map). The boxes of every block of slots, and of every
+ * block of blocks, of a class are made once a row first leaves it; a slot that leaves or comes has
+ * the boxes of its block and of its block of blocks made again, and the box of the class is that of
+ * its blocks of blocks. The work of a row that leaves or comes is that of a block and of a block of
+ * blocks, whatever the number of the rows read, and the box is that of the rows as they are, to
+ * the bit: it is not left wider than the rows where rows left.
  *
  * @internal
  */
@@ -50,7 +52,7 @@ export function widen(extent: Extent, x0: number, y0: number, x1: number, y1: nu
   if (y1 > extent.maxY) extent.maxY = y1;
 }
 
-/** The rows of a block, and the blocks of a block of blocks */
+/** The slots of a block, and the blocks of a block of blocks */
 const BLOCK_SHIFT = 6;
 const BLOCK = 1 << BLOCK_SHIFT;
 /** The floats of the boxes of a block: all of its rows, then those with an area */
@@ -72,158 +74,246 @@ function widenAt(out: Float64Array, at: number, boxes: Float64Array, from: numbe
   out[at + 3] = Math.max(out[at + 3], boxes[from + 3]);
 }
 
+/** An array of floats at least `size` long, the floats of `from` kept */
+function grown(from: Float64Array<ArrayBuffer>, size: number): Float64Array<ArrayBuffer> {
+  if (from.length >= size) return from;
+  const out = new Float64Array(Math.max(size, from.length * 2));
+  out.set(from);
+  return out;
+}
+
+/** An array of bytes at least `size` long, the bytes of `from` kept */
+function grownBytes(from: Uint8Array<ArrayBuffer>, size: number): Uint8Array<ArrayBuffer> {
+  if (from.length >= size) return from;
+  const out = new Uint8Array(Math.max(size, from.length * 2));
+  out.set(from);
+  return out;
+}
+
 /**
- * The boxes of the rows of a set read, that rows can leave and boxes join
+ * The boxes of the rows of a class, by slot: rows can leave it and come in
  *
  * @internal
  */
-export class SetRowBoxes {
-  /** The place of the box of each row read, by its reference */
-  readonly #at = new Map<number, number>();
-  /** The boxes of the rows read, `[minX, minY, maxX, maxY]` each */
+export class RowBoxes {
+  /** The boxes of the slots, `[minX, minY, maxX, maxY]` each */
   #boxes = new Float64Array(4 * BLOCK);
-  /** Whether the row of each box has an area */
+  /** Whether the row of each slot has an area, and whether it left */
   #areas = new Uint8Array(BLOCK);
+  #left = new Uint8Array(BLOCK);
   #count = 0;
-  /** The rows that left, and the boxes of the blocks and of the blocks of blocks (none before) */
-  #left: Uint8Array | null = null;
-  #blocks: Float64Array | null = null;
-  #tops: Float64Array | null = null;
-  /** The boxes put in since */
-  readonly #added: SetExtents = { all: newExtent(), areas: newExtent() };
+  #live = 0;
+  /** The boxes of the blocks and of the blocks of blocks (none before a row first leaves) */
+  #blocks: Float64Array<ArrayBuffer> | null = null;
+  #tops: Float64Array<ArrayBuffer> | null = null;
+  /** The extents of the slots while no row left (the blocks are not made then) */
+  readonly #running: SetExtents = { all: newExtent(), areas: newExtent() };
   /** The extents of the rows as they are (null until they are asked again) */
   #extents: SetExtents | null = null;
 
-  /** The number of the rows read */
+  /** The number of the rows in it */
   get size(): number {
+    return this.#live;
+  }
+
+  /** The number of the slots taken (those of the rows that left included) */
+  get slots(): number {
     return this.#count;
   }
 
-  /** Keeps the box of a row read */
-  add(ref: number, x0: number, y0: number, x1: number, y1: number, area: boolean): void {
-    if (this.#count * 4 === this.#boxes.length) {
-      const boxes = new Float64Array(this.#boxes.length * 2);
-      boxes.set(this.#boxes);
-      this.#boxes = boxes;
-      const areas = new Uint8Array(this.#areas.length * 2);
-      areas.set(this.#areas);
-      this.#areas = areas;
-    }
+  /**
+   * Puts in the box of a row
+   *
+   * @returns Its slot
+   */
+  add(x0: number, y0: number, x1: number, y1: number, area: boolean): number {
     const at = this.#count++;
+    if (at * 4 === this.#boxes.length) {
+      this.#boxes = grown(this.#boxes, this.#boxes.length * 2);
+      this.#areas = grownBytes(this.#areas, this.#areas.length * 2);
+      this.#left = grownBytes(this.#left, this.#left.length * 2);
+    }
     const boxes = this.#boxes;
     boxes[at * 4] = x0;
     boxes[at * 4 + 1] = y0;
     boxes[at * 4 + 2] = x1;
     boxes[at * 4 + 3] = y1;
     this.#areas[at] = area ? 1 : 0;
-    this.#at.set(ref, at);
+    this.#live++;
+    this.#extents = null;
+    if (!this.#blocks) {
+      widen(this.#running.all, x0, y0, x1, y1);
+      if (area) widen(this.#running.areas, x0, y0, x1, y1);
+      return at;
+    }
+    this.#remakeAround(at);
+    return at;
+  }
+
+  /** Whether the row of a slot has an area */
+  areaAt(at: number): boolean {
+    return this.#areas[at] === 1;
+  }
+
+  /** Takes the box of the row of a slot out */
+  remove(at: number): void {
+    if (at >= this.#count || this.#left[at] === 1) return;
+    this.#built();
+    this.#left[at] = 1;
+    this.#live--;
+    this.#remakeAround(at);
     this.#extents = null;
   }
 
-  /**
-   * Takes the box of the row of a reference out
-   *
-   * @returns False for a row not read (or that left)
-   */
-  remove(ref: number): boolean {
-    const at = this.#at.get(ref);
-    if (at === undefined) return false;
-    this.#at.delete(ref);
-    const left = this.#built();
-    left[at] = 1;
-    const block = at >> BLOCK_SHIFT;
-    this.#remake(
-      this.#blocks as Float64Array,
-      block,
-      this.#boxes,
-      block * BLOCK,
-      this.#count,
-      left,
-    );
-    const top = block >> BLOCK_SHIFT;
-    const blocks = Math.ceil(this.#count / BLOCK);
-    this.#remake(
-      this.#tops as Float64Array,
-      top,
-      this.#blocks as Float64Array,
-      top * BLOCK,
-      blocks,
-    );
-    this.#extents = null;
-    return true;
-  }
-
-  /** Puts in the box of a row (written where it now is) */
-  widen(x0: number, y0: number, x1: number, y1: number, area: boolean): void {
-    widen(this.#added.all, x0, y0, x1, y1);
-    if (area) widen(this.#added.areas, x0, y0, x1, y1);
-    this.#extents = null;
-  }
-
-  /** The extents of the rows as they are: those read that did not leave, and those put in */
+  /** The extents of the rows as they are */
   extents(): SetExtents {
     if (this.#extents) return this.#extents;
-    const all = { ...this.#added.all };
-    const areas = { ...this.#added.areas };
     const tops = this.#tops;
-    if (tops) {
-      for (let at = 0; at < tops.length; at += FLOATS) {
-        widen(all, tops[at], tops[at + 1], tops[at + 2], tops[at + 3]);
-        widen(areas, tops[at + 4], tops[at + 5], tops[at + 6], tops[at + 7]);
-      }
-    } else {
-      const boxes = this.#boxes;
-      for (let i = 0; i < this.#count; i++) {
-        const b = i * 4;
-        widen(all, boxes[b], boxes[b + 1], boxes[b + 2], boxes[b + 3]);
-        if (this.#areas[i]) widen(areas, boxes[b], boxes[b + 1], boxes[b + 2], boxes[b + 3]);
-      }
+    if (!tops) {
+      this.#extents = { all: { ...this.#running.all }, areas: { ...this.#running.areas } };
+      return this.#extents;
+    }
+    const all = newExtent();
+    const areas = newExtent();
+    const used = Math.ceil(Math.ceil(this.#count / BLOCK) / BLOCK) * FLOATS;
+    for (let at = 0; at < used; at += FLOATS) {
+      widen(all, tops[at], tops[at + 1], tops[at + 2], tops[at + 3]);
+      widen(areas, tops[at + 4], tops[at + 5], tops[at + 6], tops[at + 7]);
     }
     this.#extents = { all, areas };
     return this.#extents;
   }
 
-  /** The rows that left, the boxes of the blocks made when a row first leaves */
-  #built(): Uint8Array {
-    if (this.#left) return this.#left;
-    const left = new Uint8Array(this.#count);
+  /** The boxes of the blocks and of the blocks of blocks, made when a row first leaves */
+  #built(): void {
+    if (this.#blocks) return;
     const blocks = Math.ceil(this.#count / BLOCK);
-    this.#blocks = new Float64Array(blocks * FLOATS);
-    this.#tops = new Float64Array(Math.ceil(blocks / BLOCK) * FLOATS);
-    for (let b = 0; b < blocks; b++) {
-      this.#remake(this.#blocks, b, this.#boxes, b * BLOCK, this.#count, left);
+    this.#blocks = new Float64Array(Math.max(1, blocks) * FLOATS);
+    this.#tops = new Float64Array(Math.max(1, Math.ceil(blocks / BLOCK)) * FLOATS);
+    for (let b = 0; b < blocks; b++) this.#remakeBlock(b);
+    for (let t = 0; t * BLOCK < blocks; t++) this.#remakeTop(t);
+  }
+
+  /** Makes the boxes of the block of a slot and of its block of blocks again */
+  #remakeAround(at: number): void {
+    const block = at >> BLOCK_SHIFT;
+    const top = block >> BLOCK_SHIFT;
+    this.#blocks = grown(this.#blocks as Float64Array<ArrayBuffer>, (block + 1) * FLOATS);
+    this.#tops = grown(this.#tops as Float64Array<ArrayBuffer>, (top + 1) * FLOATS);
+    this.#remakeBlock(block);
+    this.#remakeTop(top);
+  }
+
+  /** Makes the boxes of a block again from the boxes of its slots that did not leave */
+  #remakeBlock(block: number): void {
+    const out = this.#blocks as Float64Array;
+    const at = block * FLOATS;
+    clear(out, at);
+    const end = Math.min((block + 1) * BLOCK, this.#count);
+    const boxes = this.#boxes;
+    for (let i = block * BLOCK; i < end; i++) {
+      if (this.#left[i]) continue;
+      widenAt(out, at, boxes, i * 4);
+      if (this.#areas[i]) widenAt(out, at + 4, boxes, i * 4);
     }
-    for (let t = 0; t * BLOCK < blocks; t++) {
-      this.#remake(this.#tops, t, this.#blocks, t * BLOCK, blocks);
+  }
+
+  /** Makes the boxes of a block of blocks again from the boxes of its blocks */
+  #remakeTop(top: number): void {
+    const out = this.#tops as Float64Array;
+    const blocks = this.#blocks as Float64Array;
+    const at = top * FLOATS;
+    clear(out, at);
+    const end = Math.min((top + 1) * BLOCK, Math.ceil(this.#count / BLOCK));
+    for (let b = top * BLOCK; b < end; b++) {
+      widenAt(out, at, blocks, b * FLOATS);
+      widenAt(out, at + 4, blocks, b * FLOATS + 4);
     }
-    this.#left = left;
-    return left;
+  }
+}
+
+/** The classes of the rows: no set, then the sets of motion 1 to 7 */
+const CLASSES = 8;
+const CLASS_BITS = 3;
+
+/**
+ * The boxes of the rows a reading read, by class, and where the box of each row is, by the
+ * reference of the row
+ *
+ * @internal
+ */
+export class ReadBoxes {
+  readonly #classes: Array<RowBoxes | null> = new Array(CLASSES).fill(null);
+  /** The slot and the class of the box of each row, by its reference (0: none; else 1 + both) */
+  #index = new Int32Array(1024);
+
+  /** The boxes of a class (null for no row ever put in it) */
+  of(cls: number): RowBoxes | null {
+    return this.#classes[cls];
+  }
+
+  /** The number of the rows whose boxes are kept */
+  get size(): number {
+    let rows = 0;
+    for (const boxes of this.#classes) rows += boxes?.size ?? 0;
+    return rows;
+  }
+
+  /** The number of the slots taken, in every class (those of the rows that left included) */
+  get slots(): number {
+    let slots = 0;
+    for (const boxes of this.#classes) slots += boxes?.slots ?? 0;
+    return slots;
+  }
+
+  /** Puts in the box of the row of a reference, in a class */
+  add(
+    ref: number,
+    cls: number,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    area: boolean,
+  ): void {
+    let boxes = this.#classes[cls];
+    if (!boxes) {
+      boxes = new RowBoxes();
+      this.#classes[cls] = boxes;
+    }
+    const at = boxes.add(x0, y0, x1, y1, area);
+    if (ref >= this.#index.length) {
+      const index = new Int32Array(Math.max(ref + 1, this.#index.length * 2));
+      index.set(this.#index);
+      this.#index = index;
+    }
+    this.#index[ref] = 1 + ((at << CLASS_BITS) | cls);
   }
 
   /**
-   * Makes the boxes of a block again from what it holds: the boxes of its rows (those that did not
-   * leave, `left` given), or the boxes of its blocks
+   * Takes the box of the row of a reference out
+   *
+   * @returns The class it was in (-1 for a row whose box is not kept)
    */
-  #remake(
-    out: Float64Array,
-    block: number,
-    from: Float64Array,
-    first: number,
-    count: number,
-    left?: Uint8Array,
-  ): void {
-    const at = block * FLOATS;
-    clear(out, at);
-    const end = Math.min(first + BLOCK, count);
-    for (let i = first; i < end; i++) {
-      if (left) {
-        if (left[i]) continue;
-        widenAt(out, at, from, i * 4);
-        if (this.#areas[i]) widenAt(out, at + 4, from, i * 4);
-        continue;
-      }
-      widenAt(out, at, from, i * FLOATS);
-      widenAt(out, at + 4, from, i * FLOATS + 4);
-    }
+  remove(ref: number): number {
+    const kept = ref < this.#index.length ? this.#index[ref] : 0;
+    if (kept === 0) return -1;
+    this.#index[ref] = 0;
+    const cls = (kept - 1) & (CLASSES - 1);
+    this.#classes[cls]?.remove((kept - 1) >>> CLASS_BITS);
+    return cls;
+  }
+
+  /** Whether the box kept of the row of a reference has an area (false for none kept) */
+  areaOf(ref: number): boolean {
+    const kept = ref < this.#index.length ? this.#index[ref] : 0;
+    if (kept === 0) return false;
+    return this.#classes[(kept - 1) & (CLASSES - 1)]?.areaAt((kept - 1) >>> CLASS_BITS) === true;
+  }
+
+  /** The class of the row of a reference (-1 for a row whose box is not kept) */
+  classOf(ref: number): number {
+    const kept = ref < this.#index.length ? this.#index[ref] : 0;
+    return kept === 0 ? -1 : (kept - 1) & (CLASSES - 1);
   }
 }

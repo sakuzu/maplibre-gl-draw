@@ -29,28 +29,36 @@
  * The features made are those of the rows whose box is that of their features (the images, the
  * custom types), once a reading.
  *
- * A reading with rows of sets is kept while the same sketches hold those sets for the same targets
- * (`PlacedRows.setKeyOf`), whatever the shapes of the rows written and the groups cut again: the
- * write after a release, in parts, reads no row again, and the box and the handles stay where the
- * sets move them, the rows written included (they are written where the sets drew them). Only a
- * change of the document that creates or deletes rows or writes their locks, their visibility,
- * their types or their parents (`PlacedRows.documentChanges`), a lock of a layer or of a group, the
- * selection, or which types are boxed by their features reads it again, as does a change of which
- * sketch of a set moves the rows (`SketchShifts.arrangement`: a sketch with a set added, as a drag
- * started again while the write arrives, or removed, its set given back; a sketch put again over
- * other rows): once, from the document. Meanwhile, what the sketches change otherwise is followed
- * (`SketchShifts`):
+ * A reading made from the rows as placed (`PlacedRows`) is held while the same sketches hold the
+ * sets of the rows it read for the same targets (`PlacedRows.setKeyOf`), whatever the shapes of the
+ * rows written and the groups cut again: the write after a release, in parts, reads no row again,
+ * and the box and the handles stay where the sets move them, the rows written included (they are
+ * written where the sets drew them). Only a change of the document that creates or deletes rows
+ * or writes their locks, their visibility, their types or their parents
+ * (`PlacedRows.documentChanges`), a lock of a layer or of a group, the selection, or which types are
+ * boxed by their features reads it again, as does a change of which sketch of a set moves the rows
+ * (`SketchShifts.arrangement`: a sketch with a set added or removed, its set given back; a sketch
+ * put again over other rows): once, from the document. Meanwhile it follows, row by row, what
+ * changes otherwise, with the box of every row it read kept by its class (`ReadBoxes`: no set, or
+ * the set that moves it; about 40 bytes a row):
  *
- * - A sketch without a set added, put again or removed reads it again only when its target holds a
- *   row selected, so that the small drag of another person elsewhere reads nothing
- * - A row written by the write of one sketch and moved by the set of another from its place
- *   written (a drag started again while the write of the one before arrives) leaves the box of its
- *   set as read and joins it as written (`SetRowBoxes`, kept for a reading made while a write is
- *   being written): each part of that write is followed with the work of the rows it wrote, and
- *   the box is that of the rows as they are, not left wider where rows left
+ * - Each row told written (`PlacedRows.onRowsWritten`: a write of the document in place, a sketch
+ *   without a set put, put again or removed, a row written by the write of one sketch that the set
+ *   of another moves from then) leaves its class with its box as read and joins the class of its
+ *   row now with its box as it is, but for a row written where its set drew it (the write of the
+ *   sketch of that set): the work is that of the rows told, so that the write of another person
+ *   moving 20 features selected among many reads 20 boxes, and a sketch without a set (the arrow
+ *   keys, a transform of the API, an undo) is followed with the work of the rows it writes. A row
+ *   told that was not read reads it again when it is selected and drawn now
+ * - A drag of the select mode started again while the write of the one before arrives, composed
+ *   over its set (`SketchShifts.composed`), keeps the reading when every row it read that may move
+ *   is of that set: the box of the set as read, moved by both operations, holds them, and the press
+ *   reads none of the rows selected (the rows the earlier write wrote come told, as they move to
+ *   the set of the later sketch)
  * - The row groups that left (those a next version replaced, the parts of the deltas that left)
  *   leave its groups, and those that came take places in them when they hold a row selected (read
- *   from the rows of the groups that came, not from the rows selected)
+ *   from the rows of the groups that came, not from the rows selected); their rows are told as
+ *   written (rows written that left their places)
  *
  * @internal
  */
@@ -65,8 +73,8 @@ import { movedCorners, movedFive, placedOf } from './bulk-frames-motion.js';
 import {
   type Extent,
   newExtent,
+  ReadBoxes,
   type SetExtents,
-  SetRowBoxes,
   widen,
 } from './bulk-selection-held.js';
 import { getSelectedFeatureIdSet, type SelectionDocument } from './helper.js';
@@ -179,8 +187,15 @@ export class SelectedRows {
     unders: Array<readonly TransformOperation[] | undefined>;
     value: ManySelection;
   } | null = null;
+  /**
+   * The rows told written by the rows as placed since the reading held followed them (their
+   * references, up to {@link TOLD_KEPT}: more read the selection again)
+   */
+  #told: { placed: PlacedRows; refs: number[]; over: boolean; stop: () => void } | null = null;
   /** The readings made, counted for the tests */
   readings = 0;
+  /** The rows told written the readings held followed, counted for the tests */
+  followed = 0;
 
   /**
    * The number of features selected: the IDs of a selection of features, the members of the
@@ -221,29 +236,39 @@ export class SelectedRows {
   /** What the frame of the selection of many features is drawn with (read again on a change) */
   read(store: SelectionDocument, rows: ManySelectionRows): ManySelection {
     const selection = store.getSelection();
+    this.#listen(placedOf(rows.reader));
     let kept = this.#read;
     if (kept && !this.#same(kept.key, store, selection, rows)) kept = null;
     if (kept?.key.held && !sameGroups(kept.tables, rows.reader)) {
       // Kept while the sketches hold the sets: the row groups written again and the parts of the
       // deltas come in its groups in place of those they replace
-      kept = withGroupsNow(kept, this.#memberOf(store, selection, rows.reader), rows.reader);
+      kept = withGroupsNow(
+        kept,
+        this.#memberOf(store, selection, rows.reader),
+        rows.reader,
+        (group, gone) => this.#tellGroup(group, gone, rows.reader),
+      );
       this.#read = kept;
       this.#moved = null;
     }
     if (kept?.key.held && !this.#follow(kept, store, selection, rows)) kept = null;
     if (!kept) {
+      if (this.#told) {
+        this.#told.refs.length = 0;
+        this.#told.over = false;
+      }
       kept = readSelectedRows(store, selection, rows);
       this.readings++;
       this.#read = kept;
       this.#moved = null;
     }
-    const moving = kept.moving;
+    const { moving, follows } = kept;
     const placed = placedOf(rows.reader);
-    if (!moving || !placed) return kept.value;
+    if (!moving || !follows || !placed) return kept.value;
     const operations: Array<TransformOperation | null> = [];
     const unders: Array<readonly TransformOperation[] | undefined> = [];
     for (let set = 0; set <= MOTION_SETS; set++) {
-      const motion = moving.sets[set] ? placed.setMotionOf(set) : null;
+      const motion = set !== 0 && follows.boxes.of(set) ? placed.setMotionOf(set) : null;
       operations.push(motion?.operation ?? null);
       unders.push(motion?.under);
     }
@@ -254,17 +279,20 @@ export class SelectedRows {
     ) {
       return moved.value;
     }
-    const value = movedSelection(kept.value, moving, operations, unders);
+    const value = movedSelection(kept.value, moving, follows.boxes, operations, unders);
     this.#moved = { operations, unders, value };
     return value;
   }
 
   /**
-   * Follows what the sketches changed since a reading held was read or last followed
-   * (`SketchShifts`): a target of a sketch without a set touched that holds a row selected reads
-   * it again; a row crossed (written by one sketch, moved by the set of another from its place
-   * written) leaves the box of its set as read and joins it as written, its work that of the
-   * row. A row crossed whose box was not kept reads it again when it is selected
+   * Follows the rows as placed with the reading held while the sketches hold the same sets: a drag
+   * of the select mode started again composed over the set of the one before, which leaves the
+   * rows where the set moves them when the reading holds no other rows that may move; and each row
+   * told written since (a write of the document, a sketch without a set that moves it, a row written
+   * by the write of one sketch that the set of another moves from then), whose box as read leaves
+   * the class it was read in and whose box as it is now joins the class of its row now, but for a
+   * row written where its set drew it (the write of the sketch of that set), which the box of its
+   * set still holds. The work is that of the rows told
    *
    * @returns False when it is to be read again
    */
@@ -277,57 +305,109 @@ export class SelectedRows {
     const { follows, moving } = kept;
     const placed = placedOf(rows.reader);
     if (!follows || !moving || !placed) return true;
+    const { composed } = placed.shifts;
+    if (follows.composed < composed.from) return false;
+    for (let i = follows.composed - composed.from; i < composed.entries.length; i++) {
+      if (!composesOver(follows, composed.entries[i].over)) return false;
+    }
+    follows.composed = composed.from + composed.entries.length;
+    const told = this.#told;
+    if (!told || told.placed !== placed || told.over) return false;
+    if (told.refs.length === 0) return true;
+    // The slots of the rows that left and came again are many: read again, in fewer
+    if (follows.boxes.slots > 2 * follows.boxes.size + TOLD_KEPT) return false;
     const reader = rows.reader;
     let layerGroups: Set<RowGroup> | null = null;
-    const selected = (ref: number): boolean => {
-      const place = reader.placeOf(ref);
-      if (!place) return false;
+    const selected = (ref: number, group: RowGroup, row: number): boolean => {
       if (selection.type !== 'layer') {
-        return this.#memberOf(store, selection, reader)(ref, place.group, place.row);
+        return this.#memberOf(store, selection, reader)(ref, group, row);
       }
       layerGroups ??= new Set([...kept.tables.values()].flat());
-      return layerGroups.has(place.group);
+      return layerGroups.has(group);
     };
-    const { crossed, touched } = placed.shifts;
-    if (follows.touched < touched.from) return false;
-    for (let i = follows.touched - touched.from; i < touched.entries.length; i++) {
-      const refs = touched.entries[i]();
-      if (!refs) return false;
-      for (const ref of refs) if (selected(ref)) return false;
-    }
-    follows.touched = touched.from + touched.entries.length;
-    if (follows.crossed < crossed.from) return false;
-    const end = crossed.from + crossed.entries.length;
-    if (follows.crossed === end) return true;
     const documentRows = { ...rows, featureOf: rows.documentFeatureOf ?? rows.featureOf };
     const box = new Float64Array(4);
     const read = newRowBoxRead();
-    for (let i = follows.crossed - crossed.from; i < crossed.entries.length; i++) {
-      const ref = crossed.entries[i];
+    const { boxes } = follows;
+    for (const ref of told.refs) {
+      const cls = boxes.classOf(ref);
+      // Of its set still: the box of the set as read holds it (no place looked up)
+      if (cls > 0 && stillOfSet(placed, cls, placed.motionOfRow(ref), ref)) continue;
       const place = reader.placeOf(ref);
-      if (!place) return false;
-      // It leaves the set it was read in (another one when moves were stacked on it) for the set
-      // that moves it now
-      const motion = placed.motionOf(place.group, place.row);
-      const all = follows.boxes ?? [];
-      let from = 0;
-      for (let set = 1; set < all.length && from === 0; set++)
-        if (all[set]?.remove(ref)) from = set;
-      const boxes = motion === 0 ? null : all[motion];
-      if (from === 0 || !boxes) {
-        if (from !== 0 || selected(ref)) return false;
+      if (cls < 0) {
+        // A row not read: one selected and drawn with a geometry now is read with the others
+        if (!place || reader.notDrawn(place.group, place.row)) continue;
+        if (!reader.hasGeometry(place.group, place.row)) continue;
+        if (selected(ref, place.group, place.row)) return false;
         continue;
       }
-      if (from !== motion) moving.sets[from] = (all[from] as SetRowBoxes).extents();
-      readRowBox(reader, place.group, place.row, documentRows, box, read);
+      if (!place) return false;
+      const now = placed.motionOf(place.group, place.row);
+      readRowBox(reader, place.group, place.row, now === 0 ? rows : documentRows, box, read);
       const area = boxOfRead(read, box);
-      if (area === null || (area && moving.areaCount <= 1)) return false;
-      boxes.widen(box[0], box[1], box[2], box[3], area);
-      moving.sets[motion] = boxes.extents();
+      // The boxes of the areas made of the only area, or of a row that has one no longer (or now)
+      if (ref === moving.firstAreaRef && moving.areaCount <= 1) return false;
+      if ((area ?? false) !== boxes.areaOf(ref)) return false;
+      boxes.remove(ref);
+      this.followed++;
+      if (area === null) continue;
+      boxes.add(ref, now, box[0], box[1], box[2], box[3], area);
+      if (now === 0) follows.movable++;
     }
-    follows.crossed = end;
+    told.refs.length = 0;
     this.#moved = null;
     return true;
+  }
+
+  /**
+   * Tells the reading held the rows of a row group that came (a next version swapped in, a part of
+   * a delta, which holds rows written that left their places), as rows written: their boxes as they
+   * are now replace those read
+   */
+  #tellGroup(group: RowGroup, gone: Uint8Array | undefined, reader: DrawnRows): void {
+    const told = this.#told;
+    const boxes = this.#read?.follows?.boxes;
+    if (!told || told.over || !boxes) return;
+    if (told.refs.length + group.data.length > TOLD_KEPT) {
+      told.over = true;
+      told.refs.length = 0;
+      return;
+    }
+    const { placed } = told;
+    for (let row = 0; row < group.data.length; row++) {
+      if (gone?.[row] === 1) continue;
+      const ref = reader.refOf(group, row);
+      const cls = boxes.classOf(ref);
+      if (cls > 0 && stillOfSet(placed, cls, placed.motionOfRow(ref), ref)) continue;
+      told.refs.push(ref);
+    }
+  }
+
+  /**
+   * Listens to the rows told written by the rows as placed, for the reading held to follow them
+   * (none without the rows as placed)
+   */
+  #listen(placed: PlacedRows | null): void {
+    if (this.#told?.placed === placed) return;
+    if (this.#told) {
+      // The rows told written by other rows as placed: the reading follows those no more
+      this.#told.stop();
+      this.#read = null;
+      this.#moved = null;
+    }
+    this.#told = null;
+    if (!placed) return;
+    const told = { placed, refs: [] as number[], over: false, stop: () => {} };
+    told.stop = placed.onRowsWritten((_layerId, writes) => {
+      if (told.over) return;
+      if (told.refs.length + writes.length > TOLD_KEPT) {
+        told.over = true;
+        told.refs.length = 0;
+        return;
+      }
+      for (const { handle } of writes) told.refs.push(handle);
+    });
+    this.#told = told;
   }
 
   /**
@@ -357,11 +437,9 @@ export class SelectedRows {
     return has;
   }
 
-  /** The rows whose boxes the reading held keeps (`SetRowBoxes`), counted for the tests */
+  /** The rows whose boxes the reading held keeps (`ReadBoxes`), counted for the tests */
   get boxesKept(): number {
-    let rows = 0;
-    for (const boxes of this.#read?.follows?.boxes ?? []) rows += boxes?.size ?? 0;
-    return rows;
+    return this.#read?.follows?.boxes.size ?? 0;
   }
 
   /**
@@ -372,6 +450,8 @@ export class SelectedRows {
     this.#member = null;
     this.#read = null;
     this.#moved = null;
+    this.#told?.stop();
+    this.#told = null;
   }
 
   /** Forgets what was read */
@@ -409,6 +489,7 @@ function readSelectedRows(
   /** The boxes of the rows of each set of motion, as the document holds them */
   const sets: Array<SetExtents | null> = new Array(MOTION_SETS + 1).fill(null);
   let firstAreaSet = 0;
+  let firstAreaRef = -1;
   const documentRows = { ...rows, featureOf: rows.documentFeatureOf ?? rows.featureOf };
   const layers = new Map<string, Layer | undefined>();
   const groupsRead = new Map<string, Group | undefined>();
@@ -442,27 +523,36 @@ function readSelectedRows(
     if (!groupsRead.has(groupId)) groupsRead.set(groupId, store.getGroup(groupId));
     return groupsRead.get(groupId)?.locked === true;
   };
+  const rowLocked = (group: RowGroup, row: number, layerId: string | undefined): boolean =>
+    reader.lockedOf(group, row) ||
+    groupLocked(reader.groupIdOf(group, row)) ||
+    layerLocked(layerId ?? layerOf(group));
   /** The layers of the rows read (their groups are followed while the reading is held) */
   const layersRead = new Set<string>();
   /**
-   * The boxes of the rows of each set, kept while the write of a sketch is being written: a row it
-   * writes may be moved by another set from its place written (`HeldRows`)
+   * The box of every row read, by its class, with the rows as placed: what the reading held
+   * follows (`HeldRows`). The rows of no set that may move are counted while a set is held (the
+   * rows of a lock alone stay where they are whatever the sketches do)
    */
-  const boxes = placed && writing(placed) ? new Array<SetRowBoxes | null>(MOTION_SETS + 1) : null;
-  boxes?.fill(null);
+  const boxes = placed ? new ReadBoxes() : null;
+  /**
+   * Whether a row selected is not drawn yet (no group of a table holds it), or a layer selected has
+   * no rows
+   */
+  let unplaced = false;
+  let movable = 0;
+  const anySet = placed !== null && heldSets(placed);
   const visit = (group: RowGroup, row: number, layerId: string | undefined): void => {
     if (reader.notDrawn(group, row) || !reader.hasGeometry(group, row)) return;
     if (!groups.has(group)) {
       const of = layerId ?? layerOf(group);
       if (of !== undefined) layersRead.add(of);
+      // A row of no group of a table yet (the rows not cut into groups): read again with them
+      else unplaced = true;
     }
     groups.add(group);
     if (!unlocked || !locked) {
-      const lockedRow =
-        reader.lockedOf(group, row) ||
-        groupLocked(reader.groupIdOf(group, row)) ||
-        layerLocked(layerId ?? layerOf(group));
-      if (lockedRow) locked = true;
+      if (rowLocked(group, row, layerId)) locked = true;
       else unlocked = true;
     }
     const motion = placed ? placed.motionOf(group, row) : 0;
@@ -476,9 +566,11 @@ function readSelectedRows(
     }
     const { type, feature: bbox } = read;
     const area = boxOfRead(read, box);
-    if (area !== null && boxes && motion !== 0) {
-      boxes[motion] ??= new SetRowBoxes();
-      boxes[motion].add(reader.refOf(group, row), box[0], box[1], box[2], box[3], area);
+    if (area !== null && boxes) {
+      const ref = reader.refOf(group, row);
+      boxes.add(ref, motion, box[0], box[1], box[2], box[3], area);
+      if (motion === 0 && !(anySet && rowLocked(group, row, layerId))) movable++;
+      if (area && areaCount === 0) firstAreaRef = ref;
     }
     if (bbox) {
       widen(into.all, box[0], box[1], box[2], box[3]);
@@ -504,6 +596,7 @@ function readSelectedRows(
   const visitRef = (ref: number, layerId?: string): void => {
     const place = reader.placeOf(ref);
     if (place) visit(place.group, place.row, layerId);
+    else unplaced = true;
   };
 
   switch (selection.type) {
@@ -523,8 +616,13 @@ function readSelectedRows(
       break;
     case 'layer':
       for (const layerId of selection.ids.iterate()) {
+        // Its groups are followed whether it holds rows drawn yet or not
+        layersRead.add(layerId);
         const table = reader.table(layerId);
-        if (!table) continue;
+        if (!table) {
+          unplaced = true;
+          continue;
+        }
         for (let g = 0; g < table.groupCount; g++) {
           const group = table.groupAt(g);
           for (let row = 0; row < group.data.length; row++) visit(group, row, layerId);
@@ -542,24 +640,24 @@ function readSelectedRows(
       break;
   }
 
-  const moving = sets.some((set) => set !== null)
-    ? { all: { ...all }, areas: { ...areas }, sets, firstAreaSet, areaCount }
+  // Held with a row of a set, or with every row selected read: the rows not drawn yet come with
+  // no change of the document (`PlacedRows.documentChanges`), so such a reading is read again
+  // whenever the rows change, as one without the rows as placed
+  const holds = placed !== null && (sets.some((set) => set !== null) || !unplaced);
+  const moving = holds ? { firstAreaSet, firstAreaRef, areaCount } : null;
+  const held = holds
+    ? {
+        sets: sets.map((set, k) => (set ? placed.setKeyOf(k) : null)),
+        changes: placed.documentChanges,
+        arrangement: placed.shifts.arrangement,
+      }
     : null;
-  const held =
-    moving && placed
-      ? {
-          sets: sets.map((set, k) => (set ? placed.setKeyOf(k) : null)),
-          changes: placed.documentChanges,
-          arrangement: placed.shifts.arrangement,
-        }
-      : null;
-  const { crossed, touched } = placed?.shifts ?? { crossed: null, touched: null };
   const follows =
-    held && crossed && touched
+    holds && boxes
       ? {
-          crossed: crossed.from + crossed.entries.length,
-          touched: touched.from + touched.entries.length,
+          composed: placed.shifts.composed.from + placed.shifts.composed.entries.length,
           boxes,
+          movable,
         }
       : null;
   // The boxes as the document holds them (as drawn when no row is of a set)
@@ -611,29 +709,23 @@ interface SelectionRead {
 }
 
 /**
- * What a reading held while the sketches hold its sets follows of what they change
- * (`SketchShifts`): the numbers of the rows crossed and of the targets touched it followed, and the
- * boxes of the rows of each set read, kept while a write of a sketch is being written (null for
- * none, or not kept), which the rows crossed leave
+ * What a reading held while the sketches hold its sets follows (with the rows as placed): the number
+ * of the compositions it followed (`SketchShifts.composed`), the box of every row read by its class
+ * (no set, or the set of motion that moves it), which the rows told written leave and join, and the
+ * rows of no set that may move (read unlocked while a set was held, or joined since)
  */
 interface HeldRows {
-  crossed: number;
-  touched: number;
-  readonly boxes: ReadonlyArray<SetRowBoxes | null> | null;
+  composed: number;
+  readonly boxes: ReadBoxes;
+  movable: number;
 }
 
-/** The boxes of a selection with rows of sets of motion */
+/** What the box of the areas of a reading held is made of */
 interface MovingRows {
-  /** The rows of no set */
-  readonly all: Extent;
-  readonly areas: Extent;
-  /**
-   * The rows of each set, as the document holds them (by the number of the set): those of the
-   * rows crossed since as they were written (`HeldRows`)
-   */
-  readonly sets: Array<SetExtents | null>;
   /** The set of the feature whose box is the box of the areas when it is the only area */
   readonly firstAreaSet: number;
+  /** The reference of its row (-1 for none) */
+  readonly firstAreaRef: number;
   readonly areaCount: number;
 }
 
@@ -646,11 +738,13 @@ interface MovingRows {
 function movedSelection(
   value: ManySelection,
   moving: MovingRows,
+  boxes: ReadBoxes,
   operations: ReadonlyArray<TransformOperation | null>,
   unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
 ): ManySelection {
-  const all = { ...moving.all };
-  const areas = { ...moving.areas };
+  const still = boxes.of(0)?.extents();
+  const all = still ? { ...still.all } : newExtent();
+  const areas = still ? { ...still.areas } : newExtent();
   const widenMoved = (into: Extent, from: Extent, set: number): void => {
     const operation = operations[set] ?? null;
     if (!Number.isFinite(from.minX)) return;
@@ -662,8 +756,8 @@ function movedSelection(
     const at = movedCorners(operation, minX, minY, maxX, maxY, unders[set]);
     for (let i = 0; i < 8; i += 2) widen(into, at[i], at[i + 1], at[i], at[i + 1]);
   };
-  for (let set = 1; set < moving.sets.length; set++) {
-    const extents = moving.sets[set];
+  for (let set = 1; set <= MOTION_SETS; set++) {
+    const extents = boxes.of(set)?.extents();
     if (!extents) continue;
     widenMoved(all, extents.all, set);
     widenMoved(areas, extents.areas, set);
@@ -836,7 +930,12 @@ type RowMember = (ref: number, group: RowGroup, row: number) => boolean;
  * layers, and of the rows of the groups that came: those of a next version (made again whole) and
  * those of the parts (the rows written that left their places); none of the rows selected is read
  */
-function withGroupsNow(kept: SelectionRead, member: RowMember, reader: DrawnRows): SelectionRead {
+function withGroupsNow(
+  kept: SelectionRead,
+  member: RowMember,
+  reader: DrawnRows,
+  came: (group: RowGroup, gone: Uint8Array | undefined) => void,
+): SelectionRead {
   const tables = groupsOfLayers(reader, kept.tables.keys());
   const before = new Set<RowGroup>();
   for (const list of kept.tables.values()) for (const group of list) before.add(group);
@@ -844,16 +943,15 @@ function withGroupsNow(kept: SelectionRead, member: RowMember, reader: DrawnRows
   for (const list of tables.values()) for (const group of list) now.add(group);
   const layer = kept.key.type === 'layer';
   const groups = new Set<RowGroup>(layer ? now : []);
-  if (!layer) {
-    for (const group of kept.value.groups) if (now.has(group)) groups.add(group);
-    for (const [id, list] of tables) {
-      const table = reader.table(id);
-      const parts = table ? reader.deltaParts(table) : [];
-      for (const group of list) {
-        if (before.has(group)) continue;
-        const gone = parts.find((part) => part.group === group)?.gone;
-        if (holdsSelected(group, gone, member, reader)) groups.add(group);
-      }
+  for (const group of kept.value.groups) if (now.has(group)) groups.add(group);
+  for (const [id, list] of tables) {
+    const table = reader.table(id);
+    const parts = table ? reader.deltaParts(table) : [];
+    for (const group of list) {
+      if (before.has(group)) continue;
+      const gone = parts.find((part) => part.group === group)?.gone;
+      came(group, gone);
+      if (!layer && holdsSelected(group, gone, member, reader)) groups.add(group);
     }
   }
   return { ...kept, tables, value: { ...kept.value, groups } };
@@ -873,11 +971,40 @@ function holdsSelected(
   return false;
 }
 
-/** Whether the write of a sketch that holds a set is being written */
-function writing(placed: PlacedRows): boolean {
-  for (let set = 1; set <= MOTION_SETS; set++) if (placed.setMotionOf(set)?.written) return true;
+/**
+ * Whether the box of a row read in a set (`cls`) as the document held it still holds the row, moved
+ * by the operations of the set: the row is of that set still, or written where the set drew it
+ * (by the write of the sketch of that set, and drawn so). A write of the document to a row of a
+ * set while the set holds it is not followed (the box of the set is as read until the sketch goes)
+ */
+function stillOfSet(placed: PlacedRows, cls: number, now: number, ref: number): boolean {
+  if (now === cls) return true;
+  return now === 0 && placed.setMotionOf(cls)?.written === true && !placed.drawnOtherwise(ref);
+}
+
+/** Whether a sketch holds a set of motion */
+function heldSets(placed: PlacedRows): boolean {
+  for (let set = 1; set <= MOTION_SETS; set++) if (placed.setMotionOf(set)) return true;
   return false;
 }
+
+/**
+ * Whether a reading held still holds the rows where they are drawn once a drag of the select mode
+ * started again is composed over a set (`SketchShifts.compose`): every row it read that may move is
+ * of that set (the rows of that set not written yet are moved by both operations, and those
+ * written, as the set drew them, by the later operation from there: the box of the set as read,
+ * moved by its operations now, holds them)
+ */
+function composesOver(follows: HeldRows, over: number): boolean {
+  if (follows.movable > 0) return false;
+  for (let set = 1; set <= MOTION_SETS; set++) {
+    if (set !== over && (follows.boxes.of(set)?.size ?? 0) > 0) return false;
+  }
+  return true;
+}
+
+/** The most rows told written a reading held keeps to follow, between two readings of it */
+const TOLD_KEPT = 1 << 17;
 
 /**
  * The box of a row read (`readRowBox`) into `box`: the box of the corners of the box of its

@@ -79,7 +79,7 @@ import type { VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { ROW_WRITE_STATE, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
 import type { StyleOverlays } from './drawn-styles.js';
 import { KeptRows } from './kept-rows.js';
-import { MotionSets } from './motion-sets.js';
+import { isSelectSketch, MotionSets } from './motion-sets.js';
 import { NamedRows, type TargetRows } from './named-rows.js';
 import {
   exceptOf,
@@ -531,8 +531,9 @@ export class Sketches {
         );
       }
       this.#entries.push(added);
-      const stacked = this.#stack(added).map((entry) => this.#heldOf(entry));
-      this.#shifted(added);
+      const touched = this.#stack(added);
+      this.#arranged(added, touched);
+      const stacked = touched.map((entry) => this.#heldOf(entry));
       this.#readKinds();
       const what = whatOf(sketch) | this.#overBits();
       this.#changed([this.#heldOf(added), ...stacked], what, reshapes(input.edit));
@@ -569,7 +570,7 @@ export class Sketches {
     if (!sameRows) what |= overBefore | this.#overBits();
     else if (sameOverlays) what &= ~ROW_WRITE_STYLE;
     if (entry.motion !== 0 && !sameRows) this.motionSets.changed();
-    if (entry.motion === 0 || !sameRows) this.#shifted(entry, sameRows);
+    if (entry.motion !== 0 && !sameRows) this.motionSets.shifts.arranged();
     // The operation of a sketch of a set of motion alone changed: no row is told
     if (moved && sameRows && sameOverlays) {
       this.#revision++;
@@ -607,8 +608,7 @@ export class Sketches {
     const [entry] = this.#entries.splice(at, 1);
     this.motionSets.release(entry.motion);
     const stacked = this.stacks.forget(entry, (set) => this.motionSets.release(set));
-    for (const other of stacked) this.#shifted(other, false);
-    this.#shifted(entry);
+    if (entry.motion !== 0 || stacked.length > 0) this.motionSets.shifts.arranged();
     if (this.#entries.length === 0) this.#kept.forget();
     const over = this.#overBits();
     this.#readKinds();
@@ -681,8 +681,6 @@ export class Sketches {
             entry.written.add(ref);
             entry.writtenSet = null;
             if (entry.motion !== 0) this.motionSets.changed();
-            // Drawn by another sketch that names it from now
-            if (entries.length > 1) this.#crossed(entry, ref);
             if (over !== 0) {
               written ??= [];
               written.push(ref);
@@ -1122,17 +1120,6 @@ export class Sketches {
   }
 
   /**
-   * A row the write of a sketch wrote: when a sketch other than it names the row, its write not
-   * writing it, the row is drawn by the sketches as they are now (`SketchShifts.cross`)
-   */
-  #crossed(entry: Entry, ref: number): void {
-    const named = (other: Entry) => other !== entry && !other.written.has(ref);
-    if (this.#entries.some((other) => named(other) && this.#namedOf(other).has(ref))) {
-      this.motionSets.shifts.cross(ref, this.atRow(ref));
-    }
-  }
-
-  /**
    * Decides the sets of the rows a sketch added that moves rows moves over the moves of the earlier
    * sketches being written that have not written them (`StackedMoves.decide`), counted once over
    * the rows of each earlier one
@@ -1154,17 +1141,20 @@ export class Sketches {
       this.motionSets.takeExtra(later.sketch.id),
     );
     if (touched.length > 0) this.motionSets.changed();
-    for (const entry of touched) this.#shifted(entry, false);
     return touched;
   }
 
   /**
-   * A sketch was added, removed, or put again over the same rows or not: which sketch of a set
-   * moves its rows may have changed (it holds a set, or its rows changed), or its rows are touched
+   * A sketch added, stacked on the earlier sketches `touched`: which set moves their rows may have
+   * changed (it holds a set, or it is stacked on), but for a drag of the select mode started again
+   * composed over the set of the one before alone (`SketchShifts.compose`)
    */
-  #shifted(entry: Entry, sameRows = true): void {
-    const refs = () => this.#namedOf(entry).targetOf(() => this.#deps.rowsOf(entry.set)).refs;
-    this.motionSets.shifts.shifted(entry.motion !== 0 || !sameRows, refs);
+  #arranged(added: Entry, touched: readonly Entry[]): void {
+    const under = touched.length === 1 ? touched[0] : undefined;
+    const select = (entry: Entry) => entry.motion !== 0 && isSelectSketch(entry.sketch.id);
+    if (under && select(added) && select(under) && this.stacks.composes(under, added)) {
+      this.motionSets.shifts.compose(under.motion, added.motion);
+    } else if (added.motion !== 0 || touched.length > 0) this.motionSets.shifts.arranged();
   }
 
   /** Forgets what the write of a sketch wrote */

@@ -326,14 +326,17 @@ describe('the work after a row is written in place', () => {
     expect(workOfNextFrame(instance, renderer)).toEqual(NOTHING);
   });
 
-  it('is the instances and the reading once for the radius of a circle', () => {
+  it('is the instances once for the radius of a circle, the reading following its row alone', () => {
     const instance = instanceOf();
     const { draw } = instance;
     const ids = selectMany(instance, featuresOf(['Circle with a radius']));
     const { renderer } = drawFrame(instance);
+    const followed = renderer.selection.followed;
     draw.features.update(ids[500], { properties: { [RADIUS]: 900 } });
-    expect(workOfNextFrame(instance, renderer)).toEqual({ frames: 1, readings: 1 });
+    expect(workOfNextFrame(instance, renderer)).toEqual({ frames: 1, readings: 0 });
+    expect(renderer.selection.followed - followed).toBe(1);
     expect(workOfNextFrame(instance, renderer)).toEqual(NOTHING);
+    expectMadeAnew(instance, drawFrame(instance));
   });
 });
 
