@@ -380,7 +380,8 @@ async function storeInParts(doc: Doc, part: number, frames: boolean): Promise<Se
 
 /**
  * The blocks of a document opened: the rows of each parent, in the order of their keys, cut into
- * blocks of 400 to 2,100 rows (of the size of the blocks of the sync server, about 1,600 rows),
+ * blocks of 400 to 2,100 rows (of the size of the blocks a document opened comes in, about 1,600
+ * rows),
  * the parents in the order of their ids
  */
 function blocksOf(doc: Doc): RowInput[][] {
