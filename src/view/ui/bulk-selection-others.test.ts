@@ -9,7 +9,7 @@
  *   motion) and then their write, made outside the instance. The selection is read in neither,
  *   and the rows read and the instances of the frames made or written again are as many with
  *   20,000 features selected as with 40,000. The whole box is the box of the features as drawn
- * - `draw.features.translate` of the layer selected, kept selected, and the undo of it
+ * - `draw.features.translate` of the layer selected, kept selected, and the values before written back
  *   (`draw.features.restore`): no part reads the selection, and each touches as many rows as it
  *   wrote, at 2,000 and at 20,000 features
  * - A drag started again while the write of the one before arrives (5.4): the press reads no row
@@ -137,7 +137,7 @@ describe(`${WORK_SCENES.receiveChange}: another person moves 20 features of a la
   const MOVES = 5;
   const STEP = 0.1;
 
-  function peerMoves(size: number) {
+  function othersMove(size: number) {
     const { instance, ids, renderer } = selectedLayer(size);
     const { engine, store } = instance;
     const picked = Array.from({ length: PICKED }, (_, k) =>
@@ -160,7 +160,7 @@ describe(`${WORK_SCENES.receiveChange}: another person moves 20 features of a la
       }
     });
     expect(engine.sketches.motionSets.held, 'no set taken').toBe(0);
-    // Their write, made outside the instance (as a write that comes from the server), and their
+    // Their write, made outside the instance (as a write another instance made), and their
     // sketch gone with it
     const refs = picked.map((id) => store.tables.getRowRef(id) as number);
     const coordinates = picked.flatMap((id) => {
@@ -189,8 +189,8 @@ describe(`${WORK_SCENES.receiveChange}: another person moves 20 features of a la
   }
 
   it('reads the selection in neither, and reads and makes as much at 20,000 and at 40,000 selected', () => {
-    const small = peerMoves(20_000);
-    const large = peerMoves(40_000);
+    const small = othersMove(20_000);
+    const large = othersMove(40_000);
     for (const [when, at20, at40] of [
       ['the drag', small.drag, large.drag],
       ['the write', small.write, large.write],
@@ -260,8 +260,8 @@ async function inParts(
   };
 }
 
-describe(`${WORK_SCENES.releasePart}: a translate of the API of the layer kept selected, and its undo`, () => {
-  async function translatedAndUndone(size: number) {
+describe(`${WORK_SCENES.releasePart}: a translate of the API of the layer kept selected, and the values before written back`, () => {
+  async function translatedAndBack(size: number) {
     const { instance, ids, layerId, renderer } = selectedLayer(size);
     const { draw, engine } = instance;
     const document = engine.context.store;
@@ -270,7 +270,7 @@ describe(`${WORK_SCENES.releasePart}: a translate of the API of the layer kept s
       clock += 1;
       return update(...args);
     });
-    // The rows written back by the undo, each 1 ms too
+    // The rows written back, each 1 ms too
     const writeRowValues = document.writeRowValues.bind(document);
     vi.spyOn(document, 'writeRowValues').mockImplementation((layerId, values, options) => {
       clock += values.rows.length;
@@ -289,16 +289,16 @@ describe(`${WORK_SCENES.releasePart}: a translate of the API of the layer kept s
     stop();
     settle(instance);
     expectDrawnBox(instance, ids, 'translated');
-    const undo = await inParts(instance, renderer, () => draw.features.restore(before));
+    const back = await inParts(instance, renderer, () => draw.features.restore(before));
     settle(instance);
-    expectDrawnBox(instance, ids, 'undone');
-    return { translate, undo };
+    expectDrawnBox(instance, ids, 'written back');
+    return { translate, back };
   }
 
   it('reads the selection in no part, and each part touches as many rows as it wrote', async () => {
-    const small = await translatedAndUndone(2_000);
-    const large = await translatedAndUndone(20_000);
-    for (const what of ['translate', 'undo'] as const) {
+    const small = await translatedAndBack(2_000);
+    const large = await translatedAndBack(20_000);
+    for (const what of ['translate', 'back'] as const) {
       const [at2, at20] = [small[what], large[what]];
       expect(at2.parts, `${what}: parts at 2,000`).toBeGreaterThan(2);
       expect(at20.parts, `${what}: parts at 20,000`).toBeGreaterThan(at2.parts);

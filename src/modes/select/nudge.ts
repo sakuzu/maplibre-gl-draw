@@ -9,7 +9,7 @@
  * takes set 1 or 2 of motion, and the rows move in the shader): each press changes the operation
  * of the sketch alone, and writes nothing. The move shown is written once, as `features.translate`
  * writes it, when an arrow key is let go of or when no arrow key was pressed for
- * {@link NUDGE_IDLE_MS}: a hold is one operation of the document, one step of an undo. Its sketch
+ * {@link NUDGE_IDLE_MS}: a hold is one operation of the document, written back as one. Its sketch
  * is marked as being written then, as that of a drag let go of, and goes once the write has
  * arrived; a press after it starts another sketch, its move stacked over the write that has not
  * arrived (`Sketches.atRow`).

@@ -15,7 +15,7 @@
  * ID, or as one group), `mixed` (a layer of points, Circles, dashed lines and polygons with dashed
  * or dotted outlines, dragged and let go of), `regrab` (a drag started again while the write of
  * the one before arrives: the press and the frames during that write), `nudge` (an arrow key
- * held, then let go of) and `peer` (another person moving 20 of the features selected: their
+ * held, then let go of) and `others` (another person moving 20 of the features selected: their
  * sketch, then their write made outside the instance).
  * It prints the times and checks none of them. With `RECORD_BULK_MOTION_SPLIT=1`, the drag also
  * prints the time spent in some methods of the drawing in each step (each wrapped, so the totals
@@ -79,7 +79,7 @@ const KINDS = [
   'mixed',
   'regrab',
   'nudge',
-  'peer',
+  'others',
 ] as const;
 
 interface Scene {
@@ -116,7 +116,7 @@ function instanceOf(): {
 } {
   const gl = createCountingGL();
   const map = createDrawingMapStub(gl.gl);
-  // The Store is kept, for the writes made outside the instance (`peer`)
+  // The Store is kept, for the writes made outside the instance (`others`)
   const store = createStore();
   const options: DrawOptions = { defaultMode: 'select', store };
   checkDrawOptions(options);
@@ -725,10 +725,10 @@ async function nudgeScene(n: number): Promise<void> {
 }
 
 /**
- * `peer`: the layer selected, another person moves 20 of its features: their sketch put at 20
+ * `others`: the layer selected, another person moves 20 of its features: their sketch put at 20
  * moves (a frame each), then their write, made outside the instance, and their sketch gone
  */
-async function peerScene(n: number): Promise<void> {
+async function othersScene(n: number): Promise<void> {
   const { instance, ids } = prepared(n, true);
   const { engine, store } = instance;
   // Points (every third feature), spread over the layer
@@ -775,7 +775,7 @@ async function peerScene(n: number): Promise<void> {
   engine.sketches.remove('another-person:drag');
   const written = performance.now() - start + timedFrame(instance);
   log(
-    `peer n=${n}: moves of their sketch with a frame each: median ${ms(median(frames))} ms, ` +
+    `others n=${n}: moves of their sketch with a frame each: median ${ms(median(frames))} ms, ` +
       `max ${ms(Math.max(...frames))} ms; their write of 20 rows with the frame after ` +
       `${ms(written)} ms; rss peak ${mb(guard.peak)} MB`,
   );
@@ -805,7 +805,7 @@ describe('the time of a drag of a layer selected (recorded)', () => {
         mixed: (n: number) => selectedScene(n, true, mixedFeatures(n)),
         regrab: regrabScene,
         nudge: nudgeScene,
-        peer: peerScene,
+        others: othersScene,
       }[scene.kind];
       await run(scene.n);
       const max = process.resourceUsage().maxRSS * 1024;

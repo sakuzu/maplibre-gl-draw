@@ -48,7 +48,7 @@
  *   row now with its box as it is, but for a row written where its set drew it (the write of the
  *   sketch of that set): the work is that of the rows told, so that the write of another person
  *   moving 20 features selected among many reads 20 boxes, and a sketch without a set (the arrow
- *   keys, a transform of the API, an undo) is followed with the work of the rows it writes. A row
+ *   keys, a transform of the API, values written back) is followed with the work of the rows it writes. A row
  *   told that was not read reads it again when it is selected and drawn now
  * - A drag of the select mode started again while the write of the one before arrives, composed
  *   over its set (`SketchShifts.composed`), keeps the reading when every row it read that may move

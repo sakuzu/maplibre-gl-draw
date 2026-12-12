@@ -6,7 +6,7 @@
  *
  * - The presses of a hold change the operation of one sketch of the select mode (it holds set 1),
  *   and write nothing; letting the key go writes the move shown, as `features.translate` writes it,
- *   in one operation (one step of an undo)
+ *   in one operation (written back as one)
  * - Without a press for 300 ms, the move is written as well
  * - A press after the write started shows another sketch, written in another operation
  * - With a layer of many points selected: a press reads no feature of the selection, writes no
