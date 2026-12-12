@@ -10,13 +10,14 @@
  * of the sketch alone, and writes nothing. Each press moves the features by its step on the screen
  * from where the presses before moved them, read with the camera of the press (a camera that moved
  * between two presses moves nothing). The move shown is written once, as `features.translate`
- * writes it, when no arrow key is down any more (each one pressed was let go of), when the window
- * loses the focus or is hidden, when the selection changes, and when the select mode writes it (a
+ * writes it, when no arrow key is down any more (each one pressed was let go of) or the key pressed
+ * last is let go of, when the map or the window loses the focus or the window is hidden, when the
+ * selection changes, and when the select mode writes it (a
  * mouse press, a drag started, the mode left): a hold is one operation of the document, written
  * back as one. Nothing is written while a key is down: the wait of the system before its first
  * repeat (about 500 ms on Windows) writes nothing. Only once a repeat has come, a hold without a
  * press for {@link NUDGE_IDLE_MS} is written too, for a key let go of whose release was lost. A
- * whole document replaced drops the hold without a write. Its sketch
+ * whole document replaced (a change of the store with `reset`) drops the hold without a write. Its sketch
  * is marked as being written then, as that of a drag let go of, and goes once the write has
  * arrived; a press after it starts another sketch, its move stacked over the write that has not
  * arrived (`Sketches.atRow`).
@@ -107,6 +108,8 @@ export class Nudges {
   #started = 0;
   /** The arrow keys pressed for the hold and not let go of yet */
   readonly #down = new Set<string>();
+  /** The arrow key pressed last for the hold (the one the system repeats) */
+  #last: string | null = null;
 
   /** Whether a move of the arrow keys is shown and not written yet */
   get holding(): boolean {
@@ -132,6 +135,7 @@ export class Nudges {
     held ??= this.#begin(context);
     if (!held) return false;
     this.#down.add(key);
+    this.#last = key;
     // The step from where the presses so far moved the reference, on the screen as it is now
     const step = modifiers.shift ? NUDGE_LARGE : NUDGE_SMALL;
     const at = context.map.project([held.to[0], held.to[1]]);
@@ -159,11 +163,15 @@ export class Nudges {
     return true;
   }
 
-  /** A key let go of: the move held is written once no arrow key pressed for it is down */
+  /**
+   * A key let go of: the move held is written once no arrow key pressed for it is down, or when the
+   * key pressed last is let go of (the system repeats no key pressed before it, and a key whose
+   * release was lost does not hold the move unwritten)
+   */
   release(key: string): void {
     if (!ARROW_DIRECTIONS[key]) return;
     this.#down.delete(key);
-    if (this.#held && this.#down.size === 0) this.flush();
+    if (this.#held && (this.#down.size === 0 || key === this.#last)) this.flush();
   }
 
   /**
@@ -179,6 +187,7 @@ export class Nudges {
   #end(): Held | null {
     const held = this.#held;
     this.#down.clear();
+    this.#last = null;
     if (!held) return null;
     this.#held = null;
     if (held.timer !== null) clearTimeout(held.timer);
@@ -246,29 +255,38 @@ export class Nudges {
       to: [reference[0], reference[1]],
       operation: { kind: 'translate', from: [0, 0], to: [0, 0] },
       timer: null,
-      stop: this.#listen(context, () => this.#held === held && this.flush()),
+      stop: this.#listen(
+        context,
+        () => this.#held === held && this.flush(),
+        () => this.#held === held && this.drop(),
+      ),
     };
     this.#held = held;
     return held;
   }
 
   /**
-   * Listens, while a move is held, to what writes it: a change of the selection, the window losing
-   * the focus or hidden (a key let go of there is not told)
+   * Listens, while a move is held, to what writes it: a change of the selection, the map or the
+   * window losing the focus, the window hidden (a key let go of there is not told); and to what
+   * drops it: the whole document replaced through the store (before the selection it changes)
    */
-  #listen(context: EngineModeContext, write: () => void): () => void {
-    const stopSelection = context.store.subscribe((change) => {
-      if (change.selection) write();
+  #listen(context: EngineModeContext, write: () => void, drop: () => void): () => void {
+    const stopStore = context.store.subscribe((change) => {
+      if (change.reset) drop();
+      else if (change.selection) write();
     });
-    const document = context.map.getCanvas?.()?.ownerDocument;
+    const canvas = context.map.getCanvas?.();
+    const document = canvas?.ownerDocument;
     const view = document?.defaultView;
     const hidden = (): void => {
       if (document?.visibilityState === 'hidden') write();
     };
+    canvas?.addEventListener?.('blur', write);
     view?.addEventListener('blur', write);
     document?.addEventListener('visibilitychange', hidden);
     return () => {
-      stopSelection();
+      stopStore();
+      canvas?.removeEventListener?.('blur', write);
       view?.removeEventListener('blur', write);
       document?.removeEventListener('visibilitychange', hidden);
     };
