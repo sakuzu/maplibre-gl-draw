@@ -17,7 +17,8 @@
  * north, and a long move (user decision 9). A Circle has its ring placed about its center moved,
  * as the write draws it again: the drawing reads the motion of a set for its Circles while the
  * rings lie within half a pixel of the rings written by the bound of `row-motion-ring.ts`, taken
- * from the Circles of its target (`SetMotion.circles`), its operation and the zoom; past it (a set
+ * from the Circles of its target (`SetMotion.circles`), its operation over the moves stacked
+ * under it (`SetMotion.under`) and the zoom; past it (a set
  * of large Circles moved far to the north or the south), the Circles of the set are its exceptions.
  * Likewise its dashed rows (but its Circles) while the bound of the slide of their patterns
  * (`row-motion-dash.ts`), taken from the longest of them and their narrowest widths as their
@@ -170,6 +171,7 @@ interface DashBound {
 /** The bound of the rings of the Circles of a set, and what it was taken for */
 interface RingBound {
   readonly operation: TransformOperation;
+  readonly under: readonly TransformOperation[];
   readonly circles: object;
   readonly zoom: number;
   readonly off: boolean;
@@ -406,22 +408,26 @@ export class TableMotion {
   }
 
   /**
-   * Whether the rings of the Circles of a set, placed about their centers moved by its operation,
-   * may lie more than half a pixel from the rings written, at the zoom of the last frame (kept while
-   * the operation, the Circles of its target and the zoom are the same)
+   * Whether the rings of the Circles of a set, placed about their centers moved by its operation
+   * over the moves stacked under it, may lie more than half a pixel from the rings written, at the
+   * zoom of the last frame (kept while the operations, the Circles of its target and the zoom are
+   * the same)
    */
   private ringsOff(set: number, motion: SetMotion): boolean {
     const circles = motion.circles;
     if (!circles) return false;
     const held = this.rings[set];
-    const { operation } = motion;
-    // Moves stacked under its operation: its Circles are drawn as written
-    if (motion.under.length > 0) return true;
-    if (held?.operation === operation && held.circles === circles && held.zoom === this.zoom) {
+    const { operation, under } = motion;
+    if (
+      held?.operation === operation &&
+      held.under === under &&
+      held.circles === circles &&
+      held.zoom === this.zoom
+    ) {
       return held.off;
     }
-    const off = ringGapPixels(operation, circles, this.zoom) > RING_GAP_PIXELS;
-    this.rings[set] = { operation, circles, zoom: this.zoom, off };
+    const off = ringGapPixels(operation, circles, this.zoom, under) > RING_GAP_PIXELS;
+    this.rings[set] = { operation, under, circles, zoom: this.zoom, off };
     return off;
   }
 

@@ -20,7 +20,11 @@
  * meters, s being `sizeFactor` (1 for a move and a rotation) and φ, φ' the latitudes of a center
  * before and after the move; the last term bounds the third order. The latitudes are taken at the
  * corners, the middles of the edges and the middle of the box of the centers of the Circles of the
- * set, moved by the built-in computation. For a move, a rotation or a scaling a hand drag reaches
+ * set, moved by the built-in computation. Under moves stacked under the operation (a set composed
+ * for a drag started again while the write of the one before arrives), the write draws the ring
+ * again about the center each operation moves, with the radius times each `sizeFactor`: the bound
+ * is the same with the centers moved by all of them in turn, s the product of their factors and φ'
+ * the latitude after the last. For a move, a rotation or a scaling a hand drag reaches
  * (the Circle on the screen, at most three screens away) it is far below a pixel; for a move of a
  * set of large Circles far to the north or the south, it is not: the drawing then packs the
  * Circles of that set as they are drawn (`table-motion.ts`).
@@ -61,25 +65,8 @@ export interface RingSpread {
   readonly box: readonly [number, number, number, number];
 }
 
-/**
- * The most, in CSS pixels at a zoom, the rings of the Circles of a set placed about their centers
- * moved may lie from the rings the write draws, for an operation
- *
- * @internal
- */
-export function ringGapPixels(
-  operation: TransformOperation,
-  spread: RingSpread,
-  zoom: number,
-): number {
-  const [west, south, east, north] = spread.box;
-  const xs = [west, (west + east) / 2, east];
-  const ys = [south, (south + north) / 2, north];
-  const coordinates = new Float64Array(18);
-  for (let i = 0; i < 9; i++) {
-    coordinates[i * 2] = xs[i % 3] as number;
-    coordinates[i * 2 + 1] = ys[Math.floor(i / 3)] as number;
-  }
+/** Nine centers moved by an operation of the built-in computation, as Circles (keeping shape) */
+function movedCenters(operation: TransformOperation, coordinates: Float64Array): Float64Array {
   const moved = new Float64Array(18);
   applyBuiltInTransform(
     operation,
@@ -96,7 +83,36 @@ export function ringGapPixels(
     },
     { coordinates: moved, rotationDegrees: null, bearingDegrees: null, size: null },
   );
-  const s = operation.kind === 'scale' ? operation.sizeFactor : 1;
+  return moved;
+}
+
+/**
+ * The most, in CSS pixels at a zoom, the rings of the Circles of a set placed about their centers
+ * moved may lie from the rings the write draws, for an operation over the operations under it
+ *
+ * @param under The operations applied before it, in order (moves stacked under it)
+ * @internal
+ */
+export function ringGapPixels(
+  operation: TransformOperation,
+  spread: RingSpread,
+  zoom: number,
+  under: readonly TransformOperation[] = [],
+): number {
+  const [west, south, east, north] = spread.box;
+  const xs = [west, (west + east) / 2, east];
+  const ys = [south, (south + north) / 2, north];
+  const coordinates = new Float64Array(18);
+  for (let i = 0; i < 9; i++) {
+    coordinates[i * 2] = xs[i % 3] as number;
+    coordinates[i * 2 + 1] = ys[Math.floor(i / 3)] as number;
+  }
+  let moved: Float64Array = coordinates;
+  let s = 1;
+  for (const each of [...under, operation]) {
+    moved = movedCenters(each, moved);
+    if (each.kind === 'scale') s *= each.sizeFactor;
+  }
   let second = 0;
   let tangents = 0;
   let cosine = 1;
