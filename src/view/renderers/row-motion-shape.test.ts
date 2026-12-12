@@ -18,8 +18,9 @@
  * For a long move, a rotation and a scaling the ring moved, even in float64 (the built-in
  * computation itself), lies more than a pixel off the ring written: the motion of the ellipsoid
  * does not keep the ring a circle of the sphere it is drawn on, and a rotation turns the ring,
- * which the write draws from the north again. This is why a Circle reads no motion of a set
- * (`table-motion.ts`).
+ * which the write draws from the north again. This is why the program of the rows does not move
+ * the positions of the ring of a Circle by the motion of its set: it places them about the center
+ * of the Circle moved, not turned (`rowMotionOffset`, `row-motion-ring.ts`).
  */
 
 import { describe, expect, it } from 'vitest';
