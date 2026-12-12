@@ -189,10 +189,10 @@ layers. It is the last picture of the README.
 
 The scene was measured on an Apple M3 Max, in headless Chromium 151
 drawing on the GPU through ANGLE's Metal backend, with a map of 1280 ×
-760 CSS pixels at a pixel ratio of 2. Loading and panning were measured
-in four runs.
+760 CSS pixels at a pixel ratio of 2. Panning was measured in four runs.
 
-- `draw.document.load` of the 208,073 features took 0.64 to 0.66 s
+- `draw.document.load` of the 208,073 features took 4.8 s (one run). It
+  writes them in parts, so the map keeps drawing while they arrive
 - Panning, zooming and turning the map for 10 s drew frames of 8.4 ms
   at the median and 13 ms at the 90th percentile, 19 ms at the slowest
 
@@ -204,8 +204,11 @@ frame after the change was drawn, in three runs.
 - Moving the selected feature with an arrow key was drawn about 13 ms
   after the key press (6 to 14 ms)
 
-With twice as many features (410,772, one run), `draw.document.load`
-took 1.3 s.
+With 100,000 features of the benchmark page (squares, lines and points in
+a grid, one run each), `draw.document.load` of a document of the library
+took 0.98 s, and of a GeoJSON file 1.3 s. The longest task of the main
+thread while they loaded was 79 ms and 93 ms; the 93 ms includes the
+`JSON.parse` of the 29.5 MB file, which cannot be split.
 Other devices differ; measure yours as below.
 
 ## Package size
