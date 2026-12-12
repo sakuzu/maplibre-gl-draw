@@ -5,7 +5,7 @@
  * A hold of the arrow keys in the select mode, through the input of an instance (6.6, user
  * decisions 10 and 13)
  *
- * - One write and one undo step per hold: nothing is written while a key is down, however long the
+ * - One write, written back in one step, per hold: nothing is written while a key is down, however long the
  *   system waits before its first repeat; the key let go of writes it. Once a repeat has come, a
  *   hold without a press for 300 ms is written too (a release lost); without a repeat, the window
  *   losing the focus or hidden writes it
@@ -17,7 +17,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Plugin } from '../../api/extension/plugin.js';
+import type { FeatureValues } from '../../api/model.js';
 import type { KeyNormalizedEvent } from '../../dispatcher/types.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
 
@@ -142,32 +142,31 @@ describe('one write per hold of an arrow key (user decision 13)', () => {
     expect(at(ids[0])[0] - start[0]).toBeCloseTo(east(start, 10), 9);
   });
 
-  it('takes a hold of many presses back in one undo step', async () => {
+  it('writes back a hold of many presses in one step, with the values before of its one operation', async () => {
     const { draw, ids, key, at, arrive } = scene();
     const before = ids.map(at);
-    // The sample of the plugin of steps, imported as it is (it imports only types from the package)
-    const sample = new URL('../../../api/samples/sample-undo-plugin.ts', import.meta.url).pathname;
-    const { undoPlugin } = (await import(/* @vite-ignore */ sample)) as {
-      undoPlugin: () => Plugin<unknown>;
-    };
-    draw.extensions.plugins.add(undoPlugin());
-    const api = draw.extensions.plugins.getApi<{
-      undo(): Promise<boolean>;
-      canUndo(): boolean;
-    }>('undo');
-    if (!api) throw new Error('no plugin of steps');
+    const values: Array<{ operationId: number; values: FeatureValues }> = [];
+    const stop = draw.document.subscribe(
+      (change) => {
+        if (change.previousValues) {
+          values.push({ operationId: change.operationId, values: change.previousValues });
+        }
+      },
+      { previousValues: true },
+    );
     key('keydown', 'ArrowDown');
     await vi.advanceTimersByTimeAsync(500);
     for (let repeat = 0; repeat < 5; repeat++) key('keydown', 'ArrowDown', true);
     key('keyup', 'ArrowDown');
     await arrive();
+    stop();
     expect(ids.map(at)).not.toEqual(before);
-    const back = api.undo();
+    expect(new Set(values.map((each) => each.operationId)).size, 'the operations').toBe(1);
+    const back = draw.features.restore(values.map((each) => each.values));
     await vi.advanceTimersByTimeAsync(100);
-    expect(await back).toBe(true);
+    await back;
     await arrive();
-    expect(ids.map(at), 'every press taken back by one step').toEqual(before);
-    expect(api.canUndo(), 'a step left').toBe(false);
+    expect(ids.map(at), 'every press written back by one step').toEqual(before);
   });
 
   it(`writes a hold whose release was lost ${300} ms after its last repeat`, async () => {
