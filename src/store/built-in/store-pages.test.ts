@@ -19,6 +19,7 @@
  * `structuredClone`, with the transfer it would post with: what crosses is what a Worker gets.
  */
 
+import { PAGE_TARGET_ROWS } from '@sakuzu/kasane';
 import { listPages, type TableWorkBudget } from '@sakuzu/kasane/render';
 import type { Geometry } from 'geojson';
 import { describe, expect, it } from 'vitest';
@@ -542,9 +543,11 @@ describe('the Worker of the Store', () => {
     largeWork(store);
     expect(calls).toEqual([]);
     await runFrames(document, 20);
-    expect(calls.map((call) => call.kind).sort()).toEqual(['build', 'merge']);
-    expect(calls.find((call) => call.kind === 'build')?.rows).toBe(3_000);
-    expect(calls.find((call) => call.kind === 'merge')?.rows).toBeGreaterThan(8_192);
+    // A build of the new rows after the last and a merge of the rows among them; the pages not cut
+    // as their rows are then cut again, which may be more merges
+    expect(calls.every((call) => call.kind === 'build' || call.kind === 'merge')).toBe(true);
+    expect(calls.filter((call) => call.kind === 'build').map((call) => call.rows)).toEqual([3_000]);
+    expect(calls.some((call) => call.kind === 'merge' && call.rows > 8_192)).toBe(true);
     const stats = listPages(document.rows).versionStats();
     expect(stats.swapped).toBeGreaterThan(0);
     expect(stats.pending).toBe(0);
@@ -604,6 +607,12 @@ describe('the Worker of the Store', () => {
   });
 });
 
+/**
+ * The rows a page built holds at most: 1.25 times the target rows, as the cuts of the pages of the
+ * tables allow (the tables export the target, but not that share)
+ */
+const PAGE_MAX_ROWS = PAGE_TARGET_ROWS * 1.25;
+
 describe('taking pages in', () => {
   it('makes no more objects of the Store for the rows of more pages', () => {
     expectNotProportional((size) => {
@@ -635,7 +644,7 @@ describe('taking pages in', () => {
     expect(changes[changes.length - 1].hasMoreParts).toBe(false);
     expect(
       changes.every(
-        (change) => (change.rows?.layers.get('a')?.created.length ?? 0) <= perPart * 4_096,
+        (change) => (change.rows?.layers.get('a')?.created.length ?? 0) <= perPart * PAGE_MAX_ROWS,
       ),
     ).toBe(true);
     const ref = store.tables.getRowRef(pointRow(123_456).id) as number;
