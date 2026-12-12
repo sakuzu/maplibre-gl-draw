@@ -72,6 +72,7 @@ import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { movedCorners, movedFive, placedOf } from './bulk-frames-motion.js';
 import {
   type Extent,
+  NO_BOX,
   newExtent,
   ReadBoxes,
   type SetExtents,
@@ -177,6 +178,12 @@ interface ReadKey {
  * @internal
  */
 export class SelectedRows {
+  /**
+   * @param toldKept - The most rows told written the reading held keeps to follow, between two
+   *   readings of it ({@link TOLD_KEPT}; fewer for the tests)
+   */
+  constructor(readonly toldKept = TOLD_KEPT) {}
+
   #count: { type: Selection['type']; ids: unknown; revision: number; count: number } | null = null;
   #read: SelectionRead | null = null;
   /** Whether a row is selected, for the selection of features or groups of its IDs */
@@ -189,7 +196,7 @@ export class SelectedRows {
   } | null = null;
   /**
    * The rows told written by the rows as placed since the reading held followed them (their
-   * references, up to {@link TOLD_KEPT}: more read the selection again)
+   * references, up to `toldKept`: more read the selection again)
    */
   #told: { placed: PlacedRows; refs: number[]; over: boolean; stop: () => void } | null = null;
   /** The readings made, counted for the tests */
@@ -315,7 +322,7 @@ export class SelectedRows {
     if (!told || told.placed !== placed || told.over) return false;
     if (told.refs.length === 0) return true;
     // The slots of the rows that left and came again are many: read again, in fewer
-    if (follows.boxes.slots > 2 * follows.boxes.size + TOLD_KEPT) return false;
+    if (follows.boxes.slots > 2 * follows.boxes.size + this.toldKept) return false;
     const reader = rows.reader;
     let layerGroups: Set<RowGroup> | null = null;
     const selected = (ref: number, group: RowGroup, row: number): boolean => {
@@ -334,7 +341,7 @@ export class SelectedRows {
       // Of its set still: the box of the set as read holds it (no place looked up)
       if (cls > 0 && stillOfSet(placed, cls, placed.motionOfRow(ref), ref)) continue;
       const place = reader.placeOf(ref);
-      if (cls < 0) {
+      if (cls === -1) {
         // A row not read: one selected and drawn with a geometry now is read with the others
         if (!place || reader.notDrawn(place.group, place.row)) continue;
         if (!reader.hasGeometry(place.group, place.row)) continue;
@@ -346,6 +353,8 @@ export class SelectedRows {
       readRowBox(reader, place.group, place.row, now === 0 ? rows : documentRows, box, read);
       const area = boxOfRead(read, box);
       this.followed++;
+      // Read without a box, and without one still: nothing changes
+      if (cls === NO_BOX && area === null) continue;
       // Where it was read (a group made again, a write that moved it not): nothing changes
       if (area !== null && boxes.holds(ref, now, box[0], box[1], box[2], box[3])) continue;
       // The boxes of the areas made of the only area, or of a row that has one no longer (or now)
@@ -370,7 +379,7 @@ export class SelectedRows {
     const told = this.#told;
     const boxes = this.#read?.follows?.boxes;
     if (!told || told.over || !boxes) return;
-    if (told.refs.length + group.data.length > TOLD_KEPT) {
+    if (told.refs.length + group.data.length > this.toldKept) {
       told.over = true;
       told.refs.length = 0;
       return;
@@ -402,7 +411,7 @@ export class SelectedRows {
     const told = { placed, refs: [] as number[], over: false, stop: () => {} };
     told.stop = placed.onRowsWritten((_layerId, writes) => {
       if (told.over) return;
-      if (told.refs.length + writes.length > TOLD_KEPT) {
+      if (told.refs.length + writes.length > this.toldKept) {
         told.over = true;
         told.refs.length = 0;
         return;
@@ -573,7 +582,7 @@ function readSelectedRows(
       boxes.add(ref, motion, box[0], box[1], box[2], box[3], area);
       if (motion === 0 && !(anySet && rowLocked(group, row, layerId))) movable++;
       if (area && areaCount === 0) firstAreaRef = ref;
-    }
+    } else boxes?.addEmpty(reader.refOf(group, row));
     if (bbox) {
       widen(into.all, box[0], box[1], box[2], box[3]);
       if (area) widen(into.areas, box[0], box[1], box[2], box[3]);

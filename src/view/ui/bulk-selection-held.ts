@@ -239,6 +239,17 @@ export class RowBoxes {
   }
 }
 
+/**
+ * The class of a row read without a box (`ReadBoxes.classOf`): a row selected with a geometry
+ * whose box is none (a box of zeros)
+ *
+ * @internal
+ */
+export const NO_BOX = -2;
+
+/** The mark in the index of a row read without a box */
+const NO_BOX_MARK = -1;
+
 /** The classes of the rows: no set, then the sets of motion 1 to 7 */
 const CLASSES = 8;
 const CLASS_BITS = 3;
@@ -251,7 +262,10 @@ const CLASS_BITS = 3;
  */
 export class ReadBoxes {
   readonly #classes: Array<RowBoxes | null> = new Array(CLASSES).fill(null);
-  /** The slot and the class of the box of each row, by its reference (0: none; else 1 + both) */
+  /**
+   * The slot and the class of the box of each row, by its reference (0: none; -1: read without a
+   * box; else 1 + both)
+   */
   #index = new Int32Array(1024);
 
   /** The boxes of a class (null for no row ever put in it) */
@@ -289,23 +303,35 @@ export class ReadBoxes {
       this.#classes[cls] = boxes;
     }
     const at = boxes.add(x0, y0, x1, y1, area);
+    this.#indexOf(ref)[ref] = 1 + ((at << CLASS_BITS) | cls);
+  }
+
+  /** Marks the row of a reference as read without a box (its class is then {@link NO_BOX}) */
+  addEmpty(ref: number): void {
+    this.#indexOf(ref)[ref] = NO_BOX_MARK;
+  }
+
+  /** The index, long enough for a reference */
+  #indexOf(ref: number): Int32Array {
     if (ref >= this.#index.length) {
       const index = new Int32Array(Math.max(ref + 1, this.#index.length * 2));
       index.set(this.#index);
       this.#index = index;
     }
-    this.#index[ref] = 1 + ((at << CLASS_BITS) | cls);
+    return this.#index;
   }
 
   /**
    * Takes the box of the row of a reference out
    *
-   * @returns The class it was in (-1 for a row whose box is not kept)
+   * @returns The class it was in (-1 for a row whose box is not kept, {@link NO_BOX} for a row read
+   *   without a box)
    */
   remove(ref: number): number {
     const kept = ref < this.#index.length ? this.#index[ref] : 0;
     if (kept === 0) return -1;
     this.#index[ref] = 0;
+    if (kept === NO_BOX_MARK) return NO_BOX;
     const cls = (kept - 1) & (CLASSES - 1);
     this.#classes[cls]?.remove((kept - 1) >>> CLASS_BITS);
     return cls;
@@ -314,20 +340,24 @@ export class ReadBoxes {
   /** Whether the box kept of the row of a reference has an area (false for none kept) */
   areaOf(ref: number): boolean {
     const kept = ref < this.#index.length ? this.#index[ref] : 0;
-    if (kept === 0) return false;
+    if (kept <= 0) return false;
     return this.#classes[(kept - 1) & (CLASSES - 1)]?.areaAt((kept - 1) >>> CLASS_BITS) === true;
   }
 
   /** Whether the box of the row of a reference is kept in a class as the box given */
   holds(ref: number, cls: number, x0: number, y0: number, x1: number, y1: number): boolean {
     const kept = ref < this.#index.length ? this.#index[ref] : 0;
-    if (kept === 0 || ((kept - 1) & (CLASSES - 1)) !== cls) return false;
+    if (kept <= 0 || ((kept - 1) & (CLASSES - 1)) !== cls) return false;
     return this.#classes[cls]?.isAt((kept - 1) >>> CLASS_BITS, x0, y0, x1, y1) === true;
   }
 
-  /** The class of the row of a reference (-1 for a row whose box is not kept) */
+  /**
+   * The class of the row of a reference (-1 for a row whose box is not kept, {@link NO_BOX} for a
+   * row read without a box)
+   */
   classOf(ref: number): number {
     const kept = ref < this.#index.length ? this.#index[ref] : 0;
+    if (kept === NO_BOX_MARK) return NO_BOX;
     return kept === 0 ? -1 : (kept - 1) & (CLASSES - 1);
   }
 }
