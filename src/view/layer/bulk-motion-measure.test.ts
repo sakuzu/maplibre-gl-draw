@@ -9,7 +9,14 @@
  * polygons, a third of each.
  *
  * It measures only when `RECORD_BULK_MOTION` is set, to the scenes to run separated by commas, each
- * `drag@<features>`, `release@<features>` or `translate@<features>` (`1` runs `drag@10000`).
+ * `<scene>@<features>` (`1` runs `drag@10000`): `drag`, `release`, `translate`, and the scenes of
+ * the end (10.6): `rotate` and `scale` (a handle of the frame pressed, dragged and let go of),
+ * `releaseFeatures` and `releaseGroup` (the drag and the write with every feature selected by its
+ * ID, or as one group), `mixed` (a layer of points, Circles, dashed lines and polygons with dashed
+ * or dotted outlines, dragged and let go of), `regrab` (a drag started again while the write of
+ * the one before arrives: the press and the frames during that write), `nudge` (an arrow key
+ * held, then let go of) and `peer` (another person moving 20 of the features selected: their
+ * sketch, then their write made outside the instance).
  * It prints the times and checks none of them. With `RECORD_BULK_MOTION_SPLIT=1`, the drag also
  * prints the time spent in some methods of the drawing in each step (each wrapped, so the totals
  * grow a little). With `RECORD_BULK_MOTION_PROFILE=<directory>`, it writes there a CPU profile
@@ -31,10 +38,20 @@ import { createDrawOnEngine } from '../../api/impl/create-draw.js';
 import { createEngine, type Engine } from '../../api/impl/engine.js';
 import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
 import type { DrawOptions } from '../../api/options.js';
+import type { KeyNormalizedEvent } from '../../dispatcher/types.js';
+import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
+import { applyMarginToBoundingBox, createCoordinateTransform } from '../../shared/math/index.js';
+import { createStore } from '../../store/built-in/create-store.js';
+import type { Store as RowStore } from '../../store/built-in/types.js';
 import { createCountingGL, createDrawingMapStub, createSyntheticDrag } from '../../test-utils.js';
 import { Sketches } from '../sketch/sketches.js';
 import { BulkFramesRenderer } from '../ui/bulk-frames.js';
 import { SelectedRows } from '../ui/bulk-selection.js';
+import { computeResizeHandles, computeRotateHandle } from '../ui/handles.js';
+import type { BoundingBoxCoords } from '../ui/selection-ui/index.js';
+
+/** The radius of a Circle, in its properties */
+const RADIUS_KEY = 'maplibre-gl-draw:radiusMeters';
 
 const RECORD = process.env.RECORD_BULK_MOTION ?? '';
 const SPLIT = process.env.RECORD_BULK_MOTION_SPLIT === '1';
@@ -51,8 +68,22 @@ const RELEASE_MOVES = 10;
 /** How far the pointer moves in a move, in degrees (6 px on the map stub, as the bench) */
 const STEP_DEG = 0.06;
 
+const KINDS = [
+  'drag',
+  'release',
+  'translate',
+  'rotate',
+  'scale',
+  'releaseFeatures',
+  'releaseGroup',
+  'mixed',
+  'regrab',
+  'nudge',
+  'peer',
+] as const;
+
 interface Scene {
-  kind: 'drag' | 'release' | 'translate';
+  kind: (typeof KINDS)[number];
   n: number;
 }
 
@@ -61,10 +92,9 @@ function scenesOf(record: string): Scene[] {
   if (record === '1') return [{ kind: 'drag', n: 10_000 }];
   return record.split(',').map((item) => {
     const [kind, n] = item.trim().split('@');
-    if (kind !== 'drag' && kind !== 'release' && kind !== 'translate') {
-      throw new Error(`RECORD_BULK_MOTION: no scene ${kind}`);
-    }
-    return { kind, n: Number(n) };
+    const known = KINDS.find((each) => each === kind);
+    if (!known) throw new Error(`RECORD_BULK_MOTION: no scene ${kind}`);
+    return { kind: known, n: Number(n) };
   });
 }
 
@@ -82,10 +112,13 @@ function instanceOf(): {
   draw: Draw;
   engine: Engine;
   map: ReturnType<typeof createDrawingMapStub>;
+  store: RowStore;
 } {
   const gl = createCountingGL();
   const map = createDrawingMapStub(gl.gl);
-  const options: DrawOptions = { defaultMode: 'select' };
+  // The Store is kept, for the writes made outside the instance (`peer`)
+  const store = createStore();
+  const options: DrawOptions = { defaultMode: 'select', store };
   checkDrawOptions(options);
   const engine = createEngine(
     map.map as MapLibreMap,
@@ -96,7 +129,7 @@ function instanceOf(): {
   );
   const draw = createDrawOnEngine(engine, options);
   engine.enterDefaultMode();
-  const instance = { draw, engine, map };
+  const instance = { draw, engine, map, store };
   instances.push(instance);
   return instance;
 }
@@ -173,6 +206,19 @@ async function timedInput(fn: () => void): Promise<number> {
   return time;
 }
 
+/**
+ * Runs the input given and the promises it settled, timed (ms): the timers due are left (a write
+ * in parts under way, the wait of a hold of a key)
+ */
+async function timedAlone(fn: () => void): Promise<number> {
+  const start = performance.now();
+  fn();
+  await flush();
+  const time = performance.now() - start;
+  sample();
+  return time;
+}
+
 /** Draws one frame, timed (ms) */
 function timedFrame(instance: Instance): number {
   const start = performance.now();
@@ -192,22 +238,35 @@ function settle(instance: Instance): void {
   throw new Error('the drawing still has work after 2,000 frames');
 }
 
-/** An instance with the layer of `n` features drawn, and the layer selected or not */
-function prepared(n: number, selected: boolean): { instance: Instance; middle: [number, number] } {
+/** How the features of a scene are selected: the layer, none, each by its ID, or as one group */
+type Selected = boolean | 'features' | 'group';
+
+/** An instance with the layer of `n` features drawn, and the features selected or not */
+function prepared(
+  n: number,
+  selected: Selected,
+  made: { features: unknown[]; middle: [number, number] } = layerFeatures(n),
+): { instance: Instance; middle: [number, number]; ids: string[] } {
   const instance = instanceOf();
-  const { features, middle } = layerFeatures(n);
+  const { features, middle } = made;
   const start = performance.now();
-  instance.draw.features.createMany(features as never);
+  const ids = (instance.draw.features.createMany(features as never) ?? []).map(({ id }) => id);
   const created = performance.now() - start;
   settle(instance);
   const layerId = instance.draw.layers.list()[0].id;
-  if (selected) instance.draw.selection.set('layer', [layerId]);
+  if (selected === true) instance.draw.selection.set('layer', [layerId]);
+  if (selected === 'features') instance.draw.selection.set('feature', ids);
+  if (selected === 'group') {
+    const group = instance.draw.groups.create({ featureIds: ids });
+    if (!group) throw new Error('no group made');
+    instance.draw.selection.set('group', [group.id]);
+  }
   settle(instance);
   const ready = performance.now() - start;
   log(
     `  prepared n=${n}: created ${ms(created)} ms, drawn ${ms(ready)} ms, rss ${mb(guard.peak)} MB`,
   );
-  return { instance, middle };
+  return { instance, middle, ids };
 }
 
 /** Runs `fn` under the CPU profiler when RECORD_BULK_MOTION_PROFILE names a directory */
@@ -467,6 +526,261 @@ async function translateScene(n: number): Promise<void> {
   logWrite('translate, nothing selected', n, write);
 }
 
+// ============================================================================
+// The scenes of the end (10.6)
+// ============================================================================
+
+/** The press, the start and the frames of a drag from `at(0)`, timed, then its write timed */
+async function draggedAndWritten(
+  what: string,
+  n: number,
+  instance: Instance,
+  at: (step: number) => [number, number],
+): Promise<void> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const drag = createSyntheticDrag(instance.engine);
+  const press = await timedInput(() => drag.press(at(0)));
+  const pressFrame = timedFrame(instance);
+  const begin = await timedInput(() => drag.begin(at(0)));
+  const frames: number[] = [];
+  for (let step = 1; step <= MOVES; step++) {
+    const input = await timedInput(() => drag.move(at(step)));
+    frames.push(input + timedFrame(instance));
+  }
+  log(
+    `${what} n=${n}: press ${ms(press)}, frame after press ${ms(pressFrame)}, dragstart ` +
+      `${ms(begin)}, to the first frame moved ${ms(press + pressFrame + begin + frames[0])} ms; ` +
+      `frames: median ${ms(median(frames.slice(1)))} ms, p95 ${ms(p95(frames.slice(1)))} ms, ` +
+      `max ${ms(Math.max(...frames.slice(1)))} ms`,
+  );
+  const write = await writeInParts(instance, () => {
+    drag.end(at(MOVES));
+    return instance.draw.waitForWrites();
+  });
+  logWrite(`${what} let go of`, n, write);
+}
+
+const p95 = (values: number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? Number.NaN;
+};
+
+/** The frame of the selection of many features as the select mode draws it, with its margin */
+function frameOfSelection(instance: Instance): BoundingBoxCoords {
+  const bbox = instance.engine.customLayer.getManySelection()?.bbox;
+  if (!bbox) throw new Error('no reading of the selection');
+  const transform = createCoordinateTransform(instance.engine.map, null);
+  return {
+    ...applyMarginToBoundingBox(bbox, DEFAULT_SELECTION_CONFIG.boundingBox.margin, transform),
+    center: bbox.center,
+  };
+}
+
+/** `rotate` and `scale`: the layer selected, a handle of its frame dragged and let go of */
+async function handleScene(n: number, kind: 'rotate' | 'scale'): Promise<void> {
+  const { instance } = prepared(n, true);
+  const frame = frameOfSelection(instance);
+  let from: [number, number];
+  if (kind === 'rotate') {
+    const { distance } = DEFAULT_SELECTION_CONFIG.rotateHandle;
+    const { position } = computeRotateHandle(frame, distance, instance.engine.map.getZoom());
+    from = [position[0], position[1]];
+  } else {
+    const handle = computeResizeHandles(frame).find((each) => each.type === 'resize-ne');
+    if (!handle) throw new Error('no handle');
+    from = [handle.position[0], handle.position[1]];
+  }
+  // A rotation sweeps the handle sideways; a scaling pulls the corner out
+  const at = (step: number): [number, number] =>
+    kind === 'rotate'
+      ? [from[0] + STEP_DEG * step, from[1]]
+      : [from[0] + (STEP_DEG / 2) * step, from[1] + (STEP_DEG / 2) * step];
+  await draggedAndWritten(kind, n, instance, at);
+}
+
+/** `releaseFeatures`, `releaseGroup` and `mixed`: the features selected, dragged and let go of */
+async function selectedScene(
+  n: number,
+  selected: Selected,
+  made?: { features: unknown[]; middle: [number, number] },
+): Promise<void> {
+  const { instance, middle } = prepared(n, selected, made);
+  const at = (step: number): [number, number] => [middle[0] + STEP_DEG * step, middle[1]];
+  const what = made ? 'mixed layer' : `${String(selected)} selected`;
+  await draggedAndWritten(what, n, instance, at);
+}
+
+/**
+ * The features of `layerFeatures` with a Circle in place of every second point, the lines dashed,
+ * and the outlines of every second polygon dotted
+ */
+function mixedFeatures(n: number): { features: unknown[]; middle: [number, number] } {
+  const { features, middle } = layerFeatures(n);
+  let points = 0;
+  let polygons = 0;
+  const mixed = features.map((each) => {
+    const feature = each as { type: string; geometry: unknown };
+    if (feature.type === 'Point' && points++ % 2 === 0) {
+      return { ...feature, type: 'Circle', properties: { [RADIUS_KEY]: 500 } };
+    }
+    if (feature.type === 'LineString') return { ...feature, style: { lineStyle: 'dashed' } };
+    if (feature.type === 'Polygon') {
+      const lineStyle = polygons++ % 2 === 0 ? 'dashed' : 'dotted';
+      return { ...feature, style: { lineStyle } };
+    }
+    return feature;
+  });
+  return { features: mixed, middle };
+}
+
+/**
+ * `regrab`: the layer selected, dragged and let go of, and dragged again while its write arrives
+ * (5.4): the press, and the frames of the second drag between the parts of the first write
+ */
+async function regrabScene(n: number): Promise<void> {
+  const { instance, middle } = prepared(n, true);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const drag = createSyntheticDrag(instance.engine);
+  const at = (step: number): [number, number] => [middle[0] + STEP_DEG * step, middle[1]];
+  await timedInput(() => drag.press(at(0)));
+  timedFrame(instance);
+  await timedInput(() => drag.begin(at(0)));
+  for (let step = 1; step <= RELEASE_MOVES; step++) {
+    await timedInput(() => drag.move(at(step)));
+    timedFrame(instance);
+  }
+  let done = false;
+  const grab = at(RELEASE_MOVES);
+  drag.end(grab);
+  void instance.draw.waitForWrites().then(() => {
+    done = true;
+  });
+  // A few parts of the first write
+  for (let part = 0; part < 3 && !done; part++) {
+    if (vi.getTimerCount() > 0) vi.advanceTimersToNextTimer();
+    await flush();
+    timedFrame(instance);
+  }
+  const second = createSyntheticDrag(instance.engine);
+  const press = await timedAlone(() => second.press(grab));
+  const pressFrame = timedFrame(instance);
+  const begin = await timedAlone(() => second.begin(grab));
+  const first = await timedAlone(() => second.move([grab[0], grab[1] + STEP_DEG]));
+  const firstFrame = timedFrame(instance);
+  const blocks: number[] = [];
+  let step = 1;
+  while (!done || vi.getTimerCount() > 0) {
+    if (blocks.length > 5_000) throw new Error('the first write did not end');
+    const start = performance.now();
+    if (vi.getTimerCount() > 0) vi.advanceTimersToNextTimer();
+    await flush();
+    const task = performance.now() - start;
+    step++;
+    const move = await timedAlone(() => second.move([grab[0], grab[1] + STEP_DEG * step]));
+    blocks.push(task + move + timedFrame(instance));
+  }
+  log(
+    `regrab n=${n}: press ${ms(press)}, frame after press ${ms(pressFrame)}, dragstart ` +
+      `${ms(begin)}, first move ${ms(first)} + its frame ${ms(firstFrame)}; to the first frame ` +
+      `moved ${ms(press + pressFrame + begin + first + firstFrame)} ms`,
+  );
+  log(
+    `regrab n=${n}: ${blocks.length} parts of the first write, each with a move and a frame of ` +
+      `the second drag: median ${ms(median(blocks))} ms, p95 ${ms(p95(blocks))} ms, max ` +
+      `${ms(Math.max(...blocks))} ms, ${blocks.filter((b) => b > 100).length} over 100 ms; rss ` +
+      `peak ${mb(guard.peak)} MB`,
+  );
+}
+
+/** A key event of the input router */
+function keyEvent(type: 'keydown' | 'keyup', key: string): KeyNormalizedEvent {
+  return {
+    type,
+    key,
+    code: key,
+    modifiers: { shift: false, ctrl: false, alt: false, meta: false },
+    originalEvent: { type, key, repeat: type === 'keydown', preventDefault: () => {} } as never,
+  };
+}
+
+/** `nudge`: the layer selected, an arrow key held for 10 presses (a frame each), then let go of */
+async function nudgeScene(n: number): Promise<void> {
+  const { instance } = prepared(n, true);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { inputRouter } = instance.engine;
+  const presses: number[] = [];
+  for (let press = 0; press < 10; press++) {
+    const input = await timedAlone(() => inputRouter.dispatch(keyEvent('keydown', 'ArrowRight')));
+    presses.push(input + timedFrame(instance));
+  }
+  log(
+    `nudge n=${n}: presses with their frames ${presses.map(ms).join(', ')} ms (the first reads ` +
+      `the selection and puts the sketch)`,
+  );
+  const write = await writeInParts(instance, () => {
+    inputRouter.dispatch(keyEvent('keyup', 'ArrowRight'));
+    return instance.draw.waitForWrites();
+  });
+  logWrite('nudge let go of', n, write);
+}
+
+/**
+ * `peer`: the layer selected, another person moves 20 of its features: their sketch put at 20
+ * moves (a frame each), then their write, made outside the instance, and their sketch gone
+ */
+async function peerScene(n: number): Promise<void> {
+  const { instance, ids } = prepared(n, true);
+  const { engine, store } = instance;
+  // Points (every third feature), spread over the layer
+  const picked = Array.from({ length: 20 }, (_, k) => ids[Math.floor((k * ids.length) / 60) * 3]);
+  const frames: number[] = [];
+  for (let move = 1; move <= MOVES; move++) {
+    const start = performance.now();
+    engine.sketches.put({
+      id: 'another-person:drag',
+      edit: {
+        kind: 'transform',
+        target: picked,
+        operation: { kind: 'translate', from: [0, 0], to: [0, STEP_DEG * move] },
+      },
+    });
+    const input = performance.now() - start;
+    frames.push(input + timedFrame(instance));
+  }
+  // Their write, the 20 features moved where their sketch drew them last
+  const refs = Int32Array.from(picked.map((id) => store.tables.getRowRef(id) as number));
+  const coordinates: number[] = [];
+  for (const id of picked) {
+    const feature = instance.draw.features.get(id);
+    if (!feature) throw new Error(`no feature ${id}`);
+    const first = (feature.geometry as { coordinates: unknown }).coordinates;
+    if (feature.geometry.type !== 'Point') throw new Error('a feature picked is not a point');
+    const [x, y] = first as [number, number];
+    coordinates.push(x, y + STEP_DEG * MOVES);
+  }
+  const starts = Int32Array.from({ length: picked.length + 1 }, (_, i) => i);
+  const start = performance.now();
+  store.writeRows({
+    rows: refs,
+    fields: new Map(),
+    geometry: {
+      types: new Uint8Array(picked.length),
+      coordinates: Float64Array.from(coordinates),
+      valuesPerPosition: 2,
+      partStarts: starts,
+      ringStarts: starts,
+      positionStarts: starts,
+    },
+  });
+  engine.sketches.remove('another-person:drag');
+  const written = performance.now() - start + timedFrame(instance);
+  log(
+    `peer n=${n}: moves of their sketch with a frame each: median ${ms(median(frames))} ms, ` +
+      `max ${ms(Math.max(...frames))} ms; their write of 20 rows with the frame after ` +
+      `${ms(written)} ms; rss peak ${mb(guard.peak)} MB`,
+  );
+}
+
 const scenes = scenesOf(RECORD);
 
 describe('the time of a drag of a layer selected (recorded)', () => {
@@ -480,7 +794,19 @@ describe('the time of a drag of a layer selected (recorded)', () => {
     it(`${scene.kind} of ${scene.n} features`, async () => {
       guard.peak = process.memoryUsage.rss();
       guard.started = performance.now();
-      const run = { drag: dragScene, release: releaseScene, translate: translateScene }[scene.kind];
+      const run = {
+        drag: dragScene,
+        release: releaseScene,
+        translate: translateScene,
+        rotate: (n: number) => handleScene(n, 'rotate'),
+        scale: (n: number) => handleScene(n, 'scale'),
+        releaseFeatures: (n: number) => selectedScene(n, 'features'),
+        releaseGroup: (n: number) => selectedScene(n, 'group'),
+        mixed: (n: number) => selectedScene(n, true, mixedFeatures(n)),
+        regrab: regrabScene,
+        nudge: nudgeScene,
+        peer: peerScene,
+      }[scene.kind];
       await run(scene.n);
       const max = process.resourceUsage().maxRSS * 1024;
       log(`${scene.kind} n=${scene.n}: max rss of the process ${mb(max)} MB`);
