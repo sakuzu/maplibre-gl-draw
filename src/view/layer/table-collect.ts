@@ -79,6 +79,7 @@ import {
 } from '../terrain/polygon.js';
 import { reportTerrainCoarsening } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
+import { dashSegmentLength, packCircleCenter } from './table-collect-circle.js';
 
 /** The key of the created zoom in the attributes of a row */
 const CREATED_ZOOM_KEY = drawPropertyKey('createdZoom');
@@ -94,12 +95,6 @@ const RADIUS_KEY = drawPropertyKey('radiusMeters');
 export function isPackedKey(key: string): boolean {
   return key === CREATED_ZOOM_KEY || key === RADIUS_KEY;
 }
-
-/** The degrees of the Web Mercator world per CSS px at zoom 0 (the 512 px tiles of maplibre) */
-const CSS_PX_PER_DEGREE = 512 / 360;
-
-/** The radians of a degree */
-const RADIANS = Math.PI / 180;
 
 /** The style of a point for one style, type and rule color */
 export interface PointSlot {
@@ -877,15 +872,6 @@ function isLineType(type: string): boolean {
   return type === 'LineString' || type === 'Freehand' || type === 'MultiLineString';
 }
 
-/** The length of a segment as the dashes cut on the CPU measure it, in CSS px at zoom 0 */
-function dashSegmentLength(lng0: number, lat0: number, lng1: number, lat1: number): number {
-  const latitude = (lat0 + lat1) / 2;
-  const cosLatitude = Math.max(Math.cos(latitude * RADIANS), 1e-6);
-  const x = (lng1 - lng0) * CSS_PX_PER_DEGREE;
-  const y = ((lat1 - lat0) * CSS_PX_PER_DEGREE) / cosLatitude;
-  return Math.hypot(x, y);
-}
-
 /**
  * The polygons of a row as the features of the row are drawn: each polygon as its rings, the
  * Circle as the ring of its radius (none for a row that is not a polygon, or a Circle without a
@@ -950,7 +936,8 @@ export function resolveRowStyle(group: RowGroup, row: number, context: RowsPackC
  *   length of its part before each segment
  * - a polygon: for each polygon of the row in order, the triangles of its fill (when its fill is
  *   seen), then the edges of its rings, the outer ring first (when it has an outline; a dashed
- *   outline is drawn as lines, each ring from its first coordinate back to it)
+ *   outline is drawn as lines, each ring from its first coordinate back to it); a Circle has its
+ *   center packed first, as a coordinate whose number its style holds (`packCircleCenter`)
  *
  * @param i The row in the chunk (`row - draft.rowBase`)
  * @param origin The origin the coordinates are offsets from
@@ -1152,6 +1139,7 @@ function collectPolygonRow(
   if (polygons.length === 0) return;
   const style = context.rowsStyles.polygon(styleNumber, type, ruleColor);
   writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));
+  if (type === 'Circle') packCircleCenter(context.rows, group, row, draft, styleAt, origin);
   if ((context.rowsStyles.layoutOf(style) & ROWS_LAYOUT.dashed) !== 0) draft.dashed = true;
   const solidOutline = slot.hasStroke && !slot.dashedStroke;
   const dashedOutline = slot.hasStroke && slot.dashedStroke;

@@ -427,7 +427,7 @@ export class RowsRenderer {
       for (let c = patch.coordFirst[r]; c < patch.coordFirst[r + 1]; c++) {
         this.writeTexel(chunk, 'coords', c + shift, patch.coords, c * 2);
       }
-      this.writeTexel(chunk, 'rowStyles', row, patch.rowStyles, r * ROWS_ROW_STYLE_FLOATS);
+      this.writeRowStyle(chunk, row, patch.rowStyles, r * ROWS_ROW_STYLE_FLOATS, shift);
       // The row takes the style the patch counted, and stops counting the one it had
       const old = data.rowStyle[row];
       if (old >= 0) data.palette.release(old);
@@ -475,11 +475,33 @@ export class RowsRenderer {
     scratch[0] = style;
     scratch[1] = createdZoom ?? 0;
     scratch[2] = createdZoom === undefined ? 0 : 1;
-    scratch[3] = 0;
+    // The center of a Circle is where it was (the row is not packed again)
+    scratch[3] = data.centers?.[row] ?? 0;
     this.writeTexel(chunk, 'rowStyles', row, scratch);
     const old = data.rowStyle[row];
     if (old >= 0) data.palette.release(old);
     data.rowStyle[row] = style;
+  }
+
+  /**
+   * Writes the style of a row packed again into its place: the number of the coordinate of the
+   * center of a Circle moved by the shift of the coordinates of its place, and kept
+   */
+  private writeRowStyle(
+    chunk: RowsChunk,
+    row: number,
+    styles: Float32Array,
+    at: number,
+    shift: number,
+  ): void {
+    const data = chunk.data;
+    const center = styles[at + 3] > 0 ? styles[at + 3] + shift : 0;
+    if (center > 0 && !data.centers) data.centers = new Float32Array(data.rows);
+    if (data.centers) data.centers[row] = center;
+    const style = this.scratch.subarray(0, ROWS_ROW_STYLE_FLOATS);
+    style.set(styles.subarray(at, at + 3));
+    style[3] = center;
+    this.writeTexel(chunk, 'rowStyles', row, style);
   }
 
   /**
@@ -969,7 +991,20 @@ function layoutOf(data: RowsChunkData): RowsChunkLayout {
     rowStyle: data.rowStyle,
     palette: data.palette,
     lines: { ...data.lines },
+    centers: centersOf(data),
   };
+}
+
+/** The centers of the Circles of the rows of a chunk packed (null for a chunk without one) */
+function centersOf(data: RowsChunkData): Float32Array | null {
+  let centers: Float32Array | null = null;
+  for (let row = 0; row < data.rows; row++) {
+    const center = data.rowStyles[row * ROWS_ROW_STYLE_FLOATS + 3] as number;
+    if (center <= 0) continue;
+    centers ??= new Float32Array(data.rows);
+    centers[row] = center;
+  }
+  return centers;
 }
 
 /**

@@ -12,7 +12,9 @@
  *
  * - the coordinates of the chunk (`RG32F`, offsets from the origin of the chunk), by number
  * - the style of each row of the chunk (`RGBA32F`, one texel per row): the number of its
- *   resolved style, its created zoom and whether it has one
+ *   resolved style, its created zoom, whether it has one, and for a Circle the number of the
+ *   coordinate of its center plus 1 (the program of the rows moves its ring about the center,
+ *   `row-motion.ts`; one coordinate, 8 bytes, per Circle, in the chunks that hold one only)
  * - the values of the resolved styles of the layer (`RGBA32F`, four texels per style)
  * - the state of the rows of the group (`R16UI`, `row-state.ts`)
  *
@@ -361,6 +363,13 @@ export interface RowsChunkLayout {
   readonly palette: RowsPalette;
   /** What the stations of its segments are decided from (a row written in place widens it) */
   readonly lines: RowsLineMetrics;
+  /**
+   * The center of the Circle of each row, as the fourth number of the style of the row holds it:
+   * the number of its coordinate plus 1 (0 for a row without one); null while no row of the chunk
+   * has one (undefined in the arrays packed: their styles hold them). Kept so that a write of the
+   * style of a row alone keeps it
+   */
+  centers?: Float32Array | null;
 }
 
 /**
