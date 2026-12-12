@@ -662,23 +662,36 @@ async function regrabScene(n: number): Promise<void> {
     timedFrame(instance);
   }
   const second = createSyntheticDrag(instance.engine);
-  const press = await timedAlone(() => second.press(grab));
-  const pressFrame = timedFrame(instance);
-  const begin = await timedAlone(() => second.begin(grab));
-  const first = await timedAlone(() => second.move([grab[0], grab[1] + STEP_DEG]));
-  const firstFrame = timedFrame(instance);
-  const blocks: number[] = [];
-  let step = 1;
-  while (!done || vi.getTimerCount() > 0) {
-    if (blocks.length > 5_000) throw new Error('the first write did not end');
-    const start = performance.now();
-    if (vi.getTimerCount() > 0) vi.advanceTimersToNextTimer();
-    await flush();
-    const task = performance.now() - start;
-    step++;
-    const move = await timedAlone(() => second.move([grab[0], grab[1] + STEP_DEG * step]));
-    blocks.push(task + move + timedFrame(instance));
-  }
+  // The profile, when asked for, holds the second press up to the end of the first write
+  const { press, pressFrame, begin, first, firstFrame, blocks } = await profiled(
+    `regrab-${n}`,
+    async () => {
+      const press = await timedAlone(() => second.press(grab));
+      const pressFrame = timedFrame(instance);
+      const begin = await timedAlone(() => second.begin(grab));
+      const first = await timedAlone(() => second.move([grab[0], grab[1] + STEP_DEG]));
+      const firstFrame = timedFrame(instance);
+      const blocks: number[] = [];
+      /** The task, the move and the frame of each block over 100 ms */
+      const over: string[] = [];
+      let step = 1;
+      while (!done || vi.getTimerCount() > 0) {
+        if (blocks.length > 5_000) throw new Error('the first write did not end');
+        const start = performance.now();
+        if (vi.getTimerCount() > 0) vi.advanceTimersToNextTimer();
+        await flush();
+        const task = performance.now() - start;
+        step++;
+        const move = await timedAlone(() => second.move([grab[0], grab[1] + STEP_DEG * step]));
+        const frame = timedFrame(instance);
+        blocks.push(task + move + frame);
+        if (task + move + frame > 100) over.push(`${ms(task)}+${ms(move)}+${ms(frame)}`);
+      }
+      log(`  blocks: ${blocks.map((time) => Math.round(time)).join(' ')}`);
+      if (over.length > 0) log(`  over 100 ms (task+move+frame): ${over.join(', ')}`);
+      return { press, pressFrame, begin, first, firstFrame, blocks };
+    },
+  );
   log(
     `regrab n=${n}: press ${ms(press)}, frame after press ${ms(pressFrame)}, dragstart ` +
       `${ms(begin)}, first move ${ms(first)} + its frame ${ms(firstFrame)}; to the first frame ` +
