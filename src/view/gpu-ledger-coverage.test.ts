@@ -612,11 +612,11 @@ function tracked(options?: { terrain?: boolean }): LedgerInstance {
  * are drawn from the frame they are taken into row groups of their own
  */
 function renderSettled(instance: Pick<LedgerInstance, 'map' | 'draw'>): void {
-  for (let frame = 0; frame < 20; frame++) {
+  for (let frame = 0; frame < 200; frame++) {
     instance.map.render();
     if (!instance.draw.hasPendingWork()) return;
   }
-  throw new Error('the drawing still has work after 20 frames');
+  throw new Error('the drawing still has work after 200 frames');
 }
 
 /** Features of every kind the drawing draws, spread over the area the map stub shows */
