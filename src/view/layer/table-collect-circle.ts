@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * What the packing of the rows (`table-collect.ts`) adds to a row beside its shape: the center of
- * a Circle, and the lengths the dashes are cut by
+ * What the packing of the rows (`table-collect.ts`) adds to a row beside its shape: its style, the
+ * center of a Circle, and the lengths the dashes are cut by
  *
  * A Circle is packed as the ring of its radius about its center. Its center is packed too, as one
  * more coordinate of its row, whose number plus 1 the fourth number of the style of the row holds
@@ -17,6 +17,7 @@
  */
 
 import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
+import { ROWS_ROW_STYLE_FLOATS } from '../renderers/rows/rows-format.js';
 
 /** The degrees of the Web Mercator world per CSS px at zoom 0 (the 512 px tiles of maplibre) */
 const CSS_PX_PER_DEGREE = 512 / 360;
@@ -64,4 +65,28 @@ export function packCircleCenter(
   const center = geometry.reader.position(geometry.reader.vertexStart(geometry.at));
   const index = draft.coord((center[0] as number) - origin[0], (center[1] as number) - origin[1]);
   draft.rowStyles[styleAt + 3] = index + 1;
+}
+
+/** What the style of a row is written into */
+interface StyleDraft {
+  setRowStyle(row: number, style: number): void;
+  readonly rowStyles: Float32Array;
+}
+
+/**
+ * Writes the style of a row: the number of its style, its created zoom and whether it has one
+ *
+ * @param at Where the style of the row starts in the styles of the rows
+ * @internal
+ */
+export function writeRowStyle(
+  draft: StyleDraft,
+  at: number,
+  style: number,
+  createdZoom: number | undefined,
+): void {
+  draft.setRowStyle(at / ROWS_ROW_STYLE_FLOATS, style);
+  draft.rowStyles[at] = style;
+  draft.rowStyles[at + 1] = createdZoom ?? 0;
+  draft.rowStyles[at + 2] = createdZoom === undefined ? 0 : 1;
 }

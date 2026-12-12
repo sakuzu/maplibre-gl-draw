@@ -55,6 +55,7 @@ import { POINT_SHAPE_CODE } from '../renderers/point/point-sdf.js';
 import { buildEarcutInput } from '../renderers/polygon/earcut-input.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
 import {
+  noteDashedRow,
   ROWS_DASH,
   ROWS_INSTANCE_FLOATS,
   ROWS_KIND,
@@ -79,7 +80,7 @@ import {
 } from '../terrain/polygon.js';
 import { reportTerrainCoarsening } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
-import { dashSegmentLength, packCircleCenter } from './table-collect-circle.js';
+import { dashSegmentLength, packCircleCenter, writeRowStyle } from './table-collect-circle.js';
 
 /** The key of the created zoom in the attributes of a row */
 const CREATED_ZOOM_KEY = drawPropertyKey('createdZoom');
@@ -987,19 +988,6 @@ export function collectRow(
   draft.coordFirst[i + 1] = draft.coordCount;
 }
 
-/** Writes the style of a row: the number of its style, its created zoom and whether it has one */
-function writeRowStyle(
-  draft: RowsDraft,
-  at: number,
-  style: number,
-  createdZoom: number | undefined,
-): void {
-  draft.setRowStyle(at / ROWS_ROW_STYLE_FLOATS, style);
-  draft.rowStyles[at] = style;
-  draft.rowStyles[at + 1] = createdZoom ?? 0;
-  draft.rowStyles[at + 2] = createdZoom === undefined ? 0 : 1;
-}
-
 function collectPointRow(
   group: RowGroup,
   row: number,
@@ -1066,7 +1054,8 @@ function collectLineRow(
   const style = context.rowsStyles.line(styleNumber, type, ruleColor);
   writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));
   if ((context.rowsStyles.layoutOf(style) & ROWS_LAYOUT.dashed) !== 0) draft.dashed = true;
-  const dashed = context.slots.line(styleNumber, type, ruleColor).stroke.lineStyle !== 'solid';
+  const stroke = context.slots.line(styleNumber, type, ruleColor).stroke;
+  const dashed = stroke.lineStyle !== 'solid';
   const coords = reader.coords;
   const stride = reader.stride;
   // On the surface, the longest segment of the line, in meters and on the Mercator plane: each
@@ -1119,6 +1108,8 @@ function collectLineRow(
         before += dashSegmentLength(coords[a], coords[a + 1], coords[b], coords[b + 1]);
       }
     }
+    const zoom = rowCreatedZoom(group, row);
+    if (dashed) noteDashedRow(draft.lines, before, stroke.width, zoom, stroke.lineStyle);
   }
 }
 
@@ -1242,6 +1233,9 @@ function collectPolygonRow(
         const b = ring[(j + 1) % n];
         before += dashSegmentLength(a[0], a[1], b[0], b[1]);
       }
+      // The pattern of the outline of a Circle does not slide (`row-motion-dash.ts`)
+      const pattern = type === 'Circle' || !dashedOutline ? 'solid' : slot.lineStyle;
+      noteDashedRow(draft.lines, before, slot.strokeWidth, rowCreatedZoom(group, row), pattern);
       ringBase += n;
     }
   }

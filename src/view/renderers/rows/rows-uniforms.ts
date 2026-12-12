@@ -13,7 +13,11 @@ import { getRenderFrame } from '../../shaders/frame.js';
 import type { TerrainContext } from '../../terrain/context.js';
 import type { RetainedDrawFactors } from '../draw-factors.js';
 import { lineStationsOnMercatorPlane } from '../line/line-geometry.js';
-import { MOTION_SHAPES_SHIFT, type MotionUniformValues } from '../row-motion.js';
+import {
+  MOTION_DASHED_SHIFT,
+  MOTION_SHAPES_SHIFT,
+  type MotionUniformValues,
+} from '../row-motion.js';
 import type { RowsChunk } from './rows-renderer.js';
 
 /** A texture of a chunk written to the GPU */
@@ -93,14 +97,16 @@ export interface RowsUniformMemo {
 /**
  * The motions a draw of rows reads (`row-motion.ts`): the sets of motion the drawing reads the
  * motion of (bit s for set s; only those `values` has a motion of count), those of them a row
- * that keeps its shape reads too, and the values of the motions. The two are written into
- * `u_motion_sets` (`MOTION_SHAPES_SHIFT`)
+ * that keeps its shape reads too, those of them a dashed or dotted row reads too, and the values of
+ * the motions. The three are written into `u_motion_sets` (`MOTION_SHAPES_SHIFT`,
+ * `MOTION_DASHED_SHIFT`)
  *
  * @internal
  */
 export interface RowsMotion {
   readonly sets: number;
   readonly shapes: number;
+  readonly dashed: number;
   readonly values: MotionUniformValues | null;
 }
 
@@ -112,6 +118,7 @@ export interface RowsMotion {
 export const NO_ROWS_MOTION: RowsMotion = Object.freeze({
   sets: 0,
   shapes: 0,
+  dashed: 0,
   values: null,
 });
 
@@ -229,7 +236,10 @@ function writeRowsMotion(
   const { locations, memo } = program;
   const values = motion.values;
   const sets = values ? motion.sets & values.moving : 0;
-  const packed = sets | ((motion.shapes & sets) << MOTION_SHAPES_SHIFT);
+  const packed =
+    sets |
+    ((motion.dashed & sets) << MOTION_DASHED_SHIFT) |
+    ((motion.shapes & sets) << MOTION_SHAPES_SHIFT);
   if (locations.motionSets && (stale || memo.motionSets !== packed)) {
     gl.uniform1i(locations.motionSets, packed);
     memo.motionSets = packed;

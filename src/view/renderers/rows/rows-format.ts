@@ -331,6 +331,75 @@ export interface RowsLineMetrics {
   maxSegmentMeters: number;
   /** The longest segment of its lines on the Mercator plane (the world is 1 wide) */
   maxSegmentMercator: number;
+  /**
+   * What its dashed and dotted rows (lines, and outlines but those of the Circles) are cut with:
+   * what bounds how far their patterns slide while a set of motion moves them (absent while it
+   * holds none)
+   */
+  dashes?: RowsDashes;
+}
+
+/**
+ * What the dashed and dotted rows of a chunk are cut with: the longest of them, and the narrowest
+ * width each pattern is cut with (the pattern of a row grows with its width, `dash.ts`)
+ *
+ * @internal
+ */
+export interface RowsDashes {
+  /** The length of the longest, in CSS px at zoom 0 (the length its pattern is cut along) */
+  length: number;
+  /**
+   * The narrowest width of the rows of each pattern, dashed then dotted: of those whose width is
+   * fixed (CSS px), then of those whose width follows the zoom from their created zoom (CSS px at
+   * zoom 0); Infinity for none
+   */
+  readonly widths: Float64Array;
+}
+
+/** What the dashed rows of a chunk are cut with, made empty when it holds none yet */
+function dashesOf(lines: RowsLineMetrics): RowsDashes {
+  lines.dashes ??= { length: 0, widths: new Float64Array(4).fill(Number.POSITIVE_INFINITY) };
+  return lines.dashes;
+}
+
+/**
+ * Notes a dashed or dotted row packed in a chunk (`RowsLineMetrics.dashes`)
+ *
+ * @param length The length its pattern is cut along (CSS px at zoom 0)
+ * @param width Its width (CSS px; at its created zoom when it has one)
+ * @param createdZoom The zoom its width follows from (undefined for a width fixed)
+ * @internal
+ */
+export function noteDashedRow(
+  lines: RowsLineMetrics,
+  length: number,
+  width: number,
+  createdZoom: number | undefined,
+  lineStyle: 'solid' | 'dashed' | 'dotted',
+): void {
+  if (lineStyle === 'solid') return;
+  const dashes = dashesOf(lines);
+  dashes.length = Math.max(dashes.length, length);
+  const at = (lineStyle === 'dashed' ? 0 : 2) + (createdZoom === undefined ? 0 : 1);
+  const w = createdZoom === undefined ? width : width * 2 ** -createdZoom;
+  dashes.widths[at] = Math.min(dashes.widths[at] as number, w);
+}
+
+/**
+ * Widens what the lines of a chunk hold by those of rows written into it in place
+ *
+ * @internal
+ */
+export function widenLineMetrics(lines: RowsLineMetrics, by: RowsLineMetrics): void {
+  lines.maxSegmentMeters = Math.max(lines.maxSegmentMeters, by.maxSegmentMeters);
+  lines.maxSegmentMercator = Math.max(lines.maxSegmentMercator, by.maxSegmentMercator);
+  const from = by.dashes;
+  if (!from) return;
+  const into = dashesOf(lines);
+  into.length = Math.max(into.length, from.length);
+  for (let at = 0; at < 4; at++) {
+    into.widths[at] = Math.min(into.widths[at] as number, from.widths[at] as number);
+  }
 }
 
 /**

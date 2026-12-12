@@ -41,9 +41,10 @@
  * (`u_motion_sets`) has every position moved where it is read (`rowsCoord`), by the motion of its
  * set (`row-motion.ts`): the branches take the positions moved as they take any. A Circle, whose
  * style holds the number of the coordinate of its center, has its ring placed about its center
- * moved (`rowMotionCircle`); a row that keeps its shape reads only the sets the drawing reads for
- * such rows (`rowMotionReads`, once the style of the row is read): the drawing packs the others as
- * they are drawn. The pattern of a dashed segment moved is cut from the length of its line before
+ * moved (`rowMotionCircle`); a row that keeps its shape, and a dashed or dotted row (the pattern in
+ * the widths of its style: of a line for a segment, of a polygon for its other kinds), read only
+ * the sets the drawing reads for such rows (`rowMotionReads`, once the style of the row is read):
+ * the drawing packs the others as they are drawn. The pattern of a dashed segment moved is cut from the length of its line before
  * it times the factor of the lengths of its motion (`g_motion_length`): a rotation, a scaling of
  * other factors along the east and the north and a long move slide the pattern along the line.
  *
@@ -560,7 +561,7 @@ void main() {
     bool hasCreatedZoom = rowStyle.z > 0.5;
     // The center of a Circle (w: the number of its coordinate plus 1), and the motion of the row
     if (rowStyle.w > 0.5) rowMotionCircle(rowsTexel(rowStyle.w - 1.0));
-    rowMotionReads();
+    rowMotionReads(kind != ${ROWS_KIND.point} && rowsStyle(style, kind == ${ROWS_KIND.segment} ? 1 : 2).w > 0.5);
     // On a frame that draws the polygons and the lines flat, they get no elevation
     if (u_surfaces_flat > 0.5 && kind != ${ROWS_KIND.point}) {
         g_anchor_elevation_m = 0.0;

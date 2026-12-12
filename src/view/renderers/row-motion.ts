@@ -98,6 +98,17 @@ export function motionSlotOf(set: number, keepsShape: boolean): number {
 }
 
 /**
+ * The shift of the sets a dashed or dotted row reads the motion of in `u_motion_sets` (bit `8 + s`
+ * for set s): the drawing of the layers reads the motion of a set for its dashed rows while the
+ * bound of the slide of their patterns is within half their shortest dash or gap
+ * (`row-motion-dash.ts`, `table-motion.ts`). A row that keeps its shape (a Circle) is not counted
+ * as one: the pattern of its outline does not slide
+ *
+ * @internal
+ */
+export const MOTION_DASHED_SHIFT = 8;
+
+/**
  * The shift of the sets a row that keeps its shape reads the motion of in `u_motion_sets` (bit
  * `16 + s` for set s): the drawing of the layers reads the motion of a set for its Circles while
  * their rings, placed about their centers moved, are drawn within a pixel of the rings the write
@@ -118,9 +129,10 @@ export const MOTION_SHAPES_SHIFT = 16;
  * row).
  * `rowMotionState(row)` reads the state of the row of the vertex once, into `g_motion_state`, for
  * the positions read after it. `rowMotionCircle(center)` gives the center of the Circle of the row
- * (an offset from the origin of its chunk), for a row that has one. `rowMotionReads()` then takes
- * the set off that state when the drawing does not read the motion of the set for a row that keeps
- * its shape (the drawing packs such a row as it is drawn), and reads what is the same for every
+ * (an offset from the origin of its chunk), for a row that has one. `rowMotionReads(dashed)` then
+ * takes the set off that state when the drawing does not read the motion of the set for a row like
+ * it (a row that keeps its shape, a dashed or dotted row that does not: the drawing packs such a row
+ * as it is drawn), and reads what is the same for every
  * position of the row: the factor of the lengths along it (`g_motion_length`: the dashes of a
  * dashed or dotted row are cut from the lengths of its line before each segment as the chunk holds
  * them, which a uniform scaling multiplies), and for a Circle its center moved. A position of a
@@ -132,8 +144,9 @@ export const MOTION_SHAPES_SHIFT = 16;
  *
  * The uniforms, slot k of set s being `2 (s − 1)`, plus 1 for a row that keeps its shape:
  *
- * - `u_motion_sets`: bit s, the drawing reads the motion of set s; bit `16 + s`
- *   ({@link MOTION_SHAPES_SHIFT}), a row that keeps its shape reads it too
+ * - `u_motion_sets`: bit s, the drawing reads the motion of set s; bit `8 + s`
+ *   ({@link MOTION_DASHED_SHIFT}), a dashed or dotted row that does not keep its shape reads it
+ *   too; bit `16 + s` ({@link MOTION_SHAPES_SHIFT}), a row that keeps its shape reads it too
  * - `u_motion_rows[3k + i]`: the row i of the matrix, and in w the values A and B of S
  *   (`(N_S + h_S) sin φ_S`, `(N_S + h_S) cos φ_S`) in the first two, and the factor of the lengths
  *   along a row in the third (`lengthFactorOf`)
@@ -270,13 +283,14 @@ void rowMotionCircle(vec2 center) {
 }
 
 // Takes the set off the state of the row of the vertex when the drawing does not read the motion
-// of its set for a row that keeps its shape, and reads the factor of the lengths along the row and
-// the center of its Circle moved
-void rowMotionReads() {
+// of its set for a row like it (a row that keeps its shape, a dashed or dotted row that does not),
+// and reads the factor of the lengths along the row and the center of its Circle moved
+void rowMotionReads(bool dashed) {
     int motionSet = rowStateMotion(g_motion_state);
     if (motionSet == 0 || ((u_motion_sets >> motionSet) & 1) == 0) return;
     bool keeps = rowStateKeepsShape(g_motion_state);
-    if (keeps && ((u_motion_sets >> (${MOTION_SHAPES_SHIFT} + motionSet)) & 1) == 0) {
+    int also = keeps ? ${MOTION_SHAPES_SHIFT} : (dashed ? ${MOTION_DASHED_SHIFT} : -1);
+    if (also >= 0 && ((u_motion_sets >> (also + motionSet)) & 1) == 0) {
         g_motion_state = g_motion_state & ~${ROW_STATE_MOTION_MASK}u;
         return;
     }

@@ -19,15 +19,19 @@
  * rings lie within half a pixel of the rings written by the bound of `row-motion-ring.ts`, taken
  * from the Circles of its target (`SetMotion.circles`), its operation and the zoom; past it (a set
  * of large Circles moved far to the north or the south), the Circles of the set are its exceptions.
- * The other drawings (by kind, on the terrain, on the globe, draped) read none. The rows
+ * Likewise its dashed rows (but its Circles) while the bound of the slide of their patterns
+ * (`row-motion-dash.ts`), taken from the longest of them and their narrowest widths as their
+ * chunks hold them (`RowsLineMetrics.dashes`, the chunks that hold a row of the set), passes half
+ * the shortest dash or gap of their patterns at the zoom (user decision 11): a long dashed line
+ * under a scaling of other factors along the east and the north, or moved far. The other drawings (by kind, on the terrain, on the globe, draped) read none. The rows
  * of a set a drawing does not read are its exceptions: they are packed as drawn (the reader of the
  * rows as drawn), listed by their set, and
  * written again when the operation of their set alone changes, so that the work of a move is that
  * of the exceptions only. A row whose set the drawing comes to read, or no longer reads, is
  * written again when its targets are told (`writeOf`; a change of the kind of an operation tells
  * them), and every row of a set when what the drawing reads changes (`frame`); the Circles of a
- * set when the bound of their rings crosses half a pixel, before the frame that draws them so
- * (`applyStates`).
+ * set when the bound of their rings crosses half a pixel, and its dashed rows when the bound of
+ * their slide crosses its share, before the frame that draws them so (`applyStates`).
  *
  * A chunk holding rows of a set keeps the sets of its rows (added when a set is written, made
  * again when the chunk is): one that does not meet the view meets it when it meets the view
@@ -49,6 +53,11 @@ import {
 import type { LayerRun } from '../../store/document-access.js';
 import type { BoundingBox } from '../../store/types.js';
 import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
+import {
+  DASH_SLIDE_SHARE,
+  dashSlidePixels,
+  shortestDashPiece,
+} from '../renderers/row-motion-dash.js';
 import { RING_GAP_PIXELS, ringGapPixels } from '../renderers/row-motion-ring.js';
 import {
   ROW_STATE_KEEPS_SHAPE,
@@ -104,16 +113,20 @@ interface Unread {
   readonly all: number;
   /** For a row that keeps its shape */
   readonly shapes: number;
+  /** For a dashed or dotted row that does not keep its shape */
+  readonly dashed: number;
 }
 
 /** Nothing unread */
-const ALL_READ: Unread = Object.freeze({ all: 0, shapes: 0 });
+const ALL_READ: Unread = Object.freeze({ all: 0, shapes: 0, dashed: 0 });
 
 /**
  * The sets the drawing does not read, from the operation of each set (null for none, index 0
  * unused): every set with an operation when the drawing reads none (`fast` false), and otherwise
  * for a row that keeps its shape those of the sets whose Circles are off (`circlesOff`, bit s for
- * set s: their rings would lie more than half a pixel from the rings written)
+ * set s: their rings would lie more than half a pixel from the rings written), and for a dashed or
+ * dotted row those of the sets whose dashes are off (`dashesOff`: their patterns may slide more
+ * than half their shortest dash or gap)
  *
  * @internal
  */
@@ -121,15 +134,33 @@ export function unreadSets(
   fast: boolean,
   operations: readonly (TransformOperation | null)[],
   circlesOff = 0,
+  dashesOff = 0,
 ): Unread {
   let all = 0;
   let shapes = 0;
+  let dashed = 0;
   for (let set = 1; set <= MOTION_SETS; set++) {
     if (operations[set] == null) continue;
     if (!fast) all |= 1 << set;
-    else shapes |= circlesOff & (1 << set);
+    else {
+      shapes |= circlesOff & (1 << set);
+      dashed |= dashesOff & (1 << set);
+    }
   }
-  return all === 0 && shapes === 0 ? ALL_READ : { all, shapes };
+  return all === 0 && shapes === 0 && dashed === 0 ? ALL_READ : { all, shapes, dashed };
+}
+
+/** The bound of the slide of the patterns of the dashed rows of a set, and what it was taken for */
+interface DashBound {
+  readonly operation: TransformOperation;
+  readonly zoom: number;
+  /**
+   * The rows packed so far, and the changes of the sets of the chunks, when it was taken (another
+   * chunk may hold other rows since, or a chunk rows of the set)
+   */
+  readonly packed: number;
+  readonly masks: number;
+  readonly off: boolean;
 }
 
 /** The bound of the rings of the Circles of a set, and what it was taken for */
@@ -170,6 +201,15 @@ export class TableMotion {
   private circlesOff = 0;
   /** The last bound of the rings of the Circles of each set */
   private readonly rings: Array<RingBound | null> = new Array(MOTION_SETS + 1).fill(null);
+  /**
+   * The sets whose dashed rows the drawing does not read (bit s for set s): their patterns may
+   * slide more than half their shortest dash or gap
+   */
+  private dashesOff = 0;
+  /** The last bound of the slide of the dashed rows of each set */
+  private readonly dashBounds: Array<DashBound | null> = new Array(MOTION_SETS + 1).fill(null);
+  /** The layer of each group asked whether its rows are dashed */
+  private readonly layersOf = new WeakMap<RowGroup, LayerCache>();
   /** Whether the drawing of the frame reads a move (in one draw, on the flat map, with a camera) */
   private fast = false;
   private framed = -1;
@@ -180,11 +220,14 @@ export class TableMotion {
   private exceptionKey = Number.NaN;
   private exceptionFast = false;
   private exceptionCircles = 0;
+  private exceptionDashes = 0;
   /** The rows of each set packed as drawn */
   private readonly exceptions = new Map<number, SetRows>();
   private listed = 0;
   /** The sets of the rows of each chunk, as far as they were written */
   private readonly masks = new WeakMap<TableChunk, number>();
+  /** Advances whenever a chunk comes to hold a row of a set it did not hold */
+  private maskChanges = 0;
   /** The rows whose state alone changed, written in the next pass before the main one */
   private readonly states: number[] = [];
   /** The views written back, for the frame */
@@ -293,7 +336,8 @@ export class TableMotion {
     if (
       key === this.exceptionKey &&
       this.fast === this.exceptionFast &&
-      this.circlesOff === this.exceptionCircles
+      this.circlesOff === this.exceptionCircles &&
+      this.dashesOff === this.exceptionDashes
     ) {
       return this.exceptionSets;
     }
@@ -304,14 +348,15 @@ export class TableMotion {
     this.exceptionKey = key;
     this.exceptionFast = this.fast;
     this.exceptionCircles = this.circlesOff;
-    this.exceptionSets = unreadSets(this.fast, operations, this.circlesOff);
+    this.exceptionDashes = this.dashesOff;
+    this.exceptionSets = unreadSets(this.fast, operations, this.circlesOff, this.dashesOff);
     return this.exceptionSets;
   }
 
   /**
    * The set of a row the drawing packs as drawn (0 for a row it packs as placed): a row of a set
-   * the drawing does not read, or does not read for a row that keeps its shape, as the program of
-   * the rows tells them apart (`rowMotionReads`)
+   * the drawing does not read, or does not read for a row that keeps its shape, or for a dashed or
+   * dotted row, as the program of the rows tells them apart (`rowMotionReads`)
    */
   private exceptionOf(group: RowGroup, row: number): number {
     const unread = this.exceptionsNow();
@@ -321,7 +366,35 @@ export class TableMotion {
     if (set === 0) return 0;
     const bit = 1 << set;
     if ((unread.all & bit) !== 0) return set;
-    return (unread.shapes & bit) !== 0 && placed.keepsShapeOf(group, row) ? set : 0;
+    if (((unread.shapes | unread.dashed) & bit) === 0) return 0;
+    if (placed.keepsShapeOf(group, row)) return (unread.shapes & bit) !== 0 ? set : 0;
+    return (unread.dashed & bit) !== 0 && this.dashedRow(group, row) ? set : 0;
+  }
+
+  /**
+   * Whether a row is drawn dashed or dotted in the drawing in one draw: the pattern of the line, or
+   * of the outline of the polygon, its style gives (the pattern in the widths of the style it is
+   * packed with, which the program of the rows reads)
+   */
+  private dashedRow(group: RowGroup, row: number): boolean {
+    const reader = this.placed as PlacedRows;
+    const type = reader.typeOf(group, row);
+    const line = type === 'LineString' || type === 'Freehand' || type === 'MultiLineString';
+    if (!line && type !== 'Polygon' && type !== 'MultiPolygon' && type !== 'Circle') return false;
+    let cache = this.layersOf.get(group);
+    if (!cache) {
+      const layerId = this.layerOf(group);
+      cache = layerId === undefined ? undefined : this.host.layers.get(layerId);
+      if (!cache) return false;
+      this.layersOf.set(group, cache);
+    }
+    const slots = cache.slots;
+    if (!slots) return false;
+    const style = reader.styleNumberOf(group, row);
+    const ruleColor = slots.ruleColorOf(group, row);
+    return line
+      ? slots.line(style, type, ruleColor).stroke.lineStyle !== 'solid'
+      : slots.polygon(style, type, ruleColor).dashedStroke;
   }
 
   /**
@@ -361,15 +434,85 @@ export class TableMotion {
   }
 
   /**
-   * Takes the sets whose Circles the drawing reads now, and writes again the Circles of the sets
-   * that changed, packed as placed or as drawn (in the pass before the main one, so that the frame
-   * draws them as they are packed)
+   * Whether the patterns of the dashed rows of a set, moved by its operation, may slide more than
+   * half their shortest dash or gap, at the zoom of the last frame (kept while the operation, the
+   * zoom, the rows packed and the sets of the chunks are the same): read from the chunks that hold
+   * a row of the set, as their states were written so far
+   */
+  private dashesOffFor(set: number, operation: TransformOperation): boolean {
+    const held = this.dashBounds[set];
+    const packed = this.host.rowsPacked();
+    const masks = this.maskChanges;
+    if (
+      held?.operation === operation &&
+      held.zoom === this.zoom &&
+      held.packed === packed &&
+      held.masks === masks
+    ) {
+      return held.off;
+    }
+    let length = 0;
+    const widths = new Float64Array(4).fill(Number.POSITIVE_INFINITY);
+    const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const cache of this.host.layers.values()) {
+      for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
+        for (const chunk of groupCache.chunks ?? []) {
+          if (chunk.type !== 'rows') continue;
+          const dashes = chunk.batches?.data.lines.dashes;
+          if (!dashes || ((this.maskOf(groupCache, chunk) >> set) & 1) === 0) continue;
+          length = Math.max(length, dashes.length);
+          for (let at = 0; at < 4; at++) {
+            widths[at] = Math.min(widths[at] as number, dashes.widths[at] as number);
+          }
+          const bounds = chunk.bounds;
+          for (let at = 0; at < 4; at++) {
+            box[at] = (at < 2 ? Math.min : Math.max)(box[at] as number, bounds[at] as number);
+          }
+        }
+      }
+    }
+    const piece = shortestDashPiece({ length, widths }, this.zoom);
+    const off =
+      length > 0 && dashSlidePixels([operation], box, length, this.zoom) > DASH_SLIDE_SHARE * piece;
+    this.dashBounds[set] = { operation, zoom: this.zoom, packed, masks, off };
+    return off;
+  }
+
+  /**
+   * The sets whose dashed rows the drawing does not read now (bit s for set s); a set no sketch
+   * holds any more that rows written waiting for their chunks name keeps what it had
+   */
+  private dashesOffNow(): number {
+    const placed = this.placed;
+    if (!placed) return 0;
+    let off = 0;
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      const motion = placed.setMotionOf(set);
+      const kept = motion === null && this.writes.names(set);
+      if (
+        kept
+          ? (this.dashesOff & (1 << set)) !== 0
+          : motion && this.dashesOffFor(set, motion.operation)
+      ) {
+        off |= 1 << set;
+      }
+    }
+    return off;
+  }
+
+  /**
+   * Takes the sets whose Circles, and whose dashed rows, the drawing reads now, and writes again
+   * those rows of the sets that changed, packed as placed or as drawn (in the pass before the main
+   * one, so that the frame draws them as they are packed)
    */
   private takeCircles(): void {
     const off = this.circlesOffNow();
+    const dashesOff = this.dashesOffNow();
     const changed = off ^ this.circlesOff;
-    if (changed === 0) return;
+    const dashed = dashesOff ^ this.dashesOff;
+    if (changed === 0 && dashed === 0) return;
     this.circlesOff = off;
+    this.dashesOff = dashesOff;
     if (!this.fast) return;
     const rows: SetRows = new Map();
     for (const cache of this.host.layers.values()) {
@@ -378,7 +521,13 @@ export class TableMotion {
         for (let row = 0; row < bytes.length; row++) {
           const byte = bytes[row] as number;
           const set = (byte & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
-          if (set === 0 || (byte & ROW_STATE_KEEPS_SHAPE) === 0 || ((changed >> set) & 1) === 0) {
+          if (set === 0) continue;
+          const keeps = (byte & ROW_STATE_KEEPS_SHAPE) !== 0;
+          if (
+            keeps
+              ? ((changed >> set) & 1) === 0
+              : ((dashed >> set) & 1) === 0 || !this.dashedRow(groupCache.group, row)
+          ) {
             continue;
           }
           let held = rows.get(groupCache.group);
@@ -444,7 +593,9 @@ export class TableMotion {
     // one, with the rows written again
     if (zoom !== this.zoom) {
       this.zoom = zoom;
-      if (this.circlesOffNow() !== this.circlesOff) this.host.requestRepaint();
+      if (this.circlesOffNow() !== this.circlesOff || this.dashesOffNow() !== this.dashesOff) {
+        this.host.requestRepaint();
+      }
     }
     this.regions.clear();
     const moved = center?.[0] !== this.center?.[0] || center?.[1] !== this.center?.[1];
@@ -462,12 +613,17 @@ export class TableMotion {
       }
       if (operation) read |= 1 << set;
     }
-    const unread = unreadSets(fast, this.operations, this.circlesOff);
+    const unread = unreadSets(fast, this.operations, this.circlesOff, this.dashesOff);
     read &= ~unread.all;
     this.drawMotion =
       read === 0
         ? NO_ROWS_MOTION
-        : { sets: read, shapes: read & ~unread.shapes, values: this.values };
+        : {
+            sets: read,
+            shapes: read & ~unread.shapes,
+            dashed: read & ~unread.dashed,
+            values: this.values,
+          };
   }
 
   /** The motion a draw of a chunk of rows of a group is given (none for one with no set read) */
@@ -493,7 +649,9 @@ export class TableMotion {
       for (const chunk of chunks ?? []) {
         const mask = this.masks.get(chunk);
         if (mask === undefined || row < chunk.range.from || row >= chunk.range.to) continue;
+        if ((mask & (1 << set)) !== 0) continue;
         this.masks.set(chunk, mask | (1 << set));
+        this.maskChanges++;
       }
     }
   }

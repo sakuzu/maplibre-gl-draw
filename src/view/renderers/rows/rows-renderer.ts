@@ -70,6 +70,7 @@ import {
   type RowsChunkData,
   type RowsChunkLayout,
   type RowsPalette,
+  widenLineMetrics,
   writeCollapsedInstance,
 } from './rows-format.js';
 import { TerrainOcclusionUniforms } from './rows-occlusion.js';
@@ -397,9 +398,8 @@ export class RowsRenderer {
       }
     }
     // The longest segment of the rows written may be longer than the ones of the chunk
-    const lines = data.lines;
-    lines.maxSegmentMeters = Math.max(lines.maxSegmentMeters, patch.lines.maxSegmentMeters);
-    lines.maxSegmentMercator = Math.max(lines.maxSegmentMercator, patch.lines.maxSegmentMercator);
+    // (and its dashed rows longer, or narrower)
+    widenLineMetrics(data.lines, patch.lines);
     const scratch = this.scratch;
     for (let r = 0; r < patch.rows; r++) {
       const row = fromRow + r;
