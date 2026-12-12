@@ -7,7 +7,8 @@
  * swapped in are made again when the sets of motion changed since they were made, so that it is
  * swapped in with the sets of now; and at the swap no row of a set is told again (the states of
  * the groups put in are made with the sets of now), only the rows of those groups the drawing
- * packs as drawn (the Circles of a move) are written again.
+ * packs as drawn (Circles too large for the drawing to place their rings about their centers moved,
+ * `row-motion-ring.ts`) are written again.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +40,8 @@ function settle(instance: Instance): void {
 const COUNT = 20_000;
 /** One row of this many is a Circle */
 const CIRCLE_EVERY = 10;
+/** Metres: at the zoom of the scene, the bound of the gap of the rings of the set is about 10 px */
+const CIRCLE_RADIUS = 200_000;
 
 interface PendingCache {
   bytes: Uint16Array;
@@ -79,7 +82,7 @@ function scene(sketched = true): Scene {
       ? {
           type: 'Circle',
           geometry: point.geometry,
-          properties: { [`${DRAW_PROPERTY_PREFIX}radiusMeters`]: 500 },
+          properties: { [`${DRAW_PROPERTY_PREFIX}radiusMeters`]: CIRCLE_RADIUS },
         }
       : point,
   );
@@ -193,7 +196,7 @@ describe('a next version of a row group of a layer a sketch with a set moves', (
     const motion = instance.engine.customLayer.getTableRenderer()?.motion;
     if (!motion) throw new Error('the instance draws no rows');
     const circles = COUNT / CIRCLE_EVERY;
-    // The Circles read no move: they are packed as drawn, listed by their set
+    // The Circles read no move (too large): they are packed as drawn, listed by their set
     expect(motion.cachedRowsOf(1).length).toBe(circles);
     const swaps = vi.spyOn(TableRowState.prototype, 'versionSwapped');
     // Private methods of the drawing of the sets: the rows told, the rows written again
