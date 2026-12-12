@@ -73,6 +73,9 @@ import type { GroupCache, LayerCache, TableChunk } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
 import { TableWrittenRows, type WaitingOf, type WaitingRows } from './table-written-rows.js';
 
+/** No operation under that of a set */
+const NO_UNDER: readonly TransformOperation[] = Object.freeze([]);
+
 export type { WaitingOf };
 
 /**
@@ -153,6 +156,7 @@ export function unreadSets(
 /** The bound of the slide of the patterns of the dashed rows of a set, and what it was taken for */
 interface DashBound {
   readonly operation: TransformOperation;
+  readonly under: readonly TransformOperation[];
   readonly zoom: number;
   /**
    * The rows packed so far, and the changes of the sets of the chunks, when it was taken (another
@@ -191,6 +195,10 @@ export class TableMotion {
   private readonly fallbacks: Array<readonly [number, number]> = new Array(MOTION_SETS + 1).fill([
     0, 0,
   ]);
+  /** The operations each set was written for under its operation (moves stacked under it) */
+  private readonly unders: Array<readonly TransformOperation[]> = new Array(MOTION_SETS + 1).fill(
+    NO_UNDER,
+  );
   private center: readonly [number, number] | null = null;
   /** The zoom of the last frame drawn */
   private zoom = 0;
@@ -407,6 +415,8 @@ export class TableMotion {
     if (!circles) return false;
     const held = this.rings[set];
     const { operation } = motion;
+    // Moves stacked under its operation: its Circles are drawn as written
+    if (motion.under.length > 0) return true;
     if (held?.operation === operation && held.circles === circles && held.zoom === this.zoom) {
       return held.off;
     }
@@ -439,12 +449,13 @@ export class TableMotion {
    * zoom, the rows packed and the sets of the chunks are the same): read from the chunks that hold
    * a row of the set, as their states were written so far
    */
-  private dashesOffFor(set: number, operation: TransformOperation): boolean {
+  private dashesOffFor(set: number, { operation, under }: SetMotion): boolean {
     const held = this.dashBounds[set];
     const packed = this.host.rowsPacked();
     const masks = this.maskChanges;
     if (
       held?.operation === operation &&
+      held.under === under &&
       held.zoom === this.zoom &&
       held.packed === packed &&
       held.masks === masks
@@ -473,8 +484,9 @@ export class TableMotion {
     }
     const piece = shortestDashPiece({ length, widths }, this.zoom);
     const off =
-      length > 0 && dashSlidePixels([operation], box, length, this.zoom) > DASH_SLIDE_SHARE * piece;
-    this.dashBounds[set] = { operation, zoom: this.zoom, packed, masks, off };
+      length > 0 &&
+      dashSlidePixels([...under, operation], box, length, this.zoom) > DASH_SLIDE_SHARE * piece;
+    this.dashBounds[set] = { operation, under, zoom: this.zoom, packed, masks, off };
     return off;
   }
 
@@ -489,11 +501,7 @@ export class TableMotion {
     for (let set = 1; set <= MOTION_SETS; set++) {
       const motion = placed.setMotionOf(set);
       const kept = motion === null && this.writes.names(set);
-      if (
-        kept
-          ? (this.dashesOff & (1 << set)) !== 0
-          : motion && this.dashesOffFor(set, motion.operation)
-      ) {
+      if (kept ? (this.dashesOff & (1 << set)) !== 0 : motion && this.dashesOffFor(set, motion)) {
         off |= 1 << set;
       }
     }
@@ -606,10 +614,16 @@ export class TableMotion {
       const kept = motion === null && this.writes.names(set);
       const operation = kept ? this.operations[set] : (motion?.operation ?? null);
       const fallback = kept ? this.fallbacks[set] : (motion?.fallback ?? [0, 0]);
-      if (operation !== this.operations[set] || (operation && moved)) {
-        this.values.writeSet(set, operation, center ?? [0, 0], fallback);
+      const under = kept ? this.unders[set] : (motion?.under ?? NO_UNDER);
+      if (
+        operation !== this.operations[set] ||
+        under !== this.unders[set] ||
+        (operation && moved)
+      ) {
+        this.values.writeSet(set, operation, center ?? [0, 0], fallback, under);
         this.operations[set] = operation;
         this.fallbacks[set] = fallback;
+        this.unders[set] = under;
       }
       if (operation) read |= 1 << set;
     }
@@ -809,6 +823,8 @@ export class TableMotion {
     for (let set = 1; set <= MOTION_SETS; set++) {
       const operation = this.operations[set];
       if (((mask >> set) & 1) === 0 || !operation) continue;
+      // Moves stacked under its operation: its rows are drawn wherever they are
+      if (this.unders[set].length > 0) return true;
       for (const variant of variantsOf(operation)) {
         const uniform = variant === true;
         const key = `${set}|${uniform}|${bounds.join()}`;

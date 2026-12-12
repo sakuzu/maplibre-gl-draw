@@ -182,6 +182,15 @@ export function variantsOf(operation: TransformOperation): readonly (boolean | n
   return eastFactor === sizeFactor && northFactor === sizeFactor ? [null] : [false, true];
 }
 
+/** A query written back by the inverse of an operation */
+interface Stage {
+  readonly operation: TransformOperation;
+  /** The query written back */
+  readonly query: BoundingBox;
+  /** Where it was written back to */
+  readonly region: InverseRegion;
+}
+
 /** The key of the radius of a circle */
 const RADIUS_KEY = drawPropertyKey('radiusMeters');
 /** The keys of the size of an image, in pixels, its scale and the zoom it was made at */
@@ -370,20 +379,61 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
    * How far the region of a query is widened for each size of a sketch, in degrees (NaN for a size
    * whose bend has no bound for the query), worked out when it is first asked
    */
-  const widthsOf = (
-    operation: TransformOperation,
-    box: BoundingBox,
-    region: InverseRegion,
-    uniform: boolean,
-  ): ((size: number) => number) => {
+  const widthsOf = (stages: readonly Stage[], uniform: boolean): ((size: number) => number) => {
     const widths = new Float64Array(SIZE_COUNT).fill(-1);
     return (size) => {
       if (widths[size] < 0) {
-        const bend = widthOfSize(operation, box, region.box, uniform, size);
-        widths[size] = bend ?? Number.NaN;
+        let width = 0;
+        for (const { operation, query, region } of stages) {
+          width += widthOfSize(operation, query, region.box, uniform, size) ?? Number.NaN;
+        }
+        widths[size] = width;
       }
       return widths[size];
     };
+  };
+
+  /**
+   * The region a query is written back to by the inverse of an operation, then by the inverses of
+   * the operations stacked under it, last first (null when one does not settle, near a pole):
+   * each stage with the query it wrote back
+   */
+  const stagesOf = (
+    operation: TransformOperation,
+    under: readonly TransformOperation[],
+    box: BoundingBox,
+    uniform: boolean,
+  ): Stage[] | null => {
+    const stages: Stage[] = [];
+    let query = box;
+    for (let k = under.length; k >= 0; k--) {
+      const each = k === under.length ? operation : under[k];
+      const region = inverseRegion(each, query, uniform);
+      if (!region) return null;
+      stages.push({ operation: each, query, region });
+      query = region.box;
+    }
+    return stages;
+  };
+
+  /**
+   * The variants of the operation of a sketch a query is written back for, each with the
+   * operations stacked under it on some of its rows (none first; `StackedMoves.operationsBelow`)
+   */
+  const chainsOf = (
+    sketch: Sketch,
+    operation: TransformOperation,
+  ): Array<[boolean | null, readonly TransformOperation[]]> => {
+    const out: Array<[boolean | null, readonly TransformOperation[]]> = [];
+    const below = sketches.stacks.operationsBelow(sketch.id);
+    for (let mask = 0; mask < 1 << below.length; mask++) {
+      const chain = below.filter((_, k) => ((mask >> k) & 1) !== 0);
+      const variants = new Set<boolean | null>(variantsOf(operation));
+      for (const each of chain) for (const variant of variantsOf(each)) variants.add(variant);
+      if (variants.size > 1) variants.delete(null);
+      for (const uniform of variants) out.push([uniform, chain]);
+    }
+    return out;
   };
 
   /**
@@ -403,11 +453,17 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     const tables = document.getTables();
     const reader = drawnRowsOf(tables);
     const scratch = new Float64Array(4);
-    /** Whether the sketch draws the feature of a row elsewhere with its move */
-    const movesRow = (ref: number): boolean =>
-      sketches.atRow(ref).transform?.id === sketch.id &&
-      drawn.drawsElsewhereRow(ref) &&
-      !drawn.hidesRow(ref);
+    /** The operations stacked under its move on the rows read (`chain`) */
+    let chain: readonly TransformOperation[] = [];
+    /** Whether the sketch draws the feature of a row elsewhere with its move over `chain` */
+    const movesRow = (ref: number): boolean => {
+      const { transform, under } = sketches.atRow(ref);
+      if (transform?.id !== sketch.id || under.length !== chain.length) return false;
+      for (let k = 0; k < chain.length; k++) {
+        if ((under[k].edit as { operation?: unknown }).operation !== chain[k]) return false;
+      }
+      return drawn.drawsElsewhereRow(ref) && !drawn.hidesRow(ref);
+    };
     /** Whether a feature is of the features a variant is written back for */
     const ofVariant = (id: string, ref: number, uniform: boolean | null): boolean =>
       uniform === null || keepsShape(id, ref) === uniform;
@@ -417,9 +473,11 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     };
     /** The sizes, asked once for the query */
     let sizesNow: Sizes | null = null;
-    for (const uniform of variantsOf(operation)) {
-      const region = inverseRegion(operation, box, uniform === true);
-      if (!region) {
+    for (const [uniform, stacked] of chainsOf(sketch, operation)) {
+      chain = stacked;
+      const stages = stagesOf(operation, stacked, box, uniform === true);
+      const region = stages?.at(-1)?.region;
+      if (!stages || !region) {
         // Near a pole: every feature the sketch names
         for (const id of targetsOf(at)) {
           if (seen.has(id) || shaped.has(id)) continue;
@@ -430,7 +488,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
       }
       sizesNow ??= sizesOf(sketch);
       const sizes = sizesNow;
-      const widthOf = widthsOf(operation, box, region, uniform === true);
+      const widthOf = widthsOf(stages, uniform === true);
       /** A row of a size whose bend has no bound: a candidate */
       const takeRow = (ref: number): void => {
         const id = tables.getRowId(ref);
@@ -613,8 +671,9 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
         coordinates.fill(Number.NaN, starts[k] * 2, starts[k + 1] * 2);
         continue;
       }
-      const { update, places, transform } = sketches.atRow(points.refOf(k));
-      if (transform?.edit.kind === 'transform' && !update && !places) {
+      const { update, places, transform, under } = sketches.atRow(points.refOf(k));
+      // A point with moves stacked under the move is placed as it is drawn, one by one
+      if (transform?.edit.kind === 'transform' && !update && !places && under.length === 0) {
         const { operation } = transform.edit;
         const together = moved.get(operation);
         if (together) together.push(k);

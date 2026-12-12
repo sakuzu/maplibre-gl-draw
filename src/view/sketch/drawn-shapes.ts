@@ -98,7 +98,13 @@ import type { DrawnEdit, HeldTarget, Sketches, SketchMovesListener } from './ske
  * @internal
  */
 export interface SetMotion {
+  /** The operation on top: that of the sketch that holds it, or of the one stacked over its rows */
   readonly operation: TransformOperation;
+  /**
+   * The operations its rows are moved by before `operation`, in the order they apply: those of the
+   * earlier sketches being written stacked under it (`stacked-moves.ts`; none: empty)
+   */
+  readonly under: readonly TransformOperation[];
   readonly fallback: readonly [number, number];
   /** The Circles of the rows of its target as the document holds them (null for none) */
   readonly circles: CircleSpread | null;
@@ -340,6 +346,9 @@ type WhatOfRow = (group: RowGroup, row: number, ref: number, what: number) => nu
 
 /** The key of the radius of a Circle among the numbers of its row */
 const RADIUS_KEY = drawPropertyKey('radiusMeters');
+
+/** No operation under that of a set */
+const NO_UNDER: readonly TransformOperation[] = Object.freeze([]);
 
 /** Every row told with what the sketches may draw otherwise */
 const sameWhat: WhatOfRow = (_group, _row, _ref, what) => what;
@@ -1140,9 +1149,9 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         if (sketches.empty) return null;
         const ref = reader.refOf(group, row);
         if (!sketches.namesRow(ref)) return null;
-        const { transform, update, places, motion } = sketches.atRow(ref);
-        if (!transform || motion !== 0 || update || places || isRowLocked(ref)) return null;
-        return transform;
+        const { transform, update, places, motion, under } = sketches.atRow(ref);
+        if (!transform || motion !== 0 || update || places || under.length > 0) return null;
+        return isRowLocked(ref) ? null : transform;
       },
       documentBoxOf(group, row, out) {
         if (!reader.boxOf(group, row, out)) return false;
@@ -1167,7 +1176,11 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
           fallbacks.set(set, kept);
         }
         const { center: fallback, circles } = kept.spread;
-        return { operation: edit.operation, fallback, circles, written: !!sketch?.isBeingWritten };
+        // A set of rows with moves stacked on them: they leave it as the earlier sketch writes them
+        const chain = sketches.stacks.chainOfSet(set, id);
+        if (chain) return { ...chain, fallback, circles, written: true };
+        const { operation } = edit;
+        return { operation, under: NO_UNDER, fallback, circles, written: !!sketch?.isBeingWritten };
       },
       // The point a set falls back to is kept per holder and target: what it is kept in is the key
       setKeyOf: (set) => (placed.setMotionOf(set) ? (fallbacks.get(set) ?? null) : null),

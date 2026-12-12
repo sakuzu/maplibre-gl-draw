@@ -395,6 +395,61 @@ export function lengthFactorOf(operation: TransformOperation | null, keepsShape:
   return operation.eastFactor === operation.northFactor ? operation.eastFactor : 1;
 }
 
+/** No operation */
+const NO_OPERATIONS: readonly TransformOperation[] = Object.freeze([]);
+
+/**
+ * The affine map of operations applied one after the other, each map over the one before
+ * (`L = L2 L1`, `t = L2 t1 + t2`); null when none moves a position. Each operation of the built-in
+ * computation drops the height of the positions it moves; the map composed drops it once, at the
+ * end, which moves a position by less than the height the first map gives it
+ */
+function composedAffineOf(
+  operations: readonly TransformOperation[],
+  uniform: boolean,
+): { readonly L: Float64Array; readonly t: Float64Array } | null {
+  let L: Float64Array | null = null;
+  let t: Float64Array | null = null;
+  for (const operation of operations) {
+    const next = affineOf(operation, uniform);
+    if (!next) continue;
+    if (!L || !t) {
+      L = next.L;
+      t = next.t;
+      continue;
+    }
+    const composed = new Float64Array(9);
+    const moved = new Float64Array(3);
+    for (let i = 0; i < 3; i++) {
+      for (let k = 0; k < 3; k++) {
+        const a = next.L[i * 3 + k] as number;
+        for (let j = 0; j < 3; j++) composed[i * 3 + j] += a * (L[k * 3 + j] as number);
+        moved[i] += a * (t[k] as number);
+      }
+      moved[i] += next.t[i] as number;
+    }
+    L = composed;
+    t = moved;
+  }
+  return L && t ? { L, t } : null;
+}
+
+/**
+ * The factor of the lengths along a row moved by operations applied one after the other
+ * (`lengthFactorOf` of each)
+ *
+ * @internal
+ */
+export function chainLengthFactorOf(
+  operation: TransformOperation | null,
+  under: readonly TransformOperation[],
+  keepsShape: boolean,
+): number {
+  let factor = lengthFactorOf(operation, keepsShape);
+  for (const each of under) factor *= lengthFactorOf(each, keepsShape);
+  return factor;
+}
+
 /** The earth-centred coordinates of a longitude and a latitude at height 0 */
 function earthCentred(lon: number, lat: number): [number, number, number] {
   const l = lon * DEGREE;
@@ -490,6 +545,8 @@ export interface MotionFrame {
  * @param center K, the center the projection takes the offsets from
  * @param fallback R when the image of no position settles on K: the center of the box the rows
  *   had before they moved
+ * @param under The operations applied before it, in order (moves stacked under it): the motion is
+ *   the map of all of them composed
  * @internal
  */
 export function motionFrameOf(
@@ -497,8 +554,12 @@ export function motionFrameOf(
   uniform: boolean,
   center: readonly [number, number],
   fallback: readonly [number, number],
+  under: readonly TransformOperation[] = NO_OPERATIONS,
 ): MotionFrame | null {
-  const affine = affineOf(operation, uniform);
+  const affine =
+    under.length === 0
+      ? affineOf(operation, uniform)
+      : composedAffineOf([...under, operation], uniform);
   if (!affine) return null;
   const reference = referenceOf(affine.L, affine.t, center) ?? fallback;
   return motionFrameAt(affine.L, affine.t, center, reference);
@@ -656,6 +717,7 @@ export class MotionUniformValues {
    *
    * @param set 1 to 7
    * @param fallback R when the image of no position settles on K (`motionFrameOf`)
+   * @param under The operations applied before it, in order (moves stacked under it)
    * @returns Whether the set has a motion
    */
   writeSet(
@@ -663,13 +725,15 @@ export class MotionUniformValues {
     operation: TransformOperation | null,
     center: readonly [number, number],
     fallback: readonly [number, number],
+    under: readonly TransformOperation[] = NO_OPERATIONS,
   ): boolean {
     const slot = motionSlotOf(set, false);
-    const frame = operation ? motionFrameOf(operation, false, center, fallback) : null;
+    const frame = operation ? motionFrameOf(operation, false, center, fallback, under) : null;
     // A row that keeps its shape is scaled by sizeFactor, the others by their factors: either may
     // move while the other does not
+    const scales = operation?.kind === 'scale' || under.some((each) => each.kind === 'scale');
     const uniform =
-      operation?.kind === 'scale' ? motionFrameOf(operation, true, center, fallback) : frame;
+      operation && scales ? motionFrameOf(operation, true, center, fallback, under) : frame;
     if (!frame && !uniform) {
       this.frames[slot] = null;
       this.frames[slot + 1] = null;
@@ -677,8 +741,9 @@ export class MotionUniformValues {
       this.revision++;
       return false;
     }
-    this.writeFrame(slot, frame ?? stillMotionFrame(center), lengthFactorOf(operation, false));
-    this.writeFrame(slot + 1, uniform ?? stillMotionFrame(center), lengthFactorOf(operation, true));
+    const still = stillMotionFrame(center);
+    this.writeFrame(slot, frame ?? still, chainLengthFactorOf(operation, under, false));
+    this.writeFrame(slot + 1, uniform ?? still, chainLengthFactorOf(operation, under, true));
     this.moving |= 1 << set;
     return true;
   }

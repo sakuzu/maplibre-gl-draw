@@ -95,6 +95,7 @@ import {
   whatOf,
 } from './sketch-compare.js';
 import { type Given, kindOf, type RowSketches } from './sketch-kinds.js';
+import { type Overlap, overlapOf, StackedMoves } from './stacked-moves.js';
 
 export type { Sketch, SketchEdit } from '../../api/sketches.js';
 export type { SketchTarget } from './sketch-compare.js';
@@ -130,6 +131,11 @@ export interface DrawnEdit {
   readonly update?: FeaturePatch;
   /** The vertices placed by the sketches of vertices applied to it */
   readonly places?: readonly VertexPlace[];
+  /**
+   * The operations of the earlier sketches being written stacked under the move, in the order they
+   * apply (`stacked-moves.ts`; none when left out)
+   */
+  readonly under?: readonly TransformOperation[];
   /** The operation of the sketch that moves it applied to it */
   readonly transform?: TransformOperation;
 }
@@ -143,6 +149,8 @@ export interface DrawnEdit {
 interface Drawing {
   readonly update: Entry | null;
   readonly transform: Entry | null;
+  /** The earlier sketches whose moves are stacked under `transform` (`stacked-moves.ts`) */
+  readonly under: readonly Entry[];
   /** The sketches of vertices that name it, in the order they were added (none: empty) */
   readonly placing: readonly { readonly entry: Entry; readonly wrote: boolean }[];
   /**
@@ -342,6 +350,8 @@ export type SketchMovesListener = (set: number) => void;
 
 /** No sketch of vertices that names a feature */
 const NO_PLACING: Drawing['placing'] = Object.freeze([]);
+/** No sketch */
+const NO_ENTRIES: readonly Entry[] = Object.freeze([]);
 
 /** The bit of each kind, in the kinds of the sketches up to one (`Sketches.#kindsUpTo`) */
 const KIND_BITS: Readonly<Record<SketchEdit['kind'], number>> = Object.freeze({
@@ -369,6 +379,8 @@ export class Sketches {
   #revision = 0;
   /** The rows the changes of the document created, brought back and deleted, kept for them */
   readonly #kept = new KeptRows();
+  /** The moves stacked on rows, and the sets that move them (`stacked-moves.ts`) */
+  readonly stacks = new StackedMoves<Entry>();
   /** What any sketch shown may draw otherwise (`whatOf` of each), read when they change */
   #whatAny = 0;
   /** Whether any sketch shown may draw shapes of another number of positions */
@@ -395,6 +407,7 @@ export class Sketches {
     dragged: false,
     places: false,
     motion: 0,
+    under: [],
   };
 
   constructor(deps: SketchesDeps) {
@@ -518,9 +531,11 @@ export class Sketches {
         );
       }
       this.#entries.push(added);
+      const stacked = this.#stack(added).map((entry) => this.#heldOf(entry));
       this.#shifted(added);
       this.#readKinds();
-      this.#changed([this.#heldOf(added)], whatOf(sketch) | this.#overBits(), reshapes(input.edit));
+      const what = whatOf(sketch) | this.#overBits();
+      this.#changed([this.#heldOf(added), ...stacked], what, reshapes(input.edit));
       return sketch;
     }
     const before = this.#heldOf(entry);
@@ -531,7 +546,8 @@ export class Sketches {
     entry.overlays = overlaysOf(sketch, entry.overlays);
     const writtenBefore = entry.written.size;
     const exceptBefore = entry.except;
-    const moved = entry.motion !== 0 && movesOnly(entry.sketch, sketch);
+    const moved =
+      entry.motion !== 0 && movesOnly(entry.sketch, sketch) && !this.stacks.writes(entry);
     if (!this.#sameTarget(entry, given)) this.#read(entry, input);
     else if (input.edit.kind === 'transform') entry.except = this.#sameExcept(entry, input.edit);
     if (entry.set !== before.set) entry.named = null;
@@ -557,7 +573,11 @@ export class Sketches {
     // The operation of a sketch of a set of motion alone changed: no row is told
     if (moved && sameRows && sameOverlays) {
       this.#revision++;
-      for (const listener of this.#moveListeners) listener(entry.motion);
+      const sets = (1 << entry.motion) | this.stacks.setsMovedBy(entry);
+      for (let set = 1; sets >> set !== 0; set++) {
+        if (((sets >> set) & 1) === 0) continue;
+        for (const listener of this.#moveListeners) listener(set);
+      }
       return sketch;
     }
     // Another set, or other features left out: every feature of both is told
@@ -586,13 +606,16 @@ export class Sketches {
     if (at < 0) return false;
     const [entry] = this.#entries.splice(at, 1);
     this.motionSets.release(entry.motion);
+    const stacked = this.stacks.forget(entry, (set) => this.motionSets.release(set));
+    for (const other of stacked) this.#shifted(other, false);
     this.#shifted(entry);
     if (this.#entries.length === 0) this.#kept.forget();
     const over = this.#overBits();
     this.#readKinds();
     // The features written since the mark are drawn as the document holds them already (they
     // were told when they were written); the others change the sketch they are drawn with
-    this.#changed([this.#heldOf(entry)], whatOf(entry.sketch) | over, reshapes(entry.sketch.edit));
+    const targets = [entry, ...stacked].map((each) => this.#heldOf(each));
+    this.#changed(targets, whatOf(entry.sketch) | over, reshapes(entry.sketch.edit));
     return true;
   }
 
@@ -750,10 +773,14 @@ export class Sketches {
     const edit: {
       update?: FeaturePatch;
       places?: readonly VertexPlace[];
+      under?: readonly TransformOperation[];
       transform?: TransformOperation;
     } = {};
     if (update) edit.update = (update.sketch.edit as UpdateEdit).patch;
     if (places) edit.places = places;
+    if (drawing.under.length > 0) {
+      edit.under = drawing.under.map((entry) => (entry.sketch.edit as TransformEdit).operation);
+    }
     if (transform) edit.transform = (transform.sketch.edit as TransformEdit).operation;
     this.stackingWork.objectsMade += 1;
     return edit;
@@ -860,6 +887,7 @@ export class Sketches {
         }
       }
     }
+    out.push(...drawing.under);
     if (drawing.transform) out.push(drawing.transform);
     return out;
   }
@@ -995,6 +1023,12 @@ export class Sketches {
         this.stackingWork.objectsMade += 1;
       }
     }
+    let under = NO_ENTRIES;
+    if (transform && this.stacks.any) {
+      if (!rowRead) row = this.#deps.rowOf(featureId);
+      under = this.stacks.underOf(transform, (each) => this.#namesAt(each, featureId, row), row);
+      named += under.length;
+    }
     // One sketch alone names it: read as it was before the kinds were put together
     if (named <= 1) return last && !lastWrote ? this.#aloneOf(last) : null;
     if (!placing && placed) {
@@ -1006,6 +1040,7 @@ export class Sketches {
     return {
       update,
       transform,
+      under,
       placing: placing ? placing.reverse() : NO_PLACING,
       only: null,
     };
@@ -1018,6 +1053,7 @@ export class Sketches {
     entry.alone = Object.freeze({
       update: kind === 'update' ? entry : null,
       transform: kind === 'transform' ? entry : null,
+      under: NO_ENTRIES,
       placing:
         kind === 'placeVertices'
           ? Object.freeze([Object.freeze({ entry, wrote: false })])
@@ -1097,6 +1133,32 @@ export class Sketches {
   }
 
   /**
+   * Decides the sets of the rows a sketch added that moves rows moves over the moves of the earlier
+   * sketches being written that have not written them (`StackedMoves.decide`), counted once over
+   * the rows of each earlier one
+   *
+   * @returns The earlier sketches whose rows may be moved by another set now
+   */
+  #stack(later: Entry): Entry[] {
+    const count = (under: Entry): Overlap => {
+      const named = this.#namedOf(under);
+      const names = this.#namedOf(later);
+      const { refs } = named.targetOf(() => this.#deps.rowsOf(under.set));
+      return overlapOf(
+        refs,
+        (ref) => named.has(ref) && !under.written.has(ref),
+        (ref) => names.has(ref),
+      );
+    };
+    const touched = this.stacks.decide(later, this.#entries, count, () =>
+      this.motionSets.takeExtra(later.sketch.id),
+    );
+    if (touched.length > 0) this.motionSets.changed();
+    for (const entry of touched) this.#shifted(entry, false);
+    return touched;
+  }
+
+  /**
    * A sketch was added, removed, or put again over the same rows or not: which sketch of a set
    * moves its rows may have changed (it holds a set, or its rows changed), or its rows are touched
    */
@@ -1147,9 +1209,11 @@ export class Sketches {
     out.update = out.transform = null;
     out.dragged = out.places = false;
     out.motion = 0;
+    out.under.length = 0;
     const entries = this.#entries;
     this.#readCreated();
     let decided = 0;
+    let top: Entry | null = null;
     for (let i = entries.length - 1; i >= 0 && (this.#kindsUpTo[i] & ~decided) !== 0; i--) {
       const entry = entries[i];
       const { edit } = entry.sketch;
@@ -1165,9 +1229,15 @@ export class Sketches {
         out.transform = entry.sketch;
         out.dragged = entry.drag !== null;
         out.motion = entry.motion;
+        top = entry;
       }
     }
     if (out.update?.patch.geometry !== undefined) out.places = false;
+    if (top && this.stacks.any) {
+      const under = this.stacks.underOf(top, (entry) => this.#namedOf(entry).has(ref), ref);
+      for (const entry of under) out.under.push(entry.sketch);
+      out.motion = this.stacks.motionOf(top, under);
+    }
     return out;
   }
 

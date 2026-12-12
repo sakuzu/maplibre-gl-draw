@@ -252,7 +252,7 @@ export class SetBoxes {
   #shown(entry: Entry): { box: Box | null; corners: Float64Array | null } {
     if (entry.motion.count === 0) return { box: entry.box, corners: null };
     const placed = this.#followed && placedOf(this.#followed);
-    return entry.motion.shown(entry.box, (set) => placed?.setMotionOf(set)?.operation ?? null);
+    return entry.motion.shown(entry.box, (set) => placed?.setMotionOf(set) ?? null);
   }
 
   /** Stops following the document (the instance goes) */

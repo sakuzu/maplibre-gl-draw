@@ -140,6 +140,23 @@ export class MotionSets {
     return positions !== undefined && positions(EXTENSION_VERTICES) > EXTENSION_VERTICES;
   }
 
+  /**
+   * Gives a free set of the extensions to a sketch that holds one already, for the rows it moves
+   * over the moves of an earlier sketch (`stacked-moves.ts`)
+   *
+   * @returns The set (0 for none)
+   */
+  takeExtra(id: string): number {
+    for (let set = EXTENSION_FIRST; set <= MOTION_SETS; set++) {
+      if (this.#holders[set] !== null || ((this.#kept >> set) & 1) !== 0) continue;
+      this.#holders[set] = id;
+      this.#held |= 1 << set;
+      this.#generation++;
+      return set;
+    }
+    return 0;
+  }
+
   /** Gives a set back (nothing for 0) */
   release(set: number): void {
     if (set === 0) return;

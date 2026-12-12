@@ -174,7 +174,11 @@ export class SelectedRows {
   /** Whether a row is selected, for the selection of features or groups of its IDs */
   #member: { ids: unknown; reader: DrawnRows; has: RowMember } | null = null;
   /** The reading moved by the operations of the sets it was moved for last */
-  #moved: { operations: Array<TransformOperation | null>; value: ManySelection } | null = null;
+  #moved: {
+    operations: Array<TransformOperation | null>;
+    unders: Array<readonly TransformOperation[] | undefined>;
+    value: ManySelection;
+  } | null = null;
   /** The readings made, counted for the tests */
   readings = 0;
 
@@ -237,15 +241,21 @@ export class SelectedRows {
     const placed = placedOf(rows.reader);
     if (!moving || !placed) return kept.value;
     const operations: Array<TransformOperation | null> = [];
+    const unders: Array<readonly TransformOperation[] | undefined> = [];
     for (let set = 0; set <= MOTION_SETS; set++) {
-      operations.push(moving.sets[set] ? (placed.setMotionOf(set)?.operation ?? null) : null);
+      const motion = moving.sets[set] ? placed.setMotionOf(set) : null;
+      operations.push(motion?.operation ?? null);
+      unders.push(motion?.under);
     }
     const moved = this.#moved;
-    if (moved?.operations.every((operation, set) => operation === operations[set])) {
+    if (
+      moved?.operations.every((operation, set) => operation === operations[set]) &&
+      moved.unders.every((under, set) => under === unders[set])
+    ) {
       return moved.value;
     }
-    const value = movedSelection(kept.value, moving, operations);
-    this.#moved = { operations, value };
+    const value = movedSelection(kept.value, moving, operations, unders);
+    this.#moved = { operations, unders, value };
     return value;
   }
 
@@ -296,12 +306,19 @@ export class SelectedRows {
       const ref = crossed.entries[i];
       const place = reader.placeOf(ref);
       if (!place) return false;
+      // It leaves the set it was read in (another one when moves were stacked on it) for the set
+      // that moves it now
       const motion = placed.motionOf(place.group, place.row);
-      const boxes = motion === 0 ? null : follows.boxes?.[motion];
-      if (!boxes?.remove(ref)) {
-        if (selected(ref)) return false;
+      const all = follows.boxes ?? [];
+      let from = 0;
+      for (let set = 1; set < all.length && from === 0; set++)
+        if (all[set]?.remove(ref)) from = set;
+      const boxes = motion === 0 ? null : all[motion];
+      if (from === 0 || !boxes) {
+        if (from !== 0 || selected(ref)) return false;
         continue;
       }
+      if (from !== motion) moving.sets[from] = (all[from] as SetRowBoxes).extents();
       readRowBox(reader, place.group, place.row, documentRows, box, read);
       const area = boxOfRead(read, box);
       if (area === null || (area && moving.areaCount <= 1)) return false;
@@ -630,23 +647,26 @@ function movedSelection(
   value: ManySelection,
   moving: MovingRows,
   operations: ReadonlyArray<TransformOperation | null>,
+  unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
 ): ManySelection {
   const all = { ...moving.all };
   const areas = { ...moving.areas };
-  const widenMoved = (into: Extent, from: Extent, operation: TransformOperation | null): void => {
+  const widenMoved = (into: Extent, from: Extent, set: number): void => {
+    const operation = operations[set] ?? null;
     if (!Number.isFinite(from.minX)) return;
     if (!operation) {
       widen(into, from.minX, from.minY, from.maxX, from.maxY);
       return;
     }
-    const at = movedCorners(operation, from.minX, from.minY, from.maxX, from.maxY);
+    const { minX, minY, maxX, maxY } = from;
+    const at = movedCorners(operation, minX, minY, maxX, maxY, unders[set]);
     for (let i = 0; i < 8; i += 2) widen(into, at[i], at[i + 1], at[i], at[i + 1]);
   };
   for (let set = 1; set < moving.sets.length; set++) {
     const extents = moving.sets[set];
     if (!extents) continue;
-    widenMoved(all, extents.all, operations[set] ?? null);
-    widenMoved(areas, extents.areas, operations[set] ?? null);
+    widenMoved(all, extents.all, set);
+    widenMoved(areas, extents.areas, set);
   }
   let areaBbox = moving.areaCount > 1 ? boxOfExtent(areas) : value.areaBbox;
   const only = moving.areaCount === 1 ? operations[moving.firstAreaSet] : null;
@@ -654,7 +674,8 @@ function movedSelection(
     // Every corner moved (the box of a turned image is turned), and the center (that of a Circle
     // is its position)
     const { topLeft, topRight, bottomRight, bottomLeft, center } = value.areaBbox;
-    const at = movedFive(only, [topLeft, topRight, bottomRight, bottomLeft, center]);
+    const points = [topLeft, topRight, bottomRight, bottomLeft, center];
+    const at = movedFive(only, points, unders[moving.firstAreaSet]);
     areaBbox = {
       topLeft: [at[0], at[1]],
       topRight: [at[2], at[3]],

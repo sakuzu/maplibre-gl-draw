@@ -58,6 +58,9 @@ import { ROW_STATE_MOTION_MASK } from '../renderers/row-state.js';
 import { movedFeatures } from '../sketch/drawn-inverse.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 
+/** No operation under that of a set */
+const NO_UNDER: readonly TransformOperation[] = Object.freeze([]);
+
 /**
  * The reader of the rows as placed of a reader of the rows (null for a reader of the rows as drawn,
  * which moves no row by a set)
@@ -81,13 +84,26 @@ function fiveStarts(): Int32Array {
 export function movedFive(
   operation: TransformOperation,
   points: readonly (readonly number[])[],
+  under: readonly TransformOperation[] = NO_UNDER,
 ): Float64Array {
-  return movedFeatures(operation, new Float64Array(points.flat()), fiveStarts(), null);
+  return movedThrough(operation, under, new Float64Array(points.flat()));
+}
+
+/** Five points moved by the operations under an operation, in order, then by the operation */
+function movedThrough(
+  operation: TransformOperation,
+  under: readonly TransformOperation[],
+  positions: Float64Array,
+): Float64Array {
+  let moved = positions;
+  for (const each of under) moved = movedFeatures(each, moved, fiveStarts(), null);
+  return movedFeatures(operation, moved, fiveStarts(), null);
 }
 
 /**
  * The corners and the center of a box moved by an operation with the built-in computation: top
- * left, top right, bottom right, bottom left and the center, one pair after the other
+ * left, top right, bottom right, bottom left and the center, one pair after the other (moved by
+ * the operations `under` it first, in order, for a set with moves stacked under its operation)
  *
  * @internal
  */
@@ -97,6 +113,7 @@ export function movedCorners(
   south: number,
   east: number,
   north: number,
+  under: readonly TransformOperation[] = NO_UNDER,
 ): Float64Array {
   const positions = new Float64Array([
     west,
@@ -110,7 +127,7 @@ export function movedCorners(
     (west + east) / 2,
     (south + north) / 2,
   ]);
-  return movedFeatures(operation, positions, fiveStarts(), null);
+  return movedThrough(operation, under, positions);
 }
 
 /** The rows of a group moved by one sketch without a set: their corners and centers, one by one */
@@ -507,6 +524,10 @@ export class FrameMotion {
   private readonly fallbacks: Array<readonly [number, number]> = new Array(MOTION_SETS + 1).fill([
     0, 0,
   ]);
+  /** The operations each set was written for under its operation (moves stacked under it) */
+  private readonly unders: Array<readonly TransformOperation[]> = new Array(MOTION_SETS + 1).fill(
+    NO_UNDER,
+  );
   private center: readonly [number, number] | null = null;
   private locations: MotionLocations | null = null;
   /** The revision of the values last written to the program (NaN: none) */
@@ -550,10 +571,16 @@ export class FrameMotion {
       const keep = motion === null && ((kept >> set) & 1) !== 0;
       const operation = keep ? this.operations[set] : (motion?.operation ?? null);
       const fallback = keep ? this.fallbacks[set] : (motion?.fallback ?? center);
-      if (operation !== this.operations[set] || (operation && moved)) {
-        this.values.writeSet(set, operation, center, fallback);
+      const under = keep ? this.unders[set] : (motion?.under ?? NO_UNDER);
+      if (
+        operation !== this.operations[set] ||
+        under !== this.unders[set] ||
+        (operation && moved)
+      ) {
+        this.values.writeSet(set, operation, center, fallback, under);
         this.operations[set] = operation;
         this.fallbacks[set] = fallback;
+        this.unders[set] = under;
       }
     }
     this.sets = placed ? this.values.moving : 0;

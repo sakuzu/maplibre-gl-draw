@@ -21,6 +21,9 @@ import type { TransformOperation } from '../../shared/types/model.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
 import { movedCorners } from './bulk-frames-motion.js';
 
+/** No operation under that of a set */
+const NO_UNDER: readonly TransformOperation[] = Object.freeze([]);
+
 /** A box as `[west, south, east, north]` in degrees */
 type Box = [number, number, number, number];
 
@@ -57,6 +60,7 @@ export class SetBoxMotion {
   private shownFor: {
     rest: Box | null;
     operations: Array<TransformOperation | null>;
+    unders: Array<readonly TransformOperation[]>;
     shown: MovedSetBox;
   } | null = null;
 
@@ -173,15 +177,29 @@ export class SetBoxMotion {
    * widened by the corners of the box of each set moved by its operation, and the quad of those
    * corners when every row is of one set
    *
-   * @param operationOf The operation of a set now (null for none: its rows do not move)
+   * @param motionOf The operation of a set now, and the operations under it (moves stacked under
+   *   it), in order (null for none: its rows do not move)
    */
-  shown(rest: Box | null, operationOf: (set: number) => TransformOperation | null): MovedSetBox {
+  shown(
+    rest: Box | null,
+    motionOf: (
+      set: number,
+    ) => { operation: TransformOperation; under: readonly TransformOperation[] } | null,
+  ): MovedSetBox {
     const operations: Array<TransformOperation | null> = [null];
+    const unders: Array<readonly TransformOperation[]> = [NO_UNDER];
     for (let set = 1; set <= MOTION_SETS; set++) {
-      operations.push(this.counts[set] > 0 ? operationOf(set) : null);
+      const motion = this.counts[set] > 0 ? motionOf(set) : null;
+      operations.push(motion?.operation ?? null);
+      unders.push(motion?.under ?? NO_UNDER);
     }
     const kept = this.shownFor;
-    if (kept && kept.rest === rest && kept.operations.every((op, set) => op === operations[set])) {
+    if (
+      kept &&
+      kept.rest === rest &&
+      kept.operations.every((op, set) => op === operations[set]) &&
+      kept.unders.every((under, set) => under === unders[set])
+    ) {
       return kept.shown;
     }
     let box: Box | null = rest ? [...rest] : null;
@@ -199,13 +217,13 @@ export class SetBoxMotion {
       const [west, south, east, north] = this.boxes.subarray(at, at + 4);
       const operation = operations[set];
       const corners = operation
-        ? movedCorners(operation, west, south, east, north)
+        ? movedCorners(operation, west, south, east, north, unders[set])
         : new Float64Array([west, north, east, north, east, south, west, south]);
       for (let i = 0; i < 8; i += 2) widen(corners[i], corners[i + 1]);
       quad = corners.subarray(0, 8);
     }
     const shown = { box, corners: rest === null && sets === 1 ? quad : null };
-    this.shownFor = { rest, operations, shown };
+    this.shownFor = { rest, operations, unders, shown };
     return shown;
   }
 }
