@@ -152,17 +152,25 @@ function selectedLayer() {
   return { instance, ids, layerIds, frames };
 }
 
+/**
+ * The instances a renderer of the frames made or wrote again in place (the rows a sketch without a
+ * set moves are written again in place in the buffers of their groups)
+ */
+function instancesWritten(renderer: BulkFramesRenderer): number {
+  return renderer.instancesBuilt + renderer.instancesPatched;
+}
+
 describe('the frames of a selection of many features moved by a sketch without a set', () => {
   it('are made again where the sketch draws the rows, at each move of the sketch', () => {
     const { instance, ids, frames } = selectedLayer();
     const sketches = instance.engine.sketches;
     const moved = ids.slice(0, 10);
-    const before = frames.renderer().instancesBuilt;
+    const before = instancesWritten(frames.renderer());
     // An extension that names fewer features than are kept takes no set
     sketches.put({ id: 'few', edit: moveOf(moved, 0.3) });
     settle(instance);
     expect(sketches.motionSets.holderOf(3)).toBeNull();
-    const built = frames.renderer().instancesBuilt;
+    const built = instancesWritten(frames.renderer());
     expect(built).toBeGreaterThan(before);
     let framed = framedPoints(instance, frames.rows());
     for (const id of moved) {
@@ -173,7 +181,7 @@ describe('the frames of a selection of many features moved by a sketch without a
 
     sketches.put({ id: 'few', edit: moveOf(moved, 0.5) });
     settle(instance);
-    expect(frames.renderer().instancesBuilt).toBeGreaterThan(built);
+    expect(instancesWritten(frames.renderer())).toBeGreaterThan(built);
     framed = framedPoints(instance, frames.rows());
     for (const id of moved) {
       expect(renderedAt(instance, id)[0]).toBeCloseTo(heldAt(instance, id)[0] + 0.5, 6);
@@ -187,10 +195,10 @@ describe('the frames of a selection of many features moved by a sketch without a
     sketches.put({ id: 'many', edit: moveOf({ layerIds }, 0.3) });
     settle(instance);
     expect(sketches.motionSets.holderOf(3)).toBe('many');
-    const built = frames.renderer().instancesBuilt;
+    const built = instancesWritten(frames.renderer());
     sketches.put({ id: 'many', edit: moveOf({ layerIds }, 0.5) });
     settle(instance);
-    expect(frames.renderer().instancesBuilt).toBe(built);
+    expect(instancesWritten(frames.renderer())).toBe(built);
     // Made where the document holds the rows: the program of the frames moves them by the set
     const framed = framedPoints(instance, frames.rows());
     for (const id of [ids[0], ids[500], ids[COUNT - 1]]) {
@@ -207,10 +215,10 @@ describe('the frames of a selection of many features after the sets of their row
     sketches.put({ id: 'many', edit: moveOf({ layerIds }, 0.3) });
     settle(instance);
     const covered = ids.slice(0, 5);
-    const built = frames.renderer().instancesBuilt;
+    const built = instancesWritten(frames.renderer());
     sketches.put({ id: 'few', edit: moveOf(covered, 0.5) });
     settle(instance);
-    expect(frames.renderer().instancesBuilt).toBeGreaterThan(built);
+    expect(instancesWritten(frames.renderer())).toBeGreaterThan(built);
     let framed = framedPoints(instance, frames.rows());
     for (const id of covered) {
       expect(writtenSet(instance, id)).toBe(0);
@@ -402,7 +410,7 @@ describe('a row of a set covered by a later sketch, once that sketch is removed'
     cover(sketches, ids);
     settle(instance);
     const covered = chunkCoords(instance, mirrors);
-    const built = frames.renderer().instancesBuilt;
+    const built = instancesWritten(frames.renderer());
     sketches.remove('few');
     settle(instance);
     return {
@@ -412,7 +420,7 @@ describe('a row of a set covered by a later sketch, once that sketch is removed'
       alone,
       covered,
       after: chunkCoords(instance, mirrors),
-      built: frames.renderer().instancesBuilt - built,
+      built: instancesWritten(frames.renderer()) - built,
     };
   }
 

@@ -90,9 +90,10 @@ describe('the frames of a selection of many Circles at a part of the write of a 
       this: BulkFramesRenderer,
       ...args: [{ group: RowGroup }, unknown]
     ) {
-      const built = this.instancesBuilt;
+      // Made again, or written again in place
+      const built = this.instancesBuilt + this.instancesPatched;
       const out = framesOf.apply(this, args);
-      if (this.instancesBuilt > built) framed.add(args[0].group);
+      if (this.instancesBuilt + this.instancesPatched > built) framed.add(args[0].group);
       return out;
     });
     // A part: the first 50 Circles written scaled, their centers and their radii

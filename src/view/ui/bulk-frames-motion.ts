@@ -149,7 +149,7 @@ const CORNERS_AND_CENTER = 5;
  * a row of one position is framed at its moved point. Null when no row of the group is moved so
  * (and for a reader of the rows as drawn); otherwise what writes the box of a row to `out`, false
  * for a row not moved so. A crossed row waiting (`waiting`) is framed by the box it had before
- * its write (`WaitedRows.boxOf`)
+ * its write (`WaitedRows.boxOf`). Given `only`, the boxes of those rows alone are made
  *
  * @internal
  */
@@ -157,13 +157,16 @@ export function movedFrameBoxes(
   reader: DrawnRows,
   group: RowGroup,
   waiting?: WaitedRows,
+  only?: readonly number[],
 ): ((row: number, out: Float64Array) => boolean) | null {
   const placed = placedOf(reader);
   if (!placed) return null;
   const bySketch = new Map<Sketch, MovedRows>();
   const box = new Float64Array(4);
   let count = 0;
-  for (let row = 0; row < group.data.length; row++) {
+  const n = only ? only.length : group.data.length;
+  for (let i = 0; i < n; i++) {
+    const row = only ? only[i] : i;
     const sketch = placed.movingSketchOf(group, row);
     if (sketch?.edit.kind !== 'transform' || !placed.documentBoxOf(group, row, box)) continue;
     let moved = bySketch.get(sketch);
@@ -288,7 +291,7 @@ export function waitedRows(
 }
 
 /** What a group of frames is made again for: its key, and the writes of styles and attributes */
-interface FrameKey {
+export interface FrameKey {
   readonly key: string;
   readonly styles: number;
   readonly values: number;
@@ -328,13 +331,13 @@ export function framesFresh(made: FramesMade, key: FrameKey, entry: WaitingOf): 
 /**
  * The keys the instances of the frames of the groups are made from: the revision of each row group
  *
- * With the rows as placed, the key of a group changes with the shapes of its rows written (told by
- * the rows as placed, the rows a sketch without a set moves included), with the rows that left the
- * delta for it, and with the classification of the rows; the writes of styles and of attributes are
- * counted per group apart, for a group whose instances read styles or attributes alone is made
- * again for them (a write of the style of a line changes no instance). The instances of a group
- * are then kept when another group changes, and none is made again when the operation of a set
- * alone changes (no row is told then). A row that comes into the delta is hidden in its group by
+ * With the rows as placed, the key of a group changes with the rows that left the delta for it,
+ * with a part that came, and with the classification of the rows; the rows told written (by the
+ * rows as placed, the rows a sketch without a set moves included) are logged per group
+ * (`FrameKeys.take`), and their instances written again in place, up to `ROWS_LOGGED` rows (more
+ * change the key); the writes of styles and of attributes are counted per group apart. The
+ * instances of a group are then kept when another group changes, and none is made again when the
+ * operation of a set alone changes (no row is told then). A row that comes into the delta is hidden in its group by
  * its state, and the groups of a next version and the parts of a delta are groups of their own,
  * whose instances are made for them: so the frames after a part of a write make again the groups
  * the part wrote and those it put in, not every group. Without them, the key is the revision of the
@@ -342,13 +345,23 @@ export function framesFresh(made: FramesMade, key: FrameKey, entry: WaitingOf): 
  *
  * @internal
  */
+/** The most rows of a group logged as written between two frames that draw it */
+const ROWS_LOGGED = 1_024;
+const NO_ROWS: readonly number[] = [];
+
 export class FrameKeys {
   private placed: PlacedRows | null = null;
   private stop: Array<() => void> = [];
   /** Advances whenever another reader is followed (the counts start again) */
   private epoch = 0;
-  /** The writes of the shapes, the styles and the attributes of the rows of each group */
+  /**
+   * The writes that make the instances of each group again whole (the rows that left the delta, a
+   * part that came, more rows written than are logged), and those of the styles and of the
+   * attributes of its rows
+   */
   private readonly writes = new Map<RowGroupHandle, [number, number, number]>();
+  /** The rows of each group told written since its instances were made (up to `ROWS_LOGGED`) */
+  private readonly logged = new Map<RowGroupHandle, number[]>();
 
   /** The key of the instances of a group */
   of(
@@ -377,16 +390,41 @@ export class FrameKeys {
     };
   }
 
-  /** Counts a write of the rows of a group */
-  private count(group: RowGroupHandle, what: number): void {
+  /**
+   * Counts a write of the rows of a group: a row given is logged (its instance is written again in
+   * place), none makes the instances again whole
+   */
+  private count(group: RowGroupHandle, what: number, row = -1): void {
     let counts = this.writes.get(group);
     if (!counts) {
       counts = [0, 0, 0];
       this.writes.set(group, counts);
     }
-    if ((what & ROW_WRITE_GEOMETRY) !== 0) counts[0]++;
     if ((what & ROW_WRITE_STYLE) !== 0) counts[1]++;
     if ((what & ROW_WRITE_VALUES) !== 0) counts[2]++;
+    if ((what & (ROW_WRITE_GEOMETRY | ROW_WRITE_STYLE | ROW_WRITE_VALUES)) === 0) return;
+    let rows = this.logged.get(group);
+    if (row < 0 || (rows && rows.length >= ROWS_LOGGED)) {
+      counts[0]++;
+      this.logged.delete(group);
+      return;
+    }
+    if (!rows) {
+      rows = [];
+      this.logged.set(group, rows);
+    }
+    rows.push(row);
+  }
+
+  /**
+   * Takes the rows of a group told written since it was last taken (none without the rows as
+   * placed): their instances are to be written again, or the group's made again
+   */
+  take(group: RowGroupHandle): readonly number[] {
+    const rows = this.logged.get(group);
+    if (!rows) return NO_ROWS;
+    this.logged.delete(group);
+    return rows;
   }
 
   /** Stops following the rows */
@@ -394,6 +432,7 @@ export class FrameKeys {
     for (const stop of this.stop.splice(0)) stop();
     this.placed = null;
     this.writes.clear();
+    this.logged.clear();
   }
 
   private follow(placed: PlacedRows): void {
@@ -403,7 +442,7 @@ export class FrameKeys {
     this.epoch++;
     this.stop.push(
       placed.onRowsWritten((_layerId, writes) => {
-        for (const { group, what } of writes) this.count(group, what);
+        for (const { group, row, what } of writes) this.count(group, what, row);
       }),
       // A row that came into the delta is hidden in its group by its state, and a part that came
       // in is a group of its own: the groups of the rows that left the delta are made again
