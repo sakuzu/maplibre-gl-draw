@@ -4,10 +4,11 @@
 /**
  * A drag of a layer selected started again while the write of the drag before still arrives (5.4):
  * the second drag holds set 2 (the first still holds set 1 while it is written); in every frame the
- * GPU draws a row where the sketches draw it (`draw.rendered`), moved once by the set it names;
- * and a row the first write wrote before the second drag started moves with the second drag from
- * where the first put it. A row the first write has not written yet is drawn by the sketch added
- * last alone (`Sketches.atRow`), from where the document holds it.
+ * GPU draws a row where the sketches draw it (`draw.rendered`), moved by the moves of the set it
+ * names; and a row the first write wrote before the second drag started moves with the second drag
+ * from where the first put it. A row the first write has not written yet has the move of the second
+ * drag stacked over that of the first (user decision 9, `sketch/stacked-moves.ts`): set 1 moves it
+ * by both moves composed, from where the document holds it, until the first write writes it.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -123,13 +124,24 @@ function drawnOnGpu(
   const y = gpu.data.origin[1] + mirror[first * 2 + 1];
   const set = (cache.bytes[place.row] & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
   if (set === 0) return [x, y];
-  const holder = instance.engine.sketches.motionSets.holderOf(set);
-  const edit = holder === null ? undefined : instance.engine.sketches.get(holder)?.edit;
-  if (edit?.kind !== 'transform' || edit.operation.kind !== 'translate') {
-    throw new Error(`set ${set} is held by no move`);
+  // The moves of the set: those stacked under its operation, then its operation
+  const { sketches } = instance.engine;
+  const holder = sketches.motionSets.holderOf(set);
+  const chain = sketches.stacks.chainOfSet(set, holder);
+  const edit = holder === null ? undefined : sketches.get(holder)?.edit;
+  const moves = chain
+    ? [...chain.under, chain.operation]
+    : edit?.kind === 'transform'
+      ? [edit.operation]
+      : [];
+  if (moves.length === 0) throw new Error(`set ${set} is held by no move`);
+  let [at0, at1] = [x, y];
+  for (const operation of moves) {
+    if (operation.kind !== 'translate') throw new Error(`set ${set} does not translate`);
+    at0 += operation.to[0] - operation.from[0];
+    at1 += operation.to[1] - operation.from[1];
   }
-  const { from, to } = edit.operation;
-  return [x + to[0] - from[0], y + to[1] - from[1]];
+  return [at0, at1];
 }
 
 /** The features of the layer (more than are framed one by one) */

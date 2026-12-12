@@ -4,11 +4,15 @@
 /**
  * The rows of a set of motion the drawing in one draw on the flat map moves by the motion of the
  * set, by the kind of its operation (user decision 9): every row reads a move, a rotation and a
- * scaling, a dashed or dotted line and a polygon with a dashed outline too (their patterns slide)
- * and a Circle too (its ring placed about its center moved, `row-motion-ring.test.ts`). The
- * drawing packs no row as drawn; the motion a draw of a chunk is given carries the set for every
- * kind of row, a Circle included. A change of the kind of the operation of a sketch packs no row
- * again, and a change of the operation alone writes no row.
+ * scaling of one factor, a dashed or dotted line and a polygon with a dashed outline too (their
+ * patterns slide less than half a dash or a gap) and a Circle too (its ring placed about its center
+ * moved, `row-motion-ring.test.ts`). The drawing packs no row as drawn then; the motion a draw of
+ * a chunk is given carries the set for every kind of row, a Circle included. A scaling of other
+ * factors along the east and the north may slide the patterns past half a dash or a gap (user
+ * decision 11, `row-motion-dash.ts`): the dashed and dotted lines and the polygons with a dashed
+ * outline are packed as drawn then, and every other row still reads the set. A change of the kind
+ * of the operation of a sketch packs again only those rows, and a change of the operation alone
+ * writes no row.
  *
  * A layer of Circles of 20 km and points moved from Tokyo to Sapporo: at zoom 18 the rings placed
  * about the centers moved would lie more than half a pixel from the rings written, and the drawing
@@ -175,12 +179,22 @@ const SCALE: TransformOperation = {
   northFactor: 1.2,
   sizeFactor: 1.4,
 };
+const UNIFORM: TransformOperation = {
+  kind: 'scale',
+  center: [0, 0],
+  eastFactor: 1.4,
+  northFactor: 1.4,
+  sizeFactor: 1.4,
+};
+
+/** The rows whose patterns a scaling of other factors along the east and the north may slide */
+const DASHED_KINDS: readonly Kind[] = ['dashed', 'dashedArea', 'dotted'];
 
 describe('the rows the drawing in one draw on the flat map moves by the motion of a set', () => {
   for (const [name, operation] of [
     ['a move', TRANSLATE],
     ['a rotation', ROTATE],
-    ['a scaling', SCALE],
+    ['a scaling of one factor', UNIFORM],
   ] as const) {
     it(`are every row, the dashed and dotted ones and the Circles too, for ${name}`, () => {
       const { instance, kindOf, draws } = mixedScene();
@@ -196,12 +210,34 @@ describe('the rows the drawing in one draw on the flat map moves by the motion o
     });
   }
 
-  it('are packed as placed whatever the kind of the operation of the sketch becomes', () => {
+  it('are every row but the dashed and dotted ones for a scaling of other factors along the east and the north', () => {
+    const { instance, kindOf, draws } = mixedScene();
+    put(instance, SCALE);
+    settle(instance);
+    expect(instance.engine.sketches.motionSets.holderOf(3)).toBe('turn');
+    const exceptions = exceptionKinds(instance, kindOf);
+    expect([...exceptions.keys()].sort()).toEqual(DASHED_KINDS);
+    for (const kind of DASHED_KINDS) {
+      const count = [...kindOf.values()].filter((each) => each === kind).length;
+      expect(exceptions.get(kind), `the ${kind} rows packed as drawn`).toBe(count);
+    }
+    draws.mockClear();
+    instance.map.render();
+    const motions = motionsOfSet(draws);
+    expect(motions.length).toBeGreaterThan(0);
+    for (const motion of motions) {
+      expect(motion.shapes & (1 << 3)).not.toBe(0);
+      expect(motion.dashed & (1 << 3), 'the dashed rows read the set').toBe(0);
+    }
+  });
+
+  it('are packed as placed whatever the kind of the operation of the sketch becomes, but the dashed ones under a scaling of other factors', () => {
     const { instance, kindOf } = mixedScene();
-    for (const operation of [TRANSLATE, ROTATE, SCALE, TRANSLATE]) {
+    for (const operation of [TRANSLATE, ROTATE, UNIFORM, SCALE, TRANSLATE]) {
       put(instance, operation);
       settle(instance);
-      expect([...exceptionKinds(instance, kindOf).keys()]).toEqual([]);
+      const keys = [...exceptionKinds(instance, kindOf).keys()].sort();
+      expect(keys).toEqual(operation === SCALE ? DASHED_KINDS : []);
     }
     // The set was kept through the changes of the kind
     expect(instance.engine.sketches.motionSets.holderOf(3)).toBe('turn');
@@ -215,7 +251,7 @@ describe('the rows the drawing in one draw on the flat map moves by the motion o
     const inPlace = stats.rowsWrittenInPlace;
     put(instance, { ...ROTATE, counterclockwiseDegrees: 25 });
     settle(instance);
-    put(instance, { ...SCALE, eastFactor: 1.3 });
+    put(instance, { ...UNIFORM, eastFactor: 1.3, northFactor: 1.3, sizeFactor: 1.3 });
     settle(instance);
     expect(rendererOf(instance).motion.cachedRowsOf(3).length).toBe(0);
     expect(stats.rowsWrittenInPlace - inPlace).toBe(0);

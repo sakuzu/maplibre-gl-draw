@@ -722,6 +722,10 @@ describe('the sizes of the features a sketch moves', () => {
         scene.away();
         const before = asked.mock.calls.length;
         expect(before, 'the rows asked by a query away').toBe(0);
+        // The rows deleted, by their references: no query asks one of them. A row written may be
+        // asked, for the set of motion the sketch of 1,000 features holds
+        const tables = scene.engine.context.store.getTables();
+        const deleted = new Set(scene.made.slice(0, 900).map(({ id }) => tables.getRowRef(id)));
         scene.draw.transact(() => {
           for (const { id } of scene.made.slice(0, 900)) scene.draw.features.delete(id);
         });
@@ -745,7 +749,8 @@ describe('the sizes of the features a sketch moves', () => {
             twoAway();
           });
         }
-        expect(asked.mock.calls.length, 'the rows asked by two queries away').toBe(before);
+        const deletedAsked = asked.mock.calls.filter(([ref]) => deleted.has(ref)).length;
+        expect(deletedAsked, 'the rows deleted asked by two queries away').toBe(0);
         expect(scene.index.work.sizesCounted, 'counted again').toBe(
           counted + (after === 'a transaction with no write' ? 0 : 1),
         );
