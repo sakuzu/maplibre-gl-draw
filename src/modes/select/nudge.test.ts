@@ -7,7 +7,8 @@
  * - The presses of a hold change the operation of one sketch of the select mode (it holds set 1),
  *   and write nothing; letting the key go writes the move shown, as `features.translate` writes it,
  *   in one operation (written back as one)
- * - Without a press for 300 ms, the move is written as well
+ * - Without a press for 300 ms after a repeat of the key, the move is written as well (a release
+ *   lost)
  * - A press after the write started shows another sketch, written in another operation
  * - With a layer of many points selected: a press reads no feature of the selection, writes no
  *   row (the rows move in the shader), and the write is one, each part of it touching as many rows
@@ -172,6 +173,8 @@ describe('a hold of the arrow keys', () => {
     expect(held?.operation).toEqual({ kind: 'translate', from: [0, 0], to: [0.5, -1] });
 
     nudges.release('ArrowRight');
+    expect(shown()?.marked, 'marked while ArrowDown is down').toBe(false);
+    nudges.release('ArrowDown');
     expect(shown()?.marked).toBe(true);
     await written();
     expect(writes).toEqual([['f1', 'f2']]);
@@ -181,12 +184,12 @@ describe('a hold of the arrow keys', () => {
     expect(shown(), 'the sketch once the write arrived').toBeNull();
   });
 
-  it(`writes the move held when no arrow key was pressed for ${NUDGE_IDLE_MS} ms`, async () => {
+  it(`writes the move held when no arrow key was pressed for ${NUDGE_IDLE_MS} ms after a repeat`, async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const nudges = new Nudges();
     nudges.press(context, 'ArrowLeft', NO_MODIFIERS);
     await vi.advanceTimersByTimeAsync(NUDGE_IDLE_MS - 1);
-    nudges.press(context, 'ArrowLeft', NO_MODIFIERS);
+    nudges.press(context, 'ArrowLeft', NO_MODIFIERS, true);
     await vi.advanceTimersByTimeAsync(NUDGE_IDLE_MS - 1);
     expect(shown()?.marked, 'marked while the presses come').toBe(false);
     expect(writes).toEqual([]);

@@ -51,7 +51,7 @@ import {
   selectedFeaturesAsDrawn,
   vertexHandlesHidden,
 } from './hit-helpers.js';
-import { Nudges } from './nudge.js';
+import { isArrowKey, Nudges } from './nudge.js';
 import {
   handleDeleteShortcut,
   handleEscapeShortcut,
@@ -139,7 +139,8 @@ export class SelectMode implements EngineModeHandler {
    */
   onExternalStateChange(): void {
     const { store } = this.#context;
-    this.#nudges.flush();
+    // A move of the arrow keys held is dropped, not written over the document that replaced it
+    this.#nudges.drop();
     this.#dragHandler.cancel(this.#context);
 
     // The selection and the vertex selection follow the change by themselves (the Store
@@ -520,10 +521,20 @@ export class SelectMode implements EngineModeHandler {
     }
 
     // Arrow keys: move the selection by a few pixels, written when let go of (`nudge.ts`). A used
-    // key is not also a map pan
-    if (this.#nudges.press(this.#context, event.key, event.modifiers)) {
+    // key is not also a map pan. While a drag or a box selection goes on, they move nothing (and
+    // do not pan the map under it)
+    if (isArrowKey(event.key) && (this.#dragHandler.isActive() || store.getBoxSelection())) {
       event.originalEvent.preventDefault();
       return;
+    }
+    const repeat = event.originalEvent.repeat === true;
+    if (this.#nudges.press(this.#context, event.key, event.modifiers, repeat)) {
+      event.originalEvent.preventDefault();
+      return;
+    }
+    // A key that changes the selection or deletes it writes the move of the arrow keys held first
+    if (event.key === 'Escape' || event.key === 'Delete' || event.key === 'Backspace') {
+      this.#nudges.flush();
     }
 
     const isMetaOrCtrl = event.modifiers.meta || event.modifiers.ctrl;

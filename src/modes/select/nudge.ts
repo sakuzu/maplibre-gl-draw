@@ -7,9 +7,16 @@
  * A press, and the presses that follow while the key is held (its repeats, or other arrow keys),
  * are drawn with a sketch of the select mode (its ID starts as those of the drags do, so that it
  * takes set 1 or 2 of motion, and the rows move in the shader): each press changes the operation
- * of the sketch alone, and writes nothing. The move shown is written once, as `features.translate`
- * writes it, when an arrow key is let go of or when no arrow key was pressed for
- * {@link NUDGE_IDLE_MS}: a hold is one operation of the document, written back as one. Its sketch
+ * of the sketch alone, and writes nothing. Each press moves the features by its step on the screen
+ * from where the presses before moved them, read with the camera of the press (a camera that moved
+ * between two presses moves nothing). The move shown is written once, as `features.translate`
+ * writes it, when no arrow key is down any more (each one pressed was let go of), when the window
+ * loses the focus or is hidden, when the selection changes, and when the select mode writes it (a
+ * mouse press, a drag started, the mode left): a hold is one operation of the document, written
+ * back as one. Nothing is written while a key is down: the wait of the system before its first
+ * repeat (about 500 ms on Windows) writes nothing. Only once a repeat has come, a hold without a
+ * press for {@link NUDGE_IDLE_MS} is written too, for a key let go of whose release was lost. A
+ * whole document replaced drops the hold without a write. Its sketch
  * is marked as being written then, as that of a drag let go of, and goes once the write has
  * arrived; a press after it starts another sketch, its move stacked over the write that has not
  * arrived (`Sketches.atRow`).
@@ -39,7 +46,10 @@ import type { EngineModeContext } from '../handler.js';
 const NUDGE_SMALL = 1;
 const NUDGE_LARGE = 10;
 
-/** How long a move of the arrow keys waits for another press before it is written (ms) */
+/**
+ * How long a move of the arrow keys waits for another press before it is written, once a repeat of
+ * the key has come (ms): for a release that was lost
+ */
 export const NUDGE_IDLE_MS = 300;
 
 /** Screen direction of each arrow key */
@@ -49,6 +59,15 @@ const ARROW_DIRECTIONS: Readonly<Record<string, readonly [number, number]>> = de
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
 });
+
+/**
+ * Whether a key is one of the arrow keys
+ *
+ * @internal
+ */
+export function isArrowKey(key: string): boolean {
+  return ARROW_DIRECTIONS[key] !== undefined;
+}
 
 /** The modifiers of a key */
 interface KeyModifiers {
@@ -67,15 +86,15 @@ interface Held {
   /** The rows of the features selected at the first press */
   readonly start: IdSet;
   readonly target: SketchTarget;
-  /** The position the move is read from, and where it was on the screen at the first press */
+  /** The position the move is read from */
   readonly reference: readonly [number, number];
-  readonly from: { readonly x: number; readonly y: number };
-  /** The pixels moved on the screen so far */
-  x: number;
-  y: number;
+  /** Where the presses so far moved it */
+  to: readonly [number, number];
   operation: TransformOperation;
-  /** The wait for the next press */
+  /** The wait for the next press, once a repeat has come */
   timer: ReturnType<typeof setTimeout> | null;
+  /** Stops the listening to the selection and to the window */
+  readonly stop: () => void;
 }
 
 /**
@@ -86,6 +105,8 @@ interface Held {
 export class Nudges {
   #held: Held | null = null;
   #started = 0;
+  /** The arrow keys pressed for the hold and not let go of yet */
+  readonly #down = new Set<string>();
 
   /** Whether a move of the arrow keys is shown and not written yet */
   get holding(): boolean {
@@ -96,10 +117,11 @@ export class Nudges {
    * A press of a key: an arrow key moves the selection a few pixels further, shown with the sketch
    * of the hold (started at the first press)
    *
+   * @param repeat - Whether the press is a repeat of the key held (`KeyboardEvent.repeat`)
    * @returns Whether the key was used (a selection was moved); otherwise the key is left to the
    *   map (MapLibre pans with it)
    */
-  press(context: EngineModeContext, key: string, modifiers: KeyModifiers): boolean {
+  press(context: EngineModeContext, key: string, modifiers: KeyModifiers, repeat = false): boolean {
     const direction = ARROW_DIRECTIONS[key];
     if (!direction || modifiers.ctrl || modifiers.alt || modifiers.meta) return false;
     let held = this.#held;
@@ -109,10 +131,12 @@ export class Nudges {
     }
     held ??= this.#begin(context);
     if (!held) return false;
+    this.#down.add(key);
+    // The step from where the presses so far moved the reference, on the screen as it is now
     const step = modifiers.shift ? NUDGE_LARGE : NUDGE_SMALL;
-    held.x += direction[0] * step;
-    held.y += direction[1] * step;
-    const to = context.map.unproject([held.from.x + held.x, held.from.y + held.y]);
+    const at = context.map.project([held.to[0], held.to[1]]);
+    const to = context.map.unproject([at.x + direction[0] * step, at.y + direction[1] * step]);
+    held.to = [to.lng, to.lat];
     held.operation = {
       kind: 'translate',
       from: [held.reference[0], held.reference[1]],
@@ -124,16 +148,42 @@ export class Nudges {
       drag: { operationId: held.operationId, rows: held.start },
     });
     if (held.timer !== null) clearTimeout(held.timer);
-    const waiting = held;
-    held.timer = setTimeout(() => {
-      if (this.#held === waiting) this.flush();
-    }, NUDGE_IDLE_MS);
+    held.timer = null;
+    // The first press waits for its release however long the system waits before its repeats
+    if (repeat) {
+      const waiting = held;
+      held.timer = setTimeout(() => {
+        if (this.#held === waiting) this.flush();
+      }, NUDGE_IDLE_MS);
+    }
     return true;
   }
 
-  /** A key let go of: an arrow key writes the move held */
+  /** A key let go of: the move held is written once no arrow key pressed for it is down */
   release(key: string): void {
-    if (this.#held && ARROW_DIRECTIONS[key]) this.flush();
+    if (!ARROW_DIRECTIONS[key]) return;
+    this.#down.delete(key);
+    if (this.#held && this.#down.size === 0) this.flush();
+  }
+
+  /**
+   * Drops the move held without a write (the whole document replaced): its sketch goes, and the
+   * features are drawn as the document holds them
+   */
+  drop(): void {
+    const held = this.#end();
+    if (held) held.context.sketches.remove(held.sketchId);
+  }
+
+  /** Ends the hold: no move held any more, nothing listened to (the hold ended, null for none) */
+  #end(): Held | null {
+    const held = this.#held;
+    this.#down.clear();
+    if (!held) return null;
+    this.#held = null;
+    if (held.timer !== null) clearTimeout(held.timer);
+    held.stop();
+    return held;
   }
 
   /**
@@ -142,10 +192,8 @@ export class Nudges {
    * arrived, at once when it writes nothing
    */
   flush(): void {
-    const held = this.#held;
+    const held = this.#end();
     if (!held) return;
-    this.#held = null;
-    if (held.timer !== null) clearTimeout(held.timer);
     const { sketches, store, transforms } = held.context;
     sketches.markBeingWritten(held.sketchId);
     const remove = (): void => {
@@ -171,7 +219,7 @@ export class Nudges {
    * reading of the rows selected when many are
    */
   #begin(context: EngineModeContext): Held | null {
-    const { store, map } = context;
+    const { store } = context;
     const many = context.getManySelection?.() ?? null;
     const features = many ? null : getSelectedFeatures(store);
     const drag = selectionDragOf(store, features ? { features } : { many: many as ManySelection });
@@ -188,7 +236,6 @@ export class Nudges {
     const selection = store.getSelection();
     const start = rowsOfSelection(context, selection);
     if (start.count() === 0) return null;
-    const from = map.project(reference);
     const held: Held = {
       context,
       sketchId: `${DRAW_PROPERTY_PREFIX}nudge-${++this.#started}`,
@@ -196,14 +243,35 @@ export class Nudges {
       start,
       target: selection.type === 'layer' ? { layerIds: [...selection.ids.iterate()] } : start,
       reference: [reference[0], reference[1]],
-      from: { x: from.x, y: from.y },
-      x: 0,
-      y: 0,
+      to: [reference[0], reference[1]],
       operation: { kind: 'translate', from: [0, 0], to: [0, 0] },
       timer: null,
+      stop: this.#listen(context, () => this.#held === held && this.flush()),
     };
     this.#held = held;
     return held;
+  }
+
+  /**
+   * Listens, while a move is held, to what writes it: a change of the selection, the window losing
+   * the focus or hidden (a key let go of there is not told)
+   */
+  #listen(context: EngineModeContext, write: () => void): () => void {
+    const stopSelection = context.store.subscribe((change) => {
+      if (change.selection) write();
+    });
+    const document = context.map.getCanvas?.()?.ownerDocument;
+    const view = document?.defaultView;
+    const hidden = (): void => {
+      if (document?.visibilityState === 'hidden') write();
+    };
+    view?.addEventListener('blur', write);
+    document?.addEventListener('visibilitychange', hidden);
+    return () => {
+      stopSelection();
+      view?.removeEventListener('blur', write);
+      document?.removeEventListener('visibilitychange', hidden);
+    };
   }
 }
 
