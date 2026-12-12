@@ -13,7 +13,7 @@
  * the end (10.6): `rotate` and `scale` (a handle of the frame pressed, dragged and let go of),
  * `releaseFeatures` and `releaseGroup` (the drag and the write with every feature selected by its
  * ID, or as one group), `mixed` (a layer of points, Circles, dashed lines and polygons with dashed
- * or dotted outlines, dragged and let go of), `regrab` (a drag started again while the write of
+ * or dotted outlines, dragged and let go of), `translateMixed` (the translate of that layer), `regrab` (a drag started again while the write of
  * the one before arrives: the press and the frames during that write), `nudge` (an arrow key
  * held, then let go of) and `others` (another person moving 20 of the features selected: their
  * sketch, then their write made outside the instance).
@@ -77,6 +77,7 @@ const KINDS = [
   'releaseFeatures',
   'releaseGroup',
   'mixed',
+  'translateMixed',
   'regrab',
   'nudge',
   'others',
@@ -512,18 +513,24 @@ async function releaseScene(n: number): Promise<void> {
   logWrite('release kept selected', n, write, `; selected after ${selected}`);
 }
 
-/** (c): `draw.features.translate` of the layer with nothing selected, until it is written */
-async function translateScene(n: number): Promise<void> {
-  const { instance, middle } = prepared(n, false);
+/**
+ * (c): `draw.features.translate` of the layer with nothing selected, until it is written (of the
+ * layer of `mixed` when it is given)
+ */
+async function translateScene(
+  n: number,
+  made?: { features: unknown[]; middle: [number, number] },
+): Promise<void> {
+  const { instance, middle } = prepared(n, false, made);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const layerId = instance.draw.layers.list()[0].id;
   const to: [number, number] = [middle[0] + STEP_DEG * RELEASE_MOVES, middle[1]];
-  const write = await profiled(`translate-${n}`, () =>
+  const write = await profiled(`translate${made ? '-mixed' : ''}-${n}`, () =>
     writeInParts(instance, () =>
       instance.draw.features.translate({ layerIds: [layerId] }, { from: middle, to }),
     ),
   );
-  logWrite('translate, nothing selected', n, write);
+  logWrite(`translate${made ? ' of the mixed layer' : ''}, nothing selected`, n, write);
 }
 
 // ============================================================================
@@ -539,11 +546,18 @@ async function draggedAndWritten(
 ): Promise<void> {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const drag = createSyntheticDrag(instance.engine);
-  const press = await timedInput(() => drag.press(at(0)));
-  const pressFrame = timedFrame(instance);
-  const begin = await timedInput(() => drag.begin(at(0)));
-  const frames: number[] = [];
-  for (let step = 1; step <= MOVES; step++) {
+  // The profile, when asked for, holds the press up to the first frame moved
+  const { press, pressFrame, begin, frames } = await profiled(
+    `${what.replaceAll(' ', '-')}-pressed-${n}`,
+    async () => {
+      const press = await timedInput(() => drag.press(at(0)));
+      const pressFrame = timedFrame(instance);
+      const begin = await timedInput(() => drag.begin(at(0)));
+      const input = await timedInput(() => drag.move(at(1)));
+      return { press, pressFrame, begin, frames: [input + timedFrame(instance)] };
+    },
+  );
+  for (let step = 2; step <= MOVES; step++) {
     const input = await timedInput(() => drag.move(at(step)));
     frames.push(input + timedFrame(instance));
   }
@@ -553,10 +567,12 @@ async function draggedAndWritten(
       `frames: median ${ms(median(frames.slice(1)))} ms, p95 ${ms(p95(frames.slice(1)))} ms, ` +
       `max ${ms(Math.max(...frames.slice(1)))} ms`,
   );
-  const write = await writeInParts(instance, () => {
-    drag.end(at(MOVES));
-    return instance.draw.waitForWrites();
-  });
+  const write = await profiled(`${what.replaceAll(' ', '-')}-written-${n}`, () =>
+    writeInParts(instance, () => {
+      drag.end(at(MOVES));
+      return instance.draw.waitForWrites();
+    }),
+  );
   logWrite(`${what} let go of`, n, write);
 }
 
@@ -722,7 +738,12 @@ async function nudgeScene(n: number): Promise<void> {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const { inputRouter } = instance.engine;
   const presses: number[] = [];
-  for (let press = 0; press < 10; press++) {
+  // The profile, when asked for, holds the first press and its frame
+  await profiled(`nudge-pressed-${n}`, async () => {
+    const input = await timedAlone(() => inputRouter.dispatch(keyEvent('keydown', 'ArrowRight')));
+    presses.push(input + timedFrame(instance));
+  });
+  for (let press = 1; press < 10; press++) {
     const input = await timedAlone(() => inputRouter.dispatch(keyEvent('keydown', 'ArrowRight')));
     presses.push(input + timedFrame(instance));
   }
@@ -816,6 +837,7 @@ describe('the time of a drag of a layer selected (recorded)', () => {
         releaseFeatures: (n: number) => selectedScene(n, 'features'),
         releaseGroup: (n: number) => selectedScene(n, 'group'),
         mixed: (n: number) => selectedScene(n, true, mixedFeatures(n)),
+        translateMixed: (n: number) => translateScene(n, mixedFeatures(n)),
         regrab: regrabScene,
         nudge: nudgeScene,
         others: othersScene,
