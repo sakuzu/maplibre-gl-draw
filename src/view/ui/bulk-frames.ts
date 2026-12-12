@@ -67,7 +67,7 @@ import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import { getDashPattern, pixelsToDegreesLng, RENDERING_DEFAULTS } from '../../shared/math/index.js';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
-import type { RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.js';
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import { GpuLedger } from '../gpu-ledger.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
@@ -367,11 +367,19 @@ export class BulkFramesRenderer {
    * Ends a frame: the instances of the groups not drawn in it are released
    */
   endFrame(): void {
+    const gone: RowGroupHandle[] = [];
     for (const [group, frames] of this.frames) {
       if (this.drawn.has(group)) continue;
       this.release(frames);
       this.frames.delete(group);
-      this.keys.forget(group.handle);
+      gone.push(group.handle);
+    }
+    // A next version that replaces one group keeps its handle: the writes of a handle a group
+    // still framed holds are still counted
+    if (gone.length > 0) {
+      const held = new Set<RowGroupHandle>();
+      for (const group of this.frames.keys()) held.add(group.handle);
+      for (const handle of gone) if (!held.has(handle)) this.keys.forget(handle);
     }
     this.drawn.clear();
   }

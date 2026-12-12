@@ -334,6 +334,33 @@ describe('the rows written a group logs', () => {
     expect(keys.take(1 as RowGroupHandle)).toEqual([]);
   });
 
+  it('still counts the writes of a group of a next version that kept the handle of the group it replaced', () => {
+    const renderer = new BulkFramesRenderer({} as WebGL2RenderingContext);
+    const keys = new FrameKeys();
+    const inside = renderer as unknown as {
+      keys: FrameKeys;
+      frames: Map<RowGroup, unknown>;
+      drawn: Set<RowGroup>;
+    };
+    inside.keys = keys;
+    const { rows, tell } = placed();
+    const replaced = entryOf(1).group;
+    const next = entryOf(1).group;
+    const gone = entryOf(2).group;
+    keys.of(rows, entryOf(1));
+    for (const group of [replaced, next, gone]) {
+      keys.made(group.handle);
+      inside.frames.set(group, { buffer: null, vao: null, count: 0 });
+    }
+    inside.drawn.add(next);
+    renderer.endFrame();
+    expect([...inside.frames.keys()]).toEqual([next]);
+    tell(1 as RowGroupHandle, [4]);
+    tell(2 as RowGroupHandle, [4]);
+    expect(keys.take(1 as RowGroupHandle), 'the handle a group framed holds').toEqual([4]);
+    expect(keys.take(2 as RowGroupHandle), 'the handle no group framed holds').toEqual([]);
+  });
+
   it('lets go of the groups of a layer no longer framed: its writes are not kept', async () => {
     const instance = createCountedInstance();
     instances.push(instance);
