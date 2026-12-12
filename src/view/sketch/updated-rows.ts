@@ -32,6 +32,9 @@ interface Logged {
  * @internal
  */
 export class UpdatedRows {
+  /** @param kept - The most rows the log holds ({@link UPDATED_KEPT}; fewer for the tests) */
+  constructor(readonly kept = UPDATED_KEPT) {}
+
   /** The number of the last change logged (or of the last break) */
   #mark = 0;
   /** The number of the last break: the log holds nothing before it */
@@ -69,7 +72,7 @@ export class UpdatedRows {
     this.#mark++;
     this.#log.push({ mark: this.#mark, refs });
     for (const each of refs) this.#rows += each.length;
-    while (this.#rows > UPDATED_KEPT && this.#log.length > 0) {
+    while (this.#rows > this.kept && this.#log.length > 0) {
       const dropped = this.#log.shift() as Logged;
       for (const each of dropped.refs) this.#rows -= each.length;
       this.#broken = dropped.mark;
