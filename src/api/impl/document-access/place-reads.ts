@@ -104,11 +104,33 @@ export function createPlaceReads(
     return layerOfRow !== undefined && store.getLayer(layerOfRow)?.locked === true;
   };
 
-  /** The rows of references cut into runs of rows of one layer (see `DocumentPlaces`) */
+  /**
+   * Whether the rows of references are rows there of one layer, read at once: the read of the
+   * values of the rows refuses rows of more than one layer (a deleted row is read alone, as
+   * before)
+   */
+  const ofOneLayer = (refs: Int32Array): boolean => {
+    try {
+      const { deleted } = tables.readValues(refs, ['parent'], { deleted: true });
+      return deleted === undefined || deleted.indexOf(1) < 0;
+    } catch (error) {
+      if (!(error instanceof DrawError)) throw error;
+      return false;
+    }
+  };
+
+  /**
+   * The rows of references cut into runs of rows of one layer (see `DocumentPlaces`): the rows of
+   * one layer (a selection of features of one layer) are read at once, those of several layers
+   * one at a time
+   */
   const layerRunsOf = (refs: Int32Array): LayerRun[] => {
     const runs: LayerRun[] = [];
     if (refs.length === 0) return runs;
     writePendingPlaces();
+    if (refs.length > 1 && ofOneLayer(refs)) {
+      return [{ layerId: layerOfRow(refs[0]), rows: refs }];
+    }
     let from = 0;
     while (from < refs.length) {
       const layerId = layerOfRow(refs[from]);
