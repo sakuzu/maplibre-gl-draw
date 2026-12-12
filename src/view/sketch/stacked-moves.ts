@@ -23,6 +23,10 @@
  *   as written (set 0): the overlap, or the other rows when the earlier set is composed over
  * - When either sketch holds no set, the overlap is drawn as written
  *
+ * The rows of an overlap drawn as written are kept per pair of sketches, so that a change of the
+ * operation of the later sketch alone tells those rows only (the other rows of its set are moved by
+ * its set), and none once the earlier sketch is removed or has written them.
+ *
  * The rows stacked under two earlier sketches or more are moved by the set of the oldest when the
  * sketches after it are composed over it in the same order, and drawn as written otherwise.
  *
@@ -96,6 +100,19 @@ export function overlapOf(
 }
 
 /**
+ * The rows of the target of an earlier sketch it names and has not written that a later one names
+ */
+function overlapRowsOf(
+  refs: Int32Array,
+  under: (ref: number) => boolean,
+  later: (ref: number) => boolean,
+): Int32Array {
+  const out: number[] = [];
+  for (const ref of refs) if (under(ref) && later(ref)) out.push(ref);
+  return Int32Array.from(out);
+}
+
+/**
  * Whether an earlier sketch stacks its move under a later one now: it moves rows and is being
  * written (put again otherwise since the decision, it is not stacked)
  */
@@ -120,8 +137,11 @@ export class StackedMoves<E extends StackEntry> {
   readonly #over = new Map<E, E[]>();
   /** The extra sets a later sketch took */
   readonly #extras = new Map<E, Extra<E>[]>();
-  /** The later sketches whose overlap with an earlier one is drawn as written */
-  readonly #written = new Set<E>();
+  /**
+   * The overlaps drawn as written: for a later sketch, the rows of its overlap with each earlier
+   * sketch whose overlap is drawn so, read when it was added
+   */
+  readonly #written = new Map<E, Map<E, Int32Array>>();
   /**
    * The later sketches composed over every earlier sketch they are stacked on, each of whose rows
    * not written yet they all name (`outsideOf`)
@@ -205,19 +225,22 @@ export class StackedMoves<E extends StackEntry> {
     for (const under of shown) {
       const { edit, isBeingWritten } = under.sketch;
       if (under === later || edit.kind !== 'transform' || !isBeingWritten) continue;
-      const { overlap, rest } = overlapOf(
-        rows.rowsOf(under),
-        (ref) => rows.names(under, ref) && !under.written.has(ref),
-        (ref) => rows.names(later, ref),
-      );
+      const unwritten = (ref: number) => rows.names(under, ref) && !under.written.has(ref);
+      const namedLater = (ref: number) => rows.names(later, ref);
+      const { overlap, rest } = overlapOf(rows.rowsOf(under), unwritten, namedLater);
       if (overlap === 0) continue;
       whole &&= rest === 0 && later.motion !== 0 && under.motion !== 0;
       touched.push(under);
       const below = this.#below.get(later) ?? [];
       below.push(under);
       this.#below.set(later, below);
+      const written = () => {
+        const pairs = this.#written.get(later) ?? new Map<E, Int32Array>();
+        pairs.set(under, overlapRowsOf(rows.rowsOf(under), unwritten, namedLater));
+        this.#written.set(later, pairs);
+      };
       if (later.motion === 0 || under.motion === 0) {
-        this.#written.add(later);
+        written();
         continue;
       }
       if (rest === 0) {
@@ -229,7 +252,7 @@ export class StackedMoves<E extends StackEntry> {
         const extras = this.#extras.get(later) ?? [];
         extras.push({ under, set });
         this.#extras.set(later, extras);
-      } else if (overlap <= rest) this.#written.add(later);
+      } else if (overlap <= rest) written();
       else this.#compose(under, later);
     }
     if (whole && touched.length > 0) this.#whole.add(later);
@@ -294,6 +317,9 @@ export class StackedMoves<E extends StackEntry> {
       touched.push(later);
     }
     this.#written.delete(entry);
+    for (const [later, pairs] of this.#written) {
+      if (pairs.delete(entry) && pairs.size === 0) this.#written.delete(later);
+    }
     this.#whole.delete(entry);
     this.#below.delete(entry);
     for (const [later, below] of this.#below) {
@@ -348,6 +374,22 @@ export class StackedMoves<E extends StackEntry> {
   /** Whether the overlap of a later sketch with an earlier one is drawn as written */
   writes(later: E): boolean {
     return this.#written.has(later);
+  }
+
+  /**
+   * The rows of the overlaps of a later sketch drawn as written that are still stacked: those the
+   * earlier sketch, still being written, has not written yet. A change of the operation of the
+   * later sketch alone changes how those rows are drawn and not the others (null for none)
+   */
+  writtenRowsOf(later: E): Int32Array | null {
+    const pairs = this.#written.get(later);
+    if (!pairs) return null;
+    const out: number[] = [];
+    for (const [under, refs] of pairs) {
+      if (!stacks(under)) continue;
+      for (const ref of refs) if (!under.written.has(ref)) out.push(ref);
+    }
+    return out.length > 0 ? Int32Array.from(out) : null;
   }
 
   /**

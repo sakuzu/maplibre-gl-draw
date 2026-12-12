@@ -544,8 +544,7 @@ export class Sketches {
       const plain = (what & (ROW_WRITE_STYLE | ROW_WRITE_STATE)) === 0 && !reshapes(input.edit);
       const outside = plain && touched.length > 0 && this.stacks.outsideOf(added, this.#stackRows);
       if (outside) {
-        const rows = this.#deps.setOfRows(outside);
-        this.#changed([{ set: rows, except: null, byRows: true }], what, false);
+        this.#changed([this.#rowsTarget(outside)], what, false);
         this.#tellMoves(this.stacks.setsMovedBy(added), true);
         return sketch;
       }
@@ -560,8 +559,7 @@ export class Sketches {
     entry.overlays = overlaysOf(sketch, entry.overlays);
     const writtenBefore = entry.written.size;
     const exceptBefore = entry.except;
-    const moved =
-      entry.motion !== 0 && movesOnly(entry.sketch, sketch) && !this.stacks.writes(entry);
+    const moved = entry.motion !== 0 && movesOnly(entry.sketch, sketch);
     if (!this.#sameTarget(entry, given)) this.#read(entry, input);
     else if (input.edit.kind === 'transform') entry.except = this.#sameExcept(entry, input.edit);
     if (entry.set !== before.set) entry.named = null;
@@ -584,10 +582,13 @@ export class Sketches {
     else if (sameOverlays) what &= ~ROW_WRITE_STYLE;
     if (entry.motion !== 0 && !sameRows) this.motionSets.changed();
     if (entry.motion !== 0 && !sameRows) this.motionSets.shifts.arranged();
-    // The operation of a sketch of a set of motion alone changed: no row is told
+    // The operation of a sketch of a set of motion alone changed: no row is told but those stacked
+    // on rows of an earlier sketch drawn as written (no set moves them)
     if (moved && sameRows && sameOverlays) {
       this.#revision++;
       this.#tellMoves((1 << entry.motion) | this.stacks.setsMovedBy(entry), false);
+      const stacked = this.stacks.writtenRowsOf(entry);
+      if (stacked) this.#changed([this.#rowsTarget(stacked)], what, false);
       return sketch;
     }
     // Another set, or other features left out: every feature of both is told
@@ -627,7 +628,7 @@ export class Sketches {
     // The features written since the mark are drawn as the document holds them already (they
     // were told when they were written); the others change the sketch they are drawn with
     const targets = left
-      ? [{ set: this.#deps.setOfRows(left), except: null, byRows: true }]
+      ? [this.#rowsTarget(left)]
       : [entry, ...stacked].map((each) => this.#heldOf(each));
     this.#changed(targets, whatOf(entry.sketch) | over, reshapes(entry.sketch.edit));
     return true;
@@ -710,11 +711,7 @@ export class Sketches {
     if (written) {
       // The rows written are drawn as the document holds them, or by the sketch before: the change
       // tells their shapes, and their looks and states are told here
-      this.#changed(
-        [{ set: this.#deps.setOfRows(Int32Array.from(written)), except: null, byRows: true }],
-        over,
-        false,
-      );
+      this.#changed([this.#rowsTarget(Int32Array.from(written))], over, false);
     } else if (read) this.#revision++;
   }
 
@@ -1349,7 +1346,11 @@ export class Sketches {
     }
   }
 
-  /** Tells the listeners the targets whose drawing changed (the sets themselves, not copied) */
+  /** A target of rows given by their references */
+  #rowsTarget(refs: Int32Array): HeldTarget {
+    return { set: this.#deps.setOfRows(refs), except: null, byRows: true };
+  }
+
   /** Tells that the motion of sets alone changed (bit s for set s), a revision for each if asked */
   #tellMoves(sets: number, revisions: boolean): void {
     for (let set = 1; sets >> set !== 0; set++) {
@@ -1359,6 +1360,7 @@ export class Sketches {
     }
   }
 
+  /** Tells the listeners the targets whose drawing changed (the sets themselves, not copied) */
   #changed(targets: readonly HeldTarget[], what: number, reshaped: boolean): void {
     this.#revision++;
     for (const listener of this.#listeners) listener(targets, what, reshaped);
