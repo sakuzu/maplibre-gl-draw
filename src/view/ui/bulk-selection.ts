@@ -345,14 +345,16 @@ export class SelectedRows {
       const now = placed.motionOf(place.group, place.row);
       readRowBox(reader, place.group, place.row, now === 0 ? rows : documentRows, box, read);
       const area = boxOfRead(read, box);
+      this.followed++;
+      // Where it was read (a group made again, a write that moved it not): nothing changes
+      if (area !== null && boxes.holds(ref, now, box[0], box[1], box[2], box[3])) continue;
       // The boxes of the areas made of the only area, or of a row that has one no longer (or now)
       if (ref === moving.firstAreaRef && moving.areaCount <= 1) return false;
       if ((area ?? false) !== boxes.areaOf(ref)) return false;
       boxes.remove(ref);
-      this.followed++;
       if (area === null) continue;
       boxes.add(ref, now, box[0], box[1], box[2], box[3], area);
-      if (now === 0) follows.movable++;
+      if (now === 0 && cls !== 0) follows.movable++;
     }
     told.refs.length = 0;
     this.#moved = null;

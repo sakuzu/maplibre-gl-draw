@@ -150,6 +150,13 @@ export class RowBoxes {
     return at;
   }
 
+  /** Whether the box of the row of a slot is the box given */
+  isAt(at: number, x0: number, y0: number, x1: number, y1: number): boolean {
+    const b = this.#boxes;
+    const i = at * 4;
+    return b[i] === x0 && b[i + 1] === y0 && b[i + 2] === x1 && b[i + 3] === y1;
+  }
+
   /** Whether the row of a slot has an area */
   areaAt(at: number): boolean {
     return this.#areas[at] === 1;
@@ -309,6 +316,13 @@ export class ReadBoxes {
     const kept = ref < this.#index.length ? this.#index[ref] : 0;
     if (kept === 0) return false;
     return this.#classes[(kept - 1) & (CLASSES - 1)]?.areaAt((kept - 1) >>> CLASS_BITS) === true;
+  }
+
+  /** Whether the box of the row of a reference is kept in a class as the box given */
+  holds(ref: number, cls: number, x0: number, y0: number, x1: number, y1: number): boolean {
+    const kept = ref < this.#index.length ? this.#index[ref] : 0;
+    if (kept === 0 || ((kept - 1) & (CLASSES - 1)) !== cls) return false;
+    return this.#classes[cls]?.isAt((kept - 1) >>> CLASS_BITS, x0, y0, x1, y1) === true;
   }
 
   /** The class of the row of a reference (-1 for a row whose box is not kept) */
