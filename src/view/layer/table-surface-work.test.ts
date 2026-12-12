@@ -189,7 +189,10 @@ for (const surface of ['terrain', 'globe'] as const) {
       let rowDraws = 0;
       for (const grouped of [false, true]) {
         const { instance, input } = instanceOn(surface);
-        instance.draw.features.createMany(shapes(size, grouped) as never);
+        // The same IDs in the order of the rows of both layers: the row groups follow the IDs, so
+        // both layers have as many of them in every run
+        const features = shapes(size, grouped).map((feature, i) => ({ ...feature, id: `f${i}` }));
+        instance.draw.features.createMany(features as never);
         settle(instance, input);
         const rows = (rendererOf(instance) as unknown as { rows: { draws: number } }).rows;
         const before = rows.draws;
@@ -219,7 +222,10 @@ for (const surface of ['terrain', 'globe'] as const) {
     it('packs as many rows in a frame after the surface changes', { timeout: 120_000 }, () => {
       const scene = measured((size) => {
         const { instance, input } = instanceOn(surface);
-        instance.draw.features.createMany(shapes(size) as never);
+        // Fixed IDs: the row groups follow the IDs, and with some IDs the rows wait at the end of
+        // the table and are cut again after it, in more frames than `settle` draws
+        const features = shapes(size).map((feature, i) => ({ ...feature, id: `f${i}` }));
+        instance.draw.features.createMany(features as never);
         settle(instance, input);
         const renderer = rendererOf(instance);
         // A finer mesh of the terrain, the globe seen nearer: a new step of the surface

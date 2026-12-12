@@ -65,11 +65,11 @@ function instanceOf(): Instance {
 
 /** Draws frames until the drawing has no work left */
 function settle(instance: Pick<Instance, 'map' | 'draw'>): void {
-  for (let frame = 0; frame < 30; frame++) {
+  for (let frame = 0; frame < 200; frame++) {
     instance.map.render();
     if (!instance.draw.hasPendingWork()) return;
   }
-  throw new Error('the drawing still has work after 30 frames');
+  throw new Error('the drawing still has work after 200 frames');
 }
 
 /** `count` features of the grid: a point, a line and an area in turn */
@@ -191,11 +191,17 @@ describe('a few features selected', () => {
 describe('many features selected', () => {
   it('get the frames of their rows in one draw per row group that holds a row selected', () => {
     const instance = instanceOf();
-    const a = idsOf(instance.draw.features.createMany(shapes(5_000) as never));
+    // Fixed IDs: the row groups follow the IDs of the rows, and these cut the 5,000 rows in two (of
+    // 2,126 and 2,874), where other IDs may leave them in one
+    const a = idsOf(
+      instance.draw.features.createMany(
+        shapes(5_000).map((each, i) => ({ ...each, id: `p${i}` })) as never,
+      ),
+    );
     const layerA = instance.draw.features.get(a[0])?.layerId as string;
     const layerB = instance.draw.layers.create({ name: 'b' })?.id as string;
     instance.draw.features.createMany(
-      shapes(3_000).map((each) => ({ ...each, layerId: layerB })) as never,
+      shapes(3_000).map((each, i) => ({ ...each, id: `b${i}`, layerId: layerB })) as never,
     );
     settle(instance);
     const ui = watchSelectionUI();

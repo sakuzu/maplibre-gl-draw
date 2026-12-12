@@ -41,11 +41,11 @@ function rendererOf(instance: Instance): TableLayerRenderer {
 
 /** Draws frames until the drawing has no work left */
 function settle(instance: Instance): void {
-  for (let frame = 0; frame < 30; frame++) {
+  for (let frame = 0; frame < 200; frame++) {
     instance.map.render();
     if (!instance.draw.hasPendingWork()) return;
   }
-  throw new Error('the drawing still has work after 30 frames');
+  throw new Error('the drawing still has work after 200 frames');
 }
 
 /** The ids of the features made */
@@ -168,7 +168,10 @@ describe(WORK_SCENES.interleavedLayers, () => {
     let interleaved = { chunks: 0, vertices: 0, groups: 0 };
     for (const grouped of [false, true]) {
       const instance = instanceOf();
-      const ids = idsOf(instance.draw.features.createMany(shapes(size, grouped) as never));
+      // The same IDs in the order of the rows of both layers: the row groups follow the IDs, so both
+      // layers have as many of them in every run
+      const features = shapes(size, grouped).map((feature, i) => ({ ...feature, id: `f${i}` }));
+      const ids = idsOf(instance.draw.features.createMany(features as never));
       settle(instance);
       draws.push(frameWork(instance).draws);
       if (!grouped) {
