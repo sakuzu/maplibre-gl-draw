@@ -157,8 +157,12 @@ export interface BulkFramesView {
   readonly ghosts?: boolean;
 }
 
-/** The instances of the framed rows of a group, and what they were made from */
-interface GroupFrames extends FramesMade, FramesBefore {
+/**
+ * The instances of the framed rows of a group, and what they were made from
+ *
+ * @internal
+ */
+export interface GroupFrames extends FramesMade, FramesBefore {
   readonly buffer: WebGLBuffer | null;
   readonly vao: WebGLVertexArrayObject | null;
   readonly count: number;
@@ -367,6 +371,7 @@ export class BulkFramesRenderer {
       if (this.drawn.has(group)) continue;
       this.release(frames);
       this.frames.delete(group);
+      this.keys.forget(group.handle);
     }
     this.drawn.clear();
   }
@@ -492,6 +497,7 @@ export class BulkFramesRenderer {
       this.frames.set(entry.group, patched);
       return patched;
     }
+    this.keys.made(entry.group.handle);
     if (known) {
       this.release(known);
       this.frames.delete(entry.group);
@@ -561,8 +567,10 @@ export class BulkFramesRenderer {
  * run of instances that follow each other written to its range of the buffer the group has (no
  * buffer made): null when they are to be made again whole, or what they were made from changed
  * otherwise (the key, the rows waiting)
+ *
+ * @internal
  */
-function patchedFrames(
+export function patchedFrames(
   gl: WebGL2RenderingContext,
   known: GroupFrames,
   key: FrameKey,

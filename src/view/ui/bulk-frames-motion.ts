@@ -335,7 +335,9 @@ export function framesFresh(made: FramesMade, key: FrameKey, entry: WaitingOf): 
  * with a part that came, and with the classification of the rows; the rows told written (by the
  * rows as placed, the rows a sketch without a set moves included) are logged per group
  * (`FrameKeys.take`), and their instances written again in place, up to `ROWS_LOGGED` rows (more
- * change the key); the writes of styles and of attributes are counted per group apart. The
+ * change the key); the writes of styles and of attributes are counted per group apart. Only the
+ * groups whose instances are made are counted (`made`, until `forget`): a group made later is made
+ * whole, so that nothing is kept of the groups never framed or let go of. The
  * instances of a group are then kept when another group changes, and none is made again when the
  * operation of a set alone changes (no row is told then). A row that comes into the delta is hidden in its group by
  * its state, and the groups of a next version and the parts of a delta are groups of their own,
@@ -350,7 +352,15 @@ const ROWS_LOGGED = 1_024;
 const NO_ROWS: readonly number[] = [];
 
 export class FrameKeys {
+  /**
+   * @param rowsLogged - The most rows of a group logged as written between two frames that draw it
+   *   (`ROWS_LOGGED`; fewer for the tests)
+   */
+  constructor(private readonly rowsLogged = ROWS_LOGGED) {}
+
   private placed: PlacedRows | null = null;
+  /** The groups whose instances are made: the writes of the others are not counted */
+  private readonly framed = new Set<RowGroupHandle>();
   private stop: Array<() => void> = [];
   /** Advances whenever another reader is followed (the counts start again) */
   private epoch = 0;
@@ -395,6 +405,7 @@ export class FrameKeys {
    * place), none makes the instances again whole
    */
   private count(group: RowGroupHandle, what: number, row = -1): void {
+    if (!this.framed.has(group)) return;
     let counts = this.writes.get(group);
     if (!counts) {
       counts = [0, 0, 0];
@@ -404,7 +415,7 @@ export class FrameKeys {
     if ((what & ROW_WRITE_VALUES) !== 0) counts[2]++;
     if ((what & (ROW_WRITE_GEOMETRY | ROW_WRITE_STYLE | ROW_WRITE_VALUES)) === 0) return;
     let rows = this.logged.get(group);
-    if (row < 0 || (rows && rows.length >= ROWS_LOGGED)) {
+    if (row < 0 || (rows && rows.length >= this.rowsLogged)) {
       counts[0]++;
       this.logged.delete(group);
       return;
@@ -427,12 +438,30 @@ export class FrameKeys {
     return rows;
   }
 
+  /** Notes that the instances of a group are made: its writes are counted from now */
+  made(group: RowGroupHandle): void {
+    this.framed.add(group);
+  }
+
+  /** Forgets a group whose instances are let go of: its writes are counted no more */
+  forget(group: RowGroupHandle): void {
+    this.framed.delete(group);
+    this.writes.delete(group);
+    this.logged.delete(group);
+  }
+
+  /** The groups whose writes are counted, or rows logged, counted for the tests */
+  get groupsKept(): number {
+    return new Set([...this.writes.keys(), ...this.logged.keys()]).size;
+  }
+
   /** Stops following the rows */
   release(): void {
     for (const stop of this.stop.splice(0)) stop();
     this.placed = null;
     this.writes.clear();
     this.logged.clear();
+    this.framed.clear();
   }
 
   private follow(placed: PlacedRows): void {
