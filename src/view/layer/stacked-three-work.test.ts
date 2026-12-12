@@ -12,6 +12,8 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { affineOf, applyBuiltInTransform } from '../../shared/math/enu-transform.js';
+import { ecefToWGS84, wgs84ToECEF } from '../../shared/math/rotation.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
@@ -130,15 +132,52 @@ function drawnOnGpu(
   const mirror = gpu ? mirrors.get(gpu) : undefined;
   if (!chunk || !gpu || !mirror) return null;
   const first = gpu.data.coordFirst[place.row - chunk.range.from];
-  let x = gpu.data.origin[0] + mirror[first * 2];
-  let y = gpu.data.origin[1] + mirror[first * 2 + 1];
-  if (set === 0) return [x, y];
-  for (const operation of movesOfSet(instance, set)) {
-    if (operation.kind !== 'translate') throw new Error(`set ${set} does not translate`);
-    x += operation.to[0] - operation.from[0];
-    y += operation.to[1] - operation.from[1];
+  const x = gpu.data.origin[0] + mirror[first * 2];
+  const y = gpu.data.origin[1] + mirror[first * 2 + 1];
+  return set === 0 ? [x, y] : composed(movesOfSet(instance, set), [x, y]);
+}
+
+/**
+ * A position moved by a chain of operations as the shader composes it: one map of the coordinates
+ * centred on the earth (`affineOf`), in float64
+ */
+function composed(
+  operations: readonly TransformOperation[],
+  [lng, lat]: number[],
+): [number, number] {
+  const at = wgs84ToECEF([lng, lat]);
+  let p = [at.x, at.y, at.z];
+  for (const operation of operations) {
+    const map = affineOf(operation, false);
+    if (!map) continue;
+    const { L, t } = map;
+    p = [0, 1, 2].map((i) => L[i * 3] * p[0] + L[i * 3 + 1] * p[1] + L[i * 3 + 2] * p[2] + t[i]);
   }
+  const [x, y] = ecefToWGS84(p[0], p[1], p[2]);
   return [x, y];
+}
+
+/** A position moved by an operation as the document writes it */
+function writtenBy(operation: TransformOperation, at: number[]): [number, number] {
+  const input = {
+    operationId: 1,
+    featureCount: 1,
+    coordinates: Float64Array.from(at),
+    valuesPerPosition: 2,
+    positionStarts: Int32Array.of(0, 1),
+    rotationDegrees: null,
+    bearingDegrees: null,
+    size: null,
+    isScaledUniformly: null,
+  };
+  const output = {
+    coordinates: new Float64Array(2),
+    rotationDegrees: null,
+    bearingDegrees: null,
+    size: null,
+  };
+  applyBuiltInTransform(operation, input as never, output as never);
+  return [output.coordinates[0], output.coordinates[1]];
 }
 
 /** Where a point is drawn (`draw.rendered`) */
@@ -195,9 +234,9 @@ function points(count: number) {
 }
 
 /**
- * Expects a point drawn at a place (the moves added in degrees: within 0.0005, as they are composed
- * on the map), and the GPU to draw it where `draw.rendered` does: within 0.0001 degrees, a tenth of
- * a pixel at the zoom of the stub, where a row left behind is a step of 0.01 away
+ * Expects a point drawn at a place (the moves added in degrees: within 0.0005), and the GPU to
+ * draw it where `draw.rendered` does: the position its chunk holds moved by the chain of its set as
+ * the shader composes it, within 1e-6 degrees (a row left behind is a step of 0.01 away)
  */
 function expectDrawnAt(
   instance: Instance,
@@ -208,10 +247,16 @@ function expectDrawnAt(
   const [x, y] = rendered(instance, id);
   expect(x, 'rendered x').toBeCloseTo(want[0], 3);
   expect(y, 'rendered y').toBeCloseTo(want[1], 3);
+  expectOnGpu(instance, id, mirrors);
+}
+
+/** Expects the GPU to draw a point where `draw.rendered` does, within 1e-6 degrees */
+function expectOnGpu(instance: Instance, id: string, mirrors: WeakMap<RowsChunk, Float32Array>) {
+  const [x, y] = rendered(instance, id);
   const gpu = drawnOnGpu(instance, id, mirrors);
   if (!gpu) throw new Error(`${id} is not drawn on the GPU`);
-  expect(Math.abs(gpu[0] - x), 'on the GPU x').toBeLessThan(1e-4);
-  expect(Math.abs(gpu[1] - y), 'on the GPU y').toBeLessThan(1e-4);
+  expect(Math.abs(gpu[0] - x), `${id} on the GPU, x`).toBeLessThan(1e-6);
+  expect(Math.abs(gpu[1] - y), `${id} on the GPU, y`).toBeLessThan(1e-6);
 }
 
 const DRAG = (n: number) => `${DRAW_PROPERTY_PREFIX}drag-${n}`;
@@ -244,14 +289,13 @@ function twoDragsWritten() {
     sketches.markBeingWritten(DRAG(n));
     settle(instance);
   }
-  const writeFirst = () => {
+  /** Writes the move of the first drag of some of its rows (all by default), in one part */
+  const writeFirst = (rows: readonly string[] = moved) => {
     store.transact(
       () => {
-        for (const id of moved) {
-          const [x, y] = at(id);
-          context.store.updateFeature(id, {
-            geometry: { type: 'Point', coordinates: [x + FIRST[0], y + FIRST[1]] },
-          });
+        for (const id of rows) {
+          const coordinates = writtenBy(move(FIRST), at(id));
+          context.store.updateFeature(id, { geometry: { type: 'Point', coordinates } });
         }
       },
       'remote',
@@ -287,6 +331,83 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
     settle(instance);
     expect(toldPerMove(instance, DRAG(3), target, 0.11, drag), 'the first gone').toBe(0);
     expectDrawnAt(instance, id, mirrors, want(0.16));
+  });
+
+  it('draws on the GPU where they are rendered the rows of a third drag the first writes in two parts', () => {
+    const { instance, ids, mirrors, writeFirst } = twoDragsWritten();
+    const { sketches } = instance.engine;
+    const target = ids.slice(500, 1_000);
+    const drag = { operationId: instance.store.newOperationId(), rows: null };
+    sketches.put({
+      id: DRAG(3),
+      edit: { kind: 'transform', target, operation: move([0, 0.01]) },
+      drag,
+    });
+    settle(instance);
+    const sample = [500, 600, 749, 750, 900, 995].map((k) => ids[k]);
+    const expectAll = () => {
+      for (const id of sample) expectOnGpu(instance, id, mirrors);
+    };
+    expect(toldPerMove(instance, DRAG(3), target, 0.01, drag), 'under both').toBe(500);
+    expectAll();
+    // The write of the first drag in two parts, split inside the overlap
+    writeFirst(ids.slice(0, 750));
+    expectAll();
+    expect(toldPerMove(instance, DRAG(3), target, 0.06, drag), 'half written').toBe(250);
+    expectAll();
+    writeFirst(ids.slice(750, 1_000));
+    expectAll();
+    expect(toldPerMove(instance, DRAG(3), target, 0.11, drag), 'all written').toBe(0);
+    expectAll();
+  });
+
+  it('draws on the GPU where they are rendered the rows of a sketch with a set an earlier one without a set writes in two parts', () => {
+    const { instance, ids, mirrors, at } = points(3_000);
+    const { sketches, context } = instance.engine;
+    const { store } = instance;
+    // A small sketch of an extension being written: below the size of a set, it holds none
+    const operationId = store.newOperationId();
+    const small = ids.slice(0, 10);
+    sketches.put({
+      id: 'small',
+      edit: { kind: 'transform', target: small, operation: move(FIRST) },
+      drag: { operationId, rows: null },
+    });
+    sketches.markBeingWritten('small');
+    settle(instance);
+    const target = ids.slice(0, 500);
+    sketches.put({ id: 'ext', edit: { kind: 'transform', target, operation: move([0, 0.01]) } });
+    settle(instance);
+    expect(
+      holders(instance).filter((each) => each === 'ext'),
+      'its set',
+    ).toEqual(['ext']);
+    const write = (rows: readonly string[]) => {
+      store.transact(
+        () => {
+          for (const id of rows) {
+            const coordinates = writtenBy(move(FIRST), at(id));
+            context.store.updateFeature(id, { geometry: { type: 'Point', coordinates } });
+          }
+        },
+        'remote',
+        { operationId },
+      );
+      settle(instance);
+    };
+    const expectAll = () => {
+      for (const id of [...small, ids[100]]) expectOnGpu(instance, id, mirrors);
+    };
+    expect(toldPerMove(instance, 'ext', target, 0.01), 'none written').toBe(10);
+    expectAll();
+    write(small.slice(0, 5));
+    expectAll();
+    expect(toldPerMove(instance, 'ext', target, 0.06), 'half written').toBe(5);
+    expectAll();
+    write(small.slice(5));
+    expectAll();
+    expect(toldPerMove(instance, 'ext', target, 0.11), 'all written').toBe(0);
+    expectAll();
   });
 
   it('tells the rows of an extension sketch over both on each move, and none once the first wrote them', () => {

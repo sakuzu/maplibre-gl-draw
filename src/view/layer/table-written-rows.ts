@@ -133,7 +133,13 @@ export class TableWrittenRows {
    */
   written(groupCache: GroupCache, row: number, what: number, fits: boolean, packed: number): void {
     if (groupCache.stateVersion < 0) return;
-    if ((groupCache.bytes[row] & ROW_STATE_MOTION_MASK) === 0) {
+    // A row drawn as written that a set moves now (the write of an earlier sketch it was stacked
+    // under arrived) takes its set as a row of a set does: with its shape, or once its chunk is built
+    // again (waiting with no set, drawn where it was until then)
+    if (
+      (groupCache.bytes[row] & ROW_STATE_MOTION_MASK) === 0 &&
+      !this.host.moves(groupCache, row)
+    ) {
       if ((what & ROW_WRITE_STATE) !== 0) this.host.rowState().writeByte(groupCache, row);
       return;
     }
