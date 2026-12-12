@@ -3,8 +3,9 @@
 
 /**
  * The sets of motion the sketches take, and the sets the drawing of the rows writes into the
- * states of their rows: a sketch of the select mode takes set 1 or 2, an extension a set of 3 to 7
- * when it names more features than are kept; the set is decided when the sketch is added
+ * states of their rows: a sketch of the select mode takes set 1 or 2 (or a free set of 3 to 7 when
+ * both are held), an extension a set of 3 to 7 when it names more features than `EXTENSION_ROWS`;
+ * the set is decided when the sketch is added
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -14,6 +15,7 @@ import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
+import { EXTENSION_ROWS } from './motion-sets.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -75,27 +77,30 @@ function writtenSet(instance: Instance, id: string): number {
 }
 
 describe('the sets of motion of the sketches', () => {
-  it('give the select mode sets 1 and 2, and a third sketch of it none', () => {
+  it('give the select mode sets 1 and 2, and a third sketch of it a free set of the extensions', () => {
     const { instance, ids, sketches } = scene(10);
     const names = ['a', 'b', 'c'].map(selectId);
     names.forEach((id, i) => {
       sketches.put({ id, edit: moveOf([ids[i]]) });
     });
-    expect(setsOf(instance, names)).toEqual([1, 2, 0]);
+    expect(setsOf(instance, names)).toEqual([1, 2, 3]);
     settle(instance);
-    expect([0, 1, 2].map((i) => writtenSet(instance, ids[i]))).toEqual([1, 2, 0]);
+    expect([0, 1, 2].map((i) => writtenSet(instance, ids[i]))).toEqual([1, 2, 3]);
   });
 
-  it('give an extension a set only when it names more features than are kept', () => {
-    const { instance, ids, sketches } = scene(1_025);
+  it('give an extension a set only when it names more features than EXTENSION_ROWS', () => {
+    const { instance, ids, sketches } = scene(EXTENSION_ROWS + 1);
     const layerIds = [instance.draw.layers.list()[0].id];
-    sketches.put({ id: 'few', edit: moveOf(ids.slice(0, 1_024)) });
+    sketches.put({ id: 'few', edit: moveOf(ids.slice(0, EXTENSION_ROWS)) });
     sketches.put({ id: 'many', edit: moveOf({ layerIds }) });
     expect(setsOf(instance, ['few', 'many'])).toEqual([0, 3]);
   });
 
   it('give a sketch added without a set none when a set is freed, and decide again when it is added again', () => {
-    const { instance, ids, sketches } = scene(10);
+    const { instance, ids, sketches } = scene(EXTENSION_ROWS + 1);
+    // The extensions hold sets 3 to 7, so that a third sketch of the select mode takes none
+    const layerIds = [instance.draw.layers.list()[0].id];
+    for (let k = 0; k < 5; k++) sketches.put({ id: `many${k}`, edit: moveOf({ layerIds }) });
     const names = ['a', 'b', 'c'].map(selectId);
     names.forEach((id, i) => {
       sketches.put({ id, edit: moveOf([ids[i]]) });

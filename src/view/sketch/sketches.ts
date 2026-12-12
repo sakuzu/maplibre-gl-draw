@@ -220,6 +220,12 @@ export interface SketchesDeps {
    * every set when left out
    */
   readonly rowMembership?: (ids: IdSet) => ((ref: number) => boolean) | null;
+  /**
+   * The number of positions the rows of references hold, counted until past `most` (`MotionSets`
+   * reads it of a few rows a sketch of an extension names); every sketch of an extension within the
+   * number of features is taken for one of few positions when left out
+   */
+  readonly positionsOf?: (refs: Int32Array, most: number) => number;
 }
 
 /**
@@ -504,7 +510,12 @@ export class Sketches {
       };
       this.#read(added, input);
       if (input.edit.kind === 'transform') {
-        added.motion = this.motionSets.take(input.id, () => added.set.count());
+        const { positionsOf, rowsOf } = this.#deps;
+        added.motion = this.motionSets.take(
+          input.id,
+          () => added.set.count(),
+          positionsOf && ((most) => positionsOf(rowsOf(added.set), most)),
+        );
       }
       this.#entries.push(added);
       this.#shifted(added);
