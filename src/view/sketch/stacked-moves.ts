@@ -85,6 +85,14 @@ export function overlapOf(
   return { overlap, rest };
 }
 
+/**
+ * Whether an earlier sketch stacks its move under a later one now: it moves rows and is being
+ * written (put again otherwise since the decision, it is not stacked)
+ */
+function stacks(entry: StackEntry): boolean {
+  return entry.sketch.edit.kind === 'transform' && entry.sketch.isBeingWritten === true;
+}
+
 /** The operation of a sketch that moves rows */
 function operationOf(entry: StackEntry): TransformOperation {
   return (entry.sketch.edit as Extract<Sketch['edit'], { kind: 'transform' }>).operation;
@@ -122,14 +130,17 @@ export class StackedMoves<E extends StackEntry> {
 
   /**
    * The earlier sketches whose moves are stacked under those of a sketch on a row: those it is
-   * stacked on that name the row and have not written it, in the order they were added
+   * stacked on that still move rows and are being written, name the row and have not written it,
+   * in the order they were added
    *
    * @param ref - The reference of the row (undefined for none read)
    */
   underOf(top: E, names: (entry: E) => boolean, ref: number | undefined): readonly E[] {
     const below = this.belowOf(top);
     if (below.length === 0) return below;
-    return below.filter((entry) => !(ref !== undefined && entry.written.has(ref)) && names(entry));
+    return below.filter(
+      (entry) => stacks(entry) && !(ref !== undefined && entry.written.has(ref)) && names(entry),
+    );
   }
 
   /** A sketch of the decisions by its ID (undefined for none) */
@@ -147,7 +158,7 @@ export class StackedMoves<E extends StackEntry> {
    */
   operationsBelow(id: string): TransformOperation[] {
     const later = this.any ? this.#entryOf(id) : undefined;
-    return later ? this.belowOf(later).map(operationOf) : [];
+    return later ? this.belowOf(later).filter(stacks).map(operationOf) : [];
   }
 
   /**
@@ -306,6 +317,8 @@ export class StackedMoves<E extends StackEntry> {
       top = holder;
       below = [extra.under];
     }
+    if (top.sketch.edit.kind !== 'transform') return null;
+    if (!below.every(stacks)) return null;
     const key = below.map(operationOf);
     const kept = this.#unders.get(set);
     if (kept && kept.key.length === key.length && kept.key.every((op, k) => op === key[k])) {
