@@ -569,6 +569,8 @@ export class Sketches {
     if (!marked || !entry.sketch.isBeingWritten) this.#forget(entry);
     entry.sketch = sketch;
     entry.alone = null;
+    // Another target: its rows drawn as written over the sketches it is stacked on are read again
+    if (entry.set !== before.set) this.stacks.keepWritten(entry, this.#stackRows);
     this.#readKinds();
     const after = this.#heldOf(entry);
     // The rows it draws changed (another set, other features left out, the rows written
