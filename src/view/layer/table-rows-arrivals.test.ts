@@ -4,9 +4,10 @@
 /**
  * The chunks of the rows of a document, written by any path, once the drawing has no work left:
  * written in one change, loaded in parts with frames between them or not, written to the Store in
- * parts with frames between them or not, and given as pages of the size of the blocks of a
- * document opened, in order or not, for a layer with or without a group. The rows of the table
- * settle into the same row groups and the same chunks drawn, whatever the path.
+ * parts with a few frames between them, none, or the drawing settled between them, and given as
+ * pages of the size of the blocks of a document opened, in order or not, for a layer with or
+ * without a group. The rows of the table settle into the same row groups and the same chunks
+ * drawn, whatever the path.
  */
 
 import { LngLatBounds } from 'maplibre-gl';
@@ -366,13 +367,26 @@ async function loadInParts(doc: Doc, frames: boolean): Promise<Settled> {
   return settledOf(instance);
 }
 
-async function storeInParts(doc: Doc, part: number, frames: boolean): Promise<Settled> {
+/**
+ * The frames drawn between the parts written and between the blocks of pages: more than the frames
+ * new rows wait for more rows of the same creation, so that each part makes a creation of its own
+ */
+const FRAMES_BETWEEN = 5;
+
+/** What is drawn between the parts: nothing, a few frames, or frames until no work is left */
+type Between = 'nothing' | 'frames' | 'settled';
+
+async function storeInParts(doc: Doc, part: number, between: Between): Promise<Settled> {
   const instance = instanceOver(doc.n);
   settle(instance);
   createParents(instance.store, doc);
   for (let from = 0; from < doc.n; from += part) {
     writeRange(instance.store, doc, from, Math.min(doc.n, from + part));
-    if (frames) instance.map.render();
+    if (between === 'frames') {
+      for (let frame = 0; frame < FRAMES_BETWEEN; frame++) instance.map.render();
+    } else if (between === 'settled') {
+      settle(instance);
+    }
   }
   settle(instance);
   return settledOf(instance);
@@ -436,7 +450,7 @@ async function pagesPath(doc: Doc, mixed: boolean): Promise<Settled> {
       'remote',
     );
     if (!ok) throw new Error('the pages were not taken');
-    instance.map.render();
+    for (let frame = 0; frame < FRAMES_BETWEEN; frame++) instance.map.render();
   }
   settle(instance);
   return settledOf(instance);
@@ -453,19 +467,27 @@ const PATHS: Path[] = [
   { name: 'loaded in parts, no frames between them', run: (doc) => loadInParts(doc, false) },
   {
     name: 'written to the Store 4,350 at a time, frames between them',
-    run: (doc) => storeInParts(doc, 4_350, true),
+    run: (doc) => storeInParts(doc, 4_350, 'frames'),
   },
   {
     name: 'written to the Store 4,350 at a time, no frames between them',
-    run: (doc) => storeInParts(doc, 4_350, false),
+    run: (doc) => storeInParts(doc, 4_350, 'nothing'),
+  },
+  {
+    name: 'written to the Store 4,350 at a time, the drawing settled between them',
+    run: (doc) => storeInParts(doc, 4_350, 'settled'),
   },
   {
     name: 'written to the Store 1,000 at a time, frames between them',
-    run: (doc) => storeInParts(doc, 1_000, true),
+    run: (doc) => storeInParts(doc, 1_000, 'frames'),
   },
   {
     name: 'written to the Store 1,000 at a time, no frames between them',
-    run: (doc) => storeInParts(doc, 1_000, false),
+    run: (doc) => storeInParts(doc, 1_000, 'nothing'),
+  },
+  {
+    name: 'written to the Store 1,000 at a time, the drawing settled between them',
+    run: (doc) => storeInParts(doc, 1_000, 'settled'),
   },
   { name: 'given as pages of blocks, in order', run: (doc) => pagesPath(doc, false) },
   { name: 'given as pages of blocks, shuffled', run: (doc) => pagesPath(doc, true) },
