@@ -222,11 +222,12 @@ for (const surface of ['terrain', 'globe'] as const) {
     it('packs as many rows in a frame after the surface changes', { timeout: 120_000 }, () => {
       const scene = measured((size) => {
         const { instance, input } = instanceOn(surface);
-        // Fixed IDs: the row groups follow the IDs, and with some IDs the rows wait at the end of
-        // the table and are cut again after it, in more frames than `settle` draws
+        // Fixed IDs: the row groups follow the IDs, so the frames to settle are the same in every
+        // run. With some IDs the rows wait at the end of the table, 30 frames, and are cut again
+        // after it: the drawing settles in up to 200 frames
         const features = shapes(size).map((feature, i) => ({ ...feature, id: `f${i}` }));
         instance.draw.features.createMany(features as never);
-        settle(instance, input);
+        settle(instance, input, 200);
         const renderer = rendererOf(instance);
         // A finer mesh of the terrain, the globe seen nearer: a new step of the surface
         const map = instance.map.map as unknown as {
@@ -261,7 +262,8 @@ for (const surface of ['terrain', 'globe'] as const) {
         const ids = instance.draw.features.createMany(gridPoints(size) as never) as unknown as {
           id: string;
         }[];
-        settle(instance, input);
+        // The rows may wait at the end of the table, 30 frames, and be cut again after it
+        settle(instance, input, 200);
         const renderer = rendererOf(instance);
         const id = typeof ids[5] === 'string' ? (ids[5] as unknown as string) : ids[5].id;
         const feature = instance.draw.features.get(id) as { geometry: GeoJSON.Point };

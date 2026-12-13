@@ -50,7 +50,7 @@ function rendererOf(instance: Instance): TableLayerRenderer {
   return renderer;
 }
 
-/** Draws frames until the drawing has no work left (throws past 30) */
+/** Draws frames until the drawing has no work left (throws past 200) */
 function settle(instance: Instance): number {
   for (let frame = 1; frame <= 200; frame++) {
     instance.map.render();
