@@ -356,14 +356,20 @@ export class SelectedRows {
       this.followed++;
       // Read without a box, and without one still: nothing changes
       if (cls === NO_BOX && area === null) continue;
+      const keeps = now !== 0 && placed.keepsShapeOf(place.group, place.row);
       // Where it was read (a group made again, a write that moved it not): nothing changes
-      if (area !== null && boxes.holds(ref, now, box[0], box[1], box[2], box[3])) continue;
+      if (
+        area !== null &&
+        boxes.holds(ref, now, box[0], box[1], box[2], box[3]) &&
+        boxes.keepsOf(ref) === keeps
+      )
+        continue;
       // The boxes of the areas made of the only area, or of a row that has one no longer (or now)
       if (ref === moving.firstAreaRef && moving.areaCount <= 1) return false;
       if ((area ?? false) !== boxes.areaOf(ref)) return false;
       boxes.remove(ref);
       if (area === null) continue;
-      boxes.add(ref, now, box[0], box[1], box[2], box[3], area);
+      boxes.add(ref, now, box[0], box[1], box[2], box[3], area, keeps);
       if (now === 0 && cls !== 0) follows.movable++;
     }
     told.refs.length = 0;
@@ -580,7 +586,9 @@ function readSelectedRows(
     const area = boxOfRead(read, box);
     if (area !== null && boxes) {
       const ref = reader.refOf(group, row);
-      boxes.add(ref, motion, box[0], box[1], box[2], box[3], area);
+      // Whether a row of a set keeps its shape: a scaling moves it by `sizeFactor`
+      const keeps = motion !== 0 && placed !== null && placed.keepsShapeOf(group, row);
+      boxes.add(ref, motion, box[0], box[1], box[2], box[3], area, keeps);
       if (motion === 0 && !(anySet && rowLocked(group, row, layerId))) movable++;
       if (area && areaCount === 0) firstAreaRef = ref;
     } else boxes?.addEmpty(reader.refOf(group, row));
@@ -747,7 +755,9 @@ interface MovingRows {
  * A reading of a selection with rows of sets of motion, the boxes of the rows of each set moved by
  * the operation of the set: the box of all of them is the box of the corners of those boxes moved
  * and of the boxes of the rows that stay, and so is the box of the areas; the box of the only area
- * of a set is its box with its corners and its center moved
+ * of a set is its box with its corners and its center moved. The rows of a set that keep their
+ * shape and the others are moved apart, each as the rows are (a scaling moves the first by
+ * `sizeFactor`, the others by the factors along the axes), so that the box holds them all
  */
 function movedSelection(
   value: ManySelection,
@@ -759,7 +769,7 @@ function movedSelection(
   const still = boxes.of(0)?.extents();
   const all = still ? { ...still.all } : newExtent();
   const areas = still ? { ...still.areas } : newExtent();
-  const widenMoved = (into: Extent, from: Extent, set: number): void => {
+  const widenMoved = (into: Extent, from: Extent, set: number, keeps: boolean): void => {
     const operation = operations[set] ?? null;
     if (!Number.isFinite(from.minX)) return;
     if (!operation) {
@@ -767,14 +777,19 @@ function movedSelection(
       return;
     }
     const { minX, minY, maxX, maxY } = from;
-    const at = movedCorners(operation, minX, minY, maxX, maxY, unders[set]);
+    const at = movedCorners(operation, minX, minY, maxX, maxY, unders[set], keeps);
     for (let i = 0; i < 8; i += 2) widen(into, at[i], at[i + 1], at[i], at[i + 1]);
   };
   for (let set = 1; set <= MOTION_SETS; set++) {
     const extents = boxes.of(set)?.extents();
     if (!extents) continue;
-    widenMoved(all, extents.all, set);
-    widenMoved(areas, extents.areas, set);
+    for (const [of, keeps] of [
+      [extents.shaped, false],
+      [extents.kept, true],
+    ] as const) {
+      widenMoved(all, of.all, set, keeps);
+      widenMoved(areas, of.areas, set, keeps);
+    }
   }
   let areaBbox = moving.areaCount > 1 ? boxOfExtent(areas) : value.areaBbox;
   const only = moving.areaCount === 1 ? operations[moving.firstAreaSet] : null;
@@ -783,7 +798,8 @@ function movedSelection(
     // is its position)
     const { topLeft, topRight, bottomRight, bottomLeft, center } = value.areaBbox;
     const points = [topLeft, topRight, bottomRight, bottomLeft, center];
-    const at = movedFive(only, points, unders[moving.firstAreaSet]);
+    const keeps = boxes.keepsOf(moving.firstAreaRef);
+    const at = movedFive(only, points, unders[moving.firstAreaSet], keeps);
     areaBbox = {
       topLeft: [at[0], at[1]],
       topRight: [at[2], at[3]],

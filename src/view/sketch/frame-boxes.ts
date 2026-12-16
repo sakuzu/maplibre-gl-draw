@@ -5,30 +5,39 @@
  * The boxes the frames of a selection of a few features are drawn from, with the sketches
  *
  * A feature a `transform` sketch moves is framed by the box of the feature as the document holds
- * it (`computeBoundingBox`: the box of its positions, the turned box of an image, the box a custom
- * type gives), its four corners and its center moved by the operation of that sketch with the
- * built-in computation, those of the earlier sketches being written stacked under it first, and
- * as the positions of a feature that keeps its shape for one that does (`movedFeatures`): a quad
- * that leans as the feature turns, as the frames of the rows of a selection of many features lean
- * in their program (`ui/bulk-frames-motion.ts`). The box under the move is that of the feature
- * with the patch and the vertices placed of the other sketches applied, as it is drawn before the
+ * it (`computeBoundingBox`: the box of its positions, the box of a circle, the box a custom type
+ * gives), its four corners and its center moved by the operation of that sketch with the built-in
+ * computation, those of the earlier sketches being written stacked under it first, and as the
+ * positions of a feature that keeps its shape for one that does (`movedFeatures`): a quad that
+ * leans as the feature turns, as the frames of the rows of a selection of many features lean in
+ * their program (`ui/bulk-frames-motion.ts`). The box under the move is that of the feature with
+ * the patch and the vertices placed of the other sketches applied, as it is drawn before the
  * move. The work of a move is the five points of each feature, whatever the number of its
  * positions: the box of a feature of a built-in type is read once for the object of the feature
  * (its box does not depend on the camera), and that of a custom type, read from the screen, at
  * each reading. Every feature of one sketch, with the same sketches under it, is moved in one
  * computation.
  *
+ * A feature of one position whose box is made from its fields (an image, turned by its field of
+ * angle and sized by its field of size in the pixels of its latitude; a point of a custom type that
+ * gives its box) is framed by the box of the feature moved as the write moves it: its position and
+ * its fields (the angle turned, the size times `sizeFactor`), its box made again from them, as it
+ * is drawn and once written. That is one position per feature too.
+ *
  * When none of those operations turns (moves and scalings alone, `operationsTurn`, read once for
  * the operations of a sketch, not for each feature), the frame of a feature whose box is level (an
- * area, a line, a point, a circle) is the level box around its corners and its center moved, as is
- * the box of several features: the box written after them is level, where the corners moved lean
- * and bend a little on the globe. A box that leans by a field of angle (an image, a custom type
- * with an outline) keeps its corners moved, as under a rotation.
+ * area, a line, a point, a circle) is the level box around its corners and its center moved: the
+ * box written after it is level, where the corners moved lean and bend a little on the globe. The
+ * box of several features is then the level box around their frames, as the box written after
+ * them is that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not
+ * by the factors along the axes, so it does not lie where the box of all of them moved would put
+ * it). When one of them turns, the box of several features the same sketches move is the box of
+ * their boxes under the move, its corners and its center moved as theirs are: a quad that leans as
+ * they turn, which holds them all as they turn together.
  *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
- * the feature given, as it is drawn. The box of several features is, when the same sketches move
- * every one of them, the box of their boxes under the move, its corners and its center moved as
- * theirs are; otherwise the box of the corners of their frames.
+ * the feature given, as it is drawn; the box of several features not all moved by the same
+ * sketches is the box of the corners of their frames.
  *
  * @internal
  */
@@ -67,9 +76,16 @@ export interface FrameBoxes {
   boxOf(feature: Feature): BoundingBoxCoords | null;
   /**
    * The box of several features: their boxes under the move with the corners moved, when the same
-   * sketches move every one of them, else the box of the corners of their frames (null for none)
+   * sketches move every one of them and turn them, else the box of the corners of their frames
+   * (null for none)
    */
   wholeOf(features: readonly Feature[]): BoundingBoxCoords | null;
+  /**
+   * Whether the box of some features (`wholeOf`) is turned by the sketches that move them: the box
+   * of one feature a sketch that turns moves, or of several the same such sketches move. It leans
+   * until their write is done, so a resize, which reads a level box, does not start from it
+   */
+  wholeTurns(features: readonly Feature[]): boolean;
 }
 
 /**
@@ -120,6 +136,7 @@ const NONE: FrameBoxes = Object.freeze({
   movedAlone: () => false,
   boxOf: () => null,
   wholeOf: () => null,
+  wholeTurns: () => false,
 });
 
 /** The five points of a box, longitude and latitude one after the other */
@@ -190,6 +207,21 @@ function sameChain(a: Chain, b: Chain): boolean {
   return a.length === b.length && a.every((operation, i) => operation === b[i]);
 }
 
+/**
+ * Whether the box of a feature is made from one position and its fields, so that it is made again
+ * from the feature moved: an image, a point of a type with a field of angle, or of a custom type
+ * that gives its box
+ */
+function boxFromFields(
+  feature: Feature,
+  fieldsOf: FieldsResolver,
+  extensions: SelectionExtensionRegistry | undefined,
+): boolean {
+  if (feature.geometry?.type !== 'Point') return false;
+  if (extensions?.getBoundingBoxCalculator(feature.type)) return true;
+  return fieldsOf(feature.type, feature.id).rotation !== undefined;
+}
+
 /** The box of the corners of some boxes (null for none) */
 function cornersBox(boxes: Iterable<BoundingBoxCoords | null>): BoundingBoxCoords | null {
   let minX = Number.POSITIVE_INFINITY;
@@ -256,6 +288,7 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         features: Feature[];
         unders: BoundingBoxCoords[];
         alone: boolean[];
+        rebuilt: (BoundingBoxCoords | null)[];
       }[]
     >();
     if (!sketches.empty) {
@@ -282,26 +315,52 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         let group = list.find((each) => sameChain(each.chain, chain));
         if (!group) {
           // Whether the operations turn, once for the operations, not for each feature
-          group = { chain, turns: operationsTurn(chain), features: [], unders: [], alone: [] };
+          group = {
+            chain,
+            turns: operationsTurn(chain),
+            features: [],
+            unders: [],
+            alone: [],
+            rebuilt: [],
+          };
           list.push(group);
         }
         group.features.push(feature);
         group.unders.push(under);
         group.alone.push(below === feature);
+        // The box of a feature made from one position and its fields: made again from it moved
+        group.rebuilt.push(
+          boxFromFields(feature, fieldsOf, extensions)
+            ? computeBoundingBox(drawnFeature(feature, edit, fieldsOf, deps.counts), extensions)
+            : null,
+        );
       }
     }
     for (const list of groups.values()) {
-      for (const { chain, turns, features: members, unders, alone } of list) {
+      for (const { chain, turns, features: members, unders, alone, rebuilt } of list) {
         const uniform = Uint8Array.from(members, (feature) =>
           fieldsOf(feature.type, feature.id).uniform ? 1 : 0,
         );
         const at = moveBoxes(chain, unders, uniform.includes(1) ? uniform : null);
         members.forEach((feature, i) => {
-          const box = turns || !isLevel(unders[i]) ? at[i] : levelAround(at[i]);
+          const box = rebuilt[i] ?? (turns || !isLevel(unders[i]) ? at[i] : levelAround(at[i]));
           moved.set(feature.id, { under: unders[i], chain, turns, box, alone: alone[i] });
         });
       }
     }
+    /**
+     * The move of the first of several features, when the same sketches move every one of them and
+     * turn them (null otherwise)
+     */
+    const turnedTogether = (list: readonly Feature[]): Moved | null => {
+      const first = moved.get(list[0].id);
+      if (!first?.turns) return null;
+      for (const feature of list) {
+        const each = moved.get(feature.id);
+        if (each === undefined || !sameChain(each.chain, first.chain)) return null;
+      }
+      return first;
+    };
     return {
       movedOf: (id) => moved.get(id)?.box ?? null,
       movedAlone: (id) => moved.get(id)?.alone === true,
@@ -309,19 +368,16 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
       wholeOf: (list) => {
         if (list.length === 0) return null;
         if (list.length === 1) return moved.get(list[0].id)?.box ?? boxOf(list[0]);
-        const first = moved.get(list[0].id);
-        const together =
-          first !== undefined &&
-          list.every((feature) => {
-            const each = moved.get(feature.id);
-            return each !== undefined && sameChain(each.chain, first.chain);
-          });
-        if (!together)
+        const first = turnedTogether(list);
+        if (!first)
           return cornersBox(list.map((feature) => moved.get(feature.id)?.box ?? boxOf(feature)));
         const under = cornersBox(list.map((feature) => (moved.get(feature.id) as Moved).under));
         if (!under) return null;
-        const box = moveBoxes(first.chain, [under], null)[0];
-        return first.turns ? box : levelAround(box);
+        return moveBoxes(first.chain, [under], null)[0];
+      },
+      wholeTurns: (list) => {
+        if (list.length === 1) return moved.get(list[0].id)?.turns === true;
+        return list.length > 1 && turnedTogether(list) !== null;
       },
     };
   };

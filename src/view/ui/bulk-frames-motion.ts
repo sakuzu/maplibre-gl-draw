@@ -79,8 +79,14 @@ function fiveStarts(): Int32Array {
   return new Int32Array([0, 1, 2, 3, 4, 5]);
 }
 
+/** Five features of one position each that keep their shape (made per call: a move reads it) */
+function fiveKept(): Uint8Array {
+  return new Uint8Array(5).fill(1);
+}
+
 /**
- * Five points moved by an operation with the built-in computation, one pair after the other
+ * Five points moved by an operation with the built-in computation, one pair after the other (as
+ * those of a feature that keeps its shape when `keeps`: a scaling moves them by `sizeFactor`)
  *
  * @internal
  */
@@ -88,8 +94,9 @@ export function movedFive(
   operation: TransformOperation,
   points: readonly (readonly number[])[],
   under: readonly TransformOperation[] = NO_UNDER,
+  keeps = false,
 ): Float64Array {
-  return movedThrough(operation, under, new Float64Array(points.flat()));
+  return movedThrough(operation, under, new Float64Array(points.flat()), keeps);
 }
 
 /** Five points moved by the operations under an operation, in order, then by the operation */
@@ -97,16 +104,21 @@ function movedThrough(
   operation: TransformOperation,
   under: readonly TransformOperation[],
   positions: Float64Array,
+  keeps: boolean,
 ): Float64Array {
   let moved = positions;
-  for (const each of under) moved = movedFeatures(each, moved, fiveStarts(), null);
-  return movedFeatures(operation, moved, fiveStarts(), null);
+  for (const each of under) {
+    moved = movedFeatures(each, moved, fiveStarts(), keeps ? fiveKept() : null);
+  }
+  return movedFeatures(operation, moved, fiveStarts(), keeps ? fiveKept() : null);
 }
 
 /**
  * The corners and the center of a box moved by an operation with the built-in computation: top
  * left, top right, bottom right, bottom left and the center, one pair after the other (moved by
- * the operations `under` it first, in order, for a set with moves stacked under its operation)
+ * the operations `under` it first, in order, for a set with moves stacked under its operation), as
+ * the positions of a feature that keeps its shape when `keeps` (a scaling moves them by
+ * `sizeFactor`)
  *
  * @internal
  */
@@ -117,6 +129,7 @@ export function movedCorners(
   east: number,
   north: number,
   under: readonly TransformOperation[] = NO_UNDER,
+  keeps = false,
 ): Float64Array {
   const positions = new Float64Array([
     west,
@@ -130,7 +143,7 @@ export function movedCorners(
     (west + east) / 2,
     (south + north) / 2,
   ]);
-  return movedThrough(operation, under, positions);
+  return movedThrough(operation, under, positions, keeps);
 }
 
 /** The rows of a group moved by one sketch without a set: their corners and centers, one by one */

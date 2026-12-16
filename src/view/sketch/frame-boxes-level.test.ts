@@ -7,11 +7,13 @@
  * the features lie, so that the corners of their boxes moved make a quad that slants. The frame of
  * an area is the level box around its corners and its center moved, as the box of the area once
  * written is level, and so is the box of all of them; the turned box of an image, which leans by
- * its field of angle, keeps its corners moved. Under a rotation, the frames are the quads of the
- * corners moved, whatever their type.
+ * its field of angle, is made again from the image moved (its position moved as one that keeps
+ * its shape, its size times `sizeFactor`), as it is written. Under a rotation, the frames of the
+ * areas are the quads of the corners moved.
  */
 
 import { describe, expect, it } from 'vitest';
+import { drawPropertyKey } from '../../shared/properties.js';
 import type { Feature, TransformOperation } from '../../store/types.js';
 import { builtInFields } from '../../test-utils.js';
 import { type BoundingBoxCoords, computeBoundingBox } from '../ui/selection-ui/index.js';
@@ -157,10 +159,22 @@ describe('the boxes of the frames of features moved by a sketch that does not tu
     expect(level(frames.wholeOf([AREA, IMAGE]))).toBe(true);
   });
 
-  it('frame a turned image by the corners of its turned box moved, as it keeps its shape', () => {
+  it('frame a turned image by the box of the image written, as it keeps its shape', () => {
     const image = computeBoundingBox(IMAGE) as BoundingBoxCoords;
     expect(level(image)).toBe(false);
-    expectNear(pointsOf(framesUnder(SCALING).boxOf(IMAGE)), moved(SCALING, image, true));
+    // The image written: its position moved as one that keeps its shape, its size times
+    // `sizeFactor`
+    const at = (IMAGE.geometry as GeoJSON.Point).coordinates;
+    const position = moved(SCALING, { ...boxOfPoints([...at, ...at, ...at, ...at, ...at]) }, true);
+    const properties = { ...IMAGE.properties, [drawPropertyKey('scale')]: 1.2 };
+    const written = {
+      ...IMAGE,
+      geometry: { type: 'Point', coordinates: position.slice(0, 2) },
+      properties,
+    } as Feature;
+    const frame = framesUnder(SCALING).boxOf(IMAGE);
+    expect(level(frame)).toBe(false);
+    expectNear(pointsOf(frame), pointsOf(computeBoundingBox(written)));
   });
 
   it('frame an area by its corners moved when an operation under the top one turns', () => {

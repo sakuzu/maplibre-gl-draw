@@ -87,6 +87,7 @@ export class SelectionUIRenderer {
       movedAlone: () => false,
       boxOf: (feature) => computeBoundingBox(feature, this.#extensions),
       wholeOf: (features) => computeCombinedBoundingBox([...features], this.#extensions),
+      wholeTurns: () => false,
     };
   }
 

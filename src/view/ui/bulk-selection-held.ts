@@ -15,7 +15,9 @@
  * the boxes of its block and of its block of blocks made again, and the box of the class is that of
  * its blocks of blocks. The work of a row that leaves or comes is that of a block and of a block of
  * blocks, whatever the number of the rows read, and the box is that of the rows as they are, to
- * the bit: it is not left wider than the rows where rows left.
+ * the bit: it is not left wider than the rows where rows left. The boxes of the rows that keep their
+ * shape (a scaling moves them by `sizeFactor`) are kept apart from those of the others, so that
+ * each can be moved as its rows are.
  *
  * @internal
  */
@@ -32,6 +34,17 @@ export interface Extent {
 export interface SetExtents {
   readonly all: Extent;
   readonly areas: Extent;
+}
+
+/**
+ * The extents of the rows of a class: of all of them, and of those that keep their shape and of
+ * the others apart
+ */
+export interface ClassExtents extends SetExtents {
+  /** Of the rows that do not keep their shape */
+  readonly shaped: SetExtents;
+  /** Of the rows that keep their shape */
+  readonly kept: SetExtents;
 }
 
 /** An extent of nothing */
@@ -55,8 +68,14 @@ export function widen(extent: Extent, x0: number, y0: number, x1: number, y1: nu
 /** The slots of a block, and the blocks of a block of blocks */
 const BLOCK_SHIFT = 6;
 const BLOCK = 1 << BLOCK_SHIFT;
-/** The floats of the boxes of a block: all of its rows, then those with an area */
-const FLOATS = 8;
+/**
+ * The floats of the boxes of a block: all of its rows that do not keep their shape, those of them
+ * with an area, then all of its rows that keep their shape, those of them with an area
+ */
+const FLOATS = 16;
+/** The bits of the kind of a slot: whether its row has an area, and whether it keeps its shape */
+const AREA = 1;
+const KEEPS = 2;
 
 /** Writes the box of nothing to the floats of a block at an offset */
 function clear(out: Float64Array, at: number): void {
@@ -72,6 +91,11 @@ function widenAt(out: Float64Array, at: number, boxes: Float64Array, from: numbe
   out[at + 1] = Math.min(out[at + 1], boxes[from + 1]);
   out[at + 2] = Math.max(out[at + 2], boxes[from + 2]);
   out[at + 3] = Math.max(out[at + 3], boxes[from + 3]);
+}
+
+/** Widens an extent by the box at an offset of some floats (`[minX, minY, maxX, maxY]`) */
+function widenFrom(extent: Extent, floats: ArrayLike<number>, at: number): void {
+  widen(extent, floats[at], floats[at + 1], floats[at + 2], floats[at + 3]);
 }
 
 /** An array of floats at least `size` long, the floats of `from` kept */
@@ -98,18 +122,24 @@ function grownBytes(from: Uint8Array<ArrayBuffer>, size: number): Uint8Array<Arr
 export class RowBoxes {
   /** The boxes of the slots, `[minX, minY, maxX, maxY]` each */
   #boxes = new Float64Array(4 * BLOCK);
-  /** Whether the row of each slot has an area, and whether it left */
-  #areas = new Uint8Array(BLOCK);
+  /** The kind of the row of each slot (`AREA`, `KEEPS`), and whether it left */
+  #kinds = new Uint8Array(BLOCK);
   #left = new Uint8Array(BLOCK);
   #count = 0;
   #live = 0;
   /** The boxes of the blocks and of the blocks of blocks (none before a row first leaves) */
   #blocks: Float64Array<ArrayBuffer> | null = null;
   #tops: Float64Array<ArrayBuffer> | null = null;
-  /** The extents of the slots while no row left (the blocks are not made then) */
-  readonly #running: SetExtents = { all: newExtent(), areas: newExtent() };
+  /**
+   * The extents of the slots while no row left (the blocks are not made then): of the rows that do
+   * not keep their shape, then of those that do
+   */
+  readonly #running: readonly [SetExtents, SetExtents] = [
+    { all: newExtent(), areas: newExtent() },
+    { all: newExtent(), areas: newExtent() },
+  ];
   /** The extents of the rows as they are (null until they are asked again) */
-  #extents: SetExtents | null = null;
+  #extents: ClassExtents | null = null;
 
   /** The number of the rows in it */
   get size(): number {
@@ -124,13 +154,14 @@ export class RowBoxes {
   /**
    * Puts in the box of a row
    *
+   * @param keeps - Whether the row keeps its shape when it is scaled
    * @returns Its slot
    */
-  add(x0: number, y0: number, x1: number, y1: number, area: boolean): number {
+  add(x0: number, y0: number, x1: number, y1: number, area: boolean, keeps = false): number {
     const at = this.#count++;
     if (at * 4 === this.#boxes.length) {
       this.#boxes = grown(this.#boxes, this.#boxes.length * 2);
-      this.#areas = grownBytes(this.#areas, this.#areas.length * 2);
+      this.#kinds = grownBytes(this.#kinds, this.#kinds.length * 2);
       this.#left = grownBytes(this.#left, this.#left.length * 2);
     }
     const boxes = this.#boxes;
@@ -138,12 +169,13 @@ export class RowBoxes {
     boxes[at * 4 + 1] = y0;
     boxes[at * 4 + 2] = x1;
     boxes[at * 4 + 3] = y1;
-    this.#areas[at] = area ? 1 : 0;
+    this.#kinds[at] = (area ? AREA : 0) | (keeps ? KEEPS : 0);
     this.#live++;
     this.#extents = null;
     if (!this.#blocks) {
-      widen(this.#running.all, x0, y0, x1, y1);
-      if (area) widen(this.#running.areas, x0, y0, x1, y1);
+      const running = this.#running[keeps ? 1 : 0];
+      widen(running.all, x0, y0, x1, y1);
+      if (area) widen(running.areas, x0, y0, x1, y1);
       return at;
     }
     this.#remakeAround(at);
@@ -159,7 +191,12 @@ export class RowBoxes {
 
   /** Whether the row of a slot has an area */
   areaAt(at: number): boolean {
-    return this.#areas[at] === 1;
+    return (this.#kinds[at] & AREA) !== 0;
+  }
+
+  /** Whether the row of a slot keeps its shape */
+  keepsAt(at: number): boolean {
+    return (this.#kinds[at] & KEEPS) !== 0;
   }
 
   /** Takes the box of the row of a slot out */
@@ -173,21 +210,31 @@ export class RowBoxes {
   }
 
   /** The extents of the rows as they are */
-  extents(): SetExtents {
+  extents(): ClassExtents {
     if (this.#extents) return this.#extents;
     const tops = this.#tops;
+    let shaped: SetExtents;
+    let kept: SetExtents;
     if (!tops) {
-      this.#extents = { all: { ...this.#running.all }, areas: { ...this.#running.areas } };
-      return this.#extents;
+      const [s, k] = this.#running;
+      shaped = { all: { ...s.all }, areas: { ...s.areas } };
+      kept = { all: { ...k.all }, areas: { ...k.areas } };
+    } else {
+      shaped = { all: newExtent(), areas: newExtent() };
+      kept = { all: newExtent(), areas: newExtent() };
+      const used = Math.ceil(Math.ceil(this.#count / BLOCK) / BLOCK) * FLOATS;
+      for (let at = 0; at < used; at += FLOATS) {
+        widenFrom(shaped.all, tops, at);
+        widenFrom(shaped.areas, tops, at + 4);
+        widenFrom(kept.all, tops, at + 8);
+        widenFrom(kept.areas, tops, at + 12);
+      }
     }
-    const all = newExtent();
-    const areas = newExtent();
-    const used = Math.ceil(Math.ceil(this.#count / BLOCK) / BLOCK) * FLOATS;
-    for (let at = 0; at < used; at += FLOATS) {
-      widen(all, tops[at], tops[at + 1], tops[at + 2], tops[at + 3]);
-      widen(areas, tops[at + 4], tops[at + 5], tops[at + 6], tops[at + 7]);
-    }
-    this.#extents = { all, areas };
+    const all = { ...shaped.all };
+    const areas = { ...shaped.areas };
+    widen(all, kept.all.minX, kept.all.minY, kept.all.maxX, kept.all.maxY);
+    widen(areas, kept.areas.minX, kept.areas.minY, kept.areas.maxX, kept.areas.maxY);
+    this.#extents = { all, areas, shaped, kept };
     return this.#extents;
   }
 
@@ -220,8 +267,10 @@ export class RowBoxes {
     const boxes = this.#boxes;
     for (let i = block * BLOCK; i < end; i++) {
       if (this.#left[i]) continue;
-      widenAt(out, at, boxes, i * 4);
-      if (this.#areas[i]) widenAt(out, at + 4, boxes, i * 4);
+      const kind = this.#kinds[i];
+      const from = kind & KEEPS ? at + 8 : at;
+      widenAt(out, from, boxes, i * 4);
+      if (kind & AREA) widenAt(out, from + 4, boxes, i * 4);
     }
   }
 
@@ -233,8 +282,7 @@ export class RowBoxes {
     clear(out, at);
     const end = Math.min((top + 1) * BLOCK, Math.ceil(this.#count / BLOCK));
     for (let b = top * BLOCK; b < end; b++) {
-      widenAt(out, at, blocks, b * FLOATS);
-      widenAt(out, at + 4, blocks, b * FLOATS + 4);
+      for (let k = 0; k < FLOATS; k += 4) widenAt(out, at + k, blocks, b * FLOATS + k);
     }
   }
 }
@@ -287,7 +335,7 @@ export class ReadBoxes {
     return slots;
   }
 
-  /** Puts in the box of the row of a reference, in a class */
+  /** Puts in the box of the row of a reference, in a class (`keeps`: whether it keeps its shape) */
   add(
     ref: number,
     cls: number,
@@ -296,13 +344,14 @@ export class ReadBoxes {
     x1: number,
     y1: number,
     area: boolean,
+    keeps = false,
   ): void {
     let boxes = this.#classes[cls];
     if (!boxes) {
       boxes = new RowBoxes();
       this.#classes[cls] = boxes;
     }
-    const at = boxes.add(x0, y0, x1, y1, area);
+    const at = boxes.add(x0, y0, x1, y1, area, keeps);
     this.#indexOf(ref)[ref] = 1 + ((at << CLASS_BITS) | cls);
   }
 
@@ -342,6 +391,13 @@ export class ReadBoxes {
     const kept = ref < this.#index.length ? this.#index[ref] : 0;
     if (kept <= 0) return false;
     return this.#classes[(kept - 1) & (CLASSES - 1)]?.areaAt((kept - 1) >>> CLASS_BITS) === true;
+  }
+
+  /** Whether the row of a reference whose box is kept keeps its shape (false for none kept) */
+  keepsOf(ref: number): boolean {
+    const kept = ref < this.#index.length ? this.#index[ref] : 0;
+    if (kept <= 0) return false;
+    return this.#classes[(kept - 1) & (CLASSES - 1)]?.keepsAt((kept - 1) >>> CLASS_BITS) === true;
   }
 
   /** Whether the box of the row of a reference is kept in a class as the box given */
