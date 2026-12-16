@@ -98,55 +98,66 @@ export function motionSlotOf(set: number, keepsShape: boolean): number {
 }
 
 /**
- * The shift of the sets a dashed or dotted row reads the motion of in `u_motion_sets` (bit `8 + s`
- * for set s): the drawing of the layers reads the motion of a set for its dashed rows while the
- * bound of the slide of their patterns is within half their shortest dash or gap
- * (`row-motion-dash.ts`, `table-motion.ts`). A row that keeps its shape (a Circle) is not counted
- * as one: the pattern of its outline does not slide
+ * The shift of the sets a dashed or dotted row reads the motion of in the first number of
+ * `u_motion_sets` (bit `8 + s` for set s): the drawing of the layers reads the motion of a set for
+ * its dashed rows while the bound of the slide of their patterns is within half their shortest
+ * dash or gap (`row-motion-dash.ts`, `table-motion.ts`). A row that keeps its shape (a Circle) is
+ * not counted as one: the pattern of its outline does not slide
  *
  * @internal
  */
 export const MOTION_DASHED_SHIFT = 8;
 
 /**
- * The shift of the sets a row that keeps its shape reads the motion of in `u_motion_sets` (bit
- * `16 + s` for set s): the drawing of the layers reads the motion of a set for its Circles while
- * their rings, placed about their centers moved, are drawn within a pixel of the rings the write
- * draws (`row-motion-ring.ts`, `table-motion.ts`)
+ * The shift of the sets a row that keeps its shape reads the motion of in the first number of
+ * `u_motion_sets` (bit `16 + s` for set s): the drawing of the layers reads the motion of a set for
+ * its Circles while their rings, placed about their centers moved, are drawn within a pixel of the
+ * rings the write draws (`row-motion-ring.ts`, `table-motion.ts`)
  *
  * @internal
  */
 export const MOTION_SHAPES_SHIFT = 16;
 
 /**
- * The GLSL of the motions: `rowMotionOffset(state, offset)` moves the offset of a position of a
- * row from the origin of its chunk by the motion of the set of the row, when the bit of the set
- * is in `u_motion_sets` (it gives the offset as it is otherwise). A moved position is from the
- * center of the camera: it sets `g_origin_shift_on` to 0, so that the projection of
+ * The bits of each class of rows that does not keep its shape in the second number of
+ * `u_motion_sets` (bit `8 c + s` for set s, class c: 0 a point, 1 a line, 2 a polygon): the
+ * drawing of the layers reads the motion of a set for a class of rows on the surface of the map
+ * where it draws it within a pixel of the rows as drawn (`table-motion-reads.ts`)
+ *
+ * @internal
+ */
+export const MOTION_CLASS_BITS = 8;
+
+/**
+ * The GLSL of the motions: `rowMotionOffset(state, offset)` moves the offset of a position of a row
+ * from the origin of its chunk by the motion of the set of the row, when the bit of the set is in
+ * the first number of `u_motion_sets` (it gives the offset as it is otherwise). A moved position is
+ * from the center of the camera: it sets `g_origin_shift_on` to 0, so that the projection of
  * {@link ROW_MOTION_PROJECT_GLSL} takes it from there without adding the shift of the origin
- * (`u_origin_shift`, which may be as large as the move, and would cost its float32 step), and
- * every position the vertex projects after it must be moved the same way (they are all of one
- * row).
+ * (`u_origin_shift`, which may be as large as the move, and would cost its float32 step), and every
+ * position the vertex projects after it must be moved the same way (they are all of one row).
  * `rowMotionState(row)` reads the state of the row of the vertex once, into `g_motion_state`, for
  * the positions read after it. `rowMotionCircle(center)` gives the center of the Circle of the row
- * (an offset from the origin of its chunk), for a row that has one. `rowMotionReads(dashed)` then
+ * (an offset from the origin of its chunk), for a row that has one. `rowMotionReads(class, dashed)`
  * takes the set off that state when the drawing does not read the motion of the set for a row like
- * it (a row that keeps its shape, a dashed or dotted row that does not: the drawing packs such a row
- * as it is drawn), and reads what is the same for every
- * position of the row: the factor of the lengths along it (`g_motion_length`: the dashes of a
- * dashed or dotted row are cut from the lengths of its line before each segment as the chunk holds
- * them, which a uniform scaling multiplies), and for a Circle its center moved. A position of a
- * Circle moved is then its center moved plus its offset from its center, not turned, times
- * `sizeFactor` along both and, along the east, the ratio of the cosines of the latitudes of the
- * center before and after the move (the Mercator scales of the two latitudes): the write draws the
- * ring again from the north about the center it moves, with the radius times `sizeFactor`. Include
- * it after `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and `ROW_STATE_MOTION_GLSL`.
+ * it (a row that keeps its shape; else a point, a line or a polygon, and a dashed or dotted row
+ * that does not keep its shape: the drawing packs such a row as it is drawn), and reads what is the
+ * same for every position of the row: the factor of the lengths along it (`g_motion_length`: the
+ * dashes of a dashed or dotted row are cut from the lengths of its line before each segment as the
+ * chunk holds them, which a uniform scaling multiplies), and for a Circle its center moved. A
+ * position of a Circle moved is then its center moved plus its offset from its center, not turned,
+ * times `sizeFactor` along both and, along the east, the ratio of the cosines of the latitudes of
+ * the center before and after the move (the Mercator scales of the two latitudes): the write draws
+ * the ring again from the north about the center it moves, with the radius times `sizeFactor`.
+ * Include it after `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and `ROW_STATE_MOTION_GLSL`.
  *
  * The uniforms, slot k of set s being `2 (s − 1)`, plus 1 for a row that keeps its shape:
  *
- * - `u_motion_sets`: bit s, the drawing reads the motion of set s; bit `8 + s`
- *   ({@link MOTION_DASHED_SHIFT}), a dashed or dotted row that does not keep its shape reads it
- *   too; bit `16 + s` ({@link MOTION_SHAPES_SHIFT}), a row that keeps its shape reads it too
+ * - `u_motion_sets`: in its first number, bit s, the drawing reads the motion of set s for some
+ *   row; bit `8 + s` ({@link MOTION_DASHED_SHIFT}), a dashed or dotted row that does not keep its
+ *   shape reads it too; bit `16 + s` ({@link MOTION_SHAPES_SHIFT}), a row that keeps its shape
+ *   reads it. In its second, bit `8 c + s` ({@link MOTION_CLASS_BITS}), a row of class c that
+ *   does not keep its shape reads it (0 a point, 1 a line, 2 a polygon)
  * - `u_motion_rows[3k + i]`: the row i of the matrix, and in w the values A and B of S
  *   (`(N_S + h_S) sin φ_S`, `(N_S + h_S) cos φ_S`) in the first two, and the factor of the lengths
  *   along a row in the third (`lengthFactorOf`)
@@ -157,7 +168,7 @@ export const MOTION_SHAPES_SHIFT = 16;
  * @internal
  */
 export const ROW_MOTION_GLSL = `
-uniform int u_motion_sets;
+uniform ivec2 u_motion_sets;
 uniform vec4 u_motion_rows[${MOTION_SLOTS * 3}];
 uniform vec4 u_motion_offsets[${MOTION_SLOTS}];
 uniform vec4 u_motion_from[${MOTION_SLOTS}];
@@ -195,6 +206,13 @@ float rowAtan(float x) {
         return x * (1.0 - x2 * (1.0 / 3.0 - x2 * (0.2 - x2 * (1.0 / 7.0 - x2 / 9.0))));
     }
     return atan(x);
+}
+
+// The angle of a direction (y, x) as rowAtan of y / x while x is positive (within a quarter turn),
+// else the arctangent of both (a position moved more than a quarter turn from S along the longitude
+// or the latitude, which y / x would take to the opposite side)
+float rowAngle(float y, float x) {
+    return x > 0.0 ? rowAtan(y / x) : atan(y, x);
 }
 
 // The change of sin φ, of cos φ and of N, and N after it, when the latitude moves by delta (rad)
@@ -237,7 +255,7 @@ vec2 rowMotionMove(int k, vec2 offset) {
     float capA = r0.w;
     float capB = r1.w;
     float bp = capB + w.x;
-    float dLon = rowAtan(w.y / bp);
+    float dLon = rowAngle(w.y, bp);
     float p = sqrt(bp * bp + w.y * w.y);
     float dp = (w.x * (2.0 * capB + w.x) + w.y * w.y) / (p + capB);
     float dT = 0.0;
@@ -246,7 +264,7 @@ vec2 rowMotionMove(int k, vec2 offset) {
         float zt = w.z + dT;
         float num = zt * capB - capA * dp;
         float den = capB * (capB + dp) + capA * (capA + zt);
-        delta = rowAtan(num / den);
+        delta = rowAngle(num, den);
         if (i + 1 < ${LATITUDE_STEPS}) {
             vec4 s = rowMotionStep(atS, delta);
             dT = MOTION_E2 * (s.w * s.x + s.z * atS.x);
@@ -283,14 +301,18 @@ void rowMotionCircle(vec2 center) {
 }
 
 // Takes the set off the state of the row of the vertex when the drawing does not read the motion
-// of its set for a row like it (a row that keeps its shape, a dashed or dotted row that does not),
-// and reads the factor of the lengths along the row and the center of its Circle moved
-void rowMotionReads(bool dashed) {
+// of its set for a row like it (a row that keeps its shape; else by its class, 0 a point, 1 a
+// line, 2 a polygon, and a dashed or dotted row that does not keep its shape), and reads the
+// factor of the lengths along the row and the center of its Circle moved
+void rowMotionReads(int rowClass, bool dashed) {
     int motionSet = rowStateMotion(g_motion_state);
-    if (motionSet == 0 || ((u_motion_sets >> motionSet) & 1) == 0) return;
+    if (motionSet == 0 || ((u_motion_sets.x >> motionSet) & 1) == 0) return;
     bool keeps = rowStateKeepsShape(g_motion_state);
-    int also = keeps ? ${MOTION_SHAPES_SHIFT} : (dashed ? ${MOTION_DASHED_SHIFT} : -1);
-    if (also >= 0 && ((u_motion_sets >> (also + motionSet)) & 1) == 0) {
+    bool reads = keeps
+        ? ((u_motion_sets.x >> (${MOTION_SHAPES_SHIFT} + motionSet)) & 1) != 0
+        : ((u_motion_sets.y >> (${MOTION_CLASS_BITS} * rowClass + motionSet)) & 1) != 0
+            && (!dashed || ((u_motion_sets.x >> (${MOTION_DASHED_SHIFT} + motionSet)) & 1) != 0);
+    if (!reads) {
         g_motion_state = g_motion_state & ~${ROW_STATE_MOTION_MASK}u;
         return;
     }
@@ -315,7 +337,7 @@ void rowMotionReads(bool dashed) {
 // moved is placed about its center moved
 vec2 rowMotionOffset(uint state, vec2 offset) {
     int motionSet = rowStateMotion(state);
-    if (motionSet == 0 || ((u_motion_sets >> motionSet) & 1) == 0) return offset;
+    if (motionSet == 0 || ((u_motion_sets.x >> motionSet) & 1) == 0) return offset;
     int slot = 2 * (motionSet - 1) + (rowStateKeepsShape(state) ? 1 : 0);
     g_origin_shift_on = 0.0;
     if (g_motion_ring.y > 0.0) return g_motion_ring_center + (offset - g_motion_center) * g_motion_ring;
@@ -824,6 +846,11 @@ function atan32(x: number): number {
   return f(Math.atan(x));
 }
 
+/** `rowAngle` in float32 */
+function angle32(y: number, x: number): number {
+  return x > 0 ? atan32(f(y / x)) : f(Math.atan2(y, x));
+}
+
 /** `rowMotionStep` in float32 */
 function step32(
   base: ArrayLike<number>,
@@ -888,7 +915,7 @@ export function moveOffsetFloat32(
   const capB = rows[slot * 12 + 7] as number;
   const [wx, wy, wz] = w as [number, number, number];
   const bp = f(capB + wx);
-  const dLon = atan32(f(wy / bp));
+  const dLon = angle32(wy, bp);
   const p = f(Math.sqrt(f(f(bp * bp) + f(wy * wy))));
   const dp = f(f(f(wx * f(f(2 * capB) + wx)) + f(wy * wy)) / f(p + capB));
   let dT = 0;
@@ -897,7 +924,7 @@ export function moveOffsetFloat32(
     const zt = f(wz + dT);
     const num = f(f(zt * capB) - f(capA * dp));
     const den = f(f(capB * f(capB + dp)) + f(capA * f(capA + zt)));
-    delta = atan32(f(num / den));
+    delta = angle32(num, den);
     if (i + 1 < LATITUDE_STEPS) {
       const [sds, , sdn, sn1] = step32(to, at, delta);
       dT = f(F_E2 * f(f(sn1 * sds) + f(sdn * (to[at] as number))));

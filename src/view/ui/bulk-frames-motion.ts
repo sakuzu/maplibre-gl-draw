@@ -513,7 +513,7 @@ uint frameMotionState(uint state, float kind) {
 
 bool frameMotionDrawn(uint state, bool second) {
     int motionSet = rowStateMotion(state);
-    bool moved = second && motionSet != 0 && ((u_motion_sets >> motionSet) & 1) != 0;
+    bool moved = second && motionSet != 0 && ((u_motion_sets.x >> motionSet) & 1) != 0;
     return u_motion_pass == 1 ? moved : !moved;
 }
 
@@ -654,7 +654,7 @@ export class FrameMotion {
     this.sets = placed ? this.values.moving : 0;
     const loc = this.locations;
     if (!loc) return;
-    if (loc.sets) gl.uniform1i(loc.sets, this.sets);
+    if (loc.sets) gl.uniform2i(loc.sets, this.sets, 0);
     if (loc.pass) gl.uniform1i(loc.pass, 0);
     if (this.sets === 0 || this.written === this.values.revision) return;
     if (loc.rows) gl.uniform4fv(loc.rows, this.values.rows);
