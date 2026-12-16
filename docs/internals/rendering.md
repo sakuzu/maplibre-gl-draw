@@ -1176,6 +1176,11 @@ written: an area and a line get a level box again, and an image or a type
 with an outline keeps the lean of its rotation. When the features selected
 are not all moved by one operation (some locked, or moved by different
 sketches), the box of all of them is the level box around their frames.
+When a rotation is stacked over a scaling (the rotate handle grabbed again
+while a resize is written), the box of all of them is the level box around
+their frames moved up to the last scaling, each as its feature is
+(`scaledThrough` in `sketch/drawn-inverse.ts`; for many features, the rows
+that keep their shape and the others apart), its corners moved by the rest.
 While the box of all of them leans, turned by a sketch until its write is
 done, only its rotate handle is drawn and hit: a resize reads a level box.
 
