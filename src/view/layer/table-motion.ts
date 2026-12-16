@@ -36,9 +36,10 @@
  * written again when its targets are told (`writeOf`; a change of the kind of an operation tells
  * them), and every row of a set when what the drawing reads changes (`frame`); the Circles of a
  * set when the bound of their rings crosses half a pixel, and its dashed rows when the bound of
- * their slide crosses its share, before the frame that draws them so (`applyStates`). Those of
- * the chunks of a next version packed before such a change are written again once it is swapped
- * in (the version keeps the changes since it was given to the drawing, `readChanged`).
+ * their slide crosses its share, before the frame that draws them so (`applyStates`). The chunks
+ * of a next version are packed before it is swapped in, its groups not yet drawn, so no write
+ * reaches them: once it is swapped in, the rows of its groups that are packed otherwise than the
+ * drawing reads them now are written again, found by one walk of its rows (`swapped`).
  *
  * A chunk holding rows of a set keeps the sets of its rows (added when a set is written, made
  * again when the chunk is): one that does not meet the view meets it when it meets the view
@@ -236,12 +237,6 @@ export class TableMotion {
    * layer it was given to the drawing for (`builtVersions`)
    */
   private readonly layersOf = new WeakMap<RowGroup, LayerCache>();
-  /**
-   * The next versions the drawing packs the chunks of, waiting to be swapped in, with the changes
-   * of what the drawing reads since it was first given them (the sets, by the kind of the rows,
-   * whose rows its chunks may hold packed otherwise than the drawing reads them now)
-   */
-  private readonly versions = new Map<GroupVersion, Unread>();
   /** Whether the drawing of the frame reads a move (in one draw, on the flat map, with a camera) */
   private fast = false;
   private framed = -1;
@@ -312,56 +307,61 @@ export class TableMotion {
         asDrawn(group, row)
           ? drawn.indexedBox(group, row, out)
           : placed.indexedBox(group, row, out),
-      // The next versions whose chunks the drawing packs, kept with their layer until they are
-      // swapped in or dropped
+      // The next versions whose chunks the drawing packs: the layer of their groups
       builtVersions: (layerId) => this.packing(layerId, placed.builtVersions(layerId)),
       // The rows of a next version are not told again as placed (`PlacedRows`), but those it
-      // packed as drawn, and those of the sets what the drawing reads changed for, written again
-      // once it is swapped in
+      // packed otherwise than the drawing reads them once it is swapped in are written again
       attachReceiver: (receiver) =>
         placed.attachReceiver({
           uploaded: (version) => receiver.uploaded(version),
           swapped: (version) => {
             receiver.swapped(version);
-            const change = this.versions.get(version) ?? ALL_READ;
-            this.versions.delete(version);
-            this.swapped(version.replaces, version.groups ?? [], change);
+            this.swapped(version.replaces, version.groups ?? []);
           },
           dropped: (version) => {
             receiver.dropped(version);
-            this.versions.delete(version);
-            this.swapped(version.groups ?? [], [], ALL_READ);
+            this.swapped(version.groups ?? [], []);
           },
         }),
     };
     return readerWith(placed, overrides);
   }
 
-  /**
-   * The next versions of the groups of a layer the drawing is given to pack the chunks of: each is
-   * kept, with its layer for its groups, from the first time
-   */
+  /** The next versions of the groups of a layer the drawing is given: the layer of their groups */
   private packing(layerId: string, versions: GroupVersion[]): GroupVersion[] {
     const cache = this.host.layers.get(layerId);
+    if (!cache) return versions;
     for (const version of versions) {
-      if (this.versions.has(version) || !cache) continue;
-      this.versions.set(version, ALL_READ);
-      for (const group of version.groups ?? []) this.layersOf.set(group, cache);
+      for (const group of version.groups ?? []) {
+        if (!this.layersOf.has(group)) this.layersOf.set(group, cache);
+      }
     }
     return versions;
   }
 
   /**
    * Row groups took the places of others (a next version swapped in; none for one dropped): the
-   * rows of the groups put in that their chunks packed as drawn are written again (the operations
-   * of their sets may have changed since they were packed), and those of the sets what the drawing
-   * reads changed for while the version waited (`change`: its chunks may hold them packed as it
-   * read them before); the lists forget the groups taken out. The work is that of those rows: no
-   * other row of a set is told again
+   * lists forget the groups taken out, and the rows of the groups put in are written again where
+   * their chunks may hold them otherwise than the drawing reads them now. Their chunks were packed
+   * before, while the groups were not drawn, so that no write reached them: a row listed was
+   * packed as drawn (and the operation of its set may have changed since), a row not listed as
+   * placed. So every row listed, and every row the drawing packs as drawn now (`exceptionOf`), is
+   * written again: what the drawing reads may have changed for its set (the motion read at all,
+   * the dashes, the Circles), or it may have taken its set (a sketch put, rows added to a set
+   * moving) while the version waited. No row of another group is told again; the work is a walk of
+   * the rows of the groups put in, only when some row is listed or some set is not read
    */
-  private swapped(out: readonly RowGroup[], put: readonly RowGroup[], change: Unread): void {
-    if (this.listed === 0 && change === ALL_READ) return;
+  private swapped(out: readonly RowGroup[], put: readonly RowGroup[]): void {
+    if (this.listed === 0 && (put.length === 0 || this.exceptionsNow() === ALL_READ)) return;
     const redrawn: SetRows = new Map();
+    const into = (group: RowGroup): Set<number> => {
+      let held = redrawn.get(group);
+      if (!held) {
+        held = new Set();
+        redrawn.set(group, held);
+      }
+      return held;
+    };
     for (const rows of this.exceptions.values()) {
       for (const group of out) {
         const held = rows.get(group);
@@ -372,19 +372,18 @@ export class TableMotion {
       for (const group of put) {
         const held = rows.get(group);
         if (!held) continue;
-        let into = redrawn.get(group);
-        if (!into) {
-          into = new Set();
-          redrawn.set(group, into);
-        }
-        for (const row of held) into.add(row);
+        const rewrite = into(group);
+        for (const row of held) rewrite.add(row);
       }
     }
-    if (change !== ALL_READ) {
-      const rowState = this.host.rowState();
+    if (this.exceptionsNow() !== ALL_READ) {
       for (const group of put) {
-        const groupCache = rowState.cacheOfGroup(group);
-        if (groupCache) this.rowsReached(groupCache, change, redrawn);
+        let rewrite: Set<number> | undefined;
+        for (let row = 0; row < group.data.length; row++) {
+          if (this.exceptionOf(group, row) === 0) continue;
+          rewrite ??= into(group);
+          rewrite.add(row);
+        }
       }
     }
     if (redrawn.size > 0) this.writeRows(redrawn);
@@ -585,22 +584,10 @@ export class TableMotion {
 
   /**
    * What the drawing reads of the rows of some sets changed (`change`, by the kind of the rows):
-   * those rows of the groups drawn are written again, and the next versions waiting keep the
-   * change, to write them again once swapped in (their chunks may hold them packed as the drawing
-   * read them before)
+   * those rows of the groups drawn are written again (those of a next version waiting are, if need
+   * be, once it is swapped in: `swapped`)
    */
   private readChanged(change: Unread): void {
-    for (const [version, held] of this.versions) {
-      if (version.status === 'swapped' || version.status === 'dropped') {
-        this.versions.delete(version);
-        continue;
-      }
-      this.versions.set(version, {
-        all: held.all | change.all,
-        shapes: held.shapes | change.shapes,
-        dashed: held.dashed | change.dashed,
-      });
-    }
     const rows: SetRows = new Map();
     for (const cache of this.host.layers.values()) {
       for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {

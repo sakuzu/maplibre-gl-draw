@@ -9,20 +9,25 @@
  * their set and written again at the swap. The draws of the set read it for no dashed row. And
  * when the patterns of the set come to slide too far only after the chunks of a next version were
  * packed (its dashed rows packed as placed there), its dashed rows are written again as drawn once
- * it is swapped in
+ * it is swapped in. And when they come to slide too far while the chunks of a next version are
+ * packed, and no longer once they are (what the drawing reads changes twice while the version
+ * waits), the dashed rows the version packed as drawn are packed as placed again once it is
+ * swapped in
  *
  * A layer of long dashed lines (about 47 px at zoom 10) and points about the center of the view,
  * moved by the sketch of an extension (set 3) under a scaling of 1.25 by 0.85, or first under a
  * scaling of 1.1 (the patterns slide less than half a dash or a gap); writes of 100 points at a
- * time until one swaps a next version in.
+ * time until one swaps a next version in (in the last test, the builds of the chunks run one slice
+ * of rows per frame).
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TransformOperation } from '../../index.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance } from '../../test-utils.js';
-import { RowsRenderer } from '../renderers/rows/rows-renderer.js';
+import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import type { RowsMotion } from '../renderers/rows/rows-uniforms.js';
+import type { RetainedChunkJob } from '../retained/chunk-scheduler.js';
 import type { TableLayerRenderer } from './table-retained.js';
 import { TableRowState } from './table-row-state.js';
 
@@ -210,5 +215,89 @@ describe('the dashed rows of a set whose patterns come to slide too far while a 
     expect(swaps).toHaveBeenCalled();
     expect(readsDashes(instance)).toBe(false);
     expect(exceptions(instance, lines)).toEqual({ rows: lines.size, lines: lines.size });
+  });
+});
+
+/**
+ * The chunks of the next versions waiting to be swapped in: how many are cut, and how many of them
+ * are packed
+ */
+function versionChunks(instance: Instance): { cut: number; packed: number } {
+  const renderer = instance.engine.customLayer.getTableRenderer() as unknown as {
+    pendingCaches: TableLayerRenderer['pendingCaches'];
+  };
+  let cut = 0;
+  let packed = 0;
+  for (const caches of renderer.pendingCaches.values()) {
+    for (const groupCache of caches) {
+      for (const chunk of groupCache.chunks ?? []) {
+        cut++;
+        if (chunk.type !== 'immediate' && chunk.batches) packed++;
+      }
+    }
+  }
+  return { cut, packed };
+}
+
+/** The builds of the chunks of rows run one slice of rows per frame */
+function slowBuilds(instance: Instance): void {
+  const host = (
+    instance.engine.customLayer.getTableRenderer() as unknown as {
+      rowsHost: { startJob(...args: unknown[]): RetainedChunkJob<RowsChunk> };
+    }
+  ).rowsHost;
+  const start = host.startJob;
+  host.startJob = (...args: unknown[]) => {
+    const job = start(...args);
+    return {
+      step: (_deadline, now) => job.step(Number.NEGATIVE_INFINITY, now),
+      take: () => job.take(),
+      dispose: () => job.dispose(),
+    };
+  };
+}
+
+describe('the dashed rows of a set whose patterns slide too far and back while a version waits', () => {
+  it('are packed as placed once the version is swapped in, read by the draws again', () => {
+    const { instance, lines, points } = scene(UNIFORM);
+    expect(exceptions(instance, lines).rows).toBe(0);
+    expect(readsDashes(instance)).toBe(true);
+    slowBuilds(instance);
+    const layerId = instance.draw.layers.list()[0].id;
+    const putOperation = (operation: TransformOperation) =>
+      instance.engine.sketches.put({
+        id: 'moving',
+        edit: { kind: 'transform', target: { layerIds: [layerId] }, operation },
+      });
+    const swaps = vi.spyOn(TableRowState.prototype, 'versionSwapped');
+    let changes = 0;
+    for (let part = 0; part < 6 && swaps.mock.calls.length === 0; part++) {
+      instance.draw.features.updateMany(
+        points.slice(part * 100, part * 100 + 100).map((id, i) => ({
+          id,
+          patch: { geometry: { type: 'Point', coordinates: [1 + i * 1e-4, part] } },
+        })) as never,
+      );
+      for (let frame = 0; frame < 60 && swaps.mock.calls.length === 0; frame++) {
+        instance.map.render();
+        const chunks = versionChunks(instance);
+        if (changes === 0 && chunks.cut > chunks.packed) {
+          // The patterns slide too far while the chunks of the version are packed: the rows
+          // packed from now on are packed as drawn
+          changes = 1;
+          putOperation(STRETCH);
+        } else if (changes === 1 && chunks.cut > 0 && chunks.cut === chunks.packed) {
+          // And no longer, once they are packed: the drawing reads the set for them again
+          changes = 2;
+          putOperation(UNIFORM);
+        }
+        if (!instance.draw.hasPendingWork()) break;
+      }
+    }
+    settle(instance);
+    expect(changes, 'what the drawing reads changed twice while the version waited').toBe(2);
+    expect(swaps).toHaveBeenCalled();
+    expect(readsDashes(instance)).toBe(true);
+    expect(exceptions(instance, lines)).toEqual({ rows: 0, lines: 0 });
   });
 });
