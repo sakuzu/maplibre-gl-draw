@@ -2753,7 +2753,8 @@ export interface VertexRef {
  *   type gives (`FeatureTypeDefinition.bounds` or `outline`, which the engine calls with the
  *   feature as the document holds it), its corners moved by the same move: a quad that leans as the
  *   feature turns. Under a move that does not turn (moves and scalings alone), the frame of an area
- *   or a line is the level box around those corners. A feature of one position whose box comes from
+ *   or a line is the level box around its westmost, eastmost, southmost and northmost positions
+ *   moved by the same move, as the box written is. A feature of one position whose box comes from
  *   its fields is framed from the feature moved as the write moves it, as it is drawn: an image, a
  *   circle under a move that does not turn, and a feature of a type of a `Point` geometry (`bounds`
  *   and `outline` are given it so). The box of all the features selected, which the handles of the
@@ -2775,13 +2776,15 @@ export interface VertexRef {
  *   features or fewer with 512 positions or fewer, or one added while the five places the engine
  *   keeps for the sketches of extensions are taken, by such sketches or by a third drag of the
  *   select mode while the two before it are written) is framed, while it turns or is scaled, by the
- *   level box around that quad. Under a move that does not turn, the frame of an area or a line
- *   whose positions do not reach the corners of its box (a diamond, a triangle, most real shapes)
- *   is a little wider than the box written: by a few pixels on the globe, and when a large shape is
- *   scaled at a low zoom. With more than 1,024 features selected, an image is framed by its box
- *   with the corners moved, not by the box of the image moved: moved far north or south, its frame
- *   is a little larger or smaller than the box written (by about 16 pixels on each side for a move
- *   of 10 degrees at zoom 6), and the box of all of them may miss it by as much.
+ *   level box around that quad. With more than 1,024 features selected, the frame of each area or
+ *   line under a move that does not turn is the level box around the corners of its box moved: for
+ *   a shape whose positions do not reach those corners (a diamond, a triangle, most real shapes) it
+ *   is wider than the box written, by about a pixel for shapes of 0.1 degrees scaled at a zoom
+ *   where a selection of them fills the screen, and by more seen closer (some 14 pixels at zoom 9
+ *   for one scaled about a center 15 degrees away). An image is framed so by its box with the
+ *   corners moved, not by the box of the image moved: moved far north or south, its frame is a
+ *   little larger or smaller than the box written (by about 16 pixels on each side for a move of
+ *   10 degrees at zoom 6), and the box of all of them may miss it by as much.
  *
  * The select mode shows its own drags so, under an ID that starts with {@link DRAW_PROPERTY_PREFIX}
  * (`maplibre-gl-draw:`): a drag of the selection adds a sketch that moves the features dragged, and

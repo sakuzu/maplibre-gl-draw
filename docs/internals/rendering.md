@@ -1208,30 +1208,42 @@ drawer of the handles.
 When none of the operations turns (moves and scalings alone,
 `operationsTurn` in `sketch/drawn-inverse.ts`, read once for the
 operations of a sketch or a set, not for each feature), the frame of an
-area, a line or a point is the level box around the corners and the
-center moved, and the box of all of them is the level box around their
-frames: a feature that keeps its shape is scaled by `sizeFactor`, not by
-the factors along the axes, and lies where the box of all of them moved
-would not put it. On the globe the corners moved lean and bend a little
-even under a move, and the frame would jump by a few pixels at the write;
-far from the center of a scaling the axes of the center lean against the
-meridians, and the corners moved slant. The level box around the corners
-of a shape with no position at the corners of its box (a diamond, a
-triangle) is a little wider than its box written: a few pixels on the
-globe, and when a large shape is scaled at a low zoom.
+area, a line or a point is the level box around its extreme positions
+moved: its westmost, eastmost, southmost and northmost positions, the
+two ends of a side where several are extreme
+(`sketch/extreme-positions.ts`, eight positions at most, read once for a
+feature). The box of all of them is the level box around their frames: a
+feature that keeps its shape is scaled by `sizeFactor`, not by the
+factors along the axes, and lies where the box of all of them moved
+would not put it. On the globe the corners of a box moved lean and bend
+a little even under a move, and far from the center of a scaling the
+axes of the center lean against the meridians, so the corners moved
+slant; from a shape with no position at the corners of its box (a
+diamond, a triangle, most real shapes) they swing outward, and the level
+box around them is wider than the box written (up to 15 pixels for a
+diamond of 3 degrees scaled at zoom 5). The extreme positions are
+positions the write moves, so their box is the box written, but for a
+position next to an extreme one that becomes extreme by the move (below a
+pixel for a ring of 64 positions of 3 degrees so scaled).
 
 - A selection of more than 1,024 features is framed by the program of the
   frames, which moves the corners of the box of each row by the motion of
   its set (`ui/bulk-frames-motion.ts`); for a set whose operations do not
   turn (bit s of `u_motion_turns` clear), it draws the level box around
-  the corners moved. A row moved by a sketch without a
+  the corners moved, wider than the box written for a shape with no
+  position at the corners of its box. A row moved by a sketch without a
   set is framed by the level box around its corners moved on the CPU, as
   an instance holds one level box. The box of all of them keeps the boxes
   of the rows of a set that keep their shape apart from the others, and
-  moves each as its rows are
+  moves each as its rows are; under operations that do not turn, the box
+  of the others is the level box around their extreme positions moved,
+  eight at most (`ui/bulk-selection-sides.ts`): while the rows are read
+  for a sketch put, the rows whose boxes touch a side are followed, and
+  the positions of those rows alone are read
 - A selection of 1,024 features or fewer, and the features drawn one by
   one, are framed from the boxes of the document moved on the CPU, five
-  positions a feature whatever its vertices (`sketch/frame-boxes.ts`). No
+  positions a feature whatever its vertices, or its extreme positions
+  under operations that do not turn (`sketch/frame-boxes.ts`). No
   feature is made as drawn for a frame, but for the looks that read the
   shape as drawn (an outline, the handles, the vertex handles)
 - The box of a set framed in a color is the box of its rows moved by
