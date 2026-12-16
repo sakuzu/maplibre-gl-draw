@@ -5,12 +5,13 @@
  * The rows written in place that the batches drawn cannot hold as written, with a chunk of rows
  * being re-packed or not (6.6, user decision 14)
  *
- * - A line of a set on the globe written longer than its run: the batches drawn keep it as they
- *   drew it (the drawing on the globe reads no set: they hold the rows of a set where the sketch
- *   draws them), and its byte waits with its set for the chunk built again. A build running is not
- *   dropped for it: the line is written again into the batches built. In every frame its first
- *   position is drawn where `draw.rendered` has it; its new length is drawn from the frame the
- *   chunk built is
+ * - A line of a set on the globe or on the terrain written longer than its run: the batches drawn
+ *   keep it as they drew it (the drawing there reads no set: they hold the rows of a set where the
+ *   sketch draws them), and its byte waits with its set for the chunk built again. A build running
+ *   is not dropped for it: the line is written again into the batches built, and when it is longer
+ *   than its run there too (the build packed it before), the build starts again. In every frame
+ *   its first position is drawn where `draw.rendered` has it; its new length is drawn from the
+ *   frame the chunk built is
  * - A row kept for a build that then goes to the delta (it no longer fits its place, or it is
  *   drawn at once now) is no longer kept: the build is not started again for it
  * - A row waiting whose chunk leaves the view: the batches the chunk kept are dropped, its byte is
@@ -152,43 +153,48 @@ const SKETCH = `${DRAW_PROPERTY_PREFIX}move`;
 const MOVE: TransformOperation = { kind: 'translate', from: [0, 0], to: [0.1, 0] };
 
 /**
- * Where the GPU draws the first position of a line: the position its chunk holds (null where no
- * chunk built draws it). The drawing on the globe reads no set: the rows of a set are packed as
- * drawn (`table-motion.ts`)
+ * Where the GPU draws a position of a line (its first by default): the position its chunk holds
+ * (null where no chunk built draws it). The drawing on the globe and on the terrain reads no set:
+ * the rows of a set are packed as drawn (`table-motion.ts`)
  */
 function drawnOnGpu(
   instance: Instance,
   id: string,
   mirrors: WeakMap<RowsChunk, Float32Array>,
+  position = 0,
 ): [number, number] | null {
   const { cache, chunk, row } = rowOf(instance, id);
   const gpu = chunk.batches;
   const mirror = gpu ? mirrors.get(gpu) : undefined;
   if (!gpu || !mirror) return null;
   expect(rendererOf(instance).motion.motionOf(cache, chunk).sets, 'the sets read').toBe(0);
-  const first = gpu.data.coordFirst[row - chunk.range.from];
-  return [gpu.data.origin[0] + mirror[first * 2], gpu.data.origin[1] + mirror[first * 2 + 1]];
+  const at = gpu.data.coordFirst[row - chunk.range.from] + position;
+  return [gpu.data.origin[0] + mirror[at * 2], gpu.data.origin[1] + mirror[at * 2 + 1]];
 }
 
-/** Where the first position of a line is drawn (`draw.rendered`) */
-function rendered(instance: Instance, id: string): [number, number] {
+/** Where a position of a line is drawn (`draw.rendered`) */
+function rendered(instance: Instance, id: string, position: number): [number, number] {
   const geometry = instance.draw.rendered.get(id)?.geometry as GeoJSON.LineString | undefined;
   if (!geometry) throw new Error(`${id} is not drawn`);
-  return geometry.coordinates[0] as [number, number];
+  return geometry.coordinates[position] as [number, number];
 }
 
-/** Expects the GPU to draw the first position of a line where `draw.rendered` does */
+/**
+ * Expects the GPU to draw a position of a line (its first by default; the last of a line of two
+ * positions with 1) where `draw.rendered` does
+ */
 function expectOnGpu(
   instance: Instance,
   id: string,
   mirrors: WeakMap<RowsChunk, Float32Array>,
   when: string,
+  position = 0,
 ) {
-  const [x, y] = rendered(instance, id);
-  const gpu = drawnOnGpu(instance, id, mirrors);
+  const [x, y] = rendered(instance, id, position);
+  const gpu = drawnOnGpu(instance, id, mirrors, position);
   if (!gpu) throw new Error(`${when}: ${id} is not drawn on the GPU`);
-  expect(Math.abs(gpu[0] - x), `${when}: ${id} on the GPU, x`).toBeLessThan(1e-6);
-  expect(Math.abs(gpu[1] - y), `${when}: ${id} on the GPU, y`).toBeLessThan(1e-6);
+  expect(Math.abs(gpu[0] - x), `${when}: ${id} on the GPU, x of ${position}`).toBeLessThan(1e-6);
+  expect(Math.abs(gpu[1] - y), `${when}: ${id} on the GPU, y of ${position}`).toBeLessThan(1e-6);
 }
 
 /**
@@ -231,16 +237,55 @@ function view(instance: Instance, box: [number, number, number, number]): void {
 /** The first position of the line `i` */
 const startOf = (i: number): [number, number] => [0.0005 * i, 0.5];
 
+/** The terrain of the map stub: four DEM tiles over the area it shows */
+function demTerrain() {
+  const tiles = new Map<string, object>([
+    ['7/63/63', { id: 'a' }],
+    ['7/64/63', { id: 'b' }],
+    ['7/63/64', { id: 'c' }],
+    ['7/64/64', { id: 'd' }],
+  ]);
+  return {
+    exaggeration: 1,
+    meshSize: 32,
+    tileManager: {
+      getRenderableTiles: () =>
+        [...tiles.keys()].map((key) => {
+          const [z, x, y] = key.split('/').map(Number);
+          return { tileID: { canonical: { x, y, z }, key, wrap: 0 } };
+        }),
+    },
+    getTerrainData: (tileID: { key: string }) => ({
+      texture: tiles.get(tileID.key),
+      u_terrain_matrix: new Float64Array(16).fill(1),
+      u_terrain_unpack: [6553.6, 25.6, 0.1, 10000],
+      u_terrain_dim: 512,
+    }),
+  };
+}
+
+/** Puts the terrain on the map stub of an instance */
+function putTerrain(instance: Pick<Instance, 'map'>): void {
+  Object.assign(instance.map.map as object, {
+    terrain: demTerrain(),
+    queryTerrainElevation: ([lng, lat]: [number, number]) => 100 + 40 * lng + 25 * lat,
+  });
+}
+
+const SURFACES = ['globe', 'terrain'] as const;
+
 /**
- * 1,200 short lines on the globe (one chunk of rows, cut for the globe), moved by a sketch of their
- * layer that holds a set and is being written
+ * 1,200 short lines on the globe or on the terrain (one chunk of rows, cut for it), moved by a
+ * sketch of their layer that holds a set and is being written
  */
-function globeLines() {
+function globeLines(surface: (typeof SURFACES)[number] = 'globe') {
   const mirrors = watchCoords();
   const instance = createCountedInstance();
   instances.push(instance);
   const { draw, engine } = instance;
-  const render = () => instance.map.render(globeInput());
+  if (surface === 'terrain') putTerrain(instance);
+  const input = surface === 'globe' ? globeInput : renderInput;
+  const render = () => instance.map.render(input());
   const lines = Array.from({ length: 1_200 }, (_, i) => {
     const [x, y] = startOf(i);
     return {
@@ -297,9 +342,9 @@ function globeLines() {
   return { instance, ids, mirrors, render, chunk, write };
 }
 
-describe('a line on the globe written longer than its run', () => {
+describe.each(SURFACES)('a line on the %s written longer than its run', (surface) => {
   it('waits with its set for the chunk built again, drawn where written in every frame', () => {
-    const { instance, ids, mirrors, render, chunk, write } = globeLines();
+    const { instance, ids, mirrors, render, chunk, write } = globeLines(surface);
     const builds = slowBuilds(instance, chunk);
     write(9, 0.05);
     const watched = [ids[9], ids[10]];
@@ -312,12 +357,13 @@ describe('a line on the globe written longer than its run', () => {
       else expect(rowOf(instance, watched[0]).set, `frame ${frame}: its set`).not.toBe(0);
     }
     expect(landed, 'built again').toBeGreaterThanOrEqual(0);
+    expectOnGpu(instance, ids[9], mirrors, 'the frame built', 1);
     expect(rowOf(instance, ids[9]).set, 'written without its set').toBe(0);
     expect(builds.starts, 'builds started').toBe(1);
   });
 
   it('is written again into the chunk being re-packed, the build not started again', () => {
-    const { instance, ids, mirrors, render, chunk, write } = globeLines();
+    const { instance, ids, mirrors, render, chunk, write } = globeLines(surface);
     const builds = slowBuilds(instance, chunk);
     rendererOf(instance).invalidate(chunk, true);
     render();
@@ -334,8 +380,33 @@ describe('a line on the globe written longer than its run', () => {
       else expect(rowOf(instance, watched[0]).set, `frame ${frame}: its set`).not.toBe(0);
     }
     expect(landed, 'built').toBeGreaterThanOrEqual(0);
+    // Drawn at its new length from the frame the chunk built is
+    expectOnGpu(instance, ids[1_000], mirrors, 'the frame built', 1);
     expect(rowOf(instance, ids[1_000]).set, 'written without its set').toBe(0);
     expect(builds.starts, 'builds started').toBe(1);
+  });
+
+  it('is longer in the batches built too when the build packed it before: the build starts again', () => {
+    const { instance, ids, mirrors, render, chunk, write } = globeLines(surface);
+    const builds = slowBuilds(instance, chunk);
+    rendererOf(instance).invalidate(chunk, true);
+    // The build packs the first slice of rows, the line among them
+    for (let frame = 0; frame < 3; frame++) render();
+    expect(chunk.job, 'being re-packed').not.toBeNull();
+    write(9, 0.05);
+    const watched = [ids[9], ids[10]];
+    let landed = -1;
+    for (let frame = 0; frame < 30 && landed < 0; frame++) {
+      render();
+      for (const id of watched) expectOnGpu(instance, id, mirrors, `frame ${frame}`);
+      if (chunk.job === null && !chunk.stale) landed = frame;
+      else expect(rowOf(instance, watched[0]).set, `frame ${frame}: its set`).not.toBe(0);
+    }
+    expect(landed, 'built').toBeGreaterThanOrEqual(0);
+    // Drawn at its new length from the frame the chunk built is
+    expectOnGpu(instance, ids[9], mirrors, 'the frame built', 1);
+    expect(rowOf(instance, ids[9]).set, 'written without its set').toBe(0);
+    expect(builds.starts, 'builds started').toBe(2);
   });
 });
 

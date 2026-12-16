@@ -51,8 +51,6 @@ export interface TableWrittenRowsHost {
   readonly layers: ReadonlyMap<string, LayerCache>;
   /** The state of the rows of the groups drawn */
   rowState(): Pick<TableRowState, 'writeByte' | 'upload' | 'dropBatches'>;
-  /** The rows packed into chunks so far */
-  rowsPacked(): number;
   /** Whether a chunk of a group meets a box, where it is or moved by the sets of its rows */
   meets(groupCache: GroupCache, chunk: TableChunk, bounds: BBox): boolean;
   /** The sets the rows waiting name changed (bit s for set s): they are kept from other sketches */
@@ -130,12 +128,12 @@ export class TableWrittenRows {
 
   /**
    * A row was written in place (in the pass before the main one): its byte is written now, waits
-   * for the chunk built again, or (gone to the delta, `fits` false) is left as it is. `packed` is
-   * the count of the rows packed before it was written: when it grew, the row was packed into the
-   * batches its chunk draws (a chunk being re-packed draws them until the build lands, and the build
-   * has the row written again into it)
+   * for the chunk built again, or (gone to the delta, `fits` false) is left as it is. `into` is
+   * whether the row was packed into the batches its chunk draws, on the side of its group drawn now
+   * (a chunk being re-packed draws them until the build lands, and the build has the row written
+   * again into it)
    */
-  written(groupCache: GroupCache, row: number, what: number, fits: boolean, packed: number): void {
+  written(groupCache: GroupCache, row: number, what: number, fits: boolean, into: boolean): void {
     if (groupCache.stateVersion < 0) return;
     // A row drawn as written that a set moves now (the write of an earlier sketch it was stacked
     // under arrived) takes its set as a row of a set does: with its shape, or once its chunk is built
@@ -148,7 +146,6 @@ export class TableWrittenRows {
       return;
     }
     if (!fits) return;
-    const into = this.host.rowsPacked() > packed;
     if (groupCache.retiring === null && (into || !drawsAsBefore(groupCache, row))) {
       this.forget(groupCache, row);
       this.host.rowState().writeByte(groupCache, row);

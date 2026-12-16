@@ -2196,15 +2196,15 @@ export class TableLayerRenderer {
           this.stats.rowsWrittenInPlace++;
           this.motion.writeOf(groupCache, row, write);
           const packed = this.stats.rowsPacked;
-          let fits = this.applyWrite(cache, groupCache, row, write);
+          const apply = () => this.applyWrite(cache, groupCache, row, write);
+          let fits = apply();
+          // Whether the batches drawn hold the row as written: those of the side drawn now, whatever
+          // the other side holds (its byte waits for the side drawn only)
+          const into = this.stats.rowsPacked > packed;
           // The chunks of the other side are written too, to be drawn as written when it is
-          if (groupCache.other) {
-            fits =
-              this.onOtherSide(groupCache, () => this.applyWrite(cache, groupCache, row, write)) &&
-              fits;
-          }
+          if (groupCache.other) fits = this.onOtherSide(groupCache, apply) && fits;
           // The set of a row is written with its shape, before the same upload (6.6)
-          this.motion.writes.written(groupCache, row, write.what, fits, packed);
+          this.motion.writes.written(groupCache, row, write.what, fits, into);
           if (fits) continue;
           if (part) {
             // Packed again before the next frame

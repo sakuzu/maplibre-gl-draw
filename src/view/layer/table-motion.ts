@@ -256,7 +256,6 @@ export class TableMotion {
     this.writes = new TableWrittenRows({
       layers: host.layers,
       rowState: () => host.rowState(),
-      rowsPacked: () => host.rowsPacked(),
       meets: (groupCache, chunk, bounds) => this.meets(groupCache, chunk, bounds),
       keepSets: (mask) => this.placed?.keepSets(mask),
       moves: (groupCache, row) => (this.placed?.motionOf(groupCache.group, row) ?? 0) !== 0,
