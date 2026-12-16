@@ -365,7 +365,8 @@ export class TableMotion {
   /**
    * Whether a row is drawn dashed or dotted in the drawing in one draw: the pattern of the line, or
    * of the outline of the polygon, its style gives (the pattern in the widths of the style it is
-   * packed with, which the program of the rows reads)
+   * packed with, which the program of the rows reads). A row of a group of a next version is asked
+   * while its chunks are built, before the version is swapped in: its layer is that of the version
    */
   private dashedRow(group: RowGroup, row: number): boolean {
     const reader = this.placed as PlacedRows;
@@ -374,7 +375,7 @@ export class TableMotion {
     if (!line && type !== 'Polygon' && type !== 'MultiPolygon' && type !== 'Circle') return false;
     let cache = this.layersOf.get(group);
     if (!cache) {
-      const layerId = this.layerOf(group);
+      const layerId = this.layerOf(group) ?? this.versionLayerOf(group);
       cache = layerId === undefined ? undefined : this.host.layers.get(layerId);
       if (!cache) return false;
       this.layersOf.set(group, cache);
@@ -890,6 +891,16 @@ export class TableMotion {
     for (const [layerId, cache] of this.host.layers) {
       if (cache.groups.get(group.handle)?.group === group || cache.extras.has(group)) {
         return layerId;
+      }
+    }
+    return undefined;
+  }
+
+  /** The layer of a group of a next version built that waits to be swapped in */
+  private versionLayerOf(group: RowGroup): string | undefined {
+    for (const layerId of this.host.layers.keys()) {
+      for (const version of this.drawn.builtVersions(layerId)) {
+        if (version.groups?.includes(group)) return layerId;
       }
     }
     return undefined;
