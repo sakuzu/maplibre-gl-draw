@@ -2260,6 +2260,8 @@ export class TableLayerRenderer {
       now !== chunk.range.kind &&
       !(now === 'draped' && chunk.range.kind === 'rows')
     ) {
+      // It goes to the delta, and its copy here is hidden: not written again into a build
+      if (chunk.type === 'rows') chunk.written?.delete(row);
       return false;
     }
     if (shaped && chunk.type !== 'immediate') {
@@ -2309,6 +2311,8 @@ export class TableLayerRenderer {
     const styleWritten = (write.what & ROW_WRITE_STYLE) !== 0 || ruleKeyWritten(cache, write.keys);
     const layout = rowsStyles.layoutOf(held);
     const kind = layout & 7;
+    // Counted as packed into the batches drawn, its byte written with it (`TableWrittenRows.written`);
+    // taken back where the batches drawn keep the row as it was
     this.stats.rowsPacked++;
     // The positions only: a point or a solid line that keeps its shape and its style (not on the
     // surface, where a point carries its elevation and a line its longest segment)
@@ -2345,16 +2349,15 @@ export class TableLayerRenderer {
     }
     // The row packed again into its place, when it fits
     const placed = packRowInPlace(rows, gpu, cut, context, group, row, local);
-    if (placed === 'longer') {
-      // A line drawn in the stations of its run: a line longer than its run makes the chunk build
-      // again, as a batch of lines builds again with the line
-      this.invalidate(chunk, true);
-      return true;
-    }
     if (placed === 'written') return true;
-    // Not kept for the build: it goes to the delta, and its copy here is hidden
-    chunk.written?.delete(row);
-    return false;
+    this.stats.rowsPacked--;
+    // A line drawn in the stations of its run, longer than its run: its byte waits for the chunk
+    // built again with it, as a batch of lines is. A build running is not dropped: it has the row
+    // kept, written again into what it builds (6.6). A row that does not fit goes to the delta, its
+    // copy here hidden: not kept for the build
+    if (placed !== 'longer') chunk.written?.delete(row);
+    else if (!chunk.job) this.invalidate(chunk, true);
+    return placed === 'longer';
   }
 }
 
