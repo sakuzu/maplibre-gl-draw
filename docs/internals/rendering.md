@@ -1055,6 +1055,142 @@ The features of the selection UI are looked up from the selected ids
 (`getSelectedFeatureIds()`), not from the drawn features, so the UI is the
 same in both modes and an off-screen selection still gets its box.
 
+## Moves of the sketches
+
+A `transform` sketch (a drag of the select mode, a hold of the arrow keys,
+the sketch of an extension) shows features moved without writing them. A
+move of a sketch changes its operation alone, so the drawing avoids
+writing the rows it moves at every move: the shader moves them.
+
+### Sets of motion
+
+The state of a row (`renderers/row-state.ts`) names one of seven sets of
+motion in its bits 1 to 3; 0 is no set. A sketch holds at most one set,
+taken when it is added and given back when it is removed
+(`sketch/motion-sets.ts`):
+
+- Sets 1 and 2 are kept for the drags of the select mode, used in turn,
+  so that a drag started again while the write of the one before arrives
+  has a set too. A third drag at the same time takes a free set of the
+  extensions
+- Sets 3 to 7 go to the sketches of the extensions in the order they are
+  added, to those whose rows written at every move would take more than
+  about 2 ms: those that name more than `EXTENSION_ROWS` (64) features,
+  or whose rows hold more than `EXTENSION_VERTICES` (512) positions. A
+  smaller sketch is drawn by writing its rows, as before
+- Whether a sketch holds a set is decided once, when it is added. Another
+  target or another kind of operation takes no set and gives none back
+
+Bit 5 of the state marks the rows that keep their shape when scaled. A set
+has two motions, one for each kind of row.
+
+A change of the operation alone of a sketch that holds a set tells the
+drawing that the operation of its set changed, not which features it
+targets, and no row is read or written. The uniforms of the set are
+written again, a work of the number of sets.
+
+### Two readers of the rows
+
+The drawing reads the rows through two readers (`sketch/drawn-shapes.ts`):
+
+- The rows as placed (`PlacedRows`). A row a set moves is given where the
+  document holds it, with its set; any other row as it is drawn. Its
+  revision is kept per row group, and does not change when the operation
+  of a set alone does. The rows of the layers, the frames of a selection
+  of many features, the box of all of them and the boxes of the sets
+  framed in a color read it
+- The rows as drawn (`DrawnRows`). Every row as the sketches draw it. The
+  hit test, `draw.rendered`, snapping, the box selection and the features
+  drawn one by one read it
+
+### The fast path
+
+The program of the rows moves a row of a set by the formulas of the
+built-in computation (`shared/math/enu-transform.ts`, `affineOf`) in
+float32, from the differences to a reference point near the center of the
+camera (`renderers/row-motion.ts`). A chunk that holds rows of a set is
+compared with the view moved back by the inverse of its motions
+(`inverseRegion`), so a chunk moved into the view is drawn.
+
+On the flat map, points, solid and dashed lines, fills and Circles are
+moved by the shader under every kind of operation. A Circle has its ring
+placed about its center moved, not turned, and sized as the write sizes
+it. The pattern of a dashed line is cut by the length of its line before
+each segment times the factor of the lengths of the operation, so the
+pattern slides along the line under a rotation, a scaling and a long move,
+while the line itself is drawn where the write draws it.
+
+The rows of a set the drawing does not move by the shader are its
+exceptions. They are packed as drawn and listed by their set, and written
+again when the operation of their set changes, so the work of a move is
+that of the exceptions only (`layer/table-motion.ts`). They are:
+
+- The Circles of a set while the bound of how far their rings may lie
+  from the rings written (`renderers/row-motion-ring.ts`) passes half a
+  pixel: a set of large Circles moved far to the north or the south
+- The dashed rows of a set while the bound of how far their patterns may
+  slide (`renderers/row-motion-dash.ts`) passes half the shortest dash or
+  gap of their patterns: a long dashed line under a scaling with other
+  factors along the east and the north, or moved far
+- Every row on the terrain and on the globe: their chunks cut the fills
+  along the grid of the ground and give the points the elevation of the
+  ground, which a row moved would keep. Whether the shader moves rows is
+  decided by the surface of the map alone
+- The rows drawn by kind, the rows the drape paints, and the features
+  drawn one by one (images, custom types, features with a companion),
+  which the program of the rows does not draw
+
+### Grabbed again while being written
+
+A drag let go of is written in parts; its sketch stays, marked as being
+written, until the last part arrives. A sketch added over rows of such a
+sketch that are not written yet moves them from where the earlier sketch
+draws them, its operation over the earlier one (`sketch/stacked-moves.ts`),
+so a row grabbed again does not jump back:
+
+- When the later sketch names every row not written yet (a drag of the
+  select mode started again on the same features), the set of the
+  earlier sketch moves them by both operations, and no set is taken
+- When it names some of them, those rows take a free set that moves them
+  by both operations
+- With no free set, the fewer of those rows and of the other rows of the
+  earlier set are drawn as written
+
+### Rows written while a chunk is re-packed
+
+A chunk of rows is built again over several frames. A row written in place
+meanwhile (a part of a write, a move of a sketch without a set) is written
+into the chunk drawn at once, and kept, to be written again into the chunk
+built before it is swapped in, so the build goes on and the frame that
+swaps draws the row where it is (`layer/table-in-place.ts`). Past
+`REPACK_WRITES_KEPT` (1,024) rows kept, the build starts again from the
+rows as written.
+
+### Frames and boxes while a sketch moves
+
+The frame of a feature a `transform` sketch moves, the box of all of the
+features selected and the handles on it are the box of the document moved
+by the same operation: its corners and its center, so the frame leans as
+the features turn. Once written, the frames are the boxes of the features
+written: an area and a line get a level box again, and an image or a type
+with an outline keeps the lean of its rotation. When the features selected
+are not all moved by one operation (some locked, or moved by different
+sketches), the box of all of them is the level box around their frames.
+
+- A selection of more than 1,024 features is framed by the program of the
+  frames, which moves the corners of the box of each row by the motion of
+  its set (`ui/bulk-frames-motion.ts`). A row moved by a sketch without a
+  set is framed by the level box around its corners moved on the CPU, as
+  an instance holds one level box
+- A selection of 1,024 features or fewer, and the features drawn one by
+  one, are framed from the boxes of the document moved on the CPU, five
+  positions a feature whatever its vertices (`sketch/frame-boxes.ts`). No
+  feature is made as drawn for a frame, but for the looks that read the
+  shape as drawn (an outline, the handles, the vertex handles)
+- The box of a set framed in a color is the box of its rows moved by
+  their sets (`ui/set-box-motion.ts`); `HighlightsCollection.getBox`
+  gives the level box around it
+
 ## Retained mode for datasets
 
 The data of a dataset never enters the Store, so it is not part of the Store's

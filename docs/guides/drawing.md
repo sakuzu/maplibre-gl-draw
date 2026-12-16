@@ -306,11 +306,20 @@ click. In `select` mode:
 | Cmd/Ctrl+G | group the selection |
 | Shift+Cmd/Ctrl+G | ungroup |
 
-An arrow key moves the selected features by that distance on screen, as
-one change. Nothing moves while a selected feature is locked or the
-instance is read-only or under the interaction lock; then, and without a
-selection, the key is left to the map, which pans. A double click on a
-feature does not zoom the map.
+An arrow key moves the selected features by that distance on screen. The
+presses of one hold (the repeats of a key held down, and other arrow keys
+pressed with it) are shown as they come and written once, as one change:
+when the keys are let go of, when the window or the map loses the focus,
+when the selection changes, and when the mouse is pressed, a drag starts
+or the mode changes. Letting go of the arrow key pressed last writes the
+hold even while another one is still down, since the system repeats only
+the key pressed last. Nothing is written while a key is down, also during
+the wait before the system starts repeating it; once it repeats, a hold
+with no press for a short while is written too, in case the release was
+lost. Undo takes back the whole hold. Nothing moves while a selected
+feature is locked or the instance is read-only or under the interaction
+lock; then, and without a selection, the key is left to the map, which
+pans. A double click on a feature does not zoom the map.
 
 A drag ends without being written when the window loses the focus, and a
 press released outside the page is released where the pointer last was.
