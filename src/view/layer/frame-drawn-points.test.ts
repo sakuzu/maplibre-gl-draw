@@ -82,7 +82,9 @@ describe('the frame of a point whose type gives its outline, moved with an area'
     instance.input.move([-0.2, -0.1], { snap: false });
     drag.start([-0.2, -0.1]);
     drag.move([0.1, 0.2]);
-    const drawn = (draw.rendered.get(pin.id)?.geometry as GeoJSON.Point).coordinates;
+    const shown = draw.rendered.get(pin.id);
+    if (!shown) throw new Error('the pin is not drawn');
+    const drawn = (shown.geometry as GeoJSON.Point).coordinates;
     // Drawn moved, about 0.3 degrees to the east and the north
     expect(drawn[0]).toBeCloseTo(0.7, 3);
     expect(drawn[1]).toBeCloseTo(0.6, 3);
