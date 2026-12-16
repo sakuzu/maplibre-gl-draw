@@ -443,3 +443,53 @@ describe('the frame of an area whose positions do not reach the corners of its b
     expect(holds(frame, after)).toBe(true);
   });
 });
+
+describe('the box of several features turned, read again in one frame', () => {
+  const area = areaOf('area', [
+    [139, 35],
+    [139.3, 35],
+    [139.3, 35.3],
+    [139, 35.3],
+    [139, 35],
+  ]);
+  const image = imageOf('image', [139.5, 35.2], 10);
+  const circle = circleOf('circle', [139.2, 38.5], 20_000);
+  const far = circleOf('far', [136.5, 35], 20_000);
+  const rotation = (degrees: number): TransformOperation => ({
+    kind: 'rotate',
+    center: [139.25, 35.3],
+    counterclockwiseDegrees: degrees,
+  });
+
+  it('is the box read first for the same features, and the box of other features for others', () => {
+    const all = [area, image, circle];
+    const frames = framesStacked([rotation(20)], all);
+    const whole = frames.wholeOf(all);
+    // The renderer and the drawer of the handles read it for the same features in one frame
+    expect(frames.wholeOf(all)).toBe(whole);
+    expect(frames.wholeOf([...all])).toBe(whole);
+    // Other features, or the same in another order, are read for themselves
+    const two = [area, image];
+    expect(frames.wholeOf(two)).toEqual(framesStacked([rotation(20)], two).wholeOf(two));
+    expect(frames.wholeOf(two)).not.toEqual(whole);
+    expect(frames.wholeOf(all)).toEqual(whole);
+    const reversed = [circle, image, area];
+    expect(frames.wholeOf(reversed)).toEqual(
+      framesStacked([rotation(20)], reversed).wholeOf(reversed),
+    );
+    // As many features, one of them another
+    const another = [area, image, far];
+    expect(framesStacked([rotation(20)], [...all, far]).wholeOf(another)).not.toEqual(whole);
+    const four = framesStacked([rotation(20)], [...all, far]);
+    expect(four.wholeOf(all)).toEqual(whole);
+    expect(four.wholeOf(another)).toEqual(framesStacked([rotation(20)], another).wholeOf(another));
+  });
+
+  it('is read again for another frame of the operations', () => {
+    const all = [area, image, circle];
+    const first = framesStacked([rotation(20)], all).wholeOf(all);
+    const next = framesStacked([rotation(25)], all).wholeOf(all);
+    expect(next).not.toEqual(first);
+    expect(next).toEqual(framesStacked([rotation(25)], all).wholeOf(all));
+  });
+});

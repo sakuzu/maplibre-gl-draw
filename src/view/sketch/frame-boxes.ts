@@ -40,8 +40,10 @@
  * its shape by `sizeFactor`, `scaledThrough`), moved by the rest; when the scaling is the last, the
  * level box around their frames, which lean by a rotation under it. A frame made again from its
  * position and its fields is not its box moved (an image moved toward the equator is larger on the
- * ground): it is written back through the rest (`inversePositions`, four points per feature), so
- * that the box moved by the rest holds it.
+ * ground): it is written back through the rest, moves and rotations, by the opposite of each
+ * (`undonePositions`, four points per feature, one computation per operation), so that the box
+ * moved by the rest holds it. The box is taken once for the same features under the same
+ * operations: the renderer and the drawer of the handles read it in one frame.
  *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
  * the feature given, as it is drawn; the box of several features not all moved by the same
@@ -59,7 +61,7 @@ import {
   isLevelBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
-import { inversePositions, movedFeatures, operationsTurn, scaledThrough } from './drawn-inverse.js';
+import { movedFeatures, operationsTurn, scaledThrough, undonePositions } from './drawn-inverse.js';
 import { drawnFeature } from './sketch-kinds.js';
 import type { Sketches } from './sketches.js';
 
@@ -187,16 +189,22 @@ function moveBoxes(chain: Chain, boxes: readonly BoundingBoxCoords[], uniform: U
 }
 
 /**
- * The corners of some boxes written back through operations (the positions the operations move to
- * them, `inversePositions`), as the positions of features that do not keep their shape, as the box
- * of several features is moved by them: four points per box, all in one computation per operation
+ * The corners of some boxes written back through operations after the last scaling, moves and
+ * rotations (the positions the operations move to them, by the opposite of each, `undonePositions`),
+ * as the positions of features that do not keep their shape, as the box of several features is
+ * moved by them: four points per box, all in one computation per operation
  */
 function writtenBack(chain: Chain, boxes: readonly BoundingBoxCoords[]): BoundingBoxCoords[] {
   if (boxes.length === 0) return [];
-  let points: Float64Array = Float64Array.from(
-    boxes.flatMap((box) => [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft].flat()),
-  );
-  for (let i = chain.length - 1; i >= 0; i--) points = inversePositions(chain[i], points, false);
+  let points: Float64Array = new Float64Array(boxes.length * 8);
+  boxes.forEach((box, k) => {
+    const corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft];
+    for (let i = 0; i < 4; i++) {
+      points[k * 8 + i * 2] = corners[i][0];
+      points[k * 8 + i * 2 + 1] = corners[i][1];
+    }
+  });
+  for (let i = chain.length - 1; i >= 0; i--) points = undonePositions(chain[i], points);
   return boxes.map((_, k) => {
     const point = (i: number): [number, number] => [
       points[k * 8 + i * 2],
@@ -278,6 +286,41 @@ function cornersBox(boxes: Iterable<BoundingBoxCoords | null>): BoundingBoxCoord
     bottomLeft: [minX, minY],
     center: [(minX + maxX) / 2, (minY + maxY) / 2],
   };
+}
+
+/**
+ * The box of several features the same sketches move and turn (`first` the move of the first of
+ * them, `members` the moves of each): under a scaling last, the level box around their frames, as
+ * they are drawn; else, up to the last scaling, the level box around the frames, each moved as its
+ * feature is (one that keeps its shape by `sizeFactor`), and around the frames made again from
+ * their position and their fields written back through the rest; then that box moved by the rest
+ */
+function turnedWhole(
+  list: readonly Feature[],
+  members: readonly Moved[],
+  first: Moved,
+  fieldsOf: FieldsResolver,
+): BoundingBoxCoords | null {
+  const cut = scaledThrough(first.chain);
+  if (cut === first.chain.length) return cornersBox(members.map((each) => each.box));
+  const rest = first.chain.slice(cut);
+  const shaped = list.filter((_, i) => !members[i].rebuilt);
+  const uniform = Uint8Array.from(shaped, (feature) =>
+    fieldsOf(feature.type, feature.id).uniform ? 1 : 0,
+  );
+  const scaled = cornersBox([
+    ...moveBoxes(
+      first.chain.slice(0, cut),
+      members.filter((each) => !each.rebuilt).map((each) => each.under),
+      uniform.includes(1) ? uniform : null,
+    ),
+    ...writtenBack(
+      rest,
+      members.filter((each) => each.rebuilt).map((each) => each.box),
+    ),
+  ]);
+  if (!scaled) return null;
+  return moveBoxes(rest, [scaled], null)[0];
 }
 
 /**
@@ -371,10 +414,20 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
     }
     for (const list of groups.values()) {
       for (const { chain, turns, features: members, unders, alone, rebuilt } of list) {
-        const uniform = Uint8Array.from(members, (feature) =>
-          fieldsOf(feature.type, feature.id).uniform ? 1 : 0,
+        // The boxes under the move moved, but for the frames made again from the features moved
+        const kept = members.flatMap((_, i) => (rebuilt[i] ? [] : [i]));
+        const uniform = Uint8Array.from(kept, (i) =>
+          fieldsOf(members[i].type, members[i].id).uniform ? 1 : 0,
         );
-        const at = moveBoxes(chain, unders, uniform.includes(1) ? uniform : null);
+        const movedKept = moveBoxes(
+          chain,
+          kept.map((i) => unders[i]),
+          uniform.includes(1) ? uniform : null,
+        );
+        const at: BoundingBoxCoords[] = [];
+        kept.forEach((i, k) => {
+          at[i] = movedKept[k];
+        });
         members.forEach((feature, i) => {
           const box = rebuilt[i] ?? (turns || !isLevelBox(unders[i]) ? at[i] : levelAround(at[i]));
           moved.set(feature.id, {
@@ -401,6 +454,19 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
       }
       return first;
     };
+    /**
+     * The last box of several features turned together, with the features (the objects, in order)
+     * and the operations it was taken for: the renderer and the drawer of the handles read it for
+     * the same features in one frame. The boxes it is taken from are read once, above, so it holds
+     * for the same features under the same operations; other features or operations take another
+     */
+    let lastWhole: {
+      readonly list: readonly Feature[];
+      readonly chain: Chain;
+      readonly box: BoundingBoxCoords | null;
+    } | null = null;
+    const sameList = (a: readonly Feature[], b: readonly Feature[]) =>
+      a.length === b.length && a.every((feature, i) => feature === b[i]);
     return {
       movedOf: (id) => moved.get(id)?.box ?? null,
       movedAlone: (id) => moved.get(id)?.alone === true,
@@ -411,31 +477,17 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         const first = turnedTogether(list);
         if (!first)
           return cornersBox(list.map((feature) => moved.get(feature.id)?.box ?? boxOf(feature)));
+        if (
+          lastWhole &&
+          sameChain(lastWhole.chain, first.chain) &&
+          sameList(lastWhole.list, list)
+        ) {
+          return lastWhole.box;
+        }
         const members = list.map((feature) => moved.get(feature.id) as Moved);
-        const cut = scaledThrough(first.chain);
-        // The scaling last: the level box around the frames, as they are drawn
-        if (cut === first.chain.length) return cornersBox(members.map((each) => each.box));
-        // Up to the last scaling, the level box around the frames, each moved as its feature is
-        // (one that keeps its shape by `sizeFactor`), and around the frames made again from their
-        // position and their fields written back through the rest; then that box moved by the rest
-        const rest = first.chain.slice(cut);
-        const shaped = list.filter((_, i) => !members[i].rebuilt);
-        const uniform = Uint8Array.from(shaped, (feature) =>
-          fieldsOf(feature.type, feature.id).uniform ? 1 : 0,
-        );
-        const scaled = cornersBox([
-          ...moveBoxes(
-            first.chain.slice(0, cut),
-            members.filter((each) => !each.rebuilt).map((each) => each.under),
-            uniform.includes(1) ? uniform : null,
-          ),
-          ...writtenBack(
-            rest,
-            members.filter((each) => each.rebuilt).map((each) => each.box),
-          ),
-        ]);
-        if (!scaled) return null;
-        return moveBoxes(rest, [scaled], null)[0];
+        const box = turnedWhole(list, members, first, fieldsOf);
+        lastWhole = { list: [...list], chain: first.chain, box };
+        return box;
       },
       wholeTurns: (list) => {
         if (list.length === 1) return moved.get(list[0].id)?.turns === true;

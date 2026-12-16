@@ -280,6 +280,27 @@ export function inversePositions(
 }
 
 /**
+ * The positions a move or a rotation moves to the positions given, as the positions of a feature
+ * that does not keep its shape, by its opposite operation alone, without the corrections of
+ * `inversePositions`: one computation, no step read about each position. The opposite turns the
+ * earth-centred positions back by the transpose of the matrix that turned them, so what is left is
+ * only the height dropped at height 0 between the two: below 1e-11 degrees for a rotation of 20
+ * degrees over a third of a degree, 1e-8 for 90 degrees over 3 degrees, 1e-5 for a move of 25
+ * degrees north over 10 degrees, far below the bend of the straight sides of a box moved by them.
+ * A scaling, which the opposite does not take back so, is written back by `inversePositions`
+ *
+ * @param positions - Longitudes and latitudes, one pair after the other
+ * @internal
+ */
+export function undonePositions(
+  operation: TransformOperation,
+  positions: Float64Array,
+): Float64Array {
+  if (operation.kind === 'scale') return inversePositions(operation, positions, false);
+  return movedPositions(oppositeOf(operation), positions, false);
+}
+
+/**
  * How far a position written back may be from the inverse, in degrees, when it lands `residual`
  * degrees from the one asked for: what is left taken back by the smaller factor of a scaling (one
  * for a factor above one, and for another move), and from the degrees of longitude of where it was
