@@ -1497,22 +1497,26 @@ for (const map of DRAG_MAPS) {
       it(`${scene.name}: the features are drawn where the write lands them, while it is dragged`, {
         timeout: browserTimeout(60_000),
       }, async () => {
-        // While it is dragged, the frames of the selection are the boxes of the document with
-        // their corners moved, and once written the boxes of the features written, which differ:
-        // the frames are drawn with nothing, and only the features are compared. The frames are
-        // compared by the tests of the frames (frame-pictures.e2e.test.ts)
-        await page.evaluate(() => {
-          const { draw } = window as unknown as E2EWindow;
-          draw.options.update({
-            selectionStyle: {
-              ...draw.options.get().selectionStyle,
-              boundingBox: {
-                stroke: { width: 2, color: '#ff2d55', opacity: 0, lineStyle: 'solid' },
-                margin: 10,
+        // While it turns, the frames of the selection are the boxes of the document with their
+        // corners turned, and once written the boxes of the features turned, which differ: the
+        // frames of a rotation are drawn with nothing, and compared by the tests of the frames
+        // (frame-pictures.e2e.test.ts). Those of a resize are level boxes, as the boxes written,
+        // and are compared
+        await page.evaluate(
+          (opacity) => {
+            const { draw } = window as unknown as E2EWindow;
+            draw.options.update({
+              selectionStyle: {
+                ...draw.options.get().selectionStyle,
+                boundingBox: {
+                  stroke: { width: 2, color: '#ff2d55', opacity, lineStyle: 'solid' },
+                  margin: 10,
+                },
               },
-            },
-          });
-        });
+            });
+          },
+          scene.kind === 'rotate' ? 0 : 1,
+        );
         await take(page, { document: scene.document, calls: [] });
         await page.evaluate((selected) => {
           const w = window as unknown as E2EWindow & { e2eChanges?: number };

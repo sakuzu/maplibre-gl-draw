@@ -22,12 +22,14 @@
  * angle and sized by its field of size in the pixels of its latitude; a point of a custom type that
  * gives its box) is framed by the box of the feature moved as the write moves it: its position and
  * its fields (the angle turned, the size times `sizeFactor`), its box made again from them, as it
- * is drawn and once written. That is one position per feature too.
+ * is drawn and once written. So is a circle, whose box is made from its position and its radius,
+ * under operations that do not turn it (under a rotation its frame leans as the others do). That
+ * is one position per feature too.
  *
  * When none of those operations turns (moves and scalings alone, `operationsTurn`, read once for
  * the operations of a sketch, not for each feature), the frame of a feature whose box is level (an
- * area, a line, a point, a circle) is the level box around its corners and its center moved: the
- * box written after it is level, where the corners moved lean and bend a little on the globe. The
+ * area, a line, a point) is the level box around its corners and its center moved: the box
+ * written after it is level, where the corners moved lean and bend a little on the globe. The
  * box of several features is then the level box around their frames, as the box written after
  * them is that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not
  * by the factors along the axes, so it does not lie where the box of all of them moved would put
@@ -201,16 +203,19 @@ function sameChain(a: Chain, b: Chain): boolean {
 /**
  * Whether the box of a feature is made from one position and its fields, so that it is made again
  * from the feature moved: an image, a point of a type with a field of angle, or of a custom type
- * that gives its box
+ * that gives its box; and, under operations that do not turn (`turns` false), a point of a type
+ * with a field of size (a circle), whose box is level
  */
 function boxFromFields(
   feature: Feature,
   fieldsOf: FieldsResolver,
   extensions: SelectionExtensionRegistry | undefined,
+  turns: boolean,
 ): boolean {
   if (feature.geometry?.type !== 'Point') return false;
   if (extensions?.getBoundingBoxCalculator(feature.type)) return true;
-  return fieldsOf(feature.type, feature.id).rotation !== undefined;
+  const fields = fieldsOf(feature.type, feature.id);
+  return fields.rotation !== undefined || (!turns && fields.size !== undefined);
 }
 
 /** The box of the corners of some boxes (null for none) */
@@ -321,7 +326,7 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         group.alone.push(below === feature);
         // The box of a feature made from one position and its fields: made again from it moved
         group.rebuilt.push(
-          boxFromFields(feature, fieldsOf, extensions)
+          boxFromFields(feature, fieldsOf, extensions, group.turns)
             ? computeBoundingBox(drawnFeature(feature, edit, fieldsOf, deps.counts), extensions)
             : null,
         );
