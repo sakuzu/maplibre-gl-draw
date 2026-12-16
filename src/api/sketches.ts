@@ -61,8 +61,10 @@ export interface VertexPlacement {
  *   circle under a move that does not turn, and a feature of a type of a `Point` geometry (`bounds`
  *   and `outline` are given it so). The box of all the features selected, which the handles of the
  *   selection sit on, is the level box around their frames, or, when the move turns them all
- *   together, the box the document holds them in with its corners moved; while it leans, only its
- *   rotate handle is shown. Once the move is written, the frames are those of the features written.
+ *   together, the box the document holds them in with its corners moved (after a scaling, the
+ *   level box around their frames as the scaling moves them, its corners moved by the rest of the
+ *   move); while it leans, only its rotate handle is shown. Once the move is written, the frames
+ *   are those of the features written.
  *   `ScreenContext.bounds` and `outline` answer for the feature they are given.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
@@ -79,7 +81,10 @@ export interface VertexPlacement {
  *   level box around that quad. Under a move that does not turn, the frame of an area or a line
  *   whose positions do not reach the corners of its box (a diamond, a triangle, most real shapes)
  *   is a little wider than the box written: by a few pixels on the globe, and when a large shape is
- *   scaled at a low zoom.
+ *   scaled at a low zoom. With more than 1,024 features selected, an image is framed by its box
+ *   with the corners moved, not by the box of the image moved: moved far north or south, its frame
+ *   is a little larger or smaller than the box written (by about 16 pixels on each side for a move
+ *   of 10 degrees at zoom 6), and the box of all of them may miss it by as much.
  *
  * The select mode shows its own drags so, under an ID that starts with {@link DRAW_PROPERTY_PREFIX}
  * (`maplibre-gl-draw:`): a drag of the selection adds a sketch that moves the features dragged, and

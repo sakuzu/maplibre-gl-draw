@@ -151,7 +151,8 @@ export interface FeatureTypeDefinition {
   /**
    * The outline of the selection frame of a feature on the screen, in pixels, given as it is drawn
    * (see {@link SketchesCollection}; given as the document holds it, as `bounds` is, for a feature
-   * a `transform` sketch moves), for a type whose shape turns: its four corners in
+   * a `transform` sketch moves, of a type whose geometry is not `Point`), for a type whose shape
+   * turns: its four corners in
    * the order top left, top right, bottom right, bottom left
    * of the shape as it stands unturned, without the margin of the frame
    * (`selectionStyle.boundingBox.margin`). The engine draws the selection frame along it when
