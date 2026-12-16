@@ -36,7 +36,9 @@
  * written again when its targets are told (`writeOf`; a change of the kind of an operation tells
  * them), and every row of a set when what the drawing reads changes (`frame`); the Circles of a
  * set when the bound of their rings crosses half a pixel, and its dashed rows when the bound of
- * their slide crosses its share, before the frame that draws them so (`applyStates`).
+ * their slide crosses its share, before the frame that draws them so (`applyStates`). Those of
+ * the chunks of a next version packed before such a change are written again once it is swapped
+ * in (the version keeps the changes since it was given to the drawing, `readChanged`).
  *
  * A chunk holding rows of a set keeps the sets of its rows (added when a set is written, made
  * again when the chunk is): one that does not meet the view meets it when it meets the view
@@ -51,6 +53,7 @@ import type { BBox } from '../../geometry/types.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import {
   type DrawnRows,
+  type GroupVersion,
   type InPlaceRowWrite,
   ROW_WRITE_GEOMETRY,
   type RowGroup,
@@ -127,6 +130,12 @@ interface Unread {
 
 /** Nothing unread */
 const ALL_READ: Unread = Object.freeze({ all: 0, shapes: 0, dashed: 0 });
+
+/** Every set of motion (bit s for set s) */
+const EVERY_SET = (1 << (MOTION_SETS + 1)) - 2;
+
+/** What the drawing reads changed for every row of every set (whether it reads a move at all) */
+const EVERY_ROW: Unread = Object.freeze({ all: EVERY_SET, shapes: 0, dashed: 0 });
 
 /**
  * The sets the drawing does not read, from the operation of each set (null for none, index 0
@@ -222,8 +231,17 @@ export class TableMotion {
   private dashesOff = 0;
   /** The last bound of the slide of the dashed rows of each set */
   private readonly dashBounds: Array<DashBound | null> = new Array(MOTION_SETS + 1).fill(null);
-  /** The layer of each group asked whether its rows are dashed */
+  /**
+   * The layer of each group asked whether its rows are dashed: of a group of a next version, the
+   * layer it was given to the drawing for (`builtVersions`)
+   */
   private readonly layersOf = new WeakMap<RowGroup, LayerCache>();
+  /**
+   * The next versions the drawing packs the chunks of, waiting to be swapped in, with the changes
+   * of what the drawing reads since it was first given them (the sets, by the kind of the rows,
+   * whose rows its chunks may hold packed otherwise than the drawing reads them now)
+   */
+  private readonly versions = new Map<GroupVersion, Unread>();
   /** Whether the drawing of the frame reads a move (in one draw, on the flat map, with a camera) */
   private fast = false;
   private framed = -1;
@@ -294,18 +312,25 @@ export class TableMotion {
         asDrawn(group, row)
           ? drawn.indexedBox(group, row, out)
           : placed.indexedBox(group, row, out),
+      // The next versions whose chunks the drawing packs, kept with their layer until they are
+      // swapped in or dropped
+      builtVersions: (layerId) => this.packing(layerId, placed.builtVersions(layerId)),
       // The rows of a next version are not told again as placed (`PlacedRows`), but those it
-      // packed as drawn, written again once it is swapped in
+      // packed as drawn, and those of the sets what the drawing reads changed for, written again
+      // once it is swapped in
       attachReceiver: (receiver) =>
         placed.attachReceiver({
           uploaded: (version) => receiver.uploaded(version),
           swapped: (version) => {
             receiver.swapped(version);
-            this.swapped(version.replaces, version.groups ?? []);
+            const change = this.versions.get(version) ?? ALL_READ;
+            this.versions.delete(version);
+            this.swapped(version.replaces, version.groups ?? [], change);
           },
           dropped: (version) => {
             receiver.dropped(version);
-            this.swapped(version.groups ?? [], []);
+            this.versions.delete(version);
+            this.swapped(version.groups ?? [], [], ALL_READ);
           },
         }),
     };
@@ -313,13 +338,29 @@ export class TableMotion {
   }
 
   /**
+   * The next versions of the groups of a layer the drawing is given to pack the chunks of: each is
+   * kept, with its layer for its groups, from the first time
+   */
+  private packing(layerId: string, versions: GroupVersion[]): GroupVersion[] {
+    const cache = this.host.layers.get(layerId);
+    for (const version of versions) {
+      if (this.versions.has(version) || !cache) continue;
+      this.versions.set(version, ALL_READ);
+      for (const group of version.groups ?? []) this.layersOf.set(group, cache);
+    }
+    return versions;
+  }
+
+  /**
    * Row groups took the places of others (a next version swapped in; none for one dropped): the
    * rows of the groups put in that their chunks packed as drawn are written again (the operations
-   * of their sets may have changed since they were packed), and the lists forget the groups taken
-   * out. The work is that of those rows: no other row of a set is told again
+   * of their sets may have changed since they were packed), and those of the sets what the drawing
+   * reads changed for while the version waited (`change`: its chunks may hold them packed as it
+   * read them before); the lists forget the groups taken out. The work is that of those rows: no
+   * other row of a set is told again
    */
-  private swapped(out: readonly RowGroup[], put: readonly RowGroup[]): void {
-    if (this.listed === 0) return;
+  private swapped(out: readonly RowGroup[], put: readonly RowGroup[], change: Unread): void {
+    if (this.listed === 0 && change === ALL_READ) return;
     const redrawn: SetRows = new Map();
     for (const rows of this.exceptions.values()) {
       for (const group of out) {
@@ -337,6 +378,13 @@ export class TableMotion {
           redrawn.set(group, into);
         }
         for (const row of held) into.add(row);
+      }
+    }
+    if (change !== ALL_READ) {
+      const rowState = this.host.rowState();
+      for (const group of put) {
+        const groupCache = rowState.cacheOfGroup(group);
+        if (groupCache) this.rowsReached(groupCache, change, redrawn);
       }
     }
     if (redrawn.size > 0) this.writeRows(redrawn);
@@ -388,7 +436,8 @@ export class TableMotion {
    * Whether a row is drawn dashed or dotted in the drawing in one draw: the pattern of the line, or
    * of the outline of the polygon, its style gives (the pattern in the widths of the style it is
    * packed with, which the program of the rows reads). A row of a group of a next version is asked
-   * while its chunks are built, before the version is swapped in: its layer is that of the version
+   * while its chunks are built, before the version is swapped in: its layer is the one the version
+   * was given to the drawing for (`packing`)
    */
   private dashedRow(group: RowGroup, row: number): boolean {
     const reader = this.placed as PlacedRows;
@@ -397,7 +446,7 @@ export class TableMotion {
     if (!line && type !== 'Polygon' && type !== 'MultiPolygon' && type !== 'Circle') return false;
     let cache = this.layersOf.get(group);
     if (!cache) {
-      const layerId = this.layerOf(group) ?? this.versionLayerOf(group);
+      const layerId = this.layerOf(group);
       cache = layerId === undefined ? undefined : this.host.layers.get(layerId);
       if (!cache) return false;
       this.layersOf.set(group, cache);
@@ -521,7 +570,7 @@ export class TableMotion {
   /**
    * Takes the sets whose Circles, and whose dashed rows, the drawing reads now, and writes again
    * those rows of the sets that changed, packed as placed or as drawn (in the pass before the main
-   * one, so that the frame draws them as they are packed)
+   * one, so that the frame draws them as they are packed; `readChanged`)
    */
   private takeCircles(): void {
     const off = this.circlesOffNow();
@@ -531,33 +580,63 @@ export class TableMotion {
     if (changed === 0 && dashed === 0) return;
     this.circlesOff = off;
     this.dashesOff = dashesOff;
-    if (!this.fast) return;
+    if (this.fast) this.readChanged({ all: 0, shapes: changed, dashed });
+  }
+
+  /**
+   * What the drawing reads of the rows of some sets changed (`change`, by the kind of the rows):
+   * those rows of the groups drawn are written again, and the next versions waiting keep the
+   * change, to write them again once swapped in (their chunks may hold them packed as the drawing
+   * read them before)
+   */
+  private readChanged(change: Unread): void {
+    for (const [version, held] of this.versions) {
+      if (version.status === 'swapped' || version.status === 'dropped') {
+        this.versions.delete(version);
+        continue;
+      }
+      this.versions.set(version, {
+        all: held.all | change.all,
+        shapes: held.shapes | change.shapes,
+        dashed: held.dashed | change.dashed,
+      });
+    }
     const rows: SetRows = new Map();
     for (const cache of this.host.layers.values()) {
       for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
-        const { bytes } = groupCache;
-        for (let row = 0; row < bytes.length; row++) {
-          const byte = bytes[row] as number;
-          const set = (byte & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
-          if (set === 0) continue;
-          const keeps = (byte & ROW_STATE_KEEPS_SHAPE) !== 0;
-          if (
-            keeps
-              ? ((changed >> set) & 1) === 0
-              : ((dashed >> set) & 1) === 0 || !this.dashedRow(groupCache.group, row)
-          ) {
-            continue;
-          }
-          let held = rows.get(groupCache.group);
-          if (!held) {
-            held = new Set();
-            rows.set(groupCache.group, held);
-          }
-          held.add(row);
-        }
+        this.rowsReached(groupCache, change, rows);
       }
     }
     if (rows.size > 0) this.writeRows(rows);
+  }
+
+  /**
+   * Adds the rows of a group a change of what the drawing reads reaches: every row of a set of
+   * `all`, a row that keeps its shape of a set of `shapes`, a dashed or dotted row of a set of
+   * `dashed`
+   */
+  private rowsReached(groupCache: GroupCache, change: Unread, into: SetRows): void {
+    const { bytes, group } = groupCache;
+    let held = into.get(group);
+    for (let row = 0; row < bytes.length; row++) {
+      const byte = bytes[row] as number;
+      const set = (byte & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
+      if (set === 0) continue;
+      const bit = 1 << set;
+      if (
+        (change.all & bit) === 0 &&
+        ((byte & ROW_STATE_KEEPS_SHAPE) !== 0
+          ? (change.shapes & bit) === 0
+          : (change.dashed & bit) === 0 || !this.dashedRow(group, row))
+      ) {
+        continue;
+      }
+      if (!held) {
+        held = new Set();
+        into.set(group, held);
+      }
+      held.add(row);
+    }
   }
 
   private list(set: number, group: RowGroup, row: number): void {
@@ -609,7 +688,8 @@ export class TableMotion {
     const fast = oneDraw && surface === 'flat' && center !== null;
     if (fast !== this.fast) {
       this.fast = fast;
-      this.writeEverySet();
+      // What the drawing reads changed: every row of a set is written again
+      this.readChanged(EVERY_ROW);
     }
     if (frame === this.framed) return;
     this.framed = frame;
@@ -867,26 +947,6 @@ export class TableMotion {
     this.host.requestRepaint();
   }
 
-  /** What the drawing reads changed: every row of a set is written again */
-  private writeEverySet(): void {
-    const rows: SetRows = new Map();
-    for (const cache of this.host.layers.values()) {
-      for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
-        const { bytes } = groupCache;
-        for (let row = 0; row < bytes.length; row++) {
-          if ((bytes[row] & ROW_STATE_MOTION_MASK) === 0) continue;
-          let held = rows.get(groupCache.group);
-          if (!held) {
-            held = new Set();
-            rows.set(groupCache.group, held);
-          }
-          held.add(row);
-        }
-      }
-    }
-    if (rows.size > 0) this.writeRows(rows);
-  }
-
   /** Tells the drawing the shapes of rows written */
   private writeRows(rows: SetRows): void {
     for (const [group, held] of rows) {
@@ -915,16 +975,6 @@ export class TableMotion {
     for (const [layerId, cache] of this.host.layers) {
       if (cache.groups.get(group.handle)?.group === group || cache.extras.has(group)) {
         return layerId;
-      }
-    }
-    return undefined;
-  }
-
-  /** The layer of a group of a next version built that waits to be swapped in */
-  private versionLayerOf(group: RowGroup): string | undefined {
-    for (const layerId of this.host.layers.keys()) {
-      for (const version of this.drawn.builtVersions(layerId)) {
-        if (version.groups?.includes(group)) return layerId;
       }
     }
     return undefined;
