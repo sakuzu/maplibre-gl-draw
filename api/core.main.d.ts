@@ -2747,9 +2747,14 @@ export interface VertexRef {
  *
  * - What is drawn uses the features as the sketches draw them: the built-in drawing, the
  *   renderers of the feature types (`FeatureRenderer.draw`), the companions
- *   (`CompanionProvider.draw`), and the box and the handles of the selection
- *   (`ScreenContext.bounds` and `outline`, `FeatureTypeDefinition.bounds`, `outline` and
- *   `handles`).
+ *   (`CompanionProvider.draw`), and the outline and the handles of the selection
+ *   (`ScreenContext.outline`, `FeatureTypeDefinition.outline` and `handles`).
+ * - The box of the selection of a feature a `transform` sketch moves (`ScreenContext.bounds`
+ *   and `FeatureTypeDefinition.bounds`) is the box of the feature as the document holds it,
+ *   its corners moved by the same move, whatever its type and however many features are
+ *   selected: a quad that leans as the feature turns. So is the box of all the features
+ *   selected, which the handles of the selection sit on. Once the move is written, the boxes
+ *   are those of the features written.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
  *   (`FeatureTypeDefinition.boxSelect`) and snapping (`ExtensionContext.snap`,
@@ -3043,9 +3048,11 @@ export interface HighlightsCollection {
     remove(id: string): boolean;
     /**
      * The box of a set as it is drawn now, as `[west, south, east, north]` in
-     * degrees (where its features are drawn, a drag included), also when no
-     * box is drawn for it; null when no feature of the set is drawn, or there
-     * is no set of this ID
+     * degrees (where its features are drawn; for the features a `transform`
+     * sketch moves, the box around the corners of the box the document holds
+     * them in, moved by the same move, which may be wider than where they are
+     * drawn while they turn), also when no box is drawn for it; null when no
+     * feature of the set is drawn, or there is no set of this ID
      */
     getBox(id: string): BBox | null;
 }
