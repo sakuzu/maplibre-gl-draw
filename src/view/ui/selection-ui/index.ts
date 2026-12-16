@@ -13,6 +13,7 @@ export {
   computeBoundingBox,
   computeCombinedBoundingBox,
   hasZeroArea,
+  isLevelBox,
 } from './bounding-box.js';
 export type { SelectionExtensionRegistry } from './extension-registry.js';
 export {

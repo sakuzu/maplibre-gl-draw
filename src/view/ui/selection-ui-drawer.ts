@@ -34,7 +34,12 @@ import { computeVisibleHandleSet, shouldThinHandles } from './handle-thinning.js
 import type { HandleInfo } from './handles.js';
 import type { SelectionHandlesRenderer, SelectionUIRenderer } from './index.js';
 import type { SelectionScope } from './selection-scope.js';
-import { type BoundingBoxCoords, computeBoundingBox, hasZeroArea } from './selection-ui/index.js';
+import {
+  type BoundingBoxCoords,
+  computeBoundingBox,
+  hasZeroArea,
+  isLevelBox,
+} from './selection-ui/index.js';
 
 /**
  * The dependencies needed to draw the selection UI
@@ -116,6 +121,9 @@ export function renderSelectionUI(
 
   // Control the display of the handles based on the drag state
   const operation = dragState?.operation ?? null;
+  // A box a sketch turns leans until the move is written: a resize, which reads a level box, does
+  // not start from it, and its handles are not drawn
+  const turned = frames?.wholeTurns(selectedFeatures) === true;
 
   if (selectedFeatures.length === 1) {
     // Get the selected vertex reference (only for the target feature)
@@ -136,6 +144,7 @@ export function renderSelectionUI(
       scope,
       deps.givesGeometry?.(selectedFeatures[0].id) === true,
       frames,
+      turned,
     );
     // The handles of the extensions, shown as the other handles are (hidden while another
     // operation runs)
@@ -157,6 +166,7 @@ export function renderSelectionUI(
       operation,
       scope,
       frames,
+      turned,
     );
   }
 }
@@ -195,7 +205,9 @@ export function renderManySelectionUI(
   selectionUIRenderer.drawMany(framed, many.bbox, zoom, frames);
   if (isLocked || !many.hasArea) return;
   const operation = dragState?.operation ?? null;
-  drawMultiSelectionHandles(many.bbox, zoom, selectionHandlesRenderer, operation);
+  // The box of all of them leans only while a sketch of a set turns them, until it is written
+  const turned = !isLevelBox(many.bbox);
+  drawMultiSelectionHandles(many.bbox, zoom, selectionHandlesRenderer, operation, turned);
 }
 
 /**
@@ -378,7 +390,7 @@ export function renderFollowedVertices(
 }
 
 /**
- * Draw the handles for a single selection
+ * Draw the handles for a single selection (no resize handle while a sketch turns it: `turned`)
  */
 function renderSingleSelectionHandles(
   feature: Feature,
@@ -392,6 +404,7 @@ function renderSingleSelectionHandles(
   scope: SelectionScope,
   noVertices: boolean,
   frames: FrameBoxes | undefined,
+  turned: boolean,
 ): void {
   // Zero area (a single-coordinate feature) has no resize or rotate handles.
   // But a vertex-editable type (such as a MultiPoint with a single point) still gets its
@@ -427,7 +440,7 @@ function renderSingleSelectionHandles(
 
   // The special handle rendering for Circle
   if (feature.type === 'Circle') {
-    renderCircleHandles(feature, singleBbox, zoom, selectionHandlesRenderer, operation);
+    renderCircleHandles(feature, singleBbox, zoom, selectionHandlesRenderer, operation, turned);
   } else {
     renderNonCircleHandles(
       feature,
@@ -440,12 +453,13 @@ function renderSingleSelectionHandles(
       visibleSet,
       scope,
       noVertices,
+      turned,
     );
   }
 }
 
 /**
- * Draw the handles of a Circle
+ * Draw the handles of a Circle (no resize handle while a sketch turns it: `turned`)
  */
 function renderCircleHandles(
   feature: Feature,
@@ -453,8 +467,9 @@ function renderCircleHandles(
   zoom: number,
   selectionHandlesRenderer: SelectionHandlesRenderer,
   operation: DragState['operation'] | null,
+  turned: boolean,
 ): void {
-  let showResize = true;
+  let showResize = !turned;
   let showRadiusHandle = true;
   let showCenterMarker = true;
   let showRadiusLine = true;
@@ -493,6 +508,8 @@ function renderCircleHandles(
  *
  * @param noVertices - Whether another sketch gives the feature a geometry: no vertex or midpoint
  *   handle is drawn then
+ * @param turned - Whether a sketch turns the feature: no resize handle is drawn on its box, which
+ *   leans until the move is written
  */
 function renderNonCircleHandles(
   feature: Feature,
@@ -505,6 +522,7 @@ function renderNonCircleHandles(
   visibleSet: VisibleHandleSet | undefined,
   scope: SelectionScope,
   noVertices: boolean,
+  turned: boolean,
 ): void {
   // The rules for showing handles in a single selection
   // (LineString, Polygon, the Multi kinds, Image, Freehand, custom features)
@@ -516,7 +534,7 @@ function renderNonCircleHandles(
   // Custom features: anything other than the types Core knows is treated like Image
   const isCustomFeature = !isVertexEditable && !isImage && !isFreehand && feature.type !== 'Circle';
 
-  let showResize = true;
+  let showResize = !turned;
   let showRotate = true;
   // Freehand and custom features do not show vertex handles, nor a feature another sketch gives a
   // geometry to (its vertices are named on the geometry the document holds)
@@ -578,7 +596,8 @@ function renderNonCircleHandles(
 }
 
 /**
- * Draw the handles for a multi-selection
+ * Draw the handles for a multi-selection (no resize handle while a sketch turns the box of all of
+ * them: `turned`)
  */
 function renderMultiSelectionHandles(
   selectedFeatures: Feature[],
@@ -588,6 +607,7 @@ function renderMultiSelectionHandles(
   operation: DragState['operation'] | null,
   scope: SelectionScope,
   frames: FrameBoxes | undefined,
+  turned: boolean,
 ): void {
   const hasNonPoint = selectedFeatures.some((f) => {
     const bbox = frames ? frames.boxOf(f) : computeBoundingBox(f, scope.extensions);
@@ -596,20 +616,22 @@ function renderMultiSelectionHandles(
   if (!hasNonPoint) {
     return;
   }
-  drawMultiSelectionHandles(bbox, zoom, selectionHandlesRenderer, operation);
+  drawMultiSelectionHandles(bbox, zoom, selectionHandlesRenderer, operation, turned);
 }
 
 /**
  * Draw the resize and rotate handles of the box of a selection of several features, as the drag
- * shows them
+ * shows them: the rotate handle alone on a box a sketch turns (`turned`), which leans until the
+ * move is written, as a resize reads a level box
  */
 function drawMultiSelectionHandles(
   bbox: BoundingBoxCoords,
   zoom: number,
   selectionHandlesRenderer: SelectionHandlesRenderer,
   operation: DragState['operation'] | null,
+  turned: boolean,
 ): void {
-  let showResize = true;
+  let showResize = !turned;
   let showRotate = true;
 
   if (operation === 'move') {

@@ -48,6 +48,7 @@ import type { Feature, TransformOperation } from '../../store/types.js';
 import {
   type BoundingBoxCoords,
   computeBoundingBox,
+  isLevelBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
 import { movedFeatures, operationsTurn } from './drawn-inverse.js';
@@ -170,16 +171,6 @@ function moveBoxes(chain: Chain, boxes: readonly BoundingBoxCoords[], uniform: U
   });
   for (const operation of chain) points = movedFeatures(operation, points, starts, uniform);
   return boxes.map((_, i) => boxAt(points, i * 10));
-}
-
-/** Whether a box is level: its sides along the meridians and the parallels */
-function isLevel(box: BoundingBoxCoords): boolean {
-  return (
-    box.topLeft[1] === box.topRight[1] &&
-    box.bottomLeft[1] === box.bottomRight[1] &&
-    box.topLeft[0] === box.bottomLeft[0] &&
-    box.topRight[0] === box.bottomRight[0]
-  );
 }
 
 /** The level box around the corners and the center of a box moved, its center in its middle */
@@ -343,7 +334,7 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         );
         const at = moveBoxes(chain, unders, uniform.includes(1) ? uniform : null);
         members.forEach((feature, i) => {
-          const box = rebuilt[i] ?? (turns || !isLevel(unders[i]) ? at[i] : levelAround(at[i]));
+          const box = rebuilt[i] ?? (turns || !isLevelBox(unders[i]) ? at[i] : levelAround(at[i]));
           moved.set(feature.id, { under: unders[i], chain, turns, box, alone: alone[i] });
         });
       }

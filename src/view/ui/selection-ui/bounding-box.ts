@@ -38,6 +38,23 @@ export function hasZeroArea(bbox: BoundingBoxCoords): boolean {
 }
 
 /**
+ * Determines whether a selection box is level: its sides lie along the meridians and the
+ * parallels (a box turned by a move of a sketch, or by the field of angle of an image, is not)
+ *
+ * @param bbox The corners of the box in degrees
+ * @returns `true` when its top and bottom corners share their latitudes and its left and right
+ *   corners their longitudes
+ */
+export function isLevelBox(bbox: BoundingBoxCoords): boolean {
+  return (
+    bbox.topLeft[1] === bbox.topRight[1] &&
+    bbox.bottomLeft[1] === bbox.bottomRight[1] &&
+    bbox.topLeft[0] === bbox.bottomLeft[0] &&
+    bbox.topRight[0] === bbox.bottomRight[0]
+  );
+}
+
+/**
  * Computes the selection box of a feature: its four corners and its center in degrees.
  *
  * A Point gives a box with no area at its position, a Circle the box of the circle, an

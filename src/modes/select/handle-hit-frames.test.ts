@@ -7,7 +7,14 @@
  * handles sit on the box the document holds the features in, its corners moved (the boxes of the
  * frames, `DrawnShapes.frameBoxes`), and a press on the rotate handle drawn there grabs it again.
  * The box of the features as they are drawn, turned, is a level box of another size, whose rotate
- * handle lies elsewhere: a hit test read from it misses the handle drawn.
+ * handle lies elsewhere: a hit test read from it misses the handle drawn. The cursor over the
+ * handle drawn is that of the handle, and a click on a vertex handle drawn where a resize handle of
+ * that level box would be selects the vertex.
+ *
+ * While the box a sketch turns leans (a rotation let go of, its write not yet done), its resize
+ * handles are neither drawn nor hit, for a few features and for many: a resize reads a level box,
+ * and stretched along the sides of a box turned by 90 degrees it would scale nothing. Its rotate
+ * handle is.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -146,6 +153,10 @@ describe('the handles of a few features selected while a sketch moves them', () 
       Math.max(Math.abs(drawnHandle[0] - elsewhere[0]), Math.abs(drawnHandle[1] - elsewhere[1])),
     ).toBeGreaterThan(3 * half);
 
+    // The cursor over the rotate handle drawn is that of the handle
+    instance.input.move(placeOf(instance, drawnHandle), { snap: false });
+    expect(engine.map.getCanvas().style.cursor).toBe('grab');
+
     // A press on the rotate handle drawn grabs it again
     const store = engine.context.store;
     const again = createSyntheticDrag(engine);
@@ -154,6 +165,206 @@ describe('the handles of a few features selected while a sketch moves them', () 
     again.move(placeOf(instance, turned(drawnHandle, screenOf(instance, box.center), 10)));
     expect(store.getDragState()?.operation).toBe('rotate');
     again.end(placeOf(instance, turned(drawnHandle, screenOf(instance, box.center), 10)));
+    await draw.waitForWrites();
+  });
+});
+
+/** A rectangle of 0.8 by 0.6 degrees about (0, 0) */
+const RECTANGLE = {
+  type: 'Polygon',
+  geometry: {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [-0.4, -0.3],
+        [0.4, -0.3],
+        [0.4, 0.3],
+        [-0.4, 0.3],
+        [-0.4, -0.3],
+      ],
+    ],
+  },
+};
+
+/** `count` squares on a grid from (-1, -1) to (1, 1), the area the map stub shows */
+function squares(count: number) {
+  const side = Math.ceil(Math.sqrt(count));
+  const step = 2 / side;
+  return Array.from({ length: count }, (_, i) => {
+    const x = -1 + (i % side) * step;
+    const y = -1 + Math.floor(i / side) * step;
+    const size = step / 2;
+    return {
+      type: 'Polygon',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [x, y],
+            [x + size, y],
+            [x + size, y + size],
+            [x, y + size],
+            [x, y],
+          ],
+        ],
+      },
+    };
+  });
+}
+
+/** An instance with features made and selected, drawn */
+function selectedScene(features: readonly unknown[]) {
+  const instance = createCountedInstance({ defaultMode: 'select' });
+  instances.push(instance);
+  const { draw, engine } = instance;
+  draw.options.update({ snapping: { enabled: false } });
+  engine.map.getZoom = () => ZOOM;
+  const made = draw.features.createMany(features as never) as unknown as Feature[];
+  draw.selection.set(
+    'feature',
+    made.map((feature) => feature.id),
+  );
+  settle(instance);
+  return { instance, made };
+}
+
+/** Turns the selection by an angle with its rotate handle and lets go of it */
+function turnAndRelease(instance: Instance, degrees: number): void {
+  const before = handleBoxOf(instance);
+  if (!before) throw new Error('no rotate handle');
+  const handle = rotateHandleOf(instance, before);
+  const center = screenOf(instance, before.center);
+  const drag = createSyntheticDrag(instance.engine);
+  instance.input.move(placeOf(instance, handle), { snap: false });
+  drag.start(placeOf(instance, handle));
+  for (const step of [degrees / 2, degrees]) {
+    drag.move(placeOf(instance, turned(handle, center, step)));
+  }
+  drag.end(placeOf(instance, turned(handle, center, degrees)));
+}
+
+/** The corners of a box with the margin of the frame, where its resize handles are, on the screen */
+function resizeHandlesOf(instance: Instance, box: BoundingBoxCoords): Point[] {
+  const zoom = instance.engine.map.getZoom();
+  const transform = createCoordinateTransform(instance.engine.map, null);
+  const margined = applyMarginToBoundingBox(
+    box,
+    DEFAULT_SELECTION_CONFIG.boundingBox.margin,
+    transform,
+    zoom,
+  );
+  return [margined.topLeft, margined.topRight, margined.bottomRight, margined.bottomLeft].map(
+    (corner) => screenOf(instance, corner),
+  );
+}
+
+/** Draws a frame and reads whether the resize handles were drawn */
+function resizeHandlesDrawn(instance: Instance): boolean {
+  const resize = vi.spyOn(SelectionHandlesRenderer.prototype, 'drawResizeHandles');
+  const all = vi.spyOn(SelectionHandlesRenderer.prototype, 'drawAllHandles');
+  resize.mockClear();
+  all.mockClear();
+  instance.map.render();
+  const drawn =
+    resize.mock.calls.length > 0 || all.mock.calls.some(([, , options]) => options.showResize);
+  resize.mockRestore();
+  all.mockRestore();
+  return drawn;
+}
+
+/**
+ * Presses at a point of the screen and drags a little outward, then back: the operation that
+ * starts
+ */
+function pressAt(instance: Instance, point: Point, center: Point): string | null {
+  const drag = createSyntheticDrag(instance.engine);
+  instance.input.move(placeOf(instance, point), { snap: false });
+  drag.start(placeOf(instance, point));
+  const out: Point = [
+    point[0] + (point[0] - center[0]) * 0.2,
+    point[1] + (point[1] - center[1]) * 0.2,
+  ];
+  drag.move(placeOf(instance, out));
+  const operation = instance.engine.context.store.getDragState()?.operation ?? null;
+  // Back where it was pressed: what it started changes nothing
+  drag.move(placeOf(instance, point));
+  drag.end(placeOf(instance, point));
+  return operation;
+}
+
+describe('the resize handles of a box a sketch turns', () => {
+  it('are neither drawn nor hit for a few features, until the write is done', async () => {
+    const { instance } = selectedScene([RECTANGLE]);
+    expect(resizeHandlesDrawn(instance)).toBe(true);
+    turnAndRelease(instance, 90);
+    const { engine, draw } = instance;
+    expect(engine.sketches.list().some((sketch) => sketch.edit.kind === 'transform')).toBe(true);
+    const box = handleBoxOf(instance);
+    if (!box) throw new Error('no rotate handle while the write goes on');
+    expect(Math.abs(box.topLeft[1] - box.topRight[1])).toBeGreaterThan(0.1);
+    expect(resizeHandlesDrawn(instance)).toBe(false);
+    const center = screenOf(instance, box.center);
+    for (const corner of resizeHandlesOf(instance, box)) {
+      expect(pressAt(instance, corner, center)).not.toBe('resize');
+    }
+    await draw.waitForWrites();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    settle(instance);
+    // Written: the box is level again, and its handles are drawn and hit
+    expect(resizeHandlesDrawn(instance)).toBe(true);
+    const after = handleBoxOf(instance) as BoundingBoxCoords;
+    const corner = resizeHandlesOf(instance, after)[1];
+    expect(pressAt(instance, corner, screenOf(instance, after.center))).toBe('resize');
+  });
+
+  it('are neither drawn nor hit for many features, until the write is done', async () => {
+    const { instance } = selectedScene(squares(1_025));
+    const { engine, draw } = instance;
+    expect(engine.customLayer.getManySelection()).not.toBeNull();
+    expect(resizeHandlesDrawn(instance)).toBe(true);
+    turnAndRelease(instance, 90);
+    settle(instance);
+    const box = engine.customLayer.getManySelection()?.bbox;
+    if (!box) throw new Error('no box of many features');
+    expect(Math.abs(box.topLeft[1] - box.topRight[1])).toBeGreaterThan(0.1);
+    expect(resizeHandlesDrawn(instance)).toBe(false);
+    const center = screenOf(instance, box.center);
+    for (const corner of resizeHandlesOf(instance, box)) {
+      expect(pressAt(instance, corner, center)).not.toBe('resize');
+    }
+    await draw.waitForWrites();
+  }, 60_000);
+});
+
+describe('a click on a vertex handle of a feature a sketch turns', () => {
+  it('selects the vertex where a resize handle of the box of the feature as drawn would be hit', async () => {
+    const instance = createCountedInstance({ defaultMode: 'select' });
+    instances.push(instance);
+    const { draw, engine } = instance;
+    draw.options.update({ snapping: { enabled: false } });
+    engine.map.getZoom = () => ZOOM;
+    const [made] = draw.features.createMany([RECTANGLE] as never) as unknown as Feature[];
+    draw.selection.set('feature', [made.id]);
+    settle(instance);
+    turnAndRelease(instance, 90);
+    expect(engine.sketches.list().some((sketch) => sketch.edit.kind === 'transform')).toBe(true);
+    // The rectangle drawn turned by a right angle has a vertex at the north-east corner of its
+    // level box as drawn. The resize handle of that box sits the margin of the frame (10 pixels)
+    // out from the corner along both sides, and is hit 5 pixels around it; the vertex handle is
+    // hit 6 pixels around the vertex: halfway between them, both are hit, the resize handle first
+    const shown = draw.rendered.get(made.id) as unknown as Feature;
+    const box = computeCombinedBoundingBox([shown]) as BoundingBoxCoords;
+    const corner = screenOf(instance, box.topRight);
+    const vertices = (shown.geometry as GeoJSON.Polygon).coordinates[0].map((p) =>
+      screenOf(instance, p),
+    );
+    expect(
+      Math.min(...vertices.map((v) => Math.hypot(v[0] - corner[0], v[1] - corner[1]))),
+    ).toBeLessThan(0.5);
+    instance.input.click(placeOf(instance, [corner[0] + 5.5, corner[1] - 5.5]), { snap: false });
+    // The box the handles are drawn on is that of the document turned, whose resize handles are
+    // not hit while it leans: the vertex is
+    expect(engine.context.store.getVertexSelection()?.featureId).toBe(made.id);
     await draw.waitForWrites();
   });
 });
