@@ -1176,17 +1176,31 @@ written: an area and a line get a level box again, and an image or a type
 with an outline keeps the lean of its rotation. When the features selected
 are not all moved by one operation (some locked, or moved by different
 sketches), the box of all of them is the level box around their frames.
+While the box of all of them leans, turned by a sketch until its write is
+done, only its rotate handle is drawn and hit: a resize reads a level box.
+
+A feature of one position whose box is made from its fields (an image,
+sized in the pixels of its latitude and turned by its field of angle, and a
+point of a type that gives its box) is framed by the box of the feature
+moved as the write moves it, its position and its fields, made again: its
+size in degrees changes as it moves north or south, which its corners moved
+do not follow. So is a circle under operations that do not turn. The
+program of the frames of many features moves the corners of their boxes.
 
 When none of the operations turns (moves and scalings alone,
 `operationsTurn` in `sketch/drawn-inverse.ts`, read once for the
-operations of a sketch or a set, not for each feature), a frame whose box
-is level (an area, a line, a point, a circle) and the box of all of them
-are the level box around the corners and the center moved. On the globe
-the corners moved lean and bend a little even under a move, and the frame
-would jump by a few pixels at the write; far from the center of a scaling
-the axes of the center lean against the meridians, and the corners moved
-slant. The box of an image and of a type with an outline, which leans by
-its field of angle, keeps its corners moved.
+operations of a sketch or a set, not for each feature), the frame of an
+area, a line or a point is the level box around the corners and the
+center moved, and the box of all of them is the level box around their
+frames: a feature that keeps its shape is scaled by `sizeFactor`, not by
+the factors along the axes, and lies where the box of all of them moved
+would not put it. On the globe the corners moved lean and bend a little
+even under a move, and the frame would jump by a few pixels at the write;
+far from the center of a scaling the axes of the center lean against the
+meridians, and the corners moved slant. The level box around the corners
+of a shape with no position at the corners of its box (a diamond, a
+triangle) is a little wider than its box written: a few pixels on the
+globe, and when a large shape is scaled at a low zoom.
 
 - A selection of more than 1,024 features is framed by the program of the
   frames, which moves the corners of the box of each row by the motion of
@@ -1194,7 +1208,9 @@ its field of angle, keeps its corners moved.
   turn (bit s of `u_motion_turns` clear), it draws the level box around
   the corners moved. A row moved by a sketch without a
   set is framed by the level box around its corners moved on the CPU, as
-  an instance holds one level box
+  an instance holds one level box. The box of all of them keeps the boxes
+  of the rows of a set that keep their shape apart from the others, and
+  moves each as its rows are
 - A selection of 1,024 features or fewer, and the features drawn one by
   one, are framed from the boxes of the document moved on the CPU, five
   positions a feature whatever its vertices (`sketch/frame-boxes.ts`). No

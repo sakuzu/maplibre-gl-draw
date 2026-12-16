@@ -53,10 +53,12 @@ export interface HighlightsCollection {
   /**
    * The box of a set as it is drawn now, as `[west, south, east, north]` in
    * degrees (where its features are drawn; for the features a `transform`
-   * sketch moves, the box around the corners of the box the document holds
-   * them in, moved by the same move, which may be wider than where they are
-   * drawn while they turn), also when no box is drawn for it; null when no
-   * feature of the set is drawn, or there is no set of this ID
+   * sketch moves, the box around the corners of the box the document holds them
+   * in, moved by the same move, which may be wider than where they are drawn
+   * while they turn; for the features of a sketch the engine draws by writing
+   * its features at every move, see {@link SketchesCollection}, where they are
+   * drawn), also when no box is drawn for it; null when no feature of the set
+   * is drawn, or there is no set of this ID
    */
   getBox(id: string): BBox | null;
 }

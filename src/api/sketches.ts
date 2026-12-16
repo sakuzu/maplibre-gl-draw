@@ -48,17 +48,22 @@ export interface VertexPlacement {
  *
  * What uses the shapes the sketches give, and what uses the document, is written here only:
  *
- * - What is drawn uses the features as the sketches draw them: the built-in drawing, the
- *   renderers of the feature types (`FeatureRenderer.draw`), the companions
- *   (`CompanionProvider.draw`), and the outline and the handles of the selection
- *   (`ScreenContext.outline`, `FeatureTypeDefinition.outline` and `handles`).
- * - The box of the selection of a feature a `transform` sketch moves (`ScreenContext.bounds`
- *   and `FeatureTypeDefinition.bounds`) is the box of the feature as the document holds it,
- *   its corners moved by the same move, whatever its type and however many features are
- *   selected: a quad that leans as the feature turns. Under a move that does not turn (moves
- *   and scalings alone), a box that is level, as that of an area or a line is, is the level box
- *   around its corners moved. So is the box of all the features selected, which the handles of
- *   the selection sit on. Once the move is written, the boxes are those of the features written.
+ * - What is drawn uses the features as the sketches draw them: the built-in drawing, the renderers
+ *   of the feature types (`FeatureRenderer.draw`), the companions (`CompanionProvider.draw`), the
+ *   handles of the selection (`FeatureTypeDefinition.handles`), and the frame of the selection of a
+ *   feature no `transform` sketch moves.
+ * - The frame of the selection of a feature a `transform` sketch moves is made from the box its
+ *   type gives (`FeatureTypeDefinition.bounds` or `outline`, which the engine calls with the
+ *   feature as the document holds it), its corners moved by the same move: a quad that leans as the
+ *   feature turns. Under a move that does not turn (moves and scalings alone), the frame of an area
+ *   or a line is the level box around those corners. A feature of one position whose box comes from
+ *   its fields is framed from the feature moved as the write moves it, as it is drawn: an image, a
+ *   circle under a move that does not turn, and a feature of a type of a `Point` geometry (`bounds`
+ *   and `outline` are given it so). The box of all the features selected, which the handles of the
+ *   selection sit on, is the level box around their frames, or, when the move turns them all
+ *   together, the box the document holds them in with its corners moved; while it leans, only its
+ *   rotate handle is shown. Once the move is written, the frames are those of the features written.
+ *   `ScreenContext.bounds` and `outline` answer for the feature they are given.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
  *   (`FeatureTypeDefinition.boxSelect`) and snapping (`ExtensionContext.snap`,
@@ -66,6 +71,15 @@ export interface VertexPlacement {
  *   where it is drawn.
  * - What writes, and `draw.features`, use the document. `draw.rendered` reads the features as
  *   they are drawn.
+ * - The limits of the frames: with more than 1,024 features selected, a feature moved by a sketch
+ *   the engine draws by writing its features at every move (a sketch of an extension that names 64
+ *   features or fewer with 512 positions or fewer, or one added while the five places the engine
+ *   keeps for the sketches of extensions are taken, by such sketches or by a third drag of the
+ *   select mode while the two before it are written) is framed, while it turns or is scaled, by the
+ *   level box around that quad. Under a move that does not turn, the frame of an area or a line
+ *   whose positions do not reach the corners of its box (a diamond, a triangle, most real shapes)
+ *   is a little wider than the box written: by a few pixels on the globe, and when a large shape is
+ *   scaled at a low zoom.
  *
  * The select mode shows its own drags so, under an ID that starts with {@link DRAW_PROPERTY_PREFIX}
  * (`maplibre-gl-draw:`): a drag of the selection adds a sketch that moves the features dragged, and

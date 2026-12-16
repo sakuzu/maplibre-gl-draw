@@ -62,15 +62,16 @@ export interface ScreenContext {
   /** The position on the map of a point on the screen. */
   unproject(point: ScreenPoint): Position;
   /**
-   * The extent of a feature on the screen, in pixels, as it is drawn (see
-   * {@link SketchesCollection}); a feature off the screen still has one.
+   * The extent on the screen, in pixels, of the feature given, as it is given (a feature of
+   * `draw.rendered` where it is drawn, see {@link SketchesCollection}); a feature off the screen
+   * still has one.
    *
    * @returns The corners of the extent, or `null` when the feature has nothing to draw
    */
   bounds(feature: Feature): { min: ScreenPoint; max: ScreenPoint } | null;
   /**
-   * The outline of the selection frame of a feature on the screen, in pixels, as it is drawn
-   * (see {@link SketchesCollection}), without the
+   * The outline of the selection frame of the feature given on the screen, in pixels, as it is
+   * given (see {@link SketchesCollection}), without the
    * margin the frame is drawn with (`selectionStyle.boundingBox.margin`): its four corners in
    * the order top left, top right, bottom right, bottom left of the shape as it stands
    * unturned. It answers for every type: an image and any other turned shape give the turned

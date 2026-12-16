@@ -5,11 +5,13 @@
  * The frames of a selection a rotating drag turns, on a real instance: the frame of each feature,
  * the box of all of them and the rotate handle on that box
  *
- * The expectations come from the text of the declaration (change 201): the box of the selection of
- * a feature a `transform` sketch moves is the box of the feature as the document holds it, its
- * corners moved by the same move, whatever its type and however many features are selected, a quad
- * that leans as the feature turns; so is the box of all the features selected, which the handles
- * of the selection sit on. Once the move is written, the boxes are those of the features written:
+ * The expectations come from the text of the declaration (change 201): the frame of the selection
+ * of a feature a `transform` sketch moves is made from the box its type gives for the feature as
+ * the document holds it, its corners moved by the same move, however many features are selected, a
+ * quad that leans as the feature turns (an image is framed from the image moved, its angle turned);
+ * when the move turns them all together, so is the box of all the features selected, which the
+ * handles of the selection sit on. Once the move is written, the boxes are those of the features
+ * written:
  * the box of an area and of a line is level again, and the box of an image and of a type with an
  * outline leans as much as it did while the drag turned it. The drag reads its angle from the
  * pointer on the plane of the map and turns the features on the ellipsoid, so the rotate handle
