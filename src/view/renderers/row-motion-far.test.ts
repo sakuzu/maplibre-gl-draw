@@ -170,3 +170,79 @@ describe('the motion of a set of motion on the GPU, half a turn from the center 
     });
   });
 });
+
+describe('the motion of a set of motion on the GPU, its longitude taken as the write takes it', () => {
+  /** Expects points to be drawn on the flat map where they are written, from chunks of origins */
+  function expectWritten(
+    points: readonly LngLat[],
+    operation: TransformOperation,
+    center: LngLat,
+    origins: readonly LngLat[],
+  ): void {
+    const done = written(points, operation);
+    for (const origin of origins) {
+      drawnFlat(points, operation, center, origin).forEach((drawn, i) => {
+        const to = done[i] as LngLat;
+        expect(Math.abs(drawn[0] - to[0]), `${points[i]} from ${origin}`).toBeLessThan(PIXEL / 4);
+        expect(Math.abs(drawn[1] - to[1]), `${points[i]} from ${origin}`).toBeLessThan(PIXEL / 4);
+      });
+    }
+  }
+
+  it('draws a position turned far about a center away from the camera where it is written', () => {
+    // A third of a turn about (0, 0), the camera at (20, 0): (80, 0) is written at -70.57, nearest
+    // the longitude it had, not a turn from there nearest where the center of the camera goes
+    const operation: TransformOperation = {
+      kind: 'rotate',
+      center: [0, 0],
+      counterclockwiseDegrees: 120,
+    };
+    const point: LngLat = [80, 0];
+    expect(written([point], operation)[0]?.[0]).toBeCloseTo(-70.57, 2);
+    expectWritten([point], operation, [20, 0], [point, [0, 0]]);
+  });
+
+  it('draws positions turned half a turn about a center away from the camera where written', () => {
+    const operation: TransformOperation = {
+      kind: 'rotate',
+      center: [0, 0],
+      counterclockwiseDegrees: 180,
+    };
+    const points: LngLat[] = [
+      [50, 10],
+      [70, 10],
+      [90, 10],
+      [120, 5],
+    ];
+    expect(written(points, operation).map(([lng]) => Math.round(lng))).toEqual([
+      -50, -70, 270, 240,
+    ]);
+    expectWritten(
+      points,
+      operation,
+      [30, 0],
+      [
+        [0, 0],
+        [90, 10],
+      ],
+    );
+  });
+
+  it('draws a position moved more than half a turn where it is written', () => {
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [200, 0] };
+    const points: LngLat[] = [
+      [10, 10],
+      [-30, 0],
+    ];
+    expect(written(points, operation).map(([lng]) => Math.round(lng))).toEqual([210, 170]);
+    expectWritten(
+      points,
+      operation,
+      [0, 0],
+      [
+        [0, 0],
+        [-30, 0],
+      ],
+    );
+  });
+});

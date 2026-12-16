@@ -36,8 +36,11 @@
  * own functions may be off by a float32 step of 1, a large share of a small sine.
  *
  * What the built-in computation does per position is left out: a position that is bit for bit the
- * center of the operation is moved as any other (within a pixel of where it stays), the longitude
- * is the one nearest to K (the difference from K is what is drawn), and the height is dropped.
+ * center of the operation is moved as any other (within a pixel of where it stays), and the height
+ * is dropped. The longitude is taken as the write takes it: the whole number of turns nearest the
+ * longitude the position had plus the shift of the operation (`to − from` of a translation, 0 for
+ * a rotation and a scaling), that is, from S, nearest `q.x + c` with the constant
+ * `c = (R − S) + shift` of the motion, made in float64.
  *
  * A set of motion has two motions, in two slots: one for the rows that do not keep their shape,
  * one for those that do (a scaling moves them by `sizeFactor` along the east and the north). A
@@ -151,8 +154,9 @@ export const MOTION_SHAPES_SHIFT = 16;
  *   (`(N_S + h_S) sin φ_S`, `(N_S + h_S) cos φ_S`) in the first two, and the factor of the lengths
  *   along a row in the third (`lengthFactorOf`)
  * - `u_motion_offsets[k]`: `O − R` and `S − K` (degrees)
- * - `u_motion_from[k]`, `u_motion_to[k]`: the sine and the cosine of the latitude, `w` and N of R
- *   and of S
+ * - `u_motion_from[k]`: the sine and the cosine of the latitude and `w` of R (its N is `a / w`),
+ *   and in w the constant c the longitude moved is taken nearest from (`MotionFrame.turnsFrom`)
+ * - `u_motion_to[k]`: the sine and the cosine of the latitude, `w` and N of S
  *
  * @internal
  */
@@ -225,7 +229,7 @@ vec2 rowMotionMove(int k, vec2 offset) {
     vec2 q = offset + offsets.xy;
     // The earth-centred difference from R, in the axes of R
     vec2 l = rowSinCos(q.x * MOTION_HALF_DEGREE);
-    vec4 d = rowMotionStep(atR, q.y * MOTION_DEGREE);
+    vec4 d = rowMotionStep(vec4(atR.xyz, MOTION_A / atR.z), q.y * MOTION_DEGREE);
     float dnc = d.w * d.y + d.z * atR.y;
     float dns = d.w * d.x + d.z * atR.x;
     float nc1 = d.w * (atR.y + d.y);
@@ -259,11 +263,11 @@ vec2 rowMotionMove(int k, vec2 offset) {
             dT = MOTION_E2 * (s.w * s.x + s.z * atS.x);
         }
     }
-    // The longitude a whole number of turns from it nearest the one of the position from R (q.x):
-    // a position moved more than half a turn from S is drawn where the write puts it, continuous
-    // with the longitude it had, not on the other side of the world
+    // The longitude a whole number of turns from it nearest the one the write takes it nearest:
+    // the longitude the position had plus the shift of the operation, from S (q.x + c). A position
+    // moved more than half a turn from S is drawn where the write puts it, not a turn from there
     float lon = dLon * MOTION_RADIAN;
-    lon += 360.0 * floor((q.x - lon) / 360.0 + 0.5);
+    lon += 360.0 * floor((q.x + atR.w - lon) / 360.0 + 0.5);
     return vec2(lon + offsets.z, delta * MOTION_RADIAN + offsets.w);
 }
 
@@ -544,9 +548,19 @@ export interface MotionFrame {
   readonly toOffsetLat: number;
   /** The matrix, row first */
   readonly matrix: readonly number[];
-  /** The sine and the cosine of the latitude, w and N of R and of S */
-  readonly from: readonly [number, number, number, number];
+  /** The sine and the cosine of the latitude and w of R */
+  readonly from: readonly [number, number, number];
+  /** The sine and the cosine of the latitude, w and N of S */
   readonly to: readonly [number, number, number, number];
+  /**
+   * c: the longitude from S a moved one is taken nearest, minus the one of the position from R,
+   * `(R − S) + shift`, the shift being the longitude the operations add (`to − from` of each
+   * translation, 0 for a rotation and a scaling): the write takes the moved longitude nearest the
+   * one the position had plus the shift of its operation, and an operation over moves stacked
+   * under it nearest the one each before it wrote plus its own (the sum of the shifts, while each
+   * moves a position less than half a turn from there)
+   */
+  readonly turnsFrom: number;
   /** A and B of S */
   readonly capA: number;
   readonly capB: number;
@@ -577,7 +591,11 @@ export function motionFrameOf(
       : composedAffineOf([...under, operation], uniform);
   if (!affine) return null;
   const reference = referenceOf(affine.L, affine.t, center) ?? fallback;
-  return motionFrameAt(affine.L, affine.t, center, reference);
+  let shift = 0;
+  for (const each of [...under, operation]) {
+    if (each.kind === 'translate') shift += (each.to[0] as number) - (each.from[0] as number);
+  }
+  return motionFrameAt(affine.L, affine.t, center, reference, shift);
 }
 
 /**
@@ -648,6 +666,8 @@ export function referenceOf(
  * The values of the motion of an affine map of the earth-centred coordinates (`affineOf`) for a
  * center of the camera, from a reference point R
  *
+ * @param shift The longitude the operations of the map add to the one of a position, as the write
+ *   takes the moved one nearest (`MotionFrame.turnsFrom`)
  * @internal
  */
 export function motionFrameAt(
@@ -655,6 +675,7 @@ export function motionFrameAt(
   t: Float64Array,
   center: readonly [number, number],
   reference: readonly [number, number],
+  shift = 0,
 ): MotionFrame {
   const [kLon, kLat] = center;
   const rLat = reference[1];
@@ -662,8 +683,8 @@ export function motionFrameAt(
   let [sLon, sLat, sH] = geodetic(y[0] as number, y[1] as number, y[2] as number);
   sLon = kLon + wrapped(sLon - kLon);
   // The longitudes of the positions are taken from R as they are (`writeOrigin`): R is the one of
-  // its copies nearest S, so that the longitude a position is drawn at lies about S minus R (within
-  // half a turn) from the one its chunk holds, as the write keeps it near the one it had
+  // its copies nearest S, the center of the camera being of any copy. Which copy changes c by the
+  // same turns as the longitudes from R, so the longitude moved is taken nearest the same one
   const rLon = reference[0] + 360 * Math.round((sLon - reference[0]) / 360);
   const sinR = Math.sin(rLat * DEGREE);
   const cosR = Math.cos(rLat * DEGREE);
@@ -698,10 +719,11 @@ export function motionFrameAt(
     toOffsetLon: sLon - kLon,
     toOffsetLat: sLat - kLat,
     matrix,
-    from: [sinR, cosR, wR, SEMI_MAJOR_AXIS / wR],
+    from: [sinR, cosR, wR],
     to: [sinS, cosS, wS, nS],
     capA: (nS + sH) * sinS,
     capB: (nS + sH) * cosS,
+    turnsFrom: rLon - sLon + shift,
   };
 }
 
@@ -788,6 +810,7 @@ export class MotionUniformValues {
     this.offsets[at + 2] = frame.toOffsetLon;
     this.offsets[at + 3] = frame.toOffsetLat;
     this.from.set(frame.from, at);
+    this.from[at + 3] = frame.turnsFrom;
     this.to.set(frame.to, at);
   }
 
@@ -849,16 +872,14 @@ function angle32(y: number, x: number): number {
   return x > 0 ? atan32(f(y / x)) : f(Math.atan2(y, x));
 }
 
-/** `rowMotionStep` in float32 */
+/** `rowMotionStep` in float32, from the sine and the cosine of the latitude, w and N */
 function step32(
-  base: ArrayLike<number>,
-  at: number,
+  s: number,
+  c: number,
+  w: number,
+  n: number,
   delta: number,
 ): [number, number, number, number] {
-  const s = base[at] as number;
-  const c = base[at + 1] as number;
-  const w = base[at + 2] as number;
-  const n = base[at + 3] as number;
   const [hs, hc] = sinCos32(f(delta * 0.5));
   const ds = f(f(2 * f(f(c * hc) - f(s * hs))) * hs);
   const dc = f(f(-2 * f(f(s * hc) + f(c * hs))) * hs);
@@ -890,9 +911,10 @@ export function moveOffsetFloat32(
   const qx = f(offset[0] + (o[at] as number));
   const qy = f(offset[1] + (o[at + 1] as number));
   const [ls, lc] = sinCos32(f(qx * F_HALF_DEGREE));
-  const [ds, dc, dn, n1] = step32(from, at, f(qy * F_DEGREE));
   const fs = from[at] as number;
   const fc = from[at + 1] as number;
+  const fw = from[at + 2] as number;
+  const [ds, dc, dn, n1] = step32(fs, fc, fw, f(F_A / fw), f(qy * F_DEGREE));
   const dnc = f(f(n1 * dc) + f(dn * fc));
   const dns = f(f(n1 * ds) + f(dn * fs));
   const nc1 = f(n1 * f(fc + dc));
@@ -924,12 +946,19 @@ export function moveOffsetFloat32(
     const den = f(f(capB * f(capB + dp)) + f(capA * f(capA + zt)));
     delta = angle32(num, den);
     if (i + 1 < LATITUDE_STEPS) {
-      const [sds, , sdn, sn1] = step32(to, at, delta);
+      const [sds, , sdn, sn1] = step32(
+        to[at] as number,
+        to[at + 1] as number,
+        to[at + 2] as number,
+        to[at + 3] as number,
+        delta,
+      );
       dT = f(F_E2 * f(f(sn1 * sds) + f(sdn * (to[at] as number))));
     }
   }
   const lon = f(dLon * F_RADIAN);
-  const turned = f(lon + 360 * Math.floor(f(f(f(qx - lon) / 360) + 0.5)));
+  const turnsFrom = from[at + 3] as number;
+  const turned = f(lon + 360 * Math.floor(f(f(f(f(qx + turnsFrom) - lon) / 360) + 0.5)));
   return [f(turned + (o[at + 2] as number)), f(f(delta * F_RADIAN) + (o[at + 3] as number))];
 }
 

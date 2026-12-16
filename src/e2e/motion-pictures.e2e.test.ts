@@ -41,7 +41,10 @@
  * set: the program of the rows draws a position moved more than a quarter turn from the center
  * by the arctangent of both values (`rowAngle`), and one moved more than half a turn from it at the
  * longitude written, not on the other side of the world. The two paths are the same within a
- * pixel, as above.
+ * pixel, as above. So are they for the same rows turned a third of a turn about a point far from
+ * the center of the camera (turned back first, so that no two rows meet once turned): the
+ * longitude of each row is taken as the write takes it, nearest the one it had, not nearest that
+ * plus how far the center of the camera is moved.
  *
  * With `DRAW_PICTURES_OUT` set to a folder, the pictures are written there
  * (`compare-pictures.ts`), as `motion/<operation>/<path>`.
@@ -58,6 +61,7 @@ import type {
   TransformOperation,
   Translation,
 } from '../index.js';
+import { applyBuiltInTransform } from '../shared/math/enu-transform.js';
 import { browserTimeout } from '../test-utils.js';
 import { type Picture, unmatchedBetweenNeighbours, writePicture } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
@@ -558,12 +562,47 @@ function latitudeAt(y: number): number {
   return (Math.atan(Math.sinh((y * 2 * Math.PI) / 512)) * 180) / Math.PI;
 }
 
+/** Positions moved by an operation as the write moves them (`applyBuiltInTransform`) */
+function movedBy(positions: readonly number[][], operation: TransformOperation): number[][] {
+  const n = positions.length;
+  const coordinates = new Float64Array(n * 2);
+  positions.forEach((position, i) => {
+    coordinates.set(position.slice(0, 2), i * 2);
+  });
+  const output = {
+    coordinates: new Float64Array(n * 2),
+    rotationDegrees: null,
+    bearingDegrees: null,
+    size: null,
+  };
+  applyBuiltInTransform(
+    operation,
+    {
+      operationId: 1,
+      featureCount: n,
+      coordinates,
+      valuesPerPosition: 2,
+      positionStarts: Int32Array.from({ length: n + 1 }, (_, i) => i),
+      rotationDegrees: null,
+      bearingDegrees: null,
+      size: null,
+      isScaledUniformly: null,
+    },
+    output,
+  );
+  return positions.map((_, i) => [output.coordinates[i * 2], output.coordinates[i * 2 + 1]]);
+}
+
 /**
  * The document of a layer of rows more than a quarter turn east and west of the center of the
  * camera of the whole world, and of lines across the antimeridian held past 180 degrees, and of
  * the layer of points the fillers name
+ *
+ * @param back An operation the rows of the layer are moved by first (each position on its own):
+ *   the inverse of the one a scene moves them by, so that they are moved to the rows above, which
+ *   no two meet
  */
-function worldDocument(): DrawDocument {
+function worldDocument(back?: TransformOperation): DrawDocument {
   const features: Feature[] = [];
   const feature = (
     id: string,
@@ -575,7 +614,14 @@ function worldDocument(): DrawDocument {
     features.push({
       id,
       type,
-      geometry,
+      geometry:
+        back && layerId === 'many'
+          ? geometry.type === 'Point'
+            ? { type: 'Point', coordinates: movedBy([geometry.coordinates], back)[0] as number[] }
+            : geometry.type === 'LineString'
+              ? { type: 'LineString', coordinates: movedBy(geometry.coordinates, back) }
+              : geometry
+          : geometry,
       layerId,
       groupId: undefined,
       visible: true,
@@ -683,6 +729,31 @@ describe('the pictures of rows moved far from the center of the camera on the fl
       await writePicture(OUT, 'motion/world/written', done);
     }
     // The comparison tells the move apart
+    expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
+    expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
+    expect(unmatchedWithinOnePixel(current, done)).toBe(0);
+  });
+
+  it('are the same turned about a center far from the center of the camera, and as written', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // A third of a turn about a point 40 degrees west of the center of the camera: the center of
+    // the camera is moved from 63 degrees west and 34 south, and the write takes the longitude of
+    // each row nearest the one it had (not nearest that plus the 63 degrees the center moves).
+    // The rows are turned back first, so that they are turned to the rows of the whole world
+    const center: [number, number] = [-40, 0];
+    const operation: TransformOperation = { kind: 'rotate', center, counterclockwiseDegrees: 120 };
+    const document = worldDocument({ kind: 'rotate', center, counterclockwiseDegrees: -120 });
+    const { move, fillers } = sketchesOf(operation);
+    const still = await take(document, []);
+    const fast = await take(document, [move]);
+    const current = await take(document, [...fillers, move]);
+    const done = await written(document, operation);
+    if (OUT) {
+      await writePicture(OUT, 'motion/world-turn/fast', fast);
+      await writePicture(OUT, 'motion/world-turn/current', current);
+      await writePicture(OUT, 'motion/world-turn/written', done);
+    }
     expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
     expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
     expect(unmatchedWithinOnePixel(current, done)).toBe(0);
