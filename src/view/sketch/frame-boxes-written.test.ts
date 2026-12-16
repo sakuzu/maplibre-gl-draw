@@ -201,6 +201,34 @@ describe('the box of several features under a corner resize', () => {
     expect(frames.wholeTurns(FEATURES)).toBe(false);
   });
 
+  // A rotation stacked over the resize (the rotate handle grabbed again while the resize is
+  // written): the box of several features turns, and holds the circle and the image, which the
+  // resize scaled by `sizeFactor` and not by the factors along the axes
+  for (const angle of [1, 10]) {
+    it(`holds the frame of every feature under a rotation of ${angle} stacked over it`, () => {
+      const ROTATE: TransformOperation = {
+        kind: 'rotate',
+        center: [139.45, 35.45],
+        counterclockwiseDegrees: angle,
+      };
+      const byId = new Map(FEATURES.map((feature) => [feature.id, feature]));
+      const frames = createFrameBoxes({
+        sketches: {
+          empty: false,
+          drawnEditOf: (id) => (byId.has(id) ? { transform: ROTATE, under: [RESIZE] } : null),
+        },
+        fieldsOf: builtInFields,
+        isFeatureLocked: () => false,
+        featureOf: (id) => byId.get(id),
+      })(FEATURES);
+      expect(frames.wholeTurns(FEATURES)).toBe(true);
+      const whole = edgesOf(frames.wholeOf(FEATURES), ZOOM);
+      for (const feature of FEATURES) {
+        expect(holds(whole, edgesOf(frames.boxOf(feature), ZOOM), 0.5), feature.id).toBe(true);
+      }
+    });
+  }
+
   it('frames the circle and the image by the boxes written', () => {
     const frames = framesUnder(RESIZE, FEATURES);
     for (const feature of [CIRCLE, IMAGE]) {

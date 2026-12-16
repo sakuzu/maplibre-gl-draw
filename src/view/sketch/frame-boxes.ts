@@ -35,7 +35,9 @@
  * by the factors along the axes, so it does not lie where the box of all of them moved would put
  * it). When one of them turns, the box of several features the same sketches move is the box of
  * their boxes under the move, its corners and its center moved as theirs are: a quad that leans as
- * they turn, which holds them all as they turn together.
+ * they turn, which holds them all as they turn together. Under operations with a scaling it is the
+ * level box around their boxes moved up to the last scaling, each as its feature is (one that keeps
+ * its shape by `sizeFactor`, `scaledThrough`), moved by the rest.
  *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
  * the feature given, as it is drawn; the box of several features not all moved by the same
@@ -53,7 +55,7 @@ import {
   isLevelBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
-import { movedFeatures, operationsTurn } from './drawn-inverse.js';
+import { movedFeatures, operationsTurn, scaledThrough } from './drawn-inverse.js';
 import { drawnFeature } from './sketch-kinds.js';
 import type { Sketches } from './sketches.js';
 
@@ -78,8 +80,9 @@ export interface FrameBoxes {
   /** The box the frame of a feature is drawn from: its box moved, else the box of the feature given */
   boxOf(feature: Feature): BoundingBoxCoords | null;
   /**
-   * The box of several features: their boxes under the move with the corners moved, when the same
-   * sketches move every one of them and turn them, else the box of the corners of their frames
+   * The box of several features: their boxes under the move with the corners moved (up to the last
+   * scaling, the level box around them moved one by one), when the same sketches move every one of
+   * them and turn them, else the box of the corners of their frames
    * (null for none)
    */
   wholeOf(features: readonly Feature[]): BoundingBoxCoords | null;
@@ -367,9 +370,22 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         const first = turnedTogether(list);
         if (!first)
           return cornersBox(list.map((feature) => moved.get(feature.id)?.box ?? boxOf(feature)));
-        const under = cornersBox(list.map((feature) => (moved.get(feature.id) as Moved).under));
-        if (!under) return null;
-        return moveBoxes(first.chain, [under], null)[0];
+        const unders = list.map((feature) => (moved.get(feature.id) as Moved).under);
+        const cut = scaledThrough(first.chain);
+        if (cut === 0) {
+          const under = cornersBox(unders);
+          return under ? moveBoxes(first.chain, [under], null)[0] : null;
+        }
+        // Up to the last scaling, the level box around the frames, each moved as its feature is
+        // (one that keeps its shape by `sizeFactor`); then that box moved by the rest
+        const uniform = Uint8Array.from(list, (feature) =>
+          fieldsOf(feature.type, feature.id).uniform ? 1 : 0,
+        );
+        const scaled = cornersBox(
+          moveBoxes(first.chain.slice(0, cut), unders, uniform.includes(1) ? uniform : null),
+        );
+        if (!scaled || cut === first.chain.length) return scaled;
+        return moveBoxes(first.chain.slice(cut), [scaled], null)[0];
       },
       wholeTurns: (list) => {
         if (list.length === 1) return moved.get(list[0].id)?.turns === true;

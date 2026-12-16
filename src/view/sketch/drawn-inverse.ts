@@ -150,6 +150,22 @@ export function operationsTurn(operations: Iterable<TransformOperation>): boolea
 }
 
 /**
+ * The number of operations, applied one after the other, up to their last scaling and with it (0
+ * for none). A scaling moves a feature that keeps its shape by `sizeFactor` and the others by the
+ * factors along the axes, so a box moved through it does not hold them all; the box of several
+ * features turned after a scaling is taken around their frames moved up to there, and moved by the
+ * rest
+ *
+ * @internal
+ */
+export function scaledThrough(operations: readonly TransformOperation[]): number {
+  for (let i = operations.length - 1; i >= 0; i--) {
+    if (operations[i].kind === 'scale') return i + 1;
+  }
+  return 0;
+}
+
+/**
  * Positions moved by an operation with the built-in computation, as the positions of one feature
  *
  * @param positions - Longitudes and latitudes, one pair after the other

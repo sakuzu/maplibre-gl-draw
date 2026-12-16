@@ -11,7 +11,9 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { drawPropertyKey } from '../../shared/properties.js';
+import type { TransformOperation } from '../../store/types.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';
+import { movedPositions } from '../sketch/drawn-inverse.js';
 import type { BoundingBoxCoords } from './selection-ui/index.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -48,6 +50,29 @@ const SCALING = {
   northFactor: 1,
   sizeFactor: 0.79,
 };
+
+/** The edges of the level box around the corners of a box, at zoom 9: west, south, east, north */
+function levelEdgesOf(box: BoundingBoxCoords | null | undefined): number[] {
+  if (!box) throw new Error('no box');
+  const corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft];
+  const edges = corners.map((corner) => edgesOf({ ...box, bottomLeft: corner, topRight: corner }));
+  return [
+    Math.min(...edges.map((edge) => edge[0])),
+    Math.min(...edges.map((edge) => edge[1])),
+    Math.max(...edges.map((edge) => edge[2])),
+    Math.max(...edges.map((edge) => edge[3])),
+  ];
+}
+
+/** The two circles of the scenes, to the north-east of the points on a grid */
+const CIRCLES = [
+  [1.6, 0.4],
+  [1.2, 1.5],
+].map((coordinates) => ({
+  type: 'Circle',
+  geometry: { type: 'Point', coordinates },
+  properties: { [drawPropertyKey('radiusMeters')]: 20_000 },
+}));
 
 describe('the box of many features scaled by a sketch of a set', () => {
   it('holds the circles where they are drawn, and is the box written', async () => {
@@ -90,4 +115,52 @@ describe('the box of many features scaled by a sketch of a set', () => {
       expect(Math.abs(edge - after[i]), `edge ${i}`).toBeLessThan(1);
     });
   }, 60_000);
+
+  // A rotation stacked over the scaling while the scaling is written (the rotate handle grabbed
+  // again): the set moves the rows by both, and the box, turned, holds the circles, which the
+  // scaling moved by `sizeFactor` and not by the factors along the axes
+  for (const angle of [1, 10]) {
+    it(`holds the circles under a rotation of ${angle} stacked over the scaling`, () => {
+      const instance = createCountedInstance({ defaultMode: 'select' });
+      instances.push(instance);
+      const { draw, engine } = instance;
+      draw.options.update({ snapping: { enabled: false } });
+      const made = draw.features.createMany([...gridPoints(1_025), ...CIRCLES] as never) ?? [];
+      const ids = made.map((feature) => (feature as { id: string }).id);
+      settle(instance);
+      draw.selection.set('feature', ids);
+      settle(instance);
+      const scaling: TransformOperation = { kind: 'scale', ...SCALING };
+      const rotation: TransformOperation = {
+        kind: 'rotate',
+        center: [0.3, 0.3],
+        counterclockwiseDegrees: angle,
+      };
+      draw.sketches.add({
+        id: 'scaling',
+        edit: { kind: 'transform', target: ids, operation: scaling },
+      });
+      settle(instance);
+      engine.sketches.markBeingWritten('scaling');
+      draw.sketches.add({
+        id: 'rotation',
+        edit: { kind: 'transform', target: ids, operation: rotation },
+      });
+      settle(instance);
+      const whole = levelEdgesOf(engine.customLayer.getManySelection()?.bbox);
+      for (const circle of CIRCLES) {
+        let at: Float64Array = Float64Array.from(circle.geometry.coordinates);
+        for (const operation of [scaling, rotation]) at = movedPositions(operation, at, true);
+        const [x, y] = edgesOf({
+          topLeft: [at[0], at[1]],
+          topRight: [at[0], at[1]],
+          bottomRight: [at[0], at[1]],
+          bottomLeft: [at[0], at[1]],
+          center: [at[0], at[1]],
+        });
+        expect(x, 'east').toBeLessThanOrEqual(whole[2]);
+        expect(y, 'north').toBeLessThanOrEqual(whole[3]);
+      }
+    }, 60_000);
+  }
 });
