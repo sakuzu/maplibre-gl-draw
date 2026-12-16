@@ -35,7 +35,7 @@
  * by the factors along the axes, so it does not lie where the box of all of them moved would put
  * it). When one of them turns, the box of several features the same sketches move is the box of
  * their boxes under the move, its corners and its center moved as theirs are: a quad that leans as
- * they turn, which holds them all as they turn together. Under operations with a scaling it is the
+ * they turn, which holds them all as they turn together. Under a rotation after a scaling it is the
  * level box around their boxes moved up to the last scaling, each as its feature is (one that keeps
  * its shape by `sizeFactor`, `scaledThrough`), moved by the rest.
  *
@@ -384,7 +384,7 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         const scaled = cornersBox(
           moveBoxes(first.chain.slice(0, cut), unders, uniform.includes(1) ? uniform : null),
         );
-        if (!scaled || cut === first.chain.length) return scaled;
+        if (!scaled) return null;
         return moveBoxes(first.chain.slice(cut), [scaled], null)[0];
       },
       wholeTurns: (list) => {

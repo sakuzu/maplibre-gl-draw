@@ -819,7 +819,7 @@ function movedSelection(
 /**
  * The box of every row read when one set moves all of them and turns them: the box they were read
  * in, its corners and its center moved by the operation of the set (a quad that leans as they
- * turn, as their frames do). Under operations with a scaling, the box moved by the rest is the
+ * turn, as their frames do). Under a rotation after a scaling, the box moved by the rest is the
  * level box around the rows moved up to the last scaling, those that keep their shape and the
  * others apart (`scaledThrough`), as their frames are; null when rows of no set or of several sets were read, and when the
  * operations of the set do not turn (moves and scalings alone, `operationsTurn`), where the box of
@@ -866,7 +866,6 @@ function oneSetBox(
       );
       for (let i = 0; i < 8; i += 2) widen(extent, at[i], at[i + 1], at[i], at[i + 1]);
     }
-    if (cut === chain.length) return boxOfExtent(extent);
   }
   const at = movedCorners(
     chain[chain.length - 1],
