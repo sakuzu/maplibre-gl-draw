@@ -34,6 +34,7 @@ import {
   selectDragParts,
   testFeatureBulk,
 } from '../../test-utils.js';
+import { movedPositions } from '../../view/sketch/drawn-inverse.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
@@ -326,11 +327,16 @@ describe('a rotation and a resize of the selection', () => {
       (Math.atan2(py - cy, px - cx) * 180) / Math.PI,
       12,
     );
-    // The frame is drawn from the box it started with, turned by that angle
-    expect(store.getDragState()?.rotateInfo?.currentAngle).toBeCloseTo(
-      (operation.counterclockwiseDegrees * Math.PI) / 180,
-      12,
-    );
+    // The frame is drawn from the box of all of them, its corners moved by that rotation
+    expect(store.getDragState()?.operation).toBe('rotate');
+    const selected = ['f1', 'img', 'cir'].map((id) => store.getFeature(id) as Feature);
+    const whole = parts.drawn.frameBoxes(selected).wholeOf(selected);
+    const corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft, box.center];
+    const moved = movedPositions(operation, Float64Array.from(corners.flat()), false);
+    expect(whole?.topLeft[0]).toBeCloseTo(moved[0], 12);
+    expect(whole?.topLeft[1]).toBeCloseTo(moved[1], 12);
+    expect(whole?.bottomRight[0]).toBeCloseTo(moved[4], 12);
+    expect(whole?.bottomRight[1]).toBeCloseTo(moved[5], 12);
   });
 
   it('turns a single point with a field of rotation about its position', async () => {

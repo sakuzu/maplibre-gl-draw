@@ -793,8 +793,46 @@ function movedSelection(
   }
   return {
     ...value,
-    bbox: Number.isFinite(all.minX) ? boxOfExtent(all) : null,
+    bbox:
+      oneSetBox(boxes, operations, unders) ?? (Number.isFinite(all.minX) ? boxOfExtent(all) : null),
     areaBbox,
+  };
+}
+
+/**
+ * The box of every row read when one set moves all of them: the box they were read in, its corners
+ * and its center moved by the operation of the set (a quad that leans as they turn, as their
+ * frames do); null when rows of no set or of several sets were read
+ */
+function oneSetBox(
+  boxes: ReadBoxes,
+  operations: ReadonlyArray<TransformOperation | null>,
+  unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
+): BoundingBoxCoords | null {
+  if (Number.isFinite(boxes.of(0)?.extents().all.minX ?? Number.NaN)) return null;
+  let only = 0;
+  for (let set = 1; set <= MOTION_SETS; set++) {
+    if (!Number.isFinite(boxes.of(set)?.extents().all.minX ?? Number.NaN)) continue;
+    if (only !== 0) return null;
+    only = set;
+  }
+  const operation = operations[only];
+  const extent = boxes.of(only)?.extents().all;
+  if (!operation || !extent) return null;
+  const at = movedCorners(
+    operation,
+    extent.minX,
+    extent.minY,
+    extent.maxX,
+    extent.maxY,
+    unders[only],
+  );
+  return {
+    topLeft: [at[0], at[1]],
+    topRight: [at[2], at[3]],
+    bottomRight: [at[4], at[5]],
+    bottomLeft: [at[6], at[7]],
+    center: [at[8], at[9]],
   };
 }
 

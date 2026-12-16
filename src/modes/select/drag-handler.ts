@@ -457,9 +457,7 @@ export class SelectModeDragHandler {
           event,
           bbox,
           features?.length === 1 ? features[0].id : undefined,
-          drag.moving ?? [],
           context.transforms,
-          scope,
         );
         break;
     }

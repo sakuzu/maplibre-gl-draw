@@ -72,6 +72,8 @@ export interface SelectionExtensionRegistry {
 
   /** Registers the outline of the selection frame of a point-like feature type */
   registerPointFrameOutline(type: string, provider: PointFrameOutlineProvider): () => void;
+  /** Returns the point frame outline provider of a type, or `undefined` */
+  getPointFrameOutlineProvider(type: string): PointFrameOutlineProvider | undefined;
   /**
    * The four corners of the selection frame of a zero-area feature on the screen, expanded by
    * the margin: the registered outline when it gives four finite corners, else the rectangle
@@ -141,6 +143,7 @@ export function createSelectionExtensionRegistry(
     },
 
     registerPointFrameOutline: (type, provider) => registerIn(pointFrameOutlines, type, provider),
+    getPointFrameOutlineProvider: (type) => pointFrameOutlines.get(type),
     resolvePointFrameCorners(feature, center, margin) {
       return resolvePointFrameCornersWith(
         extentProviderOf(feature.type),

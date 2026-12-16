@@ -74,7 +74,6 @@ function copyOfDragState(state: DragState | null): DragState | null {
         operation: state.operation,
         activeVertex: state.activeVertex ? { ...state.activeVertex } : undefined,
         activeFeatureId: state.activeFeatureId,
-        rotateInfo: state.rotateInfo,
       }
     : null;
 }

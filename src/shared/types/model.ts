@@ -860,34 +860,6 @@ export type DragOperationType =
   | null;
 
 /**
- * The four corners and the center of an axis-aligned box, as geographic coordinates
- */
-export interface BoundingBoxCoordsSimple {
-  /** The north-west corner */
-  topLeft: Coordinate;
-  /** The north-east corner */
-  topRight: Coordinate;
-  /** The south-east corner */
-  bottomRight: Coordinate;
-  /** The south-west corner */
-  bottomLeft: Coordinate;
-  /** The center */
-  center: Coordinate;
-}
-
-/**
- * The state of a rotation in progress, for drawing the rotating bounding box
- */
-export interface RotateInfo {
-  /** The combined AABB when the rotation started (before the margin is applied) */
-  initialBbox: BoundingBoxCoordsSimple;
-  /** The bbox of each feature when the rotation started (only for a multiple selection) */
-  initialFeatureBboxes?: Map<string, BoundingBoxCoordsSimple>;
-  /** The current rotation angle (in radians) */
-  currentAngle: number;
-}
-
-/**
  * The drag in progress on the selected features, local state of this client
  *
  * The selection UI reads it to decide which handles to show during the drag.
@@ -906,11 +878,6 @@ export interface DragState {
    * Set only when operation is 'vertex' or 'midpoint'
    */
   activeFeatureId?: string;
-  /**
-   * For drawing the bbox during a rotation operation
-   * Set only when operation is 'rotate'
-   */
-  rotateInfo?: RotateInfo;
 }
 
 // ============================================================================

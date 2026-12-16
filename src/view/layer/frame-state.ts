@@ -32,6 +32,7 @@ import {
   translateMatrixByLongitude,
 } from '../shaders/helpers.js';
 import type { DrawnShapes, PlacedRows } from '../sketch/drawn-shapes.js';
+import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import { anchorViewportOf, clearAnchorFrame, setAnchorFrame } from '../terrain/anchor.js';
 import type { TerrainContext, TerrainRenderState } from '../terrain/context.js';
 import {
@@ -51,6 +52,7 @@ import {
   type SelectedFeatureIds,
   type SelectionDocument,
 } from '../ui/helper.js';
+import type { SelectionExtensionRegistry } from '../ui/selection-ui/index.js';
 import { featureInRanges } from '../viewport.js';
 import { applyDrawBlendState } from './blend.js';
 import type { DisplayListCache } from './display-list.js';
@@ -125,8 +127,14 @@ export interface FrameState {
   readonly features: Feature[];
   /** The IDs of the features selected (read by the drawing in immediate mode) */
   readonly selectedIdSet: Pick<SelectedFeatureIds, 'has'>;
-  /** The features selected, when a few are (none when many are: see `manySelected`) */
+  /**
+   * The features selected, when a few are (none when many are: see `manySelected`): as they are
+   * drawn, but those a `transform` sketch moves, framed from their boxes moved (`frameBoxes`), as
+   * the document holds them when their frames read no more than their boxes
+   */
   readonly selectedFeatures: Feature[];
+  /** The boxes the frames of the features selected are drawn from in this frame */
+  readonly frameBoxes: FrameBoxes;
   /**
    * When more features are selected than the layer keeps features of, the rows they are read
    * from: the selection UI is then drawn from the rows (`ui/bulk-frames.ts`), and no feature is
@@ -433,12 +441,22 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   // a selected feature off the screen got no selection UI. Now it does (it is drawn correctly
   // when part of the selection box reaches into the screen). With the layers drawn from their
   // rows, these are a few, which the layer keeps, so they are not made again in every frame
-  const selectedFeatures: Feature[] = [];
+  const held: Feature[] = [];
   for (const id of selectedIds.iterate()) {
     const feature = store.getFeature(id);
     if (!feature?.visible || isLocallyHidden(feature, store)) continue;
-    selectedFeatures.push(input.drawn.over(feature));
+    held.push(feature);
   }
+  // A feature a `transform` sketch moves is framed from its box moved, so it is not made as it is
+  // drawn in every frame (its positions moved), but for what reads the shape drawn: the handles of
+  // a single selection, and the frame of a point of a type that gives its outline or its extent
+  const extensions = r.selectionUIRenderer.extensions;
+  const frameBoxes = input.drawn.frameBoxes(held, extensions);
+  const selectedFeatures = held.map((feature) =>
+    held.length > 1 && frameBoxes.movedAlone(feature.id) && !readsDrawnShape(feature, extensions)
+      ? feature
+      : input.drawn.over(feature),
+  );
 
   // Compositing of translucency (alpha blending; the reason is written in blend.ts)
   //
@@ -547,6 +565,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     features,
     selectedIdSet: selectedIds,
     selectedFeatures,
+    frameBoxes,
     ...(manySelected && { manySelected }),
     ...(highlighted && { highlighted }),
     customRendererContext,
@@ -688,6 +707,18 @@ function buildQuadDrapeFrame(
   };
   setQuadDrapeFrame(input.terrainContext, quadDrapeFrame);
   return quadDrapeFrame;
+}
+
+/**
+ * Whether the frame of a feature of several selected reads its shape as drawn, and not its box
+ * alone: a point of a type that gives the outline or the extent of its frame (read from the
+ * feature, turned and sized as it is drawn)
+ */
+function readsDrawnShape(feature: Feature, extensions: SelectionExtensionRegistry): boolean {
+  return (
+    extensions.getPointFrameOutlineProvider(feature.type) !== undefined ||
+    extensions.getPointFrameExtentProvider(feature.type) !== undefined
+  );
 }
 
 /**

@@ -26,6 +26,7 @@ import type {
   VertexSelection,
 } from '../../store/types.js';
 import type { PointInstanceRenderer } from '../renderers/point/point-instance.js';
+import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import type { AuxiliaryHandleContext } from './auxiliary-handles.js';
 import type { ManySelection } from './bulk-selection.js';
 import type { ThinningViewport, VisibleHandleSet } from './handle-thinning.js';
@@ -33,12 +34,7 @@ import { computeVisibleHandleSet, shouldThinHandles } from './handle-thinning.js
 import type { HandleInfo } from './handles.js';
 import type { SelectionHandlesRenderer, SelectionUIRenderer } from './index.js';
 import type { SelectionScope } from './selection-scope.js';
-import {
-  type BoundingBoxCoords,
-  computeBoundingBox,
-  hasZeroArea,
-  rotateBoundingBox,
-} from './selection-ui/index.js';
+import { type BoundingBoxCoords, computeBoundingBox, hasZeroArea } from './selection-ui/index.js';
 
 /**
  * The dependencies needed to draw the selection UI
@@ -77,6 +73,12 @@ export function renderSelectionUI(
    * not suggest editing).
    */
   isLocked = false,
+  /**
+   * The boxes of the frames of the frame (`DrawnShapes.frameBoxes`): the box of a feature a
+   * `transform` sketch moves, and the box of all of them the handles sit on, are the boxes the
+   * document holds them in, moved (those of the features given when omitted)
+   */
+  frames?: FrameBoxes,
 ): void {
   const { selectionUIRenderer, selectionHandlesRenderer, pointInstanceRenderer, map, scope } = deps;
 
@@ -98,7 +100,7 @@ export function renderSelectionUI(
   selectionHandlesRenderer.setTransform(coordinateTransform);
   selectionHandlesRenderer.setProjectionData(projectionData);
 
-  selectionUIRenderer.draw(selectedFeatures, zoom, dragState);
+  selectionUIRenderer.draw(selectedFeatures, zoom, frames);
 
   // When it is locked, only the selection box is shown and the manipulation handles
   // (resize/rotate/vertex) are not drawn. This shows visually that it can be selected but
@@ -106,17 +108,14 @@ export function renderSelectionUI(
   if (isLocked) return;
 
   // Support for custom features: uses the combined bounding box computation of selectionUIRenderer
-  let bbox = selectionUIRenderer.computeCombinedFeatureBoundingBox(selectedFeatures);
+  // (the box of the frames of the frame when they are given: moved while a sketch moves them)
+  const bbox = frames
+    ? frames.wholeOf(selectedFeatures)
+    : selectionUIRenderer.computeCombinedFeatureBoundingBox(selectedFeatures);
   if (!bbox) return;
 
   // Control the display of the handles based on the drag state
   const operation = dragState?.operation ?? null;
-
-  // While rotating, the rotated bbox is used for drawing the handles
-  const rotateInfo = dragState?.rotateInfo;
-  if (operation === 'rotate' && rotateInfo) {
-    bbox = rotateBoundingBox(rotateInfo.initialBbox, rotateInfo.currentAngle);
-  }
 
   if (selectedFeatures.length === 1) {
     // Get the selected vertex reference (only for the target feature)
@@ -136,6 +135,7 @@ export function renderSelectionUI(
       prepareVisibleHandleSet(selectedFeatures[0], map, scope),
       scope,
       deps.givesGeometry?.(selectedFeatures[0].id) === true,
+      frames,
     );
     // The handles of the extensions, shown as the other handles are (hidden while another
     // operation runs)
@@ -156,6 +156,7 @@ export function renderSelectionUI(
       selectionHandlesRenderer,
       operation,
       scope,
+      frames,
     );
   }
 }
@@ -167,8 +168,11 @@ export function renderSelectionUI(
  * feature selected and its resize and rotate handles, as for a selection of several features
  *
  * @param framed The features framed from their features, on this copy of the world
- * @param many What the frame of the features selected on this copy of the world is drawn with
+ * @param many What the frame of the features selected on this copy of the world is drawn with (the
+ *   box of all of them, its corners moved while a sketch of a set moves them)
  * @param isLocked Whether the selection cannot be edited: no handle is drawn then
+ * @param frames The boxes of the frames of the features framed from their features (moved while a
+ *   `transform` sketch moves them; those of the features given when omitted)
  */
 export function renderManySelectionUI(
   framed: readonly Feature[],
@@ -178,6 +182,7 @@ export function renderManySelectionUI(
   deps: SelectionUIDrawerDeps,
   dragState: DragState | null,
   isLocked: boolean,
+  frames?: FrameBoxes,
 ): void {
   const { selectionUIRenderer, selectionHandlesRenderer, pointInstanceRenderer, map } = deps;
   if (!selectionUIRenderer || !selectionHandlesRenderer || !many.bbox) return;
@@ -187,15 +192,10 @@ export function renderManySelectionUI(
   selectionUIRenderer.setProjectionData(projectionData);
   selectionHandlesRenderer.setTransform(coordinateTransform);
   selectionHandlesRenderer.setProjectionData(projectionData);
-  selectionUIRenderer.drawMany(framed, many.bbox, zoom, dragState);
+  selectionUIRenderer.drawMany(framed, many.bbox, zoom, frames);
   if (isLocked || !many.hasArea) return;
   const operation = dragState?.operation ?? null;
-  let bbox = many.bbox;
-  const rotateInfo = dragState?.rotateInfo;
-  if (operation === 'rotate' && rotateInfo) {
-    bbox = rotateBoundingBox(rotateInfo.initialBbox, rotateInfo.currentAngle);
-  }
-  drawMultiSelectionHandles(bbox, zoom, selectionHandlesRenderer, operation);
+  drawMultiSelectionHandles(many.bbox, zoom, selectionHandlesRenderer, operation);
 }
 
 /**
@@ -391,12 +391,15 @@ function renderSingleSelectionHandles(
   visibleSet: VisibleHandleSet | undefined,
   scope: SelectionScope,
   noVertices: boolean,
+  frames: FrameBoxes | undefined,
 ): void {
   // Zero area (a single-coordinate feature) has no resize or rotate handles.
   // But a vertex-editable type (such as a MultiPoint with a single point) still gets its
   // vertex handles drawn. Hit testing (hitTestVertexHandles) can grab a vertex even at zero
   // area, so without drawing them the state would be "grabbable although invisible".
-  const featureBbox = computeBoundingBox(feature, scope.extensions);
+  const featureBbox = frames
+    ? frames.boxOf(feature)
+    : computeBoundingBox(feature, scope.extensions);
   if (featureBbox && hasZeroArea(featureBbox)) {
     if (supportsVertexEditing(feature.type) && operation !== 'move' && !noVertices) {
       selectionHandlesRenderer.drawAllHandles(
@@ -417,15 +420,10 @@ function renderSingleSelectionHandles(
     return;
   }
 
-  // Support for custom features: uses computeFeatureBoundingBox of selectionUIRenderer
-  let singleBbox = selectionUIRenderer.computeFeatureBoundingBox(feature);
+  // Support for custom features: uses computeFeatureBoundingBox of selectionUIRenderer (the box of
+  // its frame in the frame when the boxes are given: moved while a sketch moves it)
+  const singleBbox = frames ? featureBbox : selectionUIRenderer.computeFeatureBoundingBox(feature);
   if (!singleBbox) return;
-
-  // While rotating, the rotated bbox is used
-  const rotateInfo = dragState?.rotateInfo;
-  if (operation === 'rotate' && rotateInfo) {
-    singleBbox = rotateBoundingBox(rotateInfo.initialBbox, rotateInfo.currentAngle);
-  }
 
   // The special handle rendering for Circle
   if (feature.type === 'Circle') {
@@ -589,9 +587,10 @@ function renderMultiSelectionHandles(
   selectionHandlesRenderer: SelectionHandlesRenderer,
   operation: DragState['operation'] | null,
   scope: SelectionScope,
+  frames: FrameBoxes | undefined,
 ): void {
   const hasNonPoint = selectedFeatures.some((f) => {
-    const bbox = computeBoundingBox(f, scope.extensions);
+    const bbox = frames ? frames.boxOf(f) : computeBoundingBox(f, scope.extensions);
     return bbox !== null && !hasZeroArea(bbox);
   });
   if (!hasNonPoint) {

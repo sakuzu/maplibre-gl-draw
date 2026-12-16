@@ -76,6 +76,7 @@ import {
 import type { DocumentPlaces, LayerRun } from '../../store/document-access.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
+import { createFrameBoxes, type FrameBoxesReader } from './frame-boxes.js';
 import { SetLocks } from './set-locks.js';
 import { type CircleSpread, type RowsSpread, spreadOfRows } from './set-spread.js';
 import {
@@ -197,11 +198,12 @@ export interface PlacedRows extends DrawnRows {
 }
 
 /**
- * The shapes as they are drawn, for one instance
+ * The shapes as they are drawn, for one instance, and the boxes the frames of a selection of a few
+ * features are drawn from with them (`FrameBoxesReader`)
  *
  * @internal
  */
-export interface DrawnShapes {
+export interface DrawnShapes extends FrameBoxesReader {
   /**
    * The reader of the rows as they are drawn, over the reader of the rows of the document: the
    * geometry and the box of a row as the sketches draw it, and the rows whose drawing a sketch
@@ -1276,6 +1278,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     subscribeMoves,
     targetOfSet: heldOfSet,
     over,
+    frameBoxes: createFrameBoxes(deps),
     subscribe,
     readChange,
     drawsElsewhere,

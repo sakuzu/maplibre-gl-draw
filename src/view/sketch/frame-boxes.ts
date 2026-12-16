@@ -1,0 +1,277 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The boxes the frames of a selection of a few features are drawn from, with the sketches
+ *
+ * A feature a `transform` sketch moves is framed by the box of the feature as the document holds
+ * it (`computeBoundingBox`: the box of its positions, the turned box of an image, the box a custom
+ * type gives), its four corners and its center moved by the operation of that sketch with the
+ * built-in computation, those of the earlier sketches being written stacked under it first, and
+ * as the positions of a feature that keeps its shape for one that does (`movedFeatures`): a quad
+ * that leans as the feature turns, as the frames of the rows of a selection of many features lean
+ * in their program (`ui/bulk-frames-motion.ts`). The box under the move is that of the feature
+ * with the patch and the vertices placed of the other sketches applied, as it is drawn before the
+ * move. The work of a move is the five points of each feature, whatever the number of its
+ * positions: the box of a feature of a built-in type is read once for the object of the feature
+ * (its box does not depend on the camera), and that of a custom type, read from the screen, at
+ * each reading. Every feature of one sketch, with the same sketches under it, is moved in one
+ * computation.
+ *
+ * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
+ * the feature given, as it is drawn. The box of several features is, when the same sketches move
+ * every one of them, the box of their boxes under the move, its corners and its center moved as
+ * theirs are; otherwise the box of the corners of their frames.
+ *
+ * @internal
+ */
+
+import type { FieldsResolver } from '../../shared/transform-fields.js';
+import type { WorkCounts } from '../../shared/work-counts.js';
+import type { Feature, TransformOperation } from '../../store/types.js';
+import {
+  type BoundingBoxCoords,
+  computeBoundingBox,
+  type SelectionExtensionRegistry,
+} from '../ui/selection-ui/index.js';
+import { movedFeatures } from './drawn-inverse.js';
+import { drawnFeature } from './sketch-kinds.js';
+import type { Sketches } from './sketches.js';
+
+/**
+ * The boxes the frames of some features are drawn from, in one frame
+ *
+ * @internal
+ */
+export interface FrameBoxes {
+  /**
+   * The box of a feature a `transform` sketch moves: the box the document holds it in, its corners
+   * and its center moved by the operation (null for a feature no such sketch moves, and for one
+   * not among those read)
+   */
+  movedOf(id: string): BoundingBoxCoords | null;
+  /**
+   * Whether a `transform` sketch alone draws a feature otherwise (no patch nor vertices placed of
+   * another sketch): its shape drawn is that of the document moved, so that what reads no more of
+   * it than its box reads the feature the document holds
+   */
+  movedAlone(id: string): boolean;
+  /** The box the frame of a feature is drawn from: its box moved, else the box of the feature given */
+  boxOf(feature: Feature): BoundingBoxCoords | null;
+  /**
+   * The box of several features: their boxes under the move with the corners moved, when the same
+   * sketches move every one of them, else the box of the corners of their frames (null for none)
+   */
+  wholeOf(features: readonly Feature[]): BoundingBoxCoords | null;
+}
+
+/**
+ * Reads the boxes of the frames of some features in a frame
+ *
+ * @internal
+ */
+export interface FrameBoxesReader {
+  /**
+   * The boxes the frames of some features (as the document holds them, or as they are drawn) are
+   * drawn from in a frame, with the registrations of the selection UI (for the custom types)
+   */
+  frameBoxes(features: readonly Feature[], extensions?: SelectionExtensionRegistry): FrameBoxes;
+}
+
+/**
+ * What the boxes are read with: those of the shapes as they are drawn
+ *
+ * @internal
+ */
+export interface FrameBoxesDeps {
+  readonly sketches: Pick<Sketches, 'empty' | 'drawnEditOf'>;
+  readonly fieldsOf: FieldsResolver;
+  readonly isFeatureLocked: (feature: Feature) => boolean;
+  /** A feature as the document holds it (undefined for none) */
+  readonly featureOf: (id: string) => Feature | undefined;
+  readonly counts?: WorkCounts;
+}
+
+/** The operations a feature is moved by, in the order they apply (the top one last) */
+type Chain = readonly TransformOperation[];
+
+/** A feature moved: its box under the move, the operations, its box moved, and whether alone */
+interface Moved {
+  readonly under: BoundingBoxCoords;
+  readonly chain: Chain;
+  readonly box: BoundingBoxCoords;
+  readonly alone: boolean;
+}
+
+/** No box read */
+const NONE: FrameBoxes = Object.freeze({
+  movedOf: () => null,
+  movedAlone: () => false,
+  boxOf: () => null,
+  wholeOf: () => null,
+});
+
+/** The five points of a box, longitude and latitude one after the other */
+function pointsOf(box: BoundingBoxCoords, out: Float64Array, at: number): void {
+  const points = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft, box.center];
+  for (let i = 0; i < 5; i++) {
+    out[at + i * 2] = points[i][0];
+    out[at + i * 2 + 1] = points[i][1];
+  }
+}
+
+/** The box of five points from `at` */
+function boxAt(points: Float64Array, at: number): BoundingBoxCoords {
+  const point = (i: number): [number, number] => [points[at + i * 2], points[at + i * 2 + 1]];
+  return {
+    topLeft: point(0),
+    topRight: point(1),
+    bottomRight: point(2),
+    bottomLeft: point(3),
+    center: point(4),
+  };
+}
+
+/** Moves the five points of each box by the operations, in order, with the built-in computation */
+function moveBoxes(chain: Chain, boxes: readonly BoundingBoxCoords[], uniform: Uint8Array | null) {
+  let points: Float64Array = new Float64Array(boxes.length * 10);
+  const starts = new Int32Array(boxes.length + 1);
+  boxes.forEach((box, i) => {
+    pointsOf(box, points, i * 10);
+    starts[i + 1] = (i + 1) * 5;
+  });
+  for (const operation of chain) points = movedFeatures(operation, points, starts, uniform);
+  return boxes.map((_, i) => boxAt(points, i * 10));
+}
+
+/** Whether two chains are the same operations */
+function sameChain(a: Chain, b: Chain): boolean {
+  return a.length === b.length && a.every((operation, i) => operation === b[i]);
+}
+
+/** The box of the corners of some boxes (null for none) */
+function cornersBox(boxes: Iterable<BoundingBoxCoords | null>): BoundingBoxCoords | null {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const box of boxes) {
+    if (!box) continue;
+    for (const [x, y] of [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  if (!Number.isFinite(minX)) return null;
+  return {
+    topLeft: [minX, maxY],
+    topRight: [maxX, maxY],
+    bottomRight: [maxX, minY],
+    bottomLeft: [minX, minY],
+    center: [(minX + maxX) / 2, (minY + maxY) / 2],
+  };
+}
+
+/**
+ * Makes the reading of the boxes of the frames of an instance: given features (as the document
+ * holds them, or as they are drawn) and the registrations of the selection UI, the boxes their
+ * frames are drawn from in this frame
+ *
+ * @internal
+ */
+export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameBoxes'] {
+  const { sketches, fieldsOf, isFeatureLocked, featureOf } = deps;
+  /** The boxes of the features of the built-in types, by the object of the feature */
+  const boxes = new WeakMap<Feature, BoundingBoxCoords | null>();
+
+  /** The box of a feature: read once for the object of a feature of a built-in type */
+  const boxOfFeature = (
+    feature: Feature,
+    extensions: SelectionExtensionRegistry | undefined,
+  ): BoundingBoxCoords | null => {
+    if (extensions?.getBoundingBoxCalculator(feature.type)) {
+      return computeBoundingBox(feature, extensions);
+    }
+    let box = boxes.get(feature);
+    if (box === undefined) {
+      box = computeBoundingBox(feature, extensions);
+      boxes.set(feature, box);
+    }
+    return box;
+  };
+
+  return (features, extensions) => {
+    if (features.length === 0) return NONE;
+    const boxOf = (feature: Feature) => boxOfFeature(feature, extensions);
+    const moved = new Map<string, Moved>();
+    // The features to move, by the operations that move them (the top one, then those under it)
+    const groups = new Map<
+      TransformOperation,
+      { chain: Chain; features: Feature[]; unders: BoundingBoxCoords[]; alone: boolean[] }[]
+    >();
+    if (!sketches.empty) {
+      for (const given of features) {
+        const edit = sketches.drawnEditOf(given.id);
+        if (!edit?.transform) continue;
+        const feature = featureOf(given.id);
+        if (!feature || isFeatureLocked(feature)) continue;
+        // The box under the move: of the feature with the other kinds applied, as drawn before it
+        const below =
+          edit.update || edit.places
+            ? drawnFeature(
+                feature,
+                { update: edit.update, places: edit.places },
+                fieldsOf,
+                deps.counts,
+              )
+            : feature;
+        const under = below === feature ? boxOf(feature) : computeBoundingBox(below, extensions);
+        if (!under) continue;
+        const chain = [...(edit.under ?? []), edit.transform];
+        const list = groups.get(edit.transform) ?? [];
+        if (list.length === 0) groups.set(edit.transform, list);
+        let group = list.find((each) => sameChain(each.chain, chain));
+        if (!group) {
+          group = { chain, features: [], unders: [], alone: [] };
+          list.push(group);
+        }
+        group.features.push(feature);
+        group.unders.push(under);
+        group.alone.push(below === feature);
+      }
+    }
+    for (const list of groups.values()) {
+      for (const { chain, features: members, unders, alone } of list) {
+        const uniform = Uint8Array.from(members, (feature) =>
+          fieldsOf(feature.type, feature.id).uniform ? 1 : 0,
+        );
+        const at = moveBoxes(chain, unders, uniform.includes(1) ? uniform : null);
+        members.forEach((feature, i) => {
+          moved.set(feature.id, { under: unders[i], chain, box: at[i], alone: alone[i] });
+        });
+      }
+    }
+    return {
+      movedOf: (id) => moved.get(id)?.box ?? null,
+      movedAlone: (id) => moved.get(id)?.alone === true,
+      boxOf: (feature) => moved.get(feature.id)?.box ?? boxOf(feature),
+      wholeOf: (list) => {
+        if (list.length === 0) return null;
+        if (list.length === 1) return moved.get(list[0].id)?.box ?? boxOf(list[0]);
+        const first = moved.get(list[0].id);
+        const together =
+          first !== undefined &&
+          list.every((feature) => {
+            const each = moved.get(feature.id);
+            return each !== undefined && sameChain(each.chain, first.chain);
+          });
+        if (!together)
+          return cornersBox(list.map((feature) => moved.get(feature.id)?.box ?? boxOf(feature)));
+        const under = cornersBox(list.map((feature) => (moved.get(feature.id) as Moved).under));
+        return under && moveBoxes(first.chain, [under], null)[0];
+      },
+    };
+  };
+}

@@ -14,7 +14,6 @@
 
 import { circleBoundingBox } from '../../../geometry/circle.js';
 import { pixelsToDegreesLat, pixelsToDegreesLng } from '../../../shared/math/index.js';
-import { fromPlane, toPlane } from '../../../shared/math/mercator-plane.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
 import { isNoGeometry } from '../../../shared/utils/no-geometry.js';
 import {
@@ -243,41 +242,5 @@ export function computeCombinedBoundingBox(
     bottomRight: [maxLng, minLat],
     bottomLeft: [minLng, minLat],
     center: [centerLng, centerLat],
-  };
-}
-
-/**
- * Rotate a BoundingBox around its center
- *
- * Rotates in Web Mercator, the same plane and angle convention as the rotation drag of the select
- * mode reads its angle from the pointer (modes/select/drag/transform.ts), so the frame drawn
- * during a rotation drag turns with its rotate handle under the pointer.
- *
- * @param angle Rotation (radians, counterclockwise in the transform plane)
- * @param rotationCenter The center of the rotation. The frame's own center when omitted
- */
-export function rotateBoundingBox(
-  bbox: BoundingBoxCoords,
-  angle: number,
-  rotationCenter?: Coordinate,
-): BoundingBoxCoords {
-  const center = rotationCenter ?? bbox.center;
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  const [cx, cy] = toPlane(center);
-
-  const rotatePoint = (coord: Coordinate): Coordinate => {
-    const [x, y] = toPlane(coord);
-    const dx = x - cx;
-    const dy = y - cy;
-    return fromPlane(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
-  };
-
-  return {
-    topLeft: rotatePoint(bbox.topLeft),
-    topRight: rotatePoint(bbox.topRight),
-    bottomRight: rotatePoint(bbox.bottomRight),
-    bottomLeft: rotatePoint(bbox.bottomLeft),
-    center: rotatePoint(bbox.center),
   };
 }

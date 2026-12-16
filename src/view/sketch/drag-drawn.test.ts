@@ -266,10 +266,15 @@ describe('a drag of the selection drawn from the rows', () => {
     settle(instance);
     instance.draw.selection.set('feature', ids);
     settle(instance);
+    // The box around the corners: during the drag the whole box is the quad of the corners of
+    // the box of the document moved, which leans a little even for a move along the map
     const frameOf = () => {
       const box = instance.engine.customLayer.getManySelection()?.bbox;
       if (!box) throw new Error('no frame of many features');
-      return [...box.topLeft, ...box.bottomRight];
+      const corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft];
+      const xs = corners.map((c) => c[0]);
+      const ys = corners.map((c) => c[1]);
+      return [Math.min(...xs), Math.max(...ys), Math.max(...xs), Math.min(...ys)];
     };
     const before = frameOf();
     const at = gridPoints(1_025)[0].geometry.coordinates;
