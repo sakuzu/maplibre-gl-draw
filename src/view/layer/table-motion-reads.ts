@@ -6,10 +6,11 @@
  * map, the class of a row and the kind of the operation of the set (6.4)
  *
  * A drawing reads a kind of operation where its picture moved by the program of the rows lies
- * within a pixel of the picture of the rows packed as the sketch draws them, as the pictures of
- * `motion-pictures.e2e.test.ts` (the flat map), `terrain-motion.e2e.test.ts` and
- * `globe-motion.e2e.test.ts` compare them. The rows of a set a drawing does not read are its
- * exceptions, packed as drawn (`table-motion.ts`).
+ * within a pixel of the picture of the rows packed as the sketch draws them: every pixel of either
+ * within 16 levels of the colors the other takes at most a pixel away, as
+ * `motion-pictures.e2e.test.ts` compares them on the flat map. The rows of a set a drawing does
+ * not read are its exceptions, packed as drawn (`table-motion.ts`); `terrain-motion.e2e.test.ts`
+ * and `globe-motion.e2e.test.ts` check that they draw as before.
  *
  * - The flat map: every class reads every kind
  * - The terrain, below the band of the drape: none. The points moved lie up to 5 pixels off,
@@ -17,12 +18,11 @@
  *   terrain the program draws with, which is not quite the elevation the rows as drawn take. The
  *   areas and the Circles lie up to 9 pixels off: the rows as drawn cut their fills along the grid
  *   of the terrain where they are moved to, and the fills moved would keep the cuts of where they
- *   were, crossing the ground. The solid lines lie within a pixel, and are held back with the
- *   others for the tests of the writes in place that take the terrain to read no set
- *   (`table-repack-kept.test.ts`, `table-written-sides.test.ts`)
- * - The globe: the points and the Circles read every kind. The solid lines and the areas lie
- *   within a pixel but for a few pixels 2 pixels off, where an edge seen nearly along it covers
- *   half a pixel on one path and not on the other (near the edge of the globe seen); they read none
+ *   were, crossing the ground. The solid lines lie within a pixel but for one pixel under a
+ *   rotation, where the ground hides the line on one path and not on the other
+ * - The globe: none. The shapes of the points and the Circles lie within a pixel, but the shades of
+ *   their antialiased edges differ by more than 16 levels in tens of pixels; the solid lines and
+ *   the areas lie within a pixel but for a few pixels 2 pixels off, near the edge of the globe seen
  *
  * The frames the drape paints read none: the drape paints the rows as drawn. Nor does the drawing
  * by kind, which does not run the program of the rows.
@@ -54,7 +54,7 @@ const READS: Readonly<
 > = deepFreeze({
   flat: { point: EVERY_KIND, line: EVERY_KIND, area: EVERY_KIND, shape: EVERY_KIND },
   terrain: { point: NO_KIND, line: NO_KIND, area: NO_KIND, shape: NO_KIND },
-  globe: { point: EVERY_KIND, line: NO_KIND, area: NO_KIND, shape: EVERY_KIND },
+  globe: { point: NO_KIND, line: NO_KIND, area: NO_KIND, shape: NO_KIND },
 });
 
 /**

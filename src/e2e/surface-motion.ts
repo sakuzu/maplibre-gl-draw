@@ -445,39 +445,3 @@ export function sameWithin(a: Picture, b: Picture, levels: number): boolean {
   }
   return true;
 }
-
-/** The alpha from which a pixel is taken as drawn on (the half of its coverage) */
-const INK_ALPHA = 128;
-
-/**
- * The pixels drawn on in either picture (alpha from half the coverage) with none drawn on in the
- * other at most `radius` pixels away along each axis: where the shapes of the two lie apart, the
- * shades of their antialiased edges left aside
- */
-export function inkOff(a: Picture, b: Picture, radius: number): number {
-  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
-  const { width, height } = a;
-  let off = 0;
-  for (const [p, q] of [
-    [a.pixels, b.pixels],
-    [b.pixels, a.pixels],
-  ] as const) {
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        if ((p[(y * width + x) * 4 + 3] as number) < INK_ALPHA) continue;
-        let near = false;
-        for (let dy = -radius; dy <= radius && !near; dy++) {
-          const ny = y + dy;
-          if (ny < 0 || ny >= height) continue;
-          for (let dx = -radius; dx <= radius && !near; dx++) {
-            const nx = x + dx;
-            if (nx < 0 || nx >= width) continue;
-            near = (q[(ny * width + nx) * 4 + 3] as number) >= INK_ALPHA;
-          }
-        }
-        if (!near) off++;
-      }
-    }
-  }
-  return off;
-}

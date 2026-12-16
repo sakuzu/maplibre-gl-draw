@@ -6,8 +6,7 @@
  * the kind of operation (`table-motion-reads.ts`)
  *
  * - The flat map reads every kind for every class
- * - The terrain reads none
- * - The globe reads every kind for the points and the Circles, none for the lines and the areas
+ * - The terrain and the globe read none
  * - The sets a drawing reads none of (`fast` false) are unread for every row; a set no class reads
  *   on a surface is unread for every row too, and the off Circles and dashes add their sets
  */
@@ -35,21 +34,13 @@ const KINDS = ['translate', 'rotate', 'scale'] as const;
 const CLASSES: readonly MotionRowClass[] = ['point', 'line', 'area', 'shape'];
 
 describe('what the drawing in one draw reads of a set of motion', () => {
-  it('reads every kind for every class on the flat map, none on the terrain', () => {
+  it('reads every kind for every class on the flat map, none on the terrain and the globe', () => {
     for (const rowClass of CLASSES) {
       for (const kind of KINDS) {
         expect(readsMotion('flat', rowClass, kind)).toBe(true);
         expect(readsMotion('terrain', rowClass, kind)).toBe(false);
+        expect(readsMotion('globe', rowClass, kind)).toBe(false);
       }
-    }
-  });
-
-  it('reads on the globe every kind for the points and the Circles, none for the others', () => {
-    for (const kind of KINDS) {
-      expect(readsMotion('globe', 'point', kind)).toBe(true);
-      expect(readsMotion('globe', 'shape', kind)).toBe(true);
-      expect(readsMotion('globe', 'line', kind)).toBe(false);
-      expect(readsMotion('globe', 'area', kind)).toBe(false);
     }
   });
 
@@ -69,21 +60,10 @@ describe('what the drawing in one draw reads of a set of motion', () => {
     expect(unreadSets(true, 'flat', [null, TRANSLATE, ROTATE, SCALE])).toBe(ALL_READ);
   });
 
-  it('leaves every set unread for every row on the terrain', () => {
-    const unread = unreadSets(true, 'terrain', [null, TRANSLATE, null, SCALE]);
-    expect(unread.all).toBe(0b1010);
-  });
-
-  it('leaves the sets of the lines and the areas unread on the globe', () => {
-    const unread = unreadSets(true, 'globe', [null, TRANSLATE, ROTATE, SCALE]);
-    expect(unread).toEqual({
-      all: 0,
-      shapes: 0,
-      dashed: 0,
-      points: 0,
-      lines: 0b1110,
-      areas: 0b1110,
-    });
+  it('leaves every set unread for every row on the terrain and the globe', () => {
+    for (const surface of ['terrain', 'globe'] as const) {
+      expect(unreadSets(true, surface, [null, TRANSLATE, null, SCALE]).all).toBe(0b1010);
+    }
   });
 
   it('leaves every set with an operation unread for every row when the drawing reads none', () => {
