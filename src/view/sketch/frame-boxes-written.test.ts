@@ -9,9 +9,12 @@
  * - Under a corner resize whose factor of the size differs from those along the axes, the box of
  *   several features holds the frame of each, those of a circle and an image (which keep their
  *   shape, scaled by `sizeFactor`) too, and is the box written.
- * - Under a rotation stacked over that resize, the box of several features, turned, holds them.
+ * - Under a rotation stacked over that resize, the box of several features, turned, holds them;
+ *   so it does with a move under the resize, or between it and the rotation.
  * - An image moved far to the north is framed by the box of the image written: its size in degrees
- *   follows its latitude, as it is drawn. So is a circle scaled far to the north.
+ *   follows its latitude, as it is drawn. So is a circle scaled far to the north. The box of
+ *   several features holds an image a rotation, or a scaling under a rotation, moves toward the
+ *   equator, where it is larger than its box was on the ground.
  * - The frame of an area whose positions do not reach the corners of its box (a diamond) is the
  *   level box around the corners of its box moved, a little wider than the box written under a
  *   scaling: the limit accepted by user decision 18 of the design of the drawing of many features
@@ -80,11 +83,19 @@ function circleOf(id: string, at: Point, radiusMeters: number): Feature {
 
 /** The boxes of the frames of features moved by one sketch of an operation */
 function framesUnder(operation: TransformOperation, features: readonly Feature[]) {
+  return framesStacked([operation], features);
+}
+
+/** The boxes of the frames of features moved by sketches stacked, the last on top */
+function framesStacked(chain: readonly TransformOperation[], features: readonly Feature[]) {
   const byId = new Map(features.map((feature) => [feature.id, feature]));
+  const transform = chain[chain.length - 1];
+  const under = chain.slice(0, -1);
   return createFrameBoxes({
     sketches: {
       empty: false,
-      drawnEditOf: (id) => (byId.has(id) ? { transform: operation } : null),
+      drawnEditOf: (id) =>
+        byId.has(id) ? { transform, under: under.length > 0 ? under : undefined } : null,
     },
     fieldsOf: builtInFields,
     isFeatureLocked: () => false,
@@ -113,7 +124,10 @@ function written(feature: Feature, operation: TransformOperation): Feature {
   const size = operation.kind === 'scale' ? operation.sizeFactor : 1;
   if (feature.type === 'Polygon') {
     const ring = (feature.geometry as GeoJSON.Polygon).coordinates[0] as Point[];
-    return { ...feature, geometry: { type: 'Polygon', coordinates: [moved(operation, ring)] } };
+    return {
+      ...feature,
+      geometry: { type: 'Polygon', coordinates: [moved(operation, ring)] },
+    };
   }
   const at = (feature.geometry as GeoJSON.Point).coordinates as Point;
   if (feature.type === 'Circle') properties[drawPropertyKey('radiusMeters')] *= size;
@@ -161,6 +175,51 @@ function holds(outer: number[], inner: number[], slack = 1e-6): boolean {
     outer[2] >= inner[2] - slack &&
     outer[3] >= inner[3] - slack
   );
+}
+
+/**
+ * How far the corners of some boxes come toward each side of another (a quad of its four corners,
+ * its top first), in pixels: for each side, the largest distance of a corner beyond it (negative
+ * inside, by the distance of the nearest corner)
+ */
+function towardSides(
+  outer: BoundingBoxCoords | null,
+  inners: readonly (BoundingBoxCoords | null)[],
+  zoom: number,
+): number[] {
+  if (!outer) throw new Error('no box');
+  const quad = [outer.topLeft, outer.topRight, outer.bottomRight, outer.bottomLeft].map((p) =>
+    pixelsOf(p, zoom),
+  );
+  const sides = [0, 1, 2, 3].map(() => Number.NEGATIVE_INFINITY);
+  for (const inner of inners) {
+    if (!inner) throw new Error('no box');
+    for (const corner of [inner.topLeft, inner.topRight, inner.bottomRight, inner.bottomLeft]) {
+      const [x, y] = pixelsOf(corner, zoom);
+      // The corners go clockwise on the map plane (y to the north): the inside is to the right
+      for (let i = 0; i < 4; i++) {
+        const [ax, ay] = quad[i];
+        const [bx, by] = quad[(i + 1) % 4];
+        const side = ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.hypot(bx - ax, by - ay);
+        sides[i] = Math.max(sides[i], side);
+      }
+    }
+  }
+  return sides;
+}
+
+/**
+ * Expects a box to hold the frames of some features within half a pixel, and to be no larger: a
+ * frame comes within a pixel of each of its sides
+ */
+function expectAround(
+  whole: BoundingBoxCoords | null,
+  frames: readonly (BoundingBoxCoords | null)[],
+) {
+  towardSides(whole, frames, 9).forEach((side, i) => {
+    expect(side, `side ${i}`).toBeLessThan(0.5);
+    expect(side, `side ${i}`).toBeGreaterThan(-1);
+  });
 }
 
 describe('the box of several features under a corner resize', () => {
@@ -230,6 +289,32 @@ describe('the box of several features under a corner resize', () => {
     });
   }
 
+  // A move stacked under the resize, or between it and a rotation over it: the box of several
+  // features holds the frame of each, moved by every operation
+  const ROTATE: TransformOperation = {
+    kind: 'rotate',
+    center: [139.45, 35.45],
+    counterclockwiseDegrees: 10,
+  };
+  const MOVE: TransformOperation = {
+    kind: 'translate',
+    from: [139.5, 35.5],
+    to: [139.8, 35.7],
+  };
+  for (const [name, chain] of [
+    ['over the resize over a move', [MOVE, RESIZE, ROTATE]],
+    ['over a move over the resize', [RESIZE, MOVE, ROTATE]],
+  ] as const) {
+    it(`holds the frame of every feature under a rotation ${name}`, () => {
+      const frames = framesStacked(chain, FEATURES);
+      expect(frames.wholeTurns(FEATURES)).toBe(true);
+      expectAround(
+        frames.wholeOf(FEATURES),
+        FEATURES.map((feature) => frames.boxOf(feature)),
+      );
+    });
+  }
+
   it('frames the circle and the image by the boxes written', () => {
     const frames = framesUnder(RESIZE, FEATURES);
     for (const feature of [CIRCLE, IMAGE]) {
@@ -241,7 +326,11 @@ describe('the box of several features under a corner resize', () => {
 
 describe('the frame of an image moved far to the north', () => {
   const ZOOM = 6;
-  const MOVE: TransformOperation = { kind: 'translate', from: [139, 35], to: [139, 45] };
+  const MOVE: TransformOperation = {
+    kind: 'translate',
+    from: [139, 35],
+    to: [139, 45],
+  };
 
   for (const rotation of [0, 20]) {
     it(`is the box of the image written, its size that of its latitude (turned by ${rotation})`, () => {
@@ -259,6 +348,48 @@ describe('the frame of an image moved far to the north', () => {
     });
   }
 });
+
+describe('the box of an area and an image moved toward the equator', () => {
+  // An image is as large in the pixels of the map plane wherever it lies: moved toward the equator
+  // it is larger on the ground than its box was. The box of both, turned, holds its frame made
+  // again from its position and its fields moved
+  const ZOOM = 6;
+  const AREA = areaOf('area', [
+    [136, 47],
+    [137, 47],
+    [137, 48],
+    [136, 48],
+    [136, 47],
+  ]);
+  const IMAGE = imageOf('image', [139, 50], 0);
+  const SCALE: TransformOperation = {
+    kind: 'scale',
+    center: [139, 10],
+    eastFactor: 0.5,
+    northFactor: 0.5,
+    sizeFactor: 0.5,
+  };
+  for (const [name, chain] of [
+    ['by a scaling under a rotation', [SCALE, rotationOf([138, 30], 1)]],
+    ['by a rotation', [rotationOf([139, 85], 10)]],
+  ] as const) {
+    it(`holds the image moved ${name}`, () => {
+      const frames = framesStacked(chain, [AREA, IMAGE]);
+      expect(frames.wholeTurns([AREA, IMAGE])).toBe(true);
+      const sides = towardSides(
+        frames.wholeOf([AREA, IMAGE]),
+        [AREA, IMAGE].map((feature) => frames.boxOf(feature)),
+        ZOOM,
+      );
+      for (const side of sides) expect(side).toBeLessThan(0.5);
+    });
+  }
+});
+
+/** A rotation about a center */
+function rotationOf(center: Point, counterclockwiseDegrees: number): TransformOperation {
+  return { kind: 'rotate', center, counterclockwiseDegrees };
+}
 
 describe('the frame of a circle scaled far to the north', () => {
   // The box of a circle is as wide in degrees as its radius is at its latitude: scaled from 35 to

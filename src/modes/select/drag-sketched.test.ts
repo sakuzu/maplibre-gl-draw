@@ -327,7 +327,10 @@ describe('a rotation and a resize of the selection', () => {
       (Math.atan2(py - cy, px - cx) * 180) / Math.PI,
       12,
     );
-    // The frame is drawn from the box of all of them, its corners moved by that rotation
+    // The frame is drawn from the box of all of them, its corners moved by that rotation. The frame
+    // of the image, the farthest east, is made again from the image moved, a little larger on the
+    // ground where the rotation takes it, and the box holds it: its corners on the east move by some
+    // 1e-5 degrees
     expect(store.getDragState()?.operation).toBe('rotate');
     const selected = ['f1', 'img', 'cir'].map((id) => store.getFeature(id) as Feature);
     const whole = parts.drawn.frameBoxes(selected).wholeOf(selected);
@@ -335,8 +338,8 @@ describe('a rotation and a resize of the selection', () => {
     const moved = movedPositions(operation, Float64Array.from(corners.flat()), false);
     expect(whole?.topLeft[0]).toBeCloseTo(moved[0], 12);
     expect(whole?.topLeft[1]).toBeCloseTo(moved[1], 12);
-    expect(whole?.bottomRight[0]).toBeCloseTo(moved[4], 12);
-    expect(whole?.bottomRight[1]).toBeCloseTo(moved[5], 12);
+    expect(whole?.bottomRight[0]).toBeCloseTo(moved[4], 4);
+    expect(whole?.bottomRight[1]).toBeCloseTo(moved[5], 4);
   });
 
   it('turns a single point with a field of rotation about its position', async () => {

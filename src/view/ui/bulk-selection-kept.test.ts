@@ -8,7 +8,9 @@
  * others, so that the box holds them where they are drawn, and is the box written once the scaling
  * is written, within a pixel. So are they when a row is followed into the set of a resize (written
  * by the write of a sketch under it), and under a rotation stacked over the scaling, where the box
- * turned is taken around the rows moved up to the scaling.
+ * turned is taken around the rows moved up to the scaling. Under other stacks (a scaling over a
+ * rotation, a move under the scaling or between it and the rotation), the box holds every row
+ * moved, and every circle with its radius times `sizeFactor`.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -103,7 +105,11 @@ describe('the box of many features scaled by a sketch of a set', () => {
 
     draw.sketches.add({
       id: 'scaling',
-      edit: { kind: 'transform', target: ids, operation: { kind: 'scale', ...SCALING } },
+      edit: {
+        kind: 'transform',
+        target: ids,
+        operation: { kind: 'scale', ...SCALING },
+      },
     });
     settle(instance);
     const during = edgesOf(manyBox());
@@ -138,16 +144,27 @@ describe('the box of many features scaled by a sketch of a set', () => {
     // first holds set 1, the second set 2
     const first = `${DRAW_PROPERTY_PREFIX}first`;
     const second = `${DRAW_PROPERTY_PREFIX}second`;
-    const translation = { from: [0, 0] as [number, number], to: [0.1, 0] as [number, number] };
+    const translation = {
+      from: [0, 0] as [number, number],
+      to: [0.1, 0] as [number, number],
+    };
     engine.sketches.put({
       id: first,
-      edit: { kind: 'transform', target: ids, operation: { kind: 'translate', ...translation } },
+      edit: {
+        kind: 'transform',
+        target: ids,
+        operation: { kind: 'translate', ...translation },
+      },
     });
     settle(instance);
     engine.sketches.markBeingWritten(first);
     engine.sketches.put({
       id: second,
-      edit: { kind: 'transform', target: ids, operation: { kind: 'scale', ...SCALING } },
+      edit: {
+        kind: 'transform',
+        target: ids,
+        operation: { kind: 'scale', ...SCALING },
+      },
     });
     settle(instance);
     expect(engine.sketches.motionSets.holderOf(2)).toBe(second);
@@ -212,4 +229,99 @@ describe('the box of many features scaled by a sketch of a set', () => {
       }
     }, 60_000);
   }
+
+  // Stacks of sketches marked being written, each under the next: the box holds every point and
+  // every circle (its radius times `sizeFactor`) moved through all of them, within a pixel
+  const rotation: TransformOperation = {
+    kind: 'rotate',
+    center: [0.3, 0.3],
+    counterclockwiseDegrees: 10,
+  };
+  const scaling: TransformOperation = { kind: 'scale', ...SCALING };
+  const translation: TransformOperation = {
+    kind: 'translate',
+    from: [0, 0],
+    to: [0.4, 0.3],
+  };
+  for (const [name, chain] of [
+    ['a scaling over a rotation', [rotation, scaling]],
+    ['a rotation over a scaling over a move', [translation, scaling, rotation]],
+    ['a rotation over a move over a scaling', [scaling, translation, rotation]],
+  ] as const) {
+    it(`holds every row moved under ${name}`, () => {
+      const instance = createCountedInstance({ defaultMode: 'select' });
+      instances.push(instance);
+      const { draw, engine } = instance;
+      draw.options.update({ snapping: { enabled: false } });
+      const made = draw.features.createMany([...gridPoints(1_025), ...CIRCLES] as never) ?? [];
+      const ids = made.map((feature) => (feature as { id: string }).id);
+      settle(instance);
+      draw.selection.set('feature', ids);
+      settle(instance);
+      chain.forEach((operation, i) => {
+        const id = `stacked-${i}`;
+        draw.sketches.add({
+          id,
+          edit: { kind: 'transform', target: ids, operation },
+        });
+        settle(instance);
+        if (i < chain.length - 1) engine.sketches.markBeingWritten(id);
+      });
+      const box = engine.customLayer.getManySelection()?.bbox;
+      if (!box) throw new Error('no box');
+      // A scaling last leaves the box level
+      if (chain[chain.length - 1] === scaling) {
+        expect(box.topLeft[1]).toBe(box.topRight[1]);
+        expect(box.topLeft[0]).toBe(box.bottomLeft[0]);
+      }
+      let worst = Number.NEGATIVE_INFINITY;
+      for (const id of ids) {
+        const feature = draw.features.get(id) as unknown as Feature;
+        const keeps = feature.type === 'Circle';
+        let at: Float64Array = Float64Array.from((feature.geometry as GeoJSON.Point).coordinates);
+        for (const operation of chain) at = movedPositions(operation, at, keeps);
+        const radius = keeps
+          ? radiusPixels(
+              (feature.properties[drawPropertyKey('radiusMeters')] as number) * SCALING.sizeFactor,
+              at[1],
+            )
+          : 0;
+        worst = Math.max(worst, outsideQuad(box, at[0], at[1]) + radius);
+      }
+      expect(worst, 'farthest outside, in pixels').toBeLessThan(1);
+    }, 60_000);
+  }
 });
+
+/** A distance on the ground, in the pixels of the map plane at zoom 9 at a latitude */
+function radiusPixels(meters: number, latitude: number): number {
+  const world = 512 * 2 ** 9;
+  return (meters / (2 * Math.PI * 6_378_137 * Math.cos((latitude * Math.PI) / 180))) * world;
+}
+
+/**
+ * How far a position lies outside a box (its four corners a quad), in the pixels of the map plane
+ * at zoom 9: the largest distance beyond one of its sides (negative inside, by the distance to the
+ * nearest side)
+ */
+function outsideQuad(box: BoundingBoxCoords, lng: number, lat: number): number {
+  const pixels = (p: readonly number[]) => {
+    const [x, , , y] = edgesOf({
+      ...box,
+      bottomLeft: p as never,
+      topRight: p as never,
+    });
+    return [x, y];
+  };
+  const corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft].map(pixels);
+  const [x, y] = pixels([lng, lat]);
+  // The corners go clockwise on the map plane (y to the north): the inside is to the right
+  let worst = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = corners[i];
+    const [bx, by] = corners[(i + 1) % 4];
+    const length = Math.hypot(bx - ax, by - ay);
+    worst = Math.max(worst, ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length);
+  }
+  return worst;
+}

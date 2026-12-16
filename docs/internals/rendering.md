@@ -1194,6 +1194,11 @@ moved as the write moves it, its position and its fields, made again: its
 size in degrees changes as it moves north or south, which its corners moved
 do not follow. So is a circle under operations that do not turn. The
 program of the frames of many features moves the corners of their boxes.
+When the box of a few features leans, such a frame is written back through
+the operations after the last scaling (all of them when none scales,
+`inversePositions` in `sketch/drawn-inverse.ts`) before the level box is
+taken around the frames, so the box holds it where it is drawn, larger on
+the ground toward the equator.
 
 When none of the operations turns (moves and scalings alone,
 `operationsTurn` in `sketch/drawn-inverse.ts`, read once for the

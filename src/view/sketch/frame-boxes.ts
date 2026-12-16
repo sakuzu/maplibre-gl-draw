@@ -38,7 +38,10 @@
  * they turn, which holds them all as they turn together. Under operations with a scaling it is the
  * level box around their boxes moved up to the last scaling, each as its feature is (one that keeps
  * its shape by `sizeFactor`, `scaledThrough`), moved by the rest; when the scaling is the last, the
- * level box around their frames, which lean by a rotation under it.
+ * level box around their frames, which lean by a rotation under it. A frame made again from its
+ * position and its fields is not its box moved (an image moved toward the equator is larger on the
+ * ground): it is written back through the rest (`inversePositions`, four points per feature), so
+ * that the box moved by the rest holds it.
  *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
  * the feature given, as it is drawn; the box of several features not all moved by the same
@@ -56,7 +59,7 @@ import {
   isLevelBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
-import { movedFeatures, operationsTurn, scaledThrough } from './drawn-inverse.js';
+import { inversePositions, movedFeatures, operationsTurn, scaledThrough } from './drawn-inverse.js';
 import { drawnFeature } from './sketch-kinds.js';
 import type { Sketches } from './sketches.js';
 
@@ -136,6 +139,8 @@ interface Moved {
   readonly turns: boolean;
   readonly box: BoundingBoxCoords;
   readonly alone: boolean;
+  /** Whether its box is made again from its position and its fields moved (`boxFromFields`) */
+  readonly rebuilt: boolean;
 }
 
 /** No box read */
@@ -170,6 +175,7 @@ function boxAt(points: Float64Array, at: number): BoundingBoxCoords {
 
 /** Moves the five points of each box by the operations, in order, with the built-in computation */
 function moveBoxes(chain: Chain, boxes: readonly BoundingBoxCoords[], uniform: Uint8Array | null) {
+  if (boxes.length === 0) return [];
   let points: Float64Array = new Float64Array(boxes.length * 10);
   const starts = new Int32Array(boxes.length + 1);
   boxes.forEach((box, i) => {
@@ -178,6 +184,32 @@ function moveBoxes(chain: Chain, boxes: readonly BoundingBoxCoords[], uniform: U
   });
   for (const operation of chain) points = movedFeatures(operation, points, starts, uniform);
   return boxes.map((_, i) => boxAt(points, i * 10));
+}
+
+/**
+ * The corners of some boxes written back through operations (the positions the operations move to
+ * them, `inversePositions`), as the positions of features that do not keep their shape, as the box
+ * of several features is moved by them: four points per box, all in one computation per operation
+ */
+function writtenBack(chain: Chain, boxes: readonly BoundingBoxCoords[]): BoundingBoxCoords[] {
+  if (boxes.length === 0) return [];
+  let points: Float64Array = Float64Array.from(
+    boxes.flatMap((box) => [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft].flat()),
+  );
+  for (let i = chain.length - 1; i >= 0; i--) points = inversePositions(chain[i], points, false);
+  return boxes.map((_, k) => {
+    const point = (i: number): [number, number] => [
+      points[k * 8 + i * 2],
+      points[k * 8 + i * 2 + 1],
+    ];
+    return {
+      topLeft: point(0),
+      topRight: point(1),
+      bottomRight: point(2),
+      bottomLeft: point(3),
+      center: point(0),
+    };
+  });
 }
 
 /** The level box around the corners and the center of a box moved, its center in its middle */
@@ -345,7 +377,14 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         const at = moveBoxes(chain, unders, uniform.includes(1) ? uniform : null);
         members.forEach((feature, i) => {
           const box = rebuilt[i] ?? (turns || !isLevelBox(unders[i]) ? at[i] : levelAround(at[i]));
-          moved.set(feature.id, { under: unders[i], chain, turns, box, alone: alone[i] });
+          moved.set(feature.id, {
+            under: unders[i],
+            chain,
+            turns,
+            box,
+            alone: alone[i],
+            rebuilt: rebuilt[i] !== null,
+          });
         });
       }
     }
@@ -372,26 +411,31 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         const first = turnedTogether(list);
         if (!first)
           return cornersBox(list.map((feature) => moved.get(feature.id)?.box ?? boxOf(feature)));
-        const unders = list.map((feature) => (moved.get(feature.id) as Moved).under);
+        const members = list.map((feature) => moved.get(feature.id) as Moved);
         const cut = scaledThrough(first.chain);
-        if (cut === 0) {
-          const under = cornersBox(unders);
-          return under ? moveBoxes(first.chain, [under], null)[0] : null;
-        }
         // The scaling last: the level box around the frames, as they are drawn
-        if (cut === first.chain.length) {
-          return cornersBox(list.map((feature) => (moved.get(feature.id) as Moved).box));
-        }
+        if (cut === first.chain.length) return cornersBox(members.map((each) => each.box));
         // Up to the last scaling, the level box around the frames, each moved as its feature is
-        // (one that keeps its shape by `sizeFactor`); then that box moved by the rest
-        const uniform = Uint8Array.from(list, (feature) =>
+        // (one that keeps its shape by `sizeFactor`), and around the frames made again from their
+        // position and their fields written back through the rest; then that box moved by the rest
+        const rest = first.chain.slice(cut);
+        const shaped = list.filter((_, i) => !members[i].rebuilt);
+        const uniform = Uint8Array.from(shaped, (feature) =>
           fieldsOf(feature.type, feature.id).uniform ? 1 : 0,
         );
-        const scaled = cornersBox(
-          moveBoxes(first.chain.slice(0, cut), unders, uniform.includes(1) ? uniform : null),
-        );
+        const scaled = cornersBox([
+          ...moveBoxes(
+            first.chain.slice(0, cut),
+            members.filter((each) => !each.rebuilt).map((each) => each.under),
+            uniform.includes(1) ? uniform : null,
+          ),
+          ...writtenBack(
+            rest,
+            members.filter((each) => each.rebuilt).map((each) => each.box),
+          ),
+        ]);
         if (!scaled) return null;
-        return moveBoxes(first.chain.slice(cut), [scaled], null)[0];
+        return moveBoxes(rest, [scaled], null)[0];
       },
       wholeTurns: (list) => {
         if (list.length === 1) return moved.get(list[0].id)?.turns === true;
