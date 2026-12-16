@@ -34,6 +34,15 @@
  * boxes moved (`bulk-frames-unset.test.ts`), and the whole box of the selection is made otherwise
  * on each.
  *
+ * And the pictures of the whole world on the flat map (zoom 0: the map of 640 pixels shows more
+ * than half a turn east and west of the center of the camera only below about zoom 0.3), a layer
+ * of rows more than a quarter turn east and west of the center and of lines across the
+ * antimeridian (their longitudes held past 180 degrees, as the write keeps them) moved east by a
+ * set: the program of the rows draws a position moved more than a quarter turn from the center
+ * by the arctangent of both values (`rowAngle`), and one moved more than half a turn from it at the
+ * longitude written, not on the other side of the world. The two paths are the same within a
+ * pixel, as above.
+ *
  * With `DRAW_PICTURES_OUT` set to a folder, the pictures are written there
  * (`compare-pictures.ts`), as `motion/<operation>/<path>`.
  */
@@ -539,4 +548,143 @@ describe('the pictures of many features moved, turned and scaled on the flat map
       expect(unmatchedWithinOnePixel(current, done)).toBe(0);
     });
   }
+});
+
+/** The camera of the whole world */
+const WORLD = { center: [0, 0] as [number, number], zoom: 0 };
+
+/** The latitude `y` pixels north of the equator, at zoom 0 */
+function latitudeAt(y: number): number {
+  return (Math.atan(Math.sinh((y * 2 * Math.PI) / 512)) * 180) / Math.PI;
+}
+
+/**
+ * The document of a layer of rows more than a quarter turn east and west of the center of the
+ * camera of the whole world, and of lines across the antimeridian held past 180 degrees, and of
+ * the layer of points the fillers name
+ */
+function worldDocument(): DrawDocument {
+  const features: Feature[] = [];
+  const feature = (
+    id: string,
+    layerId: string,
+    type: string,
+    geometry: Feature['geometry'],
+    style: Feature['style'],
+  ) =>
+    features.push({
+      id,
+      type,
+      geometry,
+      layerId,
+      groupId: undefined,
+      visible: true,
+      locked: false,
+      properties: { 'maplibre-gl-draw:createdZoom': WORLD.zoom },
+      style,
+    });
+  for (let k = 0; k < 6; k++) {
+    const lat = -45 + k * 16;
+    feature(
+      `a${k}`,
+      'many',
+      'LineString',
+      {
+        type: 'LineString',
+        coordinates: [
+          [150, lat],
+          [168, lat + 6],
+          [186, lat],
+          [196, lat + 5],
+        ],
+      },
+      { strokeColor: '#ff006e', strokeWidth: 2 },
+    );
+  }
+  // A grid of rows 13 pixels apart west of the lines, from 175 degrees west to 135 east, so that
+  // no two rows meet: those more than 90 degrees east and west of the center among them
+  for (let i = 0; features.length < MANY; i++) {
+    const lng = -175 + (i % 34) * 9.4;
+    const lat = latitudeAt((Math.floor(i / 34) - 16) * 12);
+    if (i % 4 === 0) {
+      feature(
+        `m${i}`,
+        'many',
+        'LineString',
+        {
+          type: 'LineString',
+          coordinates: [
+            [lng, lat],
+            [lng + 3, lat],
+          ],
+        },
+        { strokeColor: '#3a86ff', strokeWidth: 2 },
+      );
+    } else {
+      feature(
+        `m${i}`,
+        'many',
+        'Point',
+        { type: 'Point', coordinates: [lng, lat] },
+        { pointColor: '#fb5607', pointRadius: 2 },
+      );
+    }
+  }
+  for (let i = 0; i < 1_025; i++) {
+    feature(
+      `f${i}`,
+      'filler',
+      'Point',
+      { type: 'Point', coordinates: [-20 + (i % 40) * 0.05, -83 + Math.floor(i / 40) * 0.02] },
+      { pointRadius: 2 },
+    );
+  }
+  const layer = (id: string) => ({
+    id,
+    name: id,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+    items: features.filter((f) => f.layerId === id).map((f) => f.id),
+  });
+  return {
+    version: '3.0.0',
+    metadata: { title: 'motion of the whole world' },
+    layerOrder: ['many', 'filler'],
+    layers: [layer('many'), layer('filler')],
+    features,
+  };
+}
+
+describe('the pictures of rows moved far from the center of the camera on the flat map', () => {
+  beforeAll(async () => {
+    await page.evaluate((camera) => (window as unknown as E2EWindow).map.jumpTo(camera), WORLD);
+  });
+
+  afterAll(async () => {
+    await page.evaluate((camera) => (window as unknown as E2EWindow).map.jumpTo(camera), CAMERA);
+  });
+
+  it('are the same moved by a set of motion as drawn by the sketch, and as written', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [3, -2] };
+    const document = worldDocument();
+    const { move, fillers } = sketchesOf(operation);
+    const still = await take(document, []);
+    const fast = await take(document, [move]);
+    const current = await take(document, [...fillers, move]);
+    const done = await written(document, operation);
+    if (OUT) {
+      await writePicture(OUT, 'motion/world/fast', fast);
+      await writePicture(OUT, 'motion/world/current', current);
+      await writePicture(OUT, 'motion/world/written', done);
+    }
+    // The comparison tells the move apart
+    expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
+    expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
+    expect(unmatchedWithinOnePixel(current, done)).toBe(0);
+  });
 });

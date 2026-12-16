@@ -6,7 +6,9 @@
  * moved more than a quarter turn from where the center of the camera is moved to, along the
  * longitude or the latitude (the globe seen from far shows them): each is drawn where the
  * built-in computation writes it (`applyBuiltInTransform`, float64), not on the opposite side of
- * the earth, as the arctangent of the ratio alone would take it
+ * the earth, as the arctangent of the ratio alone would take it. On the flat map, a position moved
+ * more than half a turn from there (a line across the antimeridian, held past 180 degrees) is drawn
+ * at the longitude written, continuous with the one it had, wherever the origin of its chunk is
  */
 
 import { describe, expect, it } from 'vitest';
@@ -104,5 +106,67 @@ describe('the motion of a set of motion on the GPU, far from the center of the c
       counterclockwiseDegrees: 8,
     };
     expect(worstGap(points, operation, center, center)).toBeLessThan(PIXEL / 4);
+  });
+});
+
+/**
+ * Where points are drawn moved on the flat map, from the center of the camera, as positions: the
+ * longitude as far from the center as it is drawn (the flat map draws a longitude past the
+ * antimeridian where it is, a turn from its copy)
+ */
+function drawnFlat(
+  points: readonly LngLat[],
+  operation: TransformOperation,
+  center: LngLat,
+  origin: LngLat,
+): LngLat[] {
+  const values = new MotionUniformValues();
+  expect(values.writeSet(1, operation, center, center)).toBe(true);
+  values.writeOrigin(origin);
+  return points.map((point): LngLat => {
+    const offset: LngLat = [Math.fround(point[0] - origin[0]), Math.fround(point[1] - origin[1])];
+    const moved = moveOffsetFloat32(values, 0, offset);
+    return [center[0] + moved[0], center[1] + moved[1]];
+  });
+}
+
+describe('the motion of a set of motion on the GPU, half a turn from the center of the camera', () => {
+  // Points of a line across the antimeridian, its longitudes held past 180 degrees as the write
+  // keeps them
+  const points: LngLat[] = [177, 179, 181, 200].map((lng): LngLat => [lng, 10]);
+
+  it('draws a position moved past half a turn from the center at the longitude written', () => {
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [2, 0] };
+    const done = written(points, operation);
+    expect(done.map(([lng]) => Math.round(lng))).toEqual([179, 181, 183, 202]);
+    // The chunk of the points from the center, or from the antimeridian
+    for (const origin of [
+      [0, 0],
+      [180, 10],
+    ] as LngLat[]) {
+      drawnFlat(points, operation, [0, 0], origin).forEach((drawn, i) => {
+        const to = done[i] as LngLat;
+        expect(Math.abs(drawn[0] - to[0])).toBeLessThan(PIXEL / 4);
+        expect(Math.abs(drawn[1] - to[1])).toBeLessThan(PIXEL / 4);
+      });
+    }
+  });
+
+  it('draws a position turned past half a turn from the center at the longitude written', () => {
+    const operation: TransformOperation = {
+      kind: 'rotate',
+      center: [100, 0],
+      counterclockwiseDegrees: 3,
+    };
+    const far: LngLat[] = [
+      [279, 5],
+      [281, -5],
+    ];
+    const done = written(far, operation);
+    drawnFlat(far, operation, [100, 0], [280, 0]).forEach((drawn, i) => {
+      const to = done[i] as LngLat;
+      expect(Math.abs(drawn[0] - to[0])).toBeLessThan(PIXEL / 4);
+      expect(Math.abs(drawn[1] - to[1])).toBeLessThan(PIXEL / 4);
+    });
   });
 });

@@ -259,7 +259,12 @@ vec2 rowMotionMove(int k, vec2 offset) {
             dT = MOTION_E2 * (s.w * s.x + s.z * atS.x);
         }
     }
-    return vec2(dLon * MOTION_RADIAN + offsets.z, delta * MOTION_RADIAN + offsets.w);
+    // The longitude a whole number of turns from it nearest the one of the position from R (q.x):
+    // a position moved more than half a turn from S is drawn where the write puts it, continuous
+    // with the longitude it had, not on the other side of the world
+    float lon = dLon * MOTION_RADIAN;
+    lon += 360.0 * floor((q.x - lon) / 360.0 + 0.5);
+    return vec2(lon + offsets.z, delta * MOTION_RADIAN + offsets.w);
 }
 
 // The state of the row of the vertex, as rowMotionState read it last
@@ -528,7 +533,10 @@ function applyAffine(L: Float64Array, t: Float64Array, x: readonly number[]): nu
  * @internal
  */
 export interface MotionFrame {
-  /** R: where the center of the camera is moved from */
+  /**
+   * R: where the center of the camera is moved from (its longitude a whole number of turns from S
+   * nearest it)
+   */
   readonly fromLon: number;
   readonly fromLat: number;
   /** S minus the center of the camera (degrees) */
@@ -649,10 +657,14 @@ export function motionFrameAt(
   reference: readonly [number, number],
 ): MotionFrame {
   const [kLon, kLat] = center;
-  const [rLon, rLat] = reference;
-  const y = applyAffine(L, t, earthCentred(rLon, rLat));
+  const rLat = reference[1];
+  const y = applyAffine(L, t, earthCentred(reference[0], rLat));
   let [sLon, sLat, sH] = geodetic(y[0] as number, y[1] as number, y[2] as number);
   sLon = kLon + wrapped(sLon - kLon);
+  // The longitudes of the positions are taken from R as they are (`writeOrigin`): R is the one of
+  // its copies nearest S, so that the longitude a position is drawn at lies about S minus R (within
+  // half a turn) from the one its chunk holds, as the write keeps it near the one it had
+  const rLon = reference[0] + 360 * Math.round((sLon - reference[0]) / 360);
   const sinR = Math.sin(rLat * DEGREE);
   const cosR = Math.cos(rLat * DEGREE);
   const sinS = Math.sin(sLat * DEGREE);
@@ -788,8 +800,9 @@ export class MotionUniformValues {
       const frame = this.frames[slot];
       if (!frame) continue;
       const at = slot * 4;
-      // R is taken a whole number of turns from where it is, nearest to the origin
-      this.offsets[at] = wrapped(origin[0] - frame.fromLon);
+      // As far as it is, not a whole number of turns nearer: the chunk is drawn moved where it is
+      // drawn unmoved (its origin taken from the center of the camera as it is, `u_origin_shift`)
+      this.offsets[at] = origin[0] - frame.fromLon;
       this.offsets[at + 1] = origin[1] - frame.fromLat;
     }
   }
@@ -915,10 +928,9 @@ export function moveOffsetFloat32(
       dT = f(F_E2 * f(f(sn1 * sds) + f(sdn * (to[at] as number))));
     }
   }
-  return [
-    f(f(dLon * F_RADIAN) + (o[at + 2] as number)),
-    f(f(delta * F_RADIAN) + (o[at + 3] as number)),
-  ];
+  const lon = f(dLon * F_RADIAN);
+  const turned = f(lon + 360 * Math.floor(f(f(f(qx - lon) / 360) + 0.5)));
+  return [f(turned + (o[at + 2] as number)), f(f(delta * F_RADIAN) + (o[at + 3] as number))];
 }
 
 /**
