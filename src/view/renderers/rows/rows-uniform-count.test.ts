@@ -254,8 +254,8 @@ describe('the uniforms of the program of the rows', () => {
     for (const count of frameCounts) {
       expect(count.vectors, count.name).toBeLessThan(WEBGL2_VERTEX_UNIFORM_VECTORS);
       expect(count.vectors, count.name).toBeLessThanOrEqual(count.max);
-      // The sets read, the pass of the second origin, and six vectors a motion
-      expect(count.motionVectors, count.name).toBe(2 + 6 * MOTION_SLOTS);
+      // The sets read, the pass of the second origin, the sets that turn, and six vectors a motion
+      expect(count.motionVectors, count.name).toBe(3 + 6 * MOTION_SLOTS);
     }
     // The record of 10.1: the counts are kept in the report of the work
     if (process.env.RECORD_UNIFORMS) {
