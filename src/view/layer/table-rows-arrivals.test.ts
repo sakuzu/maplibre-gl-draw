@@ -6,8 +6,8 @@
  * written in one change, loaded in parts with frames between them or not, written to the Store in
  * parts with a few frames between them, none, or the drawing settled between them, and given as
  * pages of the size of the blocks of a document opened, in order or not, or as the pages of one
- * builder for each parent carried over its blocks, for a layer with or without a group. The rows of the table settle into the same row groups and the same chunks
- * drawn, whatever the path.
+ * builder for each parent carried over its blocks, for a layer with or without a group. The rows
+ * of the table settle into the same row groups and the same chunks drawn, whatever the path.
  */
 
 import { LngLatBounds } from 'maplibre-gl';

@@ -10,7 +10,9 @@
  *   named by `finishReady` as by `finish`
  * - Rows added in parts of the order of their keys, the pages of each part given to the Store as
  *   they come and the rest at the last part, are the pages of the rows finished at once: an empty
- *   layer takes them in and settles without a next version
+ *   layer takes them in and settles without a next version. Of 3,364 rows, 164 come after the
+ *   parts of 3,200 rows: a page given there that ends where the rows after it still move the end
+ *   makes other pages than the rows finished at once
  */
 
 import { listPages, type TableWorkBudget } from '@sakuzu/kasane/render';
@@ -140,37 +142,43 @@ describe('the pages of a builder given as its rows are decided', () => {
     }
   });
 
-  it('are the pages of the rows finished at once, and an empty layer takes them in with no next version', async () => {
-    const count = 20_000;
-    const once = createRowPageBuilder();
-    for (let i = 0; i < count; i++) once.addRow(rowOf(i));
-    const lengths = once.finish().map((page) => (page as unknown as { length: number }).length);
-    expect(lengths.length).toBeGreaterThan(3);
+  // Of 3,364 rows the pages are two of 1,682 rows; the first 3,200 rows cut as they are end a page
+  // at 2,261, an end the 164 rows after them move
+  for (const [count, least] of [
+    [20_000, 4],
+    [3_364, 2],
+  ]) {
+    it(`are the pages of the rows finished at once, and an empty layer takes them in with no next version (${count} rows)`, async () => {
+      const once = createRowPageBuilder();
+      for (let i = 0; i < count; i++) once.addRow(rowOf(i));
+      const lengths = once.finish().map((page) => (page as unknown as { length: number }).length);
+      expect(lengths.length).toBeGreaterThanOrEqual(least);
 
-    const document = openDocument(undefined);
-    const store = storeOf(document);
-    store.createLayer(layer('a'));
-    const builder = createRowPageBuilder();
-    const parts = partsOf(count);
-    const given: number[] = [];
-    for (const [p, part] of parts.entries()) {
-      for (const row of part) builder.addRow(row);
-      const pages = post(p === parts.length - 1 ? builder.finish() : builder.finishReady());
-      for (const page of pages) given.push((page as unknown as { length: number }).length);
-      if (pages.length > 0) {
-        expect(store.transact(() => store.createRowsFromPages('a', pages), 'remote')).toBe(true);
+      const document = openDocument(undefined);
+      const store = storeOf(document);
+      store.createLayer(layer('a'));
+      const builder = createRowPageBuilder();
+      const parts = partsOf(count);
+      const given: number[] = [];
+      for (const [p, part] of parts.entries()) {
+        for (const row of part) builder.addRow(row);
+        const pages = post(p === parts.length - 1 ? builder.finish() : builder.finishReady());
+        for (const page of pages) given.push((page as unknown as { length: number }).length);
+        if (pages.length > 0) {
+          expect(store.transact(() => store.createRowsFromPages('a', pages), 'remote')).toBe(true);
+        }
+        // Frames between the parts, as a document opened draws between its blocks
+        for (let f = 0; f < 3; f++) frame(document);
+        await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      // Frames between the parts, as a document opened draws between its blocks
-      for (let f = 0; f < 3; f++) frame(document);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    expect(given).toEqual(lengths);
-    const pages = listPages(document.rows);
-    for (let f = 0; f < 32 && pages.hasPendingWork; f++) frame(document);
-    expect(pages.hasPendingWork).toBe(false);
-    expect(pages.versionStats().swapped).toBe(0);
-    expect(store.tables.get('a')?.rowCount).toBe(count);
-  });
+      expect(given).toEqual(lengths);
+      const pages = listPages(document.rows);
+      for (let f = 0; f < 32 && pages.hasPendingWork; f++) frame(document);
+      expect(pages.hasPendingWork).toBe(false);
+      expect(pages.versionStats().swapped).toBe(0);
+      expect(store.tables.get('a')?.rowCount).toBe(count);
+    });
+  }
 });
 
 /** The ids of the rows of pages, in their order */
