@@ -186,6 +186,12 @@ const RECTANGLE = {
   },
 };
 
+/** A polygon moved by some degrees east and north */
+function shifted(polygon: typeof RECTANGLE, east: number, north: number) {
+  const ring = polygon.geometry.coordinates[0].map(([x, y]) => [x + east, y + north]);
+  return { ...polygon, geometry: { type: 'Polygon', coordinates: [ring] } };
+}
+
 /** `count` squares on a grid from (-1, -1) to (1, 1), the area the map stub shows */
 function squares(count: number) {
   const side = Math.ceil(Math.sqrt(count));
@@ -293,29 +299,35 @@ function pressAt(instance: Instance, point: Point, center: Point): string | null
 }
 
 describe('the resize handles of a box a sketch turns', () => {
-  it('are neither drawn nor hit for a few features, until the write is done', async () => {
-    const { instance } = selectedScene([RECTANGLE]);
-    expect(resizeHandlesDrawn(instance)).toBe(true);
-    turnAndRelease(instance, 90);
-    const { engine, draw } = instance;
-    expect(engine.sketches.list().some((sketch) => sketch.edit.kind === 'transform')).toBe(true);
-    const box = handleBoxOf(instance);
-    if (!box) throw new Error('no rotate handle while the write goes on');
-    expect(Math.abs(box.topLeft[1] - box.topRight[1])).toBeGreaterThan(0.1);
-    expect(resizeHandlesDrawn(instance)).toBe(false);
-    const center = screenOf(instance, box.center);
-    for (const corner of resizeHandlesOf(instance, box)) {
-      expect(pressAt(instance, corner, center)).not.toBe('resize');
-    }
-    await draw.waitForWrites();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    settle(instance);
-    // Written: the box is level again, and its handles are drawn and hit
-    expect(resizeHandlesDrawn(instance)).toBe(true);
-    const after = handleBoxOf(instance) as BoundingBoxCoords;
-    const corner = resizeHandlesOf(instance, after)[1];
-    expect(pressAt(instance, corner, screenOf(instance, after.center))).toBe('resize');
-  });
+  // One feature, and two the same sketch turns together
+  for (const [name, features] of [
+    ['one feature', [RECTANGLE]],
+    ['two features', [RECTANGLE, shifted(RECTANGLE, 0.9, 0.2)]],
+  ] as const) {
+    it(`are neither drawn nor hit for a few features, until the write is done: ${name}`, async () => {
+      const { instance } = selectedScene(features);
+      expect(resizeHandlesDrawn(instance)).toBe(true);
+      turnAndRelease(instance, 90);
+      const { engine, draw } = instance;
+      expect(engine.sketches.list().some((sketch) => sketch.edit.kind === 'transform')).toBe(true);
+      const box = handleBoxOf(instance);
+      if (!box) throw new Error('no rotate handle while the write goes on');
+      expect(Math.abs(box.topLeft[1] - box.topRight[1])).toBeGreaterThan(0.1);
+      expect(resizeHandlesDrawn(instance)).toBe(false);
+      const center = screenOf(instance, box.center);
+      for (const corner of resizeHandlesOf(instance, box)) {
+        expect(pressAt(instance, corner, center)).not.toBe('resize');
+      }
+      await draw.waitForWrites();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      settle(instance);
+      // Written: the box is level again, and its handles are drawn and hit
+      expect(resizeHandlesDrawn(instance)).toBe(true);
+      const after = handleBoxOf(instance) as BoundingBoxCoords;
+      const corner = resizeHandlesOf(instance, after)[1];
+      expect(pressAt(instance, corner, screenOf(instance, after.center))).toBe('resize');
+    });
+  }
 
   it('are neither drawn nor hit for many features, until the write is done', async () => {
     const { instance } = selectedScene(squares(1_025));
@@ -333,6 +345,15 @@ describe('the resize handles of a box a sketch turns', () => {
       expect(pressAt(instance, corner, center)).not.toBe('resize');
     }
     await draw.waitForWrites();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    settle(instance);
+    // Written: the box is level again, and its handles are drawn and hit
+    const after = engine.customLayer.getManySelection()?.bbox;
+    if (!after) throw new Error('no box of many features once written');
+    expect(Math.abs(after.topLeft[1] - after.topRight[1])).toBeLessThan(1e-9);
+    expect(resizeHandlesDrawn(instance)).toBe(true);
+    const corner = resizeHandlesOf(instance, after)[1];
+    expect(pressAt(instance, corner, screenOf(instance, after.center))).toBe('resize');
   }, 60_000);
 });
 
