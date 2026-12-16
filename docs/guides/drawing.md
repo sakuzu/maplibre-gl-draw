@@ -316,10 +316,10 @@ hold even while another one is still down, since the system repeats only
 the key pressed last. Nothing is written while a key is down, also during
 the wait before the system starts repeating it; once it repeats, a hold
 with no press for a short while is written too, in case the release was
-lost. Undo takes back the whole hold. Nothing moves while a selected
-feature is locked or the instance is read-only or under the interaction
-lock; then, and without a selection, the key is left to the map, which
-pans. A double click on a feature does not zoom the map.
+lost. Nothing moves while a selected feature is locked or the instance is
+read-only or under the interaction lock; then, and without a selection,
+the key is left to the map, which pans. A double click on a feature does
+not zoom the map.
 
 A drag ends without being written when the window loses the focus, and a
 press released outside the page is released where the pointer last was.
