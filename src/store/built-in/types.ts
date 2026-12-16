@@ -1041,18 +1041,33 @@ export interface RowPageBuilderOptions {
 
 /** Builds the pages of one layer, in a Worker or on the main thread. */
 export interface RowPageBuilder {
-  /** The number of rows added */
+  /** The number of rows added, those given in pages included */
   readonly length: number;
   /**
-   * Adds a row.
+   * Adds a row. A row may be added after pages are given ({@link RowPageBuilder.finishReady}).
    *
-   * @throws `DrawError` with the code `invalidInput` when the id was already added, when the
-   *   geometry is not a GeoJSON geometry of one of the six types, or when a value of the style or
-   *   the attributes cannot be held (a number that is not finite, a function)
+   * @throws `DrawError` with the code `invalidInput` when the id was already added (to a page
+   *   given or not), when the geometry is not a GeoJSON geometry of one of the six types, or when
+   *   a value of the style or the attributes cannot be held (a number that is not finite, a
+   *   function)
    */
   addRow(row: RowInput): void;
   /**
-   * Puts the rows in the order of their keys and cuts them into pages.
+   * Gives the pages of the rows added so far whose ends stay where they are as long as the rows
+   * added afterwards come after them in the order of their keys; the rest stay in the builder for
+   * the next call or {@link RowPageBuilder.finish}. Rows added in parts of the order of their keys
+   * (the blocks of a document opened), each part given here and the last in `finish`, are given
+   * in the pages of the rows finished at once, so the Store takes them in as they are. None when
+   * no end is decided yet.
+   *
+   * @throws `DrawError` with the code `notFound` when a row names a group the options do not give
+   */
+  finishReady(): RowPage[];
+  /** The ids of the rows added that no page given holds yet, in no set order */
+  heldIds(): string[];
+  /**
+   * Puts the rows not given in a page yet ({@link RowPageBuilder.finishReady}) in the order of
+   * their keys and cuts them into pages.
    *
    * @throws `DrawError` with the code `notFound` when a row names a group the options do not give
    */
