@@ -192,10 +192,10 @@ describe('many features selected', () => {
   it('get the frames of their rows in one draw per row group that holds a row selected', () => {
     const instance = instanceOf();
     // Fixed IDs: the row groups follow the IDs of the rows, and these cut the 5,000 rows in two (of
-    // 2,126 and 2,874), where other IDs may leave them in one
+    // 2,616 and 2,384), where other IDs may leave them in one
     const a = idsOf(
       instance.draw.features.createMany(
-        shapes(5_000).map((each, i) => ({ ...each, id: `p${i}` })) as never,
+        shapes(5_000).map((each, i) => ({ ...each, id: `d${i}` })) as never,
       ),
     );
     const layerA = instance.draw.features.get(a[0])?.layerId as string;
