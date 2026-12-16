@@ -49,6 +49,7 @@ import {
   getAuxiliaryHandlesCallback,
   getGlobalAuxiliaryHandlesCallback,
   selectedFeaturesAsDrawn,
+  selectionFrameBoxes,
   vertexHandlesHidden,
 } from './hit-helpers.js';
 import { isArrowKey, Nudges } from './nudge.js';
@@ -198,9 +199,12 @@ export class SelectMode implements EngineModeHandler {
     }
     const selectedFeatures = many ? [] : selectedFeaturesAsDrawn(this.#context);
     if (selectedFeatures.length > 0) {
+      // The handles are hit where they are drawn: on the boxes the frames are drawn from
+      const frames = selectionFrameBoxes(this.#context, selectedFeatures);
       const bbox = computeSelectionBoundingBox(
         selectedFeatures,
         this.#context.selectionScope.extensions,
+        frames,
       );
 
       if (bbox) {
@@ -223,6 +227,7 @@ export class SelectMode implements EngineModeHandler {
           getAdditionalHandles,
           getAuxiliaryHandles,
           vertexHandlesHidden(this.#context, selectedFeatures),
+          frames,
         );
         if (handleHit) {
           map.dragPan.disable();
@@ -347,9 +352,12 @@ export class SelectMode implements EngineModeHandler {
     } else if (selectedIds.count() > 0) {
       const selectedFeatures = selectedFeaturesAsDrawn(this.#context);
       if (selectedFeatures.length > 0) {
+        // The handles are hit where they are drawn, and the drag starts from the box they are on
+        const frames = selectionFrameBoxes(this.#context, selectedFeatures);
         const bbox = computeSelectionBoundingBox(
           selectedFeatures,
           this.#context.selectionScope.extensions,
+          frames,
         );
         if (bbox) {
           const zoom = map.getZoom();
@@ -371,6 +379,7 @@ export class SelectMode implements EngineModeHandler {
             getAdditionalHandles,
             getAuxiliaryHandles,
             vertexHandlesHidden(this.#context, selectedFeatures),
+            frames,
           );
           if (handleHit) {
             this.#dragHandler.startDrag(handleHit, event, this.#context, bbox);

@@ -34,6 +34,7 @@ import {
   getGlobalAuxiliaryHandlesCallback,
   pressedFeatureOf,
   selectedFeaturesAsDrawn,
+  selectionFrameBoxes,
   vertexHandlesHidden,
 } from './hit-helpers.js';
 
@@ -79,8 +80,10 @@ export function updateCursorForSelection(
   } else if (selectedIds.count() > 0) {
     const selectedFeatures = selectedFeaturesAsDrawn(context);
     const selected = { features: selectedFeatures };
+    // The handles are hit where they are drawn: on the boxes the frames are drawn from
+    const frames = selectionFrameBoxes(context, selectedFeatures);
     const bbox = selectionDragOf(store, selected).starts
-      ? computeSelectionBoundingBox(selectedFeatures, context.selectionScope.extensions)
+      ? computeSelectionBoundingBox(selectedFeatures, context.selectionScope.extensions, frames)
       : null;
 
     if (bbox) {
@@ -103,6 +106,7 @@ export function updateCursorForSelection(
         getAdditionalHandles,
         getAuxiliaryHandles,
         vertexHandlesHidden(context, selectedFeatures),
+        frames,
       );
 
       if (handleHit && starts(handleHit, selected)) {

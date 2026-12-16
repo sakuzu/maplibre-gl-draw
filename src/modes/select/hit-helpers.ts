@@ -10,11 +10,13 @@
  * There are 2 kinds of auxiliary handles: those bound to the selected feature (getHandles) and
  * those independent of the selection (getGlobalHandles). It also tells the feature the pointer is
  * at, which a drag of the selection and its cursor ask when a feature selected is locked, the
- * features selected as they are drawn, which the handles are tested on, and whether their vertex
- * handles are left out.
+ * features selected as they are drawn, which the handles are tested on, the boxes their frames
+ * and their rotate and resize handles are drawn from, and whether their vertex handles are left
+ * out.
  */
 
 import type { Feature } from '../../store/types.js';
+import type { FrameBoxes } from '../../view/sketch/frame-boxes.js';
 import type { AuxiliaryHandlesCallback } from '../../view/ui/handle-test.js';
 import type { HandleInfo } from '../../view/ui/handles.js';
 import { getSelectedFeatures } from '../../view/ui/helper.js';
@@ -32,6 +34,21 @@ export function selectedFeaturesAsDrawn(
   context: Pick<EngineModeContext, 'store' | 'drawn'>,
 ): Feature[] {
   return getSelectedFeatures(context.store).map((feature) => context.drawn.over(feature));
+}
+
+/**
+ * The boxes the frames of a few features selected and their rotate and resize handles are drawn
+ * from in this frame (`DrawnShapes.frameBoxes`): the box of a feature a `transform` sketch moves is
+ * the box the document holds it in, moved, while the sketch is drawn and until it is written, so
+ * that a handle is tested where it is drawn, whatever grabs it
+ *
+ * @internal
+ */
+export function selectionFrameBoxes(
+  context: Pick<EngineModeContext, 'drawn' | 'selectionScope'>,
+  features: readonly Feature[],
+): FrameBoxes {
+  return context.drawn.frameBoxes(features, context.selectionScope.extensions);
 }
 
 /**

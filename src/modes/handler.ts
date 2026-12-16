@@ -137,9 +137,13 @@ export interface EngineModeContext {
    * feature drawn so to the extension that makes its patch; a drag of a midpoint starts on the
    * segment as the document holds it on a feature another sketch moves (the sketches applied to
    * it, `sketches`); no drag of vertices takes a feature another sketch gives a geometry to
-   * (`givesGeometry`)
+   * (`givesGeometry`); the handles of a few features selected are hit where their frames are drawn
+   * (`frameBoxes`)
    */
-  drawn: Pick<import('../view/sketch/drawn-shapes.js').DrawnShapes, 'over' | 'givesGeometry'>;
+  drawn: Pick<
+    import('../view/sketch/drawn-shapes.js').DrawnShapes,
+    'over' | 'givesGeometry' | 'frameBoxes'
+  >;
   /**
    * The queries of the spatial index of the document (it is derived from the Store, so a mode only
    * reads it): what reads the document, such as the shared vertices of a drag of vertices
