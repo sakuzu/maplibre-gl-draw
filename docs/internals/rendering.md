@@ -1181,6 +1181,9 @@ while a resize is written), the box of all of them is the level box around
 their frames moved up to the last scaling, each as its feature is
 (`scaledThrough` in `sketch/drawn-inverse.ts`; for many features, the rows
 that keep their shape and the others apart), its corners moved by the rest.
+When the scaling is the last (a scaling over a rotation, which only the
+sketches of extensions make), the box of all of them is that level box,
+though the frames lean: it holds every frame.
 While the box of all of them leans, turned by a sketch until its write is
 done, only its rotate handle is drawn and hit: a resize reads a level box.
 

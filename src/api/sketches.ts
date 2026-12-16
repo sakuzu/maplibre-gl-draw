@@ -63,8 +63,8 @@ export interface VertexPlacement {
  *   selection sit on, is the level box around their frames, or, when the move turns them all
  *   together, the box the document holds them in with its corners moved (after a scaling, the
  *   level box around their frames as the scaling moves them, its corners moved by the rest of the
- *   move); while it leans, only its rotate handle is shown. Once the move is written, the frames
- *   are those of the features written.
+ *   move, and level when the scaling is the last); while it leans, only its rotate handle is
+ *   shown. Once the move is written, the frames are those of the features written.
  *   `ScreenContext.bounds` and `outline` answer for the feature they are given.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection

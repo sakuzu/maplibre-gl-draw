@@ -35,9 +35,10 @@
  * by the factors along the axes, so it does not lie where the box of all of them moved would put
  * it). When one of them turns, the box of several features the same sketches move is the box of
  * their boxes under the move, its corners and its center moved as theirs are: a quad that leans as
- * they turn, which holds them all as they turn together. Under a rotation after a scaling it is the
+ * they turn, which holds them all as they turn together. Under operations with a scaling it is the
  * level box around their boxes moved up to the last scaling, each as its feature is (one that keeps
- * its shape by `sizeFactor`, `scaledThrough`), moved by the rest.
+ * its shape by `sizeFactor`, `scaledThrough`), moved by the rest; when the scaling is the last, the
+ * level box around their frames, which lean by a rotation under it.
  *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
  * the feature given, as it is drawn; the box of several features not all moved by the same
@@ -88,8 +89,9 @@ export interface FrameBoxes {
   wholeOf(features: readonly Feature[]): BoundingBoxCoords | null;
   /**
    * Whether the box of some features (`wholeOf`) is turned by the sketches that move them: the box
-   * of one feature a sketch that turns moves, or of several the same such sketches move. It leans
-   * until their write is done, so a resize, which reads a level box, does not start from it
+   * of one feature a sketch that turns moves, or of several the same such sketches move, but for a
+   * scaling last, which leaves it level. It leans until their write is done, so a resize, which
+   * reads a level box, does not start from it
    */
   wholeTurns(features: readonly Feature[]): boolean;
 }
@@ -376,6 +378,10 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
           const under = cornersBox(unders);
           return under ? moveBoxes(first.chain, [under], null)[0] : null;
         }
+        // The scaling last: the level box around the frames, as they are drawn
+        if (cut === first.chain.length) {
+          return cornersBox(list.map((feature) => (moved.get(feature.id) as Moved).box));
+        }
         // Up to the last scaling, the level box around the frames, each moved as its feature is
         // (one that keeps its shape by `sizeFactor`); then that box moved by the rest
         const uniform = Uint8Array.from(list, (feature) =>
@@ -389,7 +395,10 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
       },
       wholeTurns: (list) => {
         if (list.length === 1) return moved.get(list[0].id)?.turns === true;
-        return list.length > 1 && turnedTogether(list) !== null;
+        if (list.length < 2) return false;
+        // A scaling last leaves the box of several features level, as the box of many features
+        const first = turnedTogether(list);
+        return first !== null && scaledThrough(first.chain) < first.chain.length;
       },
     };
   };

@@ -150,21 +150,18 @@ export function operationsTurn(operations: Iterable<TransformOperation>): boolea
 }
 
 /**
- * The number of operations, applied one after the other, up to their last scaling and with it, when
- * a rotation follows that scaling (0 otherwise). A scaling moves a feature that keeps its shape by
- * `sizeFactor` and the others by the factors along the axes, so a box moved through it does not
- * hold them all; the box of several features turned after a scaling is taken around their frames
- * moved up to there, and moved by the rest. Under operations that end with a scaling, the box
- * moved by all of them is kept (a rotation under a scaling is not met in the select mode, which
- * offers no resize while a box leans)
+ * The number of operations, applied one after the other, up to their last scaling and with it (0
+ * for none). A scaling moves a feature that keeps its shape by `sizeFactor` and the others by the
+ * factors along the axes, so a box moved through it does not hold them all; the box of several
+ * features turned with a scaling is taken around their frames moved up to there (a level box, so
+ * that it holds every frame), and moved by the rest. Under operations that end with a scaling, the
+ * box is level, though the frames lean by a rotation under it
  *
  * @internal
  */
 export function scaledThrough(operations: readonly TransformOperation[]): number {
   for (let i = operations.length - 1; i >= 0; i--) {
-    if (operations[i].kind === 'scale') {
-      return operationsTurn(operations.slice(i + 1)) ? i + 1 : 0;
-    }
+    if (operations[i].kind === 'scale') return i + 1;
   }
   return 0;
 }

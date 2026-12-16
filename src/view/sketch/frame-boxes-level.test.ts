@@ -9,7 +9,8 @@
  * written is level, and so is the box of all of them; the turned box of an image, which leans by
  * its field of angle, is made again from the image moved (its position moved as one that keeps
  * its shape, its size times `sizeFactor`), as it is written. Under a rotation, the frames of the
- * areas are the quads of the corners moved.
+ * areas are the quads of the corners moved; under a scaling over a rotation, the box of all of them
+ * is the level box around their frames, which holds them all.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -59,7 +60,14 @@ const IMAGE = featureOf(
     'maplibre-gl-draw:rotation': 20,
   },
 );
-const FEATURES = new Map([AREA, IMAGE].map((feature) => [feature.id, feature]));
+/** A circle, which keeps its shape */
+const CIRCLE = featureOf(
+  'circle',
+  'Circle',
+  { type: 'Point', coordinates: [11.8, 50.2] },
+  { [drawPropertyKey('radiusMeters')]: 10_000 },
+);
+const FEATURES = new Map([AREA, IMAGE, CIRCLE].map((feature) => [feature.id, feature]));
 
 /**
  * A scaling along the east about a center 30 degrees west: no turn (an image, which keeps its
@@ -80,7 +88,11 @@ const ROTATION: TransformOperation = {
 };
 
 /** The boxes of the frames of the two features moved by one sketch of an operation */
-function framesUnder(operation: TransformOperation, under?: TransformOperation[]) {
+function framesUnder(
+  operation: TransformOperation,
+  under?: TransformOperation[],
+  list: readonly Feature[] = [AREA, IMAGE],
+) {
   const frameBoxes = createFrameBoxes({
     sketches: {
       empty: false,
@@ -90,7 +102,7 @@ function framesUnder(operation: TransformOperation, under?: TransformOperation[]
     isFeatureLocked: () => false,
     featureOf: (id) => FEATURES.get(id),
   });
-  return frameBoxes([AREA, IMAGE]);
+  return frameBoxes(list);
 }
 
 /**
@@ -179,11 +191,28 @@ describe('the boxes of the frames of features moved by a sketch that does not tu
 
   it('frame an area by its corners moved when an operation under the top one turns', () => {
     const area = computeBoundingBox(AREA) as BoundingBoxCoords;
-    const frames = framesUnder(SCALING, [ROTATION]);
+    const list = [AREA, IMAGE, CIRCLE];
+    const frames = framesUnder(SCALING, [ROTATION], list);
     const box = frames.boxOf(AREA);
     expect(level(box)).toBe(false);
     expectNear(pointsOf(box), moved(SCALING, { ...boxOfPoints(moved(ROTATION, area)) }));
-    expect(level(frames.wholeOf([AREA, IMAGE]))).toBe(false);
+    // The box of all of them, the scaling last, is the level box around their frames moved: it
+    // holds every frame, those of the image and the circle the scaling moves by `sizeFactor` too
+    const whole = frames.wholeOf(list);
+    expect(level(whole)).toBe(true);
+    // Level, it offers its resize handles, as the box of many features does
+    expect(frames.wholeTurns(list)).toBe(false);
+    const [west, north] = (whole as BoundingBoxCoords).topLeft;
+    const [east, south] = (whole as BoundingBoxCoords).bottomRight;
+    for (const feature of list) {
+      const frame = pointsOf(frames.boxOf(feature)).slice(0, 8);
+      for (let i = 0; i < 8; i += 2) {
+        expect(frame[i], `${feature.id} x`).toBeGreaterThanOrEqual(west - 1e-9);
+        expect(frame[i], `${feature.id} x`).toBeLessThanOrEqual(east + 1e-9);
+        expect(frame[i + 1], `${feature.id} y`).toBeGreaterThanOrEqual(south - 1e-9);
+        expect(frame[i + 1], `${feature.id} y`).toBeLessThanOrEqual(north + 1e-9);
+      }
+    }
   });
 
   it('frame an area by its corners moved under a rotation', () => {
