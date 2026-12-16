@@ -1177,9 +1177,22 @@ with an outline keeps the lean of its rotation. When the features selected
 are not all moved by one operation (some locked, or moved by different
 sketches), the box of all of them is the level box around their frames.
 
+When none of the operations turns (moves and scalings alone,
+`operationsTurn` in `sketch/drawn-inverse.ts`, read once for the
+operations of a sketch or a set, not for each feature), a frame whose box
+is level (an area, a line, a point, a circle) and the box of all of them
+are the level box around the corners and the center moved. On the globe
+the corners moved lean and bend a little even under a move, and the frame
+would jump by a few pixels at the write; far from the center of a scaling
+the axes of the center lean against the meridians, and the corners moved
+slant. The box of an image and of a type with an outline, which leans by
+its field of angle, keeps its corners moved.
+
 - A selection of more than 1,024 features is framed by the program of the
   frames, which moves the corners of the box of each row by the motion of
-  its set (`ui/bulk-frames-motion.ts`). A row moved by a sketch without a
+  its set (`ui/bulk-frames-motion.ts`); for a set whose operations do not
+  turn (bit s of `u_motion_turns` clear), it draws the level box around
+  the corners moved. A row moved by a sketch without a
   set is framed by the level box around its corners moved on the CPU, as
   an instance holds one level box
 - A selection of 1,024 features or fewer, and the features drawn one by

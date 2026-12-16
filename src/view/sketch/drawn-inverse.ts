@@ -137,6 +137,19 @@ export function movedFeatures(
 }
 
 /**
+ * Whether operations applied one after the other turn what they move: whether one of them is a
+ * rotation. Under moves and scalings alone the frame of a box that is level is the level box
+ * around its corners moved, as the box written after them is level; the corners moved by the
+ * built-in computation lean and bend a little on the globe all the same
+ *
+ * @internal
+ */
+export function operationsTurn(operations: Iterable<TransformOperation>): boolean {
+  for (const operation of operations) if (operation.kind === 'rotate') return true;
+  return false;
+}
+
+/**
  * Positions moved by an operation with the built-in computation, as the positions of one feature
  *
  * @param positions - Longitudes and latitudes, one pair after the other

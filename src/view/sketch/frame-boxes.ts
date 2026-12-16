@@ -18,6 +18,13 @@
  * each reading. Every feature of one sketch, with the same sketches under it, is moved in one
  * computation.
  *
+ * When none of those operations turns (moves and scalings alone, `operationsTurn`, read once for
+ * the operations of a sketch, not for each feature), the frame of a feature whose box is level (an
+ * area, a line, a point, a circle) is the level box around its corners and its center moved, as is
+ * the box of several features: the box written after them is level, where the corners moved lean
+ * and bend a little on the globe. A box that leans by a field of angle (an image, a custom type
+ * with an outline) keeps its corners moved, as under a rotation.
+ *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
  * the feature given, as it is drawn. The box of several features is, when the same sketches move
  * every one of them, the box of their boxes under the move, its corners and its center moved as
@@ -34,7 +41,7 @@ import {
   computeBoundingBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
-import { movedFeatures } from './drawn-inverse.js';
+import { movedFeatures, operationsTurn } from './drawn-inverse.js';
 import { drawnFeature } from './sketch-kinds.js';
 import type { Sketches } from './sketches.js';
 
@@ -95,10 +102,14 @@ export interface FrameBoxesDeps {
 /** The operations a feature is moved by, in the order they apply (the top one last) */
 type Chain = readonly TransformOperation[];
 
-/** A feature moved: its box under the move, the operations, its box moved, and whether alone */
+/**
+ * A feature moved: its box under the move, the operations and whether one of them turns, its box
+ * moved, and whether alone
+ */
 interface Moved {
   readonly under: BoundingBoxCoords;
   readonly chain: Chain;
+  readonly turns: boolean;
   readonly box: BoundingBoxCoords;
   readonly alone: boolean;
 }
@@ -142,6 +153,36 @@ function moveBoxes(chain: Chain, boxes: readonly BoundingBoxCoords[], uniform: U
   });
   for (const operation of chain) points = movedFeatures(operation, points, starts, uniform);
   return boxes.map((_, i) => boxAt(points, i * 10));
+}
+
+/** Whether a box is level: its sides along the meridians and the parallels */
+function isLevel(box: BoundingBoxCoords): boolean {
+  return (
+    box.topLeft[1] === box.topRight[1] &&
+    box.bottomLeft[1] === box.bottomRight[1] &&
+    box.topLeft[0] === box.bottomLeft[0] &&
+    box.topRight[0] === box.bottomRight[0]
+  );
+}
+
+/** The level box around the corners and the center of a box moved, its center in its middle */
+function levelAround(box: BoundingBoxCoords): BoundingBoxCoords {
+  const points = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft, box.center];
+  const xs = points.map((point) => point[0]);
+  const ys = points.map((point) => point[1]);
+  const [minX, maxX, minY, maxY] = [
+    Math.min(...xs),
+    Math.max(...xs),
+    Math.min(...ys),
+    Math.max(...ys),
+  ];
+  return {
+    topLeft: [minX, maxY],
+    topRight: [maxX, maxY],
+    bottomRight: [maxX, minY],
+    bottomLeft: [minX, minY],
+    center: [(minX + maxX) / 2, (minY + maxY) / 2],
+  };
 }
 
 /** Whether two chains are the same operations */
@@ -209,7 +250,13 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
     // The features to move, by the operations that move them (the top one, then those under it)
     const groups = new Map<
       TransformOperation,
-      { chain: Chain; features: Feature[]; unders: BoundingBoxCoords[]; alone: boolean[] }[]
+      {
+        chain: Chain;
+        turns: boolean;
+        features: Feature[];
+        unders: BoundingBoxCoords[];
+        alone: boolean[];
+      }[]
     >();
     if (!sketches.empty) {
       for (const given of features) {
@@ -234,7 +281,8 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         if (list.length === 0) groups.set(edit.transform, list);
         let group = list.find((each) => sameChain(each.chain, chain));
         if (!group) {
-          group = { chain, features: [], unders: [], alone: [] };
+          // Whether the operations turn, once for the operations, not for each feature
+          group = { chain, turns: operationsTurn(chain), features: [], unders: [], alone: [] };
           list.push(group);
         }
         group.features.push(feature);
@@ -243,13 +291,14 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
       }
     }
     for (const list of groups.values()) {
-      for (const { chain, features: members, unders, alone } of list) {
+      for (const { chain, turns, features: members, unders, alone } of list) {
         const uniform = Uint8Array.from(members, (feature) =>
           fieldsOf(feature.type, feature.id).uniform ? 1 : 0,
         );
         const at = moveBoxes(chain, unders, uniform.includes(1) ? uniform : null);
         members.forEach((feature, i) => {
-          moved.set(feature.id, { under: unders[i], chain, box: at[i], alone: alone[i] });
+          const box = turns || !isLevel(unders[i]) ? at[i] : levelAround(at[i]);
+          moved.set(feature.id, { under: unders[i], chain, turns, box, alone: alone[i] });
         });
       }
     }
@@ -270,7 +319,9 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         if (!together)
           return cornersBox(list.map((feature) => moved.get(feature.id)?.box ?? boxOf(feature)));
         const under = cornersBox(list.map((feature) => (moved.get(feature.id) as Moved).under));
-        return under && moveBoxes(first.chain, [under], null)[0];
+        if (!under) return null;
+        const box = moveBoxes(first.chain, [under], null)[0];
+        return first.turns ? box : levelAround(box);
       },
     };
   };

@@ -2752,9 +2752,10 @@ export interface VertexRef {
  * - The box of the selection of a feature a `transform` sketch moves (`ScreenContext.bounds`
  *   and `FeatureTypeDefinition.bounds`) is the box of the feature as the document holds it,
  *   its corners moved by the same move, whatever its type and however many features are
- *   selected: a quad that leans as the feature turns. So is the box of all the features
- *   selected, which the handles of the selection sit on. Once the move is written, the boxes
- *   are those of the features written.
+ *   selected: a quad that leans as the feature turns. Under a move that does not turn (moves
+ *   and scalings alone), a box that is level, as that of an area or a line is, is the level box
+ *   around its corners moved. So is the box of all the features selected, which the handles of
+ *   the selection sit on. Once the move is written, the boxes are those of the features written.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
  *   (`FeatureTypeDefinition.boxSelect`) and snapping (`ExtensionContext.snap`,

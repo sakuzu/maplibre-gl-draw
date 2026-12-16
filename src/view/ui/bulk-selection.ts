@@ -68,6 +68,7 @@ import type { DocumentAccess, InstanceDocument } from '../../store/document-acce
 import type { Feature, Group, Layer, Selection, TransformOperation } from '../../store/types.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
+import { operationsTurn } from '../sketch/drawn-inverse.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { movedCorners, movedFive, placedOf } from './bulk-frames-motion.js';
 import {
@@ -800,9 +801,12 @@ function movedSelection(
 }
 
 /**
- * The box of every row read when one set moves all of them: the box they were read in, its corners
- * and its center moved by the operation of the set (a quad that leans as they turn, as their
- * frames do); null when rows of no set or of several sets were read
+ * The box of every row read when one set moves all of them and turns them: the box they were read
+ * in, its corners and its center moved by the operation of the set (a quad that leans as they
+ * turn, as their frames do); null when rows of no set or of several sets were read, and when the
+ * operations of the set do not turn (moves and scalings alone, `operationsTurn`), where the box of
+ * all of them is the level box around the corners moved, as the box written after them is (read
+ * once for each change of the operations: the reading moved is kept while they stay)
  */
 function oneSetBox(
   boxes: ReadBoxes,
@@ -818,7 +822,7 @@ function oneSetBox(
   }
   const operation = operations[only];
   const extent = boxes.of(only)?.extents().all;
-  if (!operation || !extent) return null;
+  if (!operation || !extent || !operationsTurn([...(unders[only] ?? []), operation])) return null;
   const at = movedCorners(
     operation,
     extent.minX,

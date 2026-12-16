@@ -10,8 +10,11 @@
  * motion of the set, with the formulas the rows are moved by (`renderers/row-motion.ts`), then
  * widens the quad they make by the margin along its sides, in the pixels of the latitude of its
  * center (as `applyMarginToBoundingBox` widens a quad on the map plane): a frame of a row moved
- * leans as the row turns. A row of one position has its point moved. A row of no set is framed as
- * before, to the bit.
+ * leans as the row turns. A set whose operations do not turn (moves and scalings alone,
+ * `operationsTurn`, read when the operations of the set change) frames its rows by the level box
+ * around their corners moved, widened as a box not moved is: the box written after them is level,
+ * where the corners moved lean a little after a long move. A row of one position has its point
+ * moved. A row of no set is framed as before, to the bit.
  *
  * The motions are written once per draw of the frames, when the operation of a set or the center
  * of the camera changed, and the offset of the origin of a group from the reference point of each
@@ -55,7 +58,7 @@ import type { DrawnRowGroup } from '../layer/table-retained.js';
 import type { WaitingOf, WaitingRows } from '../layer/table-written-rows.js';
 import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
 import { ROW_STATE_MOTION_MASK } from '../renderers/row-state.js';
-import { movedFeatures } from '../sketch/drawn-inverse.js';
+import { movedFeatures, operationsTurn } from '../sketch/drawn-inverse.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 
 /** No operation under that of a set */
@@ -500,12 +503,14 @@ export class FrameKeys {
  * - `frameMotionAt(state, at)`: the point of a row of one position, moved by the motion of its set
  *   (from the center of the camera then, `g_shift` set to 0)
  * - `frameMotionCorners(state, bounds)`: the corners of the frame of a row with an extent, with the
- *   margin, into `g_corners`
+ *   margin, into `g_corners`: the quad of its corners moved, or the level box around them for a set
+ *   that does not turn (bit s of `u_motion_turns` clear for set s)
  *
  * @internal
  */
 export const FRAME_MOTION_GLSL = `
 uniform int u_motion_pass;
+uniform int u_motion_turns;
 
 uint frameMotionState(uint state, float kind) {
     return kind > 3.5 ? state & ~${ROW_STATE_MOTION_MASK}u : state;
@@ -541,6 +546,16 @@ void frameMotionCorners(uint state, vec4 bounds) {
     vec2 c1 = rowMotionOffset(state, bounds.zw);
     vec2 c2 = rowMotionOffset(state, bounds.zy);
     vec2 c3 = rowMotionOffset(state, bounds.xy);
+    if (((u_motion_turns >> rowStateMotion(state)) & 1) == 0) {
+        // A set that does not turn: the level box around the corners moved (its sides then lie
+        // along the axes below, and the margin widens it as a box not moved)
+        vec2 low = min(min(c0, c1), min(c2, c3));
+        vec2 high = max(max(c0, c1), max(c2, c3));
+        c0 = vec2(low.x, high.y);
+        c1 = high;
+        c2 = vec2(high.x, low.y);
+        c3 = low;
+    }
     g_shift = vec2(0.0);
     g_origin_lat = u_center_lnglat.y;
     float latitude = g_origin_lat + (c0.y + c1.y + c2.y + c3.y) * 0.25;
@@ -574,6 +589,7 @@ interface MotionLocations {
   readonly from: WebGLUniformLocation | null;
   readonly to: WebGLUniformLocation | null;
   readonly pass: WebGLUniformLocation | null;
+  readonly turns: WebGLUniformLocation | null;
 }
 
 /**
@@ -602,6 +618,8 @@ export class FrameMotion {
   private written = Number.NaN;
   /** The sets the program reads the motion of in the draws of this frame (bit s for set s) */
   private sets = 0;
+  /** The sets whose operations turn (bit s for set s), read when the operations of a set change */
+  private turns = 0;
 
   /** Looks up the uniforms of a program made */
   locate(gl: WebGL2RenderingContext, program: WebGLProgram): void {
@@ -613,6 +631,7 @@ export class FrameMotion {
       from: at('u_motion_from'),
       to: at('u_motion_to'),
       pass: at('u_motion_pass'),
+      turns: at('u_motion_turns'),
     };
     this.written = Number.NaN;
   }
@@ -645,6 +664,10 @@ export class FrameMotion {
         under !== this.unders[set] ||
         (operation && moved)
       ) {
+        if (operation !== this.operations[set] || under !== this.unders[set]) {
+          const turns = operation !== null && operationsTurn([...under, operation]);
+          this.turns = turns ? this.turns | (1 << set) : this.turns & ~(1 << set);
+        }
         this.values.writeSet(set, operation, center, fallback, under);
         this.operations[set] = operation;
         this.fallbacks[set] = fallback;
@@ -656,6 +679,7 @@ export class FrameMotion {
     if (!loc) return;
     if (loc.sets) gl.uniform1i(loc.sets, this.sets);
     if (loc.pass) gl.uniform1i(loc.pass, 0);
+    if (loc.turns) gl.uniform1i(loc.turns, this.turns);
     if (this.sets === 0 || this.written === this.values.revision) return;
     if (loc.rows) gl.uniform4fv(loc.rows, this.values.rows);
     if (loc.from) gl.uniform4fv(loc.from, this.values.from);
