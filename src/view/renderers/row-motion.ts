@@ -557,8 +557,10 @@ export interface MotionFrame {
    * `(R − S) + shift`, the shift being the longitude the operations add (`to − from` of each
    * translation, 0 for a rotation and a scaling): the write takes the moved longitude nearest the
    * one the position had plus the shift of its operation, and an operation over moves stacked
-   * under it nearest the one each before it wrote plus its own (the sum of the shifts, while each
-   * moves a position less than half a turn from there)
+   * under it nearest the one each before it wrote plus its own. The sum of the shifts follows the
+   * steps of a stack while what each step moves a position away from the one before it plus its
+   * own shift adds up to less than half a turn: a stack with a large rotation can part from it by a
+   * turn for rows that pass near a pole (accepted, as a limit of a re-grab over a write)
    */
   readonly turnsFrom: number;
   /** A and B of S */

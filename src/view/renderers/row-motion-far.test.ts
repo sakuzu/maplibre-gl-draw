@@ -245,4 +245,38 @@ describe('the motion of a set of motion on the GPU, its longitude taken as the w
       ],
     );
   });
+
+  it('draws a position moved by moves stacked past half a turn where they write it', () => {
+    // A drag grabbed again while the write of a move of 200 degrees arrives: the move under it is
+    // written first, then the operation from where it left the position
+    const under: TransformOperation = { kind: 'translate', from: [0, 0], to: [200, 0] };
+    const operation: TransformOperation = { kind: 'translate', from: [200, 0], to: [202, 0] };
+    const points: LngLat[] = [
+      [10, 10],
+      [-30, 0],
+      [-178, -60],
+    ];
+    const done = written(written(points, under), operation);
+    expect(done.map(([lng]) => Math.round(lng))).toEqual([212, 172, 24]);
+    const center: LngLat = [0, 0];
+    for (const origin of [[0, 0] as LngLat, [-30, 0] as LngLat]) {
+      const values = new MotionUniformValues();
+      expect(values.writeSet(1, operation, center, center, [under])).toBe(true);
+      values.writeOrigin(origin);
+      points.forEach((point, i) => {
+        const offset: LngLat = [
+          Math.fround(point[0] - origin[0]),
+          Math.fround(point[1] - origin[1]),
+        ];
+        const moved = moveOffsetFloat32(values, 0, offset);
+        const to = done[i] as LngLat;
+        expect(Math.abs(center[0] + moved[0] - to[0]), `${point} from ${origin}`).toBeLessThan(
+          PIXEL / 4,
+        );
+        expect(Math.abs(center[1] + moved[1] - to[1]), `${point} from ${origin}`).toBeLessThan(
+          PIXEL / 4,
+        );
+      });
+    }
+  });
 });
