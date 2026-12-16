@@ -41,16 +41,12 @@
  * (`u_motion_sets`) has every position moved where it is read (`rowsCoord`), by the motion of its
  * set (`row-motion.ts`): the branches take the positions moved as they take any. A Circle, whose
  * style holds the number of the coordinate of its center, has its ring placed about its center
- * moved (`rowMotionCircle`); a row that keeps its shape, a point, a line (its segments), a polygon
- * (its other kinds), and a dashed or dotted row (the pattern in the widths of its style: of a line
- * for a segment, of a polygon for its other kinds), read only the sets the drawing reads for such
- * rows on the surface of the frame (`rowMotionReads`, once the style of the row is read): the
- * drawing packs the others as they are drawn. A point packed for the surface and moved stands at
- * the elevation of the ground where it is moved to, read from the DEM atlas as the lines and the
- * fills read theirs. The pattern of a dashed segment moved is cut from the length of its line
- * before it times the factor of the lengths of its motion (`g_motion_length`): a rotation, a
- * scaling of other factors along the east and the north and a long move slide the pattern along
- * the line.
+ * moved (`rowMotionCircle`); a row that keeps its shape, and a dashed or dotted row (the pattern in
+ * the widths of its style: of a line for a segment, of a polygon for its other kinds), read only
+ * the sets the drawing reads for such rows (`rowMotionReads`, once the style of the row is read):
+ * the drawing packs the others as they are drawn. The pattern of a dashed segment moved is cut from the length of its line before
+ * it times the factor of the lengths of its motion (`g_motion_length`): a rotation, a scaling of
+ * other factors along the east and the north and a long move slide the pattern along the line.
  *
  * The blending is the one of the layer, so the branches differ only in what they emit. The
  * shaders never read `gl_InstanceID`: a range of rows is drawn by pointing the instance
@@ -261,12 +257,9 @@ ${ROWS_DASH_VERTEX_GLSL}
 void drawPoint(int style) {
     vec2 offset = rowsCoord(a_head.x);
     rowMotionEmitShade(offset);
-    // Packed for the surface, the point stands at the elevation it carries; moved by its set, at
-    // the elevation of the ground where it is moved to
+    // Packed for the surface, the point stands at the elevation it carries
     if (u_surface > 0.5) {
-        g_anchor_elevation_m = g_origin_shift_on > 0.5 || u_terrain_on < 0.5
-            ? a_tail.w
-            : dem_elevation_meters(rowMotionShade(offset));
+        g_anchor_elevation_m = a_tail.w;
         g_anchor_elevation_on = 1.0;
     }
     vec4 centerClip = rowsProject(offset);
@@ -568,8 +561,7 @@ void main() {
     bool hasCreatedZoom = rowStyle.z > 0.5;
     // The center of a Circle (w: the number of its coordinate plus 1), and the motion of the row
     if (rowStyle.w > 0.5) rowMotionCircle(rowsTexel(rowStyle.w - 1.0));
-    int rowClass = kind == ${ROWS_KIND.point} ? 0 : (kind == ${ROWS_KIND.segment} ? 1 : 2);
-    rowMotionReads(rowClass, rowClass != 0 && rowsStyle(style, rowClass == 1 ? 1 : 2).w > 0.5);
+    rowMotionReads(kind != ${ROWS_KIND.point} && rowsStyle(style, kind == ${ROWS_KIND.segment} ? 1 : 2).w > 0.5);
     // On a frame that draws the polygons and the lines flat, they get no elevation
     if (u_surfaces_flat > 0.5 && kind != ${ROWS_KIND.point}) {
         g_anchor_elevation_m = 0.0;

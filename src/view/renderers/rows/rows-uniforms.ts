@@ -14,7 +14,6 @@ import type { TerrainContext } from '../../terrain/context.js';
 import type { RetainedDrawFactors } from '../draw-factors.js';
 import { lineStationsOnMercatorPlane } from '../line/line-geometry.js';
 import {
-  MOTION_CLASS_BITS,
   MOTION_DASHED_SHIFT,
   MOTION_SHAPES_SHIFT,
   type MotionUniformValues,
@@ -90,7 +89,6 @@ export interface RowsUniformMemo {
   pointsOnly: number;
   fillCull: number;
   motionSets: number;
-  motionClasses: number;
   /** The values of the motions last written, and their revision then */
   motionValues: MotionUniformValues | null;
   motionRevision: number;
@@ -98,12 +96,10 @@ export interface RowsUniformMemo {
 
 /**
  * The motions a draw of rows reads (`row-motion.ts`): the sets of motion the drawing reads the
- * motion of for some row (bit s for set s; only those `values` has a motion of count), those of
- * them a row that keeps its shape reads, those of them a dashed or dotted row reads too, those of
- * them a point, a line and a polygon that do not keep their shapes read, and the values of the
- * motions. The first three are written into the first number of `u_motion_sets`
- * (`MOTION_SHAPES_SHIFT`, `MOTION_DASHED_SHIFT`), the classes into its second
- * (`MOTION_CLASS_BITS`)
+ * motion of (bit s for set s; only those `values` has a motion of count), those of them a row
+ * that keeps its shape reads too, those of them a dashed or dotted row reads too, and the values of
+ * the motions. The three are written into `u_motion_sets` (`MOTION_SHAPES_SHIFT`,
+ * `MOTION_DASHED_SHIFT`)
  *
  * @internal
  */
@@ -111,9 +107,6 @@ export interface RowsMotion {
   readonly sets: number;
   readonly shapes: number;
   readonly dashed: number;
-  readonly points: number;
-  readonly lines: number;
-  readonly areas: number;
   readonly values: MotionUniformValues | null;
 }
 
@@ -126,9 +119,6 @@ export const NO_ROWS_MOTION: RowsMotion = Object.freeze({
   sets: 0,
   shapes: 0,
   dashed: 0,
-  points: 0,
-  lines: 0,
-  areas: 0,
   values: null,
 });
 
@@ -250,17 +240,9 @@ function writeRowsMotion(
     sets |
     ((motion.dashed & sets) << MOTION_DASHED_SHIFT) |
     ((motion.shapes & sets) << MOTION_SHAPES_SHIFT);
-  const classes =
-    (motion.points & sets) |
-    ((motion.lines & sets) << MOTION_CLASS_BITS) |
-    ((motion.areas & sets) << (2 * MOTION_CLASS_BITS));
-  if (
-    locations.motionSets &&
-    (stale || memo.motionSets !== packed || memo.motionClasses !== classes)
-  ) {
-    gl.uniform2i(locations.motionSets, packed, classes);
+  if (locations.motionSets && (stale || memo.motionSets !== packed)) {
+    gl.uniform1i(locations.motionSets, packed);
     memo.motionSets = packed;
-    memo.motionClasses = classes;
   }
   if (sets === 0 || !values) return;
   if (stale || memo.motionValues !== values || memo.motionRevision !== values.revision) {
@@ -297,7 +279,6 @@ export function emptyMemo(): RowsUniformMemo {
     pointsOnly: Number.NaN,
     fillCull: Number.NaN,
     motionSets: Number.NaN,
-    motionClasses: Number.NaN,
     motionValues: null,
     motionRevision: Number.NaN,
   };

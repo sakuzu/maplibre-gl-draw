@@ -9,10 +9,8 @@
  * The drawing reads the rows as placed (`PlacedRows`): a row of a set of motion as the document
  * holds it, with its set in the byte of its state, the shader moving it by the motion of its set
  * (`renderers/row-motion.ts`). A drawing reads the motion of a set only when it draws its kind
- * of operation within a pixel of the rows as drawn, by the surface of the map and the class of the
- * row (`table-motion-reads.ts`): on the flat map, the drawing in one draw reads every operation (a
- * move, a rotation, a scaling) for every row; on the terrain and the globe, for the classes and
- * the kinds it draws so there. A dashed or dotted row is cut
+ * of operation within a pixel of the rows as drawn: on the flat map, the drawing in one draw reads
+ * every operation (a move, a rotation, a scaling) for every row. A dashed or dotted row is cut
  * into its dashes from the length of its line before each segment as its chunk holds it, times the
  * factor of the lengths of the operation: its line is drawn where the write draws it, and its
  * pattern slides along it under a rotation, a scaling of other factors along the east and the
@@ -27,9 +25,13 @@
  * chunks hold them (`RowsLineMetrics.dashes`, the chunks that hold a row of the set), passes half
  * the shortest dash or gap of their patterns at the zoom (user decision 11): a long dashed line
  * under a scaling of other factors along the east and the north, or moved far. The other drawings
- * (by kind, draped) read none. The rows of a set a drawing does not read are its exceptions: they
- * are packed as drawn (the reader of the rows as drawn), listed by their set, and written again
- * when the operation of their set alone changes, so that the work of a move is that
+ * (by kind, draped) read none, nor does the drawing on the terrain and the globe (user decision
+ * 16): their chunks cut the fills along the grid of the ground and give the points the elevation
+ * of the ground where they are, which a row moved would keep, so that no class of rows is drawn
+ * there within a pixel of the rows as drawn; whether a drawing reads is decided by the surface of
+ * the map alone. The rows of a set a drawing does not read are its exceptions: they are packed as
+ * drawn (the reader of the rows as drawn), listed by their set, and written again when the
+ * operation of their set alone changes, so that the work of a move is that
  * of the exceptions only. A row whose set the drawing comes to read, or no longer reads, is
  * written again when its targets are told (`writeOf`; a change of the kind of an operation tells
  * them), and every row of a set when what the drawing reads changes (`frame`); the Circles of a
@@ -72,14 +74,7 @@ import { sizeOf, widthOf } from '../sketch/drawn-bend.js';
 import { variantsOf } from '../sketch/drawn-hits.js';
 import { type InverseRegion, inverseRegion, regionMeets } from '../sketch/drawn-inverse.js';
 import type { PlacedRows, SetMotion } from '../sketch/drawn-shapes.js';
-import {
-  ALL_READ,
-  type MotionSurface,
-  rowClassOf,
-  type UnreadSets,
-  unreadSets,
-} from './table-motion-reads.js';
-import type { GroupCache, LayerCache, TableChunk } from './table-retained.js';
+import type { GroupCache, LayerCache, TableChunk, TableLayerSurface } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
 import { TableWrittenRows, type WaitingOf, type WaitingRows } from './table-written-rows.js';
 
@@ -119,6 +114,49 @@ type RowPlace = NonNullable<ReturnType<DrawnRows['placeOf']>>;
 
 /** The rows of a set, by their groups */
 type SetRows = Map<RowGroup, Set<number>>;
+
+/** The sets of motion the drawing does not read (bit s for set s), by the kind of the rows */
+interface Unread {
+  /** For every row */
+  readonly all: number;
+  /** For a row that keeps its shape */
+  readonly shapes: number;
+  /** For a dashed or dotted row that does not keep its shape */
+  readonly dashed: number;
+}
+
+/** Nothing unread */
+const ALL_READ: Unread = Object.freeze({ all: 0, shapes: 0, dashed: 0 });
+
+/**
+ * The sets the drawing does not read, from the operation of each set (null for none, index 0
+ * unused): every set with an operation when the drawing reads none (`fast` false), and otherwise
+ * for a row that keeps its shape those of the sets whose Circles are off (`circlesOff`, bit s for
+ * set s: their rings would lie more than half a pixel from the rings written), and for a dashed or
+ * dotted row those of the sets whose dashes are off (`dashesOff`: their patterns may slide more
+ * than half their shortest dash or gap)
+ *
+ * @internal
+ */
+export function unreadSets(
+  fast: boolean,
+  operations: readonly (TransformOperation | null)[],
+  circlesOff = 0,
+  dashesOff = 0,
+): Unread {
+  let all = 0;
+  let shapes = 0;
+  let dashed = 0;
+  for (let set = 1; set <= MOTION_SETS; set++) {
+    if (operations[set] == null) continue;
+    if (!fast) all |= 1 << set;
+    else {
+      shapes |= circlesOff & (1 << set);
+      dashed |= dashesOff & (1 << set);
+    }
+  }
+  return all === 0 && shapes === 0 && dashed === 0 ? ALL_READ : { all, shapes, dashed };
+}
 
 /** The bound of the slide of the patterns of the dashed rows of a set, and what it was taken for */
 interface DashBound {
@@ -186,18 +224,15 @@ export class TableMotion {
   private readonly dashBounds: Array<DashBound | null> = new Array(MOTION_SETS + 1).fill(null);
   /** The layer of each group asked whether its rows are dashed */
   private readonly layersOf = new WeakMap<RowGroup, LayerCache>();
-  /** Whether the drawing of the frame reads a move (in one draw, with a camera) */
+  /** Whether the drawing of the frame reads a move (in one draw, on the flat map, with a camera) */
   private fast = false;
-  /** The surface of the map of the frame */
-  private surface: MotionSurface = 'flat';
   private framed = -1;
   /** The motion a draw of a chunk holding rows of a set the drawing reads is given */
   private drawMotion: RowsMotion = NO_ROWS_MOTION;
   /** The sets the drawing does not read, for the revision of the rows as placed they are of */
-  private exceptionSets: UnreadSets = ALL_READ;
+  private exceptionSets: Unread = ALL_READ;
   private exceptionKey = Number.NaN;
   private exceptionFast = false;
-  private exceptionSurface: MotionSurface = 'flat';
   private exceptionCircles = 0;
   private exceptionDashes = 0;
   /** The rows of each set packed as drawn */
@@ -308,13 +343,12 @@ export class TableMotion {
   }
 
   /** The sets the drawing does not read, by the kind of the rows */
-  private exceptionsNow(): UnreadSets {
+  private exceptionsNow(): Unread {
     const placed = this.placed as PlacedRows;
     const key = placed.revision;
     if (
       key === this.exceptionKey &&
       this.fast === this.exceptionFast &&
-      this.surface === this.exceptionSurface &&
       this.circlesOff === this.exceptionCircles &&
       this.dashesOff === this.exceptionDashes
     ) {
@@ -326,24 +360,16 @@ export class TableMotion {
     }
     this.exceptionKey = key;
     this.exceptionFast = this.fast;
-    this.exceptionSurface = this.surface;
     this.exceptionCircles = this.circlesOff;
     this.exceptionDashes = this.dashesOff;
-    this.exceptionSets = unreadSets(
-      this.fast,
-      this.surface,
-      operations,
-      this.circlesOff,
-      this.dashesOff,
-    );
+    this.exceptionSets = unreadSets(this.fast, operations, this.circlesOff, this.dashesOff);
     return this.exceptionSets;
   }
 
   /**
    * The set of a row the drawing packs as drawn (0 for a row it packs as placed): a row of a set
-   * the drawing does not read, or does not read for a row that keeps its shape, for a point, a line
-   * or a polygon, or for a dashed or dotted row, as the program of the rows tells them apart
-   * (`rowMotionReads`)
+   * the drawing does not read, or does not read for a row that keeps its shape, or for a dashed or
+   * dotted row, as the program of the rows tells them apart (`rowMotionReads`)
    */
   private exceptionOf(group: RowGroup, row: number): number {
     const unread = this.exceptionsNow();
@@ -353,13 +379,9 @@ export class TableMotion {
     if (set === 0) return 0;
     const bit = 1 << set;
     if ((unread.all & bit) !== 0) return set;
-    const { shapes, dashed, points, lines, areas } = unread;
-    if (((shapes | dashed | points | lines | areas) & bit) === 0) return 0;
-    if (placed.keepsShapeOf(group, row)) return (shapes & bit) !== 0 ? set : 0;
-    const rowClass = rowClassOf(placed.typeOf(group, row));
-    const classUnread = rowClass === 'point' ? points : rowClass === 'line' ? lines : areas;
-    if (rowClass !== null && (classUnread & bit) !== 0) return set;
-    return (dashed & bit) !== 0 && this.dashedRow(group, row) ? set : 0;
+    if (((unread.shapes | unread.dashed) & bit) === 0) return 0;
+    if (placed.keepsShapeOf(group, row)) return (unread.shapes & bit) !== 0 ? set : 0;
+    return (unread.dashed & bit) !== 0 && this.dashedRow(group, row) ? set : 0;
   }
 
   /**
@@ -568,20 +590,25 @@ export class TableMotion {
   }
 
   /**
-   * Starts the drawing of a layer in a frame: what the drawing reads (every row of a set written
-   * again when it changes), and, once per frame, the uniforms of the sets whose operation, or the
+   * Starts the drawing of a layer in a frame: what the drawing reads (the motion of the sets in one
+   * draw on the flat map with a camera, nothing on the terrain and the globe; every row of a set
+   * written again when it changes), and, once per frame, the uniforms of the sets whose operation, or the
    * center of the camera, changed. A set no sketch holds any more keeps the motion it was drawn
    * with while rows written that wait for their chunks name it (`TableWrittenRows`): they are drawn
    * from the shapes their chunks held, moved where they were written
    */
-  frame(oneDraw: boolean, surface: MotionSurface, frame: number, zoom = this.zoom): void {
+  frame(
+    oneDraw: boolean,
+    surface: TableLayerSurface['kind'],
+    frame: number,
+    zoom = this.zoom,
+  ): void {
     const placed = this.placed;
     if (!placed) return;
     const center = this.host.cameraCenter();
-    const fast = oneDraw && center !== null;
-    if (fast !== this.fast || (fast && surface !== this.surface)) {
+    const fast = oneDraw && surface === 'flat' && center !== null;
+    if (fast !== this.fast) {
       this.fast = fast;
-      this.surface = surface;
       this.writeEverySet();
     }
     if (frame === this.framed) return;
@@ -616,7 +643,7 @@ export class TableMotion {
       }
       if (operation) read |= 1 << set;
     }
-    const unread = unreadSets(fast, surface, this.operations, this.circlesOff, this.dashesOff);
+    const unread = unreadSets(fast, this.operations, this.circlesOff, this.dashesOff);
     read &= ~unread.all;
     this.drawMotion =
       read === 0
@@ -625,9 +652,6 @@ export class TableMotion {
             sets: read,
             shapes: read & ~unread.shapes,
             dashed: read & ~unread.dashed,
-            points: read & ~unread.points,
-            lines: read & ~unread.lines,
-            areas: read & ~unread.areas,
             values: this.values,
           };
   }

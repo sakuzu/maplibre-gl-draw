@@ -6,7 +6,7 @@
  * on the globe (`surface-motion.ts`): the fast path against the current path
  *
  * The program of the rows draws the points, the solid lines, the areas and the Circles on the
- * globe, and reads no kind of operation there (`table-motion-reads.ts`). The dashed and dotted
+ * globe, and reads no kind of operation there (`table-motion.ts`). The dashed and dotted
  * lines, the areas with a dashed outline and the features of a custom type are drawn one at a time
  * on the globe, from the rows as drawn. Every kind draws with the set the picture it draws without
  * it, the same in every channel.

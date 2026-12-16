@@ -7,7 +7,7 @@
  *
  * Seen from far, below the band of the drape (kept off it by a layer of many edges out of the
  * view), the program of the rows draws the points, the solid lines, the areas and the Circles on
- * the terrain, and reads no kind of operation there (`table-motion-reads.ts`). The dashed and
+ * the terrain, and reads no kind of operation there (`table-motion.ts`). The dashed and
  * dotted lines, the areas with a dashed outline and the features of a custom type are drawn one at
  * a time on the terrain, from the rows as drawn. Every kind draws with the set the picture it
  * draws without it, the same in every channel.
