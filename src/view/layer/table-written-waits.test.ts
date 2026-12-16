@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * A row of a set of motion written in place while its chunk is being built again waits for the
- * chunk built, its set kept (`table-written-rows.ts`), whatever else writes the bytes meanwhile,
- * frame by frame:
+ * A row of a set of motion written in place while its group draws the cut before (its new cut being
+ * built) waits for the new cut, its set kept (`table-written-rows.ts`), whatever else writes the
+ * bytes meanwhile, frame by frame:
  *
  * - The sketch goes (the last part of the write arrived): the row keeps its set, the drawing keeps
  *   the motion of the set, and a sketch added does not take the set until the row lands
  * - The bytes of the group are made again (another row hidden, a row gone to the delta): the row
  *   keeps its set
- * - The camera leaves the chunk and comes back: the batches the chunk kept are dropped, the chunk
- *   is built again with the row written when it is in view again
+ *
+ * A row written while its chunk is re-packed does not wait (6.6, user decision 14): it is written
+ * into the batches drawn with its byte. When the camera leaves the chunk and comes back while it is
+ * re-packed, the row stays drawn where it was written.
  *
  * In every frame the row is drawn at the place written: from where it started moved by the motion
  * of its set, or where it was written without a set; or not drawn while its chunk has no batches.
@@ -91,8 +93,11 @@ interface Renderer {
   state: {
     cacheOfGroup(
       group: RowGroup,
-    ): { bytes: Uint16Array; dirty: boolean; chunks: Chunk[] | null } | undefined;
+    ):
+      | { bytes: Uint16Array; dirty: boolean; chunks: Chunk[] | null; retiring: Chunk[] | null }
+      | undefined;
   };
+  layers: Map<string, { generation: number }>;
   rowsHost: { startJob(...args: unknown[]): RetainedChunkJob<RowsChunk> };
   invalidate(chunk: Chunk, keepDrawing: boolean): void;
   motion: {
@@ -115,11 +120,12 @@ function placeOf(instance: Instance, id: string) {
   return { group: place.group, row: place.row };
 }
 
-/** The chunk of a row */
+/** The chunk of a row drawn (of the cut before while the group draws it) */
 function chunkOf(instance: Instance, place: { group: RowGroup; row: number }): Chunk {
-  const chunk = rendererOf(instance)
-    .state.cacheOfGroup(place.group)
-    ?.chunks?.find((each) => place.row >= each.range.from && place.row < each.range.to);
+  const cache = rendererOf(instance).state.cacheOfGroup(place.group);
+  const chunk = (cache?.retiring ?? cache?.chunks)?.find(
+    (each) => place.row >= each.range.from && place.row < each.range.to,
+  );
   if (!chunk) throw new Error('the row has no chunk');
   return chunk;
 }
@@ -214,9 +220,10 @@ function drawnAt(
 
 /**
  * A layer of points moved by a sketch of the select mode (it holds set 1), marked as written, and
- * a row of it written while its chunk is being built again (the builds stopped)
+ * a row of it written while its group is cut again (`recut`: the group draws its cut before until
+ * the new one is built) or its chunk re-packed (`repack`), the builds stopped
  */
-function waitingScene() {
+function waitingScene(how: 'recut' | 'repack' = 'recut') {
   const mirrors = watchCoords();
   const instance = createCountedInstance();
   instances.push(instance);
@@ -243,13 +250,22 @@ function waitingScene() {
   const gate = gateBuilds(instance);
   gate.open = false;
   const chunk = chunkOf(instance, place);
-  rendererOf(instance).invalidate(chunk, true);
-  instance.map.render();
-  expect(chunk.job).not.toBeNull();
+  const renderer = rendererOf(instance);
+  if (how === 'recut') {
+    // The rows of the layer classified again: the group is cut again, and draws the cut before
+    for (const layer of renderer.layers.values()) layer.generation++;
+    instance.map.render();
+    expect(renderer.state.cacheOfGroup(place.group)?.retiring, 'the cut before').toContain(chunk);
+  } else {
+    renderer.invalidate(chunk, true);
+    instance.map.render();
+    expect(chunk.job).not.toBeNull();
+  }
   draw.features.update(id, { geometry: { type: 'Point', coordinates: [lng + DX, lat] } } as never);
   const at = () => drawnAt(instance, place, mirrors, start, written);
   instance.map.render();
-  expect(at()).toBe('moved');
+  // Re-packed, the row is written into the batches drawn with its byte (6.6)
+  expect(at()).toBe(how === 'recut' ? 'moved' : 'written');
   return { instance, ids, place, gate, at, chunk };
 }
 
@@ -319,17 +335,16 @@ describe('a row of a set written that waits for its chunk', () => {
     expect(at()).toBe('written');
   });
 
-  it('lands with its chunk built again when the camera leaves the chunk and comes back', () => {
-    const { instance, gate, at, chunk } = waitingScene();
+  it('is drawn where it was written when the camera leaves its chunk being re-packed and comes back', () => {
+    const { instance, gate, at, chunk } = waitingScene('repack');
     const { engine } = instance;
     view(instance, [100, 0, 101, 1]);
     for (let frame = 0; frame < 3; frame++) {
       instance.map.render();
-      const drawn = at();
-      expect(['moved', 'none'], `frame ${frame} out of the view: ${drawn}`).toContain(drawn);
+      expect(at(), `frame ${frame} out of the view`).toBe('written');
     }
-    // Out of the view, the chunk does not keep what it drew: the set is free once the sketch goes
-    expect(chunk.batches).toBeNull();
+    // No row waits: the set is free once the sketch goes
+    expect(chunk.job, 'still being re-packed').not.toBeNull();
     engine.sketches.remove(SKETCH);
     const next = `${DRAW_PROPERTY_PREFIX}next`;
     engine.sketches.put({
@@ -338,19 +353,20 @@ describe('a row of a set written that waits for its chunk', () => {
     });
     expect(engine.sketches.motionSets.holderOf(1)).toBe(next);
     engine.sketches.remove(next);
-    // Back in the view, the builds stopped: nothing of the row is drawn, not where it started
+    // Back in the view, the builds stopped: drawn from the batches kept, where it was written
     view(instance, [-1, -1, 1, 1]);
     for (let frame = 0; frame < 3; frame++) {
       instance.map.render();
-      expect(at(), `frame ${frame} back in the view`).toBe('none');
+      expect(at(), `frame ${frame} back in the view`).toBe('written');
     }
     gate.open = true;
     instance.map.render();
+    expect(chunk.job, 'built').toBeNull();
     expect(at(), 'the frame the chunk built is drawn').toBe('written');
   });
 
   it('is drawn at the place written in the frame the camera comes back, the chunk built in it', () => {
-    const { instance, gate, at } = waitingScene();
+    const { instance, gate, at } = waitingScene('repack');
     view(instance, [100, 0, 101, 1]);
     instance.map.render();
     instance.map.render();

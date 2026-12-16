@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * A row written in place while its chunk is being built again, that a sketch of another set still
- * moves (crossed: written by the first write after a release, moved by the second drag of a drag
- * started again while that write arrives, 5.4; or by a sketch of an extension added during the
- * write), as its GPU frame is drawn: where the row is drawn, frame by frame
+ * A row written in place while its group draws the cut before (its new cut being built), that a
+ * sketch of another set still moves (crossed: written by the first write after a release, moved by
+ * the second drag of a drag started again while that write arrives, 5.4; or by a sketch of an
+ * extension added during the write), as its GPU frame is drawn: where the row is drawn, frame by
+ * frame. A row written while its chunk is re-packed does not wait (6.6, user decision 14): it is
+ * written into the batches drawn with the byte of the set that moves it, and drawn at the same
+ * places in every frame
  *
  * - While its byte waits, the GPU draws the row from the shape its chunk held before the write,
  *   moved by the set it had before the write: the set of the first sketch, with the move of the
@@ -90,6 +93,7 @@ function watchCoords(): WeakMap<RowsChunk, Float32Array> {
 interface Frames {
   origin: [number, number];
   second: [number, number];
+  buffer: WebGLBuffer | null;
 }
 
 /** The motions of the sets the program of the frames was given in its last draws */
@@ -116,14 +120,14 @@ interface FramesWatched {
 }
 
 /**
- * The data of the instances of the frames as they are uploaded, by the instances of a group they
- * were made for: what the GPU draws the frames from
+ * The data of the instances of the frames as they are uploaded to their buffers, whole or a range at
+ * a time (`bufferSubData`, the rows written again in place), by the instances of a group: what the
+ * GPU draws the frames from
  */
 function watchFrames(): FramesWatched {
-  const made = new WeakMap<Frames, Float32Array>();
+  const uploaded = new WeakMap<WebGLBuffer, Float32Array>();
   const watched = new WeakSet<FramesRenderer>();
   let renderer: FramesRenderer | null = null;
-  let data: Float32Array | null = null;
   const proto = BulkFramesRenderer.prototype as unknown as Record<
     string,
     (...args: unknown[]) => unknown
@@ -133,21 +137,37 @@ function watchFrames(): FramesWatched {
     if (!watched.has(this)) {
       watched.add(this);
       const gl = this.gl;
+      let bound: WebGLBuffer | null = null;
       this.gl = new Proxy(gl, {
         get(target, prop) {
-          if (prop !== 'bufferData') return Reflect.get(target, prop);
-          return (...given: unknown[]) => {
-            if (given[1] instanceof Float32Array) data = given[1].slice();
-            return (target.bufferData as (...a: unknown[]) => void)(...given);
-          };
+          const real = Reflect.get(target, prop) as (...a: unknown[]) => unknown;
+          if (prop === 'bindBuffer') {
+            return (...given: unknown[]) => {
+              bound = given[1] as WebGLBuffer | null;
+              return real.apply(target, given);
+            };
+          }
+          if (prop === 'bufferData') {
+            return (...given: unknown[]) => {
+              if (bound && given[1] instanceof Float32Array) uploaded.set(bound, given[1].slice());
+              return real.apply(target, given);
+            };
+          }
+          if (prop === 'bufferSubData') {
+            return (...given: unknown[]) => {
+              const mirror = bound ? uploaded.get(bound) : undefined;
+              if (mirror && given[2] instanceof Float32Array) {
+                mirror.set(given[2], (given[1] as number) / 4);
+              }
+              return real.apply(target, given);
+            };
+          }
+          return typeof real === 'function' ? real.bind(target) : real;
         },
       });
     }
     renderer = this;
-    data = null;
-    const frames = framesOf.apply(this, args) as Frames | null;
-    if (frames && data) made.set(frames, data);
-    return frames;
+    return framesOf.apply(this, args);
   };
   restores.push(() => {
     proto.framesOf = framesOf;
@@ -155,8 +175,8 @@ function watchFrames(): FramesWatched {
   return {
     of(group) {
       const frames = renderer?.frames.get(group);
-      const values = frames ? made.get(frames) : undefined;
-      return frames && values ? { frames, data: values } : null;
+      const data = frames?.buffer ? uploaded.get(frames.buffer) : undefined;
+      return frames && data ? { frames, data } : null;
     },
     motion: () => renderer?.motion ?? null,
   };
@@ -172,8 +192,11 @@ interface Renderer {
   state: {
     cacheOfGroup(
       group: RowGroup,
-    ): { bytes: Uint16Array; dirty: boolean; chunks: Chunk[] | null } | undefined;
+    ):
+      | { bytes: Uint16Array; dirty: boolean; chunks: Chunk[] | null; retiring: Chunk[] | null }
+      | undefined;
   };
+  layers: Map<string, { generation: number }>;
   rowsHost: { startJob(...args: unknown[]): RetainedChunkJob<RowsChunk> };
   invalidate(chunk: Chunk, keepDrawing: boolean): void;
   motion: {
@@ -197,11 +220,12 @@ function placeOf(instance: Instance, id: string) {
   return { group: place.group, row: place.row };
 }
 
-/** The chunk of a row */
+/** The chunk of a row drawn (of the cut before while the group draws it) */
 function chunkOf(instance: Instance, place: { group: RowGroup; row: number }): Chunk {
-  const chunk = rendererOf(instance)
-    .state.cacheOfGroup(place.group)
-    ?.chunks?.find((each) => place.row >= each.range.from && place.row < each.range.to);
+  const cache = rendererOf(instance).state.cacheOfGroup(place.group);
+  const chunk = (cache?.retiring ?? cache?.chunks)?.find(
+    (each) => place.row >= each.range.from && place.row < each.range.to,
+  );
   if (!chunk) throw new Error('the row has no chunk');
   return chunk;
 }
@@ -328,9 +352,10 @@ const COUNT = 1_200;
  * A layer of points framed on the GPU (selected, or in a set framed in a color), moved by a sketch
  * of the select mode (set 1) marked as written, and by a second one over the same rows added after
  * (set 2: it moves the rows, the sketch added last); a row of it written by the first write (moved
- * by the first sketch) while its chunk is being built again (the builds stopped)
+ * by the first sketch) while its group is cut again (`recut`: the group draws its cut before until
+ * the new one is built) or its chunk re-packed (`repack`), the builds stopped
  */
-function crossedScene(framed: 'selection' | 'highlight') {
+function crossedScene(framed: 'selection' | 'highlight', how: 'recut' | 'repack' = 'recut') {
   expect(COUNT).toBeGreaterThan(FEATURES_KEPT);
   const mirrors = watchCoords();
   const frames = watchFrames();
@@ -366,9 +391,17 @@ function crossedScene(framed: 'selection' | 'highlight') {
   const gate = gateBuilds(instance);
   gate.open = false;
   const chunk = chunkOf(instance, place);
-  rendererOf(instance).invalidate(chunk, true);
-  instance.map.render();
-  expect(chunk.job).not.toBeNull();
+  const renderer = rendererOf(instance);
+  if (how === 'recut') {
+    // The rows of the layer classified again: the group is cut again, and draws the cut before
+    for (const layer of renderer.layers.values()) layer.generation++;
+    instance.map.render();
+    expect(renderer.state.cacheOfGroup(place.group)?.retiring, 'the cut before').toContain(chunk);
+  } else {
+    renderer.invalidate(chunk, true);
+    instance.map.render();
+    expect(chunk.job).not.toBeNull();
+  }
   // The first write writes the row where the first sketch draws it
   draw.features.update(id, { geometry: { type: 'Point', coordinates: [lng + DX, lat] } } as never);
   instance.map.render();
@@ -411,28 +444,35 @@ function untilLanded(
   expect(setOf(instance, place)).toBe(landedSet);
 }
 
-describe('the GPU frame of a row written that a sketch of another set moves while it waits', () => {
-  for (const framed of ['selection', 'highlight'] as const) {
-    it(`is drawn where the row is, frame by frame, as the second sketch moves (${framed})`, () => {
-      const scene = crossedScene(framed);
+describe('the GPU frame of a row written that a sketch of another set moves while its chunk is built again', () => {
+  for (const [framed, how] of [
+    ['selection', 'recut'],
+    ['highlight', 'recut'],
+    ['selection', 'repack'],
+    ['highlight', 'repack'],
+  ] as const) {
+    it(`is drawn where the row is, frame by frame, as the second sketch moves (${framed}, ${how})`, () => {
+      const scene = crossedScene(framed, how);
       const { instance, place, put, frames, expectFramed, start } = scene;
       const [lng, lat] = start;
-      // Waiting: the GPU draws the row from where it was before the write, moved by set 1 with
-      // the move of the second sketch stacked over it, where it was drawn before the write
-      expect(setOf(instance, place)).toBe(1);
+      // Waiting for the new cut: the GPU draws the row from where it was before the write, moved
+      // by set 1 with the move of the second sketch stacked over it, where it was drawn before the
+      // write. Re-packed, the row is written into the batches drawn with the byte of set 2 at once
+      // (6.6): drawn as written, moved by the second sketch, at the same place
+      expect(setOf(instance, place)).toBe(how === 'recut' ? 1 : 2);
       expect(instanceOf(place, frames)?.kind).toBeLessThan(4);
       expectFramed('the frame it was written in', [lng + DX, lat + DY]);
       for (let frame = 0; frame < 3; frame++) {
         instance.map.render();
         expectFramed(`waiting, frame ${frame}`, [lng + DX, lat + DY]);
       }
-      // The second drag goes on: the row and its frame move with it, still from before the write
+      // The second drag goes on: the row and its frame move with it
       put(SECOND, MOVE_ON);
       for (let frame = 0; frame < 3; frame++) {
         instance.map.render();
         expectFramed(`dragged on, frame ${frame}`, [lng + DX, lat + DY_ON]);
       }
-      // Its chunk built: the row is drawn as written, moved by set 2, and its frame with it
+      // Built: the row is drawn as written, moved by set 2, and its frame with it
       untilLanded(scene, [lng + DX, lat + DY_ON], 2);
       expectFramed('landed', [lng + DX, lat + DY_ON]);
     });
@@ -448,7 +488,7 @@ describe('the GPU frame of a row written that a sketch of another set moves whil
       instance.map.render();
       expectFramed(`the second sketch gone, frame ${frame}`, [lng + DX, lat]);
     }
-    // Its chunk built: the row is drawn as written (the first sketch wrote it), with no set
+    // Its new cut built: the row is drawn as written (the first sketch wrote it), with no set
     untilLanded(scene, [lng + DX, lat], 0);
     expectFramed('landed', [lng + DX, lat]);
   });

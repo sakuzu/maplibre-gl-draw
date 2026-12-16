@@ -93,8 +93,11 @@ interface Chunk {
 
 interface Renderer {
   state: {
-    cacheOfGroup(group: RowGroup): { bytes: Uint16Array; chunks: Chunk[] | null } | undefined;
+    cacheOfGroup(
+      group: RowGroup,
+    ): { bytes: Uint16Array; chunks: Chunk[] | null; retiring: Chunk[] | null } | undefined;
   };
+  layers: Map<string, { generation: number }>;
   rowsHost: { startJob(...args: unknown[]): RetainedChunkJob<RowsChunk> };
   invalidate(chunk: Chunk, keepDrawing: boolean): void;
 }
@@ -126,7 +129,8 @@ function drawnOnGpu(
   const cache = (renderer as unknown as Renderer).state.cacheOfGroup(place.group);
   if (!cache) return null;
   const set = (cache.bytes[place.row] & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
-  const chunk = cache.chunks?.find(
+  // The chunks drawn: those of the cut before while the group draws it
+  const chunk = (cache.retiring ?? cache.chunks)?.find(
     (each) => place.row >= each.range.from && place.row < each.range.to,
   );
   const gpu = chunk?.batches;
@@ -390,12 +394,61 @@ function rowOf(instance: Instance, id: string) {
 }
 
 /**
- * The chunk of the rows of a part is built again, its old batches drawn until the build lands
- * (6.6), and the part arrives meanwhile. The first row written finds the chunk being built (its
- * write starts the build again) and waits with no set; the others are written into the batches
- * drawn, with their set. In each frame before the build lands, the GPU draws each row where it was
- * told before (moved once, never by the set as well), and once it lands, where `draw.rendered`
- * does, moved by the set
+ * The chunk of the rows of a part is re-packed, its old batches drawn until the build lands (6.6),
+ * and the part arrives meanwhile. Each row written is written into the batches drawn with the set
+ * that moves it now, before the same upload, and again into the batches built (user decision 14):
+ * in each frame, while the later sketch moves (`moveLater`, one move a frame), and in the frame the
+ * build lands, the GPU draws each row where `draw.rendered` does (moved once, never left behind)
+ */
+function expectWrittenWhileRepacked(
+  instance: Instance,
+  mirrors: WeakMap<RowsChunk, Float32Array>,
+  part: readonly string[],
+  writeNow: (rows: readonly string[]) => void,
+  moveLater: (k: number) => void,
+): number[] {
+  for (const id of part) {
+    expect(rowOf(instance, id).set, `${id} told`).toBe(0);
+    expectOnGpu(instance, id, mirrors);
+  }
+  const gate = gateBuilds(instance);
+  gate.open = false;
+  const { chunk } = rowOf(instance, part[0]);
+  for (const id of part) expect(rowOf(instance, id).chunk, `${id} in one chunk`).toBe(chunk);
+  rendererOf(instance).invalidate(chunk, true);
+  instance.map.render();
+  expect(chunk.job, 'being built').not.toBeNull();
+  writeNow(part);
+  let k = 0;
+  for (let frame = 0; frame < 3; frame++) {
+    instance.map.render();
+    expect(chunk.job, 'still being built').not.toBeNull();
+    for (const id of part) expect(rowOf(instance, id).set, `${id} written`).not.toBe(0);
+    for (const id of part) expectOnGpu(instance, id, mirrors);
+    moveLater(k++);
+    instance.map.render();
+    for (const id of part) expectOnGpu(instance, id, mirrors);
+  }
+  gate.open = true;
+  let landed = false;
+  for (let frame = 0; frame < 20 && !landed; frame++) {
+    moveLater(k++);
+    instance.map.render();
+    landed = !rowOf(instance, part[0]).cache.chunks?.some((c) => c.job);
+    // In every frame, the one that swaps the chunk built in included (6.6)
+    for (const id of part) expectOnGpu(instance, id, mirrors);
+  }
+  expect(landed, 'the build landed').toBe(true);
+  settle(instance);
+  for (const id of part) expectOnGpu(instance, id, mirrors);
+  return part.map((id) => rowOf(instance, id).set);
+}
+
+/**
+ * The group of the rows of a part is cut again, the chunks of its cut before drawn until the new
+ * ones are built (6.6), and the part arrives meanwhile. Each row written waits with no set, drawn
+ * where it was told before (moved once, never by the set as well), in each frame until the new cut
+ * is drawn; in the frame it is, and after, where `draw.rendered` does, moved by the set
  */
 function expectWaitThenSet(
   instance: Instance,
@@ -411,11 +464,12 @@ function expectWaitThenSet(
   }
   const gate = gateBuilds(instance);
   gate.open = false;
-  const { chunk } = rowOf(instance, part[0]);
-  for (const id of part) expect(rowOf(instance, id).chunk, `${id} in one chunk`).toBe(chunk);
-  rendererOf(instance).invalidate(chunk, true);
+  const renderer = rendererOf(instance);
+  // The rows of the layer classified again: the group is cut again, and draws the cut before
+  for (const layer of renderer.layers.values()) layer.generation++;
   instance.map.render();
-  expect(chunk.job, 'being built').not.toBeNull();
+  const { cache } = rowOf(instance, part[0]);
+  expect(cache.retiring, 'the cut before').not.toBeNull();
   writeNow(part);
   const expectTold = (when: string) => {
     for (const id of part) {
@@ -428,19 +482,19 @@ function expectWaitThenSet(
   };
   for (let frame = 0; frame < 3; frame++) {
     instance.map.render();
-    expect(chunk.job, 'still being built').not.toBeNull();
-    expect(rowOf(instance, part[0]).set, `${part[0]} waiting`).toBe(0);
+    expect(cache.retiring, 'the cut before still drawn').not.toBeNull();
+    for (const id of part) expect(rowOf(instance, id).set, `${id} waiting`).toBe(0);
     expectTold(`waiting, frame ${frame}`);
   }
   gate.open = true;
   let landed = false;
   for (let frame = 0; frame < 20 && !landed; frame++) {
     instance.map.render();
-    landed = !rowOf(instance, part[0]).cache.chunks?.some((c) => c.job);
+    landed = cache.retiring === null;
     if (!landed) expectTold(`building, frame ${frame}`);
   }
-  expect(landed, 'the build landed').toBe(true);
-  // In the frame that swaps the chunk built in, its rows written with their sets (6.6)
+  expect(landed, 'the new cut drawn').toBe(true);
+  // In the frame that draws the new cut, its rows written with their sets (6.6)
   for (const id of part) expectOnGpu(instance, id, mirrors);
   settle(instance);
   for (const id of part) expectOnGpu(instance, id, mirrors);
@@ -523,7 +577,55 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
     expectAll();
   });
 
-  it('draws where they were told the rows of a sketch with a set that a part of an earlier one hands to it while their chunk is built', () => {
+  it('draws where they are rendered the rows of a sketch with a set that a part of an earlier one hands to it while their chunk is re-packed', () => {
+    const { instance, ids, mirrors, small, target, writeSmallNow } = smallUnderExt();
+    const { sketches } = instance.engine;
+    const putExt = (y: number) =>
+      sketches.put({ id: 'ext', edit: { kind: 'transform', target, operation: move([0, y]) } });
+    const sets = expectWrittenWhileRepacked(
+      instance,
+      mirrors,
+      small.slice(0, 5),
+      writeSmallNow,
+      (k) => putExt(0.02 + 0.01 * k),
+    );
+    const set = holders(instance).indexOf('ext') + 1;
+    expect(sets, 'the set of the extension').toEqual([set, set, set, set, set]);
+    putExt(0.5);
+    settle(instance);
+    for (const id of [...small, ids[100]]) expectOnGpu(instance, id, mirrors);
+  });
+
+  it('draws where they are rendered the rows of a third drag that a part of the first hands to a set while their chunk is re-packed', () => {
+    const { instance, ids, mirrors, writeFirstNow } = twoDragsWritten();
+    const { sketches } = instance.engine;
+    const target = ids.slice(0, 500);
+    const drag = { operationId: instance.store.newOperationId(), rows: null };
+    const put = (y: number) =>
+      sketches.put({
+        id: DRAG(3),
+        edit: { kind: 'transform', target, operation: move([0, y]) },
+        drag,
+      });
+    put(0.01);
+    settle(instance);
+    put(0.02);
+    settle(instance);
+    const sets = expectWrittenWhileRepacked(
+      instance,
+      mirrors,
+      ids.slice(0, 5),
+      writeFirstNow,
+      (k) => put(0.03 + 0.01 * k),
+    );
+    // Moved by the second drag, then the third: a set with both, the first written
+    for (const set of sets) expect(movesOfSet(instance, set), `set ${set}`).toHaveLength(2);
+    put(0.5);
+    settle(instance);
+    for (const id of ids.slice(0, 10)) expectOnGpu(instance, id, mirrors);
+  });
+
+  it('draws where they were told the rows of a sketch with a set that a part of an earlier one hands to it while their group is cut again', () => {
     const { instance, ids, mirrors, small, target, writeSmallNow } = smallUnderExt();
     const { sketches } = instance.engine;
     const sets = expectWaitThenSet(instance, mirrors, small.slice(0, 5), writeSmallNow);
@@ -534,7 +636,7 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
     for (const id of [...small, ids[100]]) expectOnGpu(instance, id, mirrors);
   });
 
-  it('draws where they were told the rows of a third drag that a part of the first hands to a set while their chunk is built', () => {
+  it('draws where they were told the rows of a third drag that a part of the first hands to a set while their group is cut again', () => {
     const { instance, ids, mirrors, writeFirstNow } = twoDragsWritten();
     const { sketches } = instance.engine;
     const target = ids.slice(0, 500);

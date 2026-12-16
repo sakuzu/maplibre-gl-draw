@@ -3,10 +3,12 @@
 
 /**
  * The rows of a set of motion written in place during the write after a release, frame by frame
- * (`table-written-rows.ts`): a row whose chunk is being built again when it is written keeps its
- * set while the chunk draws what it held, and takes its new shape and its byte without the set in
- * the frame the chunk built is drawn; a row whose shape no longer fits its place goes to the
- * delta, and in no frame is a copy of it drawn where it started, nor moved twice.
+ * (`table-written-rows.ts`): a row written while its group draws the cut before (its new cut being
+ * built) keeps its set while that cut is drawn, and takes its new shape and its byte without the
+ * set in the frame the new cut is drawn; a row written while its chunk is re-packed is written into
+ * the batches drawn with its byte, and again into the batches built (6.6, user decision 14); a row
+ * whose shape no longer fits its place goes to the delta, and in no frame is a copy of it drawn
+ * where it started, nor moved twice.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -86,8 +88,11 @@ interface Renderer {
   state: {
     cacheOfGroup(
       group: RowGroup,
-    ): { bytes: Uint16Array; dirty: boolean; chunks: Chunk[] | null } | undefined;
+    ):
+      | { bytes: Uint16Array; dirty: boolean; chunks: Chunk[] | null; retiring: Chunk[] | null }
+      | undefined;
   };
+  layers: Map<string, { generation: number }>;
   rowsHost: { startJob(...args: unknown[]): RetainedChunkJob<RowsChunk> };
   invalidate(chunk: Chunk, keepDrawing: boolean): void;
 }
@@ -114,7 +119,8 @@ function drawnAt(
   mirrors: WeakMap<RowsChunk, Float32Array>,
 ): Drawn | null {
   const cache = rendererOf(instance).state.cacheOfGroup(place.group);
-  const chunk = cache?.chunks?.find(
+  // The chunks drawn: those of the cut before while the group draws it
+  const chunk = (cache?.retiring ?? cache?.chunks)?.find(
     (each) => place.row >= each.range.from && place.row < each.range.to,
   );
   const gpu = chunk?.batches;
@@ -190,39 +196,40 @@ function movedScene(extra: unknown[] = []) {
   return { instance, ids, mirrors };
 }
 
+/** Moves the row of a feature where the sketch draws it (a part of the write) */
+function writeMoved(instance: Instance, id: string): void {
+  const feature = instance.draw.features.get(id) as unknown as {
+    geometry: { coordinates: [number, number] };
+  };
+  const [lng, lat] = feature.geometry.coordinates;
+  instance.draw.features.update(id, {
+    geometry: { type: 'Point', coordinates: [lng + 0.1, lat] },
+  } as never);
+}
+
 describe('a row of a set written while its chunk is being built again', () => {
-  it('keeps its set until the chunk built is drawn, and then lands with its byte', () => {
+  it('keeps its set until the new cut of its group is drawn, and then lands with its byte', () => {
     const { instance, ids, mirrors } = movedScene();
     const id = ids[9];
     const place = placeOf(instance, id);
     const start = drawnAt(instance, place, mirrors);
     expect(start?.set).toBe(1);
-    // The chunk of the row is being built again: it draws what it held until then
+    // The group is cut again: it draws the chunks of the cut before until the new ones are built
     const gate = gateBuilds(instance);
     gate.open = false;
     const renderer = rendererOf(instance);
-    const chunk = renderer.state
-      .cacheOfGroup(place.group)
-      ?.chunks?.find((each) => place.row >= each.range.from && place.row < each.range.to);
-    if (!chunk) throw new Error('the row has no chunk');
-    renderer.invalidate(chunk, true);
+    for (const layer of renderer.layers.values()) layer.generation++;
     instance.map.render();
-    expect(chunk.job).not.toBeNull();
+    expect(renderer.state.cacheOfGroup(place.group)?.retiring, 'the cut before').not.toBeNull();
     // A part of the write writes the row where the sketch draws it
     const [x, y] = start?.coords ?? [0, 0];
-    const feature = instance.draw.features.get(id) as unknown as {
-      geometry: { coordinates: [number, number] };
-    };
-    const [lng, lat] = feature.geometry.coordinates;
-    instance.draw.features.update(id, {
-      geometry: { type: 'Point', coordinates: [lng + 0.1, lat] },
-    } as never);
+    writeMoved(instance, id);
     const held: Drawn[] = [];
     for (let frame = 0; frame < 3; frame++) {
       instance.map.render();
       held.push(drawnAt(instance, place, mirrors) as Drawn);
     }
-    // Drawn from the chunk as it was: moved by its set from where it started
+    // Drawn from the cut before: moved by its set from where it started
     for (const each of held) {
       expect(each.set).toBe(1);
       expect(each.coords).toEqual([x, y]);
@@ -230,13 +237,55 @@ describe('a row of a set written while its chunk is being built again', () => {
     }
     gate.open = true;
     instance.map.render();
+    expect(renderer.state.cacheOfGroup(place.group)?.retiring, 'the new cut drawn').toBeNull();
     const landed = drawnAt(instance, place, mirrors) as Drawn;
-    // The frame that draws the chunk built: the new shape and the byte without the set
+    // The frame that draws the new cut: the new shape and the byte without the set
     expect(landed.set).toBe(0);
     expect(landed.coords).not.toEqual([x, y]);
     expect(landed.uploaded).toBe(true);
     settle(instance);
     expect(drawnAt(instance, place, mirrors)).toEqual(landed);
+  });
+
+  it('writes its byte with its shape at once while its chunk is re-packed, and is drawn there once the build lands', () => {
+    const { instance, ids, mirrors } = movedScene();
+    const id = ids[9];
+    const place = placeOf(instance, id);
+    const start = drawnAt(instance, place, mirrors) as Drawn;
+    expect(start.set).toBe(1);
+    // The chunk of the row is re-packed: it draws its batches until the build lands
+    const gate = gateBuilds(instance);
+    gate.open = false;
+    const renderer = rendererOf(instance);
+    const chunk = renderer.state
+      .cacheOfGroup(place.group)
+      ?.chunks?.find((each) => place.row >= each.range.from && place.row < each.range.to);
+    if (!chunk) throw new Error('the row has no chunk');
+    const kept = chunk.batches;
+    renderer.invalidate(chunk, true);
+    instance.map.render();
+    expect(chunk.job).not.toBeNull();
+    writeMoved(instance, id);
+    const written: Drawn[] = [];
+    for (let frame = 0; frame < 3; frame++) {
+      instance.map.render();
+      expect(chunk.batches, 'the batches kept').toBe(kept);
+      written.push(drawnAt(instance, place, mirrors) as Drawn);
+    }
+    // Written into the batches drawn, with its byte without the set (6.6)
+    for (const each of written) {
+      expect(each.set).toBe(0);
+      expect(each.coords).not.toEqual(start.coords);
+      expect(each.uploaded).toBe(true);
+    }
+    expect(written[1]).toEqual(written[0]);
+    gate.open = true;
+    instance.map.render();
+    expect(chunk.job, 'built').toBeNull();
+    expect(chunk.batches, 'the batches built').not.toBe(kept);
+    expect(drawnAt(instance, place, mirrors)).toEqual(written[0]);
+    settle(instance);
+    expect(drawnAt(instance, place, mirrors)).toEqual(written[0]);
   });
 
   it('writes its byte at once when its chunk is not being built again', () => {

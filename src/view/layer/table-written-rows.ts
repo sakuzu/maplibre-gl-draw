@@ -8,11 +8,14 @@
  * write after a release writes its shape where the sketch draws it and takes it out of its set: its
  * new shape and its byte without the set must show in the same frame, or it is drawn where it
  * started, or moved twice. A row written into its place in its chunk has its byte written with
- * it, before the same upload. A row whose chunk keeps drawing what it held (the chunk built again,
- * or a cut of the group before drawn while the new one is built) has its byte wait: it is written
- * when that chunk is swapped for the one built (`adopted`), and its texture written at once, in
- * the frame that draws the new chunk. A row that goes to the delta keeps its set where it is read
- * now: the delta draws it with the byte of now, and its copy here is hidden when it does.
+ * it, before the same upload; so is a row of a chunk being re-packed, written into the batches drawn
+ * and again into the batches built before they are swapped in (6.6). A row whose chunk keeps drawing
+ * what it held without it (a cut of the group before drawn while the new one is built, or batches
+ * that cannot take it in place: their palette replaced, a line longer than its run on the surface,
+ * batches refused) has its byte wait: it is written when that chunk is swapped for the one built
+ * (`adopted`), and its texture written at once, in the frame that draws the new chunk. A row that
+ * goes to the delta keeps its set where it is read now: the delta draws it with the byte of now,
+ * and its copy here is hidden when it does.
  *
  * A row waiting is drawn from the shape its chunk held before the write, moved by the set it waits
  * with. When the row as placed is no longer moved after the write (the write of the sketch that
@@ -129,7 +132,8 @@ export class TableWrittenRows {
    * A row was written in place (in the pass before the main one): its byte is written now, waits
    * for the chunk built again, or (gone to the delta, `fits` false) is left as it is. `packed` is
    * the count of the rows packed before it was written: when it grew, the row was packed into the
-   * batches its chunk draws (a chunk to be built again draws them until then)
+   * batches its chunk draws (a chunk being re-packed draws them until the build lands, and the build
+   * has the row written again into it)
    */
   written(groupCache: GroupCache, row: number, what: number, fits: boolean, packed: number): void {
     if (groupCache.stateVersion < 0) return;
@@ -259,9 +263,9 @@ function chunkOf(chunks: readonly TableChunk[] | null, row: number): TableChunk 
 }
 
 /**
- * Whether a row is drawn from what its chunk held before it was written: the group draws the cut
- * before while its new one is built, or the chunk of rows of the row keeps drawing its batches
- * until those built again are swapped in
+ * Whether a row is drawn from what its chunk held before it was written, when it was not written
+ * into it: the group draws the cut before while its new one is built, or the chunk of rows of the
+ * row keeps drawing its batches until those built again are swapped in
  */
 function drawsAsBefore(groupCache: GroupCache, row: number): boolean {
   if (groupCache.retiring !== null) return true;

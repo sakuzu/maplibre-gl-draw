@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The rows written in place into the chunks of rows that draw them (`TableLayerRenderer.applyWrites`)
+ *
+ * What a write in place changes of a row (the attributes the packing or the style rule reads, what
+ * an extension makes of it), the packing of a row again into its place in the batches of a chunk,
+ * and the rows written while a chunk is re-packed (6.6, user decision 14): each is written into
+ * the batches drawn, its shape and its byte before the same upload, and kept, to be written again
+ * into the batches built before they are swapped in, so that the frame that swaps draws it where
+ * it is. The rows kept are bounded: past the bound, the build starts again from the rows as
+ * written. The work is that of the rows written.
+ */
+
+import type { FeatureTypeRenderer } from '../../extension/renderers.js';
+import { ROW_WRITE_STATE, type RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
+import { collectRow, isPackedKey, RowsDraft, type RowsPackContext } from './table-collect.js';
+import type { LayerCache } from './table-retained.js';
+
+/**
+ * The rows written in place while a chunk of rows is re-packed that are kept, to be written again
+ * into the batches built before they are drawn: no more than two slices of the build (512 rows
+ * each), written in the step that finishes it. Past it, the build starts again from the rows as
+ * written
+ */
+export const REPACK_WRITES_KEPT = 1_024;
+
+/** A row written in place, waiting for the pass before the main one of the next frame */
+export interface PendingWrite {
+  what: number;
+  sameShape: boolean;
+  from: number;
+  to: number;
+  keys: Set<string> | null;
+}
+
+/** What a chunk of rows cut for the surface holds of each row (none on a flat map) */
+interface RowCut {
+  readonly keys: Int32Array;
+  readonly runMeters: Float32Array;
+  readonly runMercator: Float32Array;
+}
+
+/** A chunk of rows, with the rows written in place since its build started */
+interface RepackedChunk {
+  readonly range: { readonly from: number };
+  written: Set<number> | null;
+}
+
+/** Whether an attribute read when a row is packed is among the keys written */
+export function packedKeyWritten(keys: ReadonlySet<string> | null): boolean {
+  if (!keys) return false;
+  for (const key of keys) if (isPackedKey(key)) return true;
+  return false;
+}
+
+/** Whether an attribute the style rule of the layer reads is among the keys written */
+export function ruleKeyWritten(
+  cache: Pick<LayerCache, 'layer'>,
+  keys: ReadonlySet<string> | null,
+): boolean {
+  const rule = cache.layer?.styleRule;
+  if (!keys || !rule || rule.kind === 'single') return false;
+  return keys.has(rule.property);
+}
+
+/**
+ * Whether a write of attributes may change what an extension makes of the row: a renderer of its
+ * type that may refuse some of its features, a provider of companions
+ */
+export function extensionReads(cache: Pick<LayerCache, 'deps'>, write: PendingWrite): boolean {
+  if ((write.what & ~ROW_WRITE_STATE) === 0) return false;
+  const deps = cache.deps;
+  if (!deps) return false;
+  if (deps.companions.any()) return true;
+  for (const renderer of deps.customRenderers.values()) {
+    if ((renderer as Pick<FeatureTypeRenderer, 'appliesTo'>).appliesTo) return true;
+  }
+  return false;
+}
+
+/**
+ * Packs a row again into its place in the batches of a chunk of rows
+ *
+ * @param cut What the chunk holds of its rows cut for the surface (none on a flat map)
+ * @param local The row in the chunk
+ * @returns `written`; `longer` for a line drawn in the stations of its run that is longer than
+ *   its run; `unfit` when it does not fit its place (nothing is written)
+ */
+export function packRowInPlace(
+  rows: RowsRenderer,
+  gpu: RowsChunk,
+  cut: RowCut | undefined,
+  context: RowsPackContext,
+  group: RowGroup,
+  row: number,
+  local: number,
+): 'written' | 'longer' | 'unfit' {
+  const draft = new RowsDraft(1, row, undefined, gpu.data.palette);
+  collectRow(group, row, 0, draft, gpu.data.origin, context);
+  if (cut && draft.runKinds[0] === 1) {
+    const meters = cut.runMeters[local];
+    const mercator = cut.runMercator[local];
+    if (draft.runMeters[0] > meters || draft.runMercator[0] > mercator) {
+      draft.releaseStyles();
+      return 'longer';
+    }
+    draft.writeRun(0, meters, mercator);
+  }
+  if (rows.patchRows(gpu, local, draft.finish(gpu.data.origin, gpu.data.palette))) {
+    if (cut) cut.keys[local] = draft.keys[0];
+    return 'written';
+  }
+  draft.releaseStyles();
+  return 'unfit';
+}
+
+/**
+ * Keeps a row written in place while its chunk is re-packed, to be written again into the batches
+ * built
+ *
+ * @returns false past the rows kept (the build is to start again; none is kept)
+ */
+export function keepWritten(chunk: RepackedChunk, row: number): boolean {
+  chunk.written ??= new Set();
+  const kept = chunk.written;
+  kept.add(row);
+  if (kept.size <= REPACK_WRITES_KEPT) return true;
+  chunk.written = null;
+  return false;
+}
+
+/**
+ * Writes the rows written in place while a chunk was re-packed into the batches built, before they
+ * are swapped in: the batches drawn hold them as written, so the frame that swaps draws them where
+ * they are. The work is that of the rows kept
+ *
+ * @param stats Counts the rows packed
+ * @returns false when one does not fit its place in the batches built
+ */
+export function writeAgain(
+  rows: RowsRenderer,
+  gpu: RowsChunk,
+  cut: RowCut | undefined,
+  chunk: RepackedChunk,
+  group: RowGroup,
+  context: RowsPackContext,
+  stats: { rowsPacked: number },
+): boolean {
+  for (const row of chunk.written ?? []) {
+    stats.rowsPacked++;
+    const local = row - chunk.range.from;
+    if (packRowInPlace(rows, gpu, cut, context, group, row, local) !== 'written') return false;
+  }
+  return true;
+}
