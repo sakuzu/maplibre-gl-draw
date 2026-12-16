@@ -208,6 +208,9 @@ function angleOf(center: [number, number], point: LngLat): number {
   return Math.atan2(py - center[1], px - center[0]);
 }
 
+/** The drag state of a rotation */
+const ROTATE_STATE: DragState = Object.freeze({ operation: 'rotate' });
+
 /** @internal */
 export class RotateDrag implements TransformDrag {
   readonly type = 'rotate' as const;
@@ -240,9 +243,8 @@ export class RotateDrag implements TransformDrag {
     };
   }
 
-  /** A rotation: the frames are drawn from the boxes the sketch moves */
   stateOf(): DragState {
-    return { operation: 'rotate' };
+    return ROTATE_STATE;
   }
 
   write(

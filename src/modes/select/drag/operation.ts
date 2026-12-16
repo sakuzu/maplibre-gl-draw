@@ -219,11 +219,8 @@ export interface TransformDrag {
   readonly type: 'move' | 'resize' | 'rotate';
   /** The operation it shows at a frame of the drag, from where it started */
   operationAt(event: DragNormalizedEvent): TransformOperation;
-  /**
-   * The drag state of this client for an operation shown (null before the first): the same
-   * object for the same operation
-   */
-  stateOf(operation: TransformOperation | null): DragState;
+  /** The drag state of this client while it goes on: the same object at every frame */
+  stateOf(): DragState;
   /**
    * Writes the operation when the drag is let go of, as `features.translate`, `rotate` and
    * `scale` write it, to the features it changes
@@ -263,7 +260,7 @@ export function sketchOfTransform(
     operation: null,
     vertices: null,
     patch: null,
-    state: drag.stateOf(null),
+    state: drag.stateOf(),
     followed: null,
   };
   /** The rows of the features taken out of it (null before any) */
@@ -274,7 +271,7 @@ export function sketchOfTransform(
     operation,
     vertices: null,
     patch: null,
-    state: drag.stateOf(operation),
+    state: drag.stateOf(),
     followed: null,
   });
   return {
