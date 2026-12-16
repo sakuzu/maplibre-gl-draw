@@ -5,8 +5,8 @@
  * The chunks of the rows of a document, written by any path, once the drawing has no work left:
  * written in one change, loaded in parts with frames between them or not, written to the Store in
  * parts with a few frames between them, none, or the drawing settled between them, and given as
- * pages of the size of the blocks of a document opened, in order or not, for a layer with or
- * without a group. The rows of the table settle into the same row groups and the same chunks
+ * pages of the size of the blocks of a document opened, in order or not, or as the pages of one
+ * builder for each parent carried over its blocks, for a layer with or without a group. The rows of the table settle into the same row groups and the same chunks
  * drawn, whatever the path.
  */
 
@@ -456,6 +456,42 @@ async function pagesPath(doc: Doc, mixed: boolean): Promise<Settled> {
   return settledOf(instance);
 }
 
+/**
+ * The blocks of a document opened, as the pages of one builder for each parent carried over its
+ * blocks: the pages decided after each block (`finishReady`), and the rest at the last block of the
+ * parent (`finish`)
+ */
+async function carriedPagesPath(doc: Doc): Promise<Settled> {
+  const instance = instanceOver(doc.n);
+  settle(instance);
+  createParents(instance.store, doc);
+  const blocks = blocksOf(doc);
+  const groups = doc.group ? [{ id: GROUP_ID, orderKey: doc.group.orderKey }] : [];
+  const parentOf = (block: RowInput[]): string => block[0].groupId ?? LAYER_ID;
+  const builders = new Map<string, ReturnType<typeof createRowPageBuilder>>();
+  for (const [b, block] of blocks.entries()) {
+    const parent = parentOf(block);
+    let builder = builders.get(parent);
+    if (!builder) {
+      builder = createRowPageBuilder({ groups });
+      builders.set(parent, builder);
+    }
+    for (const row of block) builder.addRow(row);
+    const last = b === blocks.length - 1 || parentOf(blocks[b + 1]) !== parent;
+    const pages = last ? builder.finish() : builder.finishReady();
+    if (pages.length > 0) {
+      const ok = instance.store.transact(
+        () => instance.store.createRowsFromPages(LAYER_ID, pages),
+        'remote',
+      );
+      if (!ok) throw new Error('the pages were not taken');
+    }
+    for (let frame = 0; frame < FRAMES_BETWEEN; frame++) instance.map.render();
+  }
+  settle(instance);
+  return settledOf(instance);
+}
+
 // ============================================================================
 // The paths compared
 // ============================================================================
@@ -491,6 +527,10 @@ const PATHS: Path[] = [
   },
   { name: 'given as pages of blocks, in order', run: (doc) => pagesPath(doc, false) },
   { name: 'given as pages of blocks, shuffled', run: (doc) => pagesPath(doc, true) },
+  {
+    name: 'given as pages of one builder for each parent carried over its blocks',
+    run: (doc) => carriedPagesPath(doc),
+  },
 ];
 
 const DOCS: { name: string; doc: () => Doc; groups: number }[] = [
