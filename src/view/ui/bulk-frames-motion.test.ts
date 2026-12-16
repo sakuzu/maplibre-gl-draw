@@ -20,6 +20,7 @@ import type { DrawnRowGroup } from '../layer/table-retained.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
+import { movedPositions } from '../sketch/drawn-inverse.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { type BulkFrameRows, BulkFramesRenderer, buildFrameInstances } from './bulk-frames.js';
 import { movedCorners } from './bulk-frames-motion.js';
@@ -270,7 +271,7 @@ function boxOfPoints(points: readonly (readonly number[])[]): number[] {
 }
 
 describe('the whole box of a selection of many features with locked features', () => {
-  it('is the box of the moved corners of the features that move and of the locked ones', async () => {
+  it('is the box of the moved extreme positions of the features that move and of the locked ones', async () => {
     const instance = instanceOf();
     const { draw, engine } = instance;
     const points = gridPoints(COUNT);
@@ -295,13 +296,22 @@ describe('the whole box of a selection of many features with locked features', (
     const holder = engine.sketches.motionSets.holderOf(1);
     const edit = holder ? engine.sketches.get(holder)?.edit : undefined;
     if (edit?.kind !== 'transform') throw new Error('the drag holds no set');
-    const moving = boxOfPoints(
-      points.filter((_, i) => !locked.has(ids[i])).map((p) => p.geometry.coordinates),
-    );
-    const corners = movedCorners(edit.operation, moving[0], moving[1], moving[2], moving[3]);
-    const cornerPoints = [0, 1, 2, 3].map((k) => [corners[k * 2], corners[k * 2 + 1]]);
+    const movingPoints = points
+      .filter((_, i) => !locked.has(ids[i]))
+      .map((p) => p.geometry.coordinates);
+    const moving = boxOfPoints(movingPoints);
+    // Under a move, the extreme positions of the points moved (user decision 20: not the corners of
+    // their box): along each side of their box, the two points at its ends
+    const along = [0, 1, 2, 3].flatMap((side) => {
+      const on = movingPoints.filter((p) => p[side % 2] === moving[side]);
+      const across = on.map((p) => p[1 - (side % 2)]);
+      const [low, high] = [Math.min(...across), Math.max(...across)];
+      return on.filter((p) => p[1 - (side % 2)] === low || p[1 - (side % 2)] === high);
+    });
+    const movedAlong = movedPositions(edit.operation, Float64Array.from(along.flat()), false);
+    const alongPoints = along.map((_, k) => [movedAlong[k * 2], movedAlong[k * 2 + 1]]);
     const stays = boxOfPoints([...locked].map((id) => heldAt(instance, id)));
-    const expected = boxOfPoints([...cornerPoints, [stays[0], stays[1]], [stays[2], stays[3]]]);
+    const expected = boxOfPoints([...alongPoints, [stays[0], stays[1]], [stays[2], stays[3]]]);
     const during = wholeBoxOf(instance);
     for (let k = 0; k < 4; k++) expect(during[k]).toBeCloseTo(expected[k], 9);
     // The locked column keeps the west where it was, the others move the east

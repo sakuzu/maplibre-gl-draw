@@ -17,7 +17,10 @@
  * Read from the rows as placed (`PlacedRows`), the rows of a set of motion are read with the boxes
  * the document holds, apart from the other rows: the boxes are those of the other rows widened by
  * the corners of the box of the rows of each set moved by the operation of the set
- * (`movedCorners`), moved again whenever an operation changes, without the rows read again. The
+ * (`movedCorners`), moved again whenever an operation changes, without the rows read again. Under
+ * operations that do not turn (moves and scalings alone), the box of the rows of a set that do not
+ * keep their shape is widened instead by their extreme positions moved (`bulk-selection-sides.ts`):
+ * the positions of the rows along the sides of that box alone are read, with the rows. The
  * rows of a locked feature take no set, so the box of a selection with locked features is the box
  * of the rows moved and that of the rows that stay.
  *
@@ -68,17 +71,17 @@ import type { DocumentAccess, InstanceDocument } from '../../store/document-acce
 import type { Feature, Group, Layer, Selection, TransformOperation } from '../../store/types.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
-import { operationsTurn, scaledThrough } from '../sketch/drawn-inverse.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
-import { movedCorners, movedFive, placedOf } from './bulk-frames-motion.js';
+import { extremeRowPositions } from '../sketch/extreme-positions.js';
+import { placedOf } from './bulk-frames-motion.js';
+import { NO_BOX, newExtent, ReadBoxes, type SetExtents, widen } from './bulk-selection-held.js';
 import {
-  type Extent,
-  NO_BOX,
-  newExtent,
-  ReadBoxes,
-  type SetExtents,
-  widen,
-} from './bulk-selection-held.js';
+  boxOfExtent,
+  type MovingRows,
+  movedSelection,
+  type SetExtremes,
+} from './bulk-selection-moved.js';
+import { SideRows } from './bulk-selection-sides.js';
 import { getSelectedFeatureIdSet, type SelectionDocument } from './helper.js';
 import type { BoundingBoxCoords, SelectionExtensionRegistry } from './selection-ui/index.js';
 import { computeBoundingBox, hasZeroArea } from './selection-ui/index.js';
@@ -287,7 +290,7 @@ export class SelectedRows {
     ) {
       return moved.value;
     }
-    const value = movedSelection(kept.value, moving, follows.boxes, operations, unders);
+    const value = movedSelection(kept, moving, follows.boxes, operations, unders);
     this.#moved = { operations, unders, value };
     return value;
   }
@@ -553,6 +556,10 @@ function readSelectedRows(
    * rows of a lock alone stay where they are whatever the sketches do)
    */
   const boxes = placed ? new ReadBoxes() : null;
+  /** The rows of each set of motion along the sides of its box, but those that keep their shape */
+  const sides: Array<{ all: SideRows; areas: SideRows } | null> = new Array(MOTION_SETS + 1).fill(
+    null,
+  );
   /**
    * Whether a row selected is not drawn yet (no group of a table holds it), or a layer selected has
    * no rows
@@ -589,6 +596,14 @@ function readSelectedRows(
       // Whether a row of a set keeps its shape: a scaling moves it by `sizeFactor`
       const keeps = motion !== 0 && placed !== null && placed.keepsShapeOf(group, row);
       boxes.add(ref, motion, box[0], box[1], box[2], box[3], area, keeps);
+      if (motion !== 0 && !keeps) {
+        // The rows along the sides of the box of the set, whose extreme positions frame it
+        const along = sides[motion] ?? { all: new SideRows(), areas: new SideRows() };
+        sides[motion] = along;
+        const positions = bbox === null && type !== 'Circle';
+        along.all.add(ref, box[0], box[1], box[2], box[3], positions);
+        if (area) along.areas.add(ref, box[0], box[1], box[2], box[3], positions);
+      }
       if (motion === 0 && !(anySet && rowLocked(group, row, layerId))) movable++;
       if (area && areaCount === 0) firstAreaRef = ref;
     } else boxes?.addEmpty(reader.refOf(group, row));
@@ -680,6 +695,22 @@ function readSelectedRows(
           movable,
         }
       : null;
+  // The extreme positions of the rows along the sides of the box of each set: their positions
+  // alone are read, as the rows as placed give a row of a set, where the document holds it
+  const known = new Map<number, Float64Array>();
+  const documentExtremes = (ref: number): Float64Array | null => {
+    const place = reader.placeOf(ref);
+    const geometry = place ? reader.geometryOf(place.group, place.row) : undefined;
+    return geometry ? extremeRowPositions(geometry) : null;
+  };
+  const extremes = sides.map((along) =>
+    along && holds
+      ? {
+          all: along.all.extremes(documentExtremes, known),
+          areas: along.areas.extremes(documentExtremes, known),
+        }
+      : null,
+  );
   // The boxes as the document holds them (as drawn when no row is of a set)
   for (const set of sets) {
     if (!set) continue;
@@ -689,6 +720,7 @@ function readSelectedRows(
   return {
     moving,
     follows,
+    extremes,
     tables: groupsOfLayers(reader, layersRead),
     key: {
       type: selection.type,
@@ -726,6 +758,11 @@ interface SelectionRead {
   readonly moving: MovingRows | null;
   /** What the reading follows of the sketches while it is held (null for no row of a set) */
   readonly follows: HeldRows | null;
+  /**
+   * The extreme positions of the rows along the sides of the box of each set of motion, of all of
+   * its rows and of those with an area, but those that keep their shape (null for a set of none)
+   */
+  readonly extremes: ReadonlyArray<SetExtremes | null>;
 }
 
 /**
@@ -740,149 +777,6 @@ export interface HeldRows {
   composed: number;
   readonly boxes: ReadBoxes;
   movable: number;
-}
-
-/** What the box of the areas of a reading held is made of */
-interface MovingRows {
-  /** The set of the feature whose box is the box of the areas when it is the only area */
-  readonly firstAreaSet: number;
-  /** The reference of its row (-1 for none) */
-  readonly firstAreaRef: number;
-  readonly areaCount: number;
-}
-
-/**
- * A reading of a selection with rows of sets of motion, the boxes of the rows of each set moved by
- * the operation of the set: the box of all of them is the box of the corners of those boxes moved
- * and of the boxes of the rows that stay, and so is the box of the areas; the box of the only area
- * of a set is its box with its corners and its center moved. The rows of a set that keep their
- * shape and the others are moved apart, each as the rows are (a scaling moves the first by
- * `sizeFactor`, the others by the factors along the axes), so that the box holds them all
- */
-function movedSelection(
-  value: ManySelection,
-  moving: MovingRows,
-  boxes: ReadBoxes,
-  operations: ReadonlyArray<TransformOperation | null>,
-  unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
-): ManySelection {
-  const still = boxes.of(0)?.extents();
-  const all = still ? { ...still.all } : newExtent();
-  const areas = still ? { ...still.areas } : newExtent();
-  const widenMoved = (into: Extent, from: Extent, set: number, keeps: boolean): void => {
-    const operation = operations[set] ?? null;
-    if (!Number.isFinite(from.minX)) return;
-    if (!operation) {
-      widen(into, from.minX, from.minY, from.maxX, from.maxY);
-      return;
-    }
-    const { minX, minY, maxX, maxY } = from;
-    const at = movedCorners(operation, minX, minY, maxX, maxY, unders[set], keeps);
-    for (let i = 0; i < 8; i += 2) widen(into, at[i], at[i + 1], at[i], at[i + 1]);
-  };
-  for (let set = 1; set <= MOTION_SETS; set++) {
-    const extents = boxes.of(set)?.extents();
-    if (!extents) continue;
-    for (const [of, keeps] of [
-      [extents.shaped, false],
-      [extents.kept, true],
-    ] as const) {
-      widenMoved(all, of.all, set, keeps);
-      widenMoved(areas, of.areas, set, keeps);
-    }
-  }
-  let areaBbox = moving.areaCount > 1 ? boxOfExtent(areas) : value.areaBbox;
-  const only = moving.areaCount === 1 ? operations[moving.firstAreaSet] : null;
-  if (only && value.areaBbox) {
-    // Every corner moved (the box of a turned image is turned), and the center (that of a Circle
-    // is its position)
-    const { topLeft, topRight, bottomRight, bottomLeft, center } = value.areaBbox;
-    const points = [topLeft, topRight, bottomRight, bottomLeft, center];
-    const keeps = boxes.keepsOf(moving.firstAreaRef);
-    const at = movedFive(only, points, unders[moving.firstAreaSet], keeps);
-    areaBbox = {
-      topLeft: [at[0], at[1]],
-      topRight: [at[2], at[3]],
-      bottomRight: [at[4], at[5]],
-      bottomLeft: [at[6], at[7]],
-      center: [at[8], at[9]],
-    };
-  }
-  return {
-    ...value,
-    bbox:
-      oneSetBox(boxes, operations, unders) ?? (Number.isFinite(all.minX) ? boxOfExtent(all) : null),
-    areaBbox,
-  };
-}
-
-/**
- * The box of every row read when one set moves all of them and turns them: the box they were read
- * in, its corners and its center moved by the operation of the set (a quad that leans as they
- * turn, as their frames do). Under operations with a scaling, the box moved by the rest is the
- * level box around the rows moved up to the last scaling, those that keep their shape and the
- * others apart (`scaledThrough`), as their frames are; null when rows of no set or of several sets were read, and when the
- * operations of the set do not turn (moves and scalings alone, `operationsTurn`), where the box of
- * all of them is the level box around the corners moved, as the box written after them is (read
- * once for each change of the operations: the reading moved is kept while they stay)
- */
-function oneSetBox(
-  boxes: ReadBoxes,
-  operations: ReadonlyArray<TransformOperation | null>,
-  unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
-): BoundingBoxCoords | null {
-  if (Number.isFinite(boxes.of(0)?.extents().all.minX ?? Number.NaN)) return null;
-  let only = 0;
-  for (let set = 1; set <= MOTION_SETS; set++) {
-    if (!Number.isFinite(boxes.of(set)?.extents().all.minX ?? Number.NaN)) continue;
-    if (only !== 0) return null;
-    only = set;
-  }
-  const operation = operations[only];
-  const extents = boxes.of(only)?.extents();
-  if (!operation || !extents) return null;
-  const chain = [...(unders[only] ?? []), operation];
-  if (!operationsTurn(chain)) return null;
-  const cut = scaledThrough(chain);
-  let extent: Extent = extents.all;
-  if (cut > 0) {
-    // Up to the last scaling, the level box around the rows that keep their shape moved by
-    // `sizeFactor` and the others moved by the factors along the axes; then that box moved by the
-    // rest
-    extent = newExtent();
-    for (const [of, keeps] of [
-      [extents.shaped.all, false],
-      [extents.kept.all, true],
-    ] as const) {
-      if (!Number.isFinite(of.minX)) continue;
-      const at = movedCorners(
-        chain[cut - 1],
-        of.minX,
-        of.minY,
-        of.maxX,
-        of.maxY,
-        chain.slice(0, cut - 1),
-        keeps,
-      );
-      for (let i = 0; i < 8; i += 2) widen(extent, at[i], at[i + 1], at[i], at[i + 1]);
-    }
-    if (cut === chain.length) return boxOfExtent(extent);
-  }
-  const at = movedCorners(
-    chain[chain.length - 1],
-    extent.minX,
-    extent.minY,
-    extent.maxX,
-    extent.maxY,
-    chain.slice(cut, -1),
-  );
-  return {
-    topLeft: [at[0], at[1]],
-    topRight: [at[2], at[3]],
-    bottomRight: [at[4], at[5]],
-    bottomLeft: [at[6], at[7]],
-    center: [at[8], at[9]],
-  };
 }
 
 /**
@@ -946,17 +840,6 @@ export function readRowBox(
   if (type !== 'Point' && type !== 'Circle' && out.every((value) => value === 0)) return read;
   read.row = true;
   return read;
-}
-
-/** The box of an extent */
-function boxOfExtent({ minX, minY, maxX, maxY }: Extent): BoundingBoxCoords {
-  return {
-    topLeft: [minX, maxY],
-    topRight: [maxX, maxY],
-    bottomRight: [maxX, minY],
-    bottomLeft: [minX, minY],
-    center: [(minX + maxX) / 2, (minY + maxY) / 2],
-  };
 }
 
 /** The layer of every row group and of every part of the deltas the rows are read from */

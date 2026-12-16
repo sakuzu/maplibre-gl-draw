@@ -23,6 +23,7 @@
  * @internal
  */
 
+import type { RowGeometryAt } from '../../store/built-in/drawn-rows.js';
 import type { TransformOperation } from '../../store/types.js';
 import { movedFeatures } from './drawn-inverse.js';
 
@@ -112,7 +113,43 @@ export function extremePositions(coordinates: unknown): Float64Array | null {
     for (let i = 0; i < value.length; i++) visit(value[i]);
   };
   visit(coordinates);
-  if (count === 0) return null;
+  return count === 0 ? null : positionsOfSides(sides);
+}
+
+/**
+ * The extreme positions of the geometry of a row, from the positions of its row (null for a row
+ * of no position): read from the rows, without a feature made
+ *
+ * @internal
+ */
+export function extremeRowPositions({ reader, at }: RowGeometryAt): Float64Array | null {
+  const first = reader.vertexStart(at);
+  const end = reader.depth === 0 ? first + 1 : reader.vertexStart(at + 1);
+  return extremesOfRun(reader.coords, reader.stride, first, end);
+}
+
+/**
+ * The extreme positions of positions one after the other, `stride` numbers each, from the
+ * position `first` up to `end` (null for none): of the positions of a row, or of the extreme
+ * positions of several features, the extreme positions of all of them
+ *
+ * @internal
+ */
+export function extremesOfRun(
+  coords: ArrayLike<number>,
+  stride: number,
+  first: number,
+  end: number,
+): Float64Array | null {
+  if (end <= first) return null;
+  const sides: Sides = new Float64Array(4 * SIDE);
+  startSides(sides, coords[first * stride], coords[first * stride + 1]);
+  for (let v = first + 1; v < end; v++) take(sides, coords[v * stride], coords[v * stride + 1]);
+  return positionsOfSides(sides);
+}
+
+/** The positions at the ends of the sides found, each once */
+function positionsOfSides(sides: Sides): Float64Array {
   const out: number[] = [];
   for (let side = 0; side < 4; side++) {
     for (const end of [1, 3]) {

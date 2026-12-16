@@ -28,7 +28,10 @@
  * center moved by the operation of that sketch on the CPU (`movedFrameBoxes`): the instances of its
  * group are made again whenever that sketch changes, as its rows are told written then. The boxes
  * moved on the CPU (the frame of all of the features selected, the boxes of the sets framed in a
- * color) move their corners with the built-in computation (`movedCorners`).
+ * color) move their corners with the built-in computation (`movedCorners`); the frame of all of
+ * them under operations that do not turn moves the extreme positions of the rows along its sides
+ * (`bulk-selection-sides.ts`). The frame of each row keeps the corners of its box: its instance
+ * holds one box, and the extreme positions of every row selected would be read for it.
  *
  * A row written whose byte waits for its chunk built again (`table-written-rows.ts`) still names
  * its set, so that the GPU draws it from the shape its chunk holds, moved by the set, while its
