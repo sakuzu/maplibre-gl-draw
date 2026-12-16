@@ -485,7 +485,7 @@ describe('the box of several features turned, read again in one frame', () => {
     expect(four.wholeOf(another)).toEqual(framesStacked([rotation(20)], another).wholeOf(another));
   });
 
-  it('is read again for another frame of the operations', () => {
+  it('is the box of the operations of its own frame: a frame of other operations gives another box', () => {
     const all = [area, image, circle];
     const first = framesStacked([rotation(20)], all).wholeOf(all);
     const next = framesStacked([rotation(25)], all).wholeOf(all);

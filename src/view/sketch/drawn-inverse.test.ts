@@ -198,9 +198,11 @@ describe('a move or a rotation undone by its opposite alone', () => {
       counterclockwiseDegrees: degrees,
     });
     expect(landing(rotation([139.15, 35.15], 20), 139, 35, 0.32)).toBeLessThan(1e-11);
-    expect(landing(rotation([1.5, 1.5], 90), 0, 0, 3)).toBeLessThan(1e-7);
+    expect(landing(rotation([1.5, 1.5], 90), 0, 0, 3)).toBeLessThan(3e-8);
+    // The frames drawn lie about where the move goes to
     const north: TransformOperation = { kind: 'translate', from: [139, 10], to: [139, 35] };
-    expect(landing(north, 135, 5, 10)).toBeLessThan(1e-5);
+    expect(landing(north, 134, 30, 10)).toBeLessThan(3e-7);
+    expect(landing(north, 138.5, 34.5, 1)).toBeLessThan(1e-9);
   });
 
   it('writes a scaling back as the inverse does', () => {

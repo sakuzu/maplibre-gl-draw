@@ -284,9 +284,11 @@ export function inversePositions(
  * that does not keep its shape, by its opposite operation alone, without the corrections of
  * `inversePositions`: one computation, no step read about each position. The opposite turns the
  * earth-centred positions back by the transpose of the matrix that turned them, so what is left is
- * only the height dropped at height 0 between the two: below 1e-11 degrees for a rotation of 20
- * degrees over a third of a degree, 1e-8 for 90 degrees over 3 degrees, 1e-5 for a move of 25
- * degrees north over 10 degrees, far below the bend of the straight sides of a box moved by them.
+ * only the height dropped at height 0 between the two, which grows with the size of the positions,
+ * not with the length of the operation: below 1e-11 degrees for a rotation of 20 degrees over a
+ * third of a degree, 3e-8 for 90 degrees over 3 degrees, and, about where a move of 25 degrees
+ * north goes to, 3e-7 over 10 degrees and 1e-9 over 1 degree, far below the bend of the straight
+ * sides of a box moved by them.
  * A scaling, which the opposite does not take back so, is written back by `inversePositions`
  *
  * @param positions - Longitudes and latitudes, one pair after the other
