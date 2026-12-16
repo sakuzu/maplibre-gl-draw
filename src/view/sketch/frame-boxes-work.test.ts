@@ -3,9 +3,11 @@
 
 /**
  * The work of one move of a drag of a few features selected, by the number of their vertices: the
- * frames of the features a set of motion moves are the corners and the center of the box of the
- * document moved, five positions a feature, and no feature is made as drawn for them, so 1,000
- * areas of 100 vertices make as many objects and move as many positions in a move as 1,000 points
+ * frames of the features a set of motion moves are the extreme positions of the feature the
+ * document holds moved (its westmost, eastmost, southmost and northmost positions, the two ends of
+ * a side where several are extreme; one for a point), read once, and no feature is made as drawn
+ * for them, so 1,000 areas of 100 vertices make as many objects in a move as 1,000 points, and
+ * move no more than five positions a feature, as the corners and the center of their boxes were
  *
  * Before the change it holds, the selection made each feature as drawn with all of its vertices
  * moved at each frame of the drag, for the frame and the handles of each.
@@ -120,8 +122,9 @@ describe(`${WORK_SCENES.dragFrame}: a move of a drag of 1,000 areas of 100 verti
     const points = await moveWork('points');
     const areas = await moveWork('areas');
     expect(areas.objects, 'objects made in a move').toBe(points.objects);
-    expect(areas.moved, 'positions moved in a move').toBe(points.moved);
-    // The frames are moved, five positions a feature, with a few for the box of all of them
-    expect(points.moved).toBeLessThanOrEqual(5 * COUNT + 20);
+    // The frames are moved, a few positions a feature whatever its vertices (one for a point), with
+    // a few for the box of all of them
+    expect(areas.moved, 'positions moved in a move').toBeLessThanOrEqual(5 * COUNT + 20);
+    expect(points.moved, 'positions moved in a move').toBeLessThanOrEqual(COUNT + 20);
   }, 60_000);
 });

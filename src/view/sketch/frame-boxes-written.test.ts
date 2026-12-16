@@ -16,9 +16,9 @@
  *   several features holds an image a rotation, or a scaling under a rotation, moves toward the
  *   equator, where it is larger than its box was on the ground.
  * - The frame of an area whose positions do not reach the corners of its box (a diamond) is the
- *   level box around the corners of its box moved, a little wider than the box written under a
- *   scaling: the limit accepted by user decision 18 of the design of the drawing of many features
- *   moved, measured here so that it stays as small as accepted.
+ *   level box around its extreme positions moved, the box written (user decision 20 of the design
+ *   of the drawing of many features moved, which withdrew the limit of decision 18: the corners of
+ *   its box moved, a little wider than the box written).
  */
 
 import { describe, expect, it } from 'vitest';
@@ -413,10 +413,10 @@ describe('the frame of a circle scaled far to the north', () => {
 });
 
 describe('the frame of an area whose positions do not reach the corners of its box', () => {
-  // User decision 18: under a move that does not turn, the frame of an area or a line is the level
-  // box around the corners of its box moved, which is a little wider than the box written for a
-  // shape with no position at the corners of its box. Accepted (8.1 of the design) for about 1.6
-  // pixels with a shape of 0.3 degrees scaled by 2 at zoom 8 on the flat map; held under 2 pixels
+  // User decision 20: under a move that does not turn, the frame of an area or a line is the level
+  // box around its extreme positions moved. The corners of the box of a diamond moved (decision 18,
+  // withdrawn) gave a frame about 1.6 pixels wider than the box written for a shape of 0.3 degrees
+  // scaled by 2 at zoom 8 on the flat map
   const ZOOM = 8;
   const DIAMOND = areaOf('diamond', [
     [140.35, 35.5],
@@ -433,14 +433,12 @@ describe('the frame of an area whose positions do not reach the corners of its b
     sizeFactor: 2,
   };
 
-  it('lies within 2 pixels of the box written, and holds it', () => {
+  it('is the box written', () => {
     const frame = edgesOf(framesUnder(RESIZE, [DIAMOND]).boxOf(DIAMOND), ZOOM);
     const after = edgesOf(computeBoundingBox(written(DIAMOND, RESIZE)), ZOOM);
-    const gaps = frame.map((edge, i) => Math.abs(edge - after[i]));
-    for (const gap of gaps) expect(gap).toBeLessThan(2);
-    // Not the box written: the gap of decision 18 is measured, not left out
-    expect(Math.max(...gaps)).toBeGreaterThan(0.5);
-    expect(holds(frame, after)).toBe(true);
+    frame.forEach((edge, i) => {
+      expect(Math.abs(edge - after[i]), `edge ${i}`).toBeLessThan(1e-6);
+    });
   });
 });
 
