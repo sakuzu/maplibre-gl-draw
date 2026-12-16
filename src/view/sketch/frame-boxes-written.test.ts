@@ -9,8 +9,9 @@
  * - Under a corner resize whose factor of the size differs from those along the axes, the box of
  *   several features holds the frame of each, those of a circle and an image (which keep their
  *   shape, scaled by `sizeFactor`) too, and is the box written.
+ * - Under a rotation stacked over that resize, the box of several features, turned, holds them.
  * - An image moved far to the north is framed by the box of the image written: its size in degrees
- *   follows its latitude, as it is drawn.
+ *   follows its latitude, as it is drawn. So is a circle scaled far to the north.
  * - The frame of an area whose positions do not reach the corners of its box (a diamond) is the
  *   level box around the corners of its box moved, a little wider than the box written under a
  *   scaling: the limit accepted by user decision 18 of the design of the drawing of many features
@@ -257,6 +258,27 @@ describe('the frame of an image moved far to the north', () => {
       }
     });
   }
+});
+
+describe('the frame of a circle scaled far to the north', () => {
+  // The box of a circle is as wide in degrees as its radius is at its latitude: scaled from 35 to
+  // about 56 degrees north, its radius doubled, its corners lie about 38 pixels at zoom 6 from those
+  // of its box where it was with its corners moved
+  const ZOOM = 6;
+  const RESIZE: TransformOperation = {
+    kind: 'scale',
+    center: [139, 10],
+    eastFactor: 1,
+    northFactor: 2,
+    sizeFactor: 2,
+  };
+
+  it('is the box of the circle written, made from its position and its radius moved', () => {
+    const circle = circleOf('circle', [139, 35], 50_000);
+    const frame = framesUnder(RESIZE, [circle]).boxOf(circle);
+    const after = computeBoundingBox(written(circle, RESIZE));
+    expect(cornersApart(frame, after, ZOOM)).toBeLessThan(1);
+  });
 });
 
 describe('the frame of an area whose positions do not reach the corners of its box', () => {

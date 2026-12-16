@@ -6,15 +6,19 @@
  * keep their shape (circles: a scaling moves them by `sizeFactor` along both axes, in place of the
  * factors along the east and the north): the rows that keep their shape are moved apart from the
  * others, so that the box holds them where they are drawn, and is the box written once the scaling
- * is written, within a pixel.
+ * is written, within a pixel. So are they when a row is followed into the set of a resize (written
+ * by the write of a sketch under it), and under a rotation stacked over the scaling, where the box
+ * turned is taken around the rows moved up to the scaling.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
-import { drawPropertyKey } from '../../shared/properties.js';
-import type { TransformOperation } from '../../store/types.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DRAW_PROPERTY_PREFIX, drawPropertyKey } from '../../shared/properties.js';
+import type { Feature, TransformOperation } from '../../store/types.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';
 import { movedPositions } from '../sketch/drawn-inverse.js';
-import type { BoundingBoxCoords } from './selection-ui/index.js';
+import { BulkFramesRenderer } from './bulk-frames.js';
+import type { SelectedRows } from './bulk-selection.js';
+import { type BoundingBoxCoords, computeBoundingBox } from './selection-ui/index.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -114,6 +118,51 @@ describe('the box of many features scaled by a sketch of a set', () => {
     during.forEach((edge, i) => {
       expect(Math.abs(edge - after[i]), `edge ${i}`).toBeLessThan(1);
     });
+  }, 60_000);
+
+  it('holds a circle the write of an earlier sketch writes where it is drawn: the row followed keeps its shape', async () => {
+    const instance = createCountedInstance({ defaultMode: 'select' });
+    instances.push(instance);
+    const { draw, engine } = instance;
+    draw.options.update({ snapping: { enabled: false } });
+    const made = draw.features.createMany([...gridPoints(1_025), ...CIRCLES] as never) ?? [];
+    const ids = made.map((feature) => (feature as { id: string }).id);
+    settle(instance);
+    const frames = vi.spyOn(BulkFramesRenderer.prototype, 'drawGroups');
+    draw.selection.set('feature', ids);
+    settle(instance);
+    const renderer = frames.mock.contexts.at(-1) as { selection: SelectedRows } | undefined;
+    frames.mockRestore();
+    if (!renderer) throw new Error('the frames of the selection are not drawn');
+    // A drag of the select mode let go of, its write going on, and a resize started over it: the
+    // first holds set 1, the second set 2
+    const first = `${DRAW_PROPERTY_PREFIX}first`;
+    const second = `${DRAW_PROPERTY_PREFIX}second`;
+    const translation = { from: [0, 0] as [number, number], to: [0.1, 0] as [number, number] };
+    engine.sketches.put({
+      id: first,
+      edit: { kind: 'transform', target: ids, operation: { kind: 'translate', ...translation } },
+    });
+    settle(instance);
+    engine.sketches.markBeingWritten(first);
+    engine.sketches.put({
+      id: second,
+      edit: { kind: 'transform', target: ids, operation: { kind: 'scale', ...SCALING } },
+    });
+    settle(instance);
+    expect(engine.sketches.motionSets.holderOf(2)).toBe(second);
+    // The first write writes a circle: its row leaves set 1 for set 2, and is followed, not the
+    // selection read again; in set 2 it keeps its shape
+    const circle = ids[ids.length - 2];
+    const { readings, followed } = renderer.selection;
+    await draw.features.translate([circle], translation);
+    settle(instance);
+    expect(renderer.selection.followed, 'rows followed').toBeGreaterThan(followed);
+    expect(renderer.selection.readings, 'readings').toBe(readings);
+    const whole = edgesOf(engine.customLayer.getManySelection()?.bbox);
+    const shown = edgesOf(computeBoundingBox(draw.rendered.get(circle) as unknown as Feature));
+    // The circle is the feature farthest to the east: the box ends where it is drawn
+    expect(Math.abs(whole[2] - shown[2]), 'east').toBeLessThan(1);
   }, 60_000);
 
   // A rotation stacked over the scaling while the scaling is written (the rotate handle grabbed
