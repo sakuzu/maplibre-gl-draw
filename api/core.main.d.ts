@@ -2860,7 +2860,9 @@ export interface VertexRef {
  * move moves it from there, so the feature does not jump. This holds for the sketches of the
  * select mode and of extensions alike, whichever added the earlier one: a drag started on features
  * still being written, or a sketch an extension adds over a part written apart from a drag
- * (`DragResource.remove` with `write`), moves them from where they are drawn.
+ * (`DragResource.remove` with `write`), moves them from where they are drawn. Whether a move
+ * is stacked is decided when it is first added: added again with its ID, it keeps that, so a
+ * move added before the earlier one was marked is removed and added again to be stacked on it.
  *
  * A sketch costs nothing per feature: its features are named by a set of IDs or by layers, and
  * the move by its values, so a sketch of 100,000 features makes no array nor object per feature.
@@ -3066,15 +3068,21 @@ export interface DragResource {
      * - When something of the drag is left, the features and the vertices taken out are written
      *   where the drag shows them, as an operation of their own (a number other than the
      *   `operationId` of the drag). Until that write has arrived, a sketch of the select mode
-     *   marked as being written draws them there, and a sketch added over them afterwards moves
-     *   them from there (see {@link SketchesCollection}). The drag goes on with the others, and its
-     *   write leaves them as they are.
+     *   marked as being written draws them there, and a move (`transform`) added over them
+     *   afterwards moves them from there (see {@link SketchesCollection}); a placement of one of the
+     *   vertices added afterwards replaces it. The drag goes on with the others, and its write
+     *   leaves them as they are.
      * - When nothing of the drag would be left, nothing is taken out: the drag ends as when it is let
      *   go of. All of it is written as the operation of the drag, `drag.ended` says
      *   `cancelled: false`, and `drag.written` follows once the write is over. A drag of a handle is
      *   always ended so: its feature is all it changes.
      *
      * A drag that shows nothing yet (no move of the pointer) has nothing to write of them.
+     *
+     * Called from a listener of an event of the drag, the write starts, and for all of a drag
+     * `drag.ended` is told, once that event has reached every listener: `draw.waitForWrites()`
+     * called in the same listener does not wait for it, and `features.get` gives what was there
+     * before. Wait for the change of its operation, or for `drag.written`.
      *
      * @param target - The features, as IDs or a set of IDs, or vertices of one feature
      * @param options - `write`: write them where the drag shows them first (false when left out)

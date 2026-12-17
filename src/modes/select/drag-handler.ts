@@ -595,8 +595,9 @@ export class SelectModeDragHandler {
    * Tells an event of a drag to its listeners: one told while another is being told (a listener
    * took features out of the drag, or gave it up) waits until that one has reached every listener,
    * so that every listener gets the events in the order they were told, and the last it gets is
-   * the drag as it is now. A write waiting behind them (`#afterTelling`) that throws does not keep
-   * the rest from being told: the first it throws is thrown once they all are
+   * the drag as it is now. A write waiting behind them (`#afterTelling`) that throws is logged, as
+   * the emitter logs a listener that throws, and does not keep the rest from being told: it was
+   * asked for by a listener, and its error is not one of the input being handled
    */
   #tell<K extends 'drag.started' | 'drag.changed' | 'drag.ended' | 'drag.written'>(
     context: Pick<EngineModeContext, 'eventEmitter'>,
@@ -610,21 +611,19 @@ export class SelectModeDragHandler {
       return;
     }
     this.#telling = true;
-    let thrown: { readonly error: unknown } | null = null;
     try {
       emitter.emit(name, payload);
       for (let next = this.#waiting.shift(); next; next = this.#waiting.shift()) {
         try {
           next();
         } catch (error) {
-          thrown ??= { error };
+          console.error('Error in a drag ended or taken out from an event listener:', error);
         }
       }
     } finally {
       this.#telling = false;
       this.#waiting.length = 0;
     }
-    if (thrown) throw thrown.error;
   }
 
   /**
@@ -1035,8 +1034,8 @@ export class SelectModeDragHandler {
    * Ends a drag shown with a sketch, let go of or given up: what it showed is cleared first (its
    * sketch is marked as being written when it is written, and goes otherwise), drag.ended tells
    * it (when drag.started told it), it is written when it was let go of, and its part is told the
-   * end last, whatever throws. Ended from a listener of an event of the drag, it is written, and
-   * its part told the end, once the events told before have reached every listener
+   * end last, whatever throws. Ended from a listener of an event of the drag, it is written (when
+   * it writes), and its part told the end, once the events told before have reached every listener
    */
   #stop(running: RunningDrag, released: boolean, event?: DragNormalizedEvent): void {
     this.#running = null;
@@ -1044,7 +1043,7 @@ export class SelectModeDragHandler {
     const shown = running.part.shown();
     const writes = released && shown.edit !== null;
     let finish = (): void => {
-      running.part.finish?.(event);
+      this.#afterTelling(() => running.part.finish?.(event));
     };
     try {
       this.#clear(running.context, { id: running.sketchId, writes });
@@ -1056,13 +1055,12 @@ export class SelectModeDragHandler {
         });
       }
       if (writes) {
-        const finishAfter = finish;
         finish = () => {};
         this.#afterTelling(() => {
           try {
             this.#write(running, event);
           } finally {
-            finishAfter();
+            running.part.finish?.(event);
           }
         });
       } else if (released && running.announced) this.#tellWritten(running);
