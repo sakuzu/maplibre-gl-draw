@@ -5,9 +5,10 @@
  * The work of one move of a drag, and of one frame of a scaling, of a few features selected, by the
  * number of their vertices: the frames of the features a set of motion moves are the vertices of
  * the hull of the feature the document holds that can be extreme, moved (the hull built once; at
- * each move three positions for the lean of the operations and the candidates, one or two a side
- * for a round shape; one for a point), and no feature is made as drawn for them, so 1,000 areas of
- * 100 vertices make as many objects in a move as 1,000 points, and move some ten positions an area
+ * each move fifteen positions for the lean of the operations, at the middle and the corners of the
+ * box of the hull, and the candidates, one or two a side for a round shape; one for a point), and
+ * no feature is made as drawn for them, so 1,000 areas of 100 vertices make as many objects in a
+ * move as 1,000 points, and move some twenty positions an area
  *
  * Before the change it holds, the selection made each feature as drawn with all of its vertices
  * moved at each frame of the drag, for the frame and the handles of each.
@@ -158,11 +159,12 @@ async function scaleWork(kind: 'points' | 'areas') {
 }
 
 /**
- * The positions a frame moves for 1,000 areas of 100 vertices: for each, three for the lean of the
- * operation at the middle of its hull and the vertices that can be extreme, one or two a side for
- * a round shape, so some ten; and one for each point. Far below the 100 vertices of each area
+ * The positions a frame moves for 1,000 areas of 100 vertices: for each, fifteen for the lean of
+ * the operation (the middle and the four corners of the box of its hull, each with a point a step
+ * east and one a step north) and the vertices that can be extreme, one or two a side for a round
+ * shape, so some twenty; and one for each point. Far below the 100 vertices of each area
  */
-const MOVED_AN_AREA = 12;
+const MOVED_AN_AREA = 24;
 
 describe(`${WORK_SCENES.dragFrame}: a move of a drag of 1,000 areas of 100 vertices and of 1,000 points`, () => {
   it('makes as many objects for the areas as for the points, and moves a few positions an area', async () => {

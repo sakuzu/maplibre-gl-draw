@@ -15,6 +15,13 @@
  * A round shape of many positions, whose candidates are thinned, is inside the box written at
  * most by the height of the arc between two of them: under a pixel at the zoom where the shape
  * fills the screen.
+ *
+ * A short drag of a shape as large as a country, of thousands of positions with capes and bays, or
+ * of one 90 degrees wide, leaves its frame on the box written: the range of directions the
+ * candidates are taken in follows how unevenly the move leans the shape, next to nothing for a
+ * short drag, and a vertex extreme over a wide turn (a cape) is never thinned out. A feature split
+ * at the ±180 degree meridian keeps its frame from -180 to 180 during the drag, as its box before
+ * and after, and one held past 180 degrees keeps those longitudes.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -203,4 +210,151 @@ describe('the frame of a round area of 4,096 positions, its candidates thinned',
       });
     });
   }
+});
+
+/** A random number from 0 to 1, the same for a seed */
+function randomOf(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/**
+ * An outline of positions with capes and bays filling a box of longitudes and latitudes: an
+ * ellipse whose radius wanders at random
+ */
+function country(box: readonly [number, number, number, number], count: number, seed: number) {
+  const random = randomOf(seed);
+  const [x0, y0, x1, y1] = box;
+  let radius = 0.9;
+  return Array.from({ length: count }, (_, k): Point => {
+    radius = Math.max(0.6, Math.min(1, radius + (random() - 0.5) * 0.04));
+    const angle = (k / count) * 2 * Math.PI;
+    return [
+      (x0 + x1) / 2 + ((x1 - x0) / 2) * radius * Math.cos(angle),
+      (y0 + y1) / 2 + ((y1 - y0) / 2) * radius * Math.sin(angle),
+    ];
+  });
+}
+
+/** An outline round on the ground whose radius wanders, with three capes a quarter out */
+function capes([x, y]: Point, radius: number, count: number, seed: number): Point[] {
+  const random = randomOf(seed);
+  const shortening = Math.cos((y * Math.PI) / 180);
+  const at = new Set(Array.from({ length: 3 }, () => Math.floor(random() * count)));
+  let wander = 1;
+  return Array.from({ length: count }, (_, k): Point => {
+    wander = Math.max(0.5, Math.min(1.3, wander + (random() - 0.5) * 0.05));
+    const out = radius * wander * (at.has(k) ? 1.25 : 1);
+    const angle = (k / count) * 2 * Math.PI;
+    return [x + (out * Math.cos(angle)) / shortening, y + out * Math.sin(angle)];
+  });
+}
+
+describe('the frame of a shape as large as a country dragged a little', () => {
+  const scenes: readonly [string, Point[], TransformOperation][] = [
+    [
+      'of 3,000 positions over 30 to 170 degrees east and 42 to 78 north, 0.01 degree east',
+      country([30, 42, 170, 78], 3_000, 1),
+      { kind: 'translate', from: [100, 60], to: [100.01, 60] },
+    ],
+    [
+      'of 3,000 positions over 73 to 12 degrees west and 60 to 83.5 north, 0.01 degree east',
+      country([-73, 60, -12, 83.5], 3_000, 2),
+      { kind: 'translate', from: [-40, 72], to: [-39.99, 72] },
+    ],
+    [
+      'of 4,000 positions with three capes, 92 degrees wide, 0.01 degree north-east',
+      capes([20, 65], 15, 4_000, 5),
+      { kind: 'translate', from: [20, 65], to: [20.01, 65.01] },
+    ],
+  ];
+  for (const [name, positions, operation] of scenes) {
+    it(`is within a pixel of the box written where it fills the screen, ${name}`, () => {
+      const area = areaOf('country', positions);
+      expectWritten(area, operation, fillingZoom(area, operation));
+    });
+  }
+});
+
+/** The longitudes of a box, west and east */
+function longitudesOf(box: BoundingBoxCoords | null): number[] {
+  if (!box) throw new Error('no box');
+  return [box.bottomLeft[0], box.topRight[0]];
+}
+
+describe('the frame of a feature whose longitudes reach or pass the ±180 degree meridian', () => {
+  const drag: TransformOperation = { kind: 'translate', from: [-100, 40], to: [-99.99, 40] };
+  /** The frame of a feature during the drag */
+  const frameOf = (feature: Feature) =>
+    createFrameBoxes({
+      sketches: {
+        empty: false,
+        drawnEditOf: (id) => (id === feature.id ? { transform: drag } : null),
+      },
+      fieldsOf: builtInFields,
+      isFeatureLocked: () => false,
+      featureOf: (id) => (id === feature.id ? feature : undefined),
+    })([feature]).boxOf(feature);
+
+  it('is the box written for parts split at the meridian, from -180 to 180', () => {
+    const square = (x0: number, y0: number, x1: number, y1: number): Point[] => [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+      [x0, y0],
+    ];
+    const parts = [
+      square(-125, 25, -66, 49),
+      square(-168, 54, -140, 71),
+      square(172, 51, 180, 53),
+      square(-180, 51, -170, 53),
+    ];
+    const feature = {
+      ...areaOf('split', [[0, 0]]),
+      type: 'MultiPolygon',
+      geometry: { type: 'MultiPolygon', coordinates: parts.map((ring) => [ring]) },
+    } as unknown as Feature;
+    const flat = parts.flat();
+    const at = movedFeatures(
+      drag,
+      Float64Array.from(flat.flat()),
+      Int32Array.of(0, flat.length),
+      null,
+    );
+    let k = 0;
+    const coordinates = parts.map((ring) => [
+      ring.map(() => {
+        k++;
+        return [at[2 * k - 2], at[2 * k - 1]];
+      }),
+    ]);
+    const after = computeBoundingBox({
+      ...feature,
+      geometry: { type: 'MultiPolygon', coordinates },
+    } as Feature);
+    expect(longitudesOf(computeBoundingBox(feature))).toEqual([-180, 180]);
+    const during = longitudesOf(frameOf(feature));
+    longitudesOf(after).forEach((edge, i) => {
+      expect(during[i], `edge ${i}`).toBeCloseTo(edge, 9);
+    });
+  });
+
+  it('is the box written for an area held past 180 degrees, its longitudes kept', () => {
+    const area = areaOf('past', [
+      [179.5, 10],
+      [180.5, 10],
+      [180.5, 11],
+      [179.5, 11],
+    ]);
+    const after = longitudesOf(computeBoundingBox(written(area, drag)));
+    const during = longitudesOf(frameOf(area));
+    expect(after[1]).toBeGreaterThan(180);
+    after.forEach((edge, i) => {
+      expect(during[i], `edge ${i}`).toBeCloseTo(edge, 9);
+    });
+  });
 });

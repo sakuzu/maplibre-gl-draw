@@ -29,8 +29,8 @@
  * the operations of a sketch, not for each feature), the frame of an area, a line or a point is
  * the level box around the vertices of the convex hull of its positions that can be extreme after
  * the move, moved (`convex-hull.ts`: the hull built once for the object of the feature, the
- * candidates chosen at each move by the lean of the operations at the middle of the hull, some
- * four to ten a feature): the box written after it is level, where the corners of its box moved
+ * candidates chosen at each move by the lean of the operations at the middle and the corners of
+ * the box of the hull, some four to ten a feature for a drag): the box written after it is level, where the corners of its box moved
  * lean and bend a little on the globe, and swing outward from a shape with no position at the
  * corners of its box (a diamond, a triangle); and the positions extreme before the move are not
  * always those extreme after it (the far end of a side nearly level, under a scaling far from its
@@ -39,7 +39,7 @@
  * around their frames, as the box written after them is that of the boxes written (a feature that
  * keeps its shape is scaled by `sizeFactor`, not by the factors along the axes, so it does not lie
  * where the box of all of them moved would put it). That is the box of the hull of their hulls,
- * the lean read at the middle of each, which holds where the operations lean the shapes apart.
+ * the lean read on each, which holds where the operations lean the shapes apart.
  * When one of them turns, the box of several
  * features the same sketches move is the box of their boxes under the move, its corners and its
  * center moved as theirs are: a quad that leans as they turn, which holds them all as they turn

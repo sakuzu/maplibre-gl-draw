@@ -12,27 +12,36 @@
  * scaling far from its center, a move near a pole or a long move north or south leans the axes
  * against the meridians, so that the far end of a side nearly level (a top 0.1 m off level, a
  * rounded side) becomes the extreme one. The hull is built once for a feature (when a sketch is
- * put, not at each move), in the Web Mercator plane of the frames drawn, its longitudes kept
- * continuous within it (each the nearest to the first). At each move:
+ * put, not at each move), in the Web Mercator plane of the frames drawn, its longitudes as the
+ * document holds them, as the box written takes them (a feature split at the ±180 degree meridian
+ * keeps its box from -180 to 180). At each move:
  *
- * - The lean of the operations at the middle of the hull is read by moving that middle and two
- *   points a step east and north of it with the built-in computation: a local linear map, which
- *   gives the directions of the plane in which the longitude and the latitude after the move grow
- * - For each of the west, the east, the south and the north, the vertices extreme in the
- *   directions within a margin of that direction are the candidates (the directions of the edges
- *   of the hull are read once, so that the candidates are found by a search). The map is not
- *   linear across the hull: the frames of the east and the north the operations are computed in
- *   turn against the meridians by the longitudes the hull spans times the sine of its latitude,
- *   before the move and after it. The margin is half of those turns, and `LEAST_MARGIN`
- * - A side has at most `MOST_A_SIDE` candidates: past that (a round shape of many positions, a
- *   side of many positions in a line), they are thinned evenly, the two ends kept, so that the
- *   frame can fall inside the box written by the height of the arc between two of them
+ * - The lean of the operations is read at the middle of the box of the hull and at its four
+ *   corners, by moving each and two points a step east and north of it with the built-in
+ *   computation: a local linear map at each, which gives the directions of the plane in which the
+ *   longitude and the latitude after the move grow
+ * - For each of the west, the east, the south and the north, the directions of that side at the
+ *   five places span a range (as wide as the move leans the hull unevenly: next to nothing for a
+ *   short drag, wide for a long move near a pole), and `LEAST_MARGIN` either way for what the
+ *   linear maps do not hold. The vertices extreme in the directions of the range are the
+ *   candidates (the directions of the edges of the hull are read once, so that they are found by a
+ *   search)
+ * - A side has at most `MOST_A_SIDE` candidates: past that (a round shape of many positions under
+ *   a range of some degrees, a straight side of many positions), the vertices extreme at the two
+ *   ends of the range are taken, and the others spread evenly round the hull between them, counted
+ *   by the turn of the directions and by the length along the edges (`Hull.along`). For a round
+ *   shape, they are the vertices extreme in directions split evenly, so the frame can fall inside
+ *   the box written by its diameter times one minus the cosine of half a step; a vertex extreme
+ *   over a turn wider than a step (a cape, a corner) is always taken, once, the others spread over
+ *   what is left; and the positions of a straight side, which holds no turn but which a long move
+ *   bends out, are spread along it
  * - The candidates are moved with the built-in computation, those of all the hulls of one stack
  *   in one computation, and the frame is the level box around them
  *
  * A hull of at most `ALL_VERTICES` vertices moves all of them, without the lean read: its frame is
- * the box written. The work of a move is then three positions for the lean and the candidates, some
- * four to ten for a hull, whatever the number of the positions of the feature.
+ * the box written. The work of a move is then the fifteen positions of the lean and the
+ * candidates, some four to ten for a hull of a short drag, whatever the number of the positions of
+ * the feature.
  *
  * @internal
  */
@@ -43,18 +52,31 @@ import { movedFeatures } from './drawn-inverse.js';
 
 const DEGREE = Math.PI / 180;
 /**
- * The least margin of the directions within which the vertices are candidates for a side, either
- * way, in radians: for what the turn of the frames across the hull does not hold (a scaling, whose
- * map is not linear far from its center)
+ * The margin either way of the range of directions within which the vertices are candidates for a
+ * side, in radians: for what the local linear maps do not hold between the places they are read at
  */
 const LEAST_MARGIN = DEGREE;
 /** The most candidates of a side */
 export const MOST_A_SIDE = 16;
-/** The most vertices of a hull moved all, without the lean read */
-const ALL_VERTICES = 8;
+/** The places the lean is read at: the middle of the box of a hull and its four corners */
+const LEAN_PLACES = 5;
+/**
+ * The positions moved to read the lean of a hull: a place, a step east of it and a step north
+ *
+ * @internal
+ */
+export const LEAN_POSITIONS = 3 * LEAN_PLACES;
+/**
+ * The most vertices of a hull moved all, without the lean read: no more than the lean and one
+ * candidate a side would move
+ */
+const ALL_VERTICES = LEAN_POSITIONS + 4;
 /** The step east and north the lean is read by, in degrees (of latitude) */
 const STEP = 1e-6;
-/** The latitude past which the Web Mercator plane is taken at it */
+/**
+ * The latitude past which the height in the Web Mercator plane grows as it grows there (the plane
+ * of the frames is not drawn so far north; the heights stay apart and finite to the pole)
+ */
 const LEAST_LATITUDE = 89;
 const TURN = 2 * Math.PI;
 
@@ -73,15 +95,18 @@ export interface Hull {
    * Web Mercator plane, rising from the first, within a turn of it
    */
   readonly normals: Float64Array;
-  /** The middle of its box */
-  readonly middle: readonly [number, number];
+  /**
+   * How far round the hull each vertex begins, counted by the turn of the outward direction (the
+   * length round the hull to a whole turn) and by the length of its edges, from the first: the
+   * vertex `i` holds from `along[i]` over the turn of its directions, then its edge to the next
+   * (the vertices are spread so by direction and by length, a corner by the turn it holds and the
+   * positions along a straight side by their places on it)
+   */
+  readonly along: Float64Array;
+  /** The length round the hull, in the Web Mercator plane */
+  readonly round: number;
   /** Its box, `[minX, minY, maxX, maxY]` */
   readonly box: readonly [number, number, number, number];
-}
-
-/** The longitude nearest to `expected` a whole number of turns from `lon` */
-function nearest(lon: number, expected: number): number {
-  return lon + 360 * Math.round((expected - lon) / 360);
 }
 
 /** Whether a value of the coordinates of a feature is one position (its first value a number) */
@@ -91,7 +116,7 @@ function isPosition(value: unknown): value is readonly number[] {
 
 /**
  * The hull of the positions of a feature, from its coordinates as the document holds them (null
- * for coordinates of no position): its longitudes kept continuous within it
+ * for coordinates of no position)
  *
  * @internal
  */
@@ -99,20 +124,19 @@ export function hullOfCoordinates(coordinates: unknown): Hull | null {
   const out: number[] = [];
   const visit = (value: unknown): void => {
     if (isPosition(value)) {
-      const lon = value[0];
-      out.push(out.length === 0 ? lon : nearest(lon, out[0]), value[1]);
+      out.push(value[0], value[1]);
       return;
     }
     if (!Array.isArray(value)) return;
     for (let i = 0; i < value.length; i++) visit(value[i]);
   };
   visit(coordinates);
-  return hullOfPoints(out, out.length / 2, true);
+  return hullOfPoints(out, out.length / 2);
 }
 
 /**
  * The hull of the positions of a row, read from its row without a feature made (null for a row of
- * no position): its longitudes kept continuous within it
+ * no position)
  *
  * @internal
  */
@@ -125,7 +149,7 @@ export function hullOfRow({ reader, at }: RowGeometryAt): Hull | null {
     points[(v - first) * 2] = coords[v * stride];
     points[(v - first) * 2 + 1] = coords[v * stride + 1];
   }
-  return hullOfPoints(points, end - first, true);
+  return hullOfPoints(points, end - first);
 }
 
 /** Twice the signed area of the triangle of three points of `xy` (above 0: counterclockwise) */
@@ -136,33 +160,45 @@ function cross(xy: ArrayLike<number>, a: number, b: number, c: number): number {
   );
 }
 
+/** The height of the latitude `LEAST_LATITUDE` and how it grows there, per degree of latitude */
+const TOP = Math.log(Math.tan(Math.PI / 4 + (LEAST_LATITUDE * DEGREE) / 2)) / DEGREE;
+const TOP_SLOPE = 1 / Math.cos(LEAST_LATITUDE * DEGREE);
+
 /**
- * The height in the Web Mercator plane of a latitude, in degrees (as the longitudes; within 89
- * degrees of latitude)
+ * The height in the Web Mercator plane of a latitude, in degrees (as the longitudes); past 89
+ * degrees of latitude, growing on as it grows there, so that two latitudes never have one height
  *
  * @internal
  */
 export function mercatorOf(lat: number): number {
-  const at = Math.max(-LEAST_LATITUDE, Math.min(LEAST_LATITUDE, lat)) * DEGREE;
-  return Math.log(Math.tan(Math.PI / 4 + at / 2)) / DEGREE;
+  if (Math.abs(lat) > LEAST_LATITUDE) {
+    return Math.sign(lat) * (TOP + (Math.abs(lat) - LEAST_LATITUDE) * TOP_SLOPE);
+  }
+  return Math.log(Math.tan(Math.PI / 4 + (lat * DEGREE) / 2)) / DEGREE;
 }
 
 /**
- * The latitude of a height in the Web Mercator plane, in degrees
+ * The latitude of a height in the Web Mercator plane, in degrees (that of `mercatorOf`)
  *
  * @internal
  */
 export function latitudeOf(height: number): number {
+  if (Math.abs(height) > TOP) {
+    return Math.sign(height) * (LEAST_LATITUDE + (Math.abs(height) - TOP) / TOP_SLOPE);
+  }
   return Math.atan(Math.sinh(height * DEGREE)) / DEGREE;
 }
 
+/** How the height in the plane of `mercatorOf` grows with the latitude, at a latitude */
+function slopeAt(lat: number): number {
+  return 1 / Math.cos(Math.min(LEAST_LATITUDE, Math.abs(lat)) * DEGREE);
+}
+
 /**
- * The hull of positions, longitude and latitude one after the other (null for none): the
- * vertices of their convex hull in the Web Mercator plane, counterclockwise, the positions along
- * its edges kept (a side along which a long move bends outward). `continuous`: the longitudes are
- * taken each the nearest to the first (those of the positions of one feature); else as they are
- * (those of several rows, which the boxes read hold as they are). `from`, when given, receives the
- * index of the position of each vertex, in order
+ * The hull of positions, longitude and latitude one after the other, the longitudes as they are
+ * (null for none): the vertices of their convex hull in the Web Mercator plane, counterclockwise,
+ * the positions along its edges kept (a side along which a long move bends outward). `from`, when
+ * given, receives the index of the position of each vertex, in order
  *
  * The plane is that of the frames drawn, whose angles are those of the ground: the directions in
  * which a move leans the axes vary little across the hull, where they would vary with the cosine
@@ -170,23 +206,17 @@ export function latitudeOf(height: number): number {
  *
  * @internal
  */
-export function hullOfPoints(
-  xy: ArrayLike<number>,
-  count: number,
-  continuous = false,
-  from?: number[],
-): Hull | null {
+export function hullOfPoints(xy: ArrayLike<number>, count: number, from?: number[]): Hull | null {
   if (count === 0) return null;
-  const at = (i: number): number => (continuous ? nearest(xy[2 * i], xy[0]) : xy[2 * i]);
   const order = new Uint32Array(count);
   for (let i = 0; i < count; i++) order[i] = i;
-  order.sort((a, b) => at(a) - at(b) || xy[2 * a + 1] - xy[2 * b + 1]);
-  // The positions in order, each once, longitudes continuous, and in the plane
+  order.sort((a, b) => xy[2 * a] - xy[2 * b] || xy[2 * a + 1] - xy[2 * b + 1]);
+  // The positions in order, each once, and in the plane (two latitudes never at one height)
   const sorted = new Float64Array(count * 2);
   const plane = new Float64Array(count * 2);
   let n = 0;
   for (let k = 0; k < count; k++) {
-    const x = at(order[k]);
+    const x = xy[2 * order[k]];
     const y = xy[2 * order[k] + 1];
     if (n > 0 && sorted[2 * n - 2] === x && sorted[2 * n - 1] === y) continue;
     order[n] = order[k];
@@ -229,27 +259,53 @@ export function hullOfPoints(
     const j = (i + 1) % vertices;
     const dx = plane[2 * chain[j]] - plane[2 * chain[i]];
     const dy = plane[2 * chain[j] + 1] - plane[2 * chain[i] + 1];
-    // Outward of an edge of a counterclockwise ring: the edge turned clockwise
-    let angle = Math.atan2(-dx, dy);
-    if (i > 0) while (angle < normals[i - 1]) angle += TURN;
-    normals[i] = angle;
+    // Outward of an edge of a counterclockwise ring: the edge turned clockwise. Each edge turns
+    // left from the one before by up to a half turn (a whole one along a line and back), never
+    // right: a turn read as almost a whole one is one a little right of a straight on, by rounding
+    const angle = Math.atan2(-dx, dy);
+    if (i === 0) {
+      normals[i] = angle;
+      continue;
+    }
+    const turn = (((angle - normals[i - 1]) % TURN) + TURN) % TURN;
+    normals[i] = normals[i - 1] + (turn > 1.5 * Math.PI ? 0 : turn);
   }
-  return {
-    points,
-    count: vertices,
-    normals,
-    middle: [(minX + maxX) / 2, (minY + maxY) / 2],
-    box: [minX, minY, maxX, maxY],
-  };
+  const along = new Float64Array(vertices);
+  let round = 0;
+  for (let i = 0; i < vertices; i++) {
+    const j = (i + 1) % vertices;
+    round += Math.hypot(
+      plane[2 * chain[j]] - plane[2 * chain[i]],
+      plane[2 * chain[j] + 1] - plane[2 * chain[i] + 1],
+    );
+  }
+  for (let i = 1; i < vertices; i++) {
+    along[i] =
+      along[i - 1] +
+      (round * (normals[i - 1] - lowOf(normals, i - 1))) / TURN +
+      Math.hypot(
+        plane[2 * chain[i]] - plane[2 * chain[i - 1]],
+        plane[2 * chain[i] + 1] - plane[2 * chain[i - 1] + 1],
+      );
+  }
+  return { points, count: vertices, normals, along, round, box: [minX, minY, maxX, maxY] };
+}
+
+/** The direction from which the vertex `i` of a hull is extreme (the normal of the edge before) */
+function lowOf(normals: Float64Array, i: number): number {
+  return i > 0 ? normals[i - 1] : normals[normals.length - 1] - TURN;
+}
+
+/** A direction a whole number of turns away, within the turn that ends at the last normal */
+function withinTurn(hull: Hull, angle: number): number {
+  return angle - TURN * Math.ceil((angle - hull.normals[hull.count - 1]) / TURN);
 }
 
 /** The vertex of a hull extreme in a direction (an angle in the Web Mercator plane) */
 function vertexAt(hull: Hull, angle: number): number {
   const { normals, count } = hull;
-  const last = normals[count - 1];
-  // Within the turn that ends at the last normal: the vertex `i` is extreme from the normal of the
-  // edge before it to that of its edge
-  const t = angle - TURN * Math.ceil((angle - last) / TURN);
+  // The vertex `i` is extreme from the normal of the edge before it to that of its edge
+  const t = withinTurn(hull, angle);
   let low = 0;
   let high = count - 1;
   while (low < high) {
@@ -260,26 +316,96 @@ function vertexAt(hull: Hull, angle: number): number {
   return low;
 }
 
+/** How far round a hull (`Hull.along`) its vertex extreme in a direction is, at that direction */
+function alongAt(hull: Hull, angle: number): number {
+  const i = vertexAt(hull, angle);
+  const t = withinTurn(hull, angle);
+  return hull.along[i] + (hull.round * (t - lowOf(hull.normals, i))) / TURN;
+}
+
+/** Where round a hull (`Hull.along`) the turn of the directions of its vertex `i` ends */
+function turnEndOf(hull: Hull, i: number): number {
+  return hull.along[i] + (hull.round * (hull.normals[i] - lowOf(hull.normals, i))) / TURN;
+}
+
+/** Where round a hull the vertex after `i` begins (twice its length after the last) */
+function nextOf(hull: Hull, i: number): number {
+  return i + 1 < hull.count ? hull.along[i + 1] : 2 * hull.round;
+}
+
 /**
- * Puts into `out` the vertices of a hull extreme in the directions within a margin of an angle,
- * thinned evenly to `MOST_A_SIDE` (the vertices whose directions span the whole turn when the
- * angle is not finite)
+ * The vertex of a hull nearest to a place round it (`Hull.along`; a place past twice its length is
+ * as far round again), and where round it, as far round, that vertex stops being the nearest: the
+ * middle of the edge after it
  */
-function candidatesAt(hull: Hull, angle: number, margin: number, out: number[]): void {
-  const { count } = hull;
-  let first = 0;
-  let run = count;
-  if (Number.isFinite(angle) && margin < Math.PI / 2) {
-    first = vertexAt(hull, angle - margin);
-    const end = vertexAt(hull, angle + margin);
-    run = ((end - first + count) % count) + 1;
+function vertexAlong(hull: Hull, place: number): [number, number] {
+  const { along, count } = hull;
+  const twice = 2 * hull.round;
+  const base = twice * Math.floor(place / twice);
+  const u = place - base;
+  // The last vertex that begins at it or before
+  let low = 0;
+  let high = count - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (along[mid] <= u) low = mid;
+    else high = mid - 1;
   }
+  // Within the turn of its directions, or along the nearer half of its edge
+  const half = (turnEndOf(hull, low) + nextOf(hull, low)) / 2;
+  if (u <= half) return [low, base + half];
+  const next = (low + 1) % count;
+  const after = (turnEndOf(hull, next) + nextOf(hull, next)) / 2;
+  return [next, base + after + (next === 0 ? twice : 0)];
+}
+
+/** Where round a hull its vertex `i` begins to be the nearest: the middle of the edge before it */
+function startOf(hull: Hull, i: number): number {
+  if (i > 0) return (turnEndOf(hull, i - 1) + hull.along[i]) / 2;
+  const last = hull.count - 1;
+  return (turnEndOf(hull, last) + 2 * hull.round) / 2 - 2 * hull.round;
+}
+
+/**
+ * Puts into `out` the vertices of a hull extreme in the directions from `low` to `high` (angles,
+ * `high` above `low`; the whole turn when they are a turn or more apart). Past `MOST_A_SIDE`, the
+ * vertices extreme at the two ends and the others spread evenly round the hull between them, by the
+ * turn of the directions and by the length along the edges (`Hull.along`): the vertex extreme in
+ * each of directions split evenly for a round shape, and positions spread evenly along a straight
+ * side, which a long move bends out. A vertex that holds a wide turn (a corner, a cape) is taken
+ * once, and the rest are spread over what is left
+ */
+function candidatesAt(hull: Hull, low: number, high: number, out: number[]): void {
+  const { count } = hull;
+  const twice = 2 * hull.round;
+  const whole = high - low >= TURN;
+  const first = vertexAt(hull, low);
+  const last = whole ? first : vertexAt(hull, high);
+  const run = whole ? count : ((last - first + count) % count) + 1;
   if (run <= MOST_A_SIDE) {
     for (let k = 0; k < run; k++) out.push((first + k) % count);
     return;
   }
-  for (let k = 0; k < MOST_A_SIDE; k++) {
-    out.push((first + Math.round((k * (run - 1)) / (MOST_A_SIDE - 1))) % count);
+  const from = alongAt(hull, low);
+  let to = whole ? from + twice : alongAt(hull, high);
+  if (to < from) to += twice;
+  out.push(first);
+  if (!whole) out.push(last);
+  // From where the first stops being the nearest to where the last begins to be, as far round
+  let at = vertexAlong(hull, from)[1];
+  const end = to - (to - twice * Math.floor(to / twice) - startOf(hull, last));
+  let left = MOST_A_SIDE - (whole ? 1 : 2);
+  let previous = first;
+  for (let tries = 0; left > 0 && tries < 2 * MOST_A_SIDE; tries++) {
+    const next = at + (end - at) / (left + 1);
+    if (!(next < end)) break;
+    const [vertex, past] = vertexAlong(hull, next);
+    if (vertex !== previous && vertex !== last) {
+      out.push(vertex);
+      left--;
+    }
+    previous = vertex;
+    at = Math.max(next, past);
   }
 }
 
@@ -295,52 +421,77 @@ function movedThrough(
   return moved;
 }
 
-/** The middle of a hull and the points a step east and a step north of it (south near the pole) */
+/** The places the lean of a hull is read at: the middle of its box and its four corners */
+function leanPlaces(hull: Hull): number[] {
+  const [minX, minY, maxX, maxY] = hull.box;
+  const x = (minX + maxX) / 2;
+  const y = (minY + maxY) / 2;
+  return [x, y, minX, minY, maxX, minY, maxX, maxY, minX, maxY];
+}
+
+/** The step north a lean is read by at a latitude (south in the north, away from the pole) */
+function northOf(lat: number): number {
+  return lat > 0 ? -STEP : STEP;
+}
+
+/** Puts the places of the lean of a hull and the points a step east and north of each in `out` */
 function leanPoints(hull: Hull, out: Float64Array, at: number): void {
-  const [x, y] = hull.middle;
-  const north = y > 0 ? -STEP : STEP;
-  out[at] = x;
-  out[at + 1] = y;
-  out[at + 2] = x + STEP;
-  out[at + 3] = y;
-  out[at + 4] = x;
-  out[at + 5] = y + north;
+  const places = leanPlaces(hull);
+  for (let p = 0; p < LEAN_PLACES; p++) {
+    const x = places[2 * p];
+    const y = places[2 * p + 1];
+    const k = at + 6 * p;
+    out[k] = x;
+    out[k + 1] = y;
+    out[k + 2] = x + STEP;
+    out[k + 3] = y;
+    out[k + 4] = x;
+    out[k + 5] = y + northOf(y);
+  }
+}
+
+/** `angle` a whole number of turns away, within a half turn of `about` */
+function near(angle: number, about: number): number {
+  return angle - TURN * Math.round((angle - about) / TURN);
 }
 
 /**
- * The candidates of a hull under a local linear map read from its middle and the two points by
- * it moved (`lean` from `at`): the vertices that can be extreme west, east, south and north after
- * the move, each once, in the order of the hull
+ * The candidates of a hull under the local linear maps read at the places of its lean and the
+ * points by them moved (`lean` from `at`): the vertices that can be extreme west, east, south and
+ * north after the move, each once, in the order of the hull
  */
 function candidatesOf(hull: Hull, lean: Float64Array, at: number): number[] {
-  const north = hull.middle[1] > 0 ? -STEP : STEP;
-  const [x0, y0, x1, y1, x2, y2] = lean.subarray(at, at + 6);
-  // How the longitude and the latitude after the move grow east and north in the Web Mercator
-  // plane (a step north there is the step of latitude over its cosine)
-  const cosine = Math.cos((Math.min(LEAST_LATITUDE, Math.abs(hull.middle[1])) * Math.PI) / 180);
-  const lonEast = (x1 - x0) / STEP;
-  const lonNorth = ((x2 - x0) * cosine) / north;
-  const latEast = (y1 - y0) / STEP;
-  const latNorth = ((y2 - y0) * cosine) / north;
-  const east = Math.atan2(lonNorth, lonEast);
-  const up = Math.atan2(latNorth, latEast);
-  // The turn of the frames of east and north across the hull, before and after the move
-  const [minX, minY, maxX, maxY] = hull.box;
-  const wide = maxX - minX;
-  const tall = mercatorOf(maxY) - mercatorOf(minY);
-  const sineOf = (low: number, high: number) =>
-    Math.max(Math.abs(Math.sin(low * DEGREE)), Math.abs(Math.sin(high * DEGREE)));
-  const before = wide * DEGREE * sineOf(minY, maxY);
-  const wideAfter = Math.abs(lonEast) * wide + Math.abs(lonNorth) * tall;
-  const tallAfter = Math.abs(latEast) * wide + Math.abs(latNorth) * tall;
-  const after = wideAfter * DEGREE * sineOf(y0 - tallAfter / 2, y0 + tallAfter / 2);
-  // Half of it either way from the middle, and the least margin
-  const margin = LEAST_MARGIN + (before + after) / 2;
+  const places = leanPlaces(hull);
+  // The directions of the plane in which the longitude and the latitude after the move grow, at
+  // each place (a step north in the plane is the step of latitude times the slope of the height)
+  const east: number[] = [];
+  const up: number[] = [];
+  for (let p = 0; p < LEAN_PLACES; p++) {
+    const lat = places[2 * p + 1];
+    const across = northOf(lat) * slopeAt(lat);
+    const [x0, y0, x1, y1, x2, y2] = lean.subarray(at + 6 * p, at + 6 * p + 6);
+    const lonEast = (x1 - x0) / STEP;
+    const lonNorth = (x2 - x0) / across;
+    const latEast = (y1 - y0) / STEP;
+    const latNorth = (y2 - y0) / across;
+    east.push(Math.atan2(lonNorth, lonEast));
+    up.push(Math.atan2(latNorth, latEast));
+  }
   const out: number[] = [];
-  candidatesAt(hull, east, margin, out);
-  candidatesAt(hull, east + Math.PI, margin, out);
-  candidatesAt(hull, up, margin, out);
-  candidatesAt(hull, up + Math.PI, margin, out);
+  for (const directions of [east, up]) {
+    // The range of the directions at the places, about that at the middle
+    let low = directions[0];
+    let high = directions[0];
+    for (let p = 1; p < LEAN_PLACES; p++) {
+      const angle = near(directions[p], directions[0]);
+      low = Math.min(low, angle);
+      high = Math.max(high, angle);
+    }
+    low -= LEAST_MARGIN;
+    high += LEAST_MARGIN;
+    candidatesAt(hull, low, high, out);
+    candidatesAt(hull, low + Math.PI, high + Math.PI, out);
+  }
   out.sort((a, b) => a - b);
   let n = 0;
   for (let i = 0; i < out.length; i++) if (i === 0 || out[i] !== out[i - 1]) out[n++] = out[i];
@@ -370,12 +521,12 @@ export function hullFrames(
   hulls.forEach((hull, i) => {
     if (hull.count > ALL_VERTICES) leaned.push(i);
   });
-  let lean: Float64Array = new Float64Array(leaned.length * 6);
+  let lean: Float64Array = new Float64Array(leaned.length * 2 * LEAN_POSITIONS);
   if (leaned.length > 0) {
     leaned.forEach((i, k) => {
-      leanPoints(hulls[i], lean, k * 6);
+      leanPoints(hulls[i], lean, k * 2 * LEAN_POSITIONS);
     });
-    const starts = Int32Array.from({ length: leaned.length + 1 }, (_, k) => k * 3);
+    const starts = Int32Array.from({ length: leaned.length + 1 }, (_, k) => k * LEAN_POSITIONS);
     const keepsOf = keeps ? Uint8Array.from(leaned, (i) => keeps[i]) : null;
     lean = movedThrough(chain, lean, starts, keepsOf);
   }
@@ -384,7 +535,8 @@ export function hullFrames(
   const chosen: (number[] | null)[] = [];
   let k = 0;
   hulls.forEach((hull, i) => {
-    const each = hull.count > ALL_VERTICES ? candidatesOf(hull, lean, 6 * k++) : null;
+    const each =
+      hull.count > ALL_VERTICES ? candidatesOf(hull, lean, 2 * LEAN_POSITIONS * k++) : null;
     chosen.push(each);
     starts[i + 1] = starts[i] + (each ? each.length : hull.count);
   });

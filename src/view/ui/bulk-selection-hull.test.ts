@@ -9,7 +9,9 @@
  * the vertices of the hull of the rows that can be extreme, moved, and is the box written once the
  * move is written, within a pixel of the map plane at the zoom of the scene, inward and outward.
  * Kept to the rows along the sides before the move, it fell inside the box written by 2 to 16
- * pixels. The box of the only area of the selection is so too.
+ * pixels. The box of the only area of the selection is so too, and so is the box of a selection
+ * whose top row is a line along a parallel, whose middle a long move north bends out (its box has no
+ * height, and its positions are read).
  *
  * The hull holds while the box of the set is the one it was read with and no row joined the set:
  * otherwise the corners of the box of the set are moved, as before the hull.
@@ -185,6 +187,34 @@ describe('the box of many features whose two top rows differ by 1e-6 degree', ()
       expectWithinPixel(during[1], after[1], 'areas');
     }, 60_000);
   }
+});
+
+/**
+ * A line of 17 positions along 37 degrees north from 8 to 12 degrees east at the top, a point at
+ * each end of the box 4 degrees south, a small square in the middle, and 1,025 points about
+ * `[10, 35]`: the box of the line has no height
+ */
+function lineAtTop() {
+  const line = Array.from({ length: 17 }, (_, i) => [8 + (4 * i) / 16, 37]);
+  return [
+    { type: 'LineString', geometry: { type: 'LineString', coordinates: line } },
+    pointAt(8, 33),
+    pointAt(12, 33),
+    squareAt(9.9, 34.9, 0.2),
+    ...gridPoints(1_025).map(({ geometry }) => {
+      const [px, py] = geometry.coordinates;
+      return pointAt(10 + px * 0.2, 35 + py * 0.2);
+    }),
+  ];
+}
+
+describe('the box of many features whose top row is a line along a parallel', () => {
+  it('is the box written of a line of 4 degrees moved from 35 to 50 degrees north at zoom 7', async () => {
+    // Its middle, bent north by the move, is read with its positions
+    const operation: TransformOperation = { kind: 'translate', from: [10, 35], to: [10, 50] };
+    const { during, after } = await boxesOf(lineAtTop(), operation, 7);
+    expectWithinPixel(during[0], after[0], 'all');
+  }, 60_000);
 });
 
 describe('the box of the only area of many features', () => {

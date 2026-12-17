@@ -4,14 +4,22 @@
 /**
  * The convex hull of the positions of a feature and its frames under moves that do not turn: the
  * hull keeps the positions along its edges and leaves the positions inside out, counterclockwise,
- * its longitudes continuous within a feature; a hull of a few vertices moves them all, and one of
- * many moves three positions for the lean and at most sixteen candidates a side, its frame never
- * outside the box of all of its positions moved
+ * its longitudes as the document holds them (as the box written takes them); its directions turn
+ * once round, also past 89 degrees of latitude; a hull of a few vertices moves them all, and one of
+ * many moves the positions of the lean and at most sixteen candidates a side, its frame never
+ * outside the box of all of its positions moved. A short drag of a selection spread over the world
+ * keeps its frame on the box written.
  */
 
 import { describe, expect, it, vi } from 'vitest';
 import type { TransformOperation } from '../../store/types.js';
-import { hullFrames, hullOfCoordinates, hullOfPoints, MOST_A_SIDE } from './convex-hull.js';
+import {
+  hullFrames,
+  hullOfCoordinates,
+  hullOfPoints,
+  LEAN_POSITIONS,
+  MOST_A_SIDE,
+} from './convex-hull.js';
 import { movedFeatures } from './drawn-inverse.js';
 
 /** The positions the built-in computation has moved */
@@ -51,7 +59,7 @@ describe('the hull of positions', () => {
     // A square with a position in the middle of each side, one inside, and a corner twice
     const xy = [0, 0, 1, 0, 2, 0, 2, 1, 2, 2, 1, 2, 0, 2, 0, 1, 1, 1, 0, 0];
     const from: number[] = [];
-    const hull = hullOfPoints(xy, xy.length / 2, false, from);
+    const hull = hullOfPoints(xy, xy.length / 2, from);
     if (!hull) throw new Error('no hull');
     expect(hull.count).toBe(8);
     const ring = pairs(hull.points);
@@ -71,22 +79,65 @@ describe('the hull of positions', () => {
     expect(two?.count).toBe(2);
   });
 
-  it('keeps the longitudes of a feature continuous across the ±180 degree meridian', () => {
-    const hull = hullOfCoordinates([
+  it('takes the longitudes of a feature as the document holds them, as its box written does', () => {
+    // Split at the ±180 degree meridian: from -180 to 180, as its box
+    const split = hullOfCoordinates([
+      [
+        [
+          [172, 51],
+          [180, 51],
+          [180, 53],
+          [172, 53],
+          [172, 51],
+        ],
+      ],
+      [
+        [
+          [-180, 51],
+          [-170, 51],
+          [-170, 53],
+          [-180, 53],
+          [-180, 51],
+        ],
+      ],
+    ]);
+    expect(split?.box).toEqual([-180, 51, 180, 53]);
+    // Held past 180 degrees: kept so
+    const past = hullOfCoordinates([
       [
         [179.5, 10],
-        [-179.5, 10],
-        [-179.5, 11],
+        [180.5, 10],
+        [180.5, 11],
         [179.5, 11],
         [179.5, 10],
       ],
     ]);
+    expect(past?.box).toEqual([179.5, 10, 180.5, 11]);
+  });
+
+  it('turns its directions once round, also for positions past 89 degrees of latitude', () => {
+    // A band from 86 to 89.8 degrees: the positions of one longitude past 89 degrees apart
+    const band = polarBand();
+    const hull = hullOfPoints(band.flat(), band.length);
     if (!hull) throw new Error('no hull');
-    const xs = pairs(hull.points).map(([x]) => x);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(1, 9);
-    expect(Math.max(...xs)).toBeCloseTo(180.5, 9);
+    const { normals, count } = hull;
+    for (let i = 1; i < count; i++) expect(normals[i]).toBeGreaterThanOrEqual(normals[i - 1]);
+    expect(normals[count - 1] - normals[0]).toBeLessThan(2 * Math.PI);
   });
 });
+
+/**
+ * A band from 86 to 89.8 degrees of latitude and from -60 to 60 of longitude, of 120 positions:
+ * those of one longitude past 89 degrees share a height of the Web Mercator plane, as it is clamped
+ */
+function polarBand(): number[][] {
+  const band: number[][] = [];
+  for (let k = 0; k < 40; k++) band.push([-60 + k * 3, 86]);
+  for (let k = 0; k < 20; k++) band.push([60, 86 + k * 0.19]);
+  for (let k = 0; k < 40; k++) band.push([60 - k * 3, 89.8]);
+  for (let k = 0; k < 20; k++) band.push([-60, 89.8 - k * 0.19]);
+  return band;
+}
 
 /** The box of positions moved, `[minX, minY, maxX, maxY]` */
 function writtenBox(operation: TransformOperation, xy: readonly number[]): number[] {
@@ -115,7 +166,7 @@ describe('the frames of hulls under a move that does not turn', () => {
     expect([...frame]).toEqual(writtenBox(SCALING, xy));
   });
 
-  it('move three positions and at most sixteen a side for a hull of many, never outside the box of all moved', () => {
+  it('move the positions of the lean and at most sixteen a side for a hull of many, never outside the box of all moved', () => {
     const xy = Array.from({ length: 4_096 }, (_, k) => {
       const angle = (k / 4_096) * 2 * Math.PI;
       return [13 + 1.5 * Math.cos(angle), 43 + 1.5 * Math.sin(angle)];
@@ -124,7 +175,7 @@ describe('the frames of hulls under a move that does not turn', () => {
     if (!hull) throw new Error('no hull');
     positionsMoved.count = 0;
     const frame = hullFrames([SCALING], [hull], null);
-    expect(positionsMoved.count).toBeLessThanOrEqual(3 + 4 * MOST_A_SIDE);
+    expect(positionsMoved.count).toBeLessThanOrEqual(LEAN_POSITIONS + 4 * MOST_A_SIDE);
     const all = writtenBox(SCALING, xy);
     expect(frame[0]).toBeGreaterThanOrEqual(all[0]);
     expect(frame[1]).toBeGreaterThanOrEqual(all[1]);
@@ -152,4 +203,76 @@ describe('the frames of hulls under a move that does not turn', () => {
     const xs = kept.filter((_, i) => i % 2 === 0);
     expect(frames[6]).toBe(Math.max(...xs));
   });
+});
+
+/** A height in the Web Mercator plane, in worlds */
+function worldHeightOf(lat: number): number {
+  return Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI);
+}
+
+/**
+ * How far the frame of the hull of positions moved is outside the box written, by edge (west,
+ * south, east, north; below 0 inside), in pixels of the map plane at the zoom where that box fills
+ * 1,000 pixels
+ */
+function outwardOf(operation: TransformOperation, xy: readonly number[]): number[] {
+  const hull = hullOfPoints(xy, xy.length / 2);
+  if (!hull) throw new Error('no hull');
+  const frame = hullFrames([operation], [hull], null);
+  const all = writtenBox(operation, xy);
+  const width = (all[2] - all[0]) / 360;
+  const height = worldHeightOf(all[3]) - worldHeightOf(all[1]);
+  const pixels = 1_000 / Math.max(width, height);
+  return [
+    ((all[0] - frame[0]) / 360) * pixels,
+    (worldHeightOf(all[1]) - worldHeightOf(frame[1])) * pixels,
+    ((frame[2] - all[2]) / 360) * pixels,
+    (worldHeightOf(frame[3]) - worldHeightOf(all[3])) * pixels,
+  ];
+}
+
+/** A random number from 0 to 1, the same for a seed */
+function randomOf(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+describe('the frames of hulls of a large extent', () => {
+  it('are the box written for a band past 89 degrees of latitude dragged a little and 3 degrees south', () => {
+    const band = polarBand().flat();
+    for (const to of [
+      [0.001, 86],
+      [0, 83],
+    ]) {
+      const operation: TransformOperation = {
+        kind: 'translate',
+        from: [0, 86],
+        to: [to[0], to[1]],
+      };
+      outwardOf(operation, band).forEach((gap, k) => {
+        expect(Math.abs(gap), `to ${to}, edge ${k}`).toBeLessThan(1);
+      });
+    }
+  });
+
+  for (const seed of [2, 4]) {
+    it(`are the box written for 20,000 positions over the world in 400 clusters dragged by 0.01 degree, seed ${seed}`, () => {
+      const random = randomOf(seed);
+      const clusters = Array.from({ length: 400 }, () => [
+        -170 + random() * 340,
+        -55 + random() * 130,
+      ]);
+      const xy = Array.from({ length: 20_000 }, () => {
+        const [x, y] = clusters[Math.floor(random() * clusters.length)];
+        return [x + (random() - 0.5) * 2, Math.max(-84, Math.min(84, y + (random() - 0.5) * 2))];
+      }).flat();
+      const drag: TransformOperation = { kind: 'translate', from: [0, 0], to: [0.01, 0] };
+      outwardOf(drag, xy).forEach((gap, k) => {
+        expect(Math.abs(gap), `edge ${k}`).toBeLessThan(1);
+      });
+    });
+  }
 });

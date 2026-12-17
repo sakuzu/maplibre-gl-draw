@@ -9,9 +9,10 @@
  * positions that can be extreme after the move, moved (`sketch/convex-hull.ts`). The hull is that
  * of the corners of the boxes of the rows, built when the rows are read for a sketch put (their
  * boxes are read there): the corners of the boxes are no positions of a diamond, a triangle or most
- * real shapes, so the rows at the vertices of that hull whose boxes are larger than
- * `1 / SMALL_PARTS` of the box of the set (their corners can lie more than a pixel off their
- * positions where the set fills a screen of that many pixels) have their positions read from their
+ * real shapes, so the rows at the vertices of that hull whose boxes are longer in one direction
+ * than `1 / SMALL_PARTS` of the box of the set (their corners can lie more than a pixel off their
+ * positions where the set fills a screen of that many pixels; a line along a parallel or a
+ * meridian, of a box with no height or width, among them) have their positions read from their
  * rows, as the document holds them, and the vertices of the hull of their positions put in place of
  * their corners; the hull is made again until no such row is at its vertices. A row that keeps its
  * shape is moved otherwise, by `sizeFactor`, and is not taken; a row whose box is not that of its
@@ -180,19 +181,22 @@ export class HullRows {
       xy.push(x1, y0, x0, y1);
       rowsAt.push(at, at);
     }
-    /** Whether the positions of a row at a vertex are read in place of its corners */
+    /**
+     * Whether the positions of a row at a vertex are read in place of its corners: its box long in
+     * one direction at least (a line along a parallel, whose middle a long move north bends out,
+     * has a box of no height)
+     */
     const large = (at: number): boolean => {
       if (!(kinds[at] & POSITIONS)) return false;
       const e = at * ENTRY;
       const [x0, y0, x1, y1] = [rows[e + 1], rows[e + 2], rows[e + 3], rows[e + 4]];
-      if (x0 === x1 || y0 === y1) return false;
       return Math.max(x1 - x0, mercatorOf(y1) - mercatorOf(y0)) > small;
     };
     let points = xy;
     let from = rowsAt;
     for (let round = 0; round < MOST_ROUNDS; round++) {
       const vertices: number[] = [];
-      const hull = hullOfPoints(points, points.length / 2, false, vertices);
+      const hull = hullOfPoints(points, points.length / 2, vertices);
       if (!hull) return null;
       // The large rows at its vertices: their positions in place of their corners
       const read = new Set<number>();
