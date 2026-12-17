@@ -11,7 +11,8 @@
  * Kept to the rows along the sides before the move, it fell inside the box written by 2 to 16
  * pixels. The box of the only area of the selection is so too, and so is the box of a selection
  * whose top row is a line along a parallel, whose middle a long move north bends out (its box has no
- * height, and its positions are read).
+ * height, and its positions are read). An area as large as a country is framed by its simplified
+ * outline, moved whole, as the box of all and the box of the only area.
  *
  * The hull holds while the box of the set is the one it was read with and no row joined the set:
  * otherwise the corners of the box of the set are moved, as before the hull.
@@ -229,6 +230,73 @@ describe('the box of the only area of many features', () => {
     const { during, after } = await boxesOf(onlyDiamond([13, 43], 1.5), operation, 5);
     expectWithinPixel(during[1], after[1], 'the area');
     expectWithinPixel(during[0], after[0], 'all');
+  }, 60_000);
+});
+
+/** A random number from 0 to 1, the same for a seed */
+function randomOf(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/**
+ * A ring of positions with capes and bays filling a box of longitudes and latitudes, closed: an
+ * ellipse whose radius wanders at random
+ */
+function countryRing(box: readonly [number, number, number, number], count: number, seed: number) {
+  const random = randomOf(seed);
+  const [x0, y0, x1, y1] = box;
+  let radius = 0.9;
+  const ring = Array.from({ length: count }, (_, k): Point => {
+    radius = Math.max(0.6, Math.min(1, radius + (random() - 0.5) * 0.04));
+    const angle = (k / count) * 2 * Math.PI;
+    return [
+      (x0 + x1) / 2 + ((x1 - x0) / 2) * radius * Math.cos(angle),
+      (y0 + y1) / 2 + ((y1 - y0) / 2) * radius * Math.sin(angle),
+    ];
+  });
+  return [...ring, ring[0]];
+}
+
+/**
+ * Edges in pixels at zoom 0 scaled to the zoom where the box written (`after`, at zoom 0) fills
+ * 1,000 pixels
+ */
+function atFillingZoom(edges: number[], after: number[]): number[] {
+  const scale = 1_000 / Math.max(after[2] - after[0], after[3] - after[1]);
+  return edges.map((edge) => edge * scale);
+}
+
+describe('the box of many features with a row as large as a country', () => {
+  it('is the box written of an area of Russia’s size resized by 1.5 about its south-east corner, with 1,025 points in it', async () => {
+    // The area is framed by its simplified outline, moved whole; it is the only area too
+    const ring = countryRing([30, 42, 170, 78], 3_000, 3);
+    const xs = ring.map((position) => position[0]);
+    const ys = ring.map((position) => position[1]);
+    const operation: TransformOperation = {
+      kind: 'scale',
+      center: [Math.max(...xs), Math.min(...ys)],
+      eastFactor: 1.5,
+      northFactor: 1.5,
+      sizeFactor: 1.5,
+    };
+    const features = [
+      { type: 'Polygon', geometry: { type: 'Polygon', coordinates: [ring] } },
+      ...gridPoints(1_025).map(({ geometry }) => {
+        const [px, py] = geometry.coordinates;
+        return pointAt(100 + px * 10, 60 + py * 5);
+      }),
+    ];
+    const { during, after } = await boxesOf(features, operation, 0);
+    expectWithinPixel(atFillingZoom(during[0], after[0]), atFillingZoom(after[0], after[0]), 'all');
+    expectWithinPixel(
+      atFillingZoom(during[1], after[1]),
+      atFillingZoom(after[1], after[1]),
+      'area',
+    );
   }, 60_000);
 });
 

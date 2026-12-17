@@ -21,9 +21,9 @@
  * operations that do not turn (moves and scalings alone), the box of the rows of a set that do not
  * keep their shape is widened instead by the vertices of their hull that can be extreme, moved
  * (`bulk-selection-hull.ts`): the hull of the corners of their boxes, built as the rows are read,
- * with the positions of the large rows at its vertices read. The
- * rows of a locked feature take no set, so the box of a selection with locked features is the box
- * of the rows moved and that of the rows that stay.
+ * with the positions of the large rows at its vertices read, and a row as large as a country moved
+ * by its simplified outline beside it. The rows of a locked feature take no set, so the box of a
+ * selection with locked features is the box of the rows moved and that of the rows that stay.
  *
  * The select mode answers the pointer from the same reading, so that what can be grabbed is what is
  * drawn. It is read again only when the selection changes, when the rows of the Store change, when the
@@ -72,8 +72,9 @@ import type { DocumentAccess, InstanceDocument } from '../../store/document-acce
 import type { Feature, Group, Layer, Selection, TransformOperation } from '../../store/types.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
-import { type Hull, hullOfRow } from '../sketch/convex-hull.js';
+import type { FrameShape } from '../sketch/convex-hull.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
+import { shapeOfRow } from '../sketch/simplified-outline.js';
 import { placedOf } from './bulk-frames-motion.js';
 import { NO_BOX, newExtent, ReadBoxes, type SetExtents, widen } from './bulk-selection-held.js';
 import { HullRows, type SetHulls } from './bulk-selection-hull.js';
@@ -678,16 +679,17 @@ function readSelectedRows(
   // no change of the document (`PlacedRows.documentChanges`), so such a reading is read again
   // whenever the rows change, as one without the rows as placed
   const holds = placed !== null && (sets.some((set) => set !== null) || !unplaced);
-  // The hull of the positions of a row, where the document holds it (as the rows as placed give a
-  // row of a set): the rows at the vertices of the hull of a set, and the only area
-  const known = new Map<number, Hull | null>();
-  const documentHull = (ref: number): Hull | null => {
+  // The hull of the positions of a row, or their simplified outline for a large row, where the
+  // document holds it (as the rows as placed give a row of a set): the rows at the vertices of the
+  // hull of a set, the large rows, and the only area
+  const known = new Map<number, FrameShape | null>();
+  const documentHull = (ref: number): FrameShape | null => {
     if (known.has(ref)) return known.get(ref) ?? null;
     const place = reader.placeOf(ref);
     const geometry = place ? reader.geometryOf(place.group, place.row) : undefined;
-    const hull = geometry ? hullOfRow(geometry) : null;
-    known.set(ref, hull);
-    return hull;
+    const shape = geometry ? shapeOfRow(geometry) : null;
+    known.set(ref, shape);
+    return shape;
   };
   const areaHull =
     holds && areaCount === 1 && firstAreaSet !== 0 && firstAreaPositions
@@ -710,7 +712,7 @@ function readSelectedRows(
         }
       : null;
   // The hull of the rows of each set, built from the boxes read, with the positions of the rows
-  // at its vertices read
+  // at its vertices and of the large rows read
   const hulls = hullRows.map((taken, set) => {
     const of = boxes?.of(set);
     if (!taken || !holds || !of) return null;

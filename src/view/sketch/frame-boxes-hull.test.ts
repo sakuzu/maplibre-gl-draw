@@ -17,11 +17,10 @@
  * fills the screen.
  *
  * A short drag of a shape as large as a country, of thousands of positions with capes and bays, or
- * of one 90 degrees wide, leaves its frame on the box written: the range of directions the
- * candidates are taken in follows how unevenly the move leans the shape, next to nothing for a
- * short drag, and a vertex extreme over a wide turn (a cape) is never thinned out. A feature split
- * at the ±180 degree meridian keeps its frame from -180 to 180 during the drag, as its box before
- * and after, and one held past 180 degrees keeps those longitudes.
+ * of one 90 degrees wide, leaves its frame on the box written (such a shape is framed by its
+ * simplified outline, `frame-boxes-large.test.ts`). A feature split at the ±180 degree meridian
+ * keeps its frame from -180 to 180 during the drag, as its box before and after, and one held past
+ * 180 degrees keeps those longitudes.
  */
 
 import { describe, expect, it } from 'vitest';

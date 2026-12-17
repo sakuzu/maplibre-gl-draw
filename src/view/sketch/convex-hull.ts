@@ -14,7 +14,9 @@
  * rounded side) becomes the extreme one. The hull is built once for a feature (when a sketch is
  * put, not at each move), in the Web Mercator plane of the frames drawn, its longitudes as the
  * document holds them, as the box written takes them (a feature split at the ±180 degree meridian
- * keeps its box from -180 to 180). At each move:
+ * keeps its box from -180 to 180). It frames a small shape, across which the lean varies little;
+ * a large one is framed by its simplified outline, moved whole (`simplified-outline.ts`,
+ * `LARGE_SIZE`). At each move:
  *
  * - The lean of the operations is read at the middle of the box of the hull and at its four
  *   corners, by moving each and two points a step east and north of it with the built-in
@@ -46,7 +48,6 @@
  * @internal
  */
 
-import type { RowGeometryAt } from '../../store/built-in/drawn-rows.js';
 import type { TransformOperation } from '../../store/types.js';
 import { movedFeatures } from './drawn-inverse.js';
 
@@ -109,47 +110,36 @@ export interface Hull {
   readonly box: readonly [number, number, number, number];
 }
 
-/** Whether a value of the coordinates of a feature is one position (its first value a number) */
-function isPosition(value: unknown): value is readonly number[] {
-  return Array.isArray(value) && typeof value[0] === 'number';
-}
-
 /**
- * The hull of the positions of a feature, from its coordinates as the document holds them (null
- * for coordinates of no position)
+ * The simplified outline of the positions of a large shape, moved whole (`simplified-outline.ts`)
  *
  * @internal
  */
-export function hullOfCoordinates(coordinates: unknown): Hull | null {
-  const out: number[] = [];
-  const visit = (value: unknown): void => {
-    if (isPosition(value)) {
-      out.push(value[0], value[1]);
-      return;
-    }
-    if (!Array.isArray(value)) return;
-    for (let i = 0; i < value.length; i++) visit(value[i]);
-  };
-  visit(coordinates);
-  return hullOfPoints(out, out.length / 2);
+export interface Outline {
+  readonly simplified: true;
+  /** Its positions, longitude and latitude one after the other, as the document holds them */
+  readonly points: Float64Array;
+  /** The number of its positions */
+  readonly count: number;
+  /** The box of the positions of the shape, `[minX, minY, maxX, maxY]` */
+  readonly box: readonly [number, number, number, number];
 }
 
 /**
- * The hull of the positions of a row, read from its row without a feature made (null for a row of
- * no position)
+ * What the frame of a shape moved without turning is made from: the hull of its positions, or
+ * the simplified outline of a large shape
  *
  * @internal
  */
-export function hullOfRow({ reader, at }: RowGeometryAt): Hull | null {
-  const first = reader.vertexStart(at);
-  const end = reader.depth === 0 ? first + 1 : reader.vertexStart(at + 1);
-  const { coords, stride } = reader;
-  const points = new Float64Array(Math.max(0, end - first) * 2);
-  for (let v = first; v < end; v++) {
-    points[(v - first) * 2] = coords[v * stride];
-    points[(v - first) * 2 + 1] = coords[v * stride + 1];
-  }
-  return hullOfPoints(points, end - first);
+export type FrameShape = Hull | Outline;
+
+/**
+ * Whether a frame shape is a simplified outline
+ *
+ * @internal
+ */
+export function isOutline(shape: FrameShape): shape is Outline {
+  return 'simplified' in shape;
 }
 
 /** Twice the signed area of the triangle of three points of `xy` (above 0: counterclockwise) */
@@ -500,31 +490,33 @@ function candidatesOf(hull: Hull, lean: Float64Array, at: number): number[] {
 }
 
 /**
- * The frames of hulls moved by operations that do not turn, one after the other: for each, the
- * level box around its vertices that can be extreme after the move, moved, as
- * `[minX, minY, maxX, maxY]` from `4 * i` (the lean read in one computation per operation for every
- * hull, and the candidates moved in one more)
+ * The frames of shapes moved by operations that do not turn, one after the other, as
+ * `[minX, minY, maxX, maxY]` from `4 * i`: for a hull, the level box around its vertices that can
+ * be extreme after the move, moved; for the simplified outline of a large shape
+ * (`simplified-outline.ts`), the level box around all of its positions moved, with no lean read.
+ * The lean of every hull is read in one computation per operation, and the candidates and the
+ * outlines are moved in one more
  *
- * @param keeps - Which hulls are of features that keep their shape (a scaling moves them by
- *   `sizeFactor`), one entry per hull, 1 for one that does; null for none
+ * @param keeps - Which shapes are of features that keep their shape (a scaling moves them by
+ *   `sizeFactor`), one entry per shape, 1 for one that does; null for none
  * @internal
  */
 export function hullFrames(
   chain: readonly TransformOperation[],
-  hulls: readonly Hull[],
+  hulls: readonly FrameShape[],
   keeps: Uint8Array | null,
 ): Float64Array {
   const boxes = new Float64Array(hulls.length * 4);
   if (hulls.length === 0) return boxes;
-  // The lean of the hulls of more vertices than are moved all
+  // The lean of the hulls of more vertices than are moved all (an outline is moved all)
   const leaned: number[] = [];
   hulls.forEach((hull, i) => {
-    if (hull.count > ALL_VERTICES) leaned.push(i);
+    if (!isOutline(hull) && hull.count > ALL_VERTICES) leaned.push(i);
   });
   let lean: Float64Array = new Float64Array(leaned.length * 2 * LEAN_POSITIONS);
   if (leaned.length > 0) {
     leaned.forEach((i, k) => {
-      leanPoints(hulls[i], lean, k * 2 * LEAN_POSITIONS);
+      leanPoints(hulls[i] as Hull, lean, k * 2 * LEAN_POSITIONS);
     });
     const starts = Int32Array.from({ length: leaned.length + 1 }, (_, k) => k * LEAN_POSITIONS);
     const keepsOf = keeps ? Uint8Array.from(leaned, (i) => keeps[i]) : null;
@@ -536,7 +528,9 @@ export function hullFrames(
   let k = 0;
   hulls.forEach((hull, i) => {
     const each =
-      hull.count > ALL_VERTICES ? candidatesOf(hull, lean, 2 * LEAN_POSITIONS * k++) : null;
+      !isOutline(hull) && hull.count > ALL_VERTICES
+        ? candidatesOf(hull, lean, 2 * LEAN_POSITIONS * k++)
+        : null;
     chosen.push(each);
     starts[i + 1] = starts[i] + (each ? each.length : hull.count);
   });

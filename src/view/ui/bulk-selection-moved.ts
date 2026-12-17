@@ -12,7 +12,7 @@
 
 import type { TransformOperation } from '../../store/types.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
-import { type Hull, hullFrames } from '../sketch/convex-hull.js';
+import { type FrameShape, hullFrames } from '../sketch/convex-hull.js';
 import { operationsTurn, scaledThrough } from '../sketch/drawn-inverse.js';
 import { movedCorners, movedFive } from './bulk-frames-motion.js';
 import type { ManySelection } from './bulk-selection.js';
@@ -32,10 +32,10 @@ export interface MovingRows {
   readonly firstAreaRef: number;
   readonly areaCount: number;
   /**
-   * The hull of the positions of the only area, when its box is that of its positions and it does
-   * not keep its shape (null otherwise)
+   * The hull of the positions of the only area, or their simplified outline for a large one, when
+   * its box is that of its positions and it does not keep its shape (null otherwise)
    */
-  readonly areaHull: Hull | null;
+  readonly areaHull: FrameShape | null;
 }
 
 /**
@@ -46,8 +46,9 @@ export interface MovingRows {
  * shape and the others are moved apart, each as the rows are (a scaling moves the first by
  * `sizeFactor`, the others by the factors along the axes), so that the box holds them all. Under
  * operations that do not turn, the box of the others is the level box around the vertices of their
- * hull that can be extreme, moved (`bulk-selection-hull.ts`), as the box written after them is;
- * and so is the box of the only area, around the vertices of the hull of its positions
+ * hull that can be extreme, moved, and around the simplified outlines of the large rows, all moved
+ * (`bulk-selection-hull.ts`), as the box written after them is; and so is the box of the only
+ * area, around the vertices of the hull of its positions or around its simplified outline
  *
  * @internal
  */
@@ -105,9 +106,9 @@ export function movedSelection(
   const onlyChain = only ? [...(unders[moving.firstAreaSet] ?? []), only] : [];
   if (only && moving.areaHull && !operationsTurn(onlyChain)) {
     // Under operations that do not turn, the level box around the vertices of its hull that can
-    // be extreme, moved, as the box written after it is
+    // be extreme, or around its simplified outline, moved, as the box written after it is
     const extent = newExtent();
-    widenByHull(extent, onlyChain, moving.areaHull);
+    widenByHull(extent, onlyChain, [moving.areaHull]);
     areaBbox = boxOfExtent(extent);
   } else if (only && value.areaBbox) {
     // Every corner moved (the box of a turned image is turned), and the center (that of a Circle
@@ -133,10 +134,19 @@ export function movedSelection(
   };
 }
 
-/** Widens an extent by the frame of a hull moved by operations that do not turn */
-function widenByHull(into: Extent, chain: readonly TransformOperation[], hull: Hull): void {
-  const box = hullFrames(chain, [hull], null);
-  widen(into, box[0], box[1], box[2], box[3]);
+/**
+ * Widens an extent by the frames of hulls and simplified outlines moved by operations that do not
+ * turn
+ */
+function widenByHull(
+  into: Extent,
+  chain: readonly TransformOperation[],
+  shapes: readonly FrameShape[],
+): void {
+  const boxes = hullFrames(chain, shapes, null);
+  for (let i = 0; i < shapes.length; i++) {
+    widen(into, boxes[4 * i], boxes[4 * i + 1], boxes[4 * i + 2], boxes[4 * i + 3]);
+  }
 }
 
 /** The slots of the boxes of a set (0 for none) */
@@ -149,12 +159,12 @@ function slotsOf(boxes: ReadBoxes, set: number): number {
  * in, its corners and its center moved by the operation of the set (a quad that leans as they
  * turn, as their frames do). Under operations with a scaling, the box moved by the rest is the
  * level box around the rows moved up to the last scaling, those that keep their shape and the
- * others apart (`scaledThrough`; the others by the vertices of their hull that can be extreme when
- * no operation up to there turns), as their frames are; null when rows of no set or
- * of several sets were read, and when the
- * operations of the set do not turn (moves and scalings alone, `operationsTurn`), where the box of
- * all of them is the level box around the corners moved, as the box written after them is (read
- * once for each change of the operations: the reading moved is kept while they stay)
+ * others apart (`scaledThrough`; the others by the vertices of their hull that can be extreme and
+ * the simplified outlines of the large rows when no operation up to there turns), as their frames
+ * are; null when rows of no set or of several sets were read, and when the operations of the set
+ * do not turn (moves and scalings alone, `operationsTurn`), where the box of all of them is the
+ * level box around their hull moved (`widenMoved`), as the box written after them is (read once
+ * for each change of the operations: the reading moved is kept while they stay)
  */
 function oneSetBox(
   boxes: ReadBoxes,

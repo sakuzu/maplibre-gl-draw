@@ -26,33 +26,33 @@
  * is one position per feature too.
  *
  * When none of those operations turns (moves and scalings alone, `operationsTurn`, read once for
- * the operations of a sketch, not for each feature), the frame of an area, a line or a point is
- * the level box around the vertices of the convex hull of its positions that can be extreme after
- * the move, moved (`convex-hull.ts`: the hull built once for the object of the feature, the
- * candidates chosen at each move by the lean of the operations at the middle and the corners of
- * the box of the hull, some four to ten a feature for a drag): the box written after it is level, where the corners of its box moved
- * lean and bend a little on the globe, and swing outward from a shape with no position at the
- * corners of its box (a diamond, a triangle); and the positions extreme before the move are not
- * always those extreme after it (the far end of a side nearly level, under a scaling far from its
- * center or a move near a pole). A feature whose box a custom type gives, level, is framed by the level
- * box around the corners of that box moved. The box of several features is then the level box
- * around their frames, as the box written after them is that of the boxes written (a feature that
- * keeps its shape is scaled by `sizeFactor`, not by the factors along the axes, so it does not lie
- * where the box of all of them moved would put it). That is the box of the hull of their hulls,
- * the lean read on each, which holds where the operations lean the shapes apart.
- * When one of them turns, the box of several
- * features the same sketches move is the box of their boxes under the move, its corners and its
- * center moved as theirs are: a quad that leans as they turn, which holds them all as they turn
- * together. Under operations with a scaling it is the level box around their frames moved up to the
- * last scaling, each as its feature is (one that keeps its shape by `sizeFactor`, `scaledThrough`;
- * by its hull when no operation up to there turns), moved by the rest; when the
- * scaling is the last, the level box around their frames, which lean by a rotation under it. A
- * frame made again from its position and its fields is not its box moved (an image moved toward
- * the equator is larger on the ground): it is written back through the rest, moves and rotations,
- * by the opposite of each (`undonePositions`, four points per feature, one computation per
- * operation), so that the box moved by the rest holds it. The box is taken once for the same
- * features under the same operations: the renderer and the drawer of the handles read it in one
- * frame.
+ * the operations of a sketch, not for each feature), the frame of an area, a line or a point is a
+ * level box, as the box written after it is, where the corners of its box moved lean and bend a
+ * little on the globe, and swing outward from a shape with no position at the corners of its box
+ * (a diamond, a triangle); and the positions extreme before the move are not always those extreme
+ * after it (the far end of a side nearly level, under a scaling far from its center or a move near
+ * a pole). Its shape is built once for the object of the feature (`simplified-outline.ts`): for a
+ * small shape, the convex hull of its positions, whose vertices that can be extreme are chosen at
+ * each move by the lean of the operations at the middle and the corners of the box of the hull and
+ * moved (`convex-hull.ts`, some four to ten a feature for a drag); for a shape as large as a
+ * country, a simplified outline of its positions, moved whole. A feature whose box a custom type
+ * gives, level, is framed by the level box around the corners of that box moved. The box of
+ * several features is then the level box around their frames, as the box written after them is
+ * that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not by the
+ * factors along the axes, so it does not lie where the box of all of them moved would put it).
+ *
+ * When one of them turns, the box of several features the same sketches move is the box of their
+ * boxes under the move, its corners and its center moved as theirs are: a quad that leans as they
+ * turn, which holds them all as they turn together. Under operations with a scaling it is the
+ * level box around their frames moved up to the last scaling, each as its feature is (one that
+ * keeps its shape by `sizeFactor`, `scaledThrough`; by its hull or its outline when no operation up
+ * to there turns), moved by the rest; when the scaling is the last, the level box around their
+ * frames, which lean by a rotation under it. A frame made again from its position and its fields
+ * is not its box moved (an image moved toward the equator is larger on the ground): it is written
+ * back through the rest, moves and rotations, by the opposite of each (`undonePositions`, four
+ * points per feature, one computation per operation), so that the box moved by the rest holds it.
+ * The box is taken once for the same features under the same operations: the renderer and the
+ * drawer of the handles read it in one frame.
  *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
  * the feature given, as it is drawn; the box of several features not all moved by the same
@@ -71,8 +71,9 @@ import {
   isLevelBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
-import { type Hull, hullFrames, hullOfCoordinates } from './convex-hull.js';
+import { type FrameShape, hullFrames } from './convex-hull.js';
 import { movedFeatures, operationsTurn, scaledThrough, undonePositions } from './drawn-inverse.js';
+import { shapeOfCoordinates } from './simplified-outline.js';
 import { drawnFeature } from './sketch-kinds.js';
 import type { Sketches } from './sketches.js';
 
@@ -84,7 +85,8 @@ import type { Sketches } from './sketches.js';
 export interface FrameBoxes {
   /**
    * The box of a feature a `transform` sketch moves: under operations that do not turn, the level
-   * box around the vertices of the hull of its positions that can be extreme, moved; else the box
+   * box around the vertices of the hull of its positions that can be extreme, moved, or around the
+   * positions of the simplified outline of a large shape, all moved; else the box
    * the document holds it in, its corners and its center moved by the operations (null for a
    * feature no such sketch moves, and for one not among those read)
    */
@@ -155,8 +157,11 @@ interface Moved {
   readonly alone: boolean;
   /** Whether its box is made again from its position and its fields moved (`boxFromFields`) */
   readonly rebuilt: boolean;
-  /** The hull of its positions under the move (null for a box not made from its positions) */
-  readonly hull: Hull | null;
+  /**
+   * The hull of its positions under the move, or their simplified outline for a large shape (null
+   * for a box not made from its positions)
+   */
+  readonly hull: FrameShape | null;
   /** Whether it keeps its shape (a scaling moves it by `sizeFactor`) */
   readonly uniform: boolean;
 }
@@ -252,11 +257,17 @@ function levelBox(edges: ArrayLike<number>, at: number): BoundingBoxCoords {
   };
 }
 
-/** What the frame of a feature is moved from: its box under the move, the hull of its positions */
+/**
+ * What the frame of a feature is moved from: its box under the move, the hull of its positions or
+ * their simplified outline
+ */
 interface Framed {
   readonly under: BoundingBoxCoords;
-  /** The hull of its positions under the move (null for a box not made from its positions) */
-  readonly hull: Hull | null;
+  /**
+   * The hull of its positions under the move, or their simplified outline for a large shape (null
+   * for a box not made from its positions)
+   */
+  readonly hull: FrameShape | null;
   readonly uniform: boolean;
 }
 
@@ -269,8 +280,9 @@ function keepsOf(framed: readonly Framed[]): Uint8Array | null {
 /**
  * The frames of features moved by operations: under operations that turn (`turns`), the corners
  * and the center of each box moved, a quad; else the level box around the vertices of the hull of
- * each that can be extreme after the move, moved (`convex-hull.ts`), or, for a box not made from
- * positions, around its corners moved when it is level (a quad when it is not)
+ * each that can be extreme after the move, moved (`convex-hull.ts`), or around the positions of
+ * the simplified outline of a large one, all moved; or, for a box not made from positions, around
+ * its corners moved when it is level (a quad when it is not)
  */
 function framesMoved(chain: Chain, framed: readonly Framed[], turns: boolean): BoundingBoxCoords[] {
   const out: BoundingBoxCoords[] = new Array(framed.length);
@@ -283,7 +295,7 @@ function framesMoved(chain: Chain, framed: readonly Framed[], turns: boolean): B
     const of = hulled.map((i) => framed[i]);
     const edges = hullFrames(
       chain,
-      of.map((each) => each.hull as Hull),
+      of.map((each) => each.hull as FrameShape),
       keepsOf(of),
     );
     hulled.forEach((i, k) => {
@@ -361,8 +373,8 @@ function cornersBox(boxes: Iterable<BoundingBoxCoords | null>): BoundingBoxCoord
  * The box of several features the same sketches move and turn (`first` the move of the first of
  * them, `members` the moves of each): under a scaling last, the level box around their frames, as
  * they are drawn; else, up to the last scaling, the level box around the frames, each moved as its
- * feature is (one that keeps its shape by `sizeFactor`; by its hull when none of those
- * operations turns), and around the frames made again from their position and their fields
+ * feature is (one that keeps its shape by `sizeFactor`; by its hull or its outline when none of
+ * those operations turns), and around the frames made again from their position and their fields
  * written back through the rest; then that box moved by the rest
  */
 function turnedWhole(members: readonly Moved[], first: Moved): BoundingBoxCoords | null {
@@ -413,26 +425,27 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
     return box;
   };
   /**
-   * The hulls of the positions of the features whose box is that of their positions, by the object
-   * of the feature (null for one whose box is not)
+   * The shapes the frames of the features whose box is that of their positions are moved from (the
+   * hull of their positions, or their simplified outline for a large shape), by the object of the
+   * feature (null for one whose box is not)
    */
-  const hulls = new WeakMap<Feature, Hull | null>();
+  const shapes = new WeakMap<Feature, FrameShape | null>();
 
   /**
-   * The hull of the positions of a feature whose box is that of its positions (null for an image,
-   * a circle and a type that gives its box): built once for the object of a feature the document
-   * holds, at the first reading after a sketch is put
+   * The shape the frame of a feature whose box is that of its positions is moved from (null for an
+   * image, a circle and a type that gives its box): built once for the object of a feature the
+   * document holds, at the first reading after a sketch is put
    */
-  const hullOf = (
+  const shapeOf = (
     feature: Feature,
     extensions: SelectionExtensionRegistry | undefined,
-  ): Hull | null => {
+  ): FrameShape | null => {
     if (feature.type === 'Image' || feature.type === 'Circle') return null;
     if (extensions?.getBoundingBoxCalculator(feature.type)) return null;
-    let found = hulls.get(feature);
+    let found = shapes.get(feature);
     if (found === undefined) {
-      found = feature.geometry ? hullOfCoordinates(coordinatesOf(feature)) : null;
-      hulls.set(feature, found);
+      found = feature.geometry ? shapeOfCoordinates(coordinatesOf(feature)) : null;
+      shapes.set(feature, found);
     }
     return found;
   };
@@ -490,7 +503,7 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         group.features.push(feature);
         group.framed.push({
           under,
-          hull: hullOf(below, extensions),
+          hull: shapeOf(below, extensions),
           uniform: fieldsOf(feature.type, feature.id).uniform === true,
         });
         group.alone.push(below === feature);

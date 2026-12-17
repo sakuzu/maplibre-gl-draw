@@ -13,14 +13,9 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { TransformOperation } from '../../store/types.js';
-import {
-  hullFrames,
-  hullOfCoordinates,
-  hullOfPoints,
-  LEAN_POSITIONS,
-  MOST_A_SIDE,
-} from './convex-hull.js';
+import { hullFrames, hullOfPoints, LEAN_POSITIONS, MOST_A_SIDE } from './convex-hull.js';
 import { movedFeatures } from './drawn-inverse.js';
+import { shapeOfCoordinates } from './simplified-outline.js';
 
 /** The positions the built-in computation has moved */
 const positionsMoved = vi.hoisted(() => ({ count: 0 }));
@@ -81,7 +76,7 @@ describe('the hull of positions', () => {
 
   it('takes the longitudes of a feature as the document holds them, as its box written does', () => {
     // Split at the ±180 degree meridian: from -180 to 180, as its box
-    const split = hullOfCoordinates([
+    const split = shapeOfCoordinates([
       [
         [
           [172, 51],
@@ -103,7 +98,7 @@ describe('the hull of positions', () => {
     ]);
     expect(split?.box).toEqual([-180, 51, 180, 53]);
     // Held past 180 degrees: kept so
-    const past = hullOfCoordinates([
+    const past = shapeOfCoordinates([
       [
         [179.5, 10],
         [180.5, 10],
@@ -128,7 +123,8 @@ describe('the hull of positions', () => {
 
 /**
  * A band from 86 to 89.8 degrees of latitude and from -60 to 60 of longitude, of 120 positions:
- * those of one longitude past 89 degrees share a height of the Web Mercator plane, as it is clamped
+ * those of one longitude past 89 degrees would share a height of the Web Mercator plane if it were
+ * clamped there
  */
 function polarBand(): number[][] {
   const band: number[][] = [];

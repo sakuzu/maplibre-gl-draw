@@ -18,6 +18,10 @@
  * shape is moved otherwise, by `sizeFactor`, and is not taken; a row whose box is not that of its
  * positions (an image, a type that gives its box, a circle) gives the corners of its box.
  *
+ * A row as large as a shape framed by its simplified outline (`sketch/simplified-outline.ts`,
+ * `LARGE_SIZE`: a country, a continent) gives neither its corners nor its hull: its positions are
+ * read, and its simplified outline is moved whole beside the hull, with no lean read.
+ *
  * Most rows lie inside: the hull of the positions of a row holds the middle of its box (a convex
  * shape that touches the four sides of a box holds its middle), so the rows whose boxes lie within
  * the ring of the middles of a few rows of the set (those farthest in eight directions), and touch
@@ -32,7 +36,16 @@
  * @internal
  */
 
-import { type Hull, hullOfPoints, latitudeOf, mercatorOf } from '../sketch/convex-hull.js';
+import {
+  type FrameShape,
+  type Hull,
+  hullOfPoints,
+  isOutline,
+  latitudeOf,
+  mercatorOf,
+  type Outline,
+} from '../sketch/convex-hull.js';
+import { isLargeBox } from '../sketch/simplified-outline.js';
 import type { Extent, SetExtents } from './bulk-selection-held.js';
 
 /** The parts of the box of a set a row is small within: its corners are taken for its positions */
@@ -56,7 +69,11 @@ const DIRECTIONS = [1, 0, 1, 1, 0, 1, -1, 1, -1, 0, -1, -1, 0, -1, 1, -1] as con
 export interface SetHull {
   readonly extent: Extent;
   readonly slots: number;
-  readonly hull: Hull;
+  /**
+   * What the box of the rows is moved from: their hull and the simplified outlines of the large
+   * rows, the box of them all
+   */
+  readonly shapes: readonly FrameShape[];
 }
 
 /**
@@ -143,28 +160,62 @@ export class HullRows {
   /**
    * The hulls of the rows taken, of all of them and of those with an area
    *
-   * @param hullOf - The hull of the positions of a row where the document holds it, by its reference
-   *   (null for none), read once for a row
+   * @param shapeOf - The hull of the positions of a row where the document holds it, or their
+   *   simplified outline for a large row (`shapeOfRow`), by its reference (null for none), read once
+   *   for a row
    * @param extents - The boxes of the rows of the set that do not keep their shape, as read
    * @param slots - The slots of the set, as read
    */
-  hulls(hullOf: (ref: number) => Hull | null, extents: SetExtents, slots: number): SetHulls {
+  hulls(shapeOf: (ref: number) => FrameShape | null, extents: SetExtents, slots: number): SetHulls {
     const build = (areas: boolean, extent: Extent): SetHull | null => {
       if (!Number.isFinite(extent.minX)) return null;
-      const hull = this.#hullOf(areas, extent, hullOf);
-      return hull ? { extent: { ...extent }, slots, hull } : null;
+      const shapes = this.#shapesOf(areas, extent, shapeOf);
+      return shapes ? { extent: { ...extent }, slots, shapes } : null;
     };
     return { all: build(false, extents.all), areas: build(true, extents.areas) };
   }
 
-  /** The hull of the rows taken (those with an area for `areas`) */
-  #hullOf(areas: boolean, extent: Extent, hullOfRow: (ref: number) => Hull | null): Hull | null {
+  /**
+   * What the box of the rows taken (those with an area for `areas`) is moved from: their hull and
+   * the simplified outlines of the large rows
+   */
+  #shapesOf(
+    areas: boolean,
+    extent: Extent,
+    shapeOfRow: (ref: number) => FrameShape | null,
+  ): FrameShape[] | null {
     const rows = this.#rows;
     const kinds = this.#kinds;
     const inner = innerOf(rows, areas ? this.#areas : this.#all);
     const tall = mercatorOf(extent.maxY) - mercatorOf(extent.minY);
     const small = Math.max(extent.maxX - extent.minX, tall) / SMALL_PARTS;
-    // The corners of the rows not inside, with the row each is of and whether its positions are read
+    const outlines: Outline[] = [];
+    /**
+     * Puts the positions of a row read in place of its corners: the vertices of its hull, or its
+     * simplified outline beside the hull for a large row (its corners for no position)
+     */
+    const readInto = (at: number, xy: number[], rowsAt: number[]): void => {
+      const own = shapeOfRow(rows[at * ENTRY]);
+      if (own && isOutline(own)) {
+        outlines.push(own);
+        return;
+      }
+      const e = at * ENTRY;
+      const corners = own?.points ?? [
+        rows[e + 1],
+        rows[e + 2],
+        rows[e + 3],
+        rows[e + 4],
+        rows[e + 3],
+        rows[e + 2],
+        rows[e + 1],
+        rows[e + 4],
+      ];
+      for (const value of corners) xy.push(value);
+      for (let k = 0; k < corners.length / 2; k++) rowsAt.push(-1);
+    };
+    // The corners of the rows not inside, with the row each is of and whether its positions are
+    // read; the positions of the large rows
     const xy: number[] = [];
     const rowsAt: number[] = [];
     for (let at = 0; at < this.#count; at++) {
@@ -172,6 +223,10 @@ export class HullRows {
       const e = at * ENTRY;
       const [x0, y0, x1, y1] = [rows[e + 1], rows[e + 2], rows[e + 3], rows[e + 4]];
       if (inner?.holds(x0, y0, x1, y1)) continue;
+      if (kinds[at] & POSITIONS && isLargeBox(x0, y0, x1, y1)) {
+        readInto(at, xy, rowsAt);
+        continue;
+      }
       xy.push(x0, y0);
       rowsAt.push(at);
       if (x0 === x1 && y0 === y1) continue;
@@ -192,16 +247,21 @@ export class HullRows {
       const [x0, y0, x1, y1] = [rows[e + 1], rows[e + 2], rows[e + 3], rows[e + 4]];
       return Math.max(x1 - x0, mercatorOf(y1) - mercatorOf(y0)) > small;
     };
+    /** The hull and the outlines */
+    const shapesWith = (hull: Hull | null): FrameShape[] | null => {
+      const shapes: FrameShape[] = hull ? [hull, ...outlines] : [...outlines];
+      return shapes.length > 0 ? shapes : null;
+    };
     let points = xy;
     let from = rowsAt;
     for (let round = 0; round < MOST_ROUNDS; round++) {
       const vertices: number[] = [];
       const hull = hullOfPoints(points, points.length / 2, vertices);
-      if (!hull) return null;
+      if (!hull) return shapesWith(null);
       // The large rows at its vertices: their positions in place of their corners
       const read = new Set<number>();
       for (const k of vertices) if (from[k] >= 0 && large(from[k])) read.add(from[k]);
-      if (read.size === 0 || round === MOST_ROUNDS - 1) return hull;
+      if (read.size === 0 || round === MOST_ROUNDS - 1) return shapesWith(hull);
       const nextPoints: number[] = [];
       const nextFrom: number[] = [];
       for (let k = 0; k < from.length; k++) {
@@ -209,22 +269,7 @@ export class HullRows {
         nextPoints.push(points[2 * k], points[2 * k + 1]);
         nextFrom.push(from[k]);
       }
-      for (const at of read) {
-        const own = hullOfRow(rows[at * ENTRY]);
-        const e = at * ENTRY;
-        const corners = own?.points ?? [
-          rows[e + 1],
-          rows[e + 2],
-          rows[e + 3],
-          rows[e + 4],
-          rows[e + 3],
-          rows[e + 2],
-          rows[e + 1],
-          rows[e + 4],
-        ];
-        for (const value of corners) nextPoints.push(value);
-        for (let k = 0; k < corners.length / 2; k++) nextFrom.push(-1);
-      }
+      for (const at of read) readInto(at, nextPoints, nextFrom);
       points = nextPoints;
       from = nextFrom;
     }
@@ -339,7 +384,7 @@ export function hullHeld(
   read: SetHull | null | undefined,
   extent: Extent,
   slots: number,
-): Hull | null {
+): readonly FrameShape[] | null {
   if (!read || read.slots !== slots) return null;
   const was = read.extent;
   if (
@@ -350,5 +395,5 @@ export function hullHeld(
   ) {
     return null;
   }
-  return read.hull;
+  return read.shapes;
 }
