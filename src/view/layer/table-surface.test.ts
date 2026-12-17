@@ -359,7 +359,10 @@ describe('the rows on the terrain and on the globe', () => {
   it('after the elevations change, pack again only the rows whose fingerprint changed, within the budget, drawn as they were until all are packed', () => {
     const instance = instanceOf();
     const { tiles } = putTerrain(instance.map);
-    instance.draw.features.createMany(shapes(3_000) as never);
+    // Ids fixed: random ids would cut the rows into one page or two from run to run
+    instance.draw.features.createMany(
+      shapes(3_000).map((feature, i) => ({ ...feature, id: `f${i}` })) as never,
+    );
     settle(instance);
     const renderer = rendererOf(instance);
     const before = rowsChunks(renderer);
