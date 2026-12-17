@@ -261,7 +261,8 @@ export class SelectedRows {
         for (const id of selection.ids.iterate()) count += store.countGroupFeatures(id);
         break;
       case 'layer':
-        for (const id of selection.ids.iterate()) count += reader.table(id)?.rowCount ?? 0;
+        // The rows not deleted: a deleted row a listener keeps stays in its row group
+        for (const id of selection.ids.iterate()) count += reader.table(id)?.liveRowCount ?? 0;
         break;
       default:
         break;
