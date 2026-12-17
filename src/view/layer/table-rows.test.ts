@@ -255,8 +255,9 @@ describe('the drawing of the rows of a layer', () => {
       })) as never,
     );
     const frames = settle(instance);
-    // The wait at the end of the table, and the cut of its rows after it, come before the work is done
-    expect(frames).toBeLessThanOrEqual(40);
+    // They make a row group after the last one of the table, which is cut again with it at once:
+    // two frames more than the row group alone
+    expect(frames).toBeLessThanOrEqual(6);
     expect(rowsDrawn(recordFrame(instance))).toBe(1_510);
     const repaint = instance.map.map.triggerRepaint as unknown as ReturnType<typeof vi.fn>;
     repaint.mockClear();
