@@ -43,17 +43,21 @@
  * extreme one (a scaling that carries a shape over a pole). A move that takes a pole that near the
  * hull of the shape, in the plane, or inside it (`Outline.reach`, the positions the operations take
  * to the poles taken back through them, `sourcesOf`) moves all of the positions of the shape, read
- * when the outline is built, in place of the outline (`hullFrames`).
+ * when the outline is built, in place of the outline (`hullFrames`). A move takes one or two
+ * positions to the poles, so only the large shapes near them are moved whole, and their positions
+ * are not counted in the positions a sketch moves at most (below): a shape of 100,000 positions
+ * moved whole takes 14.6 ms a move.
  *
  * A set of rows of a selection of many features (`ui/bulk-selection-hull.ts`) as large is framed so
  * too: the corners of the boxes of its small rows and the positions of the outlines of its large
  * rows, of no order, are put in order round their hull and simplified as a ring
  * (`outlineOfSet`).
  *
- * A sketch moves at most `MOST_OUTLINE_POSITIONS` positions of outlines at each move; past that,
- * every outline is simplified again, from the positions it kept, to the tolerance doubled,
- * together, until they fit (`withinPositions`). The positions of an outline are moved from their earth-centred
- * coordinates, read once (`earthCentredOf`).
+ * A sketch moves at most `MOST_OUTLINE_POSITIONS` positions of outlines at each move, counted from
+ * the outlines it moves (`frame-boxes.ts`); past that, the outlines of its features are simplified
+ * again, from the positions they kept, together to one tolerance, the least that fits
+ * (`withinPositions`). The positions of an outline are moved from their earth-centred coordinates,
+ * read once (`earthCentredOf`).
  *
  * @internal
  */
@@ -549,10 +553,14 @@ function outlineOf(
   }
 }
 
+/** The most outlines simplified again an outline keeps (`simplifiedAgain`) */
+const AGAIN_KEPT = 64;
+
 /**
  * An outline simplified again from the positions of the outline it was built as, to a multiple of
  * the tolerance and of the longest stretch that was simplified to (that outline for a multiple of
- * 1), its extremes kept: read once for an outline and a multiple
+ * 1), its extremes kept: read once for an outline and a multiple (those of the last
+ * `AGAIN_KEPT` multiples kept)
  */
 function simplifiedAgain(outline: Outline, multiple: number): Outline {
   const simplified = outline.once;
@@ -579,6 +587,8 @@ function simplifiedAgain(outline: Outline, multiple: number): Outline {
     count: kept.length,
     earth: earthCentredOf(fewer, kept.length),
   };
+  // The search of a budget reads the same multiples at each move of a sketch, and others for another
+  if (simplified.again.size >= AGAIN_KEPT) simplified.again.clear();
   simplified.again.set(multiple, again);
   return again;
 }
@@ -591,20 +601,20 @@ function simplifiedAgain(outline: Outline, multiple: number): Outline {
 export const MOST_OUTLINE_POSITIONS = 16_384;
 
 /**
- * The most positions of the simplified outlines of the features of a sketch moved one by one at
- * each move (`frame-boxes.ts`): those of `MOST_OUTLINE_POSITIONS` the box of a selection of many
- * features the sketch moves does not take, the outlines of all of its rows, of its areas and of its
- * only area (`bulk-selection-moved.ts`), of `MOST_POSITIONS` each at most
- *
- * @internal
+ * How near the tolerance the outlines of a sketch are simplified again to comes to the least that
+ * fits (`withinPositions`): the most ratio of the tolerance taken to one tried that does not fit
  */
-export const FEW_OUTLINE_POSITIONS = MOST_OUTLINE_POSITIONS - 3 * MOST_POSITIONS;
+const TOLERANCE_STEP = 1.02;
 
 /**
  * The frame shapes of a sketch with their outlines within a number of positions in all: past it,
- * every outline simplified again to the tolerance doubled, together, until they fit (the frames
- * then hold to a pixel where the whole selection, not each shape, fills a screen: many large
- * shapes selected together are small on it)
+ * every outline simplified again together to one tolerance in the Web Mercator plane (an outline
+ * built to a coarser one keeps its own), the least that fits within `TOLERANCE_STEP`. One
+ * tolerance is the same part of a pixel for every shape where the whole selection fills a screen,
+ * so each frame and the box of all of them hold to a pixel there (many large shapes selected
+ * together are small on it; a tolerance relative to each shape leaves a small, jagged one coarse).
+ * The tolerances are tried by doubling, then by halving the ratio between the last that did not
+ * fit and the first that did; an outline is simplified again once for each tolerance tried
  *
  * @internal
  */
@@ -613,17 +623,41 @@ export function withinPositions<T extends FrameShape | null>(
   most: number,
 ): T[] {
   let total = 0;
-  for (const shape of shapes) if (shape && isOutline(shape)) total += shape.count;
-  if (total <= most) return [...shapes];
-  let multiple = 1;
-  let out: T[] = [...shapes];
-  for (let tries = 0; total > most && tries < 32; tries++) {
-    multiple *= 2;
-    total = 0;
-    out = shapes.map((shape) =>
-      shape && isOutline(shape) ? (simplifiedAgain(shape, multiple) as T) : shape,
-    );
-    for (const shape of out) if (shape && isOutline(shape)) total += shape.count;
+  let finest = Number.POSITIVE_INFINITY;
+  let coarsest = 0;
+  for (const shape of shapes) {
+    if (!(shape && isOutline(shape))) continue;
+    total += shape.count;
+    finest = Math.min(finest, shape.once.tolerance);
+    coarsest = Math.max(coarsest, shape.once.tolerance);
   }
-  return out;
+  if (total <= most) return [...shapes];
+  const at = (tolerance: number): { shapes: T[]; total: number } => {
+    let count = 0;
+    const out = shapes.map((shape) => {
+      if (!(shape && isOutline(shape))) return shape;
+      const again = simplifiedAgain(shape, tolerance / shape.once.tolerance);
+      count += again.count;
+      return again as T;
+    });
+    return { shapes: out, total: count };
+  };
+  let low = finest;
+  let high = 2 * coarsest;
+  let fits = at(high);
+  for (let tries = 0; fits.total > most && tries < 32; tries++) {
+    low = high;
+    high *= 2;
+    fits = at(high);
+  }
+  if (fits.total > most) return fits.shapes;
+  while (high / low > TOLERANCE_STEP) {
+    const middle = Math.sqrt(low * high);
+    const tried = at(middle);
+    if (tried.total <= most) {
+      high = middle;
+      fits = tried;
+    } else low = middle;
+  }
+  return fits.shapes;
 }

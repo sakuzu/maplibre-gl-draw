@@ -2762,11 +2762,13 @@ export interface VertexRef {
  *   at most, but for a shape whose positions lie just inside a long straight side of its hull,
  *   which a move far north or south bends outward (3.5 pixels for a square of 4 degrees whose
  *   middle positions lie 1e-9 degree inside its top, moved 15 degrees north, at zoom 7). A move
- *   that carries a large shape over a pole, or a pole into it, moves all of its positions. The
- *   outlines a sketch moves are at most 16,384 positions in all: past that (many large shapes
- *   selected), they are simplified further together, and the box of them all is within a pixel of
- *   the box written at the zoom where it fills 1,000 pixels, each frame within some pixels at that
- *   zoom (2.4 for 200 outlines of countries resized together). A feature of one position whose box
+ *   that carries a large shape over a pole, or a pole into it, moves all of its positions; a move
+ *   takes one or two positions to the poles, so that is only the large shapes near them, and those
+ *   positions are not counted below (14.6 ms a move for one shape of 100,000 positions). The
+ *   outlines a sketch moves are at most 16,384 positions in all, counted from those it moves: past
+ *   that (many large shapes selected), they are simplified further together to the least tolerance
+ *   that fits, and each frame and the box of them all are within a pixel of the boxes written at
+ *   the zoom where the box of them all fills 1,000 pixels. A feature of one position whose box
  *   comes from its fields is framed from the feature moved as the write moves
  *   it, as it is drawn: an image, a circle under a move that does not turn, and a feature of a
  *   type of a `Point` geometry (`bounds` and `outline` are given it so). The box of all the
@@ -2797,11 +2799,15 @@ export interface VertexRef {
  *   for one scaled about a center 15 degrees away). An image is framed so by its box with the
  *   corners moved, not by the box of the image moved: moved far north or south, its frame is a
  *   little larger or smaller than the box written (by about 16 pixels on each side for a move of
- *   10 degrees at zoom 6), and the box of all of them may miss it by as much. With more than
- *   1,024 features selected spread over most of the world, the box of them all, moved far, can
- *   fall inside the box written by tens to hundreds of pixels at the zoom where it fills 1,000
- *   pixels: a feature deep inside the selection can become the extreme one (80 to 150 pixels for
- *   nine squares over the world and 1,025 points about the middle moved 26 to 30 degrees south).
+ *   10 degrees at zoom 6), and the box of all of them may miss it by as much. With more than 1,024
+ *   features selected spread over a continent or the world, while a drag takes a position near the
+ *   selection to a pole (a drag of such a selection 20 to 30 degrees north or south), the box of
+ *   them all falls inside the box written by tens to hundreds of pixels at the zoom where it fills
+ *   1,000 pixels, until the drag is released: only the features at the outside of the selection are
+ *   moved at each move, and a feature deep inside it, which becomes the extreme one near the pole,
+ *   is not seen (80 to 154 pixels for nine squares of 2 degrees over the world dragged 21 to 30
+ *   degrees south, 68 to 622 pixels for points spread over the world). The frame of each feature,
+ *   and a selection of 1,024 features or fewer, are not affected.
  *
  * The select mode shows its own drags so, under an ID that starts with {@link DRAW_PROPERTY_PREFIX}
  * (`maplibre-gl-draw:`): a drag of the selection adds a sketch that moves the features dragged, and

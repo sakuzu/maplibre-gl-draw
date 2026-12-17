@@ -12,7 +12,7 @@
 
 import type { TransformOperation } from '../../store/types.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
-import { type FrameShape, hullFrames } from '../sketch/convex-hull.js';
+import { type FrameShape, hullFrames, isOutline } from '../sketch/convex-hull.js';
 import { operationsTurn, scaledThrough } from '../sketch/drawn-inverse.js';
 import { movedCorners, movedFive } from './bulk-frames-motion.js';
 import type { ManySelection } from './bulk-selection.js';
@@ -64,6 +64,8 @@ export function movedSelection(
   unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
 ): ManySelection {
   const { value, hulls } = read;
+  // The positions of the simplified outlines moved, by the top operation that moves them
+  const outlined = new Map<TransformOperation, number>();
   const still = boxes.of(0)?.extents();
   const all = still ? { ...still.all } : newExtent();
   const areas = still ? { ...still.areas } : newExtent();
@@ -84,7 +86,7 @@ export function movedSelection(
     const chain = [...under, operation];
     const held = keeps || operationsTurn(chain) ? null : hullHeld(hull, from, slotsOf(boxes, set));
     if (held) {
-      widenByHull(into, chain, held);
+      widenByHull(into, chain, held, outlined, operation);
       return;
     }
     const { minX, minY, maxX, maxY } = from;
@@ -109,7 +111,7 @@ export function movedSelection(
     // Under operations that do not turn, the level box around the vertices of its hull that can
     // be extreme, or around its simplified outline, moved, as the box written after it is
     const extent = newExtent();
-    widenByHull(extent, onlyChain, [moving.areaHull]);
+    widenByHull(extent, onlyChain, [moving.areaHull], outlined, only);
     areaBbox = boxOfExtent(extent);
   } else if (only && value.areaBbox) {
     // Every corner moved (the box of a turned image is turned), and the center (that of a Circle
@@ -129,21 +131,27 @@ export function movedSelection(
   return {
     ...value,
     bbox:
-      oneSetBox(boxes, operations, unders, hulls) ??
+      oneSetBox(boxes, operations, unders, hulls, outlined) ??
       (Number.isFinite(all.minX) ? boxOfExtent(all) : null),
     areaBbox,
+    outlined,
   };
 }
 
 /**
  * Widens an extent by the frames of hulls and simplified outlines moved by operations that do not
- * turn
+ * turn, counting the positions of the outlines moved for the top operation of the sketch
  */
 function widenByHull(
   into: Extent,
   chain: readonly TransformOperation[],
   shapes: readonly FrameShape[],
+  outlined: Map<TransformOperation, number>,
+  top: TransformOperation,
 ): void {
+  let positions = 0;
+  for (const shape of shapes) if (isOutline(shape)) positions += shape.count;
+  if (positions > 0) outlined.set(top, (outlined.get(top) ?? 0) + positions);
   const boxes = hullFrames(chain, shapes, null);
   for (let i = 0; i < shapes.length; i++) {
     widen(into, boxes[4 * i], boxes[4 * i + 1], boxes[4 * i + 2], boxes[4 * i + 3]);
@@ -172,6 +180,7 @@ function oneSetBox(
   operations: ReadonlyArray<TransformOperation | null>,
   unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
   hulls: ReadonlyArray<SetHulls | null>,
+  outlined: Map<TransformOperation, number>,
 ): BoundingBoxCoords | null {
   if (Number.isFinite(boxes.of(0)?.extents().all.minX ?? Number.NaN)) return null;
   let only = 0;
@@ -202,7 +211,7 @@ function oneSetBox(
     ] as const) {
       if (!Number.isFinite(of.minX)) continue;
       if (held && !keeps) {
-        widenByHull(extent, scaledBy, held);
+        widenByHull(extent, scaledBy, held, outlined, operation);
         continue;
       }
       const at = movedCorners(

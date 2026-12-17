@@ -718,7 +718,12 @@ function manySelectionOf(
   for (const feature of [...f.pendingQuads.map((quad) => quad.feature), ...f.drapeFallbackQuads]) {
     if (selectedIn(chosen, feature)) framed.push(feature);
   }
-  const frames = deps.drawn.frameBoxes(framed, deps.selectionScope.extensions);
+  // The outlines of the features of a sketch take the positions the box of the selection leaves
+  const frames = deps.drawn.frameBoxes(
+    framed,
+    deps.selectionScope.extensions,
+    read.selection.outlined,
+  );
   return { ...read, framed, frames };
 }
 

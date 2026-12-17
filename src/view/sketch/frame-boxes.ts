@@ -36,10 +36,11 @@
  * each move by the lean of the operations at the middle and the corners of the box of the hull and
  * moved (`convex-hull.ts`, some four to ten a feature for a drag); for a shape as large as a
  * country, a simplified outline of its positions, moved whole (all of its positions under a move
- * that takes a pole near it). The outlines of the features of one sketch are at most
- * `FEW_OUTLINE_POSITIONS` positions in all, simplified again together past that
- * (`withinPositions`). A feature whose box a custom type
- * gives, level, is framed by the level box around the corners of that box moved. The box of
+ * that takes a pole near it, not counted below). The outlines one sketch moves are at most
+ * `MOST_OUTLINE_POSITIONS` positions in all, those of its features and those of the box of a
+ * selection of many features it moves (`ManySelection.outlined`): past that, the outlines of its
+ * features are simplified again together to the least tolerance that fits (`withinPositions`). A
+ * feature whose box a custom type gives, level, is framed by the level box around the corners of that box moved. The box of
  * several features is then the level box around their frames, as the box written after them is
  * that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not by the
  * factors along the axes, so it does not lie where the box of all of them moved would put it).
@@ -77,7 +78,7 @@ import {
 import { type FrameShape, hullFrames } from './convex-hull.js';
 import { movedFeatures, operationsTurn, scaledThrough, undonePositions } from './drawn-inverse.js';
 import {
-  FEW_OUTLINE_POSITIONS,
+  MOST_OUTLINE_POSITIONS,
   shapeOfCoordinates,
   withinPositions,
 } from './simplified-outline.js';
@@ -130,9 +131,16 @@ export interface FrameBoxes {
 export interface FrameBoxesReader {
   /**
    * The boxes the frames of some features (as the document holds them, or as they are drawn) are
-   * drawn from in a frame, with the registrations of the selection UI (for the custom types)
+   * drawn from in a frame, with the registrations of the selection UI (for the custom types), and
+   * the positions of simplified outlines each sketch moves besides them, by its top operation (the
+   * box of a selection of many features, `ManySelection.outlined`): the outlines of the features
+   * a sketch moves take the rest of `MOST_OUTLINE_POSITIONS`
    */
-  frameBoxes(features: readonly Feature[], extensions?: SelectionExtensionRegistry): FrameBoxes;
+  frameBoxes(
+    features: readonly Feature[],
+    extensions?: SelectionExtensionRegistry,
+    outlined?: ReadonlyMap<TransformOperation, number>,
+  ): FrameBoxes;
 }
 
 /**
@@ -457,7 +465,7 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
     return found;
   };
 
-  return (features, extensions) => {
+  return (features, extensions, outlined) => {
     if (features.length === 0) return NONE;
     const boxOf = (feature: Feature) => boxOfFeature(feature, extensions);
     const moved = new Map<string, Moved>();
@@ -522,10 +530,12 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         );
       }
     }
-    for (const list of groups.values()) {
-      // The outlines of the features of one sketch within the most positions it moves
+    for (const [top, list] of groups) {
+      // The outlines of the features of one sketch within the most positions it moves, less those
+      // of the outlines it moves besides them
       const shapesOfSketch = list.flatMap((group) => group.framed.map((each) => each.hull));
-      const within = withinPositions(shapesOfSketch, FEW_OUTLINE_POSITIONS);
+      const most = MOST_OUTLINE_POSITIONS - (outlined?.get(top) ?? 0);
+      const within = withinPositions(shapesOfSketch, most);
       let at = 0;
       for (const group of list) {
         group.framed = group.framed.map((each) => ({ ...each, hull: within[at++] }));

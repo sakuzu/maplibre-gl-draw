@@ -18,9 +18,11 @@
  * within the reach of the hull of the shape) moves all of its positions: through the outline, the
  * scalings that carry a shape over a pole fell inside the box written by 10 to 94 pixels.
  *
- * The outlines of the features of a sketch moved one by one are at most `FEW_OUTLINE_POSITIONS`
- * positions in all: 200 outlines of countries scaled together move some 9,000 positions, not
- * 59,000, and the box of them all is the box written within a pixel where it fills 1,000 pixels.
+ * The outlines a sketch moves are at most `MOST_OUTLINE_POSITIONS` positions in all, those of the
+ * box of a selection of many features it moves taken first: 200 outlines of countries scaled
+ * together move some 16,000 positions, not 59,000, simplified again to one tolerance, and each
+ * frame and the box of them all are the boxes written within a pixel where the box of all fills
+ * 1,000 pixels (through a tolerance doubled for each outline, a frame fell 2.4 pixels inside).
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -31,8 +33,8 @@ import { isOutline } from './convex-hull.js';
 import { movedFeatures } from './drawn-inverse.js';
 import { createFrameBoxes } from './frame-boxes.js';
 import {
-  FEW_OUTLINE_POSITIONS,
   LARGE_SIZE,
+  MOST_OUTLINE_POSITIONS,
   MOST_POSITIONS,
   shapeOfCoordinates,
   sizeOfBox,
@@ -338,38 +340,59 @@ describe('the frame of a large shape a scaling carries over a pole', () => {
 });
 
 describe('the frames of 200 outlines of countries scaled together', () => {
-  it('move at most the positions of a sketch, and the box of them all is the box written', () => {
-    const random = randomOf(1);
-    const areas = Array.from({ length: 200 }, (_, k) => {
-      const w = 10 + random() * 40;
-      const h = 5 + random() * 20;
-      const x = -170 + random() * (340 - w);
-      const y = -60 + random() * (120 - h);
-      return areaOf(`area ${k}`, [country([x, y, x + w, y + h], 3_000, k + 1)]);
-    });
-    const byId = new Map(areas.map((area) => [area.id, area]));
-    const operation = resize([0, 0], 1.17);
-    const read = createFrameBoxes({
+  const random = randomOf(1);
+  const areas = Array.from({ length: 200 }, (_, k) => {
+    const w = 10 + random() * 40;
+    const h = 5 + random() * 20;
+    const x = -170 + random() * (340 - w);
+    const y = -60 + random() * (120 - h);
+    return areaOf(`area ${k}`, [country([x, y, x + w, y + h], 3_000, k + 1)]);
+  });
+  const byId = new Map(areas.map((area) => [area.id, area]));
+  const operation = resize([0, 0], 1.17);
+  const readerOf = () =>
+    createFrameBoxes({
       sketches: { empty: false, drawnEditOf: () => ({ transform: operation }) },
       fieldsOf: builtInFields,
       isFeatureLocked: () => false,
       featureOf: (id) => byId.get(id),
     });
+  // The boxes written, and the number of pixels of the map plane at zoom 0 that are one where the
+  // box of them all fills 1,000 pixels
+  const written = areas.map((area) => pixelEdges(writtenBox(area, operation), 0));
+  const after = [
+    Math.min(...written.map((edges) => edges[0])),
+    Math.min(...written.map((edges) => edges[1])),
+    Math.max(...written.map((edges) => edges[2])),
+    Math.max(...written.map((edges) => edges[3])),
+  ];
+  const scale = 1_000 / Math.max(after[2] - after[0], after[3] - after[1]);
+
+  it('move at most the positions of a sketch, and each frame and the box of all are written', () => {
+    const read = readerOf();
     read(areas);
     positionsMoved.count = 0;
-    const whole = read(areas).wholeOf(areas);
-    expect(positionsMoved.count).toBeLessThanOrEqual(FEW_OUTLINE_POSITIONS);
-    // The box written of them all, where it fills 1,000 pixels
-    const written = areas.map((area) => pixelEdges(writtenBox(area, operation), 0));
-    const after = [
-      Math.min(...written.map((edges) => edges[0])),
-      Math.min(...written.map((edges) => edges[1])),
-      Math.max(...written.map((edges) => edges[2])),
-      Math.max(...written.map((edges) => edges[3])),
-    ];
-    const scale = 1_000 / Math.max(after[2] - after[0], after[3] - after[1]);
+    const frames = read(areas);
+    const whole = frames.wholeOf(areas);
+    expect(positionsMoved.count).toBeLessThanOrEqual(MOST_OUTLINE_POSITIONS);
+    // The budget is used, not a share of it
+    expect(positionsMoved.count).toBeGreaterThan(MOST_OUTLINE_POSITIONS * 0.9);
     pixelEdges(whole, 0).forEach((edge, k) => {
       expect(Math.abs(edge - after[k]) * scale, `edge ${k}`).toBeLessThan(1);
     });
+    areas.forEach((area, i) => {
+      pixelEdges(frames.boxOf(area), 0).forEach((edge, k) => {
+        expect(Math.abs(edge - written[i][k]) * scale, `${area.id}, edge ${k}`).toBeLessThan(1);
+      });
+    });
+  });
+
+  it('leave the positions a sketch moves for the box of many features to it', () => {
+    const read = readerOf();
+    read(areas);
+    positionsMoved.count = 0;
+    read(areas, undefined, new Map([[operation, 4_000]]));
+    expect(positionsMoved.count).toBeLessThanOrEqual(MOST_OUTLINE_POSITIONS - 4_000);
+    expect(positionsMoved.count).toBeGreaterThan((MOST_OUTLINE_POSITIONS - 4_000) * 0.9);
   });
 });

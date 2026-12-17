@@ -1275,15 +1275,25 @@ the longer side of its box in the plane:
   the shape, read once, in place of the outline: a scaling that carries a
   shape over a pole fell 94 pixels inside through the outline. That is 659
   of 4,564 moves in the scans, for 0.5 ms a move for an outline as large as
-  Russia of 3,000 positions, 15 ms for one of 100,000
-- The outlines of the features of one sketch move 16,384 positions at most
-  at each move, less the 1,536 of the three outlines of the box of many
-  features (`FEW_OUTLINE_POSITIONS`): past that, every outline is
-  simplified again from the positions it kept to the tolerance doubled,
-  together, until they fit (200 outlines of countries resized together
-  move 9,173 positions, 1.7 ms a move, in place of 59,219). The box of them
-  all is within a pixel of the box written where it fills 1,000 pixels;
-  each frame is within some pixels at that zoom (2.4 at most for those 200)
+  Russia of 3,000 positions, 14.6 ms for one of 100,000. A move takes one
+  or two positions to the poles, so only the large shapes near them are
+  moved whole, and their positions are not counted in the positions a
+  sketch moves at most (below)
+- A sketch moves 16,384 positions of outlines at most at each move, counted from
+  the outlines it moves: those of the box of many features
+  (`ManySelection.outlined`, two outlines of 512 positions at most for each set
+  of motion and one for the only area) first, the rest for the outlines of its
+  features framed one by one. Past that, the outlines of its features are
+  simplified again from the positions they kept, together, to one tolerance in
+  the plane: the least that fits, tried by doubling and then by halving the
+  ratio down to 1.02. One tolerance is the same part of a pixel for every
+  outline at the zoom where the whole selection fills 1,000 pixels, so each
+  frame and the box of them all are within a pixel of the boxes written there.
+  200 outlines of countries resized together move 16,253 positions, some 3 ms a
+  move, in place of 59,219; each frame falls 0.39 pixels inside at most at that
+  zoom and the box of all 0.07 (through a tolerance doubled relative to each
+  outline, 9,173 positions and 2.4 pixels). The search adds some 20 ms to the
+  210 to 250 ms of building the 200 outlines at the press
 
 The 8 degrees is where the hull holds within a pixel of the box written,
 with a margin: in scans of scalings about the corners and the handles of
@@ -1305,41 +1315,45 @@ from Tokyo to Sapporo, at zoom 11), and the outlines simplified again past
 the positions of a sketch.
 
 - A selection of more than 1,024 features is framed by the program of the
-  frames, which moves the corners of the box of each row by the motion of
-  its set (`ui/bulk-frames-motion.ts`); for a set whose operations do not
-  turn (bit s of `u_motion_turns` clear), it draws the level box around
-  the corners moved, wider than the box written for a shape with no
-  position at the corners of its box. A row moved by a sketch without a
-  set is framed by the level box around its corners moved on the CPU, as
-  an instance holds one level box. The box of all of them keeps the boxes
-  of the rows of a set that keep their shape apart from the others, and
-  moves each as its rows are; under operations that do not turn, the box
-  of the others is the level box around the vertices of their hull that
-  can be extreme, moved (`ui/bulk-selection-hull.ts`): the hull of the
-  corners of the boxes of the rows, built while the rows are read for a
-  sketch put, the rows inside the ring of the middles of the rows farthest
-  in eight directions left out; the rows at its vertices whose boxes are
-  longer in one direction than a 2,048th of the box of the set (a line
-  along a parallel among them) have their positions read and the vertices
-  of their hulls put in place of their corners, until no such row is at a
-  vertex. A row as large as a shape framed by its simplified outline (8
-  degrees) gives neither its corners nor its hull: its outline is read, and
-  its positions taken. When the box of what is taken is 8 degrees or
-  longer, the set is framed as a large shape, by the simplified outline of
-  all of that (the same rule, the candidates put in order round their hull
-  first), moved whole, with no lean read: across a set as wide as a
-  continent the lean read at five places of its hull varies (nine squares
+  frames, which moves the corners of the box of each row by the motion of its
+  set (`ui/bulk-frames-motion.ts`); for a set whose operations do not turn (bit
+  s of `u_motion_turns` clear), it draws the level box around the corners moved,
+  wider than the box written for a shape with no position at the corners of its
+  box. A row moved by a sketch without a set is framed by the level box around
+  its corners moved on the CPU, as an instance holds one level box. The box of
+  all of them keeps the boxes of the rows of a set that keep their shape apart
+  from the others, and moves each as its rows are; under operations that do not
+  turn, the box of the others is the level box around the vertices of their hull
+  that can be extreme, moved (`ui/bulk-selection-hull.ts`): the hull of the
+  corners of the boxes of the rows, built while the rows are read for a sketch
+  put, the rows inside the ring of the middles of the rows farthest in eight
+  directions left out; the rows at its vertices whose boxes are longer in one
+  direction than a 2,048th of the box of the set (a line along a parallel among
+  them) have their positions read and the vertices of their hulls put in place
+  of their corners, until no such row is at a vertex. A row as large as a shape
+  framed by its simplified outline (8 degrees) gives neither its corners nor its
+  hull: its outline is read, and its positions taken. When the box of what is
+  taken is 8 degrees or longer, the set is framed as a large shape, by the
+  simplified outline of all of that (the same rule, the candidates put in order
+  round their hull first), moved whole, with no lean read: across a set as wide
+  as a continent the lean read at five places of its hull varies (nine squares
   over the world dragged 24 to 30 degrees north fell 4 to 7 pixels inside
   through the hull). A move that takes a pole near it moves all of what was
-  taken (the positions of the large rows among them); the rows inside the
-  ring are not among them, and a set spread over most of the world, moved
-  far, falls inside the box written by tens to hundreds of pixels when one
-  of them becomes extreme (a point 48 degrees inside the hull of nine
-  squares over the world, dragged 26 degrees south: 90 pixels at the zoom
-  where the box fills 1,000 pixels). The hull holds while the box of the
-  set and its rows are those read; otherwise the corners of the box of the
-  set are moved. The box of the only area of a selection is the level box around
-  the vertices of the hull of its positions that can be extreme, or
+  taken (the positions of the large rows among them); the rows inside the ring
+  are not among them. That is a limit taken (user decision 25): with more than
+  1,024 features spread over a continent or the world, while a drag takes a
+  position near the selection to a pole (a drag of such a selection 20 to 30
+  degrees north or south), the box of all of them falls inside the box written
+  by tens to hundreds of pixels at the zoom where it fills 1,000 pixels, until
+  the drag is released: a row deep inside, left out, becomes the extreme one
+  near the pole (80 to 154 pixels for nine squares of 2 degrees over the world
+  dragged 21 to 30 degrees south, 68 to 622 pixels for clouds of 20,000 points
+  over the world dragged 21 to 30 degrees). Moving every row of the set for
+  those moves would cost 13 to 50 ms a move. The frame of each feature, and a
+  selection of 1,024 features or fewer, are not affected. The hull holds while
+  the box of the set and its rows are those read; otherwise the corners of the
+  box of the set are moved. The box of the only area of a selection is the level
+  box around the vertices of the hull of its positions that can be extreme, or
   around its simplified outline, moved
 - A selection of 1,024 features or fewer, and the features drawn one by
   one, are framed from the boxes of the document moved on the CPU, five
