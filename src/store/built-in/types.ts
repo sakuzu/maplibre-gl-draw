@@ -1057,8 +1057,9 @@ export interface RowPageBuilder {
    * added afterwards come after them in the order of their keys; the rest stay in the builder for
    * the next call or {@link RowPageBuilder.finish}. Rows added in parts of the order of their keys
    * (the blocks of a document opened), each part given here and the last in `finish`, are given
-   * in the pages of the rows finished at once, so the Store takes them in as they are. None when
-   * no end is decided yet.
+   * in the pages of the rows finished at once, so the Store takes them in as they are. The pages
+   * of a layer are so made by one builder given every group of the layer, the rows of the layer
+   * and of its groups added to it in the order of their keys. None when no end is decided yet.
    *
    * @throws `DrawError` with the code `notFound` when a row names a group the options do not give
    */
