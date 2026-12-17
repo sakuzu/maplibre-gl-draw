@@ -262,7 +262,8 @@ export class SelectedRows {
         break;
       case 'layer':
         // The rows not deleted (a deleted row a listener keeps stays in its row group), hidden
-        // ones included as they are in the count of a selection of features or of groups
+        // ones included as they are in the features of the layers selected (`membersOf`) and in
+        // the members of a group; a selection of features never holds a hidden one
         for (const id of selection.ids.iterate()) count += reader.table(id)?.liveRowCount ?? 0;
         break;
       default:
