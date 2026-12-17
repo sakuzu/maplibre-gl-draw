@@ -538,12 +538,9 @@ function outlineOf(
           allEarth: null,
           built: null,
           starts: runStarts,
-          // (a position kept in place of an extreme it is the same as)
-          extremes: extremes
-            .map((i) =>
-              kept.findIndex((k) => xy[2 * k] === xy[2 * i] && xy[2 * k + 1] === xy[2 * i + 1]),
-            )
-            .filter((k) => k >= 0),
+          // (never a position dropped as the same as one kept: the hull keeps the first of the
+          // positions at one place, and `keptInRuns` drops the later ones)
+          extremes: extremes.map((i) => kept.indexOf(i)).filter((k) => k >= 0),
           tolerance,
           longest,
           again: new Map(),

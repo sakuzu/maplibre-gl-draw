@@ -23,7 +23,9 @@
  * that carry a shape over a pole fell inside the box written by 10 to 94 pixels.
  *
  * The outlines a sketch moves are at most `MOST_OUTLINE_POSITIONS` positions in all, those of the
- * box of a selection of many features it moves taken first: 200 outlines of countries scaled
+ * box of a selection of many features it moves fitted with those of the features beside it, to one
+ * tolerance (the box fitted first left a large feature beside it a few positions, 10 pixels inside
+ * where the selection fills 1,000 pixels): 200 outlines of countries scaled
  * together move some 16,000 positions, not 59,000, simplified again to one tolerance, and each
  * frame and the box of them all are the boxes written within a pixel where the box of all fills
  * 1,000 pixels (through a tolerance doubled for each outline, a frame fell 2.4 pixels inside).
@@ -39,7 +41,7 @@ import { movedSelection } from '../ui/bulk-selection-moved.js';
 import { type BoundingBoxCoords, computeBoundingBox } from '../ui/selection-ui/index.js';
 import { type FrameShape, isOutline } from './convex-hull.js';
 import { movedFeatures } from './drawn-inverse.js';
-import { createFrameBoxes } from './frame-boxes.js';
+import { createFrameBoxes, createFrameReading } from './frame-boxes.js';
 import {
   LARGE_SIZE,
   MOST_OUTLINE_POSITIONS,
@@ -383,6 +385,53 @@ describe('the simplified outline of a large shape', () => {
     ]);
   });
 
+  it('keeps one position of an island within the tolerance', () => {
+    const mainland = country([-140, 42, -55, 75], 3_000, 2);
+    const shape = shapeOfCoordinates(
+      [mainland, ...islands([-120, 76, -65, 82], 300, 3, 0.001)].map((ring) => [
+        [...ring, ring[0]],
+      ]),
+    );
+    if (!shape || !isOutline(shape)) throw new Error('no outline');
+    const { starts } = shape.once;
+    const lengths = starts.slice(1).map((end, r) => end - starts[r]);
+    // The mainland, and the islands taken, each one position
+    expect(lengths.filter((length) => length > 1)).toHaveLength(1);
+    expect(lengths.length).toBeGreaterThan(20);
+  });
+
+  it('keeps the last position of a ring, the first again, once', () => {
+    for (const parts of [[RUSSIA], islands([-120, 68, -65, 82], 300, 3, 0.8)]) {
+      const shape = shapeOfCoordinates(parts.map((ring) => [[...ring, ring[0]]]));
+      if (!shape || !isOutline(shape)) throw new Error('no outline');
+      const seen = new Set<string>();
+      for (let i = 0; i < shape.count; i++) {
+        seen.add(`${shape.points[2 * i]},${shape.points[2 * i + 1]}`);
+      }
+      expect(seen.size).toBe(shape.count);
+    }
+  });
+
+  it('is built again for a sketch put after a reading with none', () => {
+    const area = areaOf('large', [RUSSIA]);
+    const operation: TransformOperation = { kind: 'translate', from: [100, 60], to: [105, 50] };
+    const sketches = { empty: false, drawnEditOf: () => ({ transform: operation }) };
+    const reading = createFrameReading({
+      sketches,
+      fieldsOf: builtInFields,
+      isFeatureLocked: () => false,
+      featureOf: () => area,
+    });
+    const first = reading.frameOutlines([area]).get(operation)?.[0];
+    expect(first).toBeDefined();
+    expect(reading.frameOutlines([area]).get(operation)?.[0]).toBe(first);
+    // No sketch put: the shapes and all of the positions they keep are dropped
+    sketches.empty = true;
+    reading.frameBoxes([]);
+    sketches.empty = false;
+    expect(reading.frameOutlines([area]).get(operation)?.[0]).not.toBe(first);
+  });
+
   it('is not built for a shape below the size, which keeps its hull', () => {
     const small = country([10, 40, 10 + LARGE_SIZE * 0.9, 43], 3_000, 1);
     const [minX, minY, maxX, maxY] = boxOfPositions(small);
@@ -468,15 +517,6 @@ describe('the frames of 200 outlines of countries scaled together', () => {
       });
     });
   });
-
-  it('leave the positions a sketch moves for the box of many features to it', () => {
-    const read = readerOf();
-    read(areas);
-    positionsMoved.count = 0;
-    read(areas, undefined, new Map([[operation, 4_000]]));
-    expect(positionsMoved.count).toBeLessThanOrEqual(MOST_OUTLINE_POSITIONS - 4_000);
-    expect(positionsMoved.count).toBeGreaterThan((MOST_OUTLINE_POSITIONS - 4_000) * 0.9);
-  });
 });
 
 describe('the box of a selection of many features with 60 large rows over the world', () => {
@@ -532,6 +572,153 @@ describe('the box of a selection of many features with 60 large rows over the wo
       movedSelection({ value, hulls: [null, hulls] }, noArea, boxes, [null, operation], []);
       // Through one outline of the set, every position of the large rows not inside: 132,044
       expect(positionsMoved.count).toBeLessThan(largePositions / 8);
+    });
+  }
+
+  it('moves a large row of the sets of all the rows and of the areas once', () => {
+    const outlines = new Set([...(hulls.all?.shapes ?? []), ...(hulls.areas?.shapes ?? [])]);
+    let positions = 0;
+    for (const shape of outlines) if (isOutline(shape)) positions += shape.count;
+    expect(outlines.size).toBeGreaterThan(10);
+    positionsMoved.count = 0;
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [20, 0] };
+    movedSelection({ value, hulls: [null, hulls] }, noArea, boxes, [null, operation], []);
+    expect(positionsMoved.count).toBe(positions);
+  });
+});
+
+describe('the box of a selection of many features with 60 large rows with islands over the world', () => {
+  // 60 outlines of countries with 600 islands each over the world and 2,000 small squares about
+  // the middle, in set 1, as a reading reads them: the large rows not inside keep 26,019 positions
+  // of outlines
+  const random = randomOf(5);
+  const boxes = new ReadBoxes();
+  const taken = new HullRows();
+  const shapes = new Map<number, FrameShape | null>();
+  const positions: Point[] = [];
+  for (let k = 0; k < 60; k++) {
+    const w = 8 + random() * 30;
+    const h = 5 + random() * 20;
+    const x = -170 + random() * (340 - w);
+    const y = -55 + random() * (110 - h);
+    const parts = [
+      country([x, y, x + w, y + h], 3_000, k + 1),
+      ...islands([x, y + h * 0.6, x + w, y + h * 1.1], 600, k + 7, Math.min(w, h) / 60),
+    ];
+    const shape = shapeOfCoordinates(parts.map((part) => [[...part, part[0]]]));
+    if (!shape || !isOutline(shape)) throw new Error('no outline');
+    const [x0, y0, x1, y1] = boxOfPositions(parts.flat());
+    for (const part of parts) positions.push(...part);
+    shapes.set(k + 1, shape);
+    boxes.add(k + 1, 1, x0, y0, x1, y1, true);
+    taken.add(k + 1, x0, y0, x1, y1, true, true);
+  }
+  for (let k = 0; k < 2_000; k++) {
+    const x = -60 + random() * 120;
+    const y = -30 + random() * 60;
+    positions.push([x, y], [x + 0.1, y + 0.1]);
+    boxes.add(100 + k, 1, x, y, x + 0.1, y + 0.1, true);
+    taken.add(100 + k, x, y, x + 0.1, y + 0.1, true, true);
+  }
+  const set = boxes.of(1);
+  if (!set) throw new Error('no set');
+  const hulls = taken.hulls((ref) => shapes.get(ref) ?? null, set.extents().shaped, set.slots);
+  const value: ManySelection = {
+    bbox: null,
+    areaBbox: null,
+    hasArea: true,
+    allLocked: false,
+    anyLocked: false,
+    count: 2_060,
+    groups: new Set(),
+  };
+  const noArea = { firstAreaSet: 0, firstAreaRef: -1, areaCount: 2, areaHull: null };
+  /** The pixels where the selection fills 1,000 pixels to one pixel at zoom 0 */
+  const scale = 1_000 / ((340 / 360) * 512);
+
+  it('moves at most the positions of a sketch, and the box of all is the box written', () => {
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [20, 0] };
+    positionsMoved.count = 0;
+    const moved = movedSelection(
+      { value, hulls: [null, hulls] },
+      noArea,
+      boxes,
+      [null, operation],
+      [],
+    );
+    expect(positionsMoved.count).toBeLessThanOrEqual(MOST_OUTLINE_POSITIONS);
+    const at = movedFeatures(
+      operation,
+      Float64Array.from(positions.flat()),
+      Int32Array.of(0, positions.length),
+      null,
+    );
+    const written = pixelEdges(
+      computeBoundingBox({
+        ...areaOf('all', [[]]),
+        type: 'MultiPoint',
+        geometry: {
+          type: 'MultiPoint',
+          coordinates: positions.map((_, i) => [at[2 * i], at[2 * i + 1]]),
+        },
+      } as Feature),
+      0,
+    );
+    pixelEdges(moved.bbox, 0).forEach((edge, k) => {
+      expect(Math.abs(edge - written[k]) * scale, `edge ${k}`).toBeLessThan(1);
+    });
+  });
+
+  const mainland = country([-140, 42, -55, 75], 3_000, 2);
+  const [, south, east] = boxOfPositions(mainland);
+  const usa = country([-125, 25, -66, 49], 3_000, 3);
+  const scenes: readonly [string, Feature, TransformOperation][] = [
+    [
+      'of Canada’s size with 600 islands resized by 0.5 about its south-east corner (10 pixels inside with the rest of the budget)',
+      areaOf('canada', [mainland, ...islands([-120, 68, -65, 82], 600, 3, 0.8)]),
+      resize([east, south], 0.5),
+    ],
+    [
+      'of the USA’s size dragged 25 degrees north (3.4 pixels inside)',
+      areaOf('usa', [usa]),
+      dragNorth([usa], 25),
+    ],
+  ];
+  for (const [name, area, operation] of scenes) {
+    it(`fits the outline of a feature framed one at a time with those of the box, to one tolerance: ${name}`, () => {
+      const reading = createFrameReading({
+        sketches: {
+          empty: false,
+          drawnEditOf: (id) => (id === area.id ? { transform: operation } : null),
+        },
+        fieldsOf: builtInFields,
+        isFeatureLocked: () => false,
+        featureOf: (id) => (id === area.id ? area : undefined),
+      });
+      const besides = reading.frameOutlines([area]);
+      positionsMoved.count = 0;
+      const moved = movedSelection(
+        { value, hulls: [null, hulls] },
+        noArea,
+        boxes,
+        [null, operation],
+        [],
+        besides,
+      );
+      const frame = reading.frameBoxes([area], undefined, moved.fitted).boxOf(area);
+      // The outlines of the box and of the feature within the positions of the sketch, together
+      // (the positions of the large rows a move takes a pole near are moved all, not counted)
+      const own = reading.frameOutlines([area]).get(operation)?.[0];
+      expect(own && moved.fitted?.has(own)).toBe(true);
+      const fitted = [...(moved.fitted?.values() ?? [])];
+      let outlined = 0;
+      for (const shape of fitted) if (isOutline(shape)) outlined += shape.count;
+      expect(outlined).toBeGreaterThan(MOST_OUTLINE_POSITIONS / 2);
+      expect(outlined).toBeLessThanOrEqual(MOST_OUTLINE_POSITIONS);
+      const written = pixelEdges(writtenBox(area, operation), 0);
+      pixelEdges(frame, 0).forEach((edge, k) => {
+        expect(Math.abs(edge - written[k]) * scale, `edge ${k}`).toBeLessThan(1);
+      });
     });
   }
 });

@@ -28,24 +28,24 @@
  * When none of those operations turns (moves and scalings alone, `operationsTurn`, read once for
  * the operations of a sketch, not for each feature), the frame of an area, a line or a point is a
  * level box, as the box written after it is, where the corners of its box moved lean and bend a
- * little on the globe, and swing outward from a shape with no position at the corners of its box
- * (a diamond, a triangle); and the positions extreme before the move are not always those extreme
+ * little on the globe, and swing outward from a shape with no position at the corners of its box (a
+ * diamond, a triangle); and the positions extreme before the move are not always those extreme
  * after it (the far end of a side nearly level, under a scaling far from its center or a move near
  * a pole). Its shape is built once for the object of the feature while sketches are put, and
- * dropped when none is (`simplified-outline.ts`): for a
- * small shape, the convex hull of its positions, whose vertices that can be extreme are chosen at
- * each move by the lean of the operations at the middle and the corners of the box of the hull and
- * moved (`convex-hull.ts`, some four to ten a feature for a drag); for a shape as large as a
- * country, a simplified outline of its positions, moved whole (all of its positions under a move
- * that takes a pole near it, not counted below). The outlines one sketch moves are at most
- * `MOST_OUTLINE_POSITIONS` positions in all, those of its features and those of the box of a
- * selection of many features it moves (`ManySelection.outlined`): past that, the outlines of its
- * features are simplified again together to the least tolerance that fits (`withinPositions`). A
+ * dropped when none is (`simplified-outline.ts`): for a small shape, the convex hull of its
+ * positions, whose vertices that can be extreme are chosen at each move by the lean of the
+ * operations at the middle and the corners of the box of the hull and moved (`convex-hull.ts`, some
+ * four to ten a feature for a drag); for a shape as large as a country, a simplified outline of its
+ * positions, moved whole (all of its positions under a move that takes a pole near it, not counted
+ * below). The outlines one sketch moves are at most `MOST_OUTLINE_POSITIONS` positions in all,
+ * those of its features and those of the box of a selection of many features it moves: past that,
+ * they are simplified again together to the least tolerance that fits (`withinPositions`), the
+ * outlines of the features with those of the box when it gives them so (`ManySelection.fitted`). A
  * feature whose box a custom type gives, level, is framed by the level box around the corners of
- * that box moved. The box of several features is then the level box around their frames, as the
- * box written after them is
- * that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not by the
- * factors along the axes, so it does not lie where the box of all of them moved would put it).
+ * that box moved. The box of several features is then the level box around their frames, as the box
+ * written after them is that of the boxes written (a feature that keeps its shape is scaled by
+ * `sizeFactor`, not by the factors along the axes, so it does not lie where the box of all of them
+ * moved would put it).
  *
  * When one of them turns, the box of several features the same sketches move is the box of their
  * boxes under the move, its corners and its center moved as theirs are: a quad that leans as they
@@ -77,7 +77,7 @@ import {
   isLevelBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
-import { type FrameShape, hullFrames } from './convex-hull.js';
+import { type FrameShape, hullFrames, isOutline } from './convex-hull.js';
 import { movedFeatures, operationsTurn, scaledThrough, undonePositions } from './drawn-inverse.js';
 import {
   MOST_OUTLINE_POSITIONS,
@@ -133,16 +133,26 @@ export interface FrameBoxes {
 export interface FrameBoxesReader {
   /**
    * The boxes the frames of some features (as the document holds them, or as they are drawn) are
-   * drawn from in a frame, with the registrations of the selection UI (for the custom types), and
-   * the positions of simplified outlines each sketch moves besides them, by its top operation (the
-   * box of a selection of many features, `ManySelection.outlined`): the outlines of the features
-   * a sketch moves take the rest of `MOST_OUTLINE_POSITIONS`
+   * drawn from in a frame, with the registrations of the selection UI (for the custom types). The
+   * outlines of the features of each sketch are simplified again together to the least tolerance
+   * that fits `MOST_OUTLINE_POSITIONS` (`withinPositions`); or, given `fitted`, as it gives them:
+   * fitted with the outlines the sketch moves besides them (the box of a selection of many
+   * features, `ManySelection.fitted`), to one tolerance for all of them
    */
   frameBoxes(
     features: readonly Feature[],
     extensions?: SelectionExtensionRegistry,
-    outlined?: ReadonlyMap<TransformOperation, number>,
+    fitted?: ReadonlyMap<FrameShape, FrameShape>,
   ): FrameBoxes;
+  /**
+   * The simplified outlines the frames of some features are moved from, by the top operation of
+   * the sketch that moves them: the shapes `frameBoxes` reads for them, for a fit with the outlines
+   * a sketch moves besides them
+   */
+  frameOutlines(
+    features: readonly Feature[],
+    extensions?: SelectionExtensionRegistry,
+  ): ReadonlyMap<TransformOperation, readonly FrameShape[]>;
 }
 
 /**
@@ -422,6 +432,16 @@ function turnedWhole(members: readonly Moved[], first: Moved): BoundingBoxCoords
  * @internal
  */
 export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameBoxes'] {
+  return createFrameReading(deps).frameBoxes;
+}
+
+/**
+ * Makes the readings of the frames of an instance: the boxes of the frames of features
+ * (`createFrameBoxes`) and the outlines they are moved from, with the shapes built once for both
+ *
+ * @internal
+ */
+export function createFrameReading(deps: FrameBoxesDeps): FrameBoxesReader {
   const { sketches, fieldsOf, isFeatureLocked, featureOf } = deps;
   /** The boxes of the features of the built-in types, by the object of the feature */
   const boxes = new WeakMap<Feature, BoundingBoxCoords | null>();
@@ -471,11 +491,48 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
     return found;
   };
 
-  return (features, extensions, outlined) => {
+  /** The shapes dropped at a reading with no sketch put */
+  const dropShapes = (): void => {
     if (sketches.empty && shapesKept) {
       shapes = new WeakMap();
       shapesKept = false;
     }
+  };
+
+  /**
+   * The feature a sketch moves, and the feature under its move (with the other kinds applied, as
+   * drawn before it), with its edit; null for one no `transform` sketch moves or a locked one
+   */
+  const movedOf = (given: Feature) => {
+    const edit = sketches.drawnEditOf(given.id);
+    if (!edit?.transform) return null;
+    const feature = featureOf(given.id);
+    if (!feature || isFeatureLocked(feature)) return null;
+    const below =
+      edit.update || edit.places
+        ? drawnFeature(feature, { update: edit.update, places: edit.places }, fieldsOf, deps.counts)
+        : feature;
+    return { edit, transform: edit.transform, feature, below };
+  };
+
+  const frameOutlines: FrameBoxesReader['frameOutlines'] = (features, extensions) => {
+    dropShapes();
+    const out = new Map<TransformOperation, FrameShape[]>();
+    if (sketches.empty) return out;
+    for (const given of features) {
+      const moved = movedOf(given);
+      if (!moved) continue;
+      const shape = shapeOf(moved.below, extensions);
+      if (!(shape && isOutline(shape))) continue;
+      const list = out.get(moved.transform);
+      if (list) list.push(shape);
+      else out.set(moved.transform, [shape]);
+    }
+    return out;
+  };
+
+  const frameBoxes: FrameBoxesReader['frameBoxes'] = (features, extensions, fitted) => {
+    dropShapes();
     if (features.length === 0) return NONE;
     const boxOf = (feature: Feature) => boxOfFeature(feature, extensions);
     const moved = new Map<string, Moved>();
@@ -493,25 +550,15 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
     >();
     if (!sketches.empty) {
       for (const given of features) {
-        const edit = sketches.drawnEditOf(given.id);
-        if (!edit?.transform) continue;
-        const feature = featureOf(given.id);
-        if (!feature || isFeatureLocked(feature)) continue;
+        const found = movedOf(given);
+        if (!found) continue;
+        const { edit, transform, feature, below } = found;
         // The box under the move: of the feature with the other kinds applied, as drawn before it
-        const below =
-          edit.update || edit.places
-            ? drawnFeature(
-                feature,
-                { update: edit.update, places: edit.places },
-                fieldsOf,
-                deps.counts,
-              )
-            : feature;
         const under = below === feature ? boxOf(feature) : computeBoundingBox(below, extensions);
         if (!under) continue;
-        const chain = [...(edit.under ?? []), edit.transform];
-        const list = groups.get(edit.transform) ?? [];
-        if (list.length === 0) groups.set(edit.transform, list);
+        const chain = [...(edit.under ?? []), transform];
+        const list = groups.get(transform) ?? [];
+        if (list.length === 0) groups.set(transform, list);
         let group = list.find((each) => sameChain(each.chain, chain));
         if (!group) {
           // Whether the operations turn, once for the operations, not for each feature
@@ -540,12 +587,13 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         );
       }
     }
-    for (const [top, list] of groups) {
-      // The outlines of the features of one sketch within the most positions it moves, less those
-      // of the outlines it moves besides them
+    for (const list of groups.values()) {
+      // The outlines of the features of one sketch within the most positions it moves: fitted
+      // with the outlines it moves besides them when given
       const shapesOfSketch = list.flatMap((group) => group.framed.map((each) => each.hull));
-      const most = MOST_OUTLINE_POSITIONS - (outlined?.get(top) ?? 0);
-      const within = withinPositions(shapesOfSketch, most);
+      const within = fitted
+        ? shapesOfSketch.map((shape) => (shape ? (fitted.get(shape) ?? shape) : shape))
+        : withinPositions(shapesOfSketch, MOST_OUTLINE_POSITIONS);
       let at = 0;
       for (const group of list) {
         group.framed = group.framed.map((each) => ({ ...each, hull: within[at++] }));
@@ -631,4 +679,6 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
       },
     };
   };
+
+  return { frameBoxes, frameOutlines };
 }

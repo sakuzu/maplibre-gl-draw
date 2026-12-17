@@ -1304,21 +1304,26 @@ the longer side of its box in the plane:
   0.15), and one of Antarctica's (5.3 pixels by a side handle at 0.1). The hull
   gives the same. This is a limit (user decision 26)
 - A sketch moves 16,384 positions of outlines at most at each move, counted from
-  the outlines it moves: those of the box of many features
-  (`ManySelection.outlined`: for each set of motion, the outline of the corners
-  of its small rows and the outline of each of its large rows, of all the rows
-  and of the areas, and of the only area, fitted together to the 16,384 for each
-  sketch) first, the rest for the outlines of its features framed one by one.
-  Past that, the outlines are simplified again from the positions they kept,
-  together, to one tolerance in the plane: the least that fits, tried by
-  doubling and then by halving the ratio down to 1.02. One tolerance is the same
-  part of a pixel for every outline at the zoom where the whole selection fills
-  1,000 pixels, so each frame and the box of them all are within a pixel of the
-  boxes written there. 200 outlines of countries resized together move 16,259
-  positions, some 3 ms a move, in place of 59,219; each frame falls 0.39 pixels
-  inside at most at that zoom and the box of all 0.07 (through a tolerance
-  doubled relative to each outline, 9,173 positions and 2.4 pixels). Building
-  the 200 outlines at the press and the search take 240 to 280 ms
+  the outlines it moves: those of the box of many features (for each set of
+  motion, the outline of the corners of its small rows and the outline of each
+  of its large rows, of all the rows and of the areas, and of the only area, a
+  large row counted and moved once) and those of its features framed one by one
+  beside it, together. Past that, all of them are simplified again from the
+  positions they kept, together, to one tolerance in the plane: the least that
+  fits, tried by doubling and then by halving the ratio down to 1.02. One
+  tolerance is the same part of a pixel for every outline at the zoom where the
+  whole selection fills 1,000 pixels, so each frame and the box of them all are
+  within a pixel of the boxes written there. 200 outlines of countries resized
+  together move 16,259 positions, some 3 ms a move, in place of 59,219; each
+  frame falls 0.39 pixels inside at most at that zoom and the box of all 0.07
+  (through a tolerance doubled relative to each outline, 9,173 positions and 2.4
+  pixels). Building the 200 outlines at the press and the search take 240 to 280
+  ms. The box of many features and the features framed one at a time beside it
+  are fitted in one search (`ManySelection.fitted`,
+  `FrameBoxesReader.frameOutlines`): fitted one after the other, the box took
+  the whole budget and left a large feature beside it a few positions, which
+  fell 10 pixels inside at the zoom of the selection (60 large rows with 600
+  islands each and Canada with 600 islands beside them)
 
 The 8 degrees is where the hull holds within a pixel of the box written,
 with a margin: in scans of scalings about the corners and the handles of

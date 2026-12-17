@@ -76,7 +76,7 @@ import {
 import type { DocumentPlaces, LayerRun } from '../../store/document-access.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
-import { createFrameBoxes, type FrameBoxesReader } from './frame-boxes.js';
+import { createFrameReading, type FrameBoxesReader } from './frame-boxes.js';
 import { SetLocks } from './set-locks.js';
 import { type CircleSpread, type RowsSpread, spreadOfRows } from './set-spread.js';
 import {
@@ -1278,7 +1278,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     subscribeMoves,
     targetOfSet: heldOfSet,
     over,
-    frameBoxes: createFrameBoxes(deps),
+    ...createFrameReading(deps),
     subscribe,
     readChange,
     drawsElsewhere,

@@ -86,7 +86,7 @@ export interface FrameRenderDeps {
    * a geometry (the selection draws no vertex handle of it then), and the boxes of the frames
    * of the features a `transform` sketch moves (the box of the document moved by the same move)
    */
-  drawn: Pick<DrawnShapes, 'over' | 'givesGeometry' | 'frameBoxes'>;
+  drawn: Pick<DrawnShapes, 'over' | 'givesGeometry' | 'frameBoxes' | 'frameOutlines'>;
   /** The sets of features framed in a color (none when omitted) */
   highlights?: HighlightSets;
   /** The boxes of those sets (none when omitted) */
@@ -534,6 +534,13 @@ export function readManySelection(
   const { rows, groups, classification, framing } = drawnGroups;
   const { store, selectionScope } = deps;
   const extensions = selectionScope.extensions;
+  // The outlines of the rows selected drawn one at a time, fitted with those of the box for each
+  // sketch (the images of the drape have none)
+  const one: Feature[] = [];
+  deps.tableRetained?.forEachDrawnAtOnce((feature, _group, _row, selected) => {
+    if (selected) one.push(feature);
+  });
+  const besides = deps.drawn.frameOutlines(one, extensions);
   // The selection of a group or a layer is read with the reads by position of the layer
   const selection = deps.renderers.bulkFramesRenderer.selection.read(store as SelectionDocument, {
     reader,
@@ -543,6 +550,7 @@ export function readManySelection(
     classification,
     framing,
     extensions,
+    besides,
   });
   return { selection, rows, groups };
 }
@@ -718,11 +726,11 @@ function manySelectionOf(
   for (const feature of [...f.pendingQuads.map((quad) => quad.feature), ...f.drapeFallbackQuads]) {
     if (selectedIn(chosen, feature)) framed.push(feature);
   }
-  // The outlines of the features of a sketch take the positions the box of the selection leaves
+  // The outlines of the features of a sketch as fitted with those of the box of the selection
   const frames = deps.drawn.frameBoxes(
     framed,
     deps.selectionScope.extensions,
-    read.selection.outlined,
+    read.selection.fitted,
   );
   return { ...read, framed, frames };
 }

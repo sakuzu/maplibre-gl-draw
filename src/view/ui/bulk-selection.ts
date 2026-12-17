@@ -113,12 +113,28 @@ export interface ManySelection {
   /** The row groups (and the parts of the deltas) that hold a row selected */
   readonly groups: ReadonlySet<RowGroup>;
   /**
-   * The positions of the simplified outlines the box is moved from (of the corners of the small
-   * rows of a set, of each large row, and of a large only area), by the top operation of the sketch
-   * that moves them (none before a move): the frames of the features of that sketch drawn one at a
-   * time take the rest of the positions it moves at most (`MOST_OUTLINE_POSITIONS`)
+   * The simplified outlines the sketches move, each to the one it is simplified again to (none
+   * before a move): those the box is moved from (of the corners of the small rows of a set, of each
+   * large row, of a large only area) and those of the features framed one at a time beside it
+   * (`ManySelectionRows.besides`), fitted together for each sketch to one tolerance within the
+   * positions it moves at most (`MOST_OUTLINE_POSITIONS`), for `FrameBoxesReader.frameBoxes`
    */
-  readonly outlined?: ReadonlyMap<TransformOperation, number>;
+  readonly fitted?: ReadonlyMap<FrameShape, FrameShape>;
+}
+
+/** Whether two lists of the outlines beside the box, by sketch, hold the same outlines */
+function sameBesides(
+  a: ReadonlyMap<TransformOperation, readonly FrameShape[]> | undefined,
+  b: ReadonlyMap<TransformOperation, readonly FrameShape[]> | undefined,
+): boolean {
+  if ((a?.size ?? 0) !== (b?.size ?? 0)) return false;
+  if (!a || !b) return true;
+  for (const [operation, shapes] of a) {
+    const other = b.get(operation);
+    if (other?.length !== shapes.length) return false;
+    for (let i = 0; i < shapes.length; i++) if (other[i] !== shapes[i]) return false;
+  }
+  return true;
 }
 
 /**
@@ -148,6 +164,11 @@ export interface ManySelectionRows {
   readonly framing?: string;
   /** The registrations of the selection UI (the boxes of the custom types) */
   readonly extensions: SelectionExtensionRegistry;
+  /**
+   * The simplified outlines of the features framed one at a time, by the top operation of the
+   * sketch that moves them (`FrameBoxesReader.frameOutlines`): fitted with those of the box
+   */
+  readonly besides?: ReadonlyMap<TransformOperation, readonly FrameShape[]>;
 }
 
 /** What a reading was made from, to tell whether it is still the reading of the frame */
@@ -200,6 +221,7 @@ export class SelectedRows {
   #moved: {
     operations: Array<TransformOperation | null>;
     unders: Array<readonly TransformOperation[] | undefined>;
+    besides: ReadonlyMap<TransformOperation, readonly FrameShape[]> | undefined;
     value: ManySelection;
   } | null = null;
   /**
@@ -290,12 +312,13 @@ export class SelectedRows {
     const moved = this.#moved;
     if (
       moved?.operations.every((operation, set) => operation === operations[set]) &&
-      moved.unders.every((under, set) => under === unders[set])
+      moved.unders.every((under, set) => under === unders[set]) &&
+      sameBesides(moved.besides, rows.besides)
     ) {
       return moved.value;
     }
-    const value = movedSelection(kept, moving, follows.boxes, operations, unders);
-    this.#moved = { operations, unders, value };
+    const value = movedSelection(kept, moving, follows.boxes, operations, unders, rows.besides);
+    this.#moved = { operations, unders, besides: rows.besides, value };
     return value;
   }
 
