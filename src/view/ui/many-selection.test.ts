@@ -633,6 +633,13 @@ describe('the features of the groups and of the layers selected', () => {
     settle(instance);
     instance.draw.selection.set('layer', [layerId]);
     expect(instance.engine.customLayer.getManySelection()).toBeNull();
+    // And counted again when they are deleted while the layer stays selected
+    const other = layerOf(FEATURES_KEPT + 2);
+    other.instance.draw.selection.set('layer', [other.layerId]);
+    expect(other.instance.engine.customLayer.getManySelection()).not.toBeNull();
+    for (const id of other.ids.slice(0, 2)) other.instance.draw.features.delete(id);
+    settle(other.instance);
+    expect(other.instance.engine.customLayer.getManySelection()).toBeNull();
   });
 
   it('of a layer are as many after some of its features changed (each counted once)', () => {
