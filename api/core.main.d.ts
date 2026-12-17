@@ -2754,13 +2754,16 @@ export interface VertexRef {
  *   feature as the document holds it), its corners moved by the same move: a quad that leans as the
  *   feature turns. Under a move that does not turn (moves and scalings alone), the frame of an area
  *   or a line is the level box around those of its positions that can be extreme after the move,
- *   moved by the same move (the vertices of the convex hull of its positions toward which the move
- *   leans the axes), as the box written is: within a pixel, inside it by some hundredths of a pixel
- *   for a round shape of thousands of positions, and by a few pixels for a shape whose positions
- *   lie just inside a long straight side of that hull, which a move far north or south bends
- *   outward (3.5 pixels for one of 4 degrees moved 15 degrees north, at zoom 7; 7.5 pixels for an
- *   area as large as a country whose hull has a side of 50 degrees, moved 5 degrees north, at the
- *   zoom where it fills the screen), or for a shape a scaling carries over a pole. A feature of one
+ *   moved by the same move, as the box written is: for a shape whose box is shorter than 8 degrees
+ *   of longitude in the Web Mercator plane, the vertices of the convex hull of its positions toward
+ *   which the move leans the axes; for a larger one, as large as a country or a continent, a
+ *   simplified outline of at most 512 of its positions, moved whole. It is within a pixel of the
+ *   box written at the zoom where the shape fills 1,000 pixels: inside it by some tenths of a pixel
+ *   at most, but for a shape whose positions lie just inside a long straight side of its hull,
+ *   which a move far north or south bends outward (3.5 pixels for a square of 4 degrees whose
+ *   middle positions lie 1e-9 degree inside its top, moved 15 degrees north, at zoom 7), and for a
+ *   shape a scaling carries over a pole (some 90 pixels for an outline as large as Russia resized
+ *   by 2.5 about a corner). A feature of one
  *   position whose box comes from its fields is framed from the feature moved as the write moves
  *   it, as it is drawn: an image, a circle under a move that does not turn, and a feature of a
  *   type of a `Point` geometry (`bounds` and `outline` are given it so). The box of all the
