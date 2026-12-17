@@ -371,6 +371,14 @@ every move. The vertices put by sketches of vertices are the
 exception: those of different vertices are all applied, and for one
 vertex the one added last.
 
+A move is the other exception. A move added while an earlier move
+marked as being written has not written a feature yet is stacked on
+it: it moves that feature from where the earlier one draws it, its
+operation over the earlier one. When the earlier write arrives, the
+document holds the feature there and the later move goes on from
+there, so the feature does not jump. This holds for the sketches of
+the select mode and of plugins alike.
+
 What else to know:
 
 - The hit test, the box selection and the snapping find a feature

@@ -2838,7 +2838,8 @@ export interface VertexRef {
  * applied to it: of the sketches of a kind, the one added last (adding a sketch again with its own
  * ID keeps its place in that order), except that vertex placements (`placeVertices`) of different
  * vertices of one feature are all applied, whatever sketches they come from (for one vertex, the
- * one added last). The kinds are applied in this order, whatever the order they were added in: the
+ * one added last), and that a move (`transform`) is stacked on a move being written (below). The
+ * kinds are applied in this order, whatever the order they were added in: the
  * patch of `update` over the feature as the document holds it, then the vertex placements, then the
  * move of `transform` over all of it. All of them are in the coordinates of the document, so a
  * feature one program moves while another moves one of its vertices is drawn moved, with that
@@ -2851,6 +2852,15 @@ export interface VertexRef {
  * that name it are still applied, and a sketch of the same kind added before it is not applied in
  * its place. The sketches of the select mode count only the changes of the operation of their drag.
  * A sketch so marked that is left shown does no harm to the features already written.
+ *
+ * A move (`transform`) added while an earlier move marked `isBeingWritten` has not written a
+ * feature yet is stacked on it instead of replacing it: it moves that feature from where the
+ * earlier one draws it, its operation over the earlier operation. When the write of the earlier
+ * one arrives, the document holds the feature where the earlier operation put it, and the later
+ * move moves it from there, so the feature does not jump. This holds for the sketches of the
+ * select mode and of extensions alike, whichever added the earlier one: a drag started on features
+ * still being written, or a sketch an extension adds over a part written apart from a drag
+ * (`DragResource.remove` with `write`), moves them from where they are drawn.
  *
  * A sketch costs nothing per feature: its features are named by a set of IDs or by layers, and
  * the move by its values, so a sketch of 100,000 features makes no array nor object per feature.

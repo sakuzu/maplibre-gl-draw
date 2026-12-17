@@ -268,7 +268,10 @@ export class SelectModeDragHandler {
   #split = 0;
   /** Whether an event of a drag is being told to its listeners (`#tell`) */
   #telling = false;
-  /** The events of a drag told while another was being told, in the order they were told */
+  /**
+   * The events of a drag told while another was being told, and the writes that follow them, in
+   * the order they were told
+   */
   readonly #waiting: (() => void)[] = [];
   /**
    * Whether the mode of this handler is the mode of the instance: from its start to its stop.
@@ -592,7 +595,8 @@ export class SelectModeDragHandler {
    * Tells an event of a drag to its listeners: one told while another is being told (a listener
    * took features out of the drag, or gave it up) waits until that one has reached every listener,
    * so that every listener gets the events in the order they were told, and the last it gets is
-   * the drag as it is now
+   * the drag as it is now. A write waiting behind them (`#afterTelling`) that throws does not keep
+   * the rest from being told: the first it throws is thrown once they all are
    */
   #tell<K extends 'drag.started' | 'drag.changed' | 'drag.ended' | 'drag.written'>(
     context: Pick<EngineModeContext, 'eventEmitter'>,
@@ -606,13 +610,31 @@ export class SelectModeDragHandler {
       return;
     }
     this.#telling = true;
+    let thrown: { readonly error: unknown } | null = null;
     try {
       emitter.emit(name, payload);
-      for (let next = this.#waiting.shift(); next; next = this.#waiting.shift()) next();
+      for (let next = this.#waiting.shift(); next; next = this.#waiting.shift()) {
+        try {
+          next();
+        } catch (error) {
+          thrown ??= { error };
+        }
+      }
     } finally {
       this.#telling = false;
       this.#waiting.length = 0;
     }
+    if (thrown) throw thrown.error;
+  }
+
+  /**
+   * Writes a drag, or a part taken out of it, once the events of the drag told before it have
+   * reached every listener: at once, or, while one is being told (a listener took it out), after
+   * those waiting, so that its changes arrive after drag.ended or the last drag.changed
+   */
+  #afterTelling(write: () => void): void {
+    if (this.#telling) this.#waiting.push(write);
+    else write();
   }
 
   /** What every event of a drag carries */
@@ -850,7 +872,7 @@ export class SelectModeDragHandler {
     try {
       this.#afterFollow(running, followed, null);
     } finally {
-      writeSplit?.();
+      if (writeSplit) this.#afterTelling(writeSplit);
     }
     return true;
   }
@@ -1013,13 +1035,17 @@ export class SelectModeDragHandler {
    * Ends a drag shown with a sketch, let go of or given up: what it showed is cleared first (its
    * sketch is marked as being written when it is written, and goes otherwise), drag.ended tells
    * it (when drag.started told it), it is written when it was let go of, and its part is told the
-   * end last, whatever throws
+   * end last, whatever throws. Ended from a listener of an event of the drag, it is written, and
+   * its part told the end, once the events told before have reached every listener
    */
   #stop(running: RunningDrag, released: boolean, event?: DragNormalizedEvent): void {
     this.#running = null;
     running.unwatch();
     const shown = running.part.shown();
     const writes = released && shown.edit !== null;
+    let finish = (): void => {
+      running.part.finish?.(event);
+    };
     try {
       this.#clear(running.context, { id: running.sketchId, writes });
       if (running.announced) {
@@ -1029,10 +1055,19 @@ export class SelectModeDragHandler {
           cancelled: !released,
         });
       }
-      if (writes) this.#write(running, event);
-      else if (released && running.announced) this.#tellWritten(running);
+      if (writes) {
+        const finishAfter = finish;
+        finish = () => {};
+        this.#afterTelling(() => {
+          try {
+            this.#write(running, event);
+          } finally {
+            finishAfter();
+          }
+        });
+      } else if (released && running.announced) this.#tellWritten(running);
     } finally {
-      running.part.finish?.(event);
+      finish();
     }
   }
 

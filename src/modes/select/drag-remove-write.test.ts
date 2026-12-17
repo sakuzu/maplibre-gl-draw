@@ -16,7 +16,11 @@
  *   part taken out, over all of a drag taken out, and over a sketch of an extension marked as
  *   being written (with a sketch of an extension, and with a drag of the select mode added over
  *   it). Where each feature is drawn does not move while the parts of the write arrive
- * - A drag that shows nothing yet writes nothing of what is taken out
+ * - A drag that shows nothing yet writes nothing of what is taken out; one of vertices left with
+ *   nothing ends as when it is let go of, whether it is taken out by its feature or its vertices
+ * - Taken out from a listener of an event of the drag, the write's changes arrive after the events
+ *   told before it have reached every listener: the rest of `drag.changed`, then `drag.ended` for
+ *   all of a drag
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,6 +94,15 @@ function manyScene(size: number): Instance {
   draw.features.createMany(gridPoints(size).map((input, i) => ({ ...input, id: `p${i}` })));
   return instance;
 }
+
+/** The kind each drag tells in `drag.started` */
+const KINDS: Record<string, 'feature' | 'vertex' | 'handle'> = {
+  'a move': 'feature',
+  'a rotation': 'feature',
+  'a resize': 'feature',
+  'a drag of vertices': 'vertex',
+  'a drag of the radius of a circle': 'handle',
+};
 
 /** The kind of the operation each drag of the selection shows */
 const OPERATIONS: Partial<Record<string, TransformOperation['kind']>> = {
@@ -337,6 +350,47 @@ describe('a part of a drag taken out with its write', () => {
     expect([...(seen.updated.get(seen.operationId) ?? [])]).toEqual(['b']);
     expect(draw.features.get('a')?.geometry).toEqual(LINE);
   });
+
+  const SELECTIONS = {
+    'a layer': (draw: Draw) => draw.selection.set('layer', ['L']),
+    'a group': (draw: Draw) => {
+      draw.groups.create({ id: 'g1', name: 'G', featureIds: ['a', 'b', 'c'] });
+      draw.selection.set('group', ['g1']);
+    },
+  } as const;
+  for (const [name, select] of Object.entries(SELECTIONS)) {
+    it(`is written where the drag showed it, apart from a move of ${name}`, async () => {
+      const instance = scene();
+      const { draw, engine } = instance;
+      // Watched once the group is made: making it is a change of its own
+      select(draw);
+      const seen = watch(draw);
+      const drag = createSyntheticDrag(engine);
+      drag.start([1, 0]);
+      drag.move([1.1, 0.05]);
+      const shown = draw.rendered.get('a');
+      expect(positionsOf(shown)).not.toEqual(positionsOf(draw.features.get('a')));
+      expect(draw.drag.remove(['a'], { write: true })).toBe(true);
+      expectSamePlace(draw.rendered.get('a'), shown, 'drawn once taken out');
+      await settle(draw);
+      expectSamePlace(draw.features.get('a'), shown, 'written');
+      const others = [...seen.updated.keys()].filter((id) => id !== seen.operationId);
+      expect(others.length).toBe(1);
+      expect([...(seen.updated.get(others[0]) ?? [])]).toEqual(['a']);
+      drag.move([1.2, 0.1]);
+      expectSamePlace(draw.rendered.get('a'), shown, 'drawn while the drag goes on');
+      const rest = ['b', 'c'].map((id) => draw.rendered.get(id));
+      drag.end([1.2, 0.1]);
+      await settle(draw);
+      expect(seen.ended?.cancelled).toBe(false);
+      expect(seen.written).toBe(1);
+      expect([...(seen.updated.get(seen.operationId) ?? [])].sort()).toEqual(['b', 'c']);
+      expectSamePlace(draw.features.get('b'), rest[0], 'b written by the drag');
+      expectSamePlace(draw.features.get('c'), rest[1], 'c written by the drag');
+      expectSamePlace(draw.features.get('a'), shown, 'the part taken out left as written');
+      expect(draw.sketches.list()).toEqual([]);
+    });
+  }
 });
 
 describe('all of a drag taken out with its write', () => {
@@ -347,6 +401,7 @@ describe('all of a drag taken out with its write', () => {
       const { draw } = instance;
       const seen = watch(draw);
       startDrag(instance, name);
+      expect(seen.kinds).toEqual([KINDS[name]]);
       const shown = all.map((id) => draw.rendered.get(id));
       expect(draw.drag.remove(all, { write: true })).toBe(true);
       expect(seen.ended?.cancelled).toBe(false);
@@ -428,6 +483,117 @@ async function expectNoJump(draw: Draw, ids: readonly string[], parts: { count: 
     });
   }
 }
+
+describe('a drag of vertices that has not moved, taken out with its write', () => {
+  const TARGETS = {
+    'by its feature': ['a'],
+    'by its vertices': {
+      featureId: 'a',
+      vertices: [
+        { ring: 0, index: 1 },
+        { ring: 0, index: 2 },
+      ],
+    },
+  } as const;
+  for (const [name, target] of Object.entries(TARGETS)) {
+    it(`ends as when it is let go of, ${name}`, async () => {
+      const instance = scene();
+      const { draw, engine } = instance;
+      const seen = watch(draw);
+      draw.selection.set('feature', ['a']);
+      draw.vertexSelection.set('a', [...TARGETS['by its vertices'].vertices]);
+      let removed = false;
+      draw.on('drag.started', () => {
+        removed = draw.drag.remove(target as never, { write: true });
+      });
+      const drag = createSyntheticDrag(engine);
+      drag.start([1, 0]);
+      drag.move([1.1, 0.1]);
+      expect(removed).toBe(true);
+      expect(seen.kinds).toEqual(['vertex']);
+      expect(seen.ended).toEqual({ cancelled: false, operation: null });
+      await settle(draw);
+      expect(seen.written).toBe(1);
+      expect(seen.updated.size).toBe(0);
+      expect(draw.features.get('a')?.geometry).toEqual(LINE);
+      expect(draw.sketches.list()).toEqual([]);
+    });
+  }
+});
+
+describe('a drag taken out with its write from a listener of the drag', () => {
+  const CASES = {
+    'all of a move': { drag: 'a move', target: ['a', 'b'] },
+    'a part of a move': { drag: 'a move', target: ['a'] },
+    'all of a drag of vertices': {
+      drag: 'a drag of vertices',
+      target: {
+        featureId: 'a',
+        vertices: [
+          { ring: 0, index: 1 },
+          { ring: 0, index: 2 },
+        ],
+      },
+    },
+    'a part of a drag of vertices': {
+      drag: 'a drag of vertices',
+      target: { featureId: 'a', vertices: [{ ring: 0, index: 1 }] },
+    },
+  } as const;
+  for (const [name, { drag: dragName, target }] of Object.entries(CASES)) {
+    it(`tells the events before it before its write: ${name}`, async () => {
+      const instance = scene();
+      const { draw, engine } = instance;
+      const seen = watch(draw);
+      const { selected, vertices, path } = DRAGS[dragName];
+      draw.selection.set('feature', [...selected]);
+      if (vertices) draw.vertexSelection.set('a', [...vertices]);
+      let removed: boolean | null = null;
+      draw.on('drag.changed', () => {
+        seen.order.push('drag.changed (first listener)');
+        if (removed === null) {
+          removed = draw.drag.remove(target as never, { write: true });
+          seen.order.push('removed');
+        }
+      });
+      draw.on('drag.changed', () => {
+        seen.order.push('drag.changed (last listener)');
+      });
+      const [from, first] = path as unknown as readonly Position[];
+      const drag = createSyntheticDrag(engine);
+      drag.start(from);
+      drag.move(first);
+      await settle(draw);
+      expect(removed).toBe(true);
+      const all = name.startsWith('all');
+      expect(seen.order).toEqual(
+        all
+          ? [
+              'drag.started',
+              'drag.changed (first listener)',
+              'removed',
+              'drag.changed (last listener)',
+              'drag.ended',
+              'change of the drag',
+              'drag.written',
+            ]
+          : [
+              'drag.started',
+              'drag.changed (first listener)',
+              'removed',
+              'drag.changed (last listener)',
+              'drag.changed (first listener)',
+              'drag.changed (last listener)',
+              'change other',
+            ],
+      );
+      if (all) expect(seen.ended?.cancelled).toBe(false);
+      else drag.end(first);
+      await settle(draw);
+      expect(draw.sketches.list()).toEqual([]);
+    });
+  }
+});
 
 describe('a sketch added over what is being written', () => {
   const size = BULK_BATCH_MAX * 3;

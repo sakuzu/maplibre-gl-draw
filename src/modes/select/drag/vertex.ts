@@ -273,12 +273,10 @@ export class VertexDrag implements SketchDrag {
   /**
    * What it shows now of features (every vertex of theirs), or of vertices of one feature, about to
    * be taken out with their write: placed where it shows them, and written there as `write` writes
-   * them; `whole` when nothing else would be left, null before the pointer moved or when none of
-   * them is in it. Nothing of it changes
+   * them; `whole` when nothing else would be left (moved or not), null when none of them is in it
+   * or, with something left, before the pointer moved. Nothing of it changes
    */
   split(target: DragLeave): DragSplit | 'whole' | null {
-    const delta = this.#delta;
-    if (!delta) return null;
     const taken: DraggedFeature[] = [];
     let left = false;
     for (const entry of this.#features) {
@@ -299,6 +297,8 @@ export class VertexDrag implements SketchDrag {
     }
     if (taken.length === 0) return null;
     if (!left) return 'whole';
+    const delta = this.#delta;
+    if (!delta) return null;
     const places: VertexPlacement[] = [];
     for (const { featureId, vertices, added } of taken) {
       for (const place of placesOf(vertices, added, delta)) places.push({ featureId, ...place });
