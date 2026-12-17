@@ -208,12 +208,13 @@ describe('the work of reading a group put in another layer in the Store', () => 
     });
   }
 
-  // Few features: the place a move is told from is counted, for now, in the square of them
-  it('listened to, adds no more than it reads and makes unheard, for 500', async () => {
-    const unheard = await workOf(500, true, false);
-    const moved = await workOf(500, false, true);
-    const written = await workOf(500, true, true);
-    expect(written.rows - moved.rows).toBeLessThanOrEqual(unheard.rows);
-    expect(written.objects - moved.objects).toBeLessThanOrEqual(unheard.objects);
-  });
+  for (const count of [1_000, 10_000]) {
+    it(`listened to, adds no more than it reads and makes unheard, for ${count}`, async () => {
+      const unheard = await workOf(count, true, false);
+      const moved = await workOf(count, false, true);
+      const written = await workOf(count, true, true);
+      expect(written.rows - moved.rows).toBeLessThanOrEqual(unheard.rows);
+      expect(written.objects - moved.objects).toBeLessThanOrEqual(unheard.objects);
+    });
+  }
 });
