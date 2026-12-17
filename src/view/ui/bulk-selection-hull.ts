@@ -20,12 +20,13 @@
  *
  * A row as large as a shape framed by its simplified outline (`sketch/simplified-outline.ts`,
  * `LARGE_SIZE`: a country, a continent) gives neither its corners nor its hull: its positions are
- * read, and the positions of its simplified outline are taken. When the box of what is taken (the
- * corners, the vertices of the hulls read, the positions of the outlines) is as large, the set is
- * framed as a large shape: the simplified outline of all of that (`outlineOfSet`), moved whole at
- * each move, with no lean read, in place of the hull (across a set as wide as a continent the lean
- * read at five places of its hull varies, and misses the corner that becomes extreme); below, the
- * hull.
+ * read, and its simplified outline frames it beside the rest, as that of a feature does, with its
+ * own reach of a pole (a move that takes a pole near it moves all of its positions, and those of
+ * no other large row far from it). When the box of the corners and the vertices of the hulls read
+ * of the other rows is as large, they are framed as a large shape: the simplified outline of them
+ * (`outlineOfSet`), moved whole at each move, with no lean read, in place of the hull (across a
+ * set as wide as a continent the lean read at five places of its hull varies, and misses the
+ * corner that becomes extreme); below, the hull.
  *
  * Most rows lie inside: the hull of the positions of a row holds the middle of its box (a convex
  * shape that touches the four sides of a box holds its middle), so the rows whose boxes lie within
@@ -77,8 +78,9 @@ export interface SetHull {
   readonly extent: Extent;
   readonly slots: number;
   /**
-   * What the box of the rows is moved from: their hull, or the simplified outline of a set as
-   * large as a large shape
+   * What the box of the rows is moved from: the hull of the corners of the small rows, or their
+   * simplified outline when they are as large as a large shape (none when every row not inside is
+   * large), and the simplified outline of each large row
    */
   readonly shapes: readonly FrameShape[];
 }
@@ -183,8 +185,8 @@ export class HullRows {
   }
 
   /**
-   * What the box of the rows taken (those with an area for `areas`) is moved from: their hull, or
-   * the simplified outline of a set as large as a large shape
+   * What the box of the rows taken (those with an area for `areas`) is moved from: the hull of the
+   * small rows, or their simplified outline, and the outlines of the large rows
    */
   #shapesOf(
     areas: boolean,
@@ -199,7 +201,7 @@ export class HullRows {
     const outlines: Outline[] = [];
     /**
      * Puts the positions of a row read in place of its corners: the vertices of its hull, or its
-     * simplified outline beside the hull for a large row (its corners for no position)
+     * simplified outline beside them for a large row (its corners for no position)
      */
     const readInto = (at: number, xy: number[], rowsAt: number[]): void => {
       const own = shapeOfRow(rows[at * ENTRY]);
@@ -255,13 +257,12 @@ export class HullRows {
       return Math.max(x1 - x0, mercatorOf(y1) - mercatorOf(y0)) > small;
     };
     /**
-     * The hull and the outlines; for a set as large as a large shape, the simplified outline of the
-     * corners and the positions of the outlines, moved whole
+     * The hull of the corners, or their simplified outline when they are as large as a large shape,
+     * and the outlines of the large rows
      */
     const shapesWith = (hull: Hull | null, corners: readonly number[]): FrameShape[] | null => {
-      const outline = outlineOfSet(corners, outlines);
-      if (outline) return [outline];
-      const shapes: FrameShape[] = hull ? [hull, ...outlines] : [...outlines];
+      const small = outlineOfSet(corners) ?? hull;
+      const shapes: FrameShape[] = small ? [small, ...outlines] : [...outlines];
       return shapes.length > 0 ? shapes : null;
     };
     let points = xy;

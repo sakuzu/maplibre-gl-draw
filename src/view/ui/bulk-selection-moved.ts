@@ -12,8 +12,9 @@
 
 import type { TransformOperation } from '../../store/types.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
-import { type FrameShape, hullFrames, isOutline } from '../sketch/convex-hull.js';
+import { type FrameShape, hullFrames, isOutline, type Outline } from '../sketch/convex-hull.js';
 import { operationsTurn, scaledThrough } from '../sketch/drawn-inverse.js';
+import { MOST_OUTLINE_POSITIONS, withinPositions } from '../sketch/simplified-outline.js';
 import { movedCorners, movedFive } from './bulk-frames-motion.js';
 import type { ManySelection } from './bulk-selection.js';
 import { type Extent, newExtent, type ReadBoxes, widen } from './bulk-selection-held.js';
@@ -66,6 +67,10 @@ export function movedSelection(
   const { value, hulls } = read;
   // The positions of the simplified outlines moved, by the top operation that moves them
   const outlined = new Map<TransformOperation, number>();
+  const fitted = fittedOutlines(hulls, moving, operations);
+  // The frames of the shapes each set moved, by the set: a large row is in the sets of all the rows
+  // and of the areas, and is the only area, and is moved once
+  const framed = Array.from({ length: MOTION_SETS + 1 }, () => new Map<FrameShape, number[]>());
   const still = boxes.of(0)?.extents();
   const all = still ? { ...still.all } : newExtent();
   const areas = still ? { ...still.areas } : newExtent();
@@ -86,7 +91,7 @@ export function movedSelection(
     const chain = [...under, operation];
     const held = keeps || operationsTurn(chain) ? null : hullHeld(hull, from, slotsOf(boxes, set));
     if (held) {
-      widenByHull(into, chain, held, outlined, operation);
+      widenByHull(into, chain, held, { fitted, outlined, top: operation, framed: framed[set] });
       return;
     }
     const { minX, minY, maxX, maxY } = from;
@@ -111,7 +116,12 @@ export function movedSelection(
     // Under operations that do not turn, the level box around the vertices of its hull that can
     // be extreme, or around its simplified outline, moved, as the box written after it is
     const extent = newExtent();
-    widenByHull(extent, onlyChain, [moving.areaHull], outlined, only);
+    widenByHull(extent, onlyChain, [moving.areaHull], {
+      fitted,
+      outlined,
+      top: only,
+      framed: framed[moving.firstAreaSet],
+    });
     areaBbox = boxOfExtent(extent);
   } else if (only && value.areaBbox) {
     // Every corner moved (the box of a turned image is turned), and the center (that of a Circle
@@ -131,7 +141,7 @@ export function movedSelection(
   return {
     ...value,
     bbox:
-      oneSetBox(boxes, operations, unders, hulls, outlined) ??
+      oneSetBox(boxes, operations, unders, hulls, fitted, outlined) ??
       (Number.isFinite(all.minX) ? boxOfExtent(all) : null),
     areaBbox,
     outlined,
@@ -139,22 +149,82 @@ export function movedSelection(
 }
 
 /**
+ * The simplified outlines of the sets and of the only area, each in place of the one it is
+ * simplified again to so that those of each sketch are within the positions it moves at most
+ * (`withinPositions`), counted once for a row in the sets of all the rows and of the areas
+ */
+function fittedOutlines(
+  hulls: ReadonlyArray<SetHulls | null>,
+  moving: MovingRows,
+  operations: ReadonlyArray<TransformOperation | null>,
+): Map<FrameShape, FrameShape> {
+  const bySketch = new Map<TransformOperation, Set<Outline>>();
+  const take = (operation: TransformOperation | null, shapes: readonly FrameShape[]): void => {
+    if (!operation) return;
+    let list = bySketch.get(operation);
+    for (const shape of shapes) {
+      if (!isOutline(shape)) continue;
+      if (!list) {
+        list = new Set();
+        bySketch.set(operation, list);
+      }
+      list.add(shape);
+    }
+  };
+  for (let set = 1; set <= MOTION_SETS; set++) {
+    take(operations[set] ?? null, hulls[set]?.all?.shapes ?? []);
+    take(operations[set] ?? null, hulls[set]?.areas?.shapes ?? []);
+  }
+  if (moving.areaCount === 1 && moving.areaHull) {
+    take(operations[moving.firstAreaSet] ?? null, [moving.areaHull]);
+  }
+  const fitted = new Map<FrameShape, FrameShape>();
+  for (const list of bySketch.values()) {
+    const shapes = [...list];
+    const within = withinPositions(shapes, MOST_OUTLINE_POSITIONS);
+    shapes.forEach((shape, i) => {
+      fitted.set(shape, within[i]);
+    });
+  }
+  return fitted;
+}
+
+/** What the frames of shapes are moved with, for one sketch */
+interface Framing {
+  /** The outlines simplified again in place of those read (`fittedOutlines`) */
+  readonly fitted: ReadonlyMap<FrameShape, FrameShape>;
+  /** The positions of the outlines moved, by the top operation of the sketch, counted into */
+  readonly outlined: Map<TransformOperation, number>;
+  readonly top: TransformOperation;
+  /** The frames of the shapes moved already by the same operations, by the shape read */
+  readonly framed: Map<FrameShape, number[]>;
+}
+
+/**
  * Widens an extent by the frames of hulls and simplified outlines moved by operations that do not
- * turn, counting the positions of the outlines moved for the top operation of the sketch
+ * turn (each outline as `fitted` gives it, a shape moved already by them not moved again),
+ * counting the positions of the outlines moved for the top operation of the sketch
  */
 function widenByHull(
   into: Extent,
   chain: readonly TransformOperation[],
-  shapes: readonly FrameShape[],
-  outlined: Map<TransformOperation, number>,
-  top: TransformOperation,
+  held: readonly FrameShape[],
+  { fitted, outlined, top, framed }: Framing,
 ): void {
-  let positions = 0;
-  for (const shape of shapes) if (isOutline(shape)) positions += shape.count;
-  if (positions > 0) outlined.set(top, (outlined.get(top) ?? 0) + positions);
-  const boxes = hullFrames(chain, shapes, null);
-  for (let i = 0; i < shapes.length; i++) {
-    widen(into, boxes[4 * i], boxes[4 * i + 1], boxes[4 * i + 2], boxes[4 * i + 3]);
+  const fresh = held.filter((shape) => !framed.has(shape));
+  if (fresh.length > 0) {
+    const shapes = fresh.map((shape) => fitted.get(shape) ?? shape);
+    let positions = 0;
+    for (const shape of shapes) if (isOutline(shape)) positions += shape.count;
+    if (positions > 0) outlined.set(top, (outlined.get(top) ?? 0) + positions);
+    const boxes = hullFrames(chain, shapes, null);
+    fresh.forEach((shape, i) => {
+      framed.set(shape, [boxes[4 * i], boxes[4 * i + 1], boxes[4 * i + 2], boxes[4 * i + 3]]);
+    });
+  }
+  for (const shape of held) {
+    const box = framed.get(shape) as number[];
+    widen(into, box[0], box[1], box[2], box[3]);
   }
 }
 
@@ -180,6 +250,7 @@ function oneSetBox(
   operations: ReadonlyArray<TransformOperation | null>,
   unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
   hulls: ReadonlyArray<SetHulls | null>,
+  fitted: ReadonlyMap<FrameShape, FrameShape>,
   outlined: Map<TransformOperation, number>,
 ): BoundingBoxCoords | null {
   if (Number.isFinite(boxes.of(0)?.extents().all.minX ?? Number.NaN)) return null;
@@ -211,7 +282,12 @@ function oneSetBox(
     ] as const) {
       if (!Number.isFinite(of.minX)) continue;
       if (held && !keeps) {
-        widenByHull(extent, scaledBy, held, outlined, operation);
+        widenByHull(extent, scaledBy, held, {
+          fitted,
+          outlined,
+          top: operation,
+          framed: new Map(),
+        });
         continue;
       }
       const at = movedCorners(

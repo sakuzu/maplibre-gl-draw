@@ -1247,53 +1247,78 @@ the longer side of its box in the plane:
   positions for the lean and the candidates, some twenty for a round shape
   dragged, whatever its positions
 - A larger shape, as large as a country or a continent, is framed by a
-  simplified outline of its positions, moved whole, with no lean read:
-  across such a shape the lean varies too much for five places to follow
-  it (a frame of the hull fell 140 pixels inside the box written for an
-  outline as large as Russia resized by 1.5 about a corner), and a long
-  move bends a long side of its hull past the positions just inside it (27
-  pixels for one as large as Africa dragged 40 degrees north). The
-  outline takes the vertices of the hull and the positions inside a long
-  edge of it by at most 0.2 times the square of the length of the edge
-  over the size, which a move can bend out past them, and simplifies them
-  run by run (Douglas-Peucker to 2e-4 of the size, no stretch with
-  positions dropped longer than a 32nd of it, the westmost, eastmost,
-  southmost and northmost positions kept), 512 positions at most: past
-  that, the positions in one cell of a grid of the tolerance are taken
-  once, then the tolerance and the longest stretch are doubled until they
-  fit. The work of a move is the positions of the outline, some 150 to
-  500 for a country of thousands of positions, moved from their
+  simplified outline of its positions, moved whole, with no lean read: across
+  such a shape the lean varies too much for five places to follow it (a frame of
+  the hull fell 140 pixels inside the box written for an outline as large as
+  Russia resized by 1.5 about a corner), and a long move bends a long side of
+  its hull past the positions just inside it (27 pixels for one as large as
+  Africa dragged 40 degrees north). The outline takes the vertices of the hull
+  and the positions inside a long edge of it by at most 0.2 times the square of
+  the length of the edge over the size, which a move can bend out past them (the
+  band: without it, one as large as the USA dragged 25 degrees north falls 14
+  pixels inside), and simplifies them run by run (Douglas-Peucker to 2e-4 of the
+  size, no stretch with positions dropped longer than a 32nd of it, the
+  westmost, eastmost, southmost and northmost positions kept; a run whose
+  positions taken lie within the tolerance of each other, a small island, keeps
+  one of them, and the last position of a ring, the first again, is kept once).
+  It has no cap of its own but the 16,384 positions a sketch moves at most:
+  capped at 512, a country with hundreds of islands along its hull was
+  simplified to 8 to 64 times the tolerance and fell 1 to 11 pixels inside,
+  where an outline as large as Canada with 600 islands now keeps 1,489
+  positions, 0.3 ms a move. Past 16,384, the positions in one cell of a grid of
+  the tolerance are taken once, then the tolerance and the longest stretch are
+  doubled until they fit. The work of a move is the positions of the outline,
+  some 150 to 500 for a country of thousands of positions, moved from their
   earth-centred coordinates read once (the same bits as the built-in
-  computation, some 30 percent less time). The band holds while the lines of one
+  computation, some 30 percent less time). The outline, with all of the
+  positions of the shape and, after a move near a pole, their earth-centred
+  coordinates, is kept for the object of the feature while sketches are put, and
+  dropped at the first reading with none. The band holds while the lines of one
   latitude after the move are nearly straight across the shape; about the
-  position the move takes to a pole they are circles, which sag across an
-  edge of length L by L² / (8 r) at a distance r. A move that takes a pole
-  within the size over 1.6 (8 times 0.2) of the hull of the shape, in the
-  plane, or inside it (the poles taken back through the operations: the
-  line of the axis of the poles taken back through the affine map of each
-  meets the earth at two positions at most) moves all of the positions of
-  the shape, read once, in place of the outline: a scaling that carries a
-  shape over a pole fell 94 pixels inside through the outline. That is 659
-  of 4,564 moves in the scans, for 0.5 ms a move for an outline as large as
-  Russia of 3,000 positions, 14.6 ms for one of 100,000. A move takes one
-  or two positions to the poles, so only the large shapes near them are
-  moved whole, and their positions are not counted in the positions a
+  position the move takes to a pole they are circles, which sag across an edge
+  of length L by L² / (8 r) at a distance r. A move that takes a pole within the
+  size over 1.6 (8 times 0.2) of the hull of the shape, in the plane, or inside
+  it (the poles taken back through the operations: the line of the axis of the
+  poles taken back through the affine map of each meets the earth at two
+  positions at most) moves all of the positions of the shape, read once, in
+  place of the outline: a scaling that carries a shape over a pole fell 94
+  pixels inside through the outline. That is 659 of 4,564 moves in the scans,
+  for 0.146 microseconds a position: 0.5 ms a move for an outline as large as
+  Russia of 3,000 positions, 14.6 ms for one of 100,000. A move takes one or two
+  positions to the poles, so only the large shapes near them are moved whole,
+  but near is wide for a large shape: one as large as Russia (a reach of 79
+  degrees) or Canada (50) is moved whole by drags north of 5 and 8 degrees or
+  more, one as large as the USA only at 30, Australia and Brazil by none of the
+  drags of the scan, and one spread over the world by any drag north or south of
+  1 to 2 degrees or more. Their positions are not counted in the positions a
   sketch moves at most (below)
+- The band is no bound for a strong shrink, which bends the lines of one
+  latitude across a shape as large as a continent past it with no pole near (a
+  side handle scales east and north by different factors; a shrink about a far
+  corner pulls the positions far from the centre), and the frame then falls
+  inside the box written. Over 10 country boxes, 5 seeds, factors 0.1 to 0.6 and
+  the 4 corners and 4 side middles, 22 of 3,600 scalings are off by more than a
+  pixel at the zoom where the shape fills 1,000 pixels: 21 of Russia's size, by
+  a side handle at 0.25 or less (17, 56, 111 and 200 pixels at most at 0.25,
+  0.2, 0.15 and 0.1) and about a corner at 0.3 or less (4.4 pixels at 0.3, 11 at
+  0.15), and one of Antarctica's (5.3 pixels by a side handle at 0.1). The hull
+  gives the same. This is a limit (user decision 26)
 - A sketch moves 16,384 positions of outlines at most at each move, counted from
   the outlines it moves: those of the box of many features
-  (`ManySelection.outlined`, two outlines of 512 positions at most for each set
-  of motion and one for the only area) first, the rest for the outlines of its
-  features framed one by one. Past that, the outlines of its features are
-  simplified again from the positions they kept, together, to one tolerance in
-  the plane: the least that fits, tried by doubling and then by halving the
-  ratio down to 1.02. One tolerance is the same part of a pixel for every
-  outline at the zoom where the whole selection fills 1,000 pixels, so each
-  frame and the box of them all are within a pixel of the boxes written there.
-  200 outlines of countries resized together move 16,253 positions, some 3 ms a
-  move, in place of 59,219; each frame falls 0.39 pixels inside at most at that
-  zoom and the box of all 0.07 (through a tolerance doubled relative to each
-  outline, 9,173 positions and 2.4 pixels). The search adds some 20 ms to the
-  210 to 250 ms of building the 200 outlines at the press
+  (`ManySelection.outlined`: for each set of motion, the outline of the corners
+  of its small rows and the outline of each of its large rows, of all the rows
+  and of the areas, and of the only area, fitted together to the 16,384 for each
+  sketch) first, the rest for the outlines of its features framed one by one.
+  Past that, the outlines are simplified again from the positions they kept,
+  together, to one tolerance in the plane: the least that fits, tried by
+  doubling and then by halving the ratio down to 1.02. One tolerance is the same
+  part of a pixel for every outline at the zoom where the whole selection fills
+  1,000 pixels, so each frame and the box of them all are within a pixel of the
+  boxes written there. 200 outlines of countries resized together move 16,259
+  positions, some 3 ms a move, in place of 59,219; each frame falls 0.39 pixels
+  inside at most at that zoom and the box of all 0.07 (through a tolerance
+  doubled relative to each outline, 9,173 positions and 2.4 pixels). Building
+  the 200 outlines at the press and the search take 240 to 280 ms
 
 The 8 degrees is where the hull holds within a pixel of the box written,
 with a margin: in scans of scalings about the corners and the handles of
@@ -1332,29 +1357,35 @@ the positions of a sketch.
   them) have their positions read and the vertices of their hulls put in place
   of their corners, until no such row is at a vertex. A row as large as a shape
   framed by its simplified outline (8 degrees) gives neither its corners nor its
-  hull: its outline is read, and its positions taken. When the box of what is
-  taken is 8 degrees or longer, the set is framed as a large shape, by the
-  simplified outline of all of that (the same rule, the candidates put in order
-  round their hull first), moved whole, with no lean read: across a set as wide
-  as a continent the lean read at five places of its hull varies (nine squares
-  over the world dragged 24 to 30 degrees north fell 4 to 7 pixels inside
-  through the hull). A move that takes a pole near it moves all of what was
-  taken (the positions of the large rows among them); the rows inside the ring
-  are not among them. That is a limit taken (user decision 25): with more than
-  1,024 features spread over a continent or the world, while a drag takes a
-  position near the selection to a pole (a drag of such a selection 20 to 30
-  degrees north or south), the box of all of them falls inside the box written
-  by tens to hundreds of pixels at the zoom where it fills 1,000 pixels, until
-  the drag is released: a row deep inside, left out, becomes the extreme one
-  near the pole (80 to 154 pixels for nine squares of 2 degrees over the world
-  dragged 21 to 30 degrees south, 68 to 622 pixels for clouds of 20,000 points
-  over the world dragged 21 to 30 degrees). Moving every row of the set for
-  those moves would cost 13 to 50 ms a move. The frame of each feature, and a
-  selection of 1,024 features or fewer, are not affected. The hull holds while
-  the box of the set and its rows are those read; otherwise the corners of the
-  box of the set are moved. The box of the only area of a selection is the level
-  box around the vertices of the hull of its positions that can be extreme, or
-  around its simplified outline, moved
+  hull: its outline is read, and frames it beside the rest, as that of a feature
+  does, with its own reach of a pole. When the box of the corners and the
+  vertices of the hulls read of the other rows is 8 degrees or longer, they are
+  framed as a large shape, by the simplified outline of them (the same rule, the
+  candidates put in order round their hull first), moved whole, with no lean
+  read: across a set as wide as a continent the lean read at five places of its
+  hull varies (nine squares over the world dragged 24 to 30 degrees north fell 4
+  to 7 pixels inside through the hull). A move that takes a pole near one of
+  these outlines moves all of what it was simplified from: all of the positions
+  of a large row near the pole, and no others (folded into one outline of the
+  set, whose reach is that of the set, the large rows not inside moved all of
+  their positions for almost any drag north or south of a set over the world:
+  132,044 positions a move for 60 outlines of countries, against 6,201 now, and
+  9,000 to 17,000 for a drag that takes a pole into one to four of them, 1.4 to
+  3.2 ms); the rows inside the ring are not among them. That is a limit taken
+  (user decision 25): with more than 1,024 features spread over a continent or
+  the world, while a drag takes a position near the selection to a pole (a drag
+  of such a selection 20 to 30 degrees north or south), the box of all of them
+  falls inside the box written by tens to hundreds of pixels at the zoom where
+  it fills 1,000 pixels, until the drag is released: a row deep inside, left
+  out, becomes the extreme one near the pole (80 to 154 pixels for nine squares
+  of 2 degrees over the world dragged 21 to 30 degrees south, 68 to 622 pixels
+  for clouds of 20,000 points over the world dragged 21 to 30 degrees). Moving
+  every row of the set for those moves would cost 13 to 50 ms a move. The frame
+  of each feature, and a selection of 1,024 features or fewer, are not affected.
+  The hull holds while the box of the set and its rows are those read; otherwise
+  the corners of the box of the set are moved. The box of the only area of a
+  selection is the level box around the vertices of the hull of its positions
+  that can be extreme, or around its simplified outline, moved
 - A selection of 1,024 features or fewer, and the features drawn one by
   one, are framed from the boxes of the document moved on the CPU, five
   positions a feature whatever its vertices, or the candidates of its hull

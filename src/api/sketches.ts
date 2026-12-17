@@ -60,18 +60,25 @@ export interface VertexPlacement {
  *   moved by the same move, as the box written is: for a shape whose box is shorter than 8 degrees
  *   of longitude in the Web Mercator plane, the vertices of the convex hull of its positions toward
  *   which the move leans the axes; for a larger one, as large as a country or a continent, a
- *   simplified outline of at most 512 of its positions, moved whole. It is within a pixel of the
- *   box written at the zoom where the shape fills 1,000 pixels: inside it by some tenths of a pixel
- *   at most, but for a shape whose positions lie just inside a long straight side of its hull,
- *   which a move far north or south bends outward (3.5 pixels for a square of 4 degrees whose
- *   middle positions lie 1e-9 degree inside its top, moved 15 degrees north, at zoom 7). A move
- *   that carries a large shape over a pole, or a pole into it, moves all of its positions; a move
- *   takes one or two positions to the poles, so that is only the large shapes near them, and those
- *   positions are not counted below (14.6 ms a move for one shape of 100,000 positions). The
- *   outlines a sketch moves are at most 16,384 positions in all, counted from those it moves: past
- *   that (many large shapes selected), they are simplified further together to the least tolerance
- *   that fits, and each frame and the box of them all are within a pixel of the boxes written at
- *   the zoom where the box of them all fills 1,000 pixels. A feature of one position whose box
+ *   simplified outline of its positions (to 2e-4 of its size; a country with hundreds of islands
+ *   keeps them), moved whole. It is within a pixel of the box written at the zoom where the shape
+ *   fills 1,000 pixels: inside it by some tenths of a pixel at most, but for a shape whose
+ *   positions lie just inside a long straight side of its hull, which a move far north or south
+ *   bends outward (3.5 pixels for a square of 4 degrees whose middle positions lie 1e-9 degree
+ *   inside its top, moved 15 degrees north, at zoom 7), and for a shape as large as a continent
+ *   shrunk strongly, which can fall inside by up to hundreds of pixels: by a factor of 0.3 or
+ *   less about a corner (4 to 11 pixels for one of Russia's size by 0.3 to 0.15), or narrowed to
+ *   0.25 or less by a side handle (17 to 200 pixels for one of Russia's size by 0.25 to 0.1, 5
+ *   pixels for one of Antarctica's by 0.1). A move that carries a large shape over a pole, or a
+ *   pole into it, moves all of its positions: a move takes one or two positions to the poles, so
+ *   that is only the large shapes near them, but for a shape as large as Russia or Canada a drag
+ *   north of 5 to 8 degrees or more does so, and for one spread over the world any drag north or
+ *   south of 1 to 2 degrees or more. Those positions are not counted below, and cost 0.146
+ *   microseconds each a move (14.6 ms for one shape of 100,000 positions). The outlines a sketch
+ *   moves are at most 16,384 positions in all, counted from those it moves: past that (many large
+ *   shapes selected), they are simplified further together to the least tolerance that fits, and
+ *   each frame and the box of them all are within a pixel of the boxes written at the zoom where
+ *   the box of them all fills 1,000 pixels. A feature of one position whose box
  *   comes from its fields is framed from the feature moved as the write moves
  *   it, as it is drawn: an image, a circle under a move that does not turn, and a feature of a
  *   type of a `Point` geometry (`bounds` and `outline` are given it so). The box of all the

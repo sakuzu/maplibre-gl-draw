@@ -113,10 +113,10 @@ export interface ManySelection {
   /** The row groups (and the parts of the deltas) that hold a row selected */
   readonly groups: ReadonlySet<RowGroup>;
   /**
-   * The positions of the simplified outlines of large sets and of a large only area the box is
-   * moved from, by the top operation of the sketch that moves them (none before a move): the
-   * frames of the features of that sketch drawn one at a time take the rest of the positions it
-   * moves at most (`MOST_OUTLINE_POSITIONS`)
+   * The positions of the simplified outlines the box is moved from (of the corners of the small
+   * rows of a set, of each large row, and of a large only area), by the top operation of the sketch
+   * that moves them (none before a move): the frames of the features of that sketch drawn one at a
+   * time take the rest of the positions it moves at most (`MOST_OUTLINE_POSITIONS`)
    */
   readonly outlined?: ReadonlyMap<TransformOperation, number>;
 }

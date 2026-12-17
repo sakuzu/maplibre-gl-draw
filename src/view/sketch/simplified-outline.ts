@@ -21,20 +21,23 @@
  *   that takes a pole near the shape (below). In scans of scalings about the corners and the handles
  *   of country outlines up to three times, drags of up to 50 degrees and parts spread over the
  *   world, the position extreme after the move lay inside its edge by at most 0.16 times the square
- *   of its length over the size, but for scalings that carried the shape over a pole
+ *   of its length over the size, but for scalings that carried the shape over a pole and strong
+ *   shrinks of one as large as a continent (a limit, `docs/internals/rendering.md`)
  * - Douglas-Peucker over them, run by run (a ring, a line, the positions of a multi point), in the
  *   Web Mercator plane, to within `TOLERANCE` of the size of the shape, the westmost, eastmost,
  *   southmost and northmost positions always kept (the frame of a short drag is the box written).
  *   A stretch between two positions kept with positions dropped between them is at most `LONGEST`
- *   of the size long: a long move bends a stretch by the square of its length
- * - At most `MOST_POSITIONS` positions. Past that, the positions kept that share a cell of a grid
- *   of the tolerance are taken once (many small parts), and if they are still too many the
- *   tolerance and the longest stretch are doubled, until they fit
+ *   of the size long: a long move bends a stretch by the square of its length. A run whose
+ *   positions taken lie within the tolerance of each other (a small island) keeps one of them, and
+ *   the last position of a ring, the first again, is kept once
+ * - No cap of its own but the positions a sketch moves at most, `MOST_OUTLINE_POSITIONS`: a shape
+ *   of many parts along its hull (a country with hundreds of islands) keeps them at the tolerance.
+ *   Past that, the positions kept that share a cell of a grid of the tolerance are taken once, and
+ *   if they are still too many the tolerance and the longest stretch are doubled, until they fit
  *
- * Every position dropped lies within the tolerance of a stretch between two kept, or deeper inside
- * the hull than a move bends it, so the frame is inside the box written by some tenths of a pixel
- * at the zoom where the shape fills 1,000 pixels; more for a shape so jagged that its tolerance is
- * doubled.
+ * Every position dropped lies within the tolerance of a stretch between two kept or of a position
+ * kept, or deeper inside the hull than a move bends it, so the frame is inside the box written by
+ * some tenths of a pixel at the zoom where the shape fills 1,000 pixels.
  *
  * The band holds while the lines along which the latitude after the move is the same are nearly
  * straight across the shape. Near the position a move takes to a pole they are circles about it:
@@ -48,16 +51,16 @@
  * are not counted in the positions a sketch moves at most (below): a shape of 100,000 positions
  * moved whole takes 14.6 ms a move.
  *
- * A set of rows of a selection of many features (`ui/bulk-selection-hull.ts`) as large is framed so
- * too: the corners of the boxes of its small rows and the positions of the outlines of its large
- * rows, of no order, are put in order round their hull and simplified as a ring
- * (`outlineOfSet`).
+ * A set of rows of a selection of many features (`ui/bulk-selection-hull.ts`) is framed by the
+ * outlines of its large rows, each its own, and by what its small rows give: when the corners of
+ * their boxes are as large, those corners, of no order, put in order round their hull and
+ * simplified as a ring (`outlineOfSet`).
  *
  * A sketch moves at most `MOST_OUTLINE_POSITIONS` positions of outlines at each move, counted from
- * the outlines it moves (`frame-boxes.ts`); past that, the outlines of its features are simplified
- * again, from the positions they kept, together to one tolerance, the least that fits
- * (`withinPositions`). The positions of an outline are moved from their earth-centred coordinates,
- * read once (`earthCentredOf`).
+ * the outlines it moves (`frame-boxes.ts`, `ui/bulk-selection-moved.ts`); past that, its
+ * outlines are simplified again, from the positions they kept, together to one tolerance, the
+ * least that fits (`withinPositions`). The positions of an outline are moved from their
+ * earth-centred coordinates, read once (`earthCentredOf`).
  *
  * @internal
  */
@@ -96,11 +99,12 @@ const LONGEST = 1 / 32;
 const BEND = 0.2;
 
 /**
- * The most positions of a simplified outline
+ * The most positions of the simplified outlines a sketch moves at each move, in all: the most of
+ * one outline too
  *
  * @internal
  */
-export const MOST_POSITIONS = 512;
+export const MOST_OUTLINE_POSITIONS = 16_384;
 
 /**
  * The length of the longer side of a box of longitudes and latitudes in the Web Mercator plane,
@@ -163,49 +167,21 @@ function shapeOfRuns(runs: Runs): FrameShape | null {
 }
 
 /**
- * The simplified outline of what the box of a set of rows is moved from, when the set is as large
- * as a large shape (null when it is not): the corners of the boxes of its small rows, and the
- * positions of the outlines of its large rows, as candidates (`ordered` false). A move that takes a
- * pole near it moves the corners and all of the positions of the large rows
+ * The simplified outline of the corners of the boxes of the small rows of a set, when they are as
+ * large as a large shape (null when they are not): candidates of no order (`ordered` false). A move
+ * that takes a pole near it moves all of the corners
  *
  * @param corners - The corners of the boxes of the small rows (and the vertices of the hulls of the
  *   rows whose positions are read in place of them), longitude and latitude one after the other
  * @internal
  */
-export function outlineOfSet(
-  corners: readonly number[],
-  outlines: readonly Outline[],
-): Outline | null {
-  // Below the size, the hull of the set (the box of the outlines is that of their positions)
-  const [minX, minY, maxX, maxY] = boxOfPositions(corners, corners.length / 2);
-  let box = [minX, minY, maxX, maxY];
-  let count = corners.length / 2;
-  let allCount = count;
-  for (const outline of outlines) {
-    count += outline.count;
-    allCount += outline.allCount;
-    const [x0, y0, x1, y1] = outline.box;
-    box = [Math.min(box[0], x0), Math.min(box[1], y0), Math.max(box[2], x1), Math.max(box[3], y1)];
-  }
-  if (count === 0 || !isLargeBox(box[0], box[1], box[2], box[3])) return null;
-  const xy = new Float64Array(count * 2);
-  const all = new Float64Array(allCount * 2);
-  xy.set(corners);
-  all.set(corners);
-  let at = corners.length;
-  let allAt = corners.length;
-  for (const outline of outlines) {
-    xy.set(outline.points.subarray(0, 2 * outline.count), at);
-    at += 2 * outline.count;
-    all.set(outline.all.subarray(0, 2 * outline.allCount), allAt);
-    allAt += 2 * outline.allCount;
-  }
-  return outlineOf(
-    { xy, count, starts: [0, count], ordered: false },
-    boxOfPositions(xy, count),
-    all,
-    allCount,
-  );
+export function outlineOfSet(corners: readonly number[]): Outline | null {
+  const count = corners.length / 2;
+  if (count === 0) return null;
+  const box = boxOfPositions(corners, count);
+  if (!isLargeBox(...box)) return null;
+  const xy = Float64Array.from(corners);
+  return outlineOf({ xy, count, starts: [0, count], ordered: false }, box, xy, count);
 }
 
 /** Whether a value of the coordinates of a feature is one position (its first value a number) */
@@ -288,10 +264,25 @@ function distanceSquared(plane: Float64Array, p: number, a: number, b: number): 
   return ex * ex + ey * ey;
 }
 
+/** Whether the box of the positions of a run, in the plane, lies within a tolerance across */
+function withinTolerance(plane: Float64Array, run: readonly number[], tolerance: number): boolean {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const i of run) {
+    minX = Math.min(minX, plane[2 * i]);
+    minY = Math.min(minY, plane[2 * i + 1]);
+    maxX = Math.max(maxX, plane[2 * i]);
+    maxY = Math.max(maxY, plane[2 * i + 1]);
+  }
+  return Math.hypot(maxX - minX, maxY - minY) <= tolerance;
+}
+
 /**
  * Marks in `keep` the positions of runs kept by Douglas-Peucker to within `tolerance`, no stretch
  * longer than `longest` with positions dropped between, those marked kept already kept: each run
- * the indices of its positions taken, in order
+ * the indices of its positions taken, in order (one of them for a run within the tolerance)
  */
 function simplify(
   plane: Float64Array,
@@ -304,6 +295,12 @@ function simplify(
   const short = longest * longest;
   const stack: number[] = [];
   for (const run of runs) {
+    if (withinTolerance(plane, run, tolerance)) {
+      // A run whose positions lie within the tolerance of each other (a small island): one of
+      // them, an extreme when it holds one
+      if (!run.some((i) => keep[i] === 1)) keep[run[0]] = 1;
+      continue;
+    }
     keep[run[0]] = 1;
     keep[run[run.length - 1]] = 1;
     // The stretches between the positions kept already, by their places in the run
@@ -421,16 +418,18 @@ function keptInRuns(
   const kept: number[] = [];
   const starts: number[] = [];
   const seen = new Uint8Array(keep.length);
+  const same = (i: number, j: number): boolean =>
+    xy[2 * i] === xy[2 * j] && xy[2 * i + 1] === xy[2 * j + 1];
   for (const run of runs) {
-    starts.push(kept.length);
+    const first = kept.length;
+    starts.push(first);
     for (const i of run) {
       if (!keep[i] || seen[i]) continue;
       seen[i] = 1;
-      // The last position of a ring, the first again
+      // The same as the position kept before it, or the last position of a ring, the first again
       const n = kept.length;
-      if (n > 0 && xy[2 * i] === xy[2 * kept[n - 1]] && xy[2 * i + 1] === xy[2 * kept[n - 1] + 1]) {
-        continue;
-      }
+      if (n > 0 && same(i, kept[n - 1])) continue;
+      if (n > first && same(i, kept[first])) continue;
       kept.push(i);
     }
   }
@@ -439,9 +438,9 @@ function keptInRuns(
 }
 
 /**
- * The simplified outline of positions in runs whose box is given: at most `MOST_POSITIONS`, the
- * westmost, eastmost, southmost and northmost kept. `all` (`allCount` positions) is what a move that
- * takes a pole near it moves in its place: the positions themselves for a shape
+ * The simplified outline of positions in runs whose box is given: at most
+ * `MOST_OUTLINE_POSITIONS`, the westmost, eastmost, southmost and northmost kept. `all` (`allCount`
+ * positions) is what a move that takes a pole near it moves in its place: the positions themselves
  */
 function outlineOf(
   runs: Runs,
@@ -496,7 +495,7 @@ function outlineOf(
     for (const i of extremes) keep[i] = 1;
     simplify(plane, taken, keep, tolerance, longest);
     let { kept, starts: runStarts } = keptInRuns(xy, taken, keep);
-    if (kept.length > MOST_POSITIONS) {
+    if (kept.length > MOST_OUTLINE_POSITIONS) {
       // Many parts: those in one cell of a grid of the tolerance taken once, the extremes first
       const cells = new Set<number>();
       const across = Math.floor(size / tolerance) + 2;
@@ -523,7 +522,7 @@ function outlineOf(
       kept = once;
       runStarts = onceStarts;
     }
-    if (kept.length <= MOST_POSITIONS) {
+    if (kept.length <= MOST_OUTLINE_POSITIONS) {
       const points = pick(xy, kept);
       const outline: Outline = {
         simplified: true,
@@ -539,7 +538,12 @@ function outlineOf(
           allEarth: null,
           built: null,
           starts: runStarts,
-          extremes: extremes.map((i) => kept.indexOf(i)).filter((k) => k >= 0),
+          // (a position kept in place of an extreme it is the same as)
+          extremes: extremes
+            .map((i) =>
+              kept.findIndex((k) => xy[2 * k] === xy[2 * i] && xy[2 * k + 1] === xy[2 * i + 1]),
+            )
+            .filter((k) => k >= 0),
           tolerance,
           longest,
           again: new Map(),
@@ -592,13 +596,6 @@ function simplifiedAgain(outline: Outline, multiple: number): Outline {
   simplified.again.set(multiple, again);
   return again;
 }
-
-/**
- * The most positions of the simplified outlines a sketch moves at each move, in all
- *
- * @internal
- */
-export const MOST_OUTLINE_POSITIONS = 16_384;
 
 /**
  * How near the tolerance the outlines of a sketch are simplified again to comes to the least that

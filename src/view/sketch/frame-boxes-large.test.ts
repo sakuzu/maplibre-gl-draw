@@ -12,11 +12,15 @@
  * where that box fills 1,000 pixels. Through the hull, these frames fell inside the box written by
  * 22 to 247 pixels.
  *
- * The simplified outline is built once, of at most `MOST_POSITIONS` positions, its westmost,
+ * The simplified outline is built once, to a tolerance of the size of the shape, its westmost,
  * eastmost, southmost and northmost positions kept; a move moves those, whatever the number of the
- * positions of the shape. A move that takes a pole near the shape (a position it takes to a pole
- * within the reach of the hull of the shape) moves all of its positions: through the outline, the
- * scalings that carry a shape over a pole fell inside the box written by 10 to 94 pixels.
+ * positions of the shape. A shape of many parts along its hull (a country with hundreds of
+ * islands) keeps them at that tolerance: capped at 512 positions, the outlines of those scenes fell
+ * inside by 2.9 to 11 pixels. The positions just inside a long side of the hull, which a long drag
+ * north bends out, are kept (the band): without them, the drags of the band scenes fall inside by
+ * 14 pixels. A move that takes a pole near the shape (a position it takes to a pole within the
+ * reach of the hull of the shape) moves all of its positions: through the outline, the scalings
+ * that carry a shape over a pole fell inside the box written by 10 to 94 pixels.
  *
  * The outlines a sketch moves are at most `MOST_OUTLINE_POSITIONS` positions in all, those of the
  * box of a selection of many features it moves taken first: 200 outlines of countries scaled
@@ -28,14 +32,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Feature, TransformOperation } from '../../store/types.js';
 import { builtInFields } from '../../test-utils.js';
+import type { ManySelection } from '../ui/bulk-selection.js';
+import { ReadBoxes } from '../ui/bulk-selection-held.js';
+import { HullRows } from '../ui/bulk-selection-hull.js';
+import { movedSelection } from '../ui/bulk-selection-moved.js';
 import { type BoundingBoxCoords, computeBoundingBox } from '../ui/selection-ui/index.js';
-import { isOutline } from './convex-hull.js';
+import { type FrameShape, isOutline } from './convex-hull.js';
 import { movedFeatures } from './drawn-inverse.js';
 import { createFrameBoxes } from './frame-boxes.js';
 import {
   LARGE_SIZE,
   MOST_OUTLINE_POSITIONS,
-  MOST_POSITIONS,
   shapeOfCoordinates,
   sizeOfBox,
 } from './simplified-outline.js';
@@ -211,6 +218,34 @@ function world(seed: number): Point[][] {
   return boxes.map((box, k) => country(box, 300, seed * 10 + k));
 }
 
+/** Islands of 12 positions each in a box, of 0.2 to 1.2 times `size` across */
+function islands(
+  box: readonly [number, number, number, number],
+  count: number,
+  seed: number,
+  size: number,
+): Point[][] {
+  const random = randomOf(seed);
+  const [x0, y0, x1, y1] = box;
+  return Array.from({ length: count }, () => {
+    const x = x0 + random() * (x1 - x0);
+    const y = y0 + random() * (y1 - y0);
+    const s = size * (0.2 + random());
+    return Array.from({ length: 12 }, (_, k): Point => {
+      const angle = (k / 12) * 2 * Math.PI;
+      const east = x + s * Math.cos(angle) * (0.6 + 0.4 * random());
+      return [east, y + s * Math.sin(angle) * (0.6 + 0.4 * random())];
+    });
+  });
+}
+
+/** A drag from the middle of the box of positions, some degrees north */
+function dragNorth(parts: readonly Point[][], degrees: number): TransformOperation {
+  const [x0, y0, x1, y1] = boxOfPositions(parts.flat());
+  const from: Point = [(x0 + x1) / 2, (y0 + y1) / 2];
+  return { kind: 'translate', from, to: [from[0], from[1] + degrees] };
+}
+
 describe('the frame of a shape as large as a country or a continent', () => {
   const blob = country([-40, 0, 75, 50], 3_000, 1);
   const blobBox = boxOfPositions(blob);
@@ -258,18 +293,65 @@ describe('the frame of a shape as large as a country or a continent', () => {
   }
 });
 
+describe('the frame of a large shape of many parts along its hull', () => {
+  const mainland = country([-140, 42, -55, 75], 3_000, 2);
+  const [, south, east] = boxOfPositions(mainland);
+  const scenes: readonly [string, Point[][], TransformOperation][] = [
+    [
+      'of Canada’s size with 600 islands resized by 0.5 about its south-east corner (11 pixels inside at 512 positions)',
+      [mainland, ...islands([-120, 68, -65, 82], 600, 3, 0.8)],
+      resize([east, south], 0.5),
+    ],
+    [
+      'of 1,000 islands of Indonesia’s size dragged 40 degrees north (2.9 pixels inside)',
+      islands([95, -11, 141, 6], 1_000, 11, 0.5),
+      dragNorth(islands([95, -11, 141, 6], 1_000, 11, 0.5), 40),
+    ],
+  ];
+  for (const [name, parts, operation] of scenes) {
+    it(`is within a pixel of the box written where it fills 1,000 pixels: ${name}`, () => {
+      expectWritten(areaOf('large', parts), operation);
+    });
+  }
+});
+
+describe('the frame of a large shape dragged far north with no pole near it', () => {
+  const scenes: readonly [string, Point[]][] = [
+    [
+      'of the USA’s size dragged 25 degrees north (14 pixels inside without the band)',
+      country([-125, 25, -66, 49], 3_000, 3),
+    ],
+    [
+      'of 17 by 14 degrees dragged 40 degrees north (14 pixels inside)',
+      country([129, 31, 146, 45], 3_000, 3),
+    ],
+  ];
+  const degrees = [25, 40];
+  scenes.forEach(([name, positions], k) => {
+    it(`holds the positions just inside its hull and is within a pixel: ${name}`, () => {
+      const area = areaOf('large', [positions]);
+      const operation = dragNorth([positions], degrees[k]);
+      positionsMoved.count = 0;
+      frameOf(area, operation);
+      // The outline moved, not all of the positions
+      expect(positionsMoved.count).toBeLessThan(positions.length / 4);
+      expectWritten(area, operation);
+    });
+  });
+});
+
 describe('the simplified outline of a large shape', () => {
-  it('is of at most 512 positions, its extremes among them, and a move moves those alone', () => {
+  it('is of fewer positions than the shape, its extremes among them, and a move moves those alone', () => {
     const shape = shapeOfCoordinates([[...RUSSIA, RUSSIA[0]]]);
     if (!shape || !isOutline(shape)) throw new Error('no outline');
-    expect(shape.count).toBeLessThanOrEqual(MOST_POSITIONS);
+    expect(shape.count).toBeLessThan(RUSSIA.length / 4);
     const box = boxOfPositions(
       Array.from({ length: shape.count }, (_, i) => [shape.points[2 * i], shape.points[2 * i + 1]]),
     );
     expect(box).toEqual(RUSSIA_BOX);
     positionsMoved.count = 0;
     frameOf(areaOf('large', [RUSSIA]), { kind: 'translate', from: [100, 60], to: [105, 50] });
-    expect(positionsMoved.count).toBeLessThanOrEqual(MOST_POSITIONS);
+    expect(positionsMoved.count).toBe(shape.count);
   });
 
   it('moves all of the positions of the shape under a move that takes a pole near it', () => {
@@ -278,7 +360,7 @@ describe('the simplified outline of a large shape', () => {
     expect(positionsMoved.count).toBe(RUSSIA.length + 1);
   });
 
-  it('is of at most 512 positions for 2,000 small parts over the world, its extremes among them', () => {
+  it('is within the positions of a sketch for 2,000 small parts over the world, with its extremes', () => {
     const random = randomOf(7);
     const parts = Array.from({ length: 2_000 }, () => {
       const x = -170 + random() * 340;
@@ -293,7 +375,7 @@ describe('the simplified outline of a large shape', () => {
     });
     const shape = shapeOfCoordinates(parts.map((ring) => [ring]));
     if (!shape || !isOutline(shape)) throw new Error('no outline');
-    expect(shape.count).toBeLessThanOrEqual(MOST_POSITIONS);
+    expect(shape.count).toBeLessThanOrEqual(MOST_OUTLINE_POSITIONS);
     const xs = Array.from({ length: shape.count }, (_, i) => shape.points[2 * i]);
     const ys = Array.from({ length: shape.count }, (_, i) => shape.points[2 * i + 1]);
     expect([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]).toEqual([
@@ -395,4 +477,61 @@ describe('the frames of 200 outlines of countries scaled together', () => {
     expect(positionsMoved.count).toBeLessThanOrEqual(MOST_OUTLINE_POSITIONS - 4_000);
     expect(positionsMoved.count).toBeGreaterThan((MOST_OUTLINE_POSITIONS - 4_000) * 0.9);
   });
+});
+
+describe('the box of a selection of many features with 60 large rows over the world', () => {
+  // 60 outlines of countries over the world and 2,000 small squares about the middle, in set 1, as
+  // a reading reads them: the large rows not inside framed by their own outlines
+  const random = randomOf(3);
+  const boxes = new ReadBoxes();
+  const taken = new HullRows();
+  const shapes = new Map<number, FrameShape | null>();
+  let largePositions = 0;
+  for (let k = 0; k < 60; k++) {
+    const w = 8 + random() * 30;
+    const h = 5 + random() * 20;
+    const x = -170 + random() * (340 - w);
+    const y = -55 + random() * (110 - h);
+    const positions = country([x, y, x + w, y + h], 3_000, k + 1);
+    const shape = shapeOfCoordinates([[...positions, positions[0]]]);
+    if (!shape || !isOutline(shape)) throw new Error('no outline');
+    largePositions += shape.allCount;
+    const [x0, y0, x1, y1] = boxOfPositions(positions);
+    shapes.set(k + 1, shape);
+    boxes.add(k + 1, 1, x0, y0, x1, y1, true);
+    taken.add(k + 1, x0, y0, x1, y1, true, true);
+  }
+  for (let k = 0; k < 2_000; k++) {
+    const x = -60 + random() * 120;
+    const y = -30 + random() * 60;
+    boxes.add(100 + k, 1, x, y, x + 0.1, y + 0.1, true);
+    taken.add(100 + k, x, y, x + 0.1, y + 0.1, true, true);
+  }
+  const set = boxes.of(1);
+  if (!set) throw new Error('no set');
+  const hulls = taken.hulls((ref) => shapes.get(ref) ?? null, set.extents().shaped, set.slots);
+  const value: ManySelection = {
+    bbox: null,
+    areaBbox: null,
+    hasArea: true,
+    allLocked: false,
+    anyLocked: false,
+    count: 2_060,
+    groups: new Set(),
+  };
+  const noArea = { firstAreaSet: 0, firstAreaRef: -1, areaCount: 2, areaHull: null };
+
+  for (const to of [
+    [0, 5],
+    [0, 10],
+    [0, -5],
+  ] as const) {
+    it(`moves all of the positions only of the large rows near the pole, dragged from [0, 0] to [${to}]`, () => {
+      const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [...to] };
+      positionsMoved.count = 0;
+      movedSelection({ value, hulls: [null, hulls] }, noArea, boxes, [null, operation], []);
+      // Through one outline of the set, every position of the large rows not inside: 132,044
+      expect(positionsMoved.count).toBeLessThan(largePositions / 8);
+    });
+  }
 });

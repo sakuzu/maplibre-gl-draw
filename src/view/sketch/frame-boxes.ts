@@ -31,7 +31,8 @@
  * little on the globe, and swing outward from a shape with no position at the corners of its box
  * (a diamond, a triangle); and the positions extreme before the move are not always those extreme
  * after it (the far end of a side nearly level, under a scaling far from its center or a move near
- * a pole). Its shape is built once for the object of the feature (`simplified-outline.ts`): for a
+ * a pole). Its shape is built once for the object of the feature while sketches are put, and
+ * dropped when none is (`simplified-outline.ts`): for a
  * small shape, the convex hull of its positions, whose vertices that can be extreme are chosen at
  * each move by the lean of the operations at the middle and the corners of the box of the hull and
  * moved (`convex-hull.ts`, some four to ten a feature for a drag); for a shape as large as a
@@ -40,8 +41,9 @@
  * `MOST_OUTLINE_POSITIONS` positions in all, those of its features and those of the box of a
  * selection of many features it moves (`ManySelection.outlined`): past that, the outlines of its
  * features are simplified again together to the least tolerance that fits (`withinPositions`). A
- * feature whose box a custom type gives, level, is framed by the level box around the corners of that box moved. The box of
- * several features is then the level box around their frames, as the box written after them is
+ * feature whose box a custom type gives, level, is framed by the level box around the corners of
+ * that box moved. The box of several features is then the level box around their frames, as the
+ * box written after them is
  * that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not by the
  * factors along the axes, so it does not lie where the box of all of them moved would put it).
  *
@@ -442,9 +444,12 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
   /**
    * The shapes the frames of the features whose box is that of their positions are moved from (the
    * hull of their positions, or their simplified outline for a large shape), by the object of the
-   * feature (null for one whose box is not)
+   * feature (null for one whose box is not): dropped at a reading with no sketch put, so that the
+   * positions an outline keeps for a move near a pole (all of those of the shape, and their
+   * earth-centred coordinates) live with the sketches, not with the object of the feature
    */
-  const shapes = new WeakMap<Feature, FrameShape | null>();
+  let shapes = new WeakMap<Feature, FrameShape | null>();
+  let shapesKept = false;
 
   /**
    * The shape the frame of a feature whose box is that of its positions is moved from (null for an
@@ -461,11 +466,16 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
     if (found === undefined) {
       found = feature.geometry ? shapeOfCoordinates(coordinatesOf(feature)) : null;
       shapes.set(feature, found);
+      shapesKept = true;
     }
     return found;
   };
 
   return (features, extensions, outlined) => {
+    if (sketches.empty && shapesKept) {
+      shapes = new WeakMap();
+      shapesKept = false;
+    }
     if (features.length === 0) return NONE;
     const boxOf = (feature: Feature) => boxOfFeature(feature, extensions);
     const moved = new Map<string, Moved>();
