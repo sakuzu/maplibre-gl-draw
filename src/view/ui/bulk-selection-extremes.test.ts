@@ -4,10 +4,10 @@
 /**
  * The box of a selection of many features a sketch of a set moves without turning them, with
  * shapes along its sides that have no position at the corners of their boxes (a diamond, a
- * triangle, a ring of many positions): the box is that of the extreme positions of the rows along
- * its sides moved (user decision 20 of the design of the drawing of many features moved), and is
- * the box written once the move is written, within a pixel of the map plane at the zoom of the
- * scene. The corners of the box of the set moved swing outward from those shapes, by up to 15
+ * triangle, a ring of many positions): the box is the level box around the vertices of the hull of
+ * the rows that can be extreme, moved (user decisions 20 and 23 of the design of the drawing of
+ * many features moved), and is the box written once the move is written, within a pixel of the map
+ * plane at the zoom of the scene. The corners of the box of the set moved swing outward from those shapes, by up to 15
  * pixels for shapes of 3 degrees scaled at zoom 5. Under a rotation stacked over a scaling, the box
  * is the box of the rows the scaling writes, from the same rows, its corners moved by the rotation.
  */

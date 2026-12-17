@@ -139,9 +139,9 @@ export function movedFeatures(
 /**
  * Whether operations applied one after the other turn what they move: whether one of them is a
  * rotation. Under moves and scalings alone the frame of an area or a line is the level box around
- * its extreme positions moved (`extreme-positions.ts`), as the box written after them is level;
- * the corners of its box moved by the built-in computation lean and bend a little on the globe,
- * and swing outward from a shape with no position at those corners
+ * the vertices of its hull that can be extreme, moved (`convex-hull.ts`), as the box written after
+ * them is level; the corners of its box moved by the built-in computation lean and bend a little
+ * on the globe, and swing outward from a shape with no position at those corners
  *
  * @internal
  */

@@ -20,7 +20,6 @@ import type { DrawnRowGroup } from '../layer/table-retained.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
-import { movedPositions } from '../sketch/drawn-inverse.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { type BulkFrameRows, BulkFramesRenderer, buildFrameInstances } from './bulk-frames.js';
 import { movedCorners } from './bulk-frames-motion.js';
@@ -271,7 +270,7 @@ function boxOfPoints(points: readonly (readonly number[])[]): number[] {
 }
 
 describe('the whole box of a selection of many features with locked features', () => {
-  it('is the box of the moved extreme positions of the features that move and of the locked ones', async () => {
+  it('is the box written of the features that move and of the locked ones, within a pixel', async () => {
     const instance = instanceOf();
     const { draw, engine } = instance;
     const points = gridPoints(COUNT);
@@ -292,28 +291,10 @@ describe('the whole box of a selection of many features with locked features', (
     const to: [number, number] = [at[0] + 0.3, at[1] + 0.2];
     drag.move(to);
     settle(instance);
-
-    const holder = engine.sketches.motionSets.holderOf(1);
-    const edit = holder ? engine.sketches.get(holder)?.edit : undefined;
-    if (edit?.kind !== 'transform') throw new Error('the drag holds no set');
-    const movingPoints = points
-      .filter((_, i) => !locked.has(ids[i]))
-      .map((p) => p.geometry.coordinates);
-    const moving = boxOfPoints(movingPoints);
-    // Under a move, the extreme positions of the points moved (user decision 20: not the corners of
-    // their box): along each side of their box, the two points at its ends
-    const along = [0, 1, 2, 3].flatMap((side) => {
-      const on = movingPoints.filter((p) => p[side % 2] === moving[side]);
-      const across = on.map((p) => p[1 - (side % 2)]);
-      const [low, high] = [Math.min(...across), Math.max(...across)];
-      return on.filter((p) => p[1 - (side % 2)] === low || p[1 - (side % 2)] === high);
-    });
-    const movedAlong = movedPositions(edit.operation, Float64Array.from(along.flat()), false);
-    const alongPoints = along.map((_, k) => [movedAlong[k * 2], movedAlong[k * 2 + 1]]);
-    const stays = boxOfPoints([...locked].map((id) => heldAt(instance, id)));
-    const expected = boxOfPoints([...alongPoints, [stays[0], stays[1]], [stays[2], stays[3]]]);
+    const moving = boxOfPoints(
+      points.filter((_, i) => !locked.has(ids[i])).map((p) => p.geometry.coordinates),
+    );
     const during = wholeBoxOf(instance);
-    for (let k = 0; k < 4; k++) expect(during[k]).toBeCloseTo(expected[k], 9);
     // The locked column keeps the west where it was, the others move the east
     expect(during[0]).toBeCloseTo(-1, 9);
     expect(during[2]).toBeGreaterThan(moving[2] + 0.29);
@@ -322,15 +303,28 @@ describe('the whole box of a selection of many features with locked features', (
     await draw.waitForWrites();
     await new Promise((resolve) => setTimeout(resolve, 0));
     settle(instance);
-    // Written: the box of the features as written, within a pixel of the box during the drag
+    // Written: the box of the features as written; the box during the drag was it, within a pixel
+    // of the map plane at zoom 8, where the selection of 2 degrees fills the screen
     const written = boxOfPoints(ids.map((id) => heldAt(instance, id)));
     const after = wholeBoxOf(instance);
+    const pixels = (box: number[]) => [
+      ...planePixelOf(box[0], box[1], 8),
+      ...planePixelOf(box[2], box[3], 8),
+    ];
+    const [duringPixels, writtenPixels] = [pixels(during), pixels(written)];
     for (let k = 0; k < 4; k++) {
       expect(after[k]).toBeCloseTo(written[k], 9);
-      expect(Math.abs(after[k] - during[k])).toBeLessThan(1e-5);
+      expect(Math.abs(duringPixels[k] - writtenPixels[k]), `edge ${k}`).toBeLessThan(1);
     }
   });
 });
+
+/** A position in the pixels of the map plane at a zoom (x to the east, y to the north) */
+function planePixelOf(lng: number, lat: number, zoom: number): [number, number] {
+  const world = 512 * 2 ** zoom;
+  const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI);
+  return [((lng + 180) / 360) * world, y * world];
+}
 
 describe('the sets of the pictures of a move of many features', () => {
   it('leave the move without a set after five extensions that name many features', () => {

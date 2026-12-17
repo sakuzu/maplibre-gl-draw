@@ -16,9 +16,9 @@
  *   several features holds an image a rotation, or a scaling under a rotation, moves toward the
  *   equator, where it is larger than its box was on the ground.
  * - The frame of an area whose positions do not reach the corners of its box (a diamond) is the
- *   level box around its extreme positions moved, the box written (user decision 20 of the design
- *   of the drawing of many features moved, which withdrew the limit of decision 18: the corners of
- *   its box moved, a little wider than the box written).
+ *   level box around the vertices of its hull that can be extreme, moved, the box written (user
+ *   decisions 20 and 23 of the design of the drawing of many features moved, which withdrew the
+ *   limit of decision 18: the corners of its box moved, a little wider than the box written).
  */
 
 import { describe, expect, it } from 'vitest';
@@ -413,10 +413,10 @@ describe('the frame of a circle scaled far to the north', () => {
 });
 
 describe('the frame of an area whose positions do not reach the corners of its box', () => {
-  // User decision 20: under a move that does not turn, the frame of an area or a line is the level
-  // box around its extreme positions moved. The corners of the box of a diamond moved (decision 18,
-  // withdrawn) gave a frame about 1.6 pixels wider than the box written for a shape of 0.3 degrees
-  // scaled by 2 at zoom 8 on the flat map
+  // User decisions 20 and 23: under a move that does not turn, the frame of an area or a line is
+  // the level box around the vertices of its hull that can be extreme, moved. The corners of the
+  // box of a diamond moved (decision 18, withdrawn) gave a frame about 1.6 pixels wider than the
+  // box written for a shape of 0.3 degrees scaled by 2 at zoom 8 on the flat map
   const ZOOM = 8;
   const DIAMOND = areaOf('diamond', [
     [140.35, 35.5],

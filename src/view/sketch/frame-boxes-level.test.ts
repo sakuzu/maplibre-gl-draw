@@ -5,8 +5,9 @@
  * The boxes of the frames of features a `transform` sketch moves without turning them: a scaling
  * along the east alone about a center far to the west, whose axes lean against the meridians where
  * the features lie, so that the corners of their boxes moved make a quad that slants. The frame of
- * an area is the level box around its extreme positions moved, as the box of the area once written
- * is level, and so is the box of all of them; the turned box of an image, which leans by
+ * an area is the level box around the vertices of its hull that can be extreme, moved, as the box
+ * of the area once written is level, and so is the box of all of them; the turned box of an image,
+ * which leans by
  * its field of angle, is made again from the image moved (its position moved as one that keeps
  * its shape, its size times `sizeFactor`), as it is written. Under a rotation, the frames of the
  * areas are the quads of the corners moved; under a scaling over a rotation, the box of all of them

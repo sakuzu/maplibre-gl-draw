@@ -12,11 +12,10 @@
  * leans as the feature turns, as the frames of the rows of a selection of many features lean in
  * their program (`ui/bulk-frames-motion.ts`). The box under the move is that of the feature with
  * the patch and the vertices placed of the other sketches applied, as it is drawn before the
- * move. The work of a move is the five points of each feature, whatever the number of its
- * positions: the box of a feature of a built-in type is read once for the object of the feature
- * (its box does not depend on the camera), and that of a custom type, read from the screen, at
- * each reading. Every feature of one sketch, with the same sketches under it, is moved in one
- * computation.
+ * move. The work of a move is a few points of each feature, whatever the number of its positions:
+ * the box of a feature of a built-in type is read once for the object of the feature (its box does
+ * not depend on the camera), and that of a custom type, read from the screen, at each reading.
+ * Every feature of one sketch, with the same sketches under it, is moved in one computation.
  *
  * A feature of one position whose box is made from its fields (an image, turned by its field of
  * angle and sized by its field of size in the pixels of its latitude; a point of a custom type that
@@ -28,26 +27,32 @@
  *
  * When none of those operations turns (moves and scalings alone, `operationsTurn`, read once for
  * the operations of a sketch, not for each feature), the frame of an area, a line or a point is
- * the level box around its extreme positions moved (`extreme-positions.ts`: its westmost,
- * eastmost, southmost and northmost positions, read once for the object of the feature, eight at
- * most): the box written after it is level, where the corners of its box moved lean and bend a
- * little on the globe, and swing outward from a shape with no position at the corners of its box
- * (a diamond, a triangle). A feature whose box a custom type gives, level, is framed by the level
+ * the level box around the vertices of the convex hull of its positions that can be extreme after
+ * the move, moved (`convex-hull.ts`: the hull built once for the object of the feature, the
+ * candidates chosen at each move by the lean of the operations at the middle of the hull, some
+ * four to ten a feature): the box written after it is level, where the corners of its box moved
+ * lean and bend a little on the globe, and swing outward from a shape with no position at the
+ * corners of its box (a diamond, a triangle); and the positions extreme before the move are not
+ * always those extreme after it (the far end of a side nearly level, under a scaling far from its
+ * center or a move near a pole). A feature whose box a custom type gives, level, is framed by the level
  * box around the corners of that box moved. The box of several features is then the level box
  * around their frames, as the box written after them is that of the boxes written (a feature that
  * keeps its shape is scaled by `sizeFactor`, not by the factors along the axes, so it does not lie
- * where the box of all of them moved would put it). When one of them turns, the box of several
+ * where the box of all of them moved would put it). That is the box of the hull of their hulls,
+ * the lean read at the middle of each, which holds where the operations lean the shapes apart.
+ * When one of them turns, the box of several
  * features the same sketches move is the box of their boxes under the move, its corners and its
  * center moved as theirs are: a quad that leans as they turn, which holds them all as they turn
  * together. Under operations with a scaling it is the level box around their frames moved up to the
  * last scaling, each as its feature is (one that keeps its shape by `sizeFactor`, `scaledThrough`;
- * by its extreme positions when no operation up to there turns), moved by the rest; when the
+ * by its hull when no operation up to there turns), moved by the rest; when the
  * scaling is the last, the level box around their frames, which lean by a rotation under it. A
  * frame made again from its position and its fields is not its box moved (an image moved toward
  * the equator is larger on the ground): it is written back through the rest, moves and rotations,
  * by the opposite of each (`undonePositions`, four points per feature, one computation per
- * operation), so that the box moved by the rest holds it. The box is taken once for the same features under the same
- * operations: the renderer and the drawer of the handles read it in one frame.
+ * operation), so that the box moved by the rest holds it. The box is taken once for the same
+ * features under the same operations: the renderer and the drawer of the handles read it in one
+ * frame.
  *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
  * the feature given, as it is drawn; the box of several features not all moved by the same
@@ -66,8 +71,8 @@ import {
   isLevelBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
+import { type Hull, hullFrames, hullOfCoordinates } from './convex-hull.js';
 import { movedFeatures, operationsTurn, scaledThrough, undonePositions } from './drawn-inverse.js';
-import { extremePositions } from './extreme-positions.js';
 import { drawnFeature } from './sketch-kinds.js';
 import type { Sketches } from './sketches.js';
 
@@ -78,9 +83,10 @@ import type { Sketches } from './sketches.js';
  */
 export interface FrameBoxes {
   /**
-   * The box of a feature a `transform` sketch moves: the box the document holds it in, its corners
-   * and its center moved by the operation (null for a feature no such sketch moves, and for one
-   * not among those read)
+   * The box of a feature a `transform` sketch moves: under operations that do not turn, the level
+   * box around the vertices of the hull of its positions that can be extreme, moved; else the box
+   * the document holds it in, its corners and its center moved by the operations (null for a
+   * feature no such sketch moves, and for one not among those read)
    */
   movedOf(id: string): BoundingBoxCoords | null;
   /**
@@ -149,8 +155,8 @@ interface Moved {
   readonly alone: boolean;
   /** Whether its box is made again from its position and its fields moved (`boxFromFields`) */
   readonly rebuilt: boolean;
-  /** Its extreme positions under the move (null for a box not made from its positions) */
-  readonly extremes: Float64Array | null;
+  /** The hull of its positions under the move (null for a box not made from its positions) */
+  readonly hull: Hull | null;
   /** Whether it keeps its shape (a scaling moves it by `sizeFactor`) */
   readonly uniform: boolean;
 }
@@ -185,7 +191,11 @@ function boxAt(points: Float64Array, at: number): BoundingBoxCoords {
   };
 }
 
-/** Moves the five points of each box by the operations, in order, with the built-in computation */
+/**
+ * Moves the five points of each box by the operations, in order, with the built-in computation, as
+ * the positions of a feature that keeps its shape for the boxes `uniform` marks (1 for one; null
+ * for none)
+ */
 function moveBoxes(chain: Chain, boxes: readonly BoundingBoxCoords[], uniform: Uint8Array | null) {
   if (boxes.length === 0) return [];
   let points: Float64Array = new Float64Array(boxes.length * 10);
@@ -230,18 +240,9 @@ function writtenBack(chain: Chain, boxes: readonly BoundingBoxCoords[]): Boundin
   });
 }
 
-/** The level box around positions (`count` of them from `at`), its center in its middle */
-function levelAround(points: Float64Array, at: number, count: number): BoundingBoxCoords {
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (let i = at; i < at + count * 2; i += 2) {
-    minX = Math.min(minX, points[i]);
-    minY = Math.min(minY, points[i + 1]);
-    maxX = Math.max(maxX, points[i]);
-    maxY = Math.max(maxY, points[i + 1]);
-  }
+/** The level box of `[minX, minY, maxX, maxY]` from `at`, its center in its middle */
+function levelBox(edges: ArrayLike<number>, at: number): BoundingBoxCoords {
+  const [minX, minY, maxX, maxY] = [edges[at], edges[at + 1], edges[at + 2], edges[at + 3]];
   return {
     topLeft: [minX, maxY],
     topRight: [maxX, maxY],
@@ -251,39 +252,61 @@ function levelAround(points: Float64Array, at: number, count: number): BoundingB
   };
 }
 
-/** What the frame of a feature is moved from: its box under the move, its extreme positions */
+/** What the frame of a feature is moved from: its box under the move, the hull of its positions */
 interface Framed {
   readonly under: BoundingBoxCoords;
-  readonly extremes: Float64Array | null;
+  /** The hull of its positions under the move (null for a box not made from its positions) */
+  readonly hull: Hull | null;
   readonly uniform: boolean;
 }
 
+/** Which of some features keep their shape: 1 for one that does (null for none) */
+function keepsOf(framed: readonly Framed[]): Uint8Array | null {
+  const keeps = Uint8Array.from(framed, (each) => (each.uniform ? 1 : 0));
+  return keeps.includes(1) ? keeps : null;
+}
+
 /**
- * The frames of features moved by operations, all in one computation per operation: under
- * operations that turn (`turns`), the corners and the center of each box moved, a quad; else the
- * level box around the extreme positions of each moved, or, for a box not made from positions,
- * around its corners moved when it is level (a quad when it is not)
+ * The frames of features moved by operations: under operations that turn (`turns`), the corners
+ * and the center of each box moved, a quad; else the level box around the vertices of the hull of
+ * each that can be extreme after the move, moved (`convex-hull.ts`), or, for a box not made from
+ * positions, around its corners moved when it is level (a quad when it is not)
  */
 function framesMoved(chain: Chain, framed: readonly Framed[], turns: boolean): BoundingBoxCoords[] {
-  if (framed.length === 0) return [];
-  const starts = new Int32Array(framed.length + 1);
+  const out: BoundingBoxCoords[] = new Array(framed.length);
+  const hulled: number[] = [];
+  const boxed: number[] = [];
   framed.forEach((each, i) => {
-    const count = !turns && each.extremes ? each.extremes.length / 2 : 5;
-    starts[i + 1] = starts[i] + count;
+    (!turns && each.hull ? hulled : boxed).push(i);
   });
-  let points: Float64Array = new Float64Array(starts[framed.length] * 2);
-  framed.forEach((each, i) => {
-    if (!turns && each.extremes) points.set(each.extremes, starts[i] * 2);
-    else pointsOf(each.under, points, starts[i] * 2);
-  });
-  const uniform = Uint8Array.from(framed, (each) => (each.uniform ? 1 : 0));
-  const keeps = uniform.includes(1) ? uniform : null;
-  for (const operation of chain) points = movedFeatures(operation, points, starts, keeps);
-  return framed.map((each, i) => {
-    const at = starts[i] * 2;
-    if (turns || (!each.extremes && !isLevelBox(each.under))) return boxAt(points, at);
-    return levelAround(points, at, each.extremes ? starts[i + 1] - starts[i] : 4);
-  });
+  if (hulled.length > 0) {
+    const of = hulled.map((i) => framed[i]);
+    const edges = hullFrames(
+      chain,
+      of.map((each) => each.hull as Hull),
+      keepsOf(of),
+    );
+    hulled.forEach((i, k) => {
+      out[i] = levelBox(edges, k * 4);
+    });
+  }
+  if (boxed.length > 0) {
+    const of = boxed.map((i) => framed[i]);
+    const moved = moveBoxes(
+      chain,
+      of.map((each) => each.under),
+      keepsOf(of),
+    );
+    boxed.forEach((i, k) => {
+      const box = moved[k];
+      if (turns || !isLevelBox(framed[i].under)) {
+        out[i] = box;
+        return;
+      }
+      out[i] = cornersBox([box]) as BoundingBoxCoords;
+    });
+  }
+  return out;
 }
 
 /** Whether two chains are the same operations */
@@ -338,7 +361,7 @@ function cornersBox(boxes: Iterable<BoundingBoxCoords | null>): BoundingBoxCoord
  * The box of several features the same sketches move and turn (`first` the move of the first of
  * them, `members` the moves of each): under a scaling last, the level box around their frames, as
  * they are drawn; else, up to the last scaling, the level box around the frames, each moved as its
- * feature is (one that keeps its shape by `sizeFactor`; by its extreme positions when none of those
+ * feature is (one that keeps its shape by `sizeFactor`; by its hull when none of those
  * operations turns), and around the frames made again from their position and their fields
  * written back through the rest; then that box moved by the rest
  */
@@ -390,25 +413,26 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
     return box;
   };
   /**
-   * The extreme positions of the features whose box is that of their positions, by the object of
-   * the feature (null for one whose box is not)
+   * The hulls of the positions of the features whose box is that of their positions, by the object
+   * of the feature (null for one whose box is not)
    */
-  const extremes = new WeakMap<Feature, Float64Array | null>();
+  const hulls = new WeakMap<Feature, Hull | null>();
 
   /**
-   * The extreme positions of a feature whose box is that of its positions (null for an image, a
-   * circle and a type that gives its box): read once for the object of a feature the document holds
+   * The hull of the positions of a feature whose box is that of its positions (null for an image,
+   * a circle and a type that gives its box): built once for the object of a feature the document
+   * holds, at the first reading after a sketch is put
    */
-  const extremesOf = (
+  const hullOf = (
     feature: Feature,
     extensions: SelectionExtensionRegistry | undefined,
-  ): Float64Array | null => {
+  ): Hull | null => {
     if (feature.type === 'Image' || feature.type === 'Circle') return null;
     if (extensions?.getBoundingBoxCalculator(feature.type)) return null;
-    let found = extremes.get(feature);
+    let found = hulls.get(feature);
     if (found === undefined) {
-      found = feature.geometry ? extremePositions(coordinatesOf(feature)) : null;
-      extremes.set(feature, found);
+      found = feature.geometry ? hullOfCoordinates(coordinatesOf(feature)) : null;
+      hulls.set(feature, found);
     }
     return found;
   };
@@ -466,7 +490,7 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
         group.features.push(feature);
         group.framed.push({
           under,
-          extremes: extremesOf(below, extensions),
+          hull: hullOf(below, extensions),
           uniform: fieldsOf(feature.type, feature.id).uniform === true,
         });
         group.alone.push(below === feature);

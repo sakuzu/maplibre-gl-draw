@@ -12,23 +12,13 @@
 
 import type { TransformOperation } from '../../store/types.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
+import { type Hull, hullFrames } from '../sketch/convex-hull.js';
 import { operationsTurn, scaledThrough } from '../sketch/drawn-inverse.js';
-import { movedThroughAll } from '../sketch/extreme-positions.js';
 import { movedCorners, movedFive } from './bulk-frames-motion.js';
 import type { ManySelection } from './bulk-selection.js';
 import { type Extent, newExtent, type ReadBoxes, widen } from './bulk-selection-held.js';
-import { type SideExtremes, sidesHeld } from './bulk-selection-sides.js';
+import { hullHeld, type SetHull, type SetHulls } from './bulk-selection-hull.js';
 import type { BoundingBoxCoords } from './selection-ui/index.js';
-
-/**
- * The extreme positions of the rows along the sides of the boxes of a set
- *
- * @internal
- */
-export interface SetExtremes {
-  readonly all: SideExtremes | null;
-  readonly areas: SideExtremes | null;
-}
 
 /**
  * What the box of the areas of a reading held is made of
@@ -41,6 +31,11 @@ export interface MovingRows {
   /** The reference of its row (-1 for none) */
   readonly firstAreaRef: number;
   readonly areaCount: number;
+  /**
+   * The hull of the positions of the only area, when its box is that of its positions and it does
+   * not keep its shape (null otherwise)
+   */
+  readonly areaHull: Hull | null;
 }
 
 /**
@@ -50,22 +45,23 @@ export interface MovingRows {
  * of a set is its box with its corners and its center moved. The rows of a set that keep their
  * shape and the others are moved apart, each as the rows are (a scaling moves the first by
  * `sizeFactor`, the others by the factors along the axes), so that the box holds them all. Under
- * operations that do not turn, the box of the others is that of the extreme positions of the rows
- * along its sides moved (`bulk-selection-sides.ts`), as the box written after them is
+ * operations that do not turn, the box of the others is the level box around the vertices of their
+ * hull that can be extreme, moved (`bulk-selection-hull.ts`), as the box written after them is;
+ * and so is the box of the only area, around the vertices of the hull of its positions
  *
  * @internal
  */
 export function movedSelection(
   read: {
     readonly value: ManySelection;
-    readonly extremes: ReadonlyArray<SetExtremes | null>;
+    readonly hulls: ReadonlyArray<SetHulls | null>;
   },
   moving: MovingRows,
   boxes: ReadBoxes,
   operations: ReadonlyArray<TransformOperation | null>,
   unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
 ): ManySelection {
-  const { value, extremes } = read;
+  const { value, hulls } = read;
   const still = boxes.of(0)?.extents();
   const all = still ? { ...still.all } : newExtent();
   const areas = still ? { ...still.areas } : newExtent();
@@ -74,7 +70,7 @@ export function movedSelection(
     from: Extent,
     set: number,
     keeps: boolean,
-    sides: SideExtremes | null | undefined,
+    hull: SetHull | null | undefined,
   ): void => {
     const operation = operations[set] ?? null;
     if (!Number.isFinite(from.minX)) return;
@@ -84,9 +80,9 @@ export function movedSelection(
     }
     const under = unders[set] ?? [];
     const chain = [...under, operation];
-    const points = keeps || operationsTurn(chain) ? null : sidesHeld(sides, from);
-    if (points) {
-      widenByPoints(into, movedThroughAll(chain, points));
+    const held = keeps || operationsTurn(chain) ? null : hullHeld(hull, from, slotsOf(boxes, set));
+    if (held) {
+      widenByHull(into, chain, held);
       return;
     }
     const { minX, minY, maxX, maxY } = from;
@@ -100,13 +96,20 @@ export function movedSelection(
       [extents.shaped, false],
       [extents.kept, true],
     ] as const) {
-      widenMoved(all, of.all, set, keeps, extremes[set]?.all);
-      widenMoved(areas, of.areas, set, keeps, extremes[set]?.areas);
+      widenMoved(all, of.all, set, keeps, hulls[set]?.all);
+      widenMoved(areas, of.areas, set, keeps, hulls[set]?.areas);
     }
   }
   let areaBbox = moving.areaCount > 1 ? boxOfExtent(areas) : value.areaBbox;
   const only = moving.areaCount === 1 ? operations[moving.firstAreaSet] : null;
-  if (only && value.areaBbox) {
+  const onlyChain = only ? [...(unders[moving.firstAreaSet] ?? []), only] : [];
+  if (only && moving.areaHull && !operationsTurn(onlyChain)) {
+    // Under operations that do not turn, the level box around the vertices of its hull that can
+    // be extreme, moved, as the box written after it is
+    const extent = newExtent();
+    widenByHull(extent, onlyChain, moving.areaHull);
+    areaBbox = boxOfExtent(extent);
+  } else if (only && value.areaBbox) {
     // Every corner moved (the box of a turned image is turned), and the center (that of a Circle
     // is its position)
     const { topLeft, topRight, bottomRight, bottomLeft, center } = value.areaBbox;
@@ -124,17 +127,21 @@ export function movedSelection(
   return {
     ...value,
     bbox:
-      oneSetBox(boxes, operations, unders, extremes) ??
+      oneSetBox(boxes, operations, unders, hulls) ??
       (Number.isFinite(all.minX) ? boxOfExtent(all) : null),
     areaBbox,
   };
 }
 
-/** Widens an extent by positions, longitude and latitude one after the other */
-function widenByPoints(into: Extent, points: Float64Array): void {
-  for (let i = 0; i < points.length; i += 2) {
-    widen(into, points[i], points[i + 1], points[i], points[i + 1]);
-  }
+/** Widens an extent by the frame of a hull moved by operations that do not turn */
+function widenByHull(into: Extent, chain: readonly TransformOperation[], hull: Hull): void {
+  const box = hullFrames(chain, [hull], null);
+  widen(into, box[0], box[1], box[2], box[3]);
+}
+
+/** The slots of the boxes of a set (0 for none) */
+function slotsOf(boxes: ReadBoxes, set: number): number {
+  return boxes.of(set)?.slots ?? 0;
 }
 
 /**
@@ -142,8 +149,8 @@ function widenByPoints(into: Extent, points: Float64Array): void {
  * in, its corners and its center moved by the operation of the set (a quad that leans as they
  * turn, as their frames do). Under operations with a scaling, the box moved by the rest is the
  * level box around the rows moved up to the last scaling, those that keep their shape and the
- * others apart (`scaledThrough`; the others by the extreme positions of the rows along the sides of
- * their box when no operation up to there turns), as their frames are; null when rows of no set or
+ * others apart (`scaledThrough`; the others by the vertices of their hull that can be extreme when
+ * no operation up to there turns), as their frames are; null when rows of no set or
  * of several sets were read, and when the
  * operations of the set do not turn (moves and scalings alone, `operationsTurn`), where the box of
  * all of them is the level box around the corners moved, as the box written after them is (read
@@ -153,7 +160,7 @@ function oneSetBox(
   boxes: ReadBoxes,
   operations: ReadonlyArray<TransformOperation | null>,
   unders: ReadonlyArray<readonly TransformOperation[] | undefined>,
-  extremes: ReadonlyArray<SetExtremes | null>,
+  hulls: ReadonlyArray<SetHulls | null>,
 ): BoundingBoxCoords | null {
   if (Number.isFinite(boxes.of(0)?.extents().all.minX ?? Number.NaN)) return null;
   let only = 0;
@@ -175,16 +182,16 @@ function oneSetBox(
     // rest
     extent = newExtent();
     const scaledBy = chain.slice(0, cut);
-    const points = operationsTurn(scaledBy)
+    const held = operationsTurn(scaledBy)
       ? null
-      : sidesHeld(extremes[only]?.all, extents.shaped.all);
+      : hullHeld(hulls[only]?.all, extents.shaped.all, slotsOf(boxes, only));
     for (const [of, keeps] of [
       [extents.shaped.all, false],
       [extents.kept.all, true],
     ] as const) {
       if (!Number.isFinite(of.minX)) continue;
-      if (points && !keeps) {
-        widenByPoints(extent, movedThroughAll(scaledBy, points));
+      if (held && !keeps) {
+        widenByHull(extent, scaledBy, held);
         continue;
       }
       const at = movedCorners(

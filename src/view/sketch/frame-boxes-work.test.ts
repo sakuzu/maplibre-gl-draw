@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The work of one move of a drag of a few features selected, by the number of their vertices: the
- * frames of the features a set of motion moves are the extreme positions of the feature the
- * document holds moved (its westmost, eastmost, southmost and northmost positions, the two ends of
- * a side where several are extreme; one for a point), read once, and no feature is made as drawn
- * for them, so 1,000 areas of 100 vertices make as many objects in a move as 1,000 points, and
- * move no more than five positions a feature, as the corners and the center of their boxes were
+ * The work of one move of a drag, and of one frame of a scaling, of a few features selected, by the
+ * number of their vertices: the frames of the features a set of motion moves are the vertices of
+ * the hull of the feature the document holds that can be extreme, moved (the hull built once; at
+ * each move three positions for the lean of the operations and the candidates, one or two a side
+ * for a round shape; one for a point), and no feature is made as drawn for them, so 1,000 areas of
+ * 100 vertices make as many objects in a move as 1,000 points, and move some ten positions an area
  *
  * Before the change it holds, the selection made each feature as drawn with all of its vertices
  * moved at each frame of the drag, for the frame and the handles of each.
@@ -117,14 +117,73 @@ async function moveWork(kind: 'points' | 'areas') {
   return { objects: work.objectsCreated, moved };
 }
 
+/**
+ * The work of one frame of a scaling of every feature, selected by their IDs, by a sketch whose
+ * operation changes: the frames of the features, made from their hulls
+ */
+async function scaleWork(kind: 'points' | 'areas') {
+  const instance = createCountedInstance({ defaultMode: 'select' });
+  instances.push(instance);
+  const { draw } = instance;
+  const ids = (draw.features.createMany(featuresOf(kind) as never) ?? []).map(
+    (f) => (f as { id: string }).id,
+  );
+  draw.selection.set('feature', ids);
+  settle(instance);
+  const scaling = (factor: number) => ({
+    id: 'scale',
+    edit: {
+      kind: 'transform' as const,
+      target: ids,
+      operation: {
+        kind: 'scale' as const,
+        center: [-1.2, -1.2] as [number, number],
+        eastFactor: factor,
+        northFactor: factor,
+        sizeFactor: factor,
+      },
+    },
+  });
+  // The first frames build the hulls
+  draw.sketches.add(scaling(1.2));
+  settle(instance);
+  draw.sketches.add(scaling(1.3));
+  settle(instance);
+  positionsMoved.count = 0;
+  const work = workDuring(instance.counts, () => {
+    draw.sketches.add(scaling(1.4));
+    instance.map.render();
+  });
+  return { objects: work.objectsCreated, moved: positionsMoved.count };
+}
+
+/**
+ * The positions a frame moves for 1,000 areas of 100 vertices: for each, three for the lean of the
+ * operation at the middle of its hull and the vertices that can be extreme, one or two a side for
+ * a round shape, so some ten; and one for each point. Far below the 100 vertices of each area
+ */
+const MOVED_AN_AREA = 12;
+
 describe(`${WORK_SCENES.dragFrame}: a move of a drag of 1,000 areas of 100 vertices and of 1,000 points`, () => {
-  it('makes as many objects and moves as many positions for the areas as for the points', async () => {
+  it('makes as many objects for the areas as for the points, and moves a few positions an area', async () => {
     const points = await moveWork('points');
     const areas = await moveWork('areas');
     expect(areas.objects, 'objects made in a move').toBe(points.objects);
     // The frames are moved, a few positions a feature whatever its vertices (one for a point), with
     // a few for the box of all of them
-    expect(areas.moved, 'positions moved in a move').toBeLessThanOrEqual(5 * COUNT + 20);
+    expect(areas.moved, 'positions moved in a move').toBeLessThanOrEqual(
+      MOVED_AN_AREA * COUNT + 20,
+    );
     expect(points.moved, 'positions moved in a move').toBeLessThanOrEqual(COUNT + 20);
+  }, 60_000);
+
+  it('makes as many objects for the areas as for the points in a frame of a scaling, and moves a few positions an area', async () => {
+    const points = await scaleWork('points');
+    const areas = await scaleWork('areas');
+    expect(areas.objects, 'objects made in a frame').toBe(points.objects);
+    expect(areas.moved, 'positions moved in a frame').toBeLessThanOrEqual(
+      MOVED_AN_AREA * COUNT + 20,
+    );
+    expect(points.moved, 'positions moved in a frame').toBeLessThanOrEqual(COUNT + 20);
   }, 60_000);
 });
