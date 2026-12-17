@@ -1212,19 +1212,29 @@ area, a line or a point is the level box around the vertices of the
 convex hull of its positions that can be extreme after the move, moved
 (`sketch/convex-hull.ts`). The hull is built once for a feature, at the
 first reading after a sketch is put, in the Web Mercator plane, its
-longitudes continuous within the feature, the positions along its edges
-kept. At each move the lean of the operations at the middle of the hull is
-read by moving that middle and two points a step east and north of it;
-for each of the four sides the vertices extreme in the directions within
-a margin of the direction the side goes to are the candidates (found by a
-search over the directions of the edges, read once). The margin is half of
-the turn of the frames of east and north across the hull, before and
-after the move (the longitudes spanned times the sine of the latitude),
-and a degree. A side takes 16 candidates at most, thinned evenly; a hull
-of 8 vertices or fewer moves them all. The work of a move is three
-positions and the candidates, some ten for a round shape, whatever its
-positions. The box of all of them is the level box around their frames: a
-feature that keeps its shape is scaled by `sizeFactor`, not by the
+longitudes as the document holds them, as the box written takes them (a
+feature split at the ±180 degree meridian keeps its frame from -180 to
+180 during a drag, as its box before and after), the positions along its
+edges kept; past 89 degrees of latitude its heights grow on as they grow
+there, so that two positions of one longitude never share one. At each
+move the lean of the operations is read at the middle and the four
+corners of the box of the hull, by moving each and two points a step east
+and north of it; for each of the four sides the directions the side goes
+to at those five places span a range (next to nothing for a short drag,
+wide for a long move near a pole, or for a shape as large as a country
+moved far), widened by a degree either way, and the vertices extreme in
+the directions of the range are the candidates (found by a search over
+the directions of the edges, read once). A side takes 16 candidates at
+most: past that, the vertices extreme at the two ends of the range, and
+the others spread evenly round the hull between them, counted by the turn
+of the directions and by the length along the edges, so that a corner or
+a cape that holds a wide turn is always taken, and the positions of a
+straight side, which a long move bends out, are spread along it. A hull
+of 19 vertices or fewer moves them all. The work of a move is fifteen
+positions for the lean and the candidates, some twenty for a round shape
+dragged, whatever its positions. The box of all of them is the level box
+around their frames: a feature that keeps its shape is scaled by
+`sizeFactor`, not by the
 factors along the axes, and lies where the box of all of them moved
 would not put it. On the globe the corners of a box moved lean and bend
 a little even under a move, and far from the center of a scaling the
@@ -1237,12 +1247,16 @@ move are not always those extreme after it: under that lean the far end
 of a side nearly level becomes extreme (a frame kept to them fell up to
 11 pixels inside the box written). The candidates are positions the write
 moves, so their box is the box written, but for the candidates thinned
-(a fraction of a pixel inside, 0.23 pixel for a ring of 4,096 positions of
-4 degrees moved near a pole at the zoom where it fills the screen) and
-for positions just inside a long straight side, which a long move north
-or south bends outward (3.5 pixels for a shape of 4 degrees moved 15
-degrees north, at zoom 7; 0.1 pixel for one of 0.3 degree moved from
-Tokyo to Sapporo, at zoom 11).
+(some hundredths of a pixel inside for a ring of 4,096 positions of 4
+degrees moved near a pole at the zoom where it fills the screen, under a
+pixel for shapes as large as countries moved and scaled far), for
+positions just inside a long straight side, which a long move north or
+south bends outward (3.5 pixels for a shape of 4 degrees moved 15 degrees
+north, at zoom 7; 0.1 pixel for one of 0.3 degree moved from Tokyo to
+Sapporo, at zoom 11; 7.5 pixels for an area as large as a country whose
+hull has a side of 50 degrees, moved 5 degrees north, at the zoom where it
+fills the screen), and for a shape a scaling carries over a pole, which
+the lean read at five places does not follow.
 
 - A selection of more than 1,024 features is framed by the program of the
   frames, which moves the corners of the box of each row by the motion of
@@ -1259,7 +1273,8 @@ Tokyo to Sapporo, at zoom 11).
   corners of the boxes of the rows, built while the rows are read for a
   sketch put, the rows inside the ring of the middles of the rows farthest
   in eight directions left out; the rows at its vertices whose boxes are
-  larger than a 2,048th of the box of the set have their positions read
+  longer in one direction than a 2,048th of the box of the set (a line
+  along a parallel among them) have their positions read
   and the vertices of their hulls put in place of their corners, until no
   such row is at a vertex. The hull holds while the box of the set and its
   rows are those read; otherwise the corners of the box of the set are

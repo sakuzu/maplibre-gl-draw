@@ -2755,10 +2755,12 @@ export interface VertexRef {
  *   feature turns. Under a move that does not turn (moves and scalings alone), the frame of an area
  *   or a line is the level box around those of its positions that can be extreme after the move,
  *   moved by the same move (the vertices of the convex hull of its positions toward which the move
- *   leans the axes), as the box written is: within a pixel, inside it by a fraction of a pixel for a
- *   round shape of thousands of positions, and by a few pixels for a shape of degrees moved far
- *   north or south whose positions lie just inside a long straight side, which such a move bends
- *   outward (3.5 pixels for one of 4 degrees moved 15 degrees north, at zoom 7). A feature of one
+ *   leans the axes), as the box written is: within a pixel, inside it by some hundredths of a pixel
+ *   for a round shape of thousands of positions, and by a few pixels for a shape whose positions
+ *   lie just inside a long straight side of that hull, which a move far north or south bends
+ *   outward (3.5 pixels for one of 4 degrees moved 15 degrees north, at zoom 7; 7.5 pixels for an
+ *   area as large as a country whose hull has a side of 50 degrees, moved 5 degrees north, at the
+ *   zoom where it fills the screen), or for a shape a scaling carries over a pole. A feature of one
  *   position whose box comes from its fields is framed from the feature moved as the write moves
  *   it, as it is drawn: an image, a circle under a move that does not turn, and a feature of a
  *   type of a `Point` geometry (`bounds` and `outline` are given it so). The box of all the
