@@ -1208,11 +1208,22 @@ drawer of the handles.
 When none of the operations turns (moves and scalings alone,
 `operationsTurn` in `sketch/drawn-inverse.ts`, read once for the
 operations of a sketch or a set, not for each feature), the frame of an
-area, a line or a point is the level box around its extreme positions
-moved: its westmost, eastmost, southmost and northmost positions, the
-two ends of a side where several are extreme
-(`sketch/extreme-positions.ts`, eight positions at most, read once for a
-feature). The box of all of them is the level box around their frames: a
+area, a line or a point is the level box around the vertices of the
+convex hull of its positions that can be extreme after the move, moved
+(`sketch/convex-hull.ts`). The hull is built once for a feature, at the
+first reading after a sketch is put, in the Web Mercator plane, its
+longitudes continuous within the feature, the positions along its edges
+kept. At each move the lean of the operations at the middle of the hull is
+read by moving that middle and two points a step east and north of it;
+for each of the four sides the vertices extreme in the directions within
+a margin of the direction the side goes to are the candidates (found by a
+search over the directions of the edges, read once). The margin is half of
+the turn of the frames of east and north across the hull, before and
+after the move (the longitudes spanned times the sine of the latitude),
+and a degree. A side takes 16 candidates at most, thinned evenly; a hull
+of 8 vertices or fewer moves them all. The work of a move is three
+positions and the candidates, some ten for a round shape, whatever its
+positions. The box of all of them is the level box around their frames: a
 feature that keeps its shape is scaled by `sizeFactor`, not by the
 factors along the axes, and lies where the box of all of them moved
 would not put it. On the globe the corners of a box moved lean and bend
@@ -1221,10 +1232,17 @@ axes of the center lean against the meridians, so the corners moved
 slant; from a shape with no position at the corners of its box (a
 diamond, a triangle, most real shapes) they swing outward, and the level
 box around them is wider than the box written (up to 15 pixels for a
-diamond of 3 degrees scaled at zoom 5). The extreme positions are
-positions the write moves, so their box is the box written, but for a
-position next to an extreme one that becomes extreme by the move (below a
-pixel for a ring of 64 positions of 3 degrees so scaled).
+diamond of 3 degrees scaled at zoom 5). The positions extreme before the
+move are not always those extreme after it: under that lean the far end
+of a side nearly level becomes extreme (a frame kept to them fell up to
+11 pixels inside the box written). The candidates are positions the write
+moves, so their box is the box written, but for the candidates thinned
+(a fraction of a pixel inside, 0.23 pixel for a ring of 4,096 positions of
+4 degrees moved near a pole at the zoom where it fills the screen) and
+for positions just inside a long straight side, which a long move north
+or south bends outward (3.5 pixels for a shape of 4 degrees moved 15
+degrees north, at zoom 7; 0.1 pixel for one of 0.3 degree moved from
+Tokyo to Sapporo, at zoom 11).
 
 - A selection of more than 1,024 features is framed by the program of the
   frames, which moves the corners of the box of each row by the motion of
@@ -1236,13 +1254,20 @@ pixel for a ring of 64 positions of 3 degrees so scaled).
   an instance holds one level box. The box of all of them keeps the boxes
   of the rows of a set that keep their shape apart from the others, and
   moves each as its rows are; under operations that do not turn, the box
-  of the others is the level box around their extreme positions moved,
-  eight at most (`ui/bulk-selection-sides.ts`): while the rows are read
-  for a sketch put, the rows whose boxes touch a side are followed, and
-  the positions of those rows alone are read
+  of the others is the level box around the vertices of their hull that
+  can be extreme, moved (`ui/bulk-selection-hull.ts`): the hull of the
+  corners of the boxes of the rows, built while the rows are read for a
+  sketch put, the rows inside the ring of the middles of the rows farthest
+  in eight directions left out; the rows at its vertices whose boxes are
+  larger than a 2,048th of the box of the set have their positions read
+  and the vertices of their hulls put in place of their corners, until no
+  such row is at a vertex. The hull holds while the box of the set and its
+  rows are those read; otherwise the corners of the box of the set are
+  moved. The box of the only area of a selection is the level box around
+  the vertices of the hull of its positions that can be extreme, moved
 - A selection of 1,024 features or fewer, and the features drawn one by
   one, are framed from the boxes of the document moved on the CPU, five
-  positions a feature whatever its vertices, or its extreme positions
+  positions a feature whatever its vertices, or the candidates of its hull
   under operations that do not turn (`sketch/frame-boxes.ts`). No
   feature is made as drawn for a frame, but for the looks that read the
   shape as drawn (an outline, the handles, the vertex handles)

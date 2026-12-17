@@ -2753,16 +2753,21 @@ export interface VertexRef {
  *   type gives (`FeatureTypeDefinition.bounds` or `outline`, which the engine calls with the
  *   feature as the document holds it), its corners moved by the same move: a quad that leans as the
  *   feature turns. Under a move that does not turn (moves and scalings alone), the frame of an area
- *   or a line is the level box around its westmost, eastmost, southmost and northmost positions
- *   moved by the same move, as the box written is. A feature of one position whose box comes from
- *   its fields is framed from the feature moved as the write moves it, as it is drawn: an image, a
- *   circle under a move that does not turn, and a feature of a type of a `Point` geometry (`bounds`
- *   and `outline` are given it so). The box of all the features selected, which the handles of the
- *   selection sit on, is the level box around their frames, or, when the move turns them all
- *   together, the box the document holds them in with its corners moved (after a scaling, the
- *   level box around their frames as the scaling moves them, its corners moved by the rest of the
- *   move, and level when the scaling is the last); while it leans, only its rotate handle is
- *   shown. Once the move is written, the frames are those of the features written.
+ *   or a line is the level box around those of its positions that can be extreme after the move,
+ *   moved by the same move (the vertices of the convex hull of its positions toward which the move
+ *   leans the axes), as the box written is: within a pixel, inside it by a fraction of a pixel for a
+ *   round shape of thousands of positions, and by a few pixels for a shape of degrees moved far
+ *   north or south whose positions lie just inside a long straight side, which such a move bends
+ *   outward (3.5 pixels for one of 4 degrees moved 15 degrees north, at zoom 7). A feature of one
+ *   position whose box comes from its fields is framed from the feature moved as the write moves
+ *   it, as it is drawn: an image, a circle under a move that does not turn, and a feature of a
+ *   type of a `Point` geometry (`bounds` and `outline` are given it so). The box of all the
+ *   features selected, which the handles of the selection sit on, is the level box around their
+ *   frames, or, when the move turns them all together, the box the document holds them in with its
+ *   corners moved (after a scaling, the level box around their frames as the scaling moves them,
+ *   its corners moved by the rest of the move, and level when the scaling is the last); while it
+ *   leans, only its rotate handle is shown. Once the move is written, the frames are those of the
+ *   features written.
  *   `ScreenContext.bounds` and `outline` answer for the feature they are given.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
