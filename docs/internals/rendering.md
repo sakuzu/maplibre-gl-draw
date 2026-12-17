@@ -1262,7 +1262,28 @@ the longer side of its box in the plane:
   that, the positions in one cell of a grid of the tolerance are taken
   once, then the tolerance and the longest stretch are doubled until they
   fit. The work of a move is the positions of the outline, some 150 to
-  500 for a country of thousands of positions
+  500 for a country of thousands of positions, moved from their
+  earth-centred coordinates read once (the same bits as the built-in
+  computation, some 30 percent less time). The band holds while the lines of one
+  latitude after the move are nearly straight across the shape; about the
+  position the move takes to a pole they are circles, which sag across an
+  edge of length L by L² / (8 r) at a distance r. A move that takes a pole
+  within the size over 1.6 (8 times 0.2) of the hull of the shape, in the
+  plane, or inside it (the poles taken back through the operations: the
+  line of the axis of the poles taken back through the affine map of each
+  meets the earth at two positions at most) moves all of the positions of
+  the shape, read once, in place of the outline: a scaling that carries a
+  shape over a pole fell 94 pixels inside through the outline. That is 659
+  of 4,564 moves in the scans, for 0.5 ms a move for an outline as large as
+  Russia of 3,000 positions, 15 ms for one of 100,000
+- The outlines of the features of one sketch move 16,384 positions at most
+  at each move, less the 1,536 of the three outlines of the box of many
+  features (`FEW_OUTLINE_POSITIONS`): past that, every outline is
+  simplified again from the positions it kept to the tolerance doubled,
+  together, until they fit (200 outlines of countries resized together
+  move 9,173 positions, 1.7 ms a move, in place of 59,219). The box of them
+  all is within a pixel of the box written where it fills 1,000 pixels;
+  each frame is within some pixels at that zoom (2.4 at most for those 200)
 
 The 8 degrees is where the hull holds within a pixel of the box written,
 with a margin: in scans of scalings about the corners and the handles of
@@ -1280,9 +1301,8 @@ just inside a long straight side of a small hull, which a long move north
 or south bends outward (0.3 pixel at most in the scans; 3.5 pixels for a
 square of 4 degrees whose middle positions lie 1e-9 degree inside its top,
 moved 15 degrees north, at zoom 7; 0.1 pixel for one of 0.3 degree moved
-from Tokyo to Sapporo, at zoom 11), and a shape a scaling carries over a
-pole, which folds it (some 90 pixels for an outline as large as Russia
-resized by 2.5 about a corner).
+from Tokyo to Sapporo, at zoom 11), and the outlines simplified again past
+the positions of a sketch.
 
 - A selection of more than 1,024 features is framed by the program of the
   frames, which moves the corners of the box of each row by the motion of
@@ -1303,10 +1323,22 @@ resized by 2.5 about a corner).
   along a parallel among them) have their positions read and the vertices
   of their hulls put in place of their corners, until no such row is at a
   vertex. A row as large as a shape framed by its simplified outline (8
-  degrees) gives neither its corners nor its hull: its outline is read and
-  moved whole beside the hull. The hull holds while the box of the set and
-  its rows are those read; otherwise the corners of the box of the set are
-  moved. The box of the only area of a selection is the level box around
+  degrees) gives neither its corners nor its hull: its outline is read, and
+  its positions taken. When the box of what is taken is 8 degrees or
+  longer, the set is framed as a large shape, by the simplified outline of
+  all of that (the same rule, the candidates put in order round their hull
+  first), moved whole, with no lean read: across a set as wide as a
+  continent the lean read at five places of its hull varies (nine squares
+  over the world dragged 24 to 30 degrees north fell 4 to 7 pixels inside
+  through the hull). A move that takes a pole near it moves all of what was
+  taken (the positions of the large rows among them); the rows inside the
+  ring are not among them, and a set spread over most of the world, moved
+  far, falls inside the box written by tens to hundreds of pixels when one
+  of them becomes extreme (a point 48 degrees inside the hull of nine
+  squares over the world, dragged 26 degrees south: 90 pixels at the zoom
+  where the box fills 1,000 pixels). The hull holds while the box of the
+  set and its rows are those read; otherwise the corners of the box of the
+  set are moved. The box of the only area of a selection is the level box around
   the vertices of the hull of its positions that can be extreme, or
   around its simplified outline, moved
 - A selection of 1,024 features or fewer, and the features drawn one by
