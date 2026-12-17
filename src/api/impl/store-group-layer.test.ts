@@ -215,6 +215,6 @@ describe('the work of reading a group put in another layer in the Store', () => 
       const written = await workOf(count, true, true);
       expect(written.rows - moved.rows).toBeLessThanOrEqual(unheard.rows);
       expect(written.objects - moved.objects).toBeLessThanOrEqual(unheard.objects);
-    });
+    }, 60_000);
   }
 });

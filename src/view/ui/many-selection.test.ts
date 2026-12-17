@@ -610,7 +610,7 @@ describe('the features of the groups and of the layers selected', () => {
     return { instance, ids, layerId, store };
   }
 
-  it('of a layer are counted without the features deleted, and with those changed once', () => {
+  it('of a layer are read without the features deleted, and with those changed once', () => {
     const { instance, ids, layerId, store } = layerOf(FEATURES_KEPT + 10);
     const { draw } = instance;
     for (const id of ids.slice(0, 3)) draw.features.delete(id);
@@ -621,7 +621,7 @@ describe('the features of the groups and of the layers selected', () => {
     draw.selection.set('layer', [layerId]);
     expect(getSelectedFeatureIdSet(store).count()).toBe(FEATURES_KEPT + 7);
     expect(instance.engine.customLayer.getManySelection()?.count).toBe(FEATURES_KEPT + 7);
-    // Read again when features of the layer selected are deleted
+    // The reading of the frame is made again when features of the layer selected are deleted
     for (const id of ids.slice(3, 5)) draw.features.delete(id);
     settle(instance);
     expect(instance.engine.customLayer.getManySelection()?.count).toBe(FEATURES_KEPT + 5);
