@@ -46,9 +46,10 @@ export interface MovingRows {
  * shape and the others are moved apart, each as the rows are (a scaling moves the first by
  * `sizeFactor`, the others by the factors along the axes), so that the box holds them all. Under
  * operations that do not turn, the box of the others is the level box around the vertices of their
- * hull that can be extreme, moved, and around the simplified outlines of the large rows, all moved
- * (`bulk-selection-hull.ts`), as the box written after them is; and so is the box of the only
- * area, around the vertices of the hull of its positions or around its simplified outline
+ * hull that can be extreme, moved, or around the simplified outline of a set as wide as a large
+ * shape, all moved (`bulk-selection-hull.ts`), as the box written after them is; and so is the box
+ * of the only area, around the vertices of the hull of its positions or around its simplified
+ * outline
  *
  * @internal
  */
@@ -159,8 +160,8 @@ function slotsOf(boxes: ReadBoxes, set: number): number {
  * in, its corners and its center moved by the operation of the set (a quad that leans as they
  * turn, as their frames do). Under operations with a scaling, the box moved by the rest is the
  * level box around the rows moved up to the last scaling, those that keep their shape and the
- * others apart (`scaledThrough`; the others by the vertices of their hull that can be extreme and
- * the simplified outlines of the large rows when no operation up to there turns), as their frames
+ * others apart (`scaledThrough`; the others by the vertices of their hull that can be extreme or
+ * the simplified outline of a large set when no operation up to there turns), as their frames
  * are; null when rows of no set or of several sets were read, and when the operations of the set
  * do not turn (moves and scalings alone, `operationsTurn`), where the box of all of them is the
  * level box around their hull moved (`widenMoved`), as the box written after them is (read once

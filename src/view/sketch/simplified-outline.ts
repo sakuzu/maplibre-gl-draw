@@ -17,8 +17,8 @@
  * - The positions that can be extreme after a move are taken: the vertices of the convex hull of
  *   the positions (those along its edges among them), and the positions inside a long edge of the
  *   hull by at most `BEND` times the square of its length over the size of the shape, which a move
- *   can bend out past the edge. A position deeper inside lies under the bend of every move short of
- *   one that carries the shape over a pole. In scans of scalings about the corners and the handles
+ *   can bend out past the edge. A position deeper inside lies under the bend of every move but one
+ *   that takes a pole near the shape (below). In scans of scalings about the corners and the handles
  *   of country outlines up to three times, drags of up to 50 degrees and parts spread over the
  *   world, the position extreme after the move lay inside its edge by at most 0.16 times the square
  *   of its length over the size, but for scalings that carried the shape over a pole
@@ -34,13 +34,39 @@
  * Every position dropped lies within the tolerance of a stretch between two kept, or deeper inside
  * the hull than a move bends it, so the frame is inside the box written by some tenths of a pixel
  * at the zoom where the shape fills 1,000 pixels; more for a shape so jagged that its tolerance is
- * doubled, or one a scaling carries over a pole.
+ * doubled.
+ *
+ * The band holds while the lines along which the latitude after the move is the same are nearly
+ * straight across the shape. Near the position a move takes to a pole they are circles about it:
+ * one at a distance `r` sags by `L² / (8 r)` across an edge of length `L`, past the band once `r`
+ * is under `size / (8 BEND)`, and a position deep inside, the nearest to that position, becomes the
+ * extreme one (a scaling that carries a shape over a pole). A move that takes a pole that near the
+ * hull of the shape, in the plane, or inside it (`Outline.reach`, the positions the operations take
+ * to the poles taken back through them, `sourcesOf`) moves all of the positions of the shape, read
+ * when the outline is built, in place of the outline (`hullFrames`).
+ *
+ * A set of rows of a selection of many features (`ui/bulk-selection-hull.ts`) as large is framed so
+ * too: the corners of the boxes of its small rows and the positions of the outlines of its large
+ * rows, of no order, are put in order round their hull and simplified as a ring
+ * (`outlineOfSet`).
+ *
+ * A sketch moves at most `MOST_OUTLINE_POSITIONS` positions of outlines at each move; past that,
+ * every outline is simplified again, from the positions it kept, to the tolerance doubled,
+ * together, until they fit (`withinPositions`). The positions of an outline are moved from their earth-centred
+ * coordinates, read once (`earthCentredOf`).
  *
  * @internal
  */
 
+import { earthCentredOf } from '../../shared/math/enu-transform.js';
 import type { RowGeometryAt } from '../../store/built-in/drawn-rows.js';
-import { type FrameShape, hullOfPoints, mercatorOf, type Outline } from './convex-hull.js';
+import {
+  type FrameShape,
+  hullOfPoints,
+  isOutline,
+  mercatorOf,
+  type Outline,
+} from './convex-hull.js';
 
 /**
  * The length, in degrees of the Web Mercator plane (of longitude; heights as `mercatorOf`), of the
@@ -60,7 +86,8 @@ const TOLERANCE = 2e-4;
 const LONGEST = 1 / 32;
 /**
  * How far a move can bend an edge of the hull of a shape out past the positions inside it: this
- * times the square of the length of the edge over the size of the shape
+ * times the square of the length of the edge over the size of the shape, but for a move that takes
+ * a pole within `size / (8 BEND)` of the hull (`Outline.reach`)
  */
 const BEND = 0.2;
 
@@ -91,21 +118,21 @@ export function isLargeBox(minX: number, minY: number, maxX: number, maxY: numbe
   return sizeOfBox(minX, minY, maxX, maxY) >= LARGE_SIZE;
 }
 
-/** Positions, longitude and latitude one after the other, and the runs of them (`starts`) */
+/**
+ * Positions, longitude and latitude one after the other, and the runs of them (`starts`): rings,
+ * lines and the positions of a multi point, in order; or (`ordered` false) candidates of no order,
+ * the corners of the boxes of rows and the positions of outlines, put in order round their hull
+ */
 interface Runs {
   readonly xy: Float64Array;
   readonly count: number;
   /** Where each run begins, and the count after the last */
   readonly starts: readonly number[];
+  readonly ordered: boolean;
 }
 
-/**
- * The frame shape of positions in runs: the hull of a small shape, the simplified outline of a
- * large one (null for none)
- */
-function shapeOfRuns(runs: Runs): FrameShape | null {
-  const { xy, count } = runs;
-  if (count === 0) return null;
+/** The box `[minX, minY, maxX, maxY]` of positions, longitude and latitude one after the other */
+function boxOfPositions(xy: ArrayLike<number>, count: number): [number, number, number, number] {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -116,8 +143,65 @@ function shapeOfRuns(runs: Runs): FrameShape | null {
     maxX = Math.max(maxX, xy[2 * i]);
     maxY = Math.max(maxY, xy[2 * i + 1]);
   }
-  if (!isLargeBox(minX, minY, maxX, maxY)) return hullOfPoints(xy, count);
-  return outlineOf(runs, [minX, minY, maxX, maxY]);
+  return [minX, minY, maxX, maxY];
+}
+
+/**
+ * The frame shape of positions in runs: the hull of a small shape, the simplified outline of a
+ * large one (null for none)
+ */
+function shapeOfRuns(runs: Runs): FrameShape | null {
+  const { xy, count } = runs;
+  if (count === 0) return null;
+  const box = boxOfPositions(xy, count);
+  if (!isLargeBox(...box)) return hullOfPoints(xy, count);
+  return outlineOf(runs, box, xy, count);
+}
+
+/**
+ * The simplified outline of what the box of a set of rows is moved from, when the set is as large
+ * as a large shape (null when it is not): the corners of the boxes of its small rows, and the
+ * positions of the outlines of its large rows, as candidates (`ordered` false). A move that takes a
+ * pole near it moves the corners and all of the positions of the large rows
+ *
+ * @param corners - The corners of the boxes of the small rows (and the vertices of the hulls of the
+ *   rows whose positions are read in place of them), longitude and latitude one after the other
+ * @internal
+ */
+export function outlineOfSet(
+  corners: readonly number[],
+  outlines: readonly Outline[],
+): Outline | null {
+  // Below the size, the hull of the set (the box of the outlines is that of their positions)
+  const [minX, minY, maxX, maxY] = boxOfPositions(corners, corners.length / 2);
+  let box = [minX, minY, maxX, maxY];
+  let count = corners.length / 2;
+  let allCount = count;
+  for (const outline of outlines) {
+    count += outline.count;
+    allCount += outline.allCount;
+    const [x0, y0, x1, y1] = outline.box;
+    box = [Math.min(box[0], x0), Math.min(box[1], y0), Math.max(box[2], x1), Math.max(box[3], y1)];
+  }
+  if (count === 0 || !isLargeBox(box[0], box[1], box[2], box[3])) return null;
+  const xy = new Float64Array(count * 2);
+  const all = new Float64Array(allCount * 2);
+  xy.set(corners);
+  all.set(corners);
+  let at = corners.length;
+  let allAt = corners.length;
+  for (const outline of outlines) {
+    xy.set(outline.points.subarray(0, 2 * outline.count), at);
+    at += 2 * outline.count;
+    all.set(outline.all.subarray(0, 2 * outline.allCount), allAt);
+    allAt += 2 * outline.allCount;
+  }
+  return outlineOf(
+    { xy, count, starts: [0, count], ordered: false },
+    boxOfPositions(xy, count),
+    all,
+    allCount,
+  );
 }
 
 /** Whether a value of the coordinates of a feature is one position (its first value a number) */
@@ -153,7 +237,7 @@ export function shapeOfCoordinates(coordinates: unknown): FrameShape | null {
   visit(coordinates);
   const count = out.length / 2;
   starts.push(count);
-  return shapeOfRuns({ xy: Float64Array.from(out), count, starts });
+  return shapeOfRuns({ xy: Float64Array.from(out), count, starts, ordered: true });
 }
 
 /**
@@ -182,7 +266,7 @@ export function shapeOfRow({ reader, at }: RowGeometryAt): FrameShape | null {
   const starts: number[] = [];
   if (last) for (let k = from; k <= to; k++) starts.push(last[k] - first);
   else starts.push(0, end - first);
-  return shapeOfRuns({ xy, count: Math.max(0, end - first), starts });
+  return shapeOfRuns({ xy, count: Math.max(0, end - first), starts, ordered: true });
 }
 
 /** The square of the distance from a point to a segment, in the plane */
@@ -256,7 +340,9 @@ function simplify(
  * Marks in `near` the positions that can be extreme after a move: the vertices of the hull of the
  * positions (`from`, those along its edges among them), and the positions within the bend of a long
  * edge of the hull (`BEND` times the square of its length over the size), which a move can bend
- * out past them; the others lie deeper inside the hull than a move bends its sides
+ * out past them; the others lie deeper inside the hull than a move bends its sides. `round`
+ * receives how far round the hull each is: the place of its vertex, or of its edge and how far
+ * along it
  */
 function markNear(
   plane: Float64Array,
@@ -265,8 +351,12 @@ function markNear(
   size: number,
   tolerance: number,
   near: Uint8Array,
+  round: Float64Array,
 ): void {
-  for (const i of from) near[i] = 1;
+  from.forEach((i, k) => {
+    near[i] = 1;
+    round[i] = k;
+  });
   // An edge shorter than this bends by less than the tolerance
   const least = Math.sqrt((tolerance * size) / BEND);
   for (let k = 0; k < from.length; k++) {
@@ -288,22 +378,75 @@ function markNear(
       const along = px * ux + py * uy;
       if (along < 0 || along > length) continue;
       // Inside the hull, counterclockwise, is to the left of its edges
-      if (py * ux - px * uy <= band) near[i] = 1;
+      if (py * ux - px * uy > band) continue;
+      near[i] = 1;
+      round[i] = k + along / length;
     }
   }
 }
 
-/**
- * The simplified outline of positions in runs whose box is given: at most `MOST_POSITIONS`, the
- * westmost, eastmost, southmost and northmost kept
- */
-function outlineOf(runs: Runs, box: readonly [number, number, number, number]): Outline {
-  const { xy, count, starts } = runs;
+/** The positions of `xy` that `kept` names, longitude and latitude one after the other */
+function pick(xy: ArrayLike<number>, kept: readonly number[]): Float64Array {
+  const points = new Float64Array(kept.length * 2);
+  kept.forEach((i, k) => {
+    points[2 * k] = xy[2 * i];
+    points[2 * k + 1] = xy[2 * i + 1];
+  });
+  return points;
+}
+
+/** Positions in the Web Mercator plane: the longitude and the height of `mercatorOf` */
+function planeOf(xy: ArrayLike<number>, count: number): Float64Array {
   const plane = new Float64Array(count * 2);
   for (let i = 0; i < count; i++) {
     plane[2 * i] = xy[2 * i];
     plane[2 * i + 1] = mercatorOf(xy[2 * i + 1]);
   }
+  return plane;
+}
+
+/**
+ * The positions `keep` marks, run by run in the order of each, each once: their indices, and where
+ * each run begins among them
+ */
+function keptInRuns(
+  xy: ArrayLike<number>,
+  runs: readonly (readonly number[])[],
+  keep: Uint8Array,
+): { kept: number[]; starts: number[] } {
+  const kept: number[] = [];
+  const starts: number[] = [];
+  const seen = new Uint8Array(keep.length);
+  for (const run of runs) {
+    starts.push(kept.length);
+    for (const i of run) {
+      if (!keep[i] || seen[i]) continue;
+      seen[i] = 1;
+      // The last position of a ring, the first again
+      const n = kept.length;
+      if (n > 0 && xy[2 * i] === xy[2 * kept[n - 1]] && xy[2 * i + 1] === xy[2 * kept[n - 1] + 1]) {
+        continue;
+      }
+      kept.push(i);
+    }
+  }
+  starts.push(kept.length);
+  return { kept, starts };
+}
+
+/**
+ * The simplified outline of positions in runs whose box is given: at most `MOST_POSITIONS`, the
+ * westmost, eastmost, southmost and northmost kept. `all` (`allCount` positions) is what a move that
+ * takes a pole near it moves in its place: the positions themselves for a shape
+ */
+function outlineOf(
+  runs: Runs,
+  box: readonly [number, number, number, number],
+  all: Float64Array,
+  allCount: number,
+): Outline {
+  const { xy, count, starts } = runs;
+  const plane = planeOf(xy, count);
   const [minX, minY, maxX, maxY] = box;
   const size = sizeOfBox(minX, minY, maxX, maxY);
   const bottom = mercatorOf(minY);
@@ -312,7 +455,8 @@ function outlineOf(runs: Runs, box: readonly [number, number, number, number]): 
   const from: number[] = [];
   hullOfPoints(xy, count, from);
   const near = new Uint8Array(count);
-  markNear(plane, count, from, size, TOLERANCE * size, near);
+  const round = new Float64Array(count);
+  markNear(plane, count, from, size, TOLERANCE * size, near, round);
   const extremes = [from[0], from[0], from[0], from[0]];
   for (const i of from) {
     if (xy[2 * i] < xy[2 * extremes[0]]) extremes[0] = i;
@@ -321,11 +465,25 @@ function outlineOf(runs: Runs, box: readonly [number, number, number, number]): 
     if (xy[2 * i + 1] > xy[2 * extremes[3] + 1]) extremes[3] = i;
   }
   const taken: number[][] = [];
-  for (let r = 0; r + 1 < starts.length; r++) {
+  if (runs.ordered) {
+    for (let r = 0; r + 1 < starts.length; r++) {
+      const run: number[] = [];
+      for (let i = starts[r]; i < starts[r + 1]; i++) if (near[i]) run.push(i);
+      if (run.length > 0) taken.push(run);
+    }
+  } else {
+    // Candidates of no order: in order round the hull, back to the first
     const run: number[] = [];
-    for (let i = starts[r]; i < starts[r + 1]; i++) if (near[i]) run.push(i);
-    if (run.length > 0) taken.push(run);
+    for (let i = 0; i < count; i++) if (near[i]) run.push(i);
+    run.sort((a, b) => round[a] - round[b]);
+    if (run.length > 1) run.push(run[0]);
+    taken.push(run);
   }
+  const hull = new Float64Array(from.length * 2);
+  from.forEach((i, k) => {
+    hull[2 * k] = plane[2 * i];
+    hull[2 * k + 1] = plane[2 * i + 1];
+  });
   const keep = new Uint8Array(count);
   let tolerance = TOLERANCE * size;
   let longest = LONGEST * size;
@@ -333,16 +491,7 @@ function outlineOf(runs: Runs, box: readonly [number, number, number, number]): 
     keep.fill(0);
     for (const i of extremes) keep[i] = 1;
     simplify(plane, taken, keep, tolerance, longest);
-    let kept: number[] = [];
-    for (let i = 0; i < count; i++) {
-      // Each once (the last position of a ring is its first)
-      if (!keep[i]) continue;
-      const n = kept.length;
-      if (n > 0 && xy[2 * i] === xy[2 * kept[n - 1]] && xy[2 * i + 1] === xy[2 * kept[n - 1] + 1]) {
-        continue;
-      }
-      kept.push(i);
-    }
+    let { kept, starts: runStarts } = keptInRuns(xy, taken, keep);
     if (kept.length > MOST_POSITIONS) {
       // Many parts: those in one cell of a grid of the tolerance taken once, the extremes first
       const cells = new Set<number>();
@@ -351,24 +500,130 @@ function outlineOf(runs: Runs, box: readonly [number, number, number, number]): 
         Math.floor((plane[2 * i] - minX) / tolerance) * across +
         Math.floor((plane[2 * i + 1] - bottom) / tolerance);
       for (const i of extremes) cells.add(cellOf(i));
-      const once: number[] = [...new Set(extremes)];
-      for (const i of kept) {
-        const cell = cellOf(i);
-        if (cells.has(cell)) continue;
-        cells.add(cell);
-        once.push(i);
+      const extreme = new Set(extremes);
+      const once: number[] = [];
+      const onceStarts: number[] = [];
+      for (let r = 0; r + 1 < runStarts.length; r++) {
+        onceStarts.push(once.length);
+        for (let k = runStarts[r]; k < runStarts[r + 1]; k++) {
+          const i = kept[k];
+          if (!extreme.has(i)) {
+            const cell = cellOf(i);
+            if (cells.has(cell)) continue;
+            cells.add(cell);
+          }
+          once.push(i);
+        }
       }
+      onceStarts.push(once.length);
       kept = once;
+      runStarts = onceStarts;
     }
     if (kept.length <= MOST_POSITIONS) {
-      const points = new Float64Array(kept.length * 2);
-      kept.forEach((i, k) => {
-        points[2 * k] = xy[2 * i];
-        points[2 * k + 1] = xy[2 * i + 1];
-      });
-      return { simplified: true, points, count: kept.length, box: [minX, minY, maxX, maxY] };
+      const points = pick(xy, kept);
+      const outline: Outline = {
+        simplified: true,
+        points,
+        count: kept.length,
+        earth: earthCentredOf(points, kept.length),
+        box: [minX, minY, maxX, maxY],
+        all,
+        allCount,
+        hull,
+        reach: size / (8 * BEND),
+        once: {
+          allEarth: null,
+          built: null,
+          starts: runStarts,
+          extremes: extremes.map((i) => kept.indexOf(i)).filter((k) => k >= 0),
+          tolerance,
+          longest,
+          again: new Map(),
+        },
+      };
+      outline.once.built = outline;
+      return outline;
     }
     tolerance *= 2;
     longest *= 2;
   }
+}
+
+/**
+ * An outline simplified again from the positions of the outline it was built as, to a multiple of
+ * the tolerance and of the longest stretch that was simplified to (that outline for a multiple of
+ * 1), its extremes kept: read once for an outline and a multiple
+ */
+function simplifiedAgain(outline: Outline, multiple: number): Outline {
+  const simplified = outline.once;
+  const built = simplified.built ?? outline;
+  if (multiple <= 1) return built;
+  const found = simplified.again.get(multiple);
+  if (found) return found;
+  const { points, count } = built;
+  const plane = planeOf(points, count);
+  const runs: number[][] = [];
+  for (let r = 0; r + 1 < simplified.starts.length; r++) {
+    const run: number[] = [];
+    for (let k = simplified.starts[r]; k < simplified.starts[r + 1]; k++) run.push(k);
+    if (run.length > 0) runs.push(run);
+  }
+  const keep = new Uint8Array(count);
+  for (const k of simplified.extremes) keep[k] = 1;
+  simplify(plane, runs, keep, simplified.tolerance * multiple, simplified.longest * multiple);
+  const { kept } = keptInRuns(points, runs, keep);
+  const fewer = pick(points, kept);
+  const again: Outline = {
+    ...built,
+    points: fewer,
+    count: kept.length,
+    earth: earthCentredOf(fewer, kept.length),
+  };
+  simplified.again.set(multiple, again);
+  return again;
+}
+
+/**
+ * The most positions of the simplified outlines a sketch moves at each move, in all
+ *
+ * @internal
+ */
+export const MOST_OUTLINE_POSITIONS = 16_384;
+
+/**
+ * The most positions of the simplified outlines of the features of a sketch moved one by one at
+ * each move (`frame-boxes.ts`): those of `MOST_OUTLINE_POSITIONS` the box of a selection of many
+ * features the sketch moves does not take, the outlines of all of its rows, of its areas and of its
+ * only area (`bulk-selection-moved.ts`), of `MOST_POSITIONS` each at most
+ *
+ * @internal
+ */
+export const FEW_OUTLINE_POSITIONS = MOST_OUTLINE_POSITIONS - 3 * MOST_POSITIONS;
+
+/**
+ * The frame shapes of a sketch with their outlines within a number of positions in all: past it,
+ * every outline simplified again to the tolerance doubled, together, until they fit (the frames
+ * then hold to a pixel where the whole selection, not each shape, fills a screen: many large
+ * shapes selected together are small on it)
+ *
+ * @internal
+ */
+export function withinPositions<T extends FrameShape | null>(
+  shapes: readonly T[],
+  most: number,
+): T[] {
+  let total = 0;
+  for (const shape of shapes) if (shape && isOutline(shape)) total += shape.count;
+  if (total <= most) return [...shapes];
+  let multiple = 1;
+  let out: T[] = [...shapes];
+  for (let tries = 0; total > most && tries < 32; tries++) {
+    multiple *= 2;
+    total = 0;
+    out = shapes.map((shape) =>
+      shape && isOutline(shape) ? (simplifiedAgain(shape, multiple) as T) : shape,
+    );
+    for (const shape of out) if (shape && isOutline(shape)) total += shape.count;
+  }
+  return out;
 }

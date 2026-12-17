@@ -14,7 +14,13 @@
  *
  * The simplified outline is built once, of at most `MOST_POSITIONS` positions, its westmost,
  * eastmost, southmost and northmost positions kept; a move moves those, whatever the number of the
- * positions of the shape.
+ * positions of the shape. A move that takes a pole near the shape (a position it takes to a pole
+ * within the reach of the hull of the shape) moves all of its positions: through the outline, the
+ * scalings that carry a shape over a pole fell inside the box written by 10 to 94 pixels.
+ *
+ * The outlines of the features of a sketch moved one by one are at most `FEW_OUTLINE_POSITIONS`
+ * positions in all: 200 outlines of countries scaled together move some 9,000 positions, not
+ * 59,000, and the box of them all is the box written within a pixel where it fills 1,000 pixels.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -24,7 +30,13 @@ import { type BoundingBoxCoords, computeBoundingBox } from '../ui/selection-ui/i
 import { isOutline } from './convex-hull.js';
 import { movedFeatures } from './drawn-inverse.js';
 import { createFrameBoxes } from './frame-boxes.js';
-import { LARGE_SIZE, MOST_POSITIONS, shapeOfCoordinates, sizeOfBox } from './simplified-outline.js';
+import {
+  FEW_OUTLINE_POSITIONS,
+  LARGE_SIZE,
+  MOST_POSITIONS,
+  shapeOfCoordinates,
+  sizeOfBox,
+} from './simplified-outline.js';
 
 /** The positions the built-in computation has moved */
 const positionsMoved = vi.hoisted(() => ({ count: 0 }));
@@ -39,6 +51,12 @@ vi.mock('../../shared/math/enu-transform.js', async (importOriginal) => {
       const [, input] = args;
       positionsMoved.count += input.coordinates.length / input.valuesPerPosition;
       return original.applyBuiltInTransform(...args);
+    },
+    movedFromEarthCentred: (
+      ...args: Parameters<typeof original.movedFromEarthCentred>
+    ): ReturnType<typeof original.movedFromEarthCentred> => {
+      positionsMoved.count += args[4];
+      return original.movedFromEarthCentred(...args);
     },
   };
 });
@@ -248,8 +266,14 @@ describe('the simplified outline of a large shape', () => {
     );
     expect(box).toEqual(RUSSIA_BOX);
     positionsMoved.count = 0;
-    frameOf(areaOf('large', [RUSSIA]), resize([100, 60], 1.2));
+    frameOf(areaOf('large', [RUSSIA]), { kind: 'translate', from: [100, 60], to: [105, 50] });
     expect(positionsMoved.count).toBeLessThanOrEqual(MOST_POSITIONS);
+  });
+
+  it('moves all of the positions of the shape under a move that takes a pole near it', () => {
+    positionsMoved.count = 0;
+    frameOf(areaOf('large', [RUSSIA]), resize([100, 60], 1.2));
+    expect(positionsMoved.count).toBe(RUSSIA.length + 1);
   });
 
   it('is of at most 512 positions for 2,000 small parts over the world, its extremes among them', () => {
@@ -281,5 +305,71 @@ describe('the simplified outline of a large shape', () => {
     expect(sizeOfBox(minX, minY, maxX, maxY)).toBeLessThan(LARGE_SIZE);
     const shape = shapeOfCoordinates([[...small, small[0]]]);
     expect(shape && isOutline(shape)).toBe(false);
+  });
+});
+
+describe('the frame of a large shape a scaling carries over a pole', () => {
+  const russia = country([30, 42, 170, 78], 3_000, 1);
+  const russiaBox = boxOfPositions(russia);
+  const canada = country([-140, 42, -55, 75], 3_000, 1);
+  const canadaBox = boxOfPositions(canada);
+  const scenes: readonly [string, Point[], TransformOperation][] = [
+    [
+      'of Russia’s size resized by 2.5 about its south-west corner (94 pixels inside through the outline)',
+      russia,
+      resize([russiaBox[0], russiaBox[1]], 2.5),
+    ],
+    [
+      'of Canada’s size resized by 3 about its south-west corner (48 pixels inside)',
+      canada,
+      resize([canadaBox[0], canadaBox[1]], 3),
+    ],
+    [
+      'of Russia’s size resized by 3 about its south-east corner (11 pixels inside)',
+      russia,
+      resize([russiaBox[2], russiaBox[1]], 3),
+    ],
+  ];
+  for (const [name, positions, operation] of scenes) {
+    it(`is within a pixel of the box written where it fills 1,000 pixels: ${name}`, () => {
+      expectWritten(areaOf('large', [positions]), operation);
+    });
+  }
+});
+
+describe('the frames of 200 outlines of countries scaled together', () => {
+  it('move at most the positions of a sketch, and the box of them all is the box written', () => {
+    const random = randomOf(1);
+    const areas = Array.from({ length: 200 }, (_, k) => {
+      const w = 10 + random() * 40;
+      const h = 5 + random() * 20;
+      const x = -170 + random() * (340 - w);
+      const y = -60 + random() * (120 - h);
+      return areaOf(`area ${k}`, [country([x, y, x + w, y + h], 3_000, k + 1)]);
+    });
+    const byId = new Map(areas.map((area) => [area.id, area]));
+    const operation = resize([0, 0], 1.17);
+    const read = createFrameBoxes({
+      sketches: { empty: false, drawnEditOf: () => ({ transform: operation }) },
+      fieldsOf: builtInFields,
+      isFeatureLocked: () => false,
+      featureOf: (id) => byId.get(id),
+    });
+    read(areas);
+    positionsMoved.count = 0;
+    const whole = read(areas).wholeOf(areas);
+    expect(positionsMoved.count).toBeLessThanOrEqual(FEW_OUTLINE_POSITIONS);
+    // The box written of them all, where it fills 1,000 pixels
+    const written = areas.map((area) => pixelEdges(writtenBox(area, operation), 0));
+    const after = [
+      Math.min(...written.map((edges) => edges[0])),
+      Math.min(...written.map((edges) => edges[1])),
+      Math.max(...written.map((edges) => edges[2])),
+      Math.max(...written.map((edges) => edges[3])),
+    ];
+    const scale = 1_000 / Math.max(after[2] - after[0], after[3] - after[1]);
+    pixelEdges(whole, 0).forEach((edge, k) => {
+      expect(Math.abs(edge - after[k]) * scale, `edge ${k}`).toBeLessThan(1);
+    });
   });
 });

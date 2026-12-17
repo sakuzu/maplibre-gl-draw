@@ -15,8 +15,8 @@
  * put, not at each move), in the Web Mercator plane of the frames drawn, its longitudes as the
  * document holds them, as the box written takes them (a feature split at the ±180 degree meridian
  * keeps its box from -180 to 180). It frames a small shape, across which the lean varies little;
- * a large one is framed by its simplified outline, moved whole (`simplified-outline.ts`,
- * `LARGE_SIZE`). At each move:
+ * a large one is framed by its simplified outline, moved whole, or by all of its positions under a
+ * move that takes a pole near it (`simplified-outline.ts`, `LARGE_SIZE`). At each move:
  *
  * - The lean of the operations is read at the middle of the box of the hull and at its four
  *   corners, by moving each and two points a step east and north of it with the built-in
@@ -48,6 +48,11 @@
  * @internal
  */
 
+import {
+  earthCentredOf,
+  movedFromEarthCentred,
+  sourcesOf,
+} from '../../shared/math/enu-transform.js';
 import type { TransformOperation } from '../../store/types.js';
 import { movedFeatures } from './drawn-inverse.js';
 
@@ -121,8 +126,57 @@ export interface Outline {
   readonly points: Float64Array;
   /** The number of its positions */
   readonly count: number;
+  /**
+   * The earth-centred coordinates of its positions, three numbers each, read once for the moves
+   * (`earthCentredOf`)
+   */
+  readonly earth: Float64Array;
   /** The box of the positions of the shape, `[minX, minY, maxX, maxY]` */
   readonly box: readonly [number, number, number, number];
+  /**
+   * All the positions it is simplified from, longitude and latitude one after the other, as the
+   * document holds them: moved in its place by a move that takes a pole near the shape
+   */
+  readonly all: Float64Array;
+  /** The number of those positions */
+  readonly allCount: number;
+  /**
+   * The vertices of the hull of those positions in the Web Mercator plane (the longitude and the
+   * height of `mercatorOf`), counterclockwise
+   */
+  readonly hull: Float64Array;
+  /**
+   * How near the hull, in the plane, a position a move takes to a pole can lie with the outline
+   * moved in place of all the positions (`simplified-outline.ts`, `BEND`)
+   */
+  readonly reach: number;
+  /** What is read once for it and for the outlines simplified again from it */
+  readonly once: OutlineOnce;
+}
+
+/**
+ * What is read once for a simplified outline (`simplified-outline.ts`) and shared with the outlines
+ * simplified again from it
+ *
+ * @internal
+ */
+export interface OutlineOnce {
+  /**
+   * The earth-centred coordinates of all of the positions it is simplified from, read at the first
+   * move that moves them (null before)
+   */
+  allEarth: Float64Array | null;
+  /** The outline as it was built, which the others are simplified again from */
+  built: Outline | null;
+  /** Where each run begins in its positions, and the count after the last */
+  readonly starts: readonly number[];
+  /** Its westmost, southmost, eastmost and northmost positions, by their places in it */
+  readonly extremes: readonly number[];
+  /** The tolerance and the longest stretch it was simplified to */
+  readonly tolerance: number;
+  readonly longest: number;
+  /** The outlines simplified again to multiples of those */
+  readonly again: Map<number, Outline>;
 }
 
 /**
@@ -490,12 +544,120 @@ function candidatesOf(hull: Hull, lean: Float64Array, at: number): number[] {
 }
 
 /**
+ * The positions operations one after the other take to the poles, longitude and latitude one
+ * after the other: the north and the south pole taken back through each, the last first
+ * (`sourcesOf`, two positions at most for each)
+ */
+function poleSources(chain: readonly TransformOperation[], uniform: boolean): number[] {
+  let points = [0, 90, 0, -90];
+  for (let k = chain.length - 1; k >= 0; k--) {
+    const back: number[] = [];
+    for (let p = 0; p < points.length; p += 2) {
+      for (const value of sourcesOf(chain[k], uniform, points[p], points[p + 1])) back.push(value);
+    }
+    points = back;
+  }
+  return points;
+}
+
+/**
+ * Whether one of the positions operations take to a pole (`poleSources`) lies within the reach of
+ * the hull of the positions of an outline, in the Web Mercator plane (inside it among them): the
+ * longitude taken the nearest to the middle of its box
+ */
+function nearPole(outline: Outline, sources: readonly number[]): boolean {
+  const { hull, reach, box } = outline;
+  const count = hull.length / 2;
+  const middle = (box[0] + box[2]) / 2;
+  for (let p = 0; p < sources.length; p += 2) {
+    const lon = sources[p];
+    const x = lon + 360 * Math.round((middle - lon) / 360);
+    const y = mercatorOf(sources[p + 1]);
+    let inside = count >= 3;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count;
+      const ax = hull[2 * i];
+      const ay = hull[2 * i + 1];
+      const dx = hull[2 * j] - ax;
+      const dy = hull[2 * j + 1] - ay;
+      const px = x - ax;
+      const py = y - ay;
+      if (dx * py - dy * px < 0) inside = false;
+      const length = dx * dx + dy * dy;
+      const t = length > 0 ? Math.max(0, Math.min(1, (px * dx + py * dy) / length)) : 0;
+      nearest = Math.min(nearest, Math.hypot(px - t * dx, py - t * dy));
+    }
+    if (inside || nearest <= reach) return true;
+  }
+  return false;
+}
+
+/**
+ * The positions of shapes moved by operations one after the other (`points`, those of each shape
+ * from `starts`): those of the outlines by the first from the earth-centred coordinates read once
+ * (`movedFromEarthCentred`, bit for bit as the computation), all of their positions for those
+ * `outlined` names; the others by the computation; then all by the rest in one computation each
+ */
+function movedWithOutlines(
+  chain: readonly TransformOperation[],
+  shapes: readonly FrameShape[],
+  outlined: readonly (Float64Array | null)[],
+  points: Float64Array,
+  starts: Int32Array,
+  keeps: Uint8Array | null,
+): Float64Array {
+  if (chain.length === 0) return points;
+  const moved = new Float64Array(points.length);
+  const hulled: number[] = [];
+  shapes.forEach((shape, i) => {
+    if (!isOutline(shape)) {
+      hulled.push(i);
+      return;
+    }
+    const all = outlined[i];
+    let earth = shape.earth;
+    if (all) {
+      shape.once.allEarth ??= earthCentredOf(shape.all, shape.allCount);
+      earth = shape.once.allEarth;
+    }
+    movedFromEarthCentred(
+      chain[0],
+      keeps?.[i] === 1,
+      all ?? shape.points,
+      earth,
+      starts[i + 1] - starts[i],
+      moved,
+      starts[i],
+    );
+  });
+  if (hulled.length > 0) {
+    const of = new Int32Array(hulled.length + 1);
+    hulled.forEach((i, k) => {
+      of[k + 1] = of[k] + starts[i + 1] - starts[i];
+    });
+    let some: Float64Array = new Float64Array(of[hulled.length] * 2);
+    hulled.forEach((i, k) => {
+      some.set(points.subarray(starts[i] * 2, starts[i + 1] * 2), of[k] * 2);
+    });
+    const keepsOf = keeps ? Uint8Array.from(hulled, (i) => keeps[i]) : null;
+    some = movedFeatures(chain[0], some, of, keepsOf);
+    hulled.forEach((i, k) => {
+      moved.set(some.subarray(of[k] * 2, of[k + 1] * 2), starts[i] * 2);
+    });
+  }
+  return movedThrough(chain.slice(1), moved, starts, keeps);
+}
+
+/**
  * The frames of shapes moved by operations that do not turn, one after the other, as
  * `[minX, minY, maxX, maxY]` from `4 * i`: for a hull, the level box around its vertices that can
  * be extreme after the move, moved; for the simplified outline of a large shape
- * (`simplified-outline.ts`), the level box around all of its positions moved, with no lean read.
- * The lean of every hull is read in one computation per operation, and the candidates and the
- * outlines are moved in one more
+ * (`simplified-outline.ts`), the level box around all of its positions moved, with no lean read,
+ * and around all of the positions of the shape when the operations take a pole within the reach of
+ * its hull (`nearPole`). The lean of every hull is read in one computation per operation, and the
+ * candidates and the outlines are moved in one more (the outlines by the first from their
+ * earth-centred coordinates, `movedWithOutlines`)
  *
  * @param keeps - Which shapes are of features that keep their shape (a scaling moves them by
  *   `sizeFactor`), one entry per shape, 1 for one that does; null for none
@@ -508,6 +670,18 @@ export function hullFrames(
 ): Float64Array {
   const boxes = new Float64Array(hulls.length * 4);
   if (hulls.length === 0) return boxes;
+  // The positions of the outlines moved: all of those of a shape a pole is taken near
+  const outlined: (Float64Array | null)[] = hulls.map(() => null);
+  const anyOutline = hulls.some(isOutline);
+  if (anyOutline) {
+    const sources: (number[] | null)[] = [null, null];
+    hulls.forEach((hull, i) => {
+      if (!isOutline(hull)) return;
+      const k = keeps?.[i] === 1 ? 1 : 0;
+      sources[k] ??= poleSources(chain, k === 1);
+      outlined[i] = nearPole(hull, sources[k]) ? hull.all.subarray(0, 2 * hull.allCount) : null;
+    });
+  }
   // The lean of the hulls of more vertices than are moved all (an outline is moved all)
   const leaned: number[] = [];
   hulls.forEach((hull, i) => {
@@ -532,13 +706,14 @@ export function hullFrames(
         ? candidatesOf(hull, lean, 2 * LEAN_POSITIONS * k++)
         : null;
     chosen.push(each);
-    starts[i + 1] = starts[i] + (each ? each.length : hull.count);
+    const all = outlined[i];
+    starts[i + 1] = starts[i] + (each ? each.length : all ? all.length / 2 : hull.count);
   });
   let points: Float64Array = new Float64Array(starts[hulls.length] * 2);
   hulls.forEach((hull, i) => {
     const each = chosen[i];
     if (!each) {
-      points.set(hull.points, starts[i] * 2);
+      points.set(outlined[i] ?? hull.points.subarray(0, 2 * hull.count), starts[i] * 2);
       return;
     }
     each.forEach((vertex, j) => {
@@ -546,7 +721,9 @@ export function hullFrames(
       points[(starts[i] + j) * 2 + 1] = hull.points[vertex * 2 + 1];
     });
   });
-  points = movedThrough(chain, points, starts, keeps);
+  points = anyOutline
+    ? movedWithOutlines(chain, hulls, outlined, points, starts, keeps)
+    : movedThrough(chain, points, starts, keeps);
   for (let i = 0; i < hulls.length; i++) {
     let minX = Number.POSITIVE_INFINITY;
     let minY = Number.POSITIVE_INFINITY;

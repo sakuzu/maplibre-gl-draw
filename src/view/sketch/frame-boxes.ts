@@ -35,7 +35,10 @@
  * small shape, the convex hull of its positions, whose vertices that can be extreme are chosen at
  * each move by the lean of the operations at the middle and the corners of the box of the hull and
  * moved (`convex-hull.ts`, some four to ten a feature for a drag); for a shape as large as a
- * country, a simplified outline of its positions, moved whole. A feature whose box a custom type
+ * country, a simplified outline of its positions, moved whole (all of its positions under a move
+ * that takes a pole near it). The outlines of the features of one sketch are at most
+ * `FEW_OUTLINE_POSITIONS` positions in all, simplified again together past that
+ * (`withinPositions`). A feature whose box a custom type
  * gives, level, is framed by the level box around the corners of that box moved. The box of
  * several features is then the level box around their frames, as the box written after them is
  * that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not by the
@@ -73,7 +76,11 @@ import {
 } from '../ui/selection-ui/index.js';
 import { type FrameShape, hullFrames } from './convex-hull.js';
 import { movedFeatures, operationsTurn, scaledThrough, undonePositions } from './drawn-inverse.js';
-import { shapeOfCoordinates } from './simplified-outline.js';
+import {
+  FEW_OUTLINE_POSITIONS,
+  shapeOfCoordinates,
+  withinPositions,
+} from './simplified-outline.js';
 import { drawnFeature } from './sketch-kinds.js';
 import type { Sketches } from './sketches.js';
 
@@ -516,6 +523,13 @@ export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameB
       }
     }
     for (const list of groups.values()) {
+      // The outlines of the features of one sketch within the most positions it moves
+      const shapesOfSketch = list.flatMap((group) => group.framed.map((each) => each.hull));
+      const within = withinPositions(shapesOfSketch, FEW_OUTLINE_POSITIONS);
+      let at = 0;
+      for (const group of list) {
+        group.framed = group.framed.map((each) => ({ ...each, hull: within[at++] }));
+      }
       for (const { chain, turns, features: members, framed, alone, rebuilt } of list) {
         // The frames moved, but for the frames made again from the features moved
         const kept = members.flatMap((_, i) => (rebuilt[i] ? [] : [i]));

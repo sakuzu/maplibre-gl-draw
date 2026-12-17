@@ -321,6 +321,77 @@ export function affineOf(
   return { L, t };
 }
 
+/**
+ * The positions on the earth an operation takes to a point: those whose earth-centred position,
+ * mapped by the affine map of the operation (`affineOf`), lands on the normal of the earth at the
+ * point, on its side of the axis of the poles, so that its longitude and its latitude are those
+ * of the point (at a pole, on the axis on the side of the pole). The normal is a line, and the
+ * positions mapped onto it lie on the line its inverse makes of it, which meets the earth at two
+ * positions at most
+ *
+ * @param uniform Whether it is the map of the features that keep their shape
+ * @returns Their longitudes and latitudes, one pair after the other (none for an operation that
+ *   moves no position, whose positions are the point itself)
+ * @internal
+ */
+export function sourcesOf(
+  operation: TransformOperation,
+  uniform: boolean,
+  lon: number,
+  lat: number,
+): number[] {
+  const affine = affineOf(operation, uniform);
+  if (!affine) return [lon, lat];
+  const { L, t } = affine;
+  const [a, b, c, d, e, f, g, h, i] = L;
+  // The inverse of L, by its cofactors
+  const c0 = e * i - f * h;
+  const c1 = f * g - d * i;
+  const c2 = d * h - e * g;
+  const det = a * c0 + b * c1 + c * c2;
+  if (!(Math.abs(det) > 0)) return [];
+  const inverse = [
+    c0,
+    c * h - b * i,
+    b * f - c * e,
+    c1,
+    a * i - c * g,
+    c * d - a * f,
+    c2,
+    b * g - a * h,
+    a * e - b * d,
+  ].map((value) => value / det);
+  const at = frameAt(lon, lat);
+  // The normal at the point, `O + s up`, taken back: `P + s Q`
+  const P = [0, 0, 0];
+  const Q = [0, 0, 0];
+  for (let r = 0; r < 3; r++) {
+    for (let k = 0; k < 3; k++) {
+      P[r] += (inverse[r * 3 + k] as number) * ((at[k] as number) - (t[k] as number));
+      Q[r] += (inverse[r * 3 + k] as number) * (at[9 + k] as number);
+    }
+  }
+  // Where it meets the earth: (x² + y²) / a² + z² / b² = 1, b² = a² (1 − e²)
+  const polar = 1 - ECCENTRICITY_SQUARED;
+  const qa = Q[0] * Q[0] + Q[1] * Q[1] + (Q[2] * Q[2]) / polar;
+  const qb = 2 * (P[0] * Q[0] + P[1] * Q[1] + (P[2] * Q[2]) / polar);
+  const qc = P[0] * P[0] + P[1] * P[1] + (P[2] * P[2]) / polar - SEMI_MAJOR_AXIS * SEMI_MAJOR_AXIS;
+  const discriminant = qb * qb - 4 * qa * qc;
+  if (!(discriminant >= 0) || !(qa > 0)) return [];
+  const root = Math.sqrt(discriminant);
+  // The normal crosses the axis of the poles this far below the point (the prime vertical)
+  const sinP = Math.sin(lat * DEGREE);
+  const below = SEMI_MAJOR_AXIS / Math.sqrt(1 - ECCENTRICITY_SQUARED * sinP * sinP);
+  const out: number[] = [];
+  const geographic = new Float64Array(2);
+  for (const s of [(-qb - root) / (2 * qa), (-qb + root) / (2 * qa)]) {
+    if (!(s > -below)) continue;
+    fromEarthCentred(P[0] + s * Q[0], P[1] + s * Q[1], P[2] + s * Q[2], lon, geographic);
+    out.push(geographic[0] as number, geographic[1] as number);
+  }
+  return out;
+}
+
 /** Whether two numbers have the same bits */
 function sameBits(a: number, b: number): boolean {
   return a === b && (a !== 0 || 1 / a === 1 / b);
@@ -345,12 +416,38 @@ function movePosition(
     target[offset + 1] = lat;
     return;
   }
+  toEarthCentred(lon, lat, earth);
+  moveEarthCentred(
+    motion,
+    lon,
+    earth[0] as number,
+    earth[1] as number,
+    earth[2] as number,
+    target,
+    offset,
+    geographic,
+  );
+}
+
+/**
+ * Moves a position of a longitude and earth-centred coordinates (those of `toEarthCentred`) into
+ * the longitude and the latitude at `offset` of `target`
+ */
+function moveEarthCentred(
+  motion: Motion,
+  lon: number,
+  ex: number,
+  ey: number,
+  ez: number,
+  target: Float64Array,
+  offset: number,
+  geographic: Float64Array,
+): void {
   const f = motion.from;
   const t = motion.to;
-  toEarthCentred(lon, lat, earth);
-  const d0 = (earth[0] as number) - (f[0] as number);
-  const d1 = (earth[1] as number) - (f[1] as number);
-  const d2 = (earth[2] as number) - (f[2] as number);
+  const d0 = ex - (f[0] as number);
+  const d1 = ey - (f[1] as number);
+  const d2 = ez - (f[2] as number);
   const e = d0 * (f[3] as number) + d1 * (f[4] as number) + d2 * (f[5] as number);
   const n = d0 * (f[6] as number) + d1 * (f[7] as number) + d2 * (f[8] as number);
   const u = d0 * (f[9] as number) + d1 * (f[10] as number) + d2 * (f[11] as number);
@@ -366,6 +463,70 @@ function movePosition(
   fromEarthCentred(x, y, z, lon, geographic);
   target[offset] = nearest(geographic[0] as number, lon + motion.shift);
   target[offset + 1] = geographic[1] as number;
+}
+
+/**
+ * The earth-centred coordinates at height 0 of positions, longitude and latitude one after the
+ * other, as the built-in computation takes them: three numbers per position, read once for
+ * positions moved at many moves (`movedFromEarthCentred`)
+ *
+ * @internal
+ */
+export function earthCentredOf(positions: ArrayLike<number>, count: number): Float64Array {
+  const earth = new Float64Array(count * 3);
+  const one = new Float64Array(3);
+  for (let i = 0; i < count; i++) {
+    toEarthCentred(positions[2 * i] as number, positions[2 * i + 1] as number, one);
+    earth.set(one, 3 * i);
+  }
+  return earth;
+}
+
+/**
+ * Moves positions by an operation as {@link applyBuiltInTransform} does, bit for bit, from their
+ * earth-centred coordinates read once (`earthCentredOf`): writes their longitudes and latitudes
+ * after it into `target` from position `at`
+ *
+ * @param uniform Whether they are of a feature that keeps its shape (a scaling moves it by
+ *   `sizeFactor`)
+ * @param positions - Their longitudes and latitudes, one pair after the other
+ * @internal
+ */
+export function movedFromEarthCentred(
+  operation: TransformOperation,
+  uniform: boolean,
+  positions: Float64Array,
+  earth: Float64Array,
+  count: number,
+  target: Float64Array,
+  at: number,
+): void {
+  const motion = motionsOf(operation)[uniform ? 1 : 0];
+  if (!motion) {
+    target.set(positions.subarray(0, 2 * count), 2 * at);
+    return;
+  }
+  const geographic = new Float64Array(2);
+  for (let i = 0; i < count; i++) {
+    const lon = positions[2 * i] as number;
+    const lat = positions[2 * i + 1] as number;
+    const offset = 2 * (at + i);
+    if (motion.hasCenter && sameBits(lon, motion.centerLon) && sameBits(lat, motion.centerLat)) {
+      target[offset] = lon;
+      target[offset + 1] = lat;
+      continue;
+    }
+    moveEarthCentred(
+      motion,
+      lon,
+      earth[3 * i] as number,
+      earth[3 * i + 1] as number,
+      earth[3 * i + 2] as number,
+      target,
+      offset,
+      geographic,
+    );
+  }
 }
 
 /**

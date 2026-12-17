@@ -12,7 +12,9 @@
  * pixels. The box of the only area of the selection is so too, and so is the box of a selection
  * whose top row is a line along a parallel, whose middle a long move north bends out (its box has no
  * height, and its positions are read). An area as large as a country is framed by its simplified
- * outline, moved whole, as the box of all and the box of the only area.
+ * outline, moved whole, as the box of all and the box of the only area; and so is a set spread
+ * over the world, by the simplified outline of the corners of its rows (through the hull, the box
+ * of nine squares over the world dragged 24 to 30 degrees north fell 4 to 7 pixels inside).
  *
  * The hull holds while the box of the set is the one it was read with and no row joined the set:
  * otherwise the corners of the box of the set are moved, as before the hull.
@@ -298,6 +300,42 @@ describe('the box of many features with a row as large as a country', () => {
       'area',
     );
   }, 60_000);
+});
+
+/** Nine squares of 2 degrees over the world, and 1,025 points about `[0, 0]` */
+function squaresOverTheWorld(seed: number) {
+  const random = randomOf(seed);
+  return [
+    ...Array.from({ length: 9 }, () => squareAt(-170 + random() * 338, -60 + random() * 118, 2)),
+    ...gridPoints(1_025).map(({ geometry }) => {
+      const [px, py] = geometry.coordinates;
+      return pointAt(px * 10, py * 10);
+    }),
+  ];
+}
+
+describe('the box of many features spread over the world', () => {
+  // The set is framed by the simplified outline of the corners of its rows, moved whole: through
+  // the hull, the lean read at five places missed the corner extreme after the move
+  for (const [to, inside] of [
+    [[10, 24], 4.3],
+    [[0, 30], 6.8],
+  ] as const) {
+    it(`is the box written of nine squares and 1,025 points dragged from [0, 0] to [${to}] (${inside} pixels inside through the hull)`, async () => {
+      const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [...to] };
+      const { during, after } = await boxesOf(squaresOverTheWorld(1), operation, 0);
+      expectWithinPixel(
+        atFillingZoom(during[0], after[0]),
+        atFillingZoom(after[0], after[0]),
+        'all',
+      );
+      expectWithinPixel(
+        atFillingZoom(during[1], after[1]),
+        atFillingZoom(after[1], after[1]),
+        'areas',
+      );
+    }, 60_000);
+  }
 });
 
 /** A reading of many features with no area, as the moved selection is given it */

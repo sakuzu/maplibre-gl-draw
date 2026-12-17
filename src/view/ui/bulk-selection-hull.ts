@@ -20,14 +20,21 @@
  *
  * A row as large as a shape framed by its simplified outline (`sketch/simplified-outline.ts`,
  * `LARGE_SIZE`: a country, a continent) gives neither its corners nor its hull: its positions are
- * read, and its simplified outline is moved whole beside the hull, with no lean read.
+ * read, and the positions of its simplified outline are taken. When the box of what is taken (the
+ * corners, the vertices of the hulls read, the positions of the outlines) is as large, the set is
+ * framed as a large shape: the simplified outline of all of that (`outlineOfSet`), moved whole at
+ * each move, with no lean read, in place of the hull (across a set as wide as a continent the lean
+ * read at five places of its hull varies, and misses the corner that becomes extreme); below, the
+ * hull.
  *
  * Most rows lie inside: the hull of the positions of a row holds the middle of its box (a convex
  * shape that touches the four sides of a box holds its middle), so the rows whose boxes lie within
  * the ring of the middles of a few rows of the set (those farthest in eight directions), and touch
  * none of its edges, are inside the hull and none of its vertices. They are left out, most by
  * comparing their boxes with a rectangle within that ring, without the plane of the hull computed
- * for them. The hull is built in the Web Mercator plane, as that of a feature.
+ * for them; so they are not among what the outline of a large set is simplified from, nor among
+ * what a move that takes a pole near it moves (a row deep inside can become extreme then). The
+ * hull is built in the Web Mercator plane, as that of a feature.
  *
  * The hull holds while the box of the set is the box it was read with and no row joined the set
  * (`hullHeld`); otherwise (rows told written since left or came) the corners of the box of the set
@@ -45,7 +52,7 @@ import {
   mercatorOf,
   type Outline,
 } from '../sketch/convex-hull.js';
-import { isLargeBox } from '../sketch/simplified-outline.js';
+import { isLargeBox, outlineOfSet } from '../sketch/simplified-outline.js';
 import type { Extent, SetExtents } from './bulk-selection-held.js';
 
 /** The parts of the box of a set a row is small within: its corners are taken for its positions */
@@ -70,8 +77,8 @@ export interface SetHull {
   readonly extent: Extent;
   readonly slots: number;
   /**
-   * What the box of the rows is moved from: their hull and the simplified outlines of the large
-   * rows, the box of them all
+   * What the box of the rows is moved from: their hull, or the simplified outline of a set as
+   * large as a large shape
    */
   readonly shapes: readonly FrameShape[];
 }
@@ -176,8 +183,8 @@ export class HullRows {
   }
 
   /**
-   * What the box of the rows taken (those with an area for `areas`) is moved from: their hull and
-   * the simplified outlines of the large rows
+   * What the box of the rows taken (those with an area for `areas`) is moved from: their hull, or
+   * the simplified outline of a set as large as a large shape
    */
   #shapesOf(
     areas: boolean,
@@ -247,8 +254,13 @@ export class HullRows {
       const [x0, y0, x1, y1] = [rows[e + 1], rows[e + 2], rows[e + 3], rows[e + 4]];
       return Math.max(x1 - x0, mercatorOf(y1) - mercatorOf(y0)) > small;
     };
-    /** The hull and the outlines */
-    const shapesWith = (hull: Hull | null): FrameShape[] | null => {
+    /**
+     * The hull and the outlines; for a set as large as a large shape, the simplified outline of the
+     * corners and the positions of the outlines, moved whole
+     */
+    const shapesWith = (hull: Hull | null, corners: readonly number[]): FrameShape[] | null => {
+      const outline = outlineOfSet(corners, outlines);
+      if (outline) return [outline];
       const shapes: FrameShape[] = hull ? [hull, ...outlines] : [...outlines];
       return shapes.length > 0 ? shapes : null;
     };
@@ -257,11 +269,11 @@ export class HullRows {
     for (let round = 0; round < MOST_ROUNDS; round++) {
       const vertices: number[] = [];
       const hull = hullOfPoints(points, points.length / 2, vertices);
-      if (!hull) return shapesWith(null);
+      if (!hull) return shapesWith(null, points);
       // The large rows at its vertices: their positions in place of their corners
       const read = new Set<number>();
       for (const k of vertices) if (from[k] >= 0 && large(from[k])) read.add(from[k]);
-      if (read.size === 0 || round === MOST_ROUNDS - 1) return shapesWith(hull);
+      if (read.size === 0 || round === MOST_ROUNDS - 1) return shapesWith(hull, points);
       const nextPoints: number[] = [];
       const nextFrom: number[] = [];
       for (let k = 0; k < from.length; k++) {

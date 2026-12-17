@@ -9,11 +9,20 @@
  *   a rotation and a scaling, for the features that keep their shape and for the others
  * - An operation that moves no position has no map; a scaling whose `sizeFactor` is 1 has none
  *   for the features that keep their shape only
+ * - The positions an operation takes to a point (`sourcesOf`) land on it, the poles among them
+ * - Positions moved from their earth-centred coordinates read once (`movedFromEarthCentred`) land
+ *   where the built-in computation moves them, bit for bit
  */
 
 import { describe, expect, it } from 'vitest';
 import type { TransformInput, TransformOperation } from '../types/model.js';
-import { affineOf, applyBuiltInTransform } from './enu-transform.js';
+import {
+  affineOf,
+  applyBuiltInTransform,
+  earthCentredOf,
+  movedFromEarthCentred,
+  sourcesOf,
+} from './enu-transform.js';
 
 const DEG = Math.PI / 180;
 const A = 6378137;
@@ -130,4 +139,43 @@ describe('the affine map of an operation of the built-in computation', () => {
     expect(affineOf(sides as TransformOperation, false)).not.toBe(null);
     expect(affineOf(sides as TransformOperation, true)).toBe(null);
   });
+});
+
+describe('the positions an operation takes to a point', () => {
+  for (const [name, operation] of OPERATIONS) {
+    for (const uniform of [false, true]) {
+      it(`land on it, the poles among them: ${name}${uniform ? ', keeping the shape' : ''}`, () => {
+        for (const [lon, lat] of [
+          [0, 90],
+          [0, -90],
+          [141.35, 43.06],
+        ] as const) {
+          const sources = sourcesOf(operation, uniform, lon, lat);
+          expect(sources.length).toBeGreaterThan(0);
+          for (let k = 0; k < sources.length; k += 2) {
+            const [to] = written([[sources[k], sources[k + 1]]], operation, uniform);
+            expect(Math.abs(to[1] - lat)).toBeLessThan(1e-9);
+            if (Math.abs(lat) < 90) {
+              const turns = (to[0] - lon) / 360;
+              expect(Math.abs(turns - Math.round(turns))).toBeLessThan(1e-11);
+            }
+          }
+        }
+      });
+    }
+  }
+});
+
+describe('positions moved from their earth-centred coordinates', () => {
+  for (const [name, operation, points] of OPERATIONS) {
+    for (const uniform of [false, true]) {
+      it(`land where the built-in computation moves them, bit for bit: ${name}${uniform ? ', keeping the shape' : ''}`, () => {
+        const positions = Float64Array.from(points.flat());
+        const earth = earthCentredOf(positions, points.length);
+        const target = new Float64Array(positions.length + 2);
+        movedFromEarthCentred(operation, uniform, positions, earth, points.length, target, 1);
+        expect([...target.subarray(2)]).toEqual(written(points, operation, uniform).flat());
+      });
+    }
+  }
 });
