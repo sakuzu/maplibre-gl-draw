@@ -412,7 +412,7 @@ describe('the work of a look put over one row of many', () => {
     const renderer = instance.engine.customLayer.getTableRenderer();
     if (!renderer) throw new Error('the instance draws no rows');
     // Drawn until no work is left, so that the frame counts only what the write changed
-    for (let frame = 0; frame < 200 && instance.draw.hasPendingWork(); frame++)
+    for (let frame = 0; frame < 30 && instance.draw.hasPendingWork(); frame++)
       instance.map.render();
     const before = { ...renderer.stats };
     write();

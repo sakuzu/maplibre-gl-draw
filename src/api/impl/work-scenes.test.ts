@@ -61,11 +61,11 @@ function writeChanged(store: Store, id: string): void {
 
 /** Draws frames until the drawing has no work left */
 function settle(instance: ReturnType<typeof instanceOf>): void {
-  for (let frame = 0; frame < 200; frame++) {
+  for (let frame = 0; frame < 20; frame++) {
     if (!instance.draw.hasPendingWork()) return;
     instance.map.render();
   }
-  throw new Error('the drawing still has work after 200 frames');
+  throw new Error('the drawing still has work after 20 frames');
 }
 
 /** The draw calls of one frame */

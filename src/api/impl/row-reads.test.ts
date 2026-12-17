@@ -94,11 +94,11 @@ function instanceOf(withReads: boolean): Instance {
 }
 
 function settle(instance: Instance): void {
-  for (let frame = 0; frame < 200; frame++) {
+  for (let frame = 0; frame < 30; frame++) {
     instance.render();
     if (!instance.draw.hasPendingWork()) return;
   }
-  throw new Error('the drawing still has work after 200 frames');
+  throw new Error('the drawing still has work after 30 frames');
 }
 
 /** The references of the rows of a layer, in its order */

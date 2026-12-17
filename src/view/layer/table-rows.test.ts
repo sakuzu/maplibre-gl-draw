@@ -50,13 +50,13 @@ function rendererOf(instance: Instance): TableLayerRenderer {
   return renderer;
 }
 
-/** Draws frames until the drawing has no work left (throws past 200) */
+/** Draws frames until the drawing has no work left (throws past 30) */
 function settle(instance: Instance): number {
-  for (let frame = 1; frame <= 200; frame++) {
+  for (let frame = 1; frame <= 30; frame++) {
     instance.map.render();
     if (!instance.draw.hasPendingWork()) return frame;
   }
-  throw new Error('the drawing still has work after 200 frames');
+  throw new Error('the drawing still has work after 30 frames');
 }
 
 /** The work of the drawing during `fn` */

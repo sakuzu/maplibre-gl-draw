@@ -65,11 +65,11 @@ function instanceOf(): Instance {
 
 /** Draws frames until the drawing has no work left */
 function settle(instance: Pick<Instance, 'map' | 'draw'>): void {
-  for (let frame = 0; frame < 200; frame++) {
+  for (let frame = 0; frame < 30; frame++) {
     instance.map.render();
     if (!instance.draw.hasPendingWork()) return;
   }
-  throw new Error('the drawing still has work after 200 frames');
+  throw new Error('the drawing still has work after 30 frames');
 }
 
 /** `count` features of the grid: a point, a line and an area in turn */
