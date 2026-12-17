@@ -1323,7 +1323,13 @@ the longer side of its box in the plane:
   `FrameBoxesReader.frameOutlines`): fitted one after the other, the box took
   the whole budget and left a large feature beside it a few positions, which
   fell 10 pixels inside at the zoom of the selection (60 large rows with 600
-  islands each and Canada with 600 islands beside them)
+  islands each and Canada with 600 islands beside them). A feature the sketch
+  also patches (`update`) or places (`places`) is left out: it is built again
+  at each reading, so its outline is a new object that no fit holds. Its
+  outline is moved to its own tolerance, outside the 16,384, and its frame can
+  differ slightly from the box of them all. Put in the fit, it had the box moved
+  again at every reading with no move: with 10 such features beside the 60
+  rows, 77.5 ms and 25,409 positions a frame, and with 60, 434 ms and 70,904
 
 The 8 degrees is where the hull holds within a pixel of the box written,
 with a margin: in scans of scalings about the corners and the handles of

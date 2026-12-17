@@ -25,10 +25,11 @@
  * The outlines a sketch moves are at most `MOST_OUTLINE_POSITIONS` positions in all, those of the
  * box of a selection of many features it moves fitted with those of the features beside it, to one
  * tolerance (the box fitted first left a large feature beside it a few positions, 10 pixels inside
- * where the selection fills 1,000 pixels): 200 outlines of countries scaled
- * together move some 16,000 positions, not 59,000, simplified again to one tolerance, and each
- * frame and the box of them all are the boxes written within a pixel where the box of all fills
- * 1,000 pixels (through a tolerance doubled for each outline, a frame fell 2.4 pixels inside).
+ * where the selection fills 1,000 pixels; the features beside it fitted on their own moved up to
+ * 25,409 positions with the box): 200 outlines of countries scaled together move some 16,000
+ * positions, not 59,000, simplified again to one tolerance, and each frame and the box of them all
+ * are the boxes written within a pixel where the box of all fills 1,000 pixels (through a tolerance
+ * doubled for each outline, a frame fell 2.4 pixels inside).
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -41,7 +42,7 @@ import { movedSelection } from '../ui/bulk-selection-moved.js';
 import { type BoundingBoxCoords, computeBoundingBox } from '../ui/selection-ui/index.js';
 import { type FrameShape, isOutline } from './convex-hull.js';
 import { movedFeatures } from './drawn-inverse.js';
-import { createFrameBoxes, createFrameReading } from './frame-boxes.js';
+import { createFrameReading } from './frame-boxes.js';
 import {
   LARGE_SIZE,
   MOST_OUTLINE_POSITIONS,
@@ -135,7 +136,7 @@ function pixelEdges(box: BoundingBoxCoords | null, zoom: number): number[] {
 
 /** The frame of an area moved by a sketch */
 function frameOf(area: Feature, operation: TransformOperation): BoundingBoxCoords | null {
-  return createFrameBoxes({
+  return createFrameReading({
     sketches: {
       empty: false,
       drawnEditOf: (id) => (id === area.id ? { transform: operation } : null),
@@ -143,7 +144,9 @@ function frameOf(area: Feature, operation: TransformOperation): BoundingBoxCoord
     fieldsOf: builtInFields,
     isFeatureLocked: () => false,
     featureOf: (id) => (id === area.id ? area : undefined),
-  })([area]).boxOf(area);
+  })
+    .frameBoxes([area])
+    .boxOf(area);
 }
 
 /**
@@ -482,12 +485,12 @@ describe('the frames of 200 outlines of countries scaled together', () => {
   const byId = new Map(areas.map((area) => [area.id, area]));
   const operation = resize([0, 0], 1.17);
   const readerOf = () =>
-    createFrameBoxes({
+    createFrameReading({
       sketches: { empty: false, drawnEditOf: () => ({ transform: operation }) },
       fieldsOf: builtInFields,
       isFeatureLocked: () => false,
       featureOf: (id) => byId.get(id),
-    });
+    }).frameBoxes;
   // The boxes written, and the number of pixels of the map plane at zoom 0 that are one where the
   // box of them all fills 1,000 pixels
   const written = areas.map((area) => pixelEdges(writtenBox(area, operation), 0));
@@ -596,6 +599,8 @@ describe('the box of a selection of many features with 60 large rows with island
   const taken = new HullRows();
   const shapes = new Map<number, FrameShape | null>();
   const positions: Point[] = [];
+  /** The large rows as features of the document */
+  const rows: Feature[] = [];
   for (let k = 0; k < 60; k++) {
     const w = 8 + random() * 30;
     const h = 5 + random() * 20;
@@ -609,6 +614,7 @@ describe('the box of a selection of many features with 60 large rows with island
     if (!shape || !isOutline(shape)) throw new Error('no outline');
     const [x0, y0, x1, y1] = boxOfPositions(parts.flat());
     for (const part of parts) positions.push(...part);
+    rows.push(areaOf(`row${k + 1}`, parts));
     shapes.set(k + 1, shape);
     boxes.add(k + 1, 1, x0, y0, x1, y1, true);
     taken.add(k + 1, x0, y0, x1, y1, true, true);
@@ -667,6 +673,68 @@ describe('the box of a selection of many features with 60 large rows with island
     pixelEdges(moved.bbox, 0).forEach((edge, k) => {
       expect(Math.abs(edge - written[k]) * scale, `edge ${k}`).toBeLessThan(1);
     });
+  });
+
+  it('moves at most the positions of a sketch with the features framed one at a time beside the box', () => {
+    // 10 of the large rows drawn one at a time too: fitted on their own, the frames would move
+    // 25,409 positions with the box
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [12, 2.4] };
+    const beside = rows.slice(0, 10);
+    const byId = new Map(beside.map((feature) => [feature.id, feature]));
+    const reading = createFrameReading({
+      sketches: {
+        empty: false,
+        drawnEditOf: (id) => (byId.has(id) ? { transform: operation } : null),
+      },
+      fieldsOf: builtInFields,
+      isFeatureLocked: () => false,
+      featureOf: (id) => byId.get(id),
+    });
+    const besides = reading.frameOutlines(beside);
+    positionsMoved.count = 0;
+    const moved = movedSelection(
+      { value, hulls: [null, hulls] },
+      noArea,
+      boxes,
+      [null, operation],
+      [],
+      besides,
+    );
+    const frames = reading.frameBoxes(beside, undefined, moved.fitted);
+    expect(positionsMoved.count).toBeGreaterThan(MOST_OUTLINE_POSITIONS / 2);
+    expect(positionsMoved.count).toBeLessThanOrEqual(MOST_OUTLINE_POSITIONS);
+    for (const feature of beside) {
+      const written = pixelEdges(writtenBox(feature, operation), 0);
+      pixelEdges(frames.boxOf(feature), 0).forEach((edge, k) => {
+        expect(Math.abs(edge - written[k]) * scale, `${feature.id} edge ${k}`).toBeLessThan(1);
+      });
+    }
+  });
+
+  it('leaves out of the fit the outline of a feature the sketch patches too, built at each reading', () => {
+    // Its outline would be a new object at each reading: no fit would hold it, and the box would
+    // be moved again at every reading (25,409 positions a frame with no move, for 10 of them)
+    const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [12, 2.4] };
+    const beside = rows.slice(0, 10);
+    const byId = new Map(beside.map((feature) => [feature.id, feature]));
+    const reading = createFrameReading({
+      sketches: {
+        empty: false,
+        drawnEditOf: (id) =>
+          byId.has(id) ? { transform: operation, update: { properties: { a: 1 } } } : null,
+      },
+      fieldsOf: builtInFields,
+      isFeatureLocked: () => false,
+      featureOf: (id) => byId.get(id),
+    });
+    expect(reading.frameOutlines(beside).size).toBe(0);
+    const frames = reading.frameBoxes(beside);
+    for (const feature of beside) {
+      const written = pixelEdges(writtenBox(feature, operation), 0);
+      pixelEdges(frames.boxOf(feature), 0).forEach((edge, k) => {
+        expect(Math.abs(edge - written[k]) * scale, `${feature.id} edge ${k}`).toBeLessThan(1);
+      });
+    }
   });
 
   const mainland = country([-140, 42, -55, 75], 3_000, 2);

@@ -2775,10 +2775,12 @@ export interface VertexRef {
  *   moves are at most 16,384 positions in all, counted from those it moves: past that (many large
  *   shapes selected), they are simplified further together to the least tolerance that fits, and
  *   each frame and the box of them all are within a pixel of the boxes written at the zoom where
- *   the box of them all fills 1,000 pixels. A feature of one position whose box
- *   comes from its fields is framed from the feature moved as the write moves
- *   it, as it is drawn: an image, a circle under a move that does not turn, and a feature of a
- *   type of a `Point` geometry (`bounds` and `outline` are given it so). The box of all the
+ *   the box of them all fills 1,000 pixels. A feature the sketch also patches (`update`) or
+ *   places (`places`) is built again at each reading: its outline is moved to its own tolerance,
+ *   outside those positions, and its frame can differ slightly from the box of them all. A
+ *   feature of one position whose box comes from its fields is framed from the feature moved as
+ *   the write moves it, as it is drawn: an image, a circle under a move that does not turn, and a
+ *   feature of a type of a `Point` geometry (`bounds` and `outline` are given it so). The box of all the
  *   features selected, which the handles of the selection sit on, is the level box around their
  *   frames, or, when the move turns them all together, the box the document holds them in with its
  *   corners moved (after a scaling, the level box around their frames as the scaling moves them,

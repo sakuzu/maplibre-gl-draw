@@ -28,7 +28,7 @@ import type { Feature, TransformOperation } from '../../store/types.js';
 import { builtInFields } from '../../test-utils.js';
 import { type BoundingBoxCoords, computeBoundingBox } from '../ui/selection-ui/index.js';
 import { movedFeatures } from './drawn-inverse.js';
-import { createFrameBoxes } from './frame-boxes.js';
+import { createFrameReading } from './frame-boxes.js';
 
 type Point = [number, number];
 
@@ -83,7 +83,7 @@ function pixelEdges(box: BoundingBoxCoords | null, zoom: number): number[] {
  * of the map plane at a zoom (west, south, east, north; below 0 inside)
  */
 function outward(area: Feature, operation: TransformOperation, zoom: number): number[] {
-  const frames = createFrameBoxes({
+  const frames = createFrameReading({
     sketches: {
       empty: false,
       drawnEditOf: (id) => (id === area.id ? { transform: operation } : null),
@@ -91,7 +91,7 @@ function outward(area: Feature, operation: TransformOperation, zoom: number): nu
     fieldsOf: builtInFields,
     isFeatureLocked: () => false,
     featureOf: (id) => (id === area.id ? area : undefined),
-  })([area]);
+  }).frameBoxes([area]);
   const frame = pixelEdges(frames.boxOf(area), zoom);
   const after = pixelEdges(computeBoundingBox(written(area, operation)), zoom);
   return [after[0] - frame[0], after[1] - frame[1], frame[2] - after[2], frame[3] - after[3]];
@@ -288,7 +288,7 @@ describe('the frame of a feature whose longitudes reach or pass the ±180 degree
   const drag: TransformOperation = { kind: 'translate', from: [-100, 40], to: [-99.99, 40] };
   /** The frame of a feature during the drag */
   const frameOf = (feature: Feature) =>
-    createFrameBoxes({
+    createFrameReading({
       sketches: {
         empty: false,
         drawnEditOf: (id) => (id === feature.id ? { transform: drag } : null),
@@ -296,7 +296,9 @@ describe('the frame of a feature whose longitudes reach or pass the ±180 degree
       fieldsOf: builtInFields,
       isFeatureLocked: () => false,
       featureOf: (id) => (id === feature.id ? feature : undefined),
-    })([feature]).boxOf(feature);
+    })
+      .frameBoxes([feature])
+      .boxOf(feature);
 
   it('is the box written for parts split at the meridian, from -180 to 180', () => {
     const square = (x0: number, y0: number, x1: number, y1: number): Point[] => [

@@ -31,7 +31,7 @@ import {
   computeCombinedBoundingBox,
 } from '../ui/selection-ui/index.js';
 import { movedFeatures } from './drawn-inverse.js';
-import { createFrameBoxes } from './frame-boxes.js';
+import { createFrameReading } from './frame-boxes.js';
 
 type Point = [number, number];
 
@@ -91,7 +91,7 @@ function framesStacked(chain: readonly TransformOperation[], features: readonly 
   const byId = new Map(features.map((feature) => [feature.id, feature]));
   const transform = chain[chain.length - 1];
   const under = chain.slice(0, -1);
-  return createFrameBoxes({
+  return createFrameReading({
     sketches: {
       empty: false,
       drawnEditOf: (id) =>
@@ -100,7 +100,7 @@ function framesStacked(chain: readonly TransformOperation[], features: readonly 
     fieldsOf: builtInFields,
     isFeatureLocked: () => false,
     featureOf: (id) => byId.get(id),
-  })(features);
+  }).frameBoxes(features);
 }
 
 /** Positions moved by an operation, as those of one feature (that keeps its shape when `keeps`) */
@@ -272,7 +272,7 @@ describe('the box of several features under a corner resize', () => {
         counterclockwiseDegrees: angle,
       };
       const byId = new Map(FEATURES.map((feature) => [feature.id, feature]));
-      const frames = createFrameBoxes({
+      const frames = createFrameReading({
         sketches: {
           empty: false,
           drawnEditOf: (id) => (byId.has(id) ? { transform: ROTATE, under: [RESIZE] } : null),
@@ -280,7 +280,7 @@ describe('the box of several features under a corner resize', () => {
         fieldsOf: builtInFields,
         isFeatureLocked: () => false,
         featureOf: (id) => byId.get(id),
-      })(FEATURES);
+      }).frameBoxes(FEATURES);
       expect(frames.wholeTurns(FEATURES)).toBe(true);
       const whole = edgesOf(frames.wholeOf(FEATURES), ZOOM);
       for (const feature of FEATURES) {

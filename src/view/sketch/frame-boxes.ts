@@ -40,12 +40,13 @@
  * below). The outlines one sketch moves are at most `MOST_OUTLINE_POSITIONS` positions in all,
  * those of its features and those of the box of a selection of many features it moves: past that,
  * they are simplified again together to the least tolerance that fits (`withinPositions`), the
- * outlines of the features with those of the box when it gives them so (`ManySelection.fitted`). A
- * feature whose box a custom type gives, level, is framed by the level box around the corners of
- * that box moved. The box of several features is then the level box around their frames, as the box
- * written after them is that of the boxes written (a feature that keeps its shape is scaled by
- * `sizeFactor`, not by the factors along the axes, so it does not lie where the box of all of them
- * moved would put it).
+ * outlines of the features with those of the box when it gives them so (`ManySelection.fitted`).
+ * A feature the sketch also patches or places is built again at each reading: its outline is left
+ * out of that fit and moved as it is, outside those positions. A feature whose box a custom type
+ * gives, level, is framed by the level box around the corners of that box moved. The box of
+ * several features is then the level box around their frames, as the box written after them is
+ * that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not by the
+ * factors along the axes, so it does not lie where the box of all of them moved would put it).
  *
  * When one of them turns, the box of several features the same sketches move is the box of their
  * boxes under the move, its corners and its center moved as theirs are: a quad that leans as they
@@ -147,7 +148,10 @@ export interface FrameBoxesReader {
   /**
    * The simplified outlines the frames of some features are moved from, by the top operation of
    * the sketch that moves them: the shapes `frameBoxes` reads for them, for a fit with the outlines
-   * a sketch moves besides them
+   * a sketch moves besides them. A feature the sketch also patches or places is left out: it is
+   * built again at each reading, so its outline is a new object each time, which no fit would hold
+   * and which would have the box moved again at every reading; its frame moves its own outline,
+   * outside the positions of the sketch
    */
   frameOutlines(
     features: readonly Feature[],
@@ -425,19 +429,9 @@ function turnedWhole(members: readonly Moved[], first: Moved): BoundingBoxCoords
 }
 
 /**
- * Makes the reading of the boxes of the frames of an instance: given features (as the document
- * holds them, or as they are drawn) and the registrations of the selection UI, the boxes their
- * frames are drawn from in this frame
- *
- * @internal
- */
-export function createFrameBoxes(deps: FrameBoxesDeps): FrameBoxesReader['frameBoxes'] {
-  return createFrameReading(deps).frameBoxes;
-}
-
-/**
- * Makes the readings of the frames of an instance: the boxes of the frames of features
- * (`createFrameBoxes`) and the outlines they are moved from, with the shapes built once for both
+ * Makes the readings of the frames of an instance: given features (as the document holds them, or
+ * as they are drawn) and the registrations of the selection UI, the boxes their frames are drawn
+ * from in this frame, and the outlines they are moved from, with the shapes built once for both
  *
  * @internal
  */
@@ -521,8 +515,8 @@ export function createFrameReading(deps: FrameBoxesDeps): FrameBoxesReader {
     if (sketches.empty) return out;
     for (const given of features) {
       const moved = movedOf(given);
-      if (!moved) continue;
-      const shape = shapeOf(moved.below, extensions);
+      if (!moved || moved.below !== moved.feature) continue;
+      const shape = shapeOf(moved.feature, extensions);
       if (!(shape && isOutline(shape))) continue;
       const list = out.get(moved.transform);
       if (list) list.push(shape);

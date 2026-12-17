@@ -30,7 +30,7 @@ import {
   computeCombinedBoundingBox,
 } from '../ui/selection-ui/index.js';
 import { movedFeatures } from './drawn-inverse.js';
-import { createFrameBoxes } from './frame-boxes.js';
+import { createFrameReading } from './frame-boxes.js';
 
 /** A feature of the document */
 function featureOf(id: string, type: string, geometry: Feature['geometry'], properties = {}) {
@@ -104,7 +104,7 @@ function framesUnder(
   under?: TransformOperation[],
   list: readonly Feature[] = [AREA, IMAGE],
 ) {
-  const frameBoxes = createFrameBoxes({
+  const frameBoxes = createFrameReading({
     sketches: {
       empty: false,
       drawnEditOf: (id) => (FEATURES.has(id) ? { transform: operation, under } : null),
@@ -112,7 +112,7 @@ function framesUnder(
     fieldsOf: builtInFields,
     isFeatureLocked: () => false,
     featureOf: (id) => FEATURES.get(id),
-  });
+  }).frameBoxes;
   return frameBoxes(list);
 }
 
@@ -362,7 +362,7 @@ describe('the frames of shapes with no position at the corners of their boxes', 
     it(`are the boxes written under ${name}, and so is the box of all of them`, () => {
       const shapes = shapesIn(center, half);
       const byId = new Map(shapes.map((shape) => [shape.id, shape]));
-      const frames = createFrameBoxes({
+      const frames = createFrameReading({
         sketches: {
           empty: false,
           drawnEditOf: (id) => (byId.has(id) ? { transform: operation } : null),
@@ -370,7 +370,7 @@ describe('the frames of shapes with no position at the corners of their boxes', 
         fieldsOf: builtInFields,
         isFeatureLocked: () => false,
         featureOf: (id) => byId.get(id),
-      })(shapes);
+      }).frameBoxes(shapes);
       const written = shapes.map((shape) => writtenArea(shape, operation));
       shapes.forEach((shape, i) => {
         const frame = pixelEdges(frames.boxOf(shape), zoom);
@@ -392,7 +392,7 @@ describe('the box of shapes with no position at the corners of their boxes, turn
   it('is the box written by the scaling, its corners moved by the rotation', () => {
     const shapes = shapesIn([10, 50], 3);
     const byId = new Map(shapes.map((shape) => [shape.id, shape]));
-    const frames = createFrameBoxes({
+    const frames = createFrameReading({
       sketches: {
         empty: false,
         drawnEditOf: (id) => (byId.has(id) ? { transform: ROTATION, under: [SCALING] } : null),
@@ -400,7 +400,7 @@ describe('the box of shapes with no position at the corners of their boxes, turn
       fieldsOf: builtInFields,
       isFeatureLocked: () => false,
       featureOf: (id) => byId.get(id),
-    })(shapes);
+    }).frameBoxes(shapes);
     // Up to the scaling, the level box around the shapes as the scaling writes them (within a
     // pixel at zoom 4: a position next to an extreme one of the ring may become extreme)
     const scaled = computeCombinedBoundingBox(shapes.map((shape) => writtenArea(shape, SCALING)));

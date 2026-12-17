@@ -17,7 +17,7 @@ import { RotateDrag } from '../../../modes/select/drag/transform.js';
 import { NO_FIELDS } from '../../../shared/transform-fields.js';
 import type { Coordinate, Feature, TransformOperation } from '../../../store/types.js';
 import { movedPositions } from '../../sketch/drawn-inverse.js';
-import { createFrameBoxes } from '../../sketch/frame-boxes.js';
+import { createFrameReading } from '../../sketch/frame-boxes.js';
 import { computeBoundingBox } from './bounding-box.js';
 
 function makeCircle(center: Coordinate, radiusMeters: number): Feature {
@@ -66,7 +66,7 @@ describe('computeBoundingBox of a Circle', () => {
 /** The boxes of the frames of features one operation of a sketch moves */
 function framesMovedBy(operation: TransformOperation, features: readonly Feature[]) {
   const byId = new Map(features.map((feature) => [feature.id, feature]));
-  return createFrameBoxes({
+  return createFrameReading({
     sketches: {
       empty: false,
       drawnEditOf: (id) => (byId.has(id) ? { transform: operation } : null),
@@ -74,7 +74,7 @@ function framesMovedBy(operation: TransformOperation, features: readonly Feature
     fieldsOf: () => NO_FIELDS,
     isFeatureLocked: () => false,
     featureOf: (id) => byId.get(id),
-  })(features);
+  }).frameBoxes(features);
 }
 
 /** A polygon of its corners */
