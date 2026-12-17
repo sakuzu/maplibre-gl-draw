@@ -113,8 +113,36 @@ export interface DragShown {
  * @internal
  */
 export type DragLeave =
-  | { readonly ids: IdSet; readonly rows?: IdSet }
+  | {
+      readonly ids: IdSet;
+      readonly rows?: IdSet;
+      /**
+       * The features named alone, as a set of the rows they have now: given when they are written
+       * where the drag shows them before they are taken out (`SketchDrag.split`)
+       */
+      readonly taken?: IdSet;
+    }
   | { readonly featureId: string; readonly vertices: readonly VertexRef[] };
+
+/**
+ * What a drag shows now of features, or vertices of a feature, about to be taken out of it with
+ * their write (`draw.drag.remove` with `write`), apart from the rest of the drag: the edit of a
+ * sketch that draws them alone where the drag shows them, and what writes them there
+ *
+ * @internal
+ */
+export interface DragSplit {
+  /** What a sketch of them alone shows: where the drag shows them now */
+  readonly edit: SketchEdit;
+  /**
+   * Writes them where the drag shows them now, as the operation of the number given (one of
+   * their own, not that of the drag), as the drag writes what it shows when it is let go of
+   *
+   * @returns Settles once the last change of the write has arrived; null when the write ended at
+   *   once
+   */
+  write(options: { readonly operationId: number }): Promise<unknown> | null;
+}
 
 /**
  * What a drag of the selection reads the features it moves through: the set of rows of a target
@@ -184,6 +212,15 @@ export interface SketchDrag {
    */
   leave(target: DragLeave): DragFollow;
   /**
+   * What it shows now of features, or vertices of a feature, about to be taken out with their
+   * write, without changing what it shows (`leave` takes them out afterwards): `whole` when they
+   * are all it moves (nothing would be left), null when it shows nothing yet or none of them is in
+   * it. A drag without it writes nothing of what is taken out of it but `whole`, which the handler
+   * tells from the features it changes. The features a drag of the selection is given carry
+   * `taken` (`DragLeave`)
+   */
+  split?(target: DragLeave): DragSplit | 'whole' | null;
+  /**
    * The features it took out of the features it started with, for a drag of the selection: the
    * set of rows the last take-out gave (`DragLeave.rows`), which the handler leaves out of the
    * features it changes by the references of their rows; none for the others, which tell it with
@@ -242,7 +279,9 @@ export interface TransformDrag {
  * taken out of it are left out of its target by the set of their rows the handler gives
  * (`DragLeave.rows`), the one value the features it changes leave out too: for a target of layers,
  * as the features it leaves out (`exceptIds`, no set of the IDs of the layers made); for a set of
- * rows, by a new set of the rows but theirs, made once each time some are taken out
+ * rows, by a new set of the rows but theirs, made once each time some are taken out. Features taken
+ * out with their write (`split`) are moved apart by the operation shown last, as a target of the
+ * set of their rows (`DragLeave.taken`), and written so
  *
  * @param transforms - What writes the operation
  * @param target - The features it started with: a set of their rows, or the layers selected
@@ -294,6 +333,18 @@ export function sketchOfTransform(
           };
       if (shown.operation) shown = showing(shown.operation);
       return 'followed';
+    },
+    split(leave) {
+      // The vertices of a feature are not what it moves; the handler tells when they are all
+      const operation = shown.operation;
+      if (!operation || !('ids' in leave) || !leave.taken || leave.taken.count() === 0) return null;
+      const taken = leave.taken;
+      return {
+        edit: { kind: 'transform', target: taken, operation },
+        // As it writes what it showed when it is let go of
+        write: ({ operationId }) =>
+          drag.write(transforms, operation, taken, { operationId, rotationCenter: 'operation' }),
+      };
     },
     leftOut: () => leftSet,
     heldSet: () => (isIdSet(held) ? held : null),

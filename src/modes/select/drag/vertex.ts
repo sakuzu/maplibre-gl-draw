@@ -32,7 +32,8 @@
  * its group or its layer) and those of a feature another sketch gives a geometry to (the handler
  * of the drag takes them out); the drag goes on with the others, and is given up when none is
  * left. Which features follow a shared vertex is decided when the drag starts and is not searched
- * again.
+ * again. Vertices taken out with their write (`split`) are placed and written where the drag shows
+ * them, apart from the others, as `write` writes them.
  */
 
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
@@ -49,7 +50,7 @@ import { hasVertexRef, isSameVertexRef } from '../../../shared/utils/vertex-ref.
 import { isFeatureLocked } from '../../../store/lock.js';
 import type { Feature, StoreChange, VertexRef } from '../../../store/types.js';
 import type { EngineModeContext } from '../../handler.js';
-import type { DragFollow, DragLeave, DragShown, SketchDrag } from './operation.js';
+import type { DragFollow, DragLeave, DragShown, DragSplit, SketchDrag } from './operation.js';
 import { dragStartLngLat } from './operation.js';
 
 /**
@@ -270,6 +271,48 @@ export class VertexDrag implements SketchDrag {
   }
 
   /**
+   * What it shows now of features (every vertex of theirs), or of vertices of one feature, about to
+   * be taken out with their write: placed where it shows them, and written there as `write` writes
+   * them; `whole` when nothing else would be left, null before the pointer moved or when none of
+   * them is in it. Nothing of it changes
+   */
+  split(target: DragLeave): DragSplit | 'whole' | null {
+    const delta = this.#delta;
+    if (!delta) return null;
+    const taken: DraggedFeature[] = [];
+    let left = false;
+    for (const entry of this.#features) {
+      if ('ids' in target) {
+        if (target.ids.has(entry.featureId)) taken.push(entry);
+        else left = true;
+        continue;
+      }
+      if (target.featureId !== entry.featureId) {
+        left = true;
+        continue;
+      }
+      const named = (dragged: DraggedVertex) =>
+        target.vertices.some((vertex) => isSameVertexRef(vertex, dragged.vertex));
+      const vertices = entry.vertices.filter(named);
+      if (vertices.length < entry.vertices.length) left = true;
+      if (vertices.length > 0) taken.push({ ...entry, vertices });
+    }
+    if (taken.length === 0) return null;
+    if (!left) return 'whole';
+    const places: VertexPlacement[] = [];
+    for (const { featureId, vertices, added } of taken) {
+      for (const place of placesOf(vertices, added, delta)) places.push({ featureId, ...place });
+    }
+    return {
+      edit: { kind: 'placeVertices', vertices: places },
+      write: (options) => {
+        this.#writeOf(taken, delta, options);
+        return null;
+      },
+    };
+  }
+
+  /**
    * Follows a change of the document: when it changed a feature of the drag, or a group or a
    * layer (whose lock may lock one), the features of the drag are read again
    */
@@ -291,8 +334,21 @@ export class VertexDrag implements SketchDrag {
    */
   write(options: { readonly operationId: number }): null {
     const delta = this.#delta;
-    if (!delta) return null;
-    const entries = new Map(this.#features.map((entry) => [entry.featureId, entry]));
+    if (delta) this.#writeOf(this.#features, delta, options);
+    return null;
+  }
+
+  /**
+   * Writes vertices of features placed by a move of the pointer, once, as `features.update` writes
+   * a geometry, as the operation of the number given: on the geometry each feature has then, the
+   * vertices followed to it
+   */
+  #writeOf(
+    features: readonly DraggedFeature[],
+    delta: readonly [number, number],
+    options: { readonly operationId: number },
+  ): void {
+    const entries = new Map(features.map((entry) => [entry.featureId, entry]));
     this.deps.patches.write(
       entries.keys(),
       (feature) => {
@@ -304,7 +360,6 @@ export class VertexDrag implements SketchDrag {
       },
       options,
     );
-    return null;
   }
 
   /**

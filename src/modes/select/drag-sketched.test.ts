@@ -465,7 +465,7 @@ describe('the locks of the features a drag of the selection moves', () => {
       expect(parts.drawn.drawsElsewhere('f1')).toBe(true);
       const started = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
       expect(started).toMatchObject({
-        kind: hit.type === 'move' ? 'feature' : 'handle',
+        kind: 'feature',
       });
       expect(started.featureIds.toArray()).toEqual(['f1', 'f3']);
       handler.endDrag(context);
@@ -575,7 +575,7 @@ describe('a selection with locked features, of a few and of many', () => {
         made.mockRestore();
         const announced = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
         expect(announced).toMatchObject({
-          kind: hit.type === 'move' ? 'feature' : 'handle',
+          kind: 'feature',
         });
         expect([...announced.featureIds.iterate()]).toEqual(
           ids.filter((id) => !locked.includes(id)),
@@ -881,7 +881,7 @@ describe('read-only while a drag of the selection goes on', () => {
       const [name, ended] = emit.mock.calls[emit.mock.calls.length - 1];
       expect(name).toBe('drag.ended');
       expect(ended).toMatchObject({
-        kind: hit.type === 'move' ? 'feature' : 'handle',
+        kind: 'feature',
         cancelled: true,
       });
       expect(ended.featureIds.toArray()).toEqual(['f1']);

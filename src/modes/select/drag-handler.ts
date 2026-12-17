@@ -39,6 +39,11 @@
  * mode, read-only, nothing left of what it moves), the sketch goes, nothing is written, drag.ended
  * says it was cancelled, and no drag.written follows.
  *
+ * Features or vertices an extension takes out with their write (`draw.drag.remove` with `write`)
+ * are written where the drag shows them, as an operation of their own, and drawn there by a sketch
+ * of their own marked as being written until that write has arrived (`SketchDrag.split`); taken
+ * out so, all the drag changes ends it as when it is let go of.
+ *
  * drag.changed is told for each move of the pointer that changes the drag, once when a drag shows
  * a shape of its own from the start (the vertex a midpoint adds), once where the pointer is let go
  * of when what the drag shows changes there (a handle asks its patch once more), before
@@ -96,6 +101,7 @@ import {
   type DragFollow,
   type DragLeave,
   type DragShown,
+  type DragSplit,
   type SketchDrag,
   sketchOfTransform,
   type TransformDrag,
@@ -258,6 +264,8 @@ export class SelectModeDragHandler {
   #running: RunningDrag | RunningGlobalDrag | null = null;
   /** The drags started so far (the IDs of their sketches) */
   #started = 0;
+  /** The parts written apart from the drags they were taken out of (the IDs of their sketches) */
+  #split = 0;
   /** Whether an event of a drag is being told to its listeners (`#tell`) */
   #telling = false;
   /** The events of a drag told while another was being told, in the order they were told */
@@ -467,7 +475,8 @@ export class SelectModeDragHandler {
         // references: a row of it deleted now is named again once a restore writes it back
         store.featureSetWithoutRows(set, without),
       ),
-      hitResult.type === 'move' ? 'feature' : 'handle',
+      // A move, a rotation and a scaling are drags of features moved by an operation alike
+      'feature',
       selection,
       start,
       context,
@@ -812,21 +821,78 @@ export class SelectModeDragHandler {
 
   /**
    * Takes features, or vertices of a feature, out of the drag going on (`draw.drag.remove`): its
-   * part leaves them out, and the drag goes on as after a change it followed
+   * part leaves them out, and the drag goes on as after a change it followed.
    *
+   * Written first (`write`), they are written where the drag shows them now, as an operation of
+   * their own, and a sketch marked as being written (`DragSplit.edit`) draws them there until that
+   * write has arrived. When they are all the drag changes, nothing is taken out: the drag ends as
+   * when it is let go of (written as its operation, `drag.ended` not cancelled)
+   *
+   * @param write - Whether they are written where the drag shows them first
    * @returns False when no drag shown with a sketch goes on, or none of them is in it (none of
    *   the features named is one it changes now: a feature it never had, one locked or deleted, one
    *   taken out before, or one made since with the ID of one of them)
    */
-  takeOut(target: DragLeave): boolean {
+  takeOut(target: DragLeave, write = false): boolean {
     const running = this.#running;
     if (!running || 'operation' in running) return false;
-    const leave = 'ids' in target ? this.#namedIn(running, target.ids) : target;
+    const leave = 'ids' in target ? this.#namedIn(running, target.ids, write) : target;
     if (!leave) return false;
+    const split = write ? this.#splitOf(running, leave) : null;
+    if (split === 'whole') {
+      this.#stop(running, true);
+      return true;
+    }
     const followed = running.part.leave(leave);
     if (followed === 'same') return false;
-    this.#afterFollow(running, followed, null);
+    // The part taken out is drawn apart, the drag shown without it, then the part written
+    const writeSplit = split ? this.#showSplit(running, split) : null;
+    try {
+      this.#afterFollow(running, followed, null);
+    } finally {
+      writeSplit?.();
+    }
     return true;
+  }
+
+  /**
+   * What a drag shows of features, or vertices of a feature, about to be taken out with their write
+   * (`SketchDrag.split`): `whole` when the features named are all it changes, or when its part says
+   * nothing else would be left; null when there is nothing of them to write (it shows nothing yet,
+   * or its part writes nothing apart)
+   */
+  #splitOf(running: RunningDrag, leave: DragLeave): DragSplit | 'whole' | null {
+    if ('ids' in leave && leave.ids.count() === running.featureIds.count()) return 'whole';
+    return running.part.split?.(leave) ?? null;
+  }
+
+  /**
+   * Shows a part of a drag taken out of it where the drag showed it, as an operation of its own: a
+   * sketch marked as being written draws it there from now, with the number of the operation that
+   * writes it, taken now
+   *
+   * @returns Writes it: the sketch goes once the last change of that write has arrived (at once
+   *   when the write ended at once or throws)
+   */
+  #showSplit(running: RunningDrag, split: DragSplit): () => void {
+    const { sketches, bulkEdits } = running.context;
+    const operationId = bulkEdits.takeOperationId();
+    const id = `${running.sketchId}-split-${++this.#split}`;
+    sketches.put({ id, edit: split.edit, isBeingWritten: true, drag: { operationId, rows: null } });
+    return () => {
+      const removeSketch = (): void => {
+        sketches.remove(id);
+      };
+      let writing: Promise<unknown> | null;
+      try {
+        writing = split.write({ operationId });
+      } catch (error) {
+        removeSketch();
+        throw error;
+      }
+      if (writing) writing.then(removeSketch, removeSketch);
+      else removeSketch();
+    };
   }
 
   /**
@@ -835,7 +901,7 @@ export class SelectModeDragHandler {
    * taken out of it, theirs added once now to those taken out before (`DragLeave.rows`): the one
    * value its sketch and the features it changes leave out
    */
-  #namedIn(running: RunningDrag, ids: IdSet): DragLeave | null {
+  #namedIn(running: RunningDrag, ids: IdSet, write: boolean): DragLeave | null {
     const { store } = running.context;
     const tables = store.getTables();
     const holds = store.rowMembershipOf(running.featureIds);
@@ -851,9 +917,11 @@ export class SelectModeDragHandler {
     if (kept.length === 0) return null;
     if (!running.part.leftOut) return { ids: idSetOfIds(kept) };
     const before = running.part.leftOut();
+    const named = Int32Array.from(refs);
     return {
       ids: idSetOfIds(kept),
-      rows: store.featureSetWithRows(before, Int32Array.from(refs)),
+      rows: store.featureSetWithRows(before, named),
+      ...(write ? { taken: store.featureSetOfRows(named) } : {}),
     };
   }
 

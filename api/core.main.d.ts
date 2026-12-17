@@ -3050,12 +3050,31 @@ export interface DragResource {
      * the drag go on. A drag left with nothing ends as cancelled (`drag.ended` with
      * `cancelled: true`).
      *
+     * With `write: true`, what is taken out is written first where the drag shows it now, so that
+     * the moves made of it so far are kept:
+     *
+     * - When something of the drag is left, the features and the vertices taken out are written
+     *   where the drag shows them, as an operation of their own (a number other than the
+     *   `operationId` of the drag). Until that write has arrived, a sketch of the select mode
+     *   marked as being written draws them there, and a sketch added over them afterwards moves
+     *   them from there (see {@link SketchesCollection}). The drag goes on with the others, and its
+     *   write leaves them as they are.
+     * - When nothing of the drag would be left, nothing is taken out: the drag ends as when it is let
+     *   go of. All of it is written as the operation of the drag, `drag.ended` says
+     *   `cancelled: false`, and `drag.written` follows once the write is over. A drag of a handle is
+     *   always ended so: its feature is all it changes.
+     *
+     * A drag that shows nothing yet (no move of the pointer) has nothing to write of them.
+     *
      * @param target - The features, as IDs or a set of IDs, or vertices of one feature
+     * @param options - `write`: write them where the drag shows them first (false when left out)
      * @returns False when no drag is going on, or none of them is in it
      */
     remove(target: readonly string[] | IdSet | {
         readonly featureId: string;
         readonly vertices: readonly VertexRef[];
+    }, options?: {
+        readonly write?: boolean;
     }): boolean;
 }
 
@@ -3698,8 +3717,11 @@ export interface DrawEvents {
         previous: VertexSelection | null;
     };
     /**
-     * A drag of the select mode started: of the selected features (`feature`), of a vertex
-     * (`vertex`), or of a handle (`handle`). Nothing is written while it goes on: the features
+     * A drag of the select mode started: of the selected features moved by an operation, a move, a
+     * rotation or a scaling (`feature`, whether it was pressed on a feature or on a handle of the
+     * box of the selection), of a vertex (`vertex`), or of a handle that gives a patch or belongs to
+     * no feature (`handle`: the radius of a circle, a handle of a feature type or of a handle
+     * provider). Nothing is written while it goes on: the features
      * are drawn where the drag puts them, by the built-in computation (a sketch of the select
      * mode, see {@link SketchesCollection}), and the document changes once, when it ends.
      * `featureIds` are the features it changes when it starts; `selection` is what was selected
@@ -3709,10 +3731,11 @@ export interface DrawEvents {
      *
      * While it goes on, a feature of a drag of features that is deleted leaves it at once (it is
      * no longer drawn) and the others go on; so does a feature an extension takes out
-     * (`draw.drag.remove`). A drag of vertices follows its vertices as their features change (see
-     * {@link VertexRef}): a vertex it cannot follow, and the vertices of a feature deleted or
-     * locked, leave it and the others go on. The drag ends as cancelled only when nothing is left
-     * in it, or when the document turns read-only
+     * (`draw.drag.remove`; written where the drag shows it first with `write`). A drag of vertices
+     * follows its vertices as their features change (see {@link VertexRef}): a vertex it cannot
+     * follow, and the vertices of a feature deleted or locked, leave it and the others go on. The
+     * drag ends as cancelled only when nothing is left in it, or when the document turns read-only
+     * (with `write`, a drag left with nothing ends as let go of instead)
      */
     'drag.started': {
         kind: 'feature' | 'vertex' | 'handle';

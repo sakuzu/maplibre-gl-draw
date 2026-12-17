@@ -105,8 +105,8 @@ export class SelectMode implements EngineModeHandler {
   }
 
   /** Takes features, or vertices of a feature, out of the drag going on (`draw.drag.remove`) */
-  takeOutOfDrag(target: DragLeave): boolean {
-    return this.#dragHandler.takeOut(target);
+  takeOutOfDrag(target: DragLeave, write = false): boolean {
+    return this.#dragHandler.takeOut(target, write);
   }
 
   onStop(): void {

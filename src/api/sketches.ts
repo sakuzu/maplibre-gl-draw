@@ -331,7 +331,24 @@ export interface DragResource {
    * the drag go on. A drag left with nothing ends as cancelled (`drag.ended` with
    * `cancelled: true`).
    *
+   * With `write: true`, what is taken out is written first where the drag shows it now, so that
+   * the moves made of it so far are kept:
+   *
+   * - When something of the drag is left, the features and the vertices taken out are written
+   *   where the drag shows them, as an operation of their own (a number other than the
+   *   `operationId` of the drag). Until that write has arrived, a sketch of the select mode
+   *   marked as being written draws them there, and a sketch added over them afterwards moves
+   *   them from there (see {@link SketchesCollection}). The drag goes on with the others, and its
+   *   write leaves them as they are.
+   * - When nothing of the drag would be left, nothing is taken out: the drag ends as when it is let
+   *   go of. All of it is written as the operation of the drag, `drag.ended` says
+   *   `cancelled: false`, and `drag.written` follows once the write is over. A drag of a handle is
+   *   always ended so: its feature is all it changes.
+   *
+   * A drag that shows nothing yet (no move of the pointer) has nothing to write of them.
+   *
    * @param target - The features, as IDs or a set of IDs, or vertices of one feature
+   * @param options - `write`: write them where the drag shows them first (false when left out)
    * @returns False when no drag is going on, or none of them is in it
    */
   remove(
@@ -342,5 +359,6 @@ export interface DragResource {
           readonly featureId: string;
           readonly vertices: readonly VertexRef[];
         },
+    options?: { readonly write?: boolean },
   ): boolean;
 }

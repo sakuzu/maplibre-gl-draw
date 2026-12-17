@@ -392,6 +392,13 @@ What else to know:
 - When another program takes a feature over that this user is dragging,
   `ctx.draw.drag.remove([id])` takes it out of the drag: the drag no
   longer draws it moved nor writes it, and goes on with the others
+- `ctx.draw.drag.remove([id], { write: true })` writes it first where the
+  drag shows it, as an operation of its own, so that the moves made so
+  far are kept. Until that write arrives, a sketch of the select mode
+  marked as being written draws it there, and a sketch added over it
+  afterwards moves it from there. When it is all the drag changes, the
+  drag ends as when it is let go of: written as its operation,
+  `drag.ended` not cancelled, then `drag.written`
 
 A key of the look that the library does not know is kept and handed to
 the renderers of the feature types, in the `style` of the feature that

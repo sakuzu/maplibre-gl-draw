@@ -222,7 +222,7 @@ const KINDS: readonly Kind[] = [
   {
     name: 'a resize',
     leaves: 'pin',
-    grabs: 'handle',
+    grabs: 'feature',
     featureId: 'ln',
     selected: ['ln', 'pin'],
     path: [
@@ -243,7 +243,7 @@ const KINDS: readonly Kind[] = [
   {
     name: 'a rotation',
     leaves: 'pin',
-    grabs: 'handle',
+    grabs: 'feature',
     featureId: 'ln',
     selected: ['ln', 'pin'],
     path: [

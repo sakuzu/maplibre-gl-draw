@@ -278,9 +278,10 @@ export interface EngineModeHandler {
    * Takes features, or vertices of a feature, out of the drag of the mode going on
    * (`draw.drag.remove`); a mode without such drags leaves it out
    *
+   * @param write - Whether they are written where the drag shows them first
    * @returns False when no drag goes on, or none of them is in it
    */
-  takeOutOfDrag?(target: DragLeave): boolean;
+  takeOutOfDrag?(target: DragLeave, write?: boolean): boolean;
 
   /** Called on a click */
   onClick?(event: MouseNormalizedEvent): void;
