@@ -79,7 +79,12 @@ import {
 } from './extent-targets.js';
 
 /** The texture units the pass binds a texture to */
-const PASS_UNITS = [UNIT_COORDS, ROW_STATE_TEXTURE_UNIT, UNIT_ROW_STYLES, UNIT_STYLES];
+const PASS_UNITS: readonly number[] = [
+  UNIT_COORDS,
+  ROW_STATE_TEXTURE_UNIT,
+  UNIT_ROW_STYLES,
+  UNIT_STYLES,
+];
 
 /** The vertices of a position of an instance: one for each side */
 const SIDES = 4;
