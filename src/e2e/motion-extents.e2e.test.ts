@@ -17,15 +17,26 @@
  * And the rows without extents: long lines of the same layer out of the view, which have no chunk,
  * read no box (their texels are 0), and once the camera moves to them and the chunks are made
  * again, those of the shapes, now out of the view, are dropped and their rows read no box.
+ *
+ * And the frames of the rows drawn around their extents, in the scene of the boxes of the corners
+ * moved that swing out of a shape with no position at the corners of its box: diamonds of 0.3
+ * degrees scaled 1.5 times by a sketch about a point to their south-west, at zoom 9, selected with
+ * points far out of the view (more than 1,024 features: the frames are drawn by the program of the
+ * frames). The picture of their frames lies within a pixel of the picture of the frames once the
+ * scaling is written (`features.scale`), compared as `frame-pictures.e2e.test.ts` compares them
+ * (`framePixelsApart`, copied here); the boxes of the corners of the diamonds moved lie more than
+ * 2 pixels outside the boxes written there. With `DRAW_PICTURES_OUT` set to a folder, the pictures
+ * are written there (`compare-pictures.ts`), as `extents/<name>`.
  */
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateCirclePolygon } from '../geometry/circle.js';
-import type { DrawDocument, Feature, SketchInput, TransformOperation } from '../index.js';
+import type { DrawDocument, Feature, Scaling, SketchInput, TransformOperation } from '../index.js';
 import { applyBuiltInTransform } from '../shared/math/enu-transform.js';
 import { browserTimeout } from '../test-utils.js';
-import { type Bundle, bundlePage, launchBrowser, openMapPage } from './harness.js';
+import { type Picture, writePicture } from './compare-pictures.js';
+import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
 
 /** The camera of the scenes: zoom 18 */
 const CAMERA = { center: [139.7, 35.68] as [number, number], zoom: 18 };
@@ -412,5 +423,324 @@ describe('the extents of the rows moved by a set of motion on the flat map', () 
     });
     for (const id of SHAPES) expect(after.rows[id] ?? null, id).toBeNull();
     for (let i = 0; i < FAR; i++) expect(after.rows[`far${i}`], `far${i}`).not.toBeNull();
+  });
+});
+
+/** The zoom of the scene of the frames */
+const FRAME_ZOOM = 9;
+
+/** A pixel at the zoom of the scene of the frames, along the longitude (degrees) */
+const FRAME_PIXEL = 360 / (512 * 2 ** FRAME_ZOOM);
+
+/** The diamonds of the scene of the frames: a side of the grid, their spacing and half a size */
+const DIAMOND_SIDE = 10;
+const DIAMOND_SPACING = 0.35;
+const DIAMOND_HALF = 0.15;
+/** The south-west corner of the grid of the diamonds */
+const DIAMOND_FROM: [number, number] = [142, 37];
+
+/** The scaling of the scene: 1.5 times about a point to the south-west of the grid */
+const FRAME_SCALING: Scaling = {
+  center: [139, 35],
+  eastFactor: 1.5,
+  northFactor: 1.5,
+  sizeFactor: 1.5,
+};
+
+/** The points selected with the diamonds, far out of the view (half south-west, half north-east) */
+const FAR_POINTS = 1_000;
+
+/** The color of the frames (green), apart from the diamonds (blue) */
+const FRAME_COLOR = '#00c800';
+
+const PICTURES_OUT = process.env.DRAW_PICTURES_OUT;
+
+/** The IDs of the diamonds and of the far points */
+const DIAMOND_IDS = Array.from({ length: DIAMOND_SIDE * DIAMOND_SIDE }, (_, i) => `d${i}`);
+const FAR_POINT_IDS = Array.from({ length: FAR_POINTS }, (_, i) => `q${i}`);
+
+/** The center of a diamond of the grid, by its column and its row (whole or between two) */
+function diamondCenter(column: number, row: number): [number, number] {
+  return [
+    DIAMOND_FROM[0] + DIAMOND_HALF + column * DIAMOND_SPACING,
+    DIAMOND_FROM[1] + DIAMOND_HALF + row * DIAMOND_SPACING,
+  ];
+}
+
+/** The positions of a diamond: west, north, east and south of its center */
+function diamondRing([x, y]: [number, number]): [number, number][] {
+  return [
+    [x - DIAMOND_HALF, y],
+    [x, y + DIAMOND_HALF],
+    [x + DIAMOND_HALF, y],
+    [x, y - DIAMOND_HALF],
+  ];
+}
+
+/** The document of the scene of the frames: the layer of the diamonds and the layer of the points */
+function diamondsDocument(): DrawDocument {
+  const features: Feature[] = [];
+  const add = (
+    id: string,
+    layerId: string,
+    geometry: Feature['geometry'],
+    style: Feature['style'],
+  ) =>
+    features.push({
+      id,
+      type: geometry.type,
+      geometry,
+      layerId,
+      groupId: undefined,
+      visible: true,
+      locked: false,
+      properties: { 'maplibre-gl-draw:createdZoom': FRAME_ZOOM },
+      style,
+    });
+  DIAMOND_IDS.forEach((id, i) => {
+    const ring = diamondRing(diamondCenter(i % DIAMOND_SIDE, Math.floor(i / DIAMOND_SIDE)));
+    add(
+      id,
+      'grid',
+      { type: 'Polygon', coordinates: [[...ring, ring[0]]] },
+      { fillColor: '#2050ff', fillOpacity: 0.5, strokeColor: '#2050ff', strokeWidth: 1 },
+    );
+  });
+  FAR_POINT_IDS.forEach((id, i) => {
+    const corner: [number, number] = i % 2 === 0 ? [110, 5] : [170, 65];
+    const at: [number, number] = [
+      corner[0] + (i % 40) * 0.05,
+      corner[1] + Math.floor(i / 40) * 0.05,
+    ];
+    add(id, 'points', { type: 'Point', coordinates: at }, { pointRadius: 2 });
+  });
+  const layer = (id: string) => ({
+    id,
+    name: id,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+    items: features.filter((f) => f.layerId === id).map((f) => f.id),
+  });
+  return {
+    version: '3.0.0',
+    metadata: { title: 'frames of the extents' },
+    layerOrder: ['grid', 'points'],
+    layers: [layer('grid'), layer('points')],
+    features,
+  };
+}
+
+/** Reads the pixels of the page once the drawing has finished */
+async function capture(page: Page): Promise<Picture> {
+  const { width, height, base64 } = await page.evaluate(
+    async ({ frames }) => {
+      const { draw, map } = window as unknown as E2EWindow;
+      const frame = (): Promise<void> =>
+        new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      for (let i = 0; ; i++) {
+        if (i >= 2 && !draw.hasPendingWork() && map.loaded()) break;
+        if (i >= frames) throw new Error('the drawing did not finish');
+        map.triggerRepaint();
+        await frame();
+      }
+      return new Promise<{ width: number; height: number; base64: string }>((resolve) => {
+        map.once('render', () => {
+          const gl = map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
+          const w = gl.drawingBufferWidth;
+          const h = gl.drawingBufferHeight;
+          const pixels = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          let text = '';
+          for (let i = 0; i < pixels.length; i += 0x8000) {
+            text += String.fromCharCode(...pixels.subarray(i, i + 0x8000));
+          }
+          resolve({ width: w, height: h, base64: btoa(text) });
+        });
+        map.triggerRepaint();
+      });
+    },
+    { frames: SETTLE_FRAMES },
+  );
+  return { width, height, pixels: Buffer.from(base64, 'base64') };
+}
+
+/** Which pixels show the color of the frames (green over the blue of the diamonds) */
+function frameMask(picture: Picture): Uint8Array {
+  const { pixels } = picture;
+  const mask = new Uint8Array(picture.width * picture.height);
+  for (let i = 0; i < mask.length; i++) {
+    const r = pixels[i * 4];
+    const g = pixels[i * 4 + 1];
+    const b = pixels[i * 4 + 2];
+    mask[i] = g >= 64 && g > r * 2 && g > b ? 1 : 0;
+  }
+  return mask;
+}
+
+/**
+ * The pixels of the color of the frames in either picture with none at most 1 pixel away in the
+ * other (as `frame-pictures.e2e.test.ts` compares them)
+ */
+function framePixelsApart(a: Picture, b: Picture): { apart: number; drawn: number } {
+  const { width, height } = a;
+  const [ma, mb] = [frameMask(a), frameMask(b)];
+  let apart = 0;
+  let drawn = 0;
+  for (const [p, q] of [
+    [ma, mb],
+    [mb, ma],
+  ]) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!p[y * width + x]) continue;
+        drawn++;
+        let found = false;
+        for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1) && !found; ny++) {
+          for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1) && !found; nx++) {
+            found = q[ny * width + nx] === 1;
+          }
+        }
+        if (!found) apart++;
+      }
+    }
+  }
+  return { apart, drawn };
+}
+
+/**
+ * The picture of the frames of the scene: the document loaded at the camera given, its diamonds
+ * scaled by the sketch of an extension, or by the write (`features.scale`) first; and whether the
+ * selection is one of many
+ */
+async function takeFrames(
+  center: [number, number],
+  how: 'sketch' | 'written',
+): Promise<{ picture: Picture; many: boolean }> {
+  const many = await page.evaluate(
+    async ({ document, center, zoom, ids, color, scaling, how }) => {
+      const { draw, map } = window as unknown as E2EWindow;
+      map.jumpTo({ center, zoom });
+      for (const sketch of draw.sketches.list()) {
+        if (!sketch.id.startsWith('maplibre-gl-draw:')) draw.sketches.remove(sketch.id);
+      }
+      draw.setMode('select');
+      draw.selection.clear();
+      draw.options.update({
+        selectionStyle: {
+          ...draw.options.get().selectionStyle,
+          boundingBox: { stroke: { width: 2, color, opacity: 1, lineStyle: 'solid' }, margin: 2 },
+        },
+      });
+      if (!(await draw.document.load(document as DrawDocument))) {
+        throw new Error('the document of the scene was not loaded');
+      }
+      if (how === 'written' && !(await draw.features.scale({ layerIds: ['grid'] }, scaling))) {
+        throw new Error('the scaling of the scene was not written');
+      }
+      draw.selection.set('feature', ids);
+      if (how === 'sketch') {
+        draw.sketches.add({
+          id: 'scale',
+          edit: {
+            kind: 'transform',
+            target: { layerIds: ['grid'] },
+            operation: { kind: 'scale', ...scaling },
+          },
+        } as SketchInput);
+      }
+      return ids.length > 1_024;
+    },
+    {
+      document: diamondsDocument(),
+      center,
+      zoom: FRAME_ZOOM,
+      ids: [...DIAMOND_IDS, ...FAR_POINT_IDS],
+      color: FRAME_COLOR,
+      scaling: FRAME_SCALING,
+      how,
+    },
+  );
+  return { picture: await capture(page), many };
+}
+
+describe('the frames of the rows drawn around their extents', () => {
+  it('lie within a pixel of the frames written, where the corners moved swing out', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const operation: TransformOperation = { kind: 'scale', ...FRAME_SCALING };
+    // The camera: between four diamonds of the middle of the grid, scaled
+    const [center] = movedBy([diamondCenter(4.5, 4.5)], operation) as [number, number][];
+    // The scene is one where the boxes of the corners moved swing out: by more than 2 pixels on a
+    // side for the diamonds around the camera
+    for (const [column, row] of [
+      [4, 4],
+      [5, 4],
+      [4, 5],
+      [5, 5],
+    ]) {
+      const ring = diamondRing(diamondCenter(column, row));
+      const written = boxOf(movedBy(ring, operation));
+      const xs = ring.map(([x]) => x);
+      const ys = ring.map(([, y]) => y);
+      const [west, east, south, north] = [
+        Math.min(...xs),
+        Math.max(...xs),
+        Math.min(...ys),
+        Math.max(...ys),
+      ];
+      const corners = boxOf(
+        movedBy(
+          [
+            [west, south],
+            [east, south],
+            [east, north],
+            [west, north],
+          ],
+          operation,
+        ),
+      );
+      const pixelLat = FRAME_PIXEL * Math.cos((((written[1] + written[3]) / 2) * Math.PI) / 180);
+      const out = Math.max(
+        (written[0] - corners[0]) / FRAME_PIXEL,
+        (written[1] - corners[1]) / pixelLat,
+        (corners[2] - written[2]) / FRAME_PIXEL,
+        (corners[3] - written[3]) / pixelLat,
+      );
+      expect(out, `${column}/${row}`).toBeGreaterThan(2);
+    }
+
+    // The frames written first: a sketch added with the first document an instance loads and its
+    // selection, in the same task, gets no frames of its rows drawn (as before the extents)
+    const written = await takeFrames(center, 'written');
+    const sketched = await takeFrames(center, 'sketch');
+    const extents = (await page.evaluate(() => {
+      const w = window as unknown as { readMotionExtents: (layerId: string) => unknown };
+      return w.readMotionExtents('grid');
+    })) as MotionExtents | null;
+    if (PICTURES_OUT) {
+      await writePicture(PICTURES_OUT, 'extents/sketched', sketched.picture);
+      await writePicture(PICTURES_OUT, 'extents/written', written.picture);
+    }
+    expect(sketched.many).toBe(true);
+    // The frames were drawn around the extents the edge pass wrote
+    expect(extents?.passRuns.edge ?? 0).toBeGreaterThan(0);
+    for (const [column, row] of [
+      [4, 4],
+      [5, 5],
+    ]) {
+      const id = DIAMOND_IDS[row * DIAMOND_SIDE + column] as string;
+      expect(extents?.rows[id] ?? null, id).not.toBeNull();
+    }
+    const compared = framePixelsApart(sketched.picture, written.picture);
+    expect(compared.drawn).toBeGreaterThan(2_000);
+    expect(compared.apart).toBe(0);
+    if (process.env.RECORD_EXTENTS) {
+      process.stdout.write(
+        `frames: ${compared.drawn} pixels drawn, ${compared.apart} apart, runs ${JSON.stringify(extents?.passRuns)}, draws ${JSON.stringify(extents?.passDraws)}\n`,
+      );
+    }
   });
 });
