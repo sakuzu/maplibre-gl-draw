@@ -19,7 +19,13 @@
  * The step of the mapping D degrees from A is about 8e-6 × D degrees (the step of float32 near
  * 0.5 and the error the GLSL `log` and `exp` are allowed, `extentStepDegrees`). The GLSL of the
  * mapping is in `extent-glsl.ts`; it is the same as here but for the precision.
+ *
+ * A target of the extents of the rows of a row group holds the side s of the row r at the texel
+ * (s × 128 + r mod 128, ⌊r / 128⌋): the lines of the texture of the state of the rows, with the
+ * four sides side by side (`EXTENT_SIDE`).
  */
+
+import { ROW_STATE_WIDTH } from '../renderers/row-state.js';
 
 /**
  * The part of the ledger of the GPU the targets of the extents of the rows moved are recorded in
@@ -29,11 +35,31 @@
  */
 export const MOTION_EXTENTS_PART = 'motionExtents';
 
+/**
+ * The rows of a line of a target of the extents of the rows, for each side: the rows of a line of
+ * the texture of the state of the rows
+ *
+ * @internal
+ */
+export const EXTENT_ROWS_PER_LINE = ROW_STATE_WIDTH;
+
+/**
+ * The sides of the extents, by their place in a line of a target (the west and the south are held
+ * negated)
+ *
+ * @internal
+ */
+export const EXTENT_SIDE = { west: 0, east: 1, south: 2, north: 3 } as const;
+
 /** ε of the mapping, in degrees */
 const EXTENT_EPSILON_DEGREES = 1e-7;
 
-/** 1 / ε, exact in float32 (the GLSL divides by it) */
-const EXTENT_INVERSE_EPSILON = 1e7;
+/**
+ * 1 / ε, exact in float32 (the GLSL multiplies and divides by it)
+ *
+ * @internal
+ */
+export const EXTENT_INVERSE_EPSILON = 1e7;
 
 /**
  * The largest offset from A that is mapped, in degrees: an offset past it is clamped to it
