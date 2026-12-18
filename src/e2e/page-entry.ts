@@ -17,7 +17,7 @@
 
 import * as maplibregl from 'maplibre-gl';
 import { createDrawOnEngine } from '../api/impl/create-draw.js';
-import { createEngine } from '../api/impl/engine.js';
+import { createEngine, type Engine } from '../api/impl/engine.js';
 import { geometryColumnOf, newRowFields } from '../api/impl/feature-rows.js';
 import { checkDrawOptions, toEngineOptions } from '../api/impl/options.js';
 import type { Feature } from '../api/model.js';
@@ -25,6 +25,12 @@ import type { DrawOptions } from '../api/options.js';
 import { createDraw } from '../index.js';
 import { createOrderKeyBetween, createStore, type Store } from '../store/index.js';
 import { prepareTable } from '../table/index.js';
+import {
+  EXTENT_ROWS_PER_LINE,
+  EXTENT_SIDE,
+  EXTENT_TARGET_WIDTH,
+  extentDegreesOf,
+} from '../view/motion-extents/extent-targets.js';
 import { DemAtlas } from '../view/terrain/dem-atlas.js';
 import {
   getMapTerrain,
@@ -70,7 +76,56 @@ function createDrawWithEngine(map: maplibregl.Map, options: DrawOptions = {}) {
     isExternalEntry = fn;
   });
   engine.enterDefaultMode();
-  return { draw };
+  return { draw, readMotionExtents: (layerId: string) => readMotionExtents(engine, layerId) };
+}
+
+/** A box `[west, south, east, north]` in degrees */
+type ExtentBox = [number, number, number, number];
+
+/**
+ * The extents of the rows of a layer moved by the sketches as the GPU holds them now (a row of a
+ * group with a target: its box, or null for a texel not written), A, and the counts of the passes
+ */
+function readMotionExtents(engine: Engine, layerId: string) {
+  const extents = engine.customLayer.getRowExtents();
+  const table = engine.customLayer.getTableRenderer();
+  if (!extents || !table) return null;
+  const reader = table.rowsRead;
+  const anchor = extents.anchor;
+  const rows: Record<string, ExtentBox | null> = {};
+  for (const { group, rows: count, values } of extents.readTargets(layerId)) {
+    for (let row = 0; row < count; row++) {
+      const id = reader.idOf(reader.refOf(group, row));
+      if (id === undefined) continue;
+      rows[id] = values && anchor ? extentBoxOf(values, row, anchor) : null;
+    }
+  }
+  return {
+    anchor: anchor ? [anchor[0], anchor[1]] : null,
+    rows,
+    aggregates: null,
+    passRuns: { ...extents.passRuns },
+    passDraws: { ...extents.passDraws },
+  };
+}
+
+/** The box of a row from the texels of its target (null for a row not written) */
+function extentBoxOf(
+  values: Float32Array,
+  row: number,
+  anchor: readonly [number, number],
+): ExtentBox | null {
+  const line = Math.floor(row / EXTENT_ROWS_PER_LINE) * EXTENT_TARGET_WIDTH;
+  const at = (side: number) =>
+    values[line + side * EXTENT_ROWS_PER_LINE + (row % EXTENT_ROWS_PER_LINE)];
+  const west = at(EXTENT_SIDE.west);
+  if (!west) return null;
+  return [
+    anchor[0] - extentDegreesOf(west),
+    anchor[1] - extentDegreesOf(at(EXTENT_SIDE.south)),
+    anchor[0] + extentDegreesOf(at(EXTENT_SIDE.east)),
+    anchor[1] + extentDegreesOf(at(EXTENT_SIDE.north)),
+  ];
 }
 
 (window as unknown as { e2e: unknown }).e2e = {
