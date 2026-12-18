@@ -1346,15 +1346,25 @@ function resultOf(
   }
 }
 
+/** The options of the counting GL */
+export interface CountingGLOptions {
+  /**
+   * What `getParameter` gives for a parameter, by the name of its constant (`MAX_VIEWPORT_DIMS`,
+   * `MAX_TEXTURE_SIZE`, ...): the others give 4096
+   */
+  parameters?: Readonly<Record<string, unknown>>;
+}
+
 /**
  * A WebGL2 context that accepts every call and counts the calls by name
  *
  * Constants resolve to stable numbers, create* returns a fresh object and the status queries
  * report success. Each test makes its own, so two instances never share the counts. The draw
  * calls are counted here rather than where the library draws, so that every place that draws
- * (the renderers, the images, the terrain) is counted.
+ * (the renderers, the images, the terrain) is counted. `getParameter` gives 4096, or what the
+ * options give for a parameter.
  */
-export function createCountingGL() {
+export function createCountingGL(options: CountingGLOptions = {}) {
   const calls = new Map<string, number>();
   const constants = new Map<string, number>();
   const functions = new Map<string, (...args: unknown[]) => unknown>();
@@ -1366,10 +1376,15 @@ export function createCountingGL() {
     }
     return value;
   };
+  const parameters = new Map<unknown, unknown>(
+    Object.entries(options.parameters ?? {}).map(([name, value]) => [constantOf(name), value]),
+  );
+  const parameterOf = (name: unknown): unknown =>
+    parameters.has(name) ? parameters.get(name) : 4096;
   const functionOf = (name: string): ((...args: unknown[]) => unknown) => {
     const existing = functions.get(name);
     if (existing) return existing;
-    const result = resultOf(name, constantOf);
+    const result = name === 'getParameter' ? parameterOf : resultOf(name, constantOf);
     const fn = (...args: unknown[]) => {
       calls.set(name, (calls.get(name) ?? 0) + 1);
       return result(...args);
