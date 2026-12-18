@@ -12,7 +12,9 @@
  * extension moves without a set is selected and moved by the sketch of an extension, scaled about
  * the center of the camera and moved. The box each row reads back is within a pixel at zoom 18 of
  * the box of its positions moved by the write in float64 (`applyBuiltInTransform`; a Circle: its
- * ring drawn again about its center moved, with its radius scaled).
+ * ring drawn again about its center moved, with its radius scaled). They are so as well when each
+ * run of the pass finds the depth range narrowed, as maplibre narrows it for a layer before the
+ * render of a custom layer, and the pass gives the narrowed range back.
  *
  * And the rows without extents: long lines of the same layer out of the view, which have no chunk,
  * read no box (their texels are 0), and once the camera moves to them and the chunks are made
@@ -25,8 +27,11 @@
  * frames). The picture of their frames lies within a pixel of the picture of the frames once the
  * scaling is written (`features.scale`), compared as `frame-pictures.e2e.test.ts` compares them
  * (`framePixelsApart`, copied here); the boxes of the corners of the diamonds moved lie more than
- * 2 pixels outside the boxes written there. With `DRAW_PICTURES_OUT` set to a folder, the pictures
- * are written there (`compare-pictures.ts`), as `extents/<name>`.
+ * 2 pixels outside the boxes written there. And the frame of a row of the set whose texels are 0:
+ * a level dashed line among the diamonds, whose dashes slide by more than half a dash, so that the
+ * drawing moves it by the CPU and the pass does not write it, is made from its instance box, and
+ * lies within a pixel of its frame once the scaling is written. With `DRAW_PICTURES_OUT` set to a
+ * folder, the pictures are written there (`compare-pictures.ts`), as `extents/<name>`.
  */
 
 import type { Browser, Page } from 'playwright-core';
@@ -280,15 +285,21 @@ beforeAll(async () => {
       map: unknown;
       e2e: {
         internals: {
-          createDrawWithEngine: (map: unknown) => { draw: unknown; readMotionExtents: unknown };
+          createDrawWithEngine: (map: unknown) => {
+            draw: unknown;
+            readMotionExtents: unknown;
+            rowExtents: unknown;
+          };
         };
       };
       readMotionExtents: unknown;
+      rowExtents: unknown;
     };
     w.draw.destroy();
     const made = w.e2e.internals.createDrawWithEngine(w.map);
     w.draw = made.draw as typeof w.draw;
     w.readMotionExtents = made.readMotionExtents;
+    w.rowExtents = made.rowExtents;
   });
 }, browserTimeout(90_000));
 
@@ -354,6 +365,39 @@ async function moved(operation: TransformOperation): Promise<MotionExtents> {
 /** The shapes whose extents are compared */
 const SHAPES = ['diamond', 'triangle', 'hole', 'bare', 'line', 'point', 'circle'];
 
+/**
+ * The rows of the shapes and the points whose extents are more than a pixel at zoom 18 from the
+ * boxes moved in float64 (or that have none), and the farthest side in pixels
+ */
+function rowsOff(
+  extents: MotionExtents,
+  operation: TransformOperation,
+): { off: string[]; worst: number } {
+  const features = new Map(shapesDocument().features.map((f) => [f.id, f]));
+  const ids = [...SHAPES, ...Array.from({ length: PADDING }, (_, i) => `p${i}`)];
+  const off: string[] = [];
+  let worst = 0;
+  for (const id of ids) {
+    const read = extents.rows[id];
+    const expected = movedBox(features.get(id) as Feature, operation);
+    if (!read) {
+      off.push(`${id}: no extents`);
+      continue;
+    }
+    const apart = [
+      Math.abs(read[0] - expected[0]) / PIXEL_LON,
+      Math.abs(read[1] - expected[1]) / PIXEL_LAT,
+      Math.abs(read[2] - expected[2]) / PIXEL_LON,
+      Math.abs(read[3] - expected[3]) / PIXEL_LAT,
+    ];
+    worst = Math.max(worst, ...apart);
+    if (apart.some((pixels) => !(pixels <= 1))) {
+      off.push(`${id}: ${apart.map((p) => p.toFixed(3)).join(', ')} pixels`);
+    }
+  }
+  return { off, worst };
+}
+
 describe('the extents of the rows moved by a set of motion on the flat map', () => {
   for (const [name, operation] of OPERATIONS) {
     it(`are within a pixel at zoom 18 of the boxes moved in float64: ${name}`, {
@@ -362,28 +406,7 @@ describe('the extents of the rows moved by a set of motion on the flat map', () 
       const extents = await moved(operation);
       expect(extents.passRuns.edge).toBeGreaterThan(0);
       expect(extents.anchor).not.toBeNull();
-      const features = new Map(shapesDocument().features.map((f) => [f.id, f]));
-      const ids = [...SHAPES, ...Array.from({ length: PADDING }, (_, i) => `p${i}`)];
-      const off: string[] = [];
-      let worst = 0;
-      for (const id of ids) {
-        const read = extents.rows[id];
-        const expected = movedBox(features.get(id) as Feature, operation);
-        if (!read) {
-          off.push(`${id}: no extents`);
-          continue;
-        }
-        const apart = [
-          Math.abs(read[0] - expected[0]) / PIXEL_LON,
-          Math.abs(read[1] - expected[1]) / PIXEL_LAT,
-          Math.abs(read[2] - expected[2]) / PIXEL_LON,
-          Math.abs(read[3] - expected[3]) / PIXEL_LAT,
-        ];
-        worst = Math.max(worst, ...apart);
-        if (apart.some((pixels) => !(pixels <= 1))) {
-          off.push(`${id}: ${apart.map((p) => p.toFixed(3)).join(', ')} pixels`);
-        }
-      }
+      const { off, worst } = rowsOff(extents, operation);
       expect(off).toEqual([]);
       // The record of 10.1: the farthest side, and the runs and the draws of the pass
       if (process.env.RECORD_EXTENTS) {
@@ -394,6 +417,52 @@ describe('the extents of the rows moved by a set of motion on the flat map', () 
       }
     });
   }
+
+  it('are written over the whole depth range when it was narrowed, which is given back', {
+    timeout: browserTimeout(120_000),
+  }, async () => {
+    // Each run of the pass finds the depth range narrowed, as maplibre narrows it for a layer
+    // before the render of a custom layer, and the range it gives back is read
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        map: import('maplibre-gl').Map;
+        rowExtents: () => { run: (...args: unknown[]) => boolean } | null;
+        rangesAfterRuns: number[][];
+      };
+      const extents = w.rowExtents();
+      if (!extents) throw new Error('the instance has no extents');
+      const gl = w.map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
+      const run = extents.run.bind(extents);
+      w.rangesAfterRuns = [];
+      extents.run = (...args: unknown[]) => {
+        const before = Array.from(gl.getParameter(gl.DEPTH_RANGE) as Float32Array);
+        gl.depthRange(0, 0.5);
+        try {
+          const ran = run(...args);
+          if (ran) w.rangesAfterRuns.push(Array.from(gl.getParameter(gl.DEPTH_RANGE)));
+          return ran;
+        } finally {
+          gl.depthRange(before[0] as number, before[1] as number);
+        }
+      };
+    });
+    try {
+      const operation = OPERATIONS[0]?.[1] as TransformOperation;
+      const extents = await moved(operation);
+      const ranges = await page.evaluate(
+        () => (window as unknown as { rangesAfterRuns: number[][] }).rangesAfterRuns,
+      );
+      expect(ranges.length).toBeGreaterThan(0);
+      for (const range of ranges) expect(range).toEqual([0, 0.5]);
+      expect(rowsOff(extents, operation).off).toEqual([]);
+    } finally {
+      await page.evaluate(() => {
+        const w = window as unknown as { rowExtents: () => object | null };
+        const extents = w.rowExtents();
+        if (extents) Reflect.deleteProperty(extents, 'run');
+      });
+    }
+  });
 
   it('are not written for the rows without a chunk, nor for those whose chunk was dropped', {
     timeout: browserTimeout(120_000),
@@ -477,8 +546,28 @@ function diamondRing([x, y]: [number, number]): [number, number][] {
   ];
 }
 
-/** The document of the scene of the frames: the layer of the diamonds and the layer of the points */
-function diamondsDocument(): DrawDocument {
+/**
+ * The dashed line of the scene of the frames without extents: level, across the gap between the
+ * diamonds of rows 4 and 5 of the grid, from the middle of column 3 to that of column 6, with a
+ * position at its middle (the box of its corners and its middle moved is that of its positions
+ * moved)
+ */
+const DASHED_ID = 'dashed';
+function dashedLine(): [number, number][] {
+  const y = diamondCenter(0, 4)[1] + DIAMOND_HALF + (DIAMOND_SPACING - 2 * DIAMOND_HALF) / 2;
+  const [west, east] = [diamondCenter(3, 0)[0], diamondCenter(6, 0)[0]];
+  return [
+    [west, y],
+    [(west + east) / 2, y],
+    [east, y],
+  ];
+}
+
+/**
+ * The document of the scene of the frames: the layer of the diamonds and the layer of the points,
+ * and the dashed line in the layer of the diamonds when asked for
+ */
+function diamondsDocument(dashed = false): DrawDocument {
   const features: Feature[] = [];
   const add = (
     id: string,
@@ -506,6 +595,14 @@ function diamondsDocument(): DrawDocument {
       { fillColor: '#2050ff', fillOpacity: 0.5, strokeColor: '#2050ff', strokeWidth: 1 },
     );
   });
+  if (dashed) {
+    add(
+      DASHED_ID,
+      'grid',
+      { type: 'LineString', coordinates: dashedLine() },
+      { strokeColor: '#2050ff', strokeWidth: 2, lineStyle: 'dashed' },
+    );
+  }
   FAR_POINT_IDS.forEach((id, i) => {
     const corner: [number, number] = i % 2 === 0 ? [110, 5] : [170, 65];
     const at: [number, number] = [
@@ -618,6 +715,7 @@ function framePixelsApart(a: Picture, b: Picture): { apart: number; drawn: numbe
 async function takeFrames(
   center: [number, number],
   how: 'sketch' | 'written',
+  dashed = false,
 ): Promise<{ picture: Picture; many: boolean }> {
   const many = await page.evaluate(
     async ({ document, center, zoom, ids, color, scaling, how }) => {
@@ -654,10 +752,10 @@ async function takeFrames(
       return ids.length > 1_024;
     },
     {
-      document: diamondsDocument(),
+      document: diamondsDocument(dashed),
       center,
       zoom: FRAME_ZOOM,
-      ids: [...DIAMOND_IDS, ...FAR_POINT_IDS],
+      ids: [...DIAMOND_IDS, ...(dashed ? [DASHED_ID] : []), ...FAR_POINT_IDS],
       color: FRAME_COLOR,
       scaling: FRAME_SCALING,
       how,
@@ -742,5 +840,34 @@ describe('the frames of the rows drawn around their extents', () => {
         `frames: ${compared.drawn} pixels drawn, ${compared.apart} apart, runs ${JSON.stringify(extents?.passRuns)}, draws ${JSON.stringify(extents?.passDraws)}\n`,
       );
     }
+  });
+
+  it('of a row of a set written whose texels are 0 are made from its instance box', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const operation: TransformOperation = { kind: 'scale', ...FRAME_SCALING };
+    const [center] = movedBy([diamondCenter(4.5, 4.5)], operation) as [number, number][];
+    // The dashed line scaled slides its dashes by far more than half a dash: the drawing moves it
+    // by the CPU, and the edge pass does not write it, while it writes the diamonds of the set
+    const written = await takeFrames(center, 'written', true);
+    const sketched = await takeFrames(center, 'sketch', true);
+    const extents = (await page.evaluate(() => {
+      const w = window as unknown as { readMotionExtents: (layerId: string) => unknown };
+      return w.readMotionExtents('grid');
+    })) as MotionExtents | null;
+    if (PICTURES_OUT) {
+      await writePicture(PICTURES_OUT, 'extents/dashed-sketched', sketched.picture);
+      await writePicture(PICTURES_OUT, 'extents/dashed-written', written.picture);
+    }
+    expect(sketched.many).toBe(true);
+    expect(extents?.passRuns.edge ?? 0).toBeGreaterThan(0);
+    expect(extents?.rows[DIAMOND_IDS[44] as string] ?? null).not.toBeNull();
+    expect(DASHED_ID in (extents?.rows ?? {})).toBe(true);
+    expect(extents?.rows[DASHED_ID]).toBeNull();
+    // Its frame, made from the box of its corners and its middle moved, is the frame of the line
+    // written: level, so that the box of its positions moved is the same
+    const compared = framePixelsApart(sketched.picture, written.picture);
+    expect(compared.drawn).toBeGreaterThan(2_000);
+    expect(compared.apart).toBe(0);
   });
 });

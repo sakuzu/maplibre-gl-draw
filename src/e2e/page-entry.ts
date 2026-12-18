@@ -62,7 +62,8 @@ function writeFeatureRows(store: Store, features: readonly Feature[]): boolean {
 /**
  * Makes a draw instance on a map as `createDraw` does (from an engine and the draw on it, as
  * `createCountedInstance` of the test helpers does), and keeps its engine: what it gives reads the
- * GPU side of the instance through it. Nothing is kept outside what it gives
+ * GPU side of the instance through it (the extents of the rows moved, and what runs their pass).
+ * Nothing is kept outside what it gives
  */
 function createDrawWithEngine(map: maplibregl.Map, options: DrawOptions = {}) {
   checkDrawOptions(options);
@@ -76,7 +77,12 @@ function createDrawWithEngine(map: maplibregl.Map, options: DrawOptions = {}) {
     isExternalEntry = fn;
   });
   engine.enterDefaultMode();
-  return { draw, readMotionExtents: (layerId: string) => readMotionExtents(engine, layerId) };
+  return {
+    draw,
+    readMotionExtents: (layerId: string) => readMotionExtents(engine, layerId),
+    /** The extents of the rows moved of the instance (null while it draws no rows) */
+    rowExtents: () => engine.customLayer.getRowExtents(),
+  };
 }
 
 /** A box `[west, south, east, north]` in degrees */
