@@ -169,6 +169,36 @@ export function scaledThrough(operations: readonly TransformOperation[]): number
 }
 
 /**
+ * The operations of a stack, applied one after the other, split after their last scaling: the
+ * part before (up to the last scaling, with it) and the part after (moves and rotations only)
+ *
+ * @internal
+ */
+export interface StackParts {
+  /** The operations the extents of the rows are taken through (the whole stack unless it turns) */
+  readonly before: readonly TransformOperation[];
+  /** The operations that move the box of those extents (none unless the stack turns) */
+  readonly after: readonly TransformOperation[];
+  /** Whether the part after the last scaling has a rotation */
+  readonly turns: boolean;
+}
+
+/**
+ * Splits a stack of operations after its last scaling (`scaledThrough`). A stack whose part after
+ * the last scaling does not turn takes that part into the part before as well: the part before is
+ * the whole stack, and the box of the positions moved by it is level. A stack that turns there
+ * keeps it apart: the box of the positions moved up to the last scaling is turned by it
+ *
+ * @internal
+ */
+export function stackParts(operations: readonly TransformOperation[]): StackParts {
+  const through = scaledThrough(operations);
+  const after = operations.slice(through);
+  if (!operationsTurn(after)) return { before: operations, after: [], turns: false };
+  return { before: operations.slice(0, through), after, turns: true };
+}
+
+/**
  * Positions moved by an operation with the built-in computation, as the positions of one feature
  *
  * @param positions - Longitudes and latitudes, one pair after the other
