@@ -16,7 +16,8 @@
 import type { FeatureTypeRenderer } from '../../extension/renderers.js';
 import { ROW_WRITE_STATE, type RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
-import { collectRow, isPackedKey, RowsDraft, type RowsPackContext } from './table-collect.js';
+import { RowsDraft } from './rows-draft.js';
+import { collectRow, isPackedKey, type RowsPackContext } from './table-collect.js';
 import type { LayerCache } from './table-retained.js';
 
 /**

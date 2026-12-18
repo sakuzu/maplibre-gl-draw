@@ -139,13 +139,12 @@ import {
   readClientState,
   type SelectionRead,
 } from './row-highlights.js';
+import { RowCoordsDraft, RowsDraft } from './rows-draft.js';
 import { AtOnceFeatures } from './table-at-once.js';
 import {
   collectRow,
   ROWS_LAYOUT,
-  RowCoordsDraft,
   RowStyleSlots,
-  RowsDraft,
   type RowsPackContext,
   RowsStyles,
   type RowsSurface,
