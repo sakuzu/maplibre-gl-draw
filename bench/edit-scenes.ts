@@ -609,9 +609,9 @@ const TURN_STEP_DEG = 3;
 const PAN_SKETCH_ID = 'bench-pan';
 
 /** The ID of the sketch that moves features as another program would (an extension of the page) */
-const PEER_SKETCH_ID = 'bench-peer';
+const OTHER_SKETCH_ID = 'bench-other';
 /** The moves of the sketch of another program, one per frame */
-const PEER_MOVES = 60;
+const OTHER_MOVES = 60;
 /** The features a scene selects of a group of many rows: one more than the box frames of a few */
 const FEW_OF_MANY = 1_025;
 /** The zoom the scene of the sketch seen up close adds to the view of the whole grid */
@@ -634,11 +634,11 @@ async function moveBySketch(
   const edge = watchEdgePass(ctx);
   let moves = 0;
   try {
-    for (let step = 1; step <= PEER_MOVES && !ctx.expired(); step++) {
+    for (let step = 1; step <= OTHER_MOVES && !ctx.expired(); step++) {
       const to = map.unproject([cx + DRAG_STEP_PX * step, cy]);
       ctx.input(() =>
         draw.sketches.add({
-          id: PEER_SKETCH_ID,
+          id: OTHER_SKETCH_ID,
           edit: {
             kind: 'transform',
             target,
@@ -655,7 +655,7 @@ async function moveBySketch(
     }
   } finally {
     edge.stop();
-    draw.sketches.remove(PEER_SKETCH_ID);
+    draw.sketches.remove(OTHER_SKETCH_ID);
   }
   ctx.note('moves', moves);
 }
