@@ -1170,9 +1170,8 @@ describe('the extents of the rows moved across the antimeridian', () => {
   }, async () => {
     // Diamonds on both sides of the antimeridian, with points out of the view to the north and a
     // line around the view on each side, scaled about the center of the camera on it. One layer a
-    // side: a row group with rows moved on both copies of the world in view has its chunk built
-    // again at every frame, and the pass runs again with it, so that the drawing never finishes.
-    // The line written east of the antimeridian reaches farther from it, so that the box of the
+    // side, so that each row group is drawn on one copy of the world (one layer for both sides is
+    // the scene below: its chunk is built again for each copy at every frame). The line written east of the antimeridian reaches farther from it, so that the box of the
     // rows moved has its middle on the side of the camera as maplibre gives it
     const center: [number, number] = [-179.99995, EDGE_LAT];
     const scaling: Scaling = { center, eastFactor: 1.5, northFactor: 1.5, sizeFactor: 1.5 };
