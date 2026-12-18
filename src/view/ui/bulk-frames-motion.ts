@@ -14,7 +14,10 @@
  * `operationsTurn`, read when the operations of the set change) frames its rows by the level box
  * around their corners moved, widened as a box not moved is: the box written after them is level,
  * where the corners moved lean a little after a long move. A row of one position has its point
- * moved. A row of no set is framed as before, to the bit.
+ * moved. A row of no set is framed as before, to the bit. A row moved whose extents the edge pass
+ * wrote (a row of a set whose stack does not turn, drawn by a chunk on the fast path) is framed by
+ * the level box of the positions it is drawn at instead, read from the target of its group
+ * (`motion-extents/extent-frames.ts`); a row whose texels are 0 keeps the box of its instance.
  *
  * The motions are written once per draw of the frames, when the operation of a set or the center
  * of the camera changed, and the offset of the origin of a group from the reference point of each
@@ -519,9 +522,11 @@ export class FrameKeys {
  *   only those)
  * - `frameMotionAt(state, at)`: the point of a row of one position, moved by the motion of its set
  *   (from the center of the camera then, `g_shift` set to 0)
- * - `frameMotionCorners(state, bounds)`: the corners of the frame of a row with an extent, with the
- *   margin, into `g_corners`: the quad of its corners moved, or the level box around them for a set
- *   that does not turn (bit s of `u_motion_turns` clear for set s)
+ * - `frameMotionCorners(state, bounds, row)`: the corners of the frame of a row with an extent,
+ *   with the margin, into `g_corners`: for a row moved, the level box of the extents the edge pass
+ *   wrote for it (`frameExtentBox`, `motion-extents/extent-frames.ts`, included before), else the
+ *   quad of its corners moved, or the level box around them for a set that does not turn (bit s of
+ *   `u_motion_turns` clear for set s)
  *
  * @internal
  */
@@ -545,7 +550,7 @@ vec2 frameMotionAt(uint state, vec2 at) {
     return moved;
 }
 
-void frameMotionCorners(uint state, vec4 bounds) {
+void frameMotionCorners(uint state, vec4 bounds, int row) {
     vec2 c0 = rowMotionOffset(state, bounds.xw);
     if (g_origin_shift_on > 0.5) {
         // Not moved: the box widened by the margin on the map plane, in the pixels of the latitude
@@ -560,9 +565,21 @@ void frameMotionCorners(uint state, vec4 bounds) {
     }
     // Moved: the corners from the center of the camera, the quad widened along its sides by the
     // margin, in the pixels of the latitude of its center
-    vec2 c1 = rowMotionOffset(state, bounds.zw);
-    vec2 c2 = rowMotionOffset(state, bounds.zy);
-    vec2 c3 = rowMotionOffset(state, bounds.xy);
+    vec2 c1;
+    vec2 c2;
+    vec2 c3;
+    vec4 drawn;
+    if (frameExtentBox(state, row, drawn)) {
+        // The extents the edge pass wrote: the level box of the positions the row is drawn at
+        c0 = drawn.xw;
+        c1 = drawn.zw;
+        c2 = drawn.zy;
+        c3 = drawn.xy;
+    } else {
+        c1 = rowMotionOffset(state, bounds.zw);
+        c2 = rowMotionOffset(state, bounds.zy);
+        c3 = rowMotionOffset(state, bounds.xy);
+    }
     if (((u_motion_turns >> rowStateMotion(state)) & 1) == 0) {
         // A set that does not turn: the level box around the corners moved (its sides then lie
         // along the axes below, and the margin widens it as a box not moved)

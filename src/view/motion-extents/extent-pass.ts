@@ -437,6 +437,8 @@ export class RowExtents {
   private last: RunKey | null = null;
   /** The reader of the tests (made when a test reads first) */
   private compactor: ExtentCompactor | null = null;
+  /** The sets whose rows the last run wrote (bit s for set s) */
+  private written = 0;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -512,6 +514,7 @@ export class RowExtents {
       if (written) moving |= 1 << set;
     }
     const sets = key.packed & moving;
+    this.written = sets & 0xff;
     const passMotion: PassMotion = {
       packed:
         sets |
@@ -592,6 +595,17 @@ export class RowExtents {
     this.layerOf.clear();
     this.last = null;
     this.anchor = null;
+    this.written = 0;
+  }
+
+  /** The sets whose rows the last run wrote, for the frames (bit s for set s; none without A) */
+  get extentSets(): number {
+    return this.anchor ? this.written : 0;
+  }
+
+  /** The target of the extents of the rows of a group, for the frames (null: none held) */
+  extentTextureOf(group: RowGroup): WebGLTexture | null {
+    return this.targets.heldOf(group)?.texture ?? null;
   }
 
   /**

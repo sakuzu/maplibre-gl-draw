@@ -241,6 +241,11 @@ export class RowExtentTargets {
     return target;
   }
 
+  /** The target held for a group (null: none, or none made) */
+  heldOf(group: RowGroup): RowExtentTarget | null {
+    return this.held.get(group) ?? null;
+  }
+
   /** The targets held, by their groups */
   entries(): IterableIterator<[RowGroup, RowExtentTarget | null]> {
     return this.held.entries();

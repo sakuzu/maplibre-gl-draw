@@ -903,6 +903,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       drawn,
       highlights,
       setBoxes: setBoxes ?? undefined,
+      rowExtents: engine.rowExtents,
     };
     renderSegment(renderDeps, frame, index);
     frame.lastIndex = index;

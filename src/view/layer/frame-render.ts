@@ -19,6 +19,7 @@ import type { DocumentAccess } from '../../store/document-access.js';
 import type { BoundingBox, Feature } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';
 import { type HighlightSets, highlightBoxStyle, highlightFrameStyle } from '../highlight-sets.js';
+import type { FrameExtentSource } from '../motion-extents/extent-frames.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import type { TerrainContext } from '../terrain/context.js';
@@ -91,6 +92,8 @@ export interface FrameRenderDeps {
   highlights?: HighlightSets;
   /** The boxes of those sets (none when omitted) */
   setBoxes?: SetBoxes;
+  /** The extents of the rows moved the frames of the rows read (none when omitted) */
+  rowExtents?: FrameExtentSource | null;
 }
 
 /** Makes the renderers draw on one copy of the world */
@@ -335,6 +338,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
         config: r.selectionUIRenderer.config,
         terrain: terrainContext,
         ghosts: f.drapeUsable,
+        extents: deps.rowExtents,
       };
       if (sets.gpu) {
         const { rows, groups, lit } = sets.gpu;
@@ -376,6 +380,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
           terrain: terrainContext,
           // The frames of the points the terrain hides fade with them on a frame the drape paints
           ghosts: f.drapeUsable,
+          extents: deps.rowExtents,
         },
         many.rows,
         many.groups,

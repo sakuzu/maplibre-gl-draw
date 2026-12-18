@@ -71,6 +71,11 @@ import type { RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.j
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import { GpuLedger } from '../gpu-ledger.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
+import {
+  EXTENT_FRAME_GLSL,
+  type FrameExtentSource,
+  FrameExtents,
+} from '../motion-extents/extent-frames.js';
 import { ROW_MOTION_GLSL } from '../renderers/row-motion.js';
 import {
   ROW_HIDDEN_POSITION_GLSL,
@@ -155,6 +160,8 @@ export interface BulkFramesView {
    * drape paints; none when omitted)
    */
   readonly ghosts?: boolean;
+  /** The extents of the rows the edge pass wrote (none read when omitted) */
+  readonly extents?: FrameExtentSource | null;
 }
 
 /**
@@ -250,6 +257,8 @@ export class BulkFramesRenderer {
   instancesPatched = 0;
   /** The motions of the sets of the rows the program reads */
   private readonly motion = new FrameMotion();
+  /** The extents of the rows the program reads */
+  private readonly extents = new FrameExtents();
   /** The keys the instances of the groups are made from */
   private readonly keys = new FrameKeys();
 
@@ -333,6 +342,7 @@ export class BulkFramesRenderer {
       if (!begun) {
         if (!this.begin(view, segmentLength)) return made;
         this.motion.begin(this.gl, rows.reader, view.offsetUniforms?.centerLngLat ?? [0, 0]);
+        this.extents.begin(this.gl, view.extents, view.offsetUniforms?.centerLngLat ?? null);
         begun = true;
       }
       const gl = this.gl;
@@ -351,6 +361,7 @@ export class BulkFramesRenderer {
       const segments = segmentsOfGroup(frames.longest, segmentLength, view);
       if (loc.u_segments) gl.uniform1i(loc.u_segments, segments);
       this.rowState?.bind(entry.texture);
+      this.extents.bind(gl, entry.group);
       gl.bindVertexArray(frames.vao);
       this.motion.drawGroup(gl, origin, second, () =>
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 4 * segments * VERTICES_PER_SIDE, frames.count),
@@ -360,6 +371,7 @@ export class BulkFramesRenderer {
       if (this.setColors) this.setDraws++;
       else this.draws++;
     }
+    if (begun) this.extents.end(this.gl);
     return made;
   }
 
@@ -397,6 +409,7 @@ export class BulkFramesRenderer {
     this.palette.release();
     this.variantName = '';
     this.motion.release();
+    this.extents.release();
     this.keys.release();
     this.rowState = null;
     this.ghosts = null;
@@ -486,6 +499,7 @@ export class BulkFramesRenderer {
     this.rowState = new RowStateUniforms(gl, program);
     this.ghosts = new TerrainOcclusionUniforms(gl, program);
     this.motion.locate(gl, program);
+    this.extents.locate(gl, program);
     const locations: Partial<Record<UniformName, WebGLUniformLocation | null>> = {};
     for (const name of UNIFORMS) locations[name] = gl.getUniformLocation(program, name);
     this.locations = locations;
@@ -664,7 +678,7 @@ export function buildBulkFramesVertexSource(prelude: string, define: string): st
   return `#version 300 es
 ${prelude}
 ${define}
-${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${SET_COLORS_GLSL}${TERRAIN_OCCLUSION_GLSL}
+${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${SET_COLORS_GLSL}${TERRAIN_OCCLUSION_GLSL}${EXTENT_FRAME_GLSL}
 
 // The box of the row from the origin of its group: west, south, east, north
 layout(location = 0) in vec4 a_bounds;
@@ -857,7 +871,7 @@ void main() {
     }
 
     // A row with an extent: its box (moved with its row) widened by the margin
-    frameMotionCorners(state, a_bounds);
+    frameMotionCorners(state, a_bounds, int(a_meta.x));
     // On the terrain and on the globe the sides are cut into segments no longer than those of
     // the surface
     if (u_segment_length > 0.0 && u_segments > 1) {
