@@ -250,9 +250,28 @@ describe(WORK_SCENES.dragFrame, () => {
   type DragFrameWork = WorkCounts & {
     rowsTold: number;
     rowsWrittenInPlace: number;
-    /** The draw calls the frame of the drag adds to a frame of the selection before it */
+    /**
+     * The draw calls the frame of the drag adds to a frame of the selection before it, the draws
+     * of the passes of the extents of the rows moved left out
+     */
     addedDraws: number;
+    /** The runs of the passes of the extents in the frame of the drag */
+    passRuns: number;
     featuresWritten: number;
+  };
+  /** The draws and the runs of the passes of the extents of an instance so far */
+  const passesOf = (instance: ReturnType<typeof instanceOf>) => {
+    const extents = instance.engine.customLayer.getRowExtents();
+    if (!extents) return { draws: 0, runs: 0 };
+    const { passDraws: d, passRuns: r } = extents;
+    return { draws: d.edge + d.gather + d.compact, runs: r.edge + r.gather + r.compact };
+  };
+  /** The draw calls of one frame, those of the passes of the extents left out, and their runs */
+  const frameWithoutPasses = (instance: ReturnType<typeof instanceOf>) => {
+    const before = passesOf(instance);
+    const draws = frameDraws(instance);
+    const after = passesOf(instance);
+    return { draws: draws - (after.draws - before.draws), runs: after.runs - before.runs };
   };
   const scene = measured((size): DragFrameWork => {
     const instance = instanceOf(size);
@@ -260,7 +279,7 @@ describe(WORK_SCENES.dragFrame, () => {
     const at = pointOf(instance);
     instance.input.click(at);
     // The draw calls of a frame of the selection before the drag
-    const still = frameDraws(instance);
+    const still = frameWithoutPasses(instance).draws;
     const drag = createSyntheticDrag(instance.engine);
     drag.start(at);
     drag.move([at[0] + 0.05, at[1]]);
@@ -298,12 +317,13 @@ describe(WORK_SCENES.dragFrame, () => {
     // 10,000 points the pointer lands on a point, which draws the mark of the snap besides
     instance.draw.options.update({ snapping: { enabled: false } });
     drag.move([at[0] + 0.15, at[1]]);
-    const draws = frameDraws(instance);
+    const frame = frameWithoutPasses(instance);
     const result = {
       ...work,
       rowsTold,
       rowsWrittenInPlace: renderer.stats.rowsWrittenInPlace - inPlace,
-      addedDraws: draws - still,
+      addedDraws: frame.draws - still,
+      passRuns: frame.runs,
       featuresWritten: store.featuresWritten,
     };
     drag.end([at[0] + 0.15, at[1]]);
@@ -331,9 +351,10 @@ describe(WORK_SCENES.dragFrame, () => {
     expectNotProportional((size) => scene(size).objectsCreated, 'the objects made');
   });
 
-  it('adds no draw call to the frame for a move of one feature', () => {
+  it('adds no draw call to the frame for a move of one feature but those of the passes of the extents, run at most 3 times', () => {
     for (const size of [WORK_SIZES.small, WORK_SIZES.large]) {
       expect(scene(size).addedDraws, `the draw calls added at ${size}`).toBe(0);
+      expect(scene(size).passRuns, `the runs of the passes at ${size}`).toBeLessThanOrEqual(3);
     }
   });
 });

@@ -1,0 +1,409 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The edge pass of the extents of the rows moved (`extent-pass.ts`) on the GL that counts its
+ * calls: when it runs (once a frame, in `prerender` or at the start of the first render, on the
+ * changes of 6.6 and on the move of A, not on a pan, a zoom or a change of the selection only),
+ * the targets it holds in the ledger, the limits of their size, the split of a stack of operations
+ * it moves the rows by, the mark of the chunks whose fills stand for their positions, and the work
+ * of a frame of a drag
+ */
+
+import type { Map as MapLibreMap } from 'maplibre-gl';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createDrawOnEngine } from '../../api/impl/create-draw.js';
+import { createEngine } from '../../api/impl/engine.js';
+import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
+import type { Draw } from '../../index.js';
+import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
+import type { TransformOperation } from '../../shared/types/model.js';
+import { createStore } from '../../store/index.js';
+import {
+  createCountingGL,
+  createDrawingMapStub,
+  expectNotProportional,
+  gridPoints,
+  renderInput,
+  WORK_SCENES,
+} from '../../test-utils.js';
+import { RowsDraft } from '../layer/rows-draft.js';
+import { ROWS_KIND, type RowsKind, RowsPalette } from '../renderers/rows/rows-format.js';
+import { stackParts } from '../sketch/drawn-inverse.js';
+import { EXTENT_ROWS_PER_LINE } from './extent-targets.js';
+
+/** The ID of the sketch of the select mode that moves the features (it holds set 1) */
+const MOVE = `${DRAW_PROPERTY_PREFIX}move`;
+
+/** An instance over a Store of its own on a map stub that draws on a counting GL */
+function instanceOf(parameters?: Readonly<Record<string, unknown>>) {
+  const gl = createCountingGL({ parameters });
+  const map = createDrawingMapStub(gl.gl);
+  const options = { store: createStore() };
+  checkDrawOptions(options);
+  const engine = createEngine(
+    map.map as MapLibreMap,
+    toEngineOptions(options, () => false),
+    {
+      deferDefaultMode: true,
+    },
+  );
+  const draw = createDrawOnEngine(engine, options);
+  engine.enterDefaultMode();
+  instances.push(draw);
+  return { gl, map, engine, draw };
+}
+
+type Instance = ReturnType<typeof instanceOf>;
+
+const instances: Draw[] = [];
+
+afterEach(() => {
+  for (const draw of instances.splice(0)) draw.destroy();
+});
+
+/** Draws frames until the drawing has no work left */
+function settle(instance: Instance): void {
+  for (let frame = 0; frame < 60; frame++) {
+    instance.map.render();
+    if (!instance.draw.hasPendingWork()) return;
+  }
+  throw new Error('the drawing still has work after 60 frames');
+}
+
+/** `count` points of the grid, created and selected, the drawing settled */
+function selectedPoints(instance: Instance, count: number): string[] {
+  const ids = (instance.draw.features.createMany(gridPoints(count)) ?? []).map((f) => f.id);
+  instance.draw.selection.set('feature', ids);
+  settle(instance);
+  return ids;
+}
+
+function extentsOf(instance: Instance) {
+  const extents = instance.engine.customLayer.getRowExtents();
+  if (!extents) throw new Error('the instance draws no rows');
+  return extents;
+}
+
+/** The runs of the edge pass so far */
+function runs(instance: Instance): number {
+  return extentsOf(instance).passRuns.edge;
+}
+
+/** The bytes the ledger holds under `motionExtents` */
+function extentBytes(instance: Instance): number {
+  return instance.engine.customLayer.getGpuLedger().snapshot().byPart.motionExtents ?? 0;
+}
+
+/** The bytes of the target of a group of `rows` rows */
+function targetBytes(rows: number): number {
+  return Math.ceil(rows / EXTENT_ROWS_PER_LINE) * EXTENT_ROWS_PER_LINE * 16;
+}
+
+/** Moves features with the sketch of the select mode */
+function move(instance: Instance, ids: string[], to: [number, number]): void {
+  instance.engine.sketches.put({
+    id: MOVE,
+    edit: { kind: 'transform', target: ids, operation: { kind: 'translate', from: [0, 0], to } },
+  });
+}
+
+/** Points the camera of the map stub at a center and a zoom from now on */
+function camera(instance: Instance, center: [number, number], zoom: number): void {
+  Object.assign(instance.map.map as object, {
+    getCenter: () => ({ lng: center[0], lat: center[1] }),
+    getZoom: () => zoom,
+  });
+}
+
+/** The runs of the edge pass in one frame */
+function runsOfFrame(instance: Instance): number {
+  const before = runs(instance);
+  instance.map.render();
+  return runs(instance) - before;
+}
+
+describe('the edge pass runs once a frame', () => {
+  it('in prerender, and not again in the render of the same frame', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    for (const x of [0.1, 0.2, 0.3]) {
+      move(instance, ids, [x, 0]);
+      expect(runsOfFrame(instance), `the runs of the frame moved to ${x}`).toBe(1);
+    }
+    // A change between prerender and render waits for the next frame, which is asked for
+    const layer = instance.engine.customLayer;
+    const repaint = (
+      instance.map.map as unknown as { triggerRepaint: { mock: { calls: unknown[] } } }
+    ).triggerRepaint;
+    const before = runs(instance);
+    const asked = repaint.mock.calls.length;
+    layer.prerender?.(instance.gl.gl, renderInput());
+    move(instance, ids, [0.4, 0]);
+    layer.render(instance.gl.gl, renderInput());
+    expect(runs(instance) - before).toBe(0);
+    expect(repaint.mock.calls.length).toBeGreaterThan(asked);
+    expect(runsOfFrame(instance)).toBe(1);
+  });
+
+  it('at the start of the first render of a frame prerender did not come before', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    const layer = instance.engine.customLayer;
+    for (const x of [0.1, 0.2]) {
+      move(instance, ids, [x, 0]);
+      const before = runs(instance);
+      layer.render(instance.gl.gl, renderInput());
+      expect(runs(instance) - before, `the runs of the frame moved to ${x}`).toBe(1);
+    }
+    // A frame without a change: no run
+    const before = runs(instance);
+    layer.render(instance.gl.gl, renderInput());
+    expect(runs(instance) - before).toBe(0);
+  });
+});
+
+describe('the edge pass runs on what changes the extents', () => {
+  it('runs when the operation of the set changes, and not while it holds still', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    move(instance, ids, [0.1, 0]);
+    expect(runsOfFrame(instance)).toBe(1);
+    expect(runsOfFrame(instance)).toBe(0);
+    expect(extentsOf(instance).passDraws.edge).toBeGreaterThan(0);
+  });
+
+  it('runs when the rows of the set change', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    move(instance, ids.slice(0, 100), [0.1, 0]);
+    let total = 0;
+    for (let frame = 0; frame < 3; frame++) total += runsOfFrame(instance);
+    expect(total).toBeGreaterThan(0);
+    expect(runsOfFrame(instance)).toBe(0);
+  });
+
+  it('runs when a chunk of rows moved is made again', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    const before = runs(instance);
+    // A feature added to the layer: its chunk is packed again
+    instance.draw.features.createMany(gridPoints(1));
+    settle(instance);
+    expect(runs(instance)).toBeGreaterThan(before);
+    expect(runsOfFrame(instance)).toBe(0);
+  });
+
+  it('runs when a row moved is hidden', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    const before = runs(instance);
+    instance.draw.hidden.add(ids[0] as string);
+    settle(instance);
+    expect(runs(instance)).toBeGreaterThan(before);
+    expect(runsOfFrame(instance)).toBe(0);
+  });
+
+  it('runs once when A is to move to the center of the camera, and not on a pan or a zoom', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    expect(extentsOf(instance).anchor).toEqual([0, 0]);
+    // A pan and a zoom within the step: the step at 10 degrees from A is 8e-5 degrees, a quarter
+    // of a pixel at zoom 10 is 1.7e-4 degrees
+    camera(instance, [10, 0], 10);
+    expect(runsOfFrame(instance)).toBe(0);
+    camera(instance, [10, 0], 8);
+    expect(runsOfFrame(instance)).toBe(0);
+    // At zoom 14 a quarter of a pixel is 1.1e-5 degrees: A moves, once
+    camera(instance, [10, 0], 14);
+    expect(runsOfFrame(instance)).toBe(1);
+    expect(extentsOf(instance).anchor).toEqual([10, 0]);
+    expect(runsOfFrame(instance)).toBe(0);
+  });
+
+  it('does not run on a change of the selection only', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    const before = runs(instance);
+    instance.draw.selection.set('feature', ids.slice(0, 50));
+    settle(instance);
+    expect(runs(instance)).toBe(before);
+  });
+
+  it('takes a chunk made inside a render in the next frame, without another change', () => {
+    const instance = instanceOf();
+    const ids = selectedPoints(instance, 200);
+    // Points far out of the view, selected with the others: no chunk is made for them
+    instance.draw.layers.create({ id: 'far', name: 'far' });
+    const far = (
+      instance.draw.features.createMany(
+        gridPoints(16).map((point) => ({
+          ...point,
+          layerId: 'far',
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [point.geometry.coordinates[0] + 40, point.geometry.coordinates[1]] as [
+              number,
+              number,
+            ],
+          },
+        })),
+      ) ?? []
+    ).map((f) => f.id);
+    Object.assign(instance.map.map as object, {
+      getBounds: () => ({
+        getWest: () => -2,
+        getEast: () => 2,
+        getSouth: () => -2,
+        getNorth: () => 2,
+        getSouthWest: () => ({ lng: -2, lat: -2 }),
+        getNorthEast: () => ({ lng: 2, lat: 2 }),
+      }),
+    });
+    instance.draw.selection.set('feature', [...ids, ...far]);
+    settle(instance);
+    const groupsBefore = extentBytes(instance);
+    // The set moves the far points into the view: their chunk is made in the render of the frame
+    instance.engine.sketches.put({
+      id: MOVE,
+      edit: {
+        kind: 'transform',
+        target: [...ids, ...far],
+        operation: { kind: 'translate', from: [40, 0], to: [0, 0] },
+      },
+    });
+    settle(instance);
+    expect(extentBytes(instance)).toBeGreaterThan(groupsBefore);
+    const draws = extentsOf(instance).passDraws.edge;
+    expect(runsOfFrame(instance)).toBe(0);
+    expect(extentsOf(instance).passDraws.edge).toBe(draws);
+  });
+});
+
+describe('the targets of the extents in the ledger', () => {
+  it('hold a texel of 4 bytes for each side of each row while a sketch moves rows selected', () => {
+    const instance = instanceOf();
+    const before = extentBytes(instance);
+    const ids = selectedPoints(instance, 200);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    expect(extentBytes(instance)).toBe(before + targetBytes(200));
+    instance.engine.sketches.remove(MOVE);
+    settle(instance);
+    expect(extentBytes(instance)).toBe(before);
+  });
+
+  it('are not made for a sketch that moves no row selected or framed in a color', () => {
+    const instance = instanceOf();
+    const ids = (instance.draw.features.createMany(gridPoints(200)) ?? []).map((f) => f.id);
+    settle(instance);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    expect(extentBytes(instance)).toBe(0);
+    expect(extentsOf(instance).passDraws.edge).toBe(0);
+  });
+
+  it('are not made for a group past the lines a viewport lets a target have', () => {
+    // One line of a viewport: a group of up to 128 rows fits, one of 200 does not
+    const small = instanceOf({ MAX_VIEWPORT_DIMS: Int32Array.of(4096, 1) });
+    move(small, selectedPoints(small, 100), [0.1, 0]);
+    settle(small);
+    expect(extentBytes(small)).toBe(targetBytes(100));
+    const large = instanceOf({ MAX_VIEWPORT_DIMS: Int32Array.of(4096, 1) });
+    move(large, selectedPoints(large, 200), [0.1, 0]);
+    settle(large);
+    expect(extentBytes(large)).toBe(0);
+  });
+
+  it('are not made when the width of a target does not fit a texture', () => {
+    const instance = instanceOf({ MAX_TEXTURE_SIZE: 256 });
+    move(instance, selectedPoints(instance, 100), [0.1, 0]);
+    settle(instance);
+    expect(extentBytes(instance)).toBe(0);
+  });
+});
+
+describe('the split of a stack of operations', () => {
+  const translate: TransformOperation = { kind: 'translate', from: [0, 0], to: [1, 0] };
+  const scale: TransformOperation = {
+    kind: 'scale',
+    center: [0, 0],
+    factors: [2, 2],
+    sizeFactor: 2,
+  } as unknown as TransformOperation;
+  const rotate: TransformOperation = {
+    kind: 'rotate',
+    center: [0, 0],
+    angle: 30,
+  } as unknown as TransformOperation;
+
+  it('takes a stack that does not turn whole as the part before', () => {
+    const stack = [scale, translate];
+    expect(stackParts(stack)).toEqual({ before: stack, after: [], turns: false });
+  });
+
+  it('takes what follows the last scaling of a stack that turns as the part after', () => {
+    const stack = [translate, scale, rotate, translate];
+    expect(stackParts(stack)).toEqual({
+      before: [translate, scale],
+      after: [rotate, translate],
+      turns: true,
+    });
+  });
+});
+
+describe('the mark of the chunks whose fills stand for their positions', () => {
+  /** Packs the instances of rows of kinds, one row after another */
+  function finished(rows: ReadonlyArray<readonly number[]>): boolean {
+    const draft = new RowsDraft(rows.length, 0);
+    rows.forEach((kinds, row) => {
+      for (const kind of kinds) draft.instance(kind as RowsKind, row, 0, 0, 0, 0);
+    });
+    return draft.finish([0, 0], new RowsPalette()).fillsWithoutOutline === true;
+  }
+
+  it('is set by a row with fills and no outline', () => {
+    expect(finished([[ROWS_KIND.fill, ROWS_KIND.fill]])).toBe(true);
+    expect(finished([[ROWS_KIND.fill, ROWS_KIND.outline], [ROWS_KIND.point]])).toBe(false);
+    expect(finished([[ROWS_KIND.fill, ROWS_KIND.dashedOutline], [ROWS_KIND.fill]])).toBe(true);
+  });
+});
+
+describe(WORK_SCENES.dragFrame, () => {
+  /** The calls to the GL of the run of the edge pass in a frame of a drag of a layer selected */
+  function passCalls(size: number): number {
+    const instance = instanceOf();
+    const ids = (instance.draw.features.createMany(gridPoints(size)) ?? []).map((f) => f.id);
+    instance.draw.selection.set('layer', [instance.draw.layers.list()[0]?.id as string]);
+    settle(instance);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    move(instance, ids, [0.2, 0]);
+    const extents = extentsOf(instance);
+    const run = extents.run.bind(extents);
+    let calls = 0;
+    extents.run = (...args) => {
+      const before = instance.gl.total();
+      const ran = run(...args);
+      calls += instance.gl.total() - before;
+      return ran;
+    };
+    instance.map.render();
+    return calls;
+  }
+
+  it('makes about as many calls to the GL at 1,000 and 10,000 features', () => {
+    const comparison = expectNotProportional(passCalls, 'the calls of the edge pass');
+    if (process.env.RECORD_WORK) process.stdout.write(`${JSON.stringify(comparison)}\n`);
+  });
+});

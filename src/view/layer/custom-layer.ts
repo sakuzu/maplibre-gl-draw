@@ -1085,6 +1085,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     hasPendingWork(): boolean {
       if (drape.hasPendingWork) return true;
       if (engine.tableRetained?.hasPendingWork) return true;
+      // The extents of the rows moved wait for the next frame to be written
+      if (engine.rowExtents && extentsStale()) return true;
       if (datasets?.hasPendingWork()) return true;
       for (const renderer of dynamicOverlayRenderers) {
         if (renderer.hasPendingWork?.()) return true;
