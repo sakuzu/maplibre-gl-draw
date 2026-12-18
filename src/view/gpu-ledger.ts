@@ -60,6 +60,7 @@ const ROW_PARTS: ReadonlySet<string> = new Set([
   'rows',
   'rowState',
   'frames',
+  'motionExtents',
 ]);
 
 /**

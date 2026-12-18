@@ -29,6 +29,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { browserTimeout } from '../../test-utils.js';
+import { ExtentCompactor } from '../motion-extents/extent-readback.js';
 import { AnchoredOutlineRenderer } from '../renderers/anchored-outline.js';
 import { SDFLineRenderer } from '../renderers/line/sdf-line.js';
 import { PointInstanceRenderer } from '../renderers/point/point-instance.js';
@@ -200,6 +201,9 @@ function recordPrograms(shaderData: ShaderData): RecordedProgram[] {
   withLabel('BulkFramesRenderer', () => {
     expect(new BulkFramesRenderer(gl).ensureProgram(shaderData)).toBe(true);
   });
+  withLabel('ExtentCompactor', () => {
+    expect(new ExtentCompactor(gl).ensureProgram()).toBe(true);
+  });
 
   return programs;
 }
@@ -349,18 +353,18 @@ describe('shader programs on a real WebGL2', () => {
         () => file,
       ),
     );
-    // 12 renderers with one program each and the drape of a quad with two (image and paper);
-    // the image and the paper share one call site
-    expect(sites).toHaveLength(13);
+    // 13 renderers and passes with one program each and the drape of a quad with two (image and
+    // paper); the image and the paper share one call site
+    expect(sites).toHaveLength(14);
     const programs = recordPrograms(preludes[0]);
-    expect(programs).toHaveLength(14);
+    expect(programs).toHaveLength(15);
   });
 
   it(
     'compiles and links every program with the Mercator and the globe prelude',
     async () => {
       const programs = preludes.flatMap((prelude) => recordPrograms(prelude));
-      expect(programs.length).toBe(28);
+      expect(programs.length).toBe(30);
       const failures = (await compileOnPage(page, programs)).filter((result) => !result.ok);
       expect(failures).toEqual([]);
     },
