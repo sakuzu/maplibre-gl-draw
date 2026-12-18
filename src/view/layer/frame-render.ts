@@ -35,14 +35,18 @@ import type { ManySelection } from '../ui/bulk-selection.js';
 import type { SelectionDocument } from '../ui/helper.js';
 import { selectionDragOf } from '../ui/selection-drag.js';
 import type { SelectionScope } from '../ui/selection-scope.js';
-import { computeBoundingBox, hasZeroArea } from '../ui/selection-ui/index.js';
+import {
+  type BoundingBoxCoords,
+  computeBoundingBox,
+  hasZeroArea,
+} from '../ui/selection-ui/index.js';
 import {
   renderFollowedVertices,
   renderGlobalAuxiliaryHandles,
   renderManySelectionUI,
   renderSelectionUI,
 } from '../ui/selection-ui-drawer.js';
-import type { SetBoxes } from '../ui/set-boxes.js';
+import type { SetBox, SetBoxes } from '../ui/set-boxes.js';
 import type { SetColors } from '../ui/set-colors.js';
 import { featureInRanges } from '../viewport.js';
 import type { DrapePlanner } from './drape-planner.js';
@@ -302,6 +306,8 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   const sets = setFramesOf(deps, f, many);
   // The boxes of the sets, read once a frame and drawn on each copy over the frames
   const boxes = deps.setBoxes?.drawn() ?? [];
+  // The extents of the rows moved are written about the copy of the world nearest these boxes
+  deps.rowExtents?.noteMovedLongitude(movedLongitudeOf(many?.selection.bbox ?? null, boxes));
   const boxStyle = boxes.length > 0 ? highlightBoxStyle(r.selectionUIRenderer.config) : null;
   let oneAtATime = sets?.oneAtATime.length ?? 0;
   const selectionLocked = !selectionDragOf(
@@ -493,6 +499,25 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // The entry point of the quads lasts only for this frame (it is always removed so that it is
   // not read from outside the rendering)
   if (f.quadDrapeFrame) setQuadDrapeFrame(terrainContext, null);
+}
+
+/**
+ * The longitude of the middle of the newest box around the rows moved a frame holds: the box of a
+ * selection of many features as estimated (moved by the sets), or else the boxes of the sets framed
+ * in a color (null for none)
+ */
+function movedLongitudeOf(
+  selection: BoundingBoxCoords | null,
+  boxes: readonly SetBox[],
+): number | null {
+  if (selection) return selection.center[0];
+  let west = Number.POSITIVE_INFINITY;
+  let east = Number.NEGATIVE_INFINITY;
+  for (const { box } of boxes) {
+    west = Math.min(west, box[0]);
+    east = Math.max(east, box[2]);
+  }
+  return west <= east ? (west + east) / 2 : null;
 }
 
 /** The reading of a selection of many features, and what its rows are drawn with */

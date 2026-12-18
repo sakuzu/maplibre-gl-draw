@@ -75,6 +75,7 @@ import {
   EXTENT_TARGET_WIDTH,
   type ExtentPassCounts,
   MOTION_EXTENTS_PART,
+  nearestCopyLongitude,
   RowExtentTargets,
 } from './extent-targets.js';
 
@@ -172,12 +173,14 @@ void main() {
     }
     vec2 d = rowMotionOffset(g_motion_state, rowsTexel(coord)) + u_extent_origin * g_origin_shift_on;
     float value = side == 0 ? -d.x : (side == 1 ? d.x : (side == 2 ? -d.y : d.y));
+    // A position too far from A along the longitude marks its row on every side (the far mark)
+    float depth = abs(d.x) > EXTENT_FAR_DEGREES ? EXTENT_FAR_DEPTH : extentDepth(value);
     float column = float(side * ${EXTENT_ROWS_PER_LINE} + (row & ${EXTENT_ROWS_PER_LINE - 1}));
     float line = float(row >> ${widthShift(EXTENT_ROWS_PER_LINE)});
     gl_Position = vec4(
         (column + 0.5) * ${2 / EXTENT_TARGET_WIDTH} - 1.0,
         (line + 0.5) / u_extent_lines * 2.0 - 1.0,
-        2.0 * extentDepth(value) - 1.0,
+        2.0 * depth - 1.0,
         1.0
     );
 }`;
@@ -450,8 +453,17 @@ export class RowExtents {
   readonly passRuns: ExtentPassCounts = { edge: 0, gather: 0, compact: 0 };
   /** The draws of each pass so far */
   readonly passDraws: ExtentPassCounts = { edge: 0, gather: 0, compact: 0 };
-  /** A, the center of the camera when the pass ran last (null while it did not run for a sketch) */
+  /**
+   * A, the center of the camera when the pass ran last, its longitude on the copy of the world
+   * nearest the rows moved (null while it did not run for a sketch)
+   */
   anchor: [number, number] | null = null;
+  /**
+   * The longitude of the middle of the newest box the frames hold around the rows moved (the box of
+   * the selection, or of the sets framed in a color; null for none): A is put on the copy of the
+   * center of the camera nearest it
+   */
+  private movedLongitude: number | null = null;
   private readonly targets: RowExtentTargets;
   private readonly pass: RowExtentPass;
   private readonly values = new MotionUniformValues();
@@ -505,14 +517,33 @@ export class RowExtents {
     return { packed, motions, states: motion.extentStates, chunks, versions };
   }
 
+  /**
+   * Notes the newest box around the rows moved, by the longitude of its middle (null for none), for
+   * the copy of the world A is put on from the next run
+   */
+  noteMovedLongitude(longitude: number | null): void {
+    this.movedLongitude = longitude;
+  }
+
+  /** K, its longitude on the copy of the world nearest the rows moved */
+  private centerOf(view: ExtentView): [number, number] {
+    return [nearestCopyLongitude(view.center[0], this.movedLongitude), view.center[1]];
+  }
+
+  /** Whether A is to move to the center of the camera (on the copy nearest the rows moved) */
+  private anchorMovesFor(view: ExtentView): boolean {
+    return (
+      this.anchor !== null &&
+      anchorMoves(this.anchor, this.centerOf(view), view.zoom, view.pixelRatio)
+    );
+  }
+
   /** Whether the pass is to run for what it reads now and the view */
   stale(motion: TableMotion, view: ExtentView): boolean {
     const key = this.keyOf(motion);
     if (!key) return this.last !== null || this.targets.size > 0;
     if (!this.last || !sameKey(key, this.last)) return true;
-    return (
-      this.anchor !== null && anchorMoves(this.anchor, view.center, view.zoom, view.pixelRatio)
-    );
+    return this.anchorMovesFor(view);
   }
 
   /**
@@ -527,11 +558,10 @@ export class RowExtents {
       this.release();
       return false;
     }
-    const moves =
-      this.anchor !== null && anchorMoves(this.anchor, view.center, view.zoom, view.pixelRatio);
+    const moves = this.anchorMovesFor(view);
     if (this.last && sameKey(key, this.last) && !moves) return false;
     this.last = key;
-    const anchor: [number, number] = [view.center[0], view.center[1]];
+    const anchor = this.centerOf(view);
     this.anchor = anchor;
     this.passRuns.edge++;
     const values = this.values;

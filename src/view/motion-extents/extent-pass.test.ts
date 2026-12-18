@@ -20,6 +20,7 @@ import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
 import type { Draw } from '../../index.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { TransformOperation } from '../../shared/types/model.js';
+import { FEATURES_KEPT } from '../../store/document-access.js';
 import { createStore } from '../../store/index.js';
 import {
   createCountingGL,
@@ -380,6 +381,40 @@ describe('the edge pass runs on what changes the extents', () => {
     camera(instance, [10, 0], 14);
     expect(runsOfFrame(instance)).toBe(1);
     expect(extentsOf(instance).anchor).toEqual([10, 0]);
+    expect(runsOfFrame(instance)).toBe(0);
+  });
+
+  it('puts A on the copy of the center of the camera nearest the rows moved', () => {
+    const instance = instanceOf();
+    // Points just west of the antimeridian (178 to 180 degrees), more than a few (their frames are
+    // drawn from their rows, around the box of the selection), selected and moved
+    const ids = (
+      instance.draw.features.createMany(
+        gridPoints(FEATURES_KEPT + 1).map((point) => ({
+          ...point,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [point.geometry.coordinates[0] + 179, point.geometry.coordinates[1]] as [
+              number,
+              number,
+            ],
+          },
+        })),
+      ) ?? []
+    ).map((f) => f.id);
+    instance.draw.selection.set('feature', ids);
+    settle(instance);
+    move(instance, ids, [0.1, 0]);
+    // The camera just east of the antimeridian: maplibre gives its longitude wrapped
+    camera(instance, [-179.5, 0], 14);
+    settle(instance);
+    const anchor = extentsOf(instance).anchor;
+    expect(anchor?.[0]).toBeCloseTo(180.5, 9);
+    expect(anchor?.[1]).toBe(0);
+    // Held still: A is where the camera is on that copy, and the pass does not run again
+    expect(runsOfFrame(instance)).toBe(0);
+    // The camera moves to the copy of the rows: A stays, the center being the same place
+    camera(instance, [180.5, 0], 14);
     expect(runsOfFrame(instance)).toBe(0);
   });
 

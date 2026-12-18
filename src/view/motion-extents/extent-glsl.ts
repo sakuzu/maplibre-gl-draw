@@ -11,11 +11,14 @@
  * (exp(y) − exp(−y)) / 2, and y + y³ / 6 for |y| below 1e-3. The shaders that read the extents
  * work in offsets from A (degrees), as the extents are held.
  *
- * A row whose texels were not written (they are 0: a value written is never 0) is a row without
- * extents, told by `extentRowRead`; its box is then made elsewhere (from the box of its instance).
+ * A row whose texels were not written (they are 0: a value written is never 0), and a row written
+ * as the far mark (1, above every value mapped), is a row without extents, told by
+ * `extentRowRead`; its box is then made elsewhere (from the box of its instance).
  */
 
 import {
+  EXTENT_FAR_DEGREES,
+  EXTENT_FAR_DEPTH,
   EXTENT_INVERSE_EPSILON,
   EXTENT_LIMIT_DEGREES,
   EXTENT_ROWS_PER_LINE,
@@ -39,6 +42,9 @@ export const EXTENT_MAP_GLSL = `
 const float EXTENT_INVERSE_EPSILON = ${glslFloat(EXTENT_INVERSE_EPSILON)};
 const float EXTENT_LIMIT = ${glslFloat(EXTENT_LIMIT_DEGREES)};
 const float EXTENT_SCALE = ${glslFloat(EXTENT_SCALE)};
+// The far mark, and how far from A along the longitude a position is written as it (degrees)
+const float EXTENT_FAR_DEPTH = ${glslFloat(EXTENT_FAR_DEPTH)};
+const float EXTENT_FAR_DEGREES = ${glslFloat(EXTENT_FAR_DEGREES)};
 
 // asinh, by its series near 0, and from |x| elsewhere (a large negative x keeps its digits)
 float extentAsinh(float x) {
@@ -82,11 +88,11 @@ float extentTexel(highp sampler2D target, int row, int side) {
     return texelFetch(target, texel, 0).r;
 }
 
-// Reads the extents of a row into box; false for a row without extents (its texels are 0), whose
-// box is left as it was
+// Reads the extents of a row into box; false for a row without extents (its texels are 0, or the
+// far mark), whose box is left as it was
 bool extentRowRead(highp sampler2D target, int row, inout vec4 box) {
     float west = extentTexel(target, row, ${EXTENT_SIDE.west});
-    if (west == 0.0) return false;
+    if (west == 0.0 || west >= EXTENT_FAR_DEPTH) return false;
     box = vec4(
         -extentDegrees(west),
         -extentDegrees(extentTexel(target, row, ${EXTENT_SIDE.south})),

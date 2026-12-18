@@ -10,14 +10,19 @@
  * - Every offset within ±720 degrees, and an offset past them clamped, is held as a value above 0
  *   (a texel left at 0 is one not written)
  * - The mapping increases with the offset, so the largest value is the largest offset
+ * - A's longitude is the copy of the center of the camera, by whole turns of 360 degrees, nearest
+ *   the rows moved; the far mark is above every value mapped, and is read as no extents, as 0 is
  */
 
 import { describe, expect, it } from 'vitest';
 import {
+  EXTENT_FAR_DEPTH,
   EXTENT_LIMIT_DEGREES,
   extentDegreesOf,
   extentDepthOf,
+  extentMissing,
   extentStepDegrees,
+  nearestCopyLongitude,
 } from './extent-targets.js';
 
 /** The offsets from A the design names, and their negatives */
@@ -85,5 +90,40 @@ describe('the mapping of the extents', () => {
       last = depth;
     }
     expect(extentDepthOf(0)).toBe(0.5);
+  });
+});
+
+describe('the copy of the world A is put on', () => {
+  it('is the center of the camera when the rows moved are on its copy, or there are none', () => {
+    expect(nearestCopyLongitude(139.7, 139.8)).toBe(139.7);
+    expect(nearestCopyLongitude(139.7, -40)).toBe(139.7);
+    expect(nearestCopyLongitude(139.7, null)).toBe(139.7);
+    expect(nearestCopyLongitude(139.7, Number.NaN)).toBe(139.7);
+  });
+
+  it('turns the center by 360 degrees to the rows across the antimeridian', () => {
+    // The camera just east of the antimeridian, the rows just west of it
+    expect(nearestCopyLongitude(-179.9999, 179.9999)).toBeCloseTo(180.0001, 9);
+    // The camera just west of it, the rows just east of it
+    expect(nearestCopyLongitude(179.9999, -179.9999)).toBeCloseTo(-180.0001, 9);
+    // Rows moved by whole worlds
+    expect(nearestCopyLongitude(10, 10 + 720.4)).toBe(730);
+    expect(nearestCopyLongitude(10, 10 - 1_080 + 100)).toBe(-1_070);
+  });
+
+  it('stays when the rows are on both sides of the antimeridian (their middle near 0)', () => {
+    expect(nearestCopyLongitude(-179.99995, 0)).toBe(-179.99995);
+    expect(nearestCopyLongitude(179.99995, 0)).toBe(179.99995);
+  });
+});
+
+describe('the far mark', () => {
+  it('is above every value mapped, and is read as no extents, as a texel of 0 is', () => {
+    expect(EXTENT_FAR_DEPTH).toBeGreaterThan(extentDepthOf(EXTENT_LIMIT_DEGREES));
+    expect(Math.fround(extentDepthOf(EXTENT_LIMIT_DEGREES))).toBeLessThan(EXTENT_FAR_DEPTH);
+    expect(extentMissing(EXTENT_FAR_DEPTH)).toBe(true);
+    expect(extentMissing(0)).toBe(true);
+    expect(extentMissing(Math.fround(extentDepthOf(EXTENT_LIMIT_DEGREES)))).toBe(false);
+    expect(extentMissing(Math.fround(extentDepthOf(-EXTENT_LIMIT_DEGREES)))).toBe(false);
   });
 });

@@ -26,10 +26,12 @@ import { createDraw } from '../index.js';
 import { createOrderKeyBetween, createStore, type Store } from '../store/index.js';
 import { prepareTable } from '../table/index.js';
 import {
+  EXTENT_FAR_DEPTH,
   EXTENT_ROWS_PER_LINE,
   EXTENT_SIDE,
   EXTENT_TARGET_WIDTH,
   extentDegreesOf,
+  extentMissing,
 } from '../view/motion-extents/extent-targets.js';
 import { DemAtlas } from '../view/terrain/dem-atlas.js';
 import {
@@ -90,7 +92,8 @@ type ExtentBox = [number, number, number, number];
 
 /**
  * The extents of the rows of a layer moved by the sketches as the GPU holds them now (a row of a
- * group with a target: its box, or null for a texel not written), A, and the counts of the passes
+ * group with a target: its box, or null for a row without extents, a texel not written or the far
+ * mark), the rows written as the far mark, A, and the counts of the passes
  */
 function readMotionExtents(engine: Engine, layerId: string) {
   const extents = engine.customLayer.getRowExtents();
@@ -99,33 +102,43 @@ function readMotionExtents(engine: Engine, layerId: string) {
   const reader = table.rowsRead;
   const anchor = extents.anchor;
   const rows: Record<string, ExtentBox | null> = {};
+  const far: string[] = [];
   for (const { group, rows: count, values } of extents.readTargets(layerId)) {
     for (let row = 0; row < count; row++) {
       const id = reader.idOf(reader.refOf(group, row));
       if (id === undefined) continue;
       rows[id] = values && anchor ? extentBoxOf(values, row, anchor) : null;
+      if (values && values[extentTexelOf(row, EXTENT_SIDE.west)] === EXTENT_FAR_DEPTH) far.push(id);
     }
   }
   return {
     anchor: anchor ? [anchor[0], anchor[1]] : null,
     rows,
+    far,
     aggregates: null,
     passRuns: { ...extents.passRuns },
     passDraws: { ...extents.passDraws },
   };
 }
 
-/** The box of a row from the texels of its target (null for a row not written) */
+/** The place of the texel of a side of a row in the values of its target, line by line */
+function extentTexelOf(row: number, side: number): number {
+  const line = Math.floor(row / EXTENT_ROWS_PER_LINE) * EXTENT_TARGET_WIDTH;
+  return line + side * EXTENT_ROWS_PER_LINE + (row % EXTENT_ROWS_PER_LINE);
+}
+
+/**
+ * The box of a row from the texels of its target (null for a row without extents: not written, or
+ * written as the far mark)
+ */
 function extentBoxOf(
   values: Float32Array,
   row: number,
   anchor: readonly [number, number],
 ): ExtentBox | null {
-  const line = Math.floor(row / EXTENT_ROWS_PER_LINE) * EXTENT_TARGET_WIDTH;
-  const at = (side: number) =>
-    values[line + side * EXTENT_ROWS_PER_LINE + (row % EXTENT_ROWS_PER_LINE)];
+  const at = (side: number) => values[extentTexelOf(row, side)] as number;
   const west = at(EXTENT_SIDE.west);
-  if (!west) return null;
+  if (extentMissing(west)) return null;
   return [
     anchor[0] - extentDegreesOf(west),
     anchor[1] - extentDegreesOf(at(EXTENT_SIDE.south)),

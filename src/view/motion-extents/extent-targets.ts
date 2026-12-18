@@ -16,6 +16,13 @@
  * four sides are each the largest. d is clamped to ±720 degrees before it is mapped, so a value
  * written is no less than f(-720) (about 0.009): a texel left at 0 was not written.
  *
+ * A's longitude is the copy of the longitude of the center of the camera, by a whole number of
+ * turns of 360 degrees, nearest the rows moved (`nearestCopyLongitude`): maplibre wraps the center
+ * into [-180, 180], and rows written just west of the antimeridian seen from just east of it are
+ * 360 degrees from the center. A position more than 180 degrees from A along the longitude is
+ * written as 1 on the four sides of its row (the far mark, `EXTENT_FAR_DEPTH`): it would be held
+ * too coarsely, and its row is read as a row without extents, as a texel of 0 is.
+ *
  * The step of the mapping D degrees from A is about 8e-6 × D degrees (the step of float32 near
  * 0.5 and the error the GLSL `log` and `exp` are allowed, `extentStepDegrees`). The GLSL of the
  * mapping is in `extent-glsl.ts`; it is the same as here but for the precision.
@@ -87,6 +94,45 @@ export const EXTENT_INVERSE_EPSILON = 1e7;
  * @internal
  */
 export const EXTENT_LIMIT_DEGREES = 720;
+
+/**
+ * The far mark: the value the four sides of a row are written as when a position of it is more
+ * than `EXTENT_FAR_DEGREES` from A along the longitude (above every value mapped, f(720) being
+ * about 0.991)
+ *
+ * @internal
+ */
+export const EXTENT_FAR_DEPTH = 1;
+
+/**
+ * How far from A along the longitude a position is written as the far mark, in degrees
+ *
+ * @internal
+ */
+export const EXTENT_FAR_DEGREES = 180;
+
+/**
+ * Whether a value read of a side of a row is a row without extents: 0 (not written) or the far
+ * mark
+ *
+ * @internal
+ */
+export function extentMissing(depth: number): boolean {
+  return depth === 0 || depth >= EXTENT_FAR_DEPTH;
+}
+
+/**
+ * The longitude of A: the longitude of the center of the camera K plus the whole number of turns of
+ * 360 degrees that brings it nearest the longitude of the rows moved (K's own when there is none)
+ *
+ * @param center The longitude of K, in degrees (as maplibre gives it, in [-180, 180])
+ * @param moved The longitude of the middle of the newest box around the rows moved (null: none)
+ * @internal
+ */
+export function nearestCopyLongitude(center: number, moved: number | null): number {
+  if (moved === null || !Number.isFinite(moved)) return center;
+  return center + 360 * Math.round((moved - center) / 360);
+}
 
 /** The offset whose mapping is 1, in degrees */
 const EXTENT_SPAN_DEGREES = 1080;
