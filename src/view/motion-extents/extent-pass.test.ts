@@ -8,8 +8,8 @@
  * chunk of rows no sketch moves), the GL state it gives back (the framebuffer the layer goes on
  * drawing into, the depth range and the textures, seen through a GL that keeps them), the
  * targets it holds in the ledger (only for the groups with a row framed), the limits of their size,
- * the chunk whose origin is more than 180 degrees from A (not drawn, and the run when a new origin
- * makes a chunk far or near), the split of a stack of operations
+ * the chunk whose origin is more than 180 degrees from A (not drawn), the run on a chunk built
+ * again about a new origin (near A, or making it far or near), the split of a stack of operations
  * it moves the rows by, the mark of the chunks whose fills stand for their positions, and the work
  * of a frame of a drag
  */
@@ -224,6 +224,31 @@ function trackedGL() {
     return wrapped;
   };
   return { wrap, draws, clears, state };
+}
+
+/** Points the camera at a longitude on the equator, at zoom 18, with a view from west to east */
+function look(instance: Instance, center: number, [west, east]: [number, number]): void {
+  camera(instance, [center, 0], 18);
+  Object.assign(instance.map.map as object, {
+    getBounds: () => ({
+      getWest: () => west,
+      getEast: () => east,
+      getSouth: () => -0.002,
+      getNorth: () => 0.002,
+      getSouthWest: () => ({ lng: west, lat: -0.002 }),
+      getNorthEast: () => ({ lng: east, lat: 0.002 }),
+    }),
+  });
+}
+
+/** The longitude of the origin of the batches of the chunk the edge pass reads now */
+function originOf(instance: Instance): number {
+  let origin = Number.NaN;
+  const table = instance.engine.customLayer.getTableRenderer();
+  table?.motion.forEachExtentChunk(0b10, (_layerId, _group, _framed, chunk) => {
+    origin = chunk.data.origin[0];
+  });
+  return origin;
 }
 
 /** The runs of the edge pass in one frame */
@@ -573,31 +598,6 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     return instance;
   }
 
-  /** Points the camera at a longitude on the equator, at zoom 18, with a view from west to east */
-  function look(instance: Instance, center: number, [west, east]: [number, number]): void {
-    camera(instance, [center, 0], 18);
-    Object.assign(instance.map.map as object, {
-      getBounds: () => ({
-        getWest: () => west,
-        getEast: () => east,
-        getSouth: () => -0.002,
-        getNorth: () => 0.002,
-        getSouthWest: () => ({ lng: west, lat: -0.002 }),
-        getNorthEast: () => ({ lng: east, lat: 0.002 }),
-      }),
-    });
-  }
-
-  /** The longitude of the origin of the batches of the chunk the edge pass reads now */
-  function originOf(instance: Instance): number {
-    let origin = Number.NaN;
-    const table = instance.engine.customLayer.getTableRenderer();
-    table?.motion.forEachExtentChunk(0b10, (_layerId, _group, _framed, chunk) => {
-      origin = chunk.data.origin[0];
-    });
-    return origin;
-  }
-
   /** The draws of a frame into a framebuffer the instance made: points (the pass) and clears */
   function passFrame(instance: Instance, tracked: ReturnType<typeof trackedGL>) {
     tracked.draws.length = 0;
@@ -743,6 +743,58 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     for (let frame = 0; frame < 5; frame++) {
       expect(passFrame(instance, tracked), `frame ${frame}`).toMatchObject({ runs: 0 });
     }
+  });
+});
+
+describe('the edge pass on a chunk built again about a new origin', () => {
+  /**
+   * Points at 0 and at 10 degrees in one layer (one chunk), selected, the camera at 0.001 degrees
+   * at zoom 18 with a view over both: the chunk is built about the middle of its extent (5
+   * degrees), which no origin halves the error of, and moved by the sketch of the select mode
+   */
+  function twoClusters(): Instance {
+    const instance = instanceOf();
+    const ids = (
+      instance.draw.features.createMany(
+        Array.from({ length: 40 }, (_, i) => ({
+          type: 'Point' as const,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [(i % 2 === 0 ? 0 : 10) + (i >> 1) * 1e-6, (i >> 1) * 1e-6] as [
+              number,
+              number,
+            ],
+          },
+        })),
+      ) ?? []
+    ).map((f) => f.id);
+    instance.draw.selection.set('feature', ids);
+    look(instance, 0.001, [-1, 11]);
+    settle(instance);
+    move(instance, ids, [1e-6, 0]);
+    settle(instance);
+    return instance;
+  }
+
+  it('runs once when the view brings a chunk near A to be built about a new origin only', () => {
+    const instance = twoClusters();
+    let chunks = 0;
+    instance.engine.customLayer.getTableRenderer()?.motion.forEachExtentChunk(0b10, () => chunks++);
+    expect(chunks).toBe(1);
+    expect(originOf(instance)).toBeCloseTo(5, 3);
+    expect(extentsOf(instance).anchor?.[0]).toBe(0.001);
+    expect(runsOfFrame(instance)).toBe(0);
+    // The view keeps the points at 0 only, the camera held: the chunk is built again about them,
+    // the same rows, the same A, a new origin
+    look(instance, 0.001, [-0.002, 0.002]);
+    const frames = [runsOfFrame(instance), runsOfFrame(instance)];
+    expect(Math.abs(originOf(instance))).toBeLessThan(0.01);
+    expect(extentsOf(instance).anchor?.[0]).toBe(0.001);
+    expect(frames[0] + frames[1]).toBe(1);
+    for (let frame = 0; frame < 5; frame++) {
+      expect(runsOfFrame(instance), `frame ${frame}`).toBe(0);
+    }
+    expect(instance.draw.hasPendingWork()).toBe(false);
   });
 });
 
