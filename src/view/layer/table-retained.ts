@@ -122,6 +122,7 @@ import {
   chunkClock,
   createChunkBuildBudget,
   invalidateChunk,
+  newRetainedChunkState,
   type RetainedChunkJob,
   type RetainedChunkState,
 } from '../retained/chunk-scheduler.js';
@@ -1319,6 +1320,8 @@ export class TableLayerRenderer {
       return;
     }
     cut.check = null;
+    // What the chunk holds changes when a row is packed again (written in place, or built again)
+    if (check.patches.length > 0) chunk.content++;
     for (let i = 0; i < check.patches.length; i++) {
       const { local, key, draft } = check.patches[i];
       if (rows.patchRows(gpu, local, draft.finish(data.origin, data.palette))) {
@@ -2306,8 +2309,9 @@ export class TableLayerRenderer {
     const layout = rowsStyles.layoutOf(held);
     const kind = layout & 7;
     // Counted as packed into the batches drawn, its byte written with it (`TableWrittenRows.written`);
-    // taken back where the batches drawn keep the row as it was
+    // taken back where the batches drawn keep the row as it was; what the chunk holds may change
     this.stats.rowsPacked++;
+    chunk.content++;
     // The positions only: a point or a solid line that keeps its shape and its style (not on the
     // surface, where a point carries its elevation and a line its longest segment)
     if (
@@ -2379,16 +2383,7 @@ function makeChunk(range: OrderedChunkRange): TableChunk[] {
   // A run of rows the drape paints is drawn by no chunk
   if (range.kind === 'draped') return [];
   if (!range.bounds) return [];
-  const state = {
-    range,
-    bounds: range.bounds,
-    batches: null,
-    job: null,
-    origin: null,
-    jobOrigin: null,
-    viewOrigin: null,
-    stale: false,
-  };
+  const state = { range, ...newRetainedChunkState(range.bounds) };
   return [
     range.kind === 'rows'
       ? ({ type: 'rows', ...state, written: null } as RowsChunkState)

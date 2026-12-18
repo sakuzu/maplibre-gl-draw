@@ -1233,4 +1233,75 @@ describe('the extents of the rows moved across the antimeridian', () => {
       );
     }
   });
+
+  it('of rows on both sides of it in one layer are written once, and the drawing finishes', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // Diamonds on both sides of the antimeridian in one layer, with its points out of the view to
+    // the north and a line around the view, scaled about the center of the camera: their chunk
+    // meets both copies of the world in view, and is built again for each copy at every frame
+    // (its origin is far from the part of the other copy). The rows east of the antimeridian are
+    // not looked at: what they show under the sketch is not of the extents
+    const center: [number, number] = [-179.99995, EDGE_LAT];
+    const scaling: Scaling = { center, eastFactor: 1.5, northFactor: 1.5, sizeFactor: 1.5 };
+    const diamonds = new Map([
+      ...edgeDiamonds('w', [179.99975, EDGE_LAT]),
+      ...edgeDiamonds('e', [-179.99965, EDGE_LAT]),
+    ]);
+    const scene = edgeScene(
+      center,
+      [
+        {
+          id: 'both',
+          diamonds,
+          pads: edgePads(EDGE_PADS, [179.999, 179.9999], false),
+          surround: edgeSurround(center, 0.004, 0.002),
+        },
+      ],
+      scaling,
+    );
+    // The frames are taken once the drawing has no work left: it does not finish while the pass
+    // runs at every frame
+    const sketched = await framesOf(scene, 'sketch');
+    expect(sketched.many).toBe(true);
+    // Held still: the map draws no more frames by itself, and frames drawn run no pass
+    const after = await page.evaluate(async () => {
+      const w = window as unknown as {
+        draw: import('../index.js').Draw;
+        map: import('maplibre-gl').Map;
+        rowExtents: () => { passRuns: { edge: number } } | null;
+      };
+      const frame = (): Promise<void> =>
+        new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      const runs = () => w.rowExtents()?.passRuns.edge ?? 0;
+      let renders = 0;
+      const count = () => {
+        renders++;
+      };
+      w.map.on('render', count);
+      const before = runs();
+      for (let i = 0; i < 10; i++) await frame();
+      const drawnByItself = renders;
+      for (let i = 0; i < 10; i++) {
+        w.map.triggerRepaint();
+        await frame();
+      }
+      w.map.off('render', count);
+      return {
+        before,
+        runs: runs() - before,
+        drawnByItself,
+        drawn: renders - drawnByItself,
+        pending: w.draw.hasPendingWork(),
+      };
+    });
+    if (process.env.RECORD_EXTENTS) {
+      process.stdout.write(`one layer: ${JSON.stringify(after)}\n`);
+    }
+    expect(after.before).toBeGreaterThan(0);
+    expect(after.drawn).toBeGreaterThan(0);
+    expect(after.runs).toBe(0);
+    expect(after.drawnByItself).toBe(0);
+    expect(after.pending).toBe(false);
+  });
 });

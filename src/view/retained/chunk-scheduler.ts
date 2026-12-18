@@ -72,6 +72,30 @@ export interface RetainedChunkState<B> {
   viewOrigin: [number, number] | null;
   /** Whether the batches must be built again although they keep being drawn until then */
   stale: boolean;
+  /**
+   * The generation of what the batches hold: raised when the rows they hold or the values written
+   * for them may change (a build for a change or after a release, a release, a write in place), not
+   * by a build for a new origin only, whose batches hold the same rows at the same places
+   */
+  content: number;
+}
+
+/**
+ * The state of a chunk of an extent before its first build
+ *
+ * @internal
+ */
+export function newRetainedChunkState<B>(bounds: BBox): RetainedChunkState<B> {
+  return {
+    bounds,
+    batches: null,
+    job: null,
+    origin: null,
+    jobOrigin: null,
+    viewOrigin: null,
+    stale: false,
+    content: 0,
+  };
 }
 
 /**
@@ -232,7 +256,10 @@ export function advanceChunkBuild<S extends RetainedChunkState<B>, B>(
         )
       : null;
   if (rebased) state.viewOrigin = rebased;
-  const stale = state.batches !== null && (state.stale || host.isStale(state) || rebased !== null);
+  // Batches that no longer match are marked stale until the new ones are in place, so that a build
+  // for a new origin only is told from one that changes what they hold
+  if (state.batches !== null && host.isStale(state)) state.stale = true;
+  const stale = state.batches !== null && (state.stale || rebased !== null);
 
   const wantsBuild = state.job !== null || !state.batches || stale;
   if (wantsBuild && !settled) pending = true;
@@ -253,6 +280,7 @@ export function advanceChunkBuild<S extends RetainedChunkState<B>, B>(
         const built = job.take();
         state.job = null;
         if (built) {
+          if (!state.batches || state.stale) state.content++;
           // The old batches are discarded only once the new ones are complete (no flicker)
           if (state.batches) host.disposeBatches(state.batches);
           state.batches = built;
@@ -279,7 +307,7 @@ export function advanceChunkBuild<S extends RetainedChunkState<B>, B>(
  *
  * The build in progress is discarded (it was for what changed). With `keepDrawing` the batches
  * keep being drawn until the new ones are built; without it they are released at once and the
- * chunk draws nothing until then.
+ * chunk draws nothing until then. Either way what the chunk holds is to change (`content`).
  *
  * @internal
  */
@@ -288,6 +316,7 @@ export function invalidateChunk<S extends RetainedChunkState<B>, B>(
   host: Pick<ChunkSchedulerHost<S, B>, 'disposeBatches'>,
   keepDrawing: boolean,
 ): void {
+  state.content++;
   if (state.job) {
     state.job.dispose();
     state.job = null;

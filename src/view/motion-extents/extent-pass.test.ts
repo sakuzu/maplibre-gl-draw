@@ -32,6 +32,8 @@ import {
 } from '../../test-utils.js';
 import { RowsDraft } from '../layer/rows-draft.js';
 import { ROWS_KIND, type RowsKind, RowsPalette } from '../renderers/rows/rows-format.js';
+import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
+import { invalidateChunk, type RetainedChunkState } from '../retained/chunk-scheduler.js';
 import { stackParts } from '../sketch/drawn-inverse.js';
 import { EXTENT_ROWS_PER_LINE } from './extent-targets.js';
 
@@ -528,6 +530,106 @@ describe('the edge pass runs on what changes the extents', () => {
     const draws = extentsOf(instance).passDraws.edge;
     expect(runsOfFrame(instance)).toBe(0);
     expect(extentsOf(instance).passDraws.edge).toBe(draws);
+  });
+});
+
+describe('the edge pass on a chunk with rows on both copies of the world in view', () => {
+  /**
+   * Points just west and just east of the antimeridian in one layer (one chunk), selected and moved
+   * by the sketch of the select mode, the camera on the antimeridian at zoom 18: the chunk meets the
+   * view of both copies, each copy finds its origin far (`rebasedRetainedOrigin`) and builds it again
+   * about its own part, two builds in every frame
+   */
+  function acrossTheAntimeridian(): Instance {
+    const instance = instanceOf();
+    const ids = (
+      instance.draw.features.createMany(
+        Array.from({ length: 40 }, (_, i) => ({
+          type: 'Point' as const,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [
+              (i % 2 === 0 ? 179.9999 : -179.9998) + (i >> 1) * 1e-6,
+              (i >> 1) * 1e-6,
+            ] as [number, number],
+          },
+        })),
+      ) ?? []
+    ).map((f) => f.id);
+    instance.draw.selection.set('feature', ids);
+    settle(instance);
+    camera(instance, [-180, 0], 18);
+    Object.assign(instance.map.map as object, {
+      getBounds: () => ({
+        getWest: () => -180.002,
+        getEast: () => -179.998,
+        getSouth: () => -0.002,
+        getNorth: () => 0.002,
+        getSouthWest: () => ({ lng: -180.002, lat: -0.002 }),
+        getNorthEast: () => ({ lng: -179.998, lat: 0.002 }),
+      }),
+    });
+    move(instance, ids, [1e-6, 0]);
+    return instance;
+  }
+
+  /** The chunks built so far */
+  function built(instance: Instance): number {
+    return instance.engine.customLayer.getTableRenderer()?.stats.chunksBuilt ?? 0;
+  }
+
+  /** The state of the chunk the edge pass draws (the one of the layer) */
+  function heldChunk(instance: Instance): RetainedChunkState<RowsChunk> {
+    const table = instance.engine.customLayer.getTableRenderer();
+    let held: { readonly content: number } | null = null;
+    table?.motion.forEachExtentChunk(0b10, (_layerId, _group, _framed, _chunk, _state, of) => {
+      held = of;
+    });
+    if (!held) throw new Error('no chunk of the rows moved');
+    return held as RetainedChunkState<RowsChunk>;
+  }
+
+  it('does not run again on the builds for a new origin only, and the drawing finishes', () => {
+    const instance = acrossTheAntimeridian();
+    settle(instance);
+    for (let frame = 0; frame < 5; frame++) {
+      const before = built(instance);
+      expect(runsOfFrame(instance), `the runs of frame ${frame}`).toBe(0);
+      // The chunk is built again for each copy of the world all the same
+      expect(built(instance) - before, `the builds of frame ${frame}`).toBe(2);
+      expect(instance.draw.hasPendingWork()).toBe(false);
+    }
+  });
+
+  it('runs again when the chunk is made to build again for a change', () => {
+    const instance = acrossTheAntimeridian();
+    settle(instance);
+    const held = heldChunk(instance);
+    const content = held.content;
+    const before = runs(instance);
+    invalidateChunk(held, { disposeBatches: () => {} }, true);
+    expect(held.content).toBeGreaterThan(content);
+    settle(instance);
+    expect(runs(instance)).toBeGreaterThan(before);
+    expect(runsOfFrame(instance)).toBe(0);
+  });
+
+  it('runs again when a row of the chunk is written in place', () => {
+    const instance = acrossTheAntimeridian();
+    settle(instance);
+    const held = heldChunk(instance);
+    const content = held.content;
+    const before = runs(instance);
+    const [first] = instance.draw.features.list();
+    if (!first) throw new Error('no feature');
+    instance.draw.features.update(first.id, {
+      geometry: { type: 'Point', coordinates: [179.99991, 0] },
+    });
+    settle(instance);
+    expect(heldChunk(instance)).toBe(held);
+    expect(held.content).toBeGreaterThan(content);
+    expect(runs(instance)).toBeGreaterThan(before);
+    expect(runsOfFrame(instance)).toBe(0);
   });
 });
 

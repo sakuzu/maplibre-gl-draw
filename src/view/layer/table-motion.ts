@@ -97,7 +97,9 @@ export type ExtentSetMotion = Pick<SetMotion, 'operation' | 'under' | 'fallback'
 
 /**
  * A chunk the edge pass of the extents draws: its layer, its group, whether a row of the group may
- * be framed, the chunk on the GPU and the texture of the state of the rows of its group
+ * be framed, the chunk on the GPU, the texture of the state of the rows of its group, and the state
+ * of the chunk, which names it whatever batches it has, with the generation of what they hold
+ * (`content`, not raised by a build for a new origin only)
  *
  * @internal
  */
@@ -107,6 +109,7 @@ export type ExtentChunkVisitor = (
   framed: boolean,
   chunk: RowsChunk,
   state: RowStateTexture,
+  held: { readonly content: number },
 ) => void;
 
 export type { WaitingOf };
@@ -799,12 +802,13 @@ export class TableMotion {
           if (!texture || groupCache.drawing !== 'one-draw') continue;
           let framed: boolean | undefined;
           for (const chunk of groupCache.chunks ?? []) {
-            const gpu = chunk.type === 'rows' ? chunk.batches : null;
+            if (chunk.type !== 'rows') continue;
+            const gpu = chunk.batches;
             if (!gpu?.uploaded || gpu.disposed || (this.maskOf(groupCache, chunk) & sets) === 0) {
               continue;
             }
             framed ??= rowState.mayFrame(groupCache);
-            fn(layerId, groupCache.group, framed, gpu, texture);
+            fn(layerId, groupCache.group, framed, gpu, texture, chunk);
           }
         }
       }

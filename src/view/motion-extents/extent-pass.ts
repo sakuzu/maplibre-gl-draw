@@ -407,24 +407,38 @@ interface RunKey {
   readonly states: number;
   /** The chunks the pass draws (those of rows moved, of the groups framed), in the order drawn */
   readonly chunks: readonly ExtentChunk[];
-  /** The version of each of them when it was read (`RowsChunk.version`) */
+  /**
+   * The generation of what each of them holds when it was read (the `content` of its state), and
+   * the version of its batches (`RowsChunk.version`)
+   */
+  readonly contents: readonly number[];
   readonly versions: readonly number[];
 }
 
-/** A chunk the edge pass draws, with its layer, its group and the texture of its row state */
+/**
+ * A chunk the edge pass draws, with its layer, its group, the texture of its row state, and the
+ * state of the chunk that names it
+ */
 interface ExtentChunk {
   readonly layerId: string;
   readonly group: RowGroup;
   readonly chunk: RowsChunk;
   readonly state: RowStateTexture;
+  readonly held: object;
 }
 
-/** Whether two keys of a run are the same */
+/**
+ * Whether two keys of a run are the same. A chunk is compared by its state and the generation of
+ * what it holds, not by its batches: batches built again for a new origin only hold the same rows
+ * at the same places (a row group with rows on two copies of the world in view has them built for
+ * each copy, in every frame)
+ */
 function sameKey(a: RunKey, b: RunKey): boolean {
   if (a.packed !== b.packed || a.states !== b.states) return false;
   if (a.chunks.length !== b.chunks.length) return false;
   for (let i = 0; i < a.chunks.length; i++) {
-    if (a.chunks[i]?.chunk !== b.chunks[i]?.chunk || a.versions[i] !== b.versions[i]) return false;
+    if (a.chunks[i]?.held !== b.chunks[i]?.held || a.contents[i] !== b.contents[i]) return false;
+    if (a.versions[i] !== b.versions[i]) return false;
   }
   for (let set = 1; set <= MOTION_SETS; set++) {
     const x = a.motions[set];
@@ -504,17 +518,19 @@ export class RowExtents {
       sets |
       ((reads.dashed & sets) << MOTION_DASHED_SHIFT) |
       ((reads.shapes & sets) << MOTION_SHAPES_SHIFT);
-    // A chunk of rows moved made, made again, written in place or released runs the pass again,
-    // and so does a group that comes to be framed (its target is made then); a chunk of rows no
-    // sketch moves does not
+    // A chunk of rows moved made, made again for a change, written in place or released runs the
+    // pass again, and so does a group that comes to be framed (its target is made then); a chunk
+    // made again for a new origin only, and a chunk of rows no sketch moves, do not
     const chunks: ExtentChunk[] = [];
+    const contents: number[] = [];
     const versions: number[] = [];
-    motion.forEachExtentChunk(sets, (layerId, group, framed, chunk, state) => {
+    motion.forEachExtentChunk(sets, (layerId, group, framed, chunk, state, held) => {
       if (!framed) return;
-      chunks.push({ layerId, group, chunk, state });
+      chunks.push({ layerId, group, chunk, state, held });
+      contents.push(held.content);
       versions.push(chunk.version);
     });
-    return { packed, motions, states: motion.extentStates, chunks, versions };
+    return { packed, motions, states: motion.extentStates, chunks, contents, versions };
   }
 
   /**
