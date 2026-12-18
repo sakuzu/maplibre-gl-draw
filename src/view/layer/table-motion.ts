@@ -109,7 +109,7 @@ export type ExtentChunkVisitor = (
   framed: boolean,
   chunk: RowsChunk,
   state: RowStateTexture,
-  held: { readonly content: number },
+  held: { readonly content: number; readonly bounds: BBox },
 ) => void;
 
 export type { WaitingOf };

@@ -154,6 +154,19 @@ export function chunkFar(origin: readonly [number, number], anchor: readonly [nu
   return Math.abs(origin[0] - anchor[0]) > EXTENT_FAR_DEGREES;
 }
 
+/**
+ * Whether a chunk is too wide for the edge pass to draw it, whichever copy A is on: its range more
+ * than 180 degrees wide along the longitude (rows on both sides of the antimeridian). Its origin is
+ * on the copy of the build adopted last, which two copies in view, built in turn, swap between
+ * them; its rows no other chunk writes are rows without extents
+ *
+ * @param bounds The range of the chunk (`RetainedChunkState.bounds`)
+ * @internal
+ */
+export function chunkWide(bounds: readonly [number, number, number, number]): boolean {
+  return bounds[2] - bounds[0] > EXTENT_FAR_DEGREES;
+}
+
 /** The offset whose mapping is 1, in degrees */
 const EXTENT_SPAN_DEGREES = 1080;
 
