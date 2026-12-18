@@ -855,16 +855,16 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
 
   /** Runs the edge pass of the extents of the rows moved when what it reads changed (6.6) */
   function runExtents(): void {
-    const { tableRetained, rowExtents, renderers } = engine;
-    if (!tableRetained || !rowExtents || !renderers) return;
-    rowExtents.run(tableRetained.motion, renderers.rowsRenderer.changes, extentView());
+    const { tableRetained, rowExtents } = engine;
+    if (!tableRetained || !rowExtents) return;
+    rowExtents.run(tableRetained.motion, extentView());
   }
 
   /** Whether the edge pass of the extents is to run for what it reads now */
   function extentsStale(): boolean {
-    const { tableRetained, rowExtents, renderers } = engine;
-    if (!tableRetained || !rowExtents || !renderers) return false;
-    return rowExtents.stale(tableRetained.motion, renderers.rowsRenderer.changes, extentView());
+    const { tableRetained, rowExtents } = engine;
+    if (!tableRetained || !rowExtents) return false;
+    return rowExtents.stale(tableRetained.motion, extentView());
   }
 
   // ---------------------------------------------------------------------------

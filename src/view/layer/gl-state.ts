@@ -201,8 +201,9 @@ function nth<T>(value: unknown, i: number): T {
 /**
  * The GL state a pass that draws into a target of its own takes, and gives back as it was
  *
- * Taken: the read and the draw framebuffers, the viewport, the depth test, its mask, its function
- * and its clear value, the color mask, the blending, the scissor test, the culling, the stencil
+ * Taken: the read and the draw framebuffers, the viewport, the depth test, its mask, its function,
+ * its clear value and its range (maplibre narrows the range of a layer of its own before the render
+ * of a custom layer), the color mask, the blending, the scissor test, the culling, the stencil
  * test, the program, the vertex array, the active texture unit and the textures bound to the units
  * the pass binds. The depth test is switched back through `setDepthTestEnabled`, so that its record
  * agrees (depth-state.ts). The pixel pack buffer is always unbound when it is given back: maplibre
@@ -222,6 +223,7 @@ export class GlStateBorrow {
   private readonly depthMask: boolean;
   private readonly depthFunc: number;
   private readonly clearDepth: number;
+  private readonly depthRange: unknown;
   private readonly colorMask: unknown;
   private readonly blend: boolean;
   private readonly scissor: boolean;
@@ -248,6 +250,7 @@ export class GlStateBorrow {
     this.depthMask = Boolean(gl.getParameter(gl.DEPTH_WRITEMASK));
     this.depthFunc = gl.getParameter(gl.DEPTH_FUNC);
     this.clearDepth = gl.getParameter(gl.DEPTH_CLEAR_VALUE);
+    this.depthRange = gl.getParameter(gl.DEPTH_RANGE);
     this.colorMask = gl.getParameter(gl.COLOR_WRITEMASK);
     this.blend = Boolean(gl.getParameter(gl.BLEND));
     this.scissor = Boolean(gl.getParameter(gl.SCISSOR_TEST));
@@ -274,6 +277,8 @@ export class GlStateBorrow {
     gl.depthMask(this.depthMask);
     gl.depthFunc(this.depthFunc);
     gl.clearDepth(this.clearDepth);
+    const range = this.depthRange;
+    gl.depthRange(nth(range, 0), nth(range, 1));
     const mask = this.colorMask;
     gl.colorMask(nth(mask, 0), nth(mask, 1), nth(mask, 2), nth(mask, 3));
     switchCapability(gl, gl.BLEND, this.blend);

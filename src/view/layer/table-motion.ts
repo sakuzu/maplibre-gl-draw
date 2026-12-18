@@ -800,7 +800,9 @@ export class TableMotion {
           let framed: boolean | undefined;
           for (const chunk of groupCache.chunks ?? []) {
             const gpu = chunk.type === 'rows' ? chunk.batches : null;
-            if (!gpu?.uploaded || (this.maskOf(groupCache, chunk) & sets) === 0) continue;
+            if (!gpu?.uploaded || gpu.disposed || (this.maskOf(groupCache, chunk) & sets) === 0) {
+              continue;
+            }
             framed ??= rowState.mayFrame(groupCache);
             fn(layerId, groupCache.group, framed, gpu, texture);
           }

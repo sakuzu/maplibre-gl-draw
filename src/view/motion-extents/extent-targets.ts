@@ -229,7 +229,11 @@ export class RowExtentTargets {
     private readonly ledger: GpuLedger,
   ) {}
 
-  /** The target of a group of `rows` rows, made when it is asked for first (null when too large) */
+  /**
+   * The target of a group of `rows` rows, made when it is asked for first (null when too large).
+   * Making one binds its texture to the active unit and leaves its framebuffer bound: it is asked
+   * for under the GL state taken by the pass (`GlStateBorrow`)
+   */
   targetOf(group: RowGroup, rows: number): RowExtentTarget | null {
     const held = this.held.get(group);
     if (held !== undefined && (held === null || held.rows === rows)) return held;

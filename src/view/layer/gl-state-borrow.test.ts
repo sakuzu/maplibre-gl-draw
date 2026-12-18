@@ -8,8 +8,8 @@
  * maplibre does not set the GL state again after the pass before the main one and after the
  * drawing of a slot: it only drops its record of it. The borrow is run on the WebGL2 of headless
  * Chromium (ANGLE on SwiftShader): a state unlike the defaults is set, taken, changed the way a
- * pass changes it (another framebuffer, viewport, depth, masks, capabilities, program, vertex
- * array, textures, and a buffer bound for the pixels read), and given back. Every value read back
+ * pass changes it (another framebuffer, viewport, depth and its range, masks, capabilities,
+ * program, vertex array, textures, and a buffer bound for the pixels read), and given back. Every value read back
  * is the one set before, the record of the depth test (`depth-state.ts`) agrees with the state,
  * and the pixel pack buffer is unbound. The same is run from the defaults, so that each switch is
  * given back both ways.
@@ -155,6 +155,7 @@ function runBorrow(page: Page, changed: boolean): Promise<BorrowRun> {
         depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
         depthFunc: gl.getParameter(gl.DEPTH_FUNC),
         clearDepth: gl.getParameter(gl.DEPTH_CLEAR_VALUE),
+        depthRange: list(gl.getParameter(gl.DEPTH_RANGE)),
         colorMask: list(gl.getParameter(gl.COLOR_WRITEMASK)),
         blend: gl.isEnabled(gl.BLEND),
         scissor: gl.isEnabled(gl.SCISSOR_TEST),
@@ -219,6 +220,8 @@ function runBorrow(page: Page, changed: boolean): Promise<BorrowRun> {
       gl.depthMask(!odd);
       gl.depthFunc(odd ? gl.GEQUAL : gl.LESS);
       gl.clearDepth(odd ? 0.25 : 1);
+      // A range narrowed as maplibre narrows it for a layer, or the whole range
+      gl.depthRange(0, odd ? 0.75 : 1);
       gl.colorMask(!odd, odd, !odd, odd);
       switchOn(gl.BLEND, odd);
       switchOn(gl.SCISSOR_TEST, odd);

@@ -93,6 +93,11 @@ const READ_AS_IT_IS = ROW_STATE_HIGHLIGHT_MASK | ROW_STATE_MOTION_MASK | ROW_STA
  */
 const READ_BY_EXTENTS = ROW_STATE_HIDDEN | ROW_STATE_MOTION_MASK | ROW_STATE_KEEPS_SHAPE;
 
+/** Whether a byte marks its row as selected and drawn: a frame is drawn around the row */
+function framedBySelection(byte: number): boolean {
+  return (byte & (ROW_STATE_SELECTED | ROW_STATE_HIDDEN)) === ROW_STATE_SELECTED;
+}
+
 /** A byte with the set of motion a row waits with (as it is for a row that does not wait) */
 function withSet(byte: number, set: number | undefined): number {
   if (set === undefined) return byte;
@@ -116,6 +121,8 @@ export class TableRowState {
   extentChanges = 0;
   /** The generation of the sets of motion the bytes of each group were made with (6.6) */
   private readonly setsMadeAt = new WeakMap<GroupCache, number>();
+  /** The rows the bytes of each group mark as selected and drawn, counted as they are written */
+  private readonly selectedCounts = new WeakMap<Uint16Array, number>();
 
   constructor(private readonly host: TableRowStateHost) {}
 
@@ -164,13 +171,13 @@ export class TableRowState {
   }
 
   /**
-   * Whether a row of a group may be framed: this client selects something, or the state of the
-   * group marks a row with the number of a set framed in a color
+   * Whether a row of a group may be framed: the state of the group marks a row as selected and
+   * drawn, or a row with the number of a set framed in a color (both counted as the bytes are
+   * written, so that no row is read)
    */
   mayFrame(groupCache: GroupCache): boolean {
-    const client = this.host.client();
-    if (client.selectedRows.count > 0 || client.selectedGroups.size > 0) return true;
-    return client.selectedLayers.size > 0 || this.host.lit.holds(groupCache.bytes);
+    const bytes = groupCache.bytes;
+    return (this.selectedCounts.get(bytes) ?? 0) > 0 || this.host.lit.holds(bytes);
   }
 
   /** The number of the set framed in a color the byte of a row marks (0 for none, or not drawn) */
@@ -245,6 +252,11 @@ export class TableRowState {
     const before = groupCache.bytes[row];
     if (before === byte) return false;
     this.host.lit.written(groupCache.bytes, before, byte);
+    const selected = framedBySelection(byte);
+    if (framedBySelection(before) !== selected) {
+      const count = this.selectedCounts.get(groupCache.bytes) ?? 0;
+      this.selectedCounts.set(groupCache.bytes, count + (selected ? 1 : -1));
+    }
     groupCache.bytes[row] = byte;
     this.host.stats.stateRowsWritten++;
     if (((before ^ byte) & ~READ_AS_IT_IS) !== 0) this.stateChanged(groupCache, row);

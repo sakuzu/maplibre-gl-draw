@@ -157,6 +157,11 @@ export interface RowsChunk {
    * is packed and when a row of it is packed again so, and kept until it is made again
    */
   fillsWithoutOutline: boolean;
+  /**
+   * Advances whenever its GPU side is written: made, or written in place (the edge pass of the
+   * extents runs again when a chunk of rows moved is)
+   */
+  version: number;
 }
 
 /**
@@ -221,11 +226,6 @@ export class RowsRenderer {
   programSwitches = 0;
   /** The variants of the program made so far */
   programsMade = 0;
-  /**
-   * Advances whenever what the GPU holds of a chunk changes: a chunk written, written in place or
-   * released (the edge pass of the extents is run again then)
-   */
-  changes = 0;
 
   /**
    * @param makeProgram Makes the program from its sources (`createProgram` when omitted; the tests
@@ -348,6 +348,7 @@ export class RowsRenderer {
       disposed: false,
       dashed: data.dashed,
       fillsWithoutOutline: data.fillsWithoutOutline === true,
+      version: 0,
     };
     data.palette.refs++;
     this.palettes.add(data.palette);
@@ -559,7 +560,6 @@ export class RowsRenderer {
   disposeChunk(chunk: RowsChunk): void {
     if (chunk.disposed) return;
     chunk.disposed = true;
-    if (chunk.uploaded) this.changes++;
     this.queued.delete(chunk);
     this.patched.delete(chunk);
     const gl = this.gl;
@@ -862,7 +862,7 @@ export class RowsRenderer {
 
     chunk.uploaded = true;
     chunk.packed = null;
-    this.changes++;
+    chunk.version++;
   }
 
   /** Makes a float texture read with `texelFetch`, recorded in the ledger (bound when it returns) */
@@ -926,7 +926,7 @@ export class RowsRenderer {
   private uploadPatches(chunk: RowsChunk): void {
     const writes = chunk.writes;
     if (chunk.disposed || !chunk.uploaded || !writes) return;
-    this.changes++;
+    chunk.version++;
     const gl = this.gl;
     if (writes.instances.size > 0) {
       if (chunk.instanceBuffer) {

@@ -4,8 +4,10 @@
 /**
  * The edge pass of the extents of the rows moved (`extent-pass.ts`) on the GL that counts its
  * calls: when it runs (once a frame, in `prerender` or at the start of the first render, on the
- * changes of 6.6 and on the move of A, not on a pan, a zoom or a change of the selection only),
- * the targets it holds in the ledger, the limits of their size, the split of a stack of operations
+ * changes of 6.6 and on the move of A, not on a pan, a zoom, a change of the selection only or a
+ * chunk of rows no sketch moves), the GL state it gives back (the framebuffer the layer goes on
+ * drawing into, the depth range and the textures, seen through a GL that keeps them), the
+ * targets it holds in the ledger (only for the groups with a row framed), the limits of their size, the split of a stack of operations
  * it moves the rows by, the mark of the chunks whose fills stand for their positions, and the work
  * of a frame of a drag
  */
@@ -35,10 +37,16 @@ import { EXTENT_ROWS_PER_LINE } from './extent-targets.js';
 /** The ID of the sketch of the select mode that moves the features (it holds set 1) */
 const MOVE = `${DRAW_PROPERTY_PREFIX}move`;
 
-/** An instance over a Store of its own on a map stub that draws on a counting GL */
-function instanceOf(parameters?: Readonly<Record<string, unknown>>) {
+/**
+ * An instance over a Store of its own on a map stub that draws on a counting GL (seen through
+ * `wrap`, when given)
+ */
+function instanceOf(
+  parameters?: Readonly<Record<string, unknown>>,
+  wrap?: (gl: WebGL2RenderingContext) => WebGL2RenderingContext,
+) {
   const gl = createCountingGL({ parameters });
-  const map = createDrawingMapStub(gl.gl);
+  const map = createDrawingMapStub(wrap ? wrap(gl.gl) : gl.gl);
   const options = { store: createStore() };
   checkDrawOptions(options);
   const engine = createEngine(
@@ -116,6 +124,97 @@ function camera(instance: Instance, center: [number, number], zoom: number): voi
   });
 }
 
+/** A draw call seen by the GL that tracks its state */
+interface TrackedDraw {
+  readonly name: string;
+  /** Whether it drew points (the draws of the edge pass) */
+  readonly points: boolean;
+  /** Whether a framebuffer the instance made was bound to draw into */
+  readonly intoMade: boolean;
+  /** The depth range set when it drew */
+  readonly range: readonly [number, number];
+}
+
+/**
+ * The counting GL seen through a wrapper that keeps the state a pass takes and gives back: the
+ * framebuffers bound to read and to draw, the active texture unit and the texture bound to each
+ * unit, and the depth range, answered by `getParameter` as a real GL answers; and the draw calls,
+ * with whether a framebuffer the instance made was bound and the depth range then
+ */
+function trackedGL() {
+  const draws: TrackedDraw[] = [];
+  const made = new Set<unknown>();
+  const state = {
+    draw: null as unknown,
+    read: null as unknown,
+    active: 0,
+    textures: new Map<number, unknown>(),
+    range: [0, 1] as [number, number],
+  };
+  let wrapped: WebGL2RenderingContext | null = null;
+  /** The counting GL seen through the wrapper (one wrapper, made the first time) */
+  const wrap = (base: WebGL2RenderingContext): WebGL2RenderingContext => {
+    if (wrapped) return wrapped;
+    const target = base as unknown as Record<string, unknown>;
+    const call = (name: string) => target[name] as (...args: unknown[]) => unknown;
+    const tracked: Record<string, (...args: unknown[]) => unknown> = {
+      createFramebuffer: () => {
+        const framebuffer = call('createFramebuffer')();
+        made.add(framebuffer);
+        return framebuffer;
+      },
+      bindFramebuffer: (kind, framebuffer) => {
+        if (kind !== base.READ_FRAMEBUFFER) state.draw = framebuffer;
+        if (kind !== base.DRAW_FRAMEBUFFER) state.read = framebuffer;
+        return call('bindFramebuffer')(kind, framebuffer);
+      },
+      activeTexture: (unit) => {
+        state.active = (unit as number) - base.TEXTURE0;
+        return call('activeTexture')(unit);
+      },
+      bindTexture: (kind, texture) => {
+        if (kind === base.TEXTURE_2D) state.textures.set(state.active, texture);
+        return call('bindTexture')(kind, texture);
+      },
+      depthRange: (near, far) => {
+        state.range = [near as number, far as number];
+        return call('depthRange')(near, far);
+      },
+      getParameter: (name) => {
+        if (name === base.DRAW_FRAMEBUFFER_BINDING || name === base.FRAMEBUFFER_BINDING) {
+          return state.draw;
+        }
+        if (name === base.READ_FRAMEBUFFER_BINDING) return state.read;
+        if (name === base.ACTIVE_TEXTURE) return base.TEXTURE0 + state.active;
+        if (name === base.TEXTURE_BINDING_2D) return state.textures.get(state.active) ?? null;
+        if (name === base.DEPTH_RANGE) return Float32Array.of(...state.range);
+        return call('getParameter')(name);
+      },
+    };
+    for (const name of [
+      'drawArrays',
+      'drawArraysInstanced',
+      'drawElements',
+      'drawElementsInstanced',
+    ]) {
+      tracked[name] = (...args) => {
+        draws.push({
+          name,
+          points: args[0] === base.POINTS,
+          intoMade: made.has(state.draw),
+          range: [...state.range],
+        });
+        return call(name)(...args);
+      };
+    }
+    wrapped = new Proxy(target, {
+      get: (_target, prop) => (typeof prop === 'string' && tracked[prop]) || target[prop as string],
+    }) as unknown as WebGL2RenderingContext;
+    return wrapped;
+  };
+  return { wrap, draws, state };
+}
+
 /** The runs of the edge pass in one frame */
 function runsOfFrame(instance: Instance): number {
   const before = runs(instance);
@@ -160,6 +259,61 @@ describe('the edge pass runs once a frame', () => {
     const before = runs(instance);
     layer.render(instance.gl.gl, renderInput());
     expect(runs(instance) - before).toBe(0);
+  });
+});
+
+describe('the edge pass gives the GL state back as it was', () => {
+  it('in a render prerender did not come before: the layer goes on drawing where it drew', () => {
+    const tracked = trackedGL();
+    const instance = instanceOf(undefined, tracked.wrap);
+    const ids = selectedPoints(instance, 200);
+    const layer = instance.engine.customLayer;
+    // The first target is made in the render: maplibre has its own framebuffer bound then
+    move(instance, ids, [0.1, 0]);
+    tracked.state.draw = null;
+    tracked.state.read = null;
+    tracked.draws.length = 0;
+    const before = runs(instance);
+    layer.render(tracked.wrap(instance.gl.gl), renderInput());
+    expect(runs(instance) - before).toBe(1);
+    const pass = tracked.draws.filter((draw) => draw.points && draw.intoMade);
+    const rest = tracked.draws.filter((draw) => !(draw.points && draw.intoMade));
+    expect(pass.length).toBeGreaterThan(0);
+    expect(rest.length).toBeGreaterThan(0);
+    expect(rest.filter((draw) => draw.intoMade)).toEqual([]);
+    expect(tracked.state.draw).toBeNull();
+    expect(tracked.state.read).toBeNull();
+  });
+
+  it('writes over the whole depth range, and gives back the range and the textures it found', () => {
+    const tracked = trackedGL();
+    const instance = instanceOf(undefined, tracked.wrap);
+    const ids = selectedPoints(instance, 200);
+    const extents = extentsOf(instance);
+    const table = instance.engine.customLayer.getTableRenderer();
+    if (!table) throw new Error('the instance draws no rows');
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    // What a render leaves before the pass: a framebuffer, a range narrowed for a layer, and a
+    // texture on an active unit the pass does not bind to
+    const gl = tracked.wrap(instance.gl.gl);
+    const framebuffer = gl.createFramebuffer();
+    const texture = gl.createTexture();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.depthRange(0, 0.75);
+    gl.activeTexture(gl.TEXTURE0 + 5);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    tracked.draws.length = 0;
+    // A is to move to the center of the camera: the pass runs
+    expect(extents.run(table.motion, { center: [10, 0], zoom: 14, pixelRatio: 1 })).toBe(true);
+    const pass = tracked.draws.filter((draw) => draw.points && draw.intoMade);
+    expect(pass.length).toBeGreaterThan(0);
+    for (const draw of pass) expect(draw.range).toEqual([0, 1]);
+    expect(tracked.state.range).toEqual([0, 0.75]);
+    expect(tracked.state.draw).toBe(framebuffer);
+    expect(tracked.state.read).toBe(framebuffer);
+    expect(tracked.state.active).toBe(5);
+    expect(tracked.state.textures.get(5)).toBe(texture);
   });
 });
 
@@ -240,6 +394,52 @@ describe('the edge pass runs on what changes the extents', () => {
     expect(runs(instance)).toBe(before);
   });
 
+  it('does not run on a chunk of rows no sketch moves, made as the view takes them in', () => {
+    const instance = instanceOf();
+    const bounds = (west: number, east: number) =>
+      Object.assign(instance.map.map as object, {
+        getBounds: () => ({
+          getWest: () => west,
+          getEast: () => east,
+          getSouth: () => -2,
+          getNorth: () => 2,
+          getSouthWest: () => ({ lng: west, lat: -2 }),
+          getNorthEast: () => ({ lng: east, lat: 2 }),
+        }),
+      });
+    bounds(-2, 2);
+    const ids = selectedPoints(instance, 200);
+    // A layer of points out of the view, which no sketch moves
+    instance.draw.layers.create({ id: 'other', name: 'other' });
+    instance.draw.features.createMany(
+      gridPoints(50).map((point) => ({
+        ...point,
+        layerId: 'other',
+        geometry: {
+          type: 'Point' as const,
+          coordinates: [point.geometry.coordinates[0] + 40, point.geometry.coordinates[1]] as [
+            number,
+            number,
+          ],
+        },
+      })),
+    );
+    settle(instance);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    const before = runs(instance);
+    const draws = extentsOf(instance).passDraws.edge;
+    const uploads = instance.engine.customLayer.getTableRenderer()?.stats.chunksBuilt ?? 0;
+    // The view takes in the other layer: its chunk is made
+    bounds(-2, 45);
+    settle(instance);
+    expect(instance.engine.customLayer.getTableRenderer()?.stats.chunksBuilt).toBeGreaterThan(
+      uploads,
+    );
+    expect(runs(instance)).toBe(before);
+    expect(extentsOf(instance).passDraws.edge).toBe(draws);
+  });
+
   it('takes a chunk made inside a render in the next frame, without another change', () => {
     const instance = instanceOf();
     const ids = selectedPoints(instance, 200);
@@ -311,6 +511,29 @@ describe('the targets of the extents in the ledger', () => {
     settle(instance);
     expect(extentBytes(instance)).toBe(0);
     expect(extentsOf(instance).passDraws.edge).toBe(0);
+  });
+
+  it('are made only for the groups with a row selected, and for one once a row of it is', () => {
+    const instance = instanceOf();
+    const ids = (instance.draw.features.createMany(gridPoints(200)) ?? []).map((f) => f.id);
+    // One feature of another layer is selected; the sketch moves the rows of the first layer
+    instance.draw.layers.create({ id: 'other', name: 'other' });
+    const other = (
+      instance.draw.features.createMany(
+        gridPoints(1).map((point) => ({ ...point, layerId: 'other' })),
+      ) ?? []
+    ).map((f) => f.id);
+    instance.draw.selection.set('feature', other);
+    settle(instance);
+    move(instance, ids, [0.1, 0]);
+    settle(instance);
+    expect(extentBytes(instance)).toBe(0);
+    expect(extentsOf(instance).passDraws.edge).toBe(0);
+    // A row of the layer moved is selected: its group is framed, and its target is made
+    instance.draw.selection.set('feature', [...other, ids[0] as string]);
+    settle(instance);
+    expect(extentBytes(instance)).toBe(targetBytes(200));
+    expect(extentsOf(instance).passDraws.edge).toBeGreaterThan(0);
   });
 
   it('are not made for a group past the lines a viewport lets a target have', () => {

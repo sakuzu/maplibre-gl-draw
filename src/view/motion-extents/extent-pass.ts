@@ -27,8 +27,9 @@
  *
  * The pass runs in a frame where something it reads changed since it ran (`RowExtents.run`): the
  * motion of a set, the rows of a set or the rows not drawn (the bytes of the state of the rows), a
- * chunk written or released, or the reference point that is to move to the center of the camera
- * (`anchorMoves`). The targets are made when a sketch moves rows a frame may be drawn around
+ * chunk of rows moved made, written in place or released, a group that comes to be framed or no
+ * longer is, or the reference point that is to move to the center of the camera (`anchorMoves`).
+ * A chunk of rows no sketch moves, made or released as the view pans, does not run it. The targets are made when a sketch moves rows a frame may be drawn around
  * (rows selected, or of a set framed in a color) and released when no sketch moves rows any more.
  *
  * @internal
@@ -76,6 +77,9 @@ import {
   MOTION_EXTENTS_PART,
   RowExtentTargets,
 } from './extent-targets.js';
+
+/** The texture units the pass binds a texture to */
+const PASS_UNITS = [UNIT_COORDS, ROW_STATE_TEXTURE_UNIT, UNIT_ROW_STYLES, UNIT_STYLES];
 
 /** The vertices of a position of an instance: one for each side */
 const SIDES = 4;
@@ -393,12 +397,27 @@ interface RunKey {
   /** The operation, the operations under it and the fallback of each set (1 to 7) */
   readonly motions: ReadonlyArray<readonly unknown[] | null>;
   readonly states: number;
-  readonly chunks: number;
+  /** The chunks the pass draws (those of rows moved, of the groups framed), in the order drawn */
+  readonly chunks: readonly ExtentChunk[];
+  /** The version of each of them when it was read (`RowsChunk.version`) */
+  readonly versions: readonly number[];
+}
+
+/** A chunk the edge pass draws, with its layer, its group and the texture of its row state */
+interface ExtentChunk {
+  readonly layerId: string;
+  readonly group: RowGroup;
+  readonly chunk: RowsChunk;
+  readonly state: RowStateTexture;
 }
 
 /** Whether two keys of a run are the same */
 function sameKey(a: RunKey, b: RunKey): boolean {
-  if (a.packed !== b.packed || a.states !== b.states || a.chunks !== b.chunks) return false;
+  if (a.packed !== b.packed || a.states !== b.states) return false;
+  if (a.chunks.length !== b.chunks.length) return false;
+  for (let i = 0; i < a.chunks.length; i++) {
+    if (a.chunks[i]?.chunk !== b.chunks[i]?.chunk || a.versions[i] !== b.versions[i]) return false;
+  }
   for (let set = 1; set <= MOTION_SETS; set++) {
     const x = a.motions[set];
     const y = b.motions[set];
@@ -449,7 +468,7 @@ export class RowExtents {
   }
 
   /** What the pass reads now (null when no sketch moves rows the pass writes) */
-  private keyOf(motion: TableMotion, chunks: number): RunKey | null {
+  private keyOf(motion: TableMotion): RunKey | null {
     const reads = motion.extentReads();
     if (reads.sets === 0) return null;
     const motions: Array<readonly unknown[] | null> = new Array(MOTION_SETS + 1).fill(null);
@@ -468,16 +487,22 @@ export class RowExtents {
       sets |
       ((reads.dashed & sets) << MOTION_DASHED_SHIFT) |
       ((reads.shapes & sets) << MOTION_SHAPES_SHIFT);
-    return { packed, motions, states: motion.extentStates, chunks };
+    // A chunk of rows moved made, made again, written in place or released runs the pass again,
+    // and so does a group that comes to be framed (its target is made then); a chunk of rows no
+    // sketch moves does not
+    const chunks: ExtentChunk[] = [];
+    const versions: number[] = [];
+    motion.forEachExtentChunk(sets, (layerId, group, framed, chunk, state) => {
+      if (!framed) return;
+      chunks.push({ layerId, group, chunk, state });
+      versions.push(chunk.version);
+    });
+    return { packed, motions, states: motion.extentStates, chunks, versions };
   }
 
-  /**
-   * Whether the pass is to run for what it reads now and the view
-   *
-   * @param chunks The count of the changes of the chunks on the GPU (`RowsRenderer.changes`)
-   */
-  stale(motion: TableMotion, chunks: number, view: ExtentView): boolean {
-    const key = this.keyOf(motion, chunks);
+  /** Whether the pass is to run for what it reads now and the view */
+  stale(motion: TableMotion, view: ExtentView): boolean {
+    const key = this.keyOf(motion);
     if (!key) return this.last !== null || this.targets.size > 0;
     if (!this.last || !sameKey(key, this.last)) return true;
     return (
@@ -491,8 +516,8 @@ export class RowExtents {
    *
    * @returns Whether it ran
    */
-  run(motion: TableMotion, chunks: number, view: ExtentView): boolean {
-    const key = this.keyOf(motion, chunks);
+  run(motion: TableMotion, view: ExtentView): boolean {
+    const key = this.keyOf(motion);
     if (!key) {
       this.release();
       return false;
@@ -522,14 +547,20 @@ export class RowExtents {
         (((key.packed >> MOTION_SHAPES_SHIFT) & sets) << MOTION_SHAPES_SHIFT),
       values,
     };
-    this.draw(motion, key.packed & 0xff, passMotion, anchor);
+    this.draw(key.chunks, passMotion, anchor);
     return true;
   }
 
-  /** Draws the chunks of the groups that may be framed into their targets */
+  /**
+   * Draws the chunks of the groups that may be framed into their targets
+   *
+   * The GL state is taken before anything of the pass is made or bound (its program, its vertex
+   * array, a target and its framebuffer), so that it is given back as the caller left it: in the
+   * render of a frame `prerender` did not come before, the layer goes on drawing into the
+   * framebuffer of maplibre after the pass.
+   */
   private draw(
-    motion: TableMotion,
-    sets: number,
+    chunks: readonly ExtentChunk[],
     passMotion: PassMotion,
     anchor: readonly [number, number],
   ): void {
@@ -537,35 +568,23 @@ export class RowExtents {
     const drawn = new Set<RowGroup>();
     const cleared = new Set<RowGroup>();
     let borrow: GlStateBorrow | null = null;
+    /** Whether the program of the pass is in use (null before the first chunk framed) */
+    let ready: boolean | null = null;
     let arrayBuffer: WebGLBuffer | null = null;
     let bound: RowGroup | null = null;
     try {
-      motion.forEachExtentChunk(sets, (layerId, group, framed, chunk, state) => {
-        if (!framed) return;
-        const target = this.targets.targetOf(group, state.rows);
+      for (const { layerId, group, chunk, state } of chunks) {
         drawn.add(group);
         this.layerOf.set(group, layerId);
-        if (!target) return;
-        if (!borrow) {
-          if (!this.pass.ensure()) return;
-          borrow = new GlStateBorrow(gl, [
-            UNIT_COORDS,
-            ROW_STATE_TEXTURE_UNIT,
-            UNIT_ROW_STYLES,
-            UNIT_STYLES,
-          ]);
+        if (ready === null) {
+          borrow = new GlStateBorrow(gl, PASS_UNITS);
           arrayBuffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
-          gl.colorMask(false, false, false, false);
-          gl.disable(gl.BLEND);
-          gl.disable(gl.SCISSOR_TEST);
-          gl.disable(gl.CULL_FACE);
-          gl.disable(gl.STENCIL_TEST);
-          setDepthTestEnabled(gl, true);
-          gl.depthFunc(gl.GREATER);
-          gl.depthMask(true);
-          gl.clearDepth(0);
-          this.pass.begin(passMotion);
+          ready = this.begin(passMotion);
         }
+        if (!ready) continue;
+        // A target made binds its texture to the active unit, one of those taken
+        const target = this.targets.targetOf(group, state.rows);
+        if (!target) continue;
         if (bound !== group) {
           bound = group;
           gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
@@ -578,7 +597,7 @@ export class RowExtents {
         if (this.pass.draw(chunk, state, passMotion, anchor, target.height)) {
           this.passDraws.edge++;
         }
-      });
+      }
     } finally {
       if (borrow) {
         gl.bindBuffer(gl.ARRAY_BUFFER, arrayBuffer);
@@ -587,6 +606,32 @@ export class RowExtents {
     }
     this.targets.keepOnly(drawn);
     for (const group of [...this.layerOf.keys()]) if (!drawn.has(group)) this.layerOf.delete(group);
+  }
+
+  /**
+   * Builds the program of the pass when it is not built, and sets the state the pass writes in
+   * (the state taken first)
+   *
+   * @returns Whether the program is in use (false when it cannot be built)
+   */
+  private begin(passMotion: PassMotion): boolean {
+    const gl = this.gl;
+    if (!this.pass.ensure()) return false;
+    gl.colorMask(false, false, false, false);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.STENCIL_TEST);
+    setDepthTestEnabled(gl, true);
+    gl.depthFunc(gl.GREATER);
+    gl.depthMask(true);
+    gl.clearDepth(0);
+    // The depth written is the value mapped (6.5) only over the whole range: in a render, maplibre
+    // narrows the range for each of its layers
+    gl.depthRange(0, 1);
+    gl.activeTexture(gl.TEXTURE0 + UNIT_COORDS);
+    this.pass.begin(passMotion);
+    return true;
   }
 
   /** Releases the targets (no sketch moves rows the pass writes) */
