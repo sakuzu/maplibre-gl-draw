@@ -34,6 +34,8 @@
  */
 
 import { GpuLedger, giveStorage, textureBytes } from '../gpu-ledger.js';
+import { setDepthTestEnabled } from '../layer/depth-state.js';
+import { GlStateBorrow } from '../layer/gl-state.js';
 import { createProgram } from '../shaders/helpers.js';
 import {
   getRenderableTerrainTiles,
@@ -197,18 +199,13 @@ export class DemAtlas {
     if (!this.ensureTarget(layout.width, layout.height)) return null;
     this.bakeCount++;
 
-    // Saves the draw state. This runs in the middle of MapLibre's rendering, and restoring it
-    // is the caller's responsibility.
-    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-    const prevViewport = gl.getParameter(gl.VIEWPORT) as Int32Array;
-    const prevDepth = gl.getParameter(gl.DEPTH_TEST) as boolean;
-    const prevBlend = gl.getParameter(gl.BLEND) as boolean;
-    const prevScissor = gl.getParameter(gl.SCISSOR_TEST) as boolean;
-    const prevCull = gl.getParameter(gl.CULL_FACE) as boolean;
+    // Takes the draw state and gives it back after the bake: this runs in the middle of
+    // MapLibre's rendering, which does not set the state again (`GlStateBorrow`)
+    const borrowed = new GlStateBorrow(gl, [0]);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
     gl.viewport(0, 0, layout.width, layout.height);
-    gl.disable(gl.DEPTH_TEST);
+    setDepthTestEnabled(gl, false);
     gl.disable(gl.BLEND);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.CULL_FACE);
@@ -257,20 +254,7 @@ export class DemAtlas {
       drawn++;
     }
 
-    gl.bindVertexArray(null);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-
-    // Restores the saved state
-    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
-    gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
-    if (prevDepth) gl.enable(gl.DEPTH_TEST);
-    else gl.disable(gl.DEPTH_TEST);
-    if (prevBlend) gl.enable(gl.BLEND);
-    else gl.disable(gl.BLEND);
-    if (prevScissor) gl.enable(gl.SCISSOR_TEST);
-    else gl.disable(gl.SCISSOR_TEST);
-    if (prevCull) gl.enable(gl.CULL_FACE);
-    else gl.disable(gl.CULL_FACE);
+    borrowed.restore();
 
     if (drawn === 0 || !this.texture) {
       this.bakedKey = null;

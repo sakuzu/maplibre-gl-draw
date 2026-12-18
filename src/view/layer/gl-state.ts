@@ -17,6 +17,11 @@
  *
  * The record of the depth test (depth-state.ts) is updated by every switch, and the blend state
  * of the frame (blend.ts) is re-established through `restoreBlendState`.
+ *
+ * A pass that draws into a target of its own (the DEM atlas, the passes of the extents of the
+ * rows moved) takes the GL state it changes and gives it back as it was (`GlStateBorrow`):
+ * maplibre only drops its record of the state (`setDirty`) after the pass before the main one and
+ * after the drawing of a slot, and does not set the state again.
  */
 
 import type { TerrainContext, TerrainRenderState } from '../terrain/context.js';
@@ -179,4 +184,115 @@ export function enterSymbolGlState(gl: WebGL2RenderingContext): void {
 function applyDrapeBlendState(gl: WebGL2RenderingContext): void {
   gl.enable(gl.BLEND);
   gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+}
+
+/**
+ * The i-th value of a state read: a list read by its index, and anything else as it is (a GL that
+ * answers every query with one number, as the counting one of the tests does, is given that number
+ * back)
+ */
+function nth<T>(value: unknown, i: number): T {
+  if (value !== null && typeof value === 'object' && 'length' in value) {
+    return (value as ArrayLike<T>)[i];
+  }
+  return value as T;
+}
+
+/**
+ * The GL state a pass that draws into a target of its own takes, and gives back as it was
+ *
+ * Taken: the read and the draw framebuffers, the viewport, the depth test, its mask, its function
+ * and its clear value, the color mask, the blending, the scissor test, the culling, the stencil
+ * test, the program, the vertex array, the active texture unit and the textures bound to the units
+ * the pass binds. The depth test is switched back through `setDepthTestEnabled`, so that its record
+ * agrees (depth-state.ts). The pixel pack buffer is always unbound when it is given back: maplibre
+ * keeps no record of it, and a buffer left bound there would take the pixels of the next
+ * `readPixels` of maplibre.
+ *
+ * Every value is read by its index, never destructured, so that a GL that answers every query with
+ * one number gives it back as it was given.
+ *
+ * @internal
+ */
+export class GlStateBorrow {
+  private readonly readFramebuffer: WebGLFramebuffer | null;
+  private readonly drawFramebuffer: WebGLFramebuffer | null;
+  private readonly viewport: unknown;
+  private readonly depthTest: boolean;
+  private readonly depthMask: boolean;
+  private readonly depthFunc: number;
+  private readonly clearDepth: number;
+  private readonly colorMask: unknown;
+  private readonly blend: boolean;
+  private readonly scissor: boolean;
+  private readonly cull: boolean;
+  private readonly stencil: boolean;
+  private readonly program: WebGLProgram | null;
+  private readonly vertexArray: WebGLVertexArrayObject | null;
+  private readonly activeTexture: number;
+  private readonly textures: Array<WebGLTexture | null>;
+
+  /**
+   * Takes the state
+   *
+   * @param units The texture units the pass binds a texture to (by their number from `TEXTURE0`)
+   */
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    private readonly units: readonly number[],
+  ) {
+    this.readFramebuffer = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    this.drawFramebuffer = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    this.viewport = gl.getParameter(gl.VIEWPORT);
+    this.depthTest = Boolean(gl.getParameter(gl.DEPTH_TEST));
+    this.depthMask = Boolean(gl.getParameter(gl.DEPTH_WRITEMASK));
+    this.depthFunc = gl.getParameter(gl.DEPTH_FUNC);
+    this.clearDepth = gl.getParameter(gl.DEPTH_CLEAR_VALUE);
+    this.colorMask = gl.getParameter(gl.COLOR_WRITEMASK);
+    this.blend = Boolean(gl.getParameter(gl.BLEND));
+    this.scissor = Boolean(gl.getParameter(gl.SCISSOR_TEST));
+    this.cull = Boolean(gl.getParameter(gl.CULL_FACE));
+    this.stencil = Boolean(gl.getParameter(gl.STENCIL_TEST));
+    this.program = gl.getParameter(gl.CURRENT_PROGRAM);
+    this.vertexArray = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+    this.activeTexture = gl.getParameter(gl.ACTIVE_TEXTURE);
+    this.textures = units.map((unit) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      return gl.getParameter(gl.TEXTURE_BINDING_2D);
+    });
+    if (units.length > 0) gl.activeTexture(this.activeTexture);
+  }
+
+  /** Gives the state back as it was taken, and unbinds the pixel pack buffer */
+  restore(): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.readFramebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.drawFramebuffer);
+    const viewport = this.viewport;
+    gl.viewport(nth(viewport, 0), nth(viewport, 1), nth(viewport, 2), nth(viewport, 3));
+    setDepthTestEnabled(gl, this.depthTest);
+    gl.depthMask(this.depthMask);
+    gl.depthFunc(this.depthFunc);
+    gl.clearDepth(this.clearDepth);
+    const mask = this.colorMask;
+    gl.colorMask(nth(mask, 0), nth(mask, 1), nth(mask, 2), nth(mask, 3));
+    switchCapability(gl, gl.BLEND, this.blend);
+    switchCapability(gl, gl.SCISSOR_TEST, this.scissor);
+    switchCapability(gl, gl.CULL_FACE, this.cull);
+    switchCapability(gl, gl.STENCIL_TEST, this.stencil);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vertexArray);
+    this.units.forEach((unit, i) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures[i]);
+    });
+    gl.activeTexture(this.activeTexture);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  }
+}
+
+/** Switches a capability of GL on or off */
+function switchCapability(gl: WebGL2RenderingContext, capability: number, on: boolean): void {
+  if (on) gl.enable(capability);
+  else gl.disable(capability);
 }
