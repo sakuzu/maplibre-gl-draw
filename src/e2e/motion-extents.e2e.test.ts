@@ -50,7 +50,10 @@
  * wider than 180 degrees, its middle a little past the antipode of the camera seen from the east);
  * a chunk whose origin is more than 180 degrees from A is not drawn by the pass, so no row has
  * extents more than a pixel from its box moved in float64 (those of the other copy from A have
- * none), and the frames of both sides lie within a pixel of the frames written.
+ * none), and the frames of both sides lie within a pixel of the frames written. And that chunk,
+ * seen from just west of the antimeridian at zoom 10 (one origin, about 0 degrees, less than 180
+ * degrees from A), then zoomed in to 18 about the same center and built again about the view: the
+ * pass runs again for the new origin, and the diamonds on the copy of A are within a pixel.
  */
 
 import type { Browser, Page } from 'playwright-core';
@@ -1423,6 +1426,66 @@ describe('the extents of the rows moved across the antimeridian', () => {
     expect(after.runs).toBe(0);
     expect(after.drawnByItself).toBe(0);
     expect(after.pending).toBe(false);
+  });
+
+  it('of rows on both sides of it in one layer, built again about a new origin near A, are rewritten', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // The camera just west of the antimeridian. At zoom 10 the chunk of the diamonds of both sides
+    // keeps its first origin, the middle of its extent, about 0 degrees: the error it leaves is
+    // below what builds it again there, and A, on the copy of the camera, is less than 180 degrees
+    // from it, so the pass writes the diamonds from positions held about 180 degrees from their
+    // origin, too coarse at zoom 18. Zoomed in to 18 about the same center, with one copy in view,
+    // the chunk is built again about the view: the same rows, the same A (the center held), a new
+    // origin near A, and the pass runs again
+    const center: [number, number] = [179.996, EDGE_LAT];
+    const scaling: Scaling = { center, eastFactor: 1.5, northFactor: 1.5, sizeFactor: 1.5 };
+    const diamonds = new Map([
+      ...edgeDiamonds('w', [179.99975, EDGE_LAT]),
+      ...edgeDiamonds('e', [-179.99965, EDGE_LAT]),
+    ]);
+    const west = new Map([...diamonds].filter(([id]) => id.startsWith('w')));
+    const scene = edgeScene(
+      center,
+      [
+        {
+          id: 'both',
+          diamonds,
+          pads: edgePads(EDGE_PADS, [179.999, 179.9999], false),
+          surround: edgeSurround(center, 0.002, 0.002),
+        },
+      ],
+      scaling,
+    );
+    const operation: TransformOperation = { kind: 'scale', ...scaling };
+    const sketched = await framesOf({ ...scene, zoom: 10 }, 'sketch');
+    expect(sketched.many).toBe(true);
+    const before = await extentsOf(scene.layerIds);
+    const originsBefore = await originsRead();
+    await page.evaluate(
+      ({ center, zoom }) => (window as unknown as E2EWindow).map.jumpTo({ center, zoom }),
+      { center, zoom: EDGE_ZOOM },
+    );
+    await capture(page);
+    const extents = await extentsOf(scene.layerIds);
+    const origins = await originsRead();
+    if (!before || !extents?.anchor) throw new Error('the instance has no extents');
+    const off = edgeRowsOff(extents, west, operation);
+    if (process.env.RECORD_EXTENTS) {
+      process.stdout.write(
+        `new origin near A: A at ${extents.anchor[0]}, origins ${JSON.stringify(originsBefore)} then ${JSON.stringify(origins)}, runs ${before.passRuns.edge} then ${extents.passRuns.edge}, off ${JSON.stringify(off)}\n`,
+      );
+    }
+    // The first origin about 0 degrees, near A held on the copy of the camera
+    expect(originsBefore.length).toBe(1);
+    expect(Math.abs(originsBefore[0] ?? Number.NaN)).toBeLessThan(1);
+    expect(before.anchor?.[0]).toBeCloseTo(center[0], 9);
+    expect(extents.anchor[0]).toBeCloseTo(center[0], 9);
+    // The diamonds west of the antimeridian, on the copy of A, are within a pixel at zoom 18,
+    // written by a run that read the origin near the view
+    expect(off).toEqual([]);
+    expect(origins.length).toBe(1);
+    expect(Math.abs((origins[0] ?? Number.NaN) - center[0])).toBeLessThan(0.01);
   });
 
   for (const west of [false, true]) {
