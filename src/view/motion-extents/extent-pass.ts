@@ -47,7 +47,6 @@ import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import { setDepthTestEnabled } from '../layer/depth-state.js';
 import { GlStateBorrow } from '../layer/gl-state.js';
-import type { TableMotion } from '../layer/table-motion.js';
 import {
   MOTION_DASHED_SHIFT,
   MOTION_SETS,
@@ -76,6 +75,7 @@ import { texelPlaceGlsl, widthShift } from '../renderers/rows/rows-writes.js';
 import { createProgram } from '../shaders/helpers.js';
 import { stackParts } from '../sketch/drawn-inverse.js';
 import { EXTENT_MAP_GLSL } from './extent-glsl.js';
+import type { ExtentMotions } from './extent-motions.js';
 import { ExtentCompactor, readExtentsNow } from './extent-readback.js';
 import {
   anchorMoves,
@@ -409,6 +409,11 @@ export interface ExtentTargetRead {
   readonly values: Float32Array | null;
 }
 
+/** The motion of the sets of the drawing of the layers, with what the pass reads of it */
+interface ExtentTable {
+  readonly extents: ExtentMotions;
+}
+
 /** What a run read: when it changes, the pass runs again */
 interface RunKey {
   readonly packed: number;
@@ -539,14 +544,14 @@ export class RowExtents {
    *
    * @param anchor The A the chunks far from it are told by (null: only the wide ones)
    */
-  private keyOf(motion: TableMotion, anchor: readonly [number, number] | null): RunKey | null {
-    const reads = motion.extentReads();
+  private keyOf(motion: ExtentMotions, anchor: readonly [number, number] | null): RunKey | null {
+    const reads = motion.reads();
     if (reads.sets === 0) return null;
     const motions: Array<readonly unknown[] | null> = new Array(MOTION_SETS + 1).fill(null);
     let sets = 0;
     for (let set = 1; set <= MOTION_SETS; set++) {
       if ((reads.sets & (1 << set)) === 0) continue;
-      const of = motion.extentMotionOf(set);
+      const of = motion.motionOf(set);
       if (!of) continue;
       // Stage 1 writes the rows of a stack that does not turn only
       if (stackParts([...of.under, of.operation]).turns) continue;
@@ -565,7 +570,7 @@ export class RowExtents {
     const contents: number[] = [];
     const versions: number[] = [];
     const origins: number[] = [];
-    motion.forEachExtentChunk(sets, (layerId, group, framed, chunk, state, held) => {
+    motion.forEachChunk(sets, (layerId, group, framed, chunk, state, held) => {
       if (!framed) return;
       const entry = { layerId, group, chunk, state, held };
       chunks.push(entry);
@@ -574,7 +579,7 @@ export class RowExtents {
       if (leftOut(entry, anchor)) origins.push(FAR_ORIGIN, FAR_ORIGIN);
       else origins.push(chunk.data.origin[0], chunk.data.origin[1]);
     });
-    return { packed, motions, states: motion.extentStates, chunks, contents, versions, origins };
+    return { packed, motions, states: motion.states, chunks, contents, versions, origins };
   }
 
   /**
@@ -599,8 +604,8 @@ export class RowExtents {
   }
 
   /** Whether the pass is to run for what it reads now and the view */
-  stale(motion: TableMotion, view: ExtentView): boolean {
-    const key = this.keyOf(motion, this.anchor);
+  stale(table: ExtentTable, view: ExtentView): boolean {
+    const key = this.keyOf(table.extents, this.anchor);
     if (!key) return this.last !== null || this.targets.size > 0;
     if (!this.last || !sameKey(key, this.last)) return true;
     return this.anchorMovesFor(view);
@@ -612,7 +617,8 @@ export class RowExtents {
    *
    * @returns Whether it ran
    */
-  run(motion: TableMotion, view: ExtentView): boolean {
+  run(table: ExtentTable, view: ExtentView): boolean {
+    const motion = table.extents;
     const read = this.keyOf(motion, this.anchor);
     if (!read) {
       this.release();
@@ -628,7 +634,7 @@ export class RowExtents {
     const values = this.values;
     let moving = 0;
     for (let set = 1; set <= MOTION_SETS; set++) {
-      const of = (key.packed & (1 << set)) !== 0 ? motion.extentMotionOf(set) : null;
+      const of = (key.packed & (1 << set)) !== 0 ? motion.motionOf(set) : null;
       const written = of
         ? values.writeSet(set, of.operation, anchor, of.fallback, of.under)
         : values.writeSet(set, null, anchor, anchor);
