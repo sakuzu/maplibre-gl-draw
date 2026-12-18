@@ -21,11 +21,14 @@
  * - Every variant of both programs counts fewer than 256 vectors, and no more than the browser
  *   gives
  * - The uniforms of the motions are active (the count holds them)
+ * - The GLSL of the motions of the rows, made of the part every bank of motions uses and of the bank
+ *   of the sets, is the text it was before it was split, letter for letter (its SHA-256)
  *
  * The browser is the one playwright-core installs (`npx playwright-core install
  * chromium-headless-shell`).
  */
 
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -38,7 +41,7 @@ import {
 } from '../../motion-extents/extent-pass.js';
 import type { ShaderData } from '../../shaders/helpers.js';
 import { BULK_FRAMES_FRAGMENT_SOURCE, buildBulkFramesVertexSource } from '../../ui/bulk-frames.js';
-import { MOTION_SLOTS } from '../row-motion.js';
+import { MOTION_SLOTS, ROW_MOTION_GLSL, rowMotionBankGlsl } from '../row-motion.js';
 import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
 
 /** The uniform vectors every WebGL2 gives a vertex shader */
@@ -49,6 +52,10 @@ const maplibreDist = join(
   'dist',
 );
 const ORIGIN = 'http://rows-uniforms.test';
+
+/** The SHA-256 of the GLSL of the motions of the rows as it was in one piece, and its length */
+const ROW_MOTION_SHA256 = '2c15aa01388c844e58fc060a42aa41b359390af4ab3c77dba66a37f182287dea';
+const ROW_MOTION_LENGTH = 7_843;
 
 /** What the page counts of a program linked */
 interface UniformCount {
@@ -185,6 +192,21 @@ async function countOnPage(
     });
   }, programs);
 }
+
+describe('the GLSL of the motions of the rows', () => {
+  it('is the text it was in one piece, with the bank of the motions of the sets in it', () => {
+    expect(ROW_MOTION_GLSL.length).toBe(ROW_MOTION_LENGTH);
+    expect(createHash('sha256').update(ROW_MOTION_GLSL).digest('hex')).toBe(ROW_MOTION_SHA256);
+    const bank = rowMotionBankGlsl({
+      uniforms: 'u_motion',
+      move: 'rowMotionMove',
+      slots: MOTION_SLOTS,
+      slotOf: (set, keeps) => `2 * (${set} - 1) + (${keeps} ? 1 : 0)`,
+    });
+    expect(ROW_MOTION_GLSL.split(bank.uniforms)).toHaveLength(2);
+    expect(ROW_MOTION_GLSL.split(bank.move)).toHaveLength(2);
+  });
+});
 
 describe('the uniforms of the program of the rows', () => {
   let browser: Browser | null = null;

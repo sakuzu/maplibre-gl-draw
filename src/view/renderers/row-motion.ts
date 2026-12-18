@@ -122,51 +122,104 @@ export const MOTION_DASHED_SHIFT = 8;
 export const MOTION_SHAPES_SHIFT = 16;
 
 /**
- * The GLSL of the motions: `rowMotionOffset(state, offset)` moves the offset of a position of a
- * row from the origin of its chunk by the motion of the set of the row, when the bit of the set
- * is in `u_motion_sets` (it gives the offset as it is otherwise). A moved position is from the
- * center of the camera: it sets `g_origin_shift_on` to 0, so that the projection of
- * {@link ROW_MOTION_PROJECT_GLSL} takes it from there without adding the shift of the origin
- * (`u_origin_shift`, which may be as large as the move, and would cost its float32 step), and
- * every position the vertex projects after it must be moved the same way (they are all of one
- * row).
- * `rowMotionState(row)` reads the state of the row of the vertex once, into `g_motion_state`, for
- * the positions read after it. `rowMotionCircle(center)` gives the center of the Circle of the row
- * (an offset from the origin of its chunk), for a row that has one. `rowMotionReads(dashed)` then
- * takes the set off that state when the drawing does not read the motion of the set for a row like
- * it (a row that keeps its shape, a dashed or dotted row that does not: the drawing packs such a row
- * as it is drawn), and reads what is the same for every
- * position of the row: the factor of the lengths along it (`g_motion_length`: the dashes of a
- * dashed or dotted row are cut from the lengths of its line before each segment as the chunk holds
- * them, which a uniform scaling multiplies), and for a Circle its center moved. A position of a
- * Circle moved is then its center moved plus its offset from its center, not turned, times
- * `sizeFactor` along both and, along the east, the ratio of the cosines of the latitudes of the
- * center before and after the move (the Mercator scales of the two latitudes): the write draws the
- * ring again from the north about the center it moves, with the radius times `sizeFactor`. Include
- * it after `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and `ROW_STATE_MOTION_GLSL`.
- *
- * The uniforms, slot k of set s being `2 (s − 1)`, plus 1 for a row that keeps its shape:
- *
- * - `u_motion_sets`: bit s, the drawing reads the motion of set s; bit `8 + s`
- *   ({@link MOTION_DASHED_SHIFT}), a dashed or dotted row that does not keep its shape reads it
- *   too; bit `16 + s` ({@link MOTION_SHAPES_SHIFT}), a row that keeps its shape reads it too
- * - `u_motion_rows[3k + i]`: the row i of the matrix, and in w the values A and B of S
- *   (`(N_S + h_S) sin φ_S`, `(N_S + h_S) cos φ_S`) in the first two, and the factor of the lengths
- *   along a row in the third (`lengthFactorOf`)
- * - `u_motion_offsets[k]`: `O − R` and `S − K` (degrees)
- * - `u_motion_from[k]`: the sine and the cosine of the latitude and `w` of R (its N is `a / w`),
- *   and in w the constant c the longitude moved is taken nearest from (`MotionFrame.turnsFrom`)
- * - `u_motion_to[k]`: the sine and the cosine of the latitude, `w` and N of S
+ * A bank of motions in a shader: the head of the names of its uniforms, the name of the function
+ * that moves a position by one of them, the number of its slots, and the slot of a set (the GLSL of
+ * the set, and of whether the row keeps its shape)
  *
  * @internal
  */
-export const ROW_MOTION_GLSL = `
-uniform int u_motion_sets;
-uniform vec4 u_motion_rows[${MOTION_SLOTS * 3}];
-uniform vec4 u_motion_offsets[${MOTION_SLOTS}];
-uniform vec4 u_motion_from[${MOTION_SLOTS}];
-uniform vec4 u_motion_to[${MOTION_SLOTS}];
+export interface RowMotionBank {
+  readonly uniforms: string;
+  readonly move: string;
+  readonly slots: number;
+  slotOf(set: string, keeps: string): string;
+}
 
+/** The motions of the sets: a slot for any row of a set, and one for a row that keeps its shape */
+const MOTION_BANK: RowMotionBank = Object.freeze({
+  uniforms: 'u_motion',
+  move: 'rowMotionMove',
+  slots: MOTION_SLOTS,
+  slotOf: (set: string, keeps: string) => `2 * (${set} - 1) + (${keeps} ? 1 : 0)`,
+});
+
+/**
+ * The GLSL of a bank of motions: the uniforms of its slots, and the function that moves a position
+ * by the motion of a slot (from its offset from the origin of the chunk to its offset from the
+ * center the values are written for). The function uses the constants and the functions of
+ * {@link ROW_MOTION_GLSL}: a shader with another bank includes that first. The uniforms are those
+ * of it, with the head of the names of the bank
+ *
+ * @internal
+ */
+export function rowMotionBankGlsl({ uniforms, move, slots }: RowMotionBank): {
+  readonly uniforms: string;
+  readonly move: string;
+} {
+  return {
+    uniforms: `uniform vec4 ${uniforms}_rows[${slots * 3}];
+uniform vec4 ${uniforms}_offsets[${slots}];
+uniform vec4 ${uniforms}_from[${slots}];
+uniform vec4 ${uniforms}_to[${slots}];
+`,
+    move: `// A position moved by the motion of slot k: from its offset from the origin of the chunk to its
+// offset from the center of the camera
+vec2 ${move}(int k, vec2 offset) {
+    vec4 offsets = ${uniforms}_offsets[k];
+    vec4 atR = ${uniforms}_from[k];
+    vec2 q = offset + offsets.xy;
+    // The earth-centred difference from R, in the axes of R
+    vec2 l = rowSinCos(q.x * MOTION_HALF_DEGREE);
+    vec4 d = rowMotionStep(vec4(atR.xyz, MOTION_A / atR.z), q.y * MOTION_DEGREE);
+    float dnc = d.w * d.y + d.z * atR.y;
+    float dns = d.w * d.x + d.z * atR.x;
+    float nc1 = d.w * (atR.y + d.y);
+    vec3 e = vec3(dnc - nc1 * 2.0 * (l.x * l.x), nc1 * 2.0 * (l.x * l.y), MOTION_ONE_MINUS_E2 * dns);
+    // The difference from S, in the axes of S
+    vec4 r0 = ${uniforms}_rows[3 * k];
+    vec4 r1 = ${uniforms}_rows[3 * k + 1];
+    vec4 r2 = ${uniforms}_rows[3 * k + 2];
+    vec3 w = vec3(
+        r0.x * e.x + r0.y * e.y + r0.z * e.z,
+        r1.x * e.x + r1.y * e.y + r1.z * e.z,
+        r2.x * e.x + r2.y * e.y + r2.z * e.z
+    );
+    // Back to the longitude and the latitude from S
+    vec4 atS = ${uniforms}_to[k];
+    float capA = r0.w;
+    float capB = r1.w;
+    float bp = capB + w.x;
+    float dLon = rowAngle(w.y, bp);
+    float p = sqrt(bp * bp + w.y * w.y);
+    float dp = (w.x * (2.0 * capB + w.x) + w.y * w.y) / (p + capB);
+    float dT = 0.0;
+    float delta = 0.0;
+    for (int i = 0; i < ${LATITUDE_STEPS}; i++) {
+        float zt = w.z + dT;
+        float num = zt * capB - capA * dp;
+        float den = capB * (capB + dp) + capA * (capA + zt);
+        delta = rowAngle(num, den);
+        if (i + 1 < ${LATITUDE_STEPS}) {
+            vec4 s = rowMotionStep(atS, delta);
+            dT = MOTION_E2 * (s.w * s.x + s.z * atS.x);
+        }
+    }
+    // The longitude a whole number of turns from it nearest the one the write takes it nearest:
+    // the longitude the position had plus the shift of the operation, from S (q.x + c). A position
+    // moved more than half a turn from S is drawn where the write puts it, not a turn from there
+    float lon = dLon * MOTION_RADIAN;
+    lon += 360.0 * floor((q.x + atR.w - lon) / 360.0 + 0.5);
+    return vec2(lon + offsets.z, delta * MOTION_RADIAN + offsets.w);
+}
+`,
+  };
+}
+
+/**
+ * The part of the GLSL of the motions every bank uses: the constants, the functions, and
+ * `g_origin_shift_on`
+ */
+const ROW_MOTION_SHARED_GLSL = `
 // 1 while the positions the vertex projects are from the origin of its chunk (u_origin_shift is
 // added to them), 0 once they are from the center of the camera (a moved row)
 float g_origin_shift_on = 1.0;
@@ -221,56 +274,52 @@ vec4 rowMotionStep(vec4 base, float delta) {
     return vec4(ds, dc, dn, base.w + dn);
 }
 
-// A position moved by the motion of slot k: from its offset from the origin of the chunk to its
-// offset from the center of the camera
-vec2 rowMotionMove(int k, vec2 offset) {
-    vec4 offsets = u_motion_offsets[k];
-    vec4 atR = u_motion_from[k];
-    vec2 q = offset + offsets.xy;
-    // The earth-centred difference from R, in the axes of R
-    vec2 l = rowSinCos(q.x * MOTION_HALF_DEGREE);
-    vec4 d = rowMotionStep(vec4(atR.xyz, MOTION_A / atR.z), q.y * MOTION_DEGREE);
-    float dnc = d.w * d.y + d.z * atR.y;
-    float dns = d.w * d.x + d.z * atR.x;
-    float nc1 = d.w * (atR.y + d.y);
-    vec3 e = vec3(dnc - nc1 * 2.0 * (l.x * l.x), nc1 * 2.0 * (l.x * l.y), MOTION_ONE_MINUS_E2 * dns);
-    // The difference from S, in the axes of S
-    vec4 r0 = u_motion_rows[3 * k];
-    vec4 r1 = u_motion_rows[3 * k + 1];
-    vec4 r2 = u_motion_rows[3 * k + 2];
-    vec3 w = vec3(
-        r0.x * e.x + r0.y * e.y + r0.z * e.z,
-        r1.x * e.x + r1.y * e.y + r1.z * e.z,
-        r2.x * e.x + r2.y * e.y + r2.z * e.z
-    );
-    // Back to the longitude and the latitude from S
-    vec4 atS = u_motion_to[k];
-    float capA = r0.w;
-    float capB = r1.w;
-    float bp = capB + w.x;
-    float dLon = rowAngle(w.y, bp);
-    float p = sqrt(bp * bp + w.y * w.y);
-    float dp = (w.x * (2.0 * capB + w.x) + w.y * w.y) / (p + capB);
-    float dT = 0.0;
-    float delta = 0.0;
-    for (int i = 0; i < ${LATITUDE_STEPS}; i++) {
-        float zt = w.z + dT;
-        float num = zt * capB - capA * dp;
-        float den = capB * (capB + dp) + capA * (capA + zt);
-        delta = rowAngle(num, den);
-        if (i + 1 < ${LATITUDE_STEPS}) {
-            vec4 s = rowMotionStep(atS, delta);
-            dT = MOTION_E2 * (s.w * s.x + s.z * atS.x);
-        }
-    }
-    // The longitude a whole number of turns from it nearest the one the write takes it nearest:
-    // the longitude the position had plus the shift of the operation, from S (q.x + c). A position
-    // moved more than half a turn from S is drawn where the write puts it, not a turn from there
-    float lon = dLon * MOTION_RADIAN;
-    lon += 360.0 * floor((q.x + atR.w - lon) / 360.0 + 0.5);
-    return vec2(lon + offsets.z, delta * MOTION_RADIAN + offsets.w);
-}
+`;
 
+const MOTION_BANK_GLSL = rowMotionBankGlsl(MOTION_BANK);
+
+/**
+ * The GLSL of the motions: `rowMotionOffset(state, offset)` moves the offset of a position of a
+ * row from the origin of its chunk by the motion of the set of the row, when the bit of the set
+ * is in `u_motion_sets` (it gives the offset as it is otherwise). A moved position is from the
+ * center of the camera: it sets `g_origin_shift_on` to 0, so that the projection of
+ * {@link ROW_MOTION_PROJECT_GLSL} takes it from there without adding the shift of the origin
+ * (`u_origin_shift`, which may be as large as the move, and would cost its float32 step), and
+ * every position the vertex projects after it must be moved the same way (they are all of one
+ * row).
+ * `rowMotionState(row)` reads the state of the row of the vertex once, into `g_motion_state`, for
+ * the positions read after it. `rowMotionCircle(center)` gives the center of the Circle of the row
+ * (an offset from the origin of its chunk), for a row that has one. `rowMotionReads(dashed)` then
+ * takes the set off that state when the drawing does not read the motion of the set for a row like
+ * it (a row that keeps its shape, a dashed or dotted row that does not: the drawing packs such a row
+ * as it is drawn), and reads what is the same for every
+ * position of the row: the factor of the lengths along it (`g_motion_length`: the dashes of a
+ * dashed or dotted row are cut from the lengths of its line before each segment as the chunk holds
+ * them, which a uniform scaling multiplies), and for a Circle its center moved. A position of a
+ * Circle moved is then its center moved plus its offset from its center, not turned, times
+ * `sizeFactor` along both and, along the east, the ratio of the cosines of the latitudes of the
+ * center before and after the move (the Mercator scales of the two latitudes): the write draws the
+ * ring again from the north about the center it moves, with the radius times `sizeFactor`. Include
+ * it after `OFFSET_MODE_GLSL`, `ROW_STATE_GLSL` and `ROW_STATE_MOTION_GLSL`.
+ *
+ * The uniforms, slot k of set s being `2 (s − 1)`, plus 1 for a row that keeps its shape:
+ *
+ * - `u_motion_sets`: bit s, the drawing reads the motion of set s; bit `8 + s`
+ *   ({@link MOTION_DASHED_SHIFT}), a dashed or dotted row that does not keep its shape reads it
+ *   too; bit `16 + s` ({@link MOTION_SHAPES_SHIFT}), a row that keeps its shape reads it too
+ * - `u_motion_rows[3k + i]`: the row i of the matrix, and in w the values A and B of S
+ *   (`(N_S + h_S) sin φ_S`, `(N_S + h_S) cos φ_S`) in the first two, and the factor of the lengths
+ *   along a row in the third (`lengthFactorOf`)
+ * - `u_motion_offsets[k]`: `O − R` and `S − K` (degrees)
+ * - `u_motion_from[k]`: the sine and the cosine of the latitude and `w` of R (its N is `a / w`),
+ *   and in w the constant c the longitude moved is taken nearest from (`MotionFrame.turnsFrom`)
+ * - `u_motion_to[k]`: the sine and the cosine of the latitude, `w` and N of S
+ *
+ * @internal
+ */
+export const ROW_MOTION_GLSL = `
+uniform int u_motion_sets;
+${MOTION_BANK_GLSL.uniforms}${ROW_MOTION_SHARED_GLSL}${MOTION_BANK_GLSL.move}
 // The state of the row of the vertex, as rowMotionState read it last
 uint g_motion_state = 0u;
 
@@ -310,7 +359,7 @@ void rowMotionReads(bool dashed) {
         g_motion_state = g_motion_state & ~${ROW_STATE_MOTION_MASK}u;
         return;
     }
-    int k = 2 * (motionSet - 1) + (keeps ? 1 : 0);
+    int k = ${MOTION_BANK.slotOf('motionSet', 'keeps')};
     g_motion_length = u_motion_rows[3 * k + 2].w;
     if (!keeps || !g_motion_circle) return;
     vec2 moved = rowMotionMove(k, g_motion_center);
@@ -332,7 +381,7 @@ void rowMotionReads(bool dashed) {
 vec2 rowMotionOffset(uint state, vec2 offset) {
     int motionSet = rowStateMotion(state);
     if (motionSet == 0 || ((u_motion_sets >> motionSet) & 1) == 0) return offset;
-    int slot = 2 * (motionSet - 1) + (rowStateKeepsShape(state) ? 1 : 0);
+    int slot = ${MOTION_BANK.slotOf('motionSet', 'rowStateKeepsShape(state)')};
     g_origin_shift_on = 0.0;
     if (g_motion_ring.y > 0.0) return g_motion_ring_center + (offset - g_motion_center) * g_motion_ring;
     return rowMotionMove(slot, offset);
@@ -730,6 +779,66 @@ export function motionFrameAt(
 }
 
 /**
+ * The values of the uniforms of a bank of motions (`rowMotionBankGlsl`), four numbers a vector
+ *
+ * @internal
+ */
+export interface MotionBankValues {
+  readonly rows: Float32Array;
+  readonly offsets: Float32Array;
+  readonly from: Float32Array;
+  readonly to: Float32Array;
+}
+
+/**
+ * Writes the values of a motion into a slot of a bank that do not depend on the origin the offsets
+ * are taken from
+ *
+ * @param length The factor of the lengths along a row moved by it (`lengthFactorOf`)
+ * @internal
+ */
+export function writeMotionSlot(
+  values: MotionBankValues,
+  slot: number,
+  frame: MotionFrame,
+  length = 1,
+): void {
+  const m = frame.matrix;
+  const { rows, offsets, from, to } = values;
+  for (let i = 0; i < 3; i++) {
+    const at = (slot * 3 + i) * 4;
+    rows[at] = m[i * 3] as number;
+    rows[at + 1] = m[i * 3 + 1] as number;
+    rows[at + 2] = m[i * 3 + 2] as number;
+    rows[at + 3] = i === 0 ? frame.capA : i === 1 ? frame.capB : length;
+  }
+  const at = slot * 4;
+  offsets[at + 2] = frame.toOffsetLon;
+  offsets[at + 3] = frame.toOffsetLat;
+  from.set(frame.from, at);
+  from[at + 3] = frame.turnsFrom;
+  to.set(frame.to, at);
+}
+
+/**
+ * Writes the offset of the origin the offsets are taken from from the R of a motion into its slot
+ * (computed in float64, rounded once to float32)
+ *
+ * @internal
+ */
+export function writeMotionOrigin(
+  values: MotionBankValues,
+  slot: number,
+  frame: MotionFrame,
+  origin: readonly [number, number],
+): void {
+  // As far as it is, not a whole number of turns nearer: the chunk is drawn moved where it is
+  // drawn unmoved (its origin taken from the center of the camera as it is, `u_origin_shift`)
+  values.offsets[slot * 4] = origin[0] - frame.fromLon;
+  values.offsets[slot * 4 + 1] = origin[1] - frame.fromLat;
+}
+
+/**
  * The values of the uniforms of the motions
  *
  * The values of a motion that do not depend on the chunk (5 of the 6 vec4 of a slot) are written
@@ -739,7 +848,7 @@ export function motionFrameAt(
  *
  * @internal
  */
-export class MotionUniformValues {
+export class MotionUniformValues implements MotionBankValues {
   readonly rows = new Float32Array(MOTION_SLOTS * 12);
   readonly offsets = new Float32Array(MOTION_SLOTS * 4);
   readonly from = new Float32Array(MOTION_SLOTS * 4);
@@ -799,21 +908,7 @@ export class MotionUniformValues {
   writeFrame(slot: number, frame: MotionFrame, length = 1): void {
     this.frames[slot] = frame;
     this.revision++;
-    const m = frame.matrix;
-    const rows = this.rows;
-    for (let i = 0; i < 3; i++) {
-      const at = (slot * 3 + i) * 4;
-      rows[at] = m[i * 3] as number;
-      rows[at + 1] = m[i * 3 + 1] as number;
-      rows[at + 2] = m[i * 3 + 2] as number;
-      rows[at + 3] = i === 0 ? frame.capA : i === 1 ? frame.capB : length;
-    }
-    const at = slot * 4;
-    this.offsets[at + 2] = frame.toOffsetLon;
-    this.offsets[at + 3] = frame.toOffsetLat;
-    this.from.set(frame.from, at);
-    this.from[at + 3] = frame.turnsFrom;
-    this.to.set(frame.to, at);
+    writeMotionSlot(this, slot, frame, length);
   }
 
   /**
@@ -823,12 +918,7 @@ export class MotionUniformValues {
   writeOrigin(origin: readonly [number, number]): void {
     for (let slot = 0; slot < MOTION_SLOTS; slot++) {
       const frame = this.frames[slot];
-      if (!frame) continue;
-      const at = slot * 4;
-      // As far as it is, not a whole number of turns nearer: the chunk is drawn moved where it is
-      // drawn unmoved (its origin taken from the center of the camera as it is, `u_origin_shift`)
-      this.offsets[at] = origin[0] - frame.fromLon;
-      this.offsets[at + 1] = origin[1] - frame.fromLat;
+      if (frame) writeMotionOrigin(this, slot, frame, origin);
     }
   }
 }
