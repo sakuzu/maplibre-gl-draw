@@ -10,13 +10,18 @@
  *
  * Besides the public entry point, the page carries the table subpath, the test terrain
  * (`dem-fixture.ts`), the few internals the terrain tests read the GPU side of the engine
- * through, and the built-in Store the tests of a replaced Store fill with rows before the
- * instance.
+ * through, the built-in Store the tests of a replaced Store fill with rows before the
+ * instance, and a way to make a draw instance whose engine the page keeps
+ * (`createDrawWithEngine`), for the tests that read the GPU side of the instance.
  */
 
 import * as maplibregl from 'maplibre-gl';
+import { createDrawOnEngine } from '../api/impl/create-draw.js';
+import { createEngine } from '../api/impl/engine.js';
 import { geometryColumnOf, newRowFields } from '../api/impl/feature-rows.js';
+import { checkDrawOptions, toEngineOptions } from '../api/impl/options.js';
 import type { Feature } from '../api/model.js';
+import type { DrawOptions } from '../api/options.js';
 import { createDraw } from '../index.js';
 import { createOrderKeyBetween, createStore, type Store } from '../store/index.js';
 import { prepareTable } from '../table/index.js';
@@ -48,6 +53,26 @@ function writeFeatureRows(store: Store, features: readonly Feature[]): boolean {
   });
 }
 
+/**
+ * Makes a draw instance on a map as `createDraw` does (from an engine and the draw on it, as
+ * `createCountedInstance` of the test helpers does), and keeps its engine: what it gives reads the
+ * GPU side of the instance through it. Nothing is kept outside what it gives
+ */
+function createDrawWithEngine(map: maplibregl.Map, options: DrawOptions = {}) {
+  checkDrawOptions(options);
+  let isExternalEntry = options.isExternalEntry;
+  const engine = createEngine(
+    map,
+    toEngineOptions(options, (id) => isExternalEntry?.(id) === true),
+    { deferDefaultMode: true },
+  );
+  const draw = createDrawOnEngine(engine, options, (fn) => {
+    isExternalEntry = fn;
+  });
+  engine.enterDefaultMode();
+  return { draw };
+}
+
 (window as unknown as { e2e: unknown }).e2e = {
   maplibregl,
   createDraw,
@@ -61,5 +86,6 @@ function writeFeatureRows(store: Store, features: readonly Feature[]): boolean {
     getRenderableTerrainTiles,
     getTerrainTileData,
     TERRAIN_SAMPLE_GLSL,
+    createDrawWithEngine,
   },
 };
