@@ -40,7 +40,10 @@
  * it), and their frames lie within a pixel of their frames once the scaling is written. With
  * diamonds on both sides, those more than 180 degrees from A are written as the far mark and framed
  * from the boxes of their instances, the others have their extents within a pixel, and the frames
- * of both sides lie within a pixel of the frames written.
+ * of both sides lie within a pixel of the frames written. In that scene, with two copies of the
+ * world in view, the diamonds just east of the antimeridian under the sketch show their fills
+ * where they show them once the scaling is written: the motion of the rows is written about the
+ * center of the camera of each copy, not only of the copy drawn first.
  */
 
 import type { Browser, Page } from 'playwright-core';
@@ -1111,6 +1114,72 @@ async function extentsOf(layerIds: readonly string[]): Promise<MotionExtents | n
   };
 }
 
+/**
+ * The scene of diamonds on both sides of the antimeridian (`w0`... just west of it, `e0`... just
+ * east of it), with points out of the view to the north and a line around the view on each side,
+ * scaled about the center of the camera, just east of it, at zoom 18 (two copies of the world in
+ * view). One layer a side, so that each row group is drawn on one copy of the world (one layer for
+ * both sides is the scene of the test of one layer: its chunk is built again for each copy at every
+ * frame). The line written east of the antimeridian reaches farther from it, so that the box of the
+ * rows moved has its middle on the side of the camera as maplibre gives it
+ */
+function bothSides() {
+  const center: [number, number] = [-179.99995, EDGE_LAT];
+  const scaling: Scaling = { center, eastFactor: 1.5, northFactor: 1.5, sizeFactor: 1.5 };
+  const diamonds = new Map([
+    ...edgeDiamonds('w', [179.99975, EDGE_LAT]),
+    ...edgeDiamonds('e', [-179.99965, EDGE_LAT]),
+  ]);
+  const side = (prefix: string) => new Map([...diamonds].filter(([id]) => id.startsWith(prefix)));
+  const scene = edgeScene(
+    center,
+    [
+      {
+        id: 'west',
+        diamonds: side('w'),
+        pads: edgePads(EDGE_PADS / 2, [179.999, 179.9999], false),
+        surround: edgeSurround([center[0] + 360, EDGE_LAT], 0.002, 0.002),
+      },
+      {
+        id: 'east',
+        diamonds: side('e'),
+        pads: edgePads(EDGE_PADS / 2, [-179.99999, -179.999], false),
+        surround: edgeSurround(center, 0.004, 0.002),
+      },
+    ],
+    scaling,
+  );
+  const operation: TransformOperation = { kind: 'scale', ...scaling };
+  return { diamonds, side, scene, operation };
+}
+
+/**
+ * The pixels of a picture of the page at positions (the camera of the page as it is now), as RGBA:
+ * each position projected by the map, at the scale of the drawing buffer
+ */
+async function pixelsAt(
+  picture: Picture,
+  positions: readonly [number, number][],
+): Promise<[number, number, number, number][]> {
+  const points = await page.evaluate((positions) => {
+    const { map } = window as unknown as E2EWindow;
+    const canvas = map.getCanvas();
+    const ratio = canvas.width / canvas.clientWidth;
+    return positions.map((at) => {
+      const { x, y } = map.project(at);
+      return [x * ratio, y * ratio];
+    });
+  }, positions);
+  return points.map(([x, y]) => {
+    // The rows of the picture go from the bottom
+    const at =
+      ((picture.height - 1 - Math.round(y as number)) * picture.width + Math.round(x as number)) *
+      4;
+    const p = picture.pixels;
+    return [p[at] ?? 0, p[at + 1] ?? 0, p[at + 2] ?? 0, p[at + 3] ?? 0];
+  });
+}
+
 describe('the extents of the rows moved across the antimeridian', () => {
   it('of rows just west of it seen from just east of it are written about the copy of the rows', {
     timeout: browserTimeout(180_000),
@@ -1168,37 +1237,7 @@ describe('the extents of the rows moved across the antimeridian', () => {
   it('of rows on both sides of it are those of the side of A, and the far mark on the other', {
     timeout: browserTimeout(180_000),
   }, async () => {
-    // Diamonds on both sides of the antimeridian, with points out of the view to the north and a
-    // line around the view on each side, scaled about the center of the camera on it. One layer a
-    // side, so that each row group is drawn on one copy of the world (one layer for both sides is
-    // the scene below: its chunk is built again for each copy at every frame). The line written east of the antimeridian reaches farther from it, so that the box of the
-    // rows moved has its middle on the side of the camera as maplibre gives it
-    const center: [number, number] = [-179.99995, EDGE_LAT];
-    const scaling: Scaling = { center, eastFactor: 1.5, northFactor: 1.5, sizeFactor: 1.5 };
-    const diamonds = new Map([
-      ...edgeDiamonds('w', [179.99975, EDGE_LAT]),
-      ...edgeDiamonds('e', [-179.99965, EDGE_LAT]),
-    ]);
-    const side = (prefix: string) => new Map([...diamonds].filter(([id]) => id.startsWith(prefix)));
-    const scene = edgeScene(
-      center,
-      [
-        {
-          id: 'west',
-          diamonds: side('w'),
-          pads: edgePads(EDGE_PADS / 2, [179.999, 179.9999], false),
-          surround: edgeSurround([center[0] + 360, EDGE_LAT], 0.002, 0.002),
-        },
-        {
-          id: 'east',
-          diamonds: side('e'),
-          pads: edgePads(EDGE_PADS / 2, [-179.99999, -179.999], false),
-          surround: edgeSurround(center, 0.004, 0.002),
-        },
-      ],
-      scaling,
-    );
-    const operation: TransformOperation = { kind: 'scale', ...scaling };
+    const { diamonds, scene, operation } = bothSides();
     const written = await framesOf(scene, 'written');
     const sketched = await framesOf(scene, 'sketch');
     const extents = await extentsOf(scene.layerIds);
@@ -1231,6 +1270,37 @@ describe('the extents of the rows moved across the antimeridian', () => {
         `both: A at ${anchor}, ${far.size} far, ${compared.drawn} pixels drawn, ${compared.apart} apart, runs ${JSON.stringify(extents.passRuns)}\n`,
       );
     }
+  });
+
+  it('of rows just east of it seen from just east of it, with two copies in view, have their fills', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // The scene of both sides: the copy west of the antimeridian is drawn first, about the center
+    // of the camera moved a turn east. The motion of the rows is written again for the center of
+    // each copy, so that the rows just east of it are drawn on their copy, where they are written
+    const { side, scene, operation } = bothSides();
+    const east = [...side('e').values()].map((ring) => {
+      const [west, south, eastSide, north] = boxOf(ring);
+      const middle = [(west + eastSide) / 2, (south + north) / 2];
+      return movedBy([middle], operation)[0] as [number, number];
+    });
+    const written = await framesOf(scene, 'written');
+    const writtenFills = await pixelsAt(written.picture, east);
+    const sketched = await framesOf(scene, 'sketch');
+    const sketchedFills = await pixelsAt(sketched.picture, east);
+    if (PICTURES_OUT) {
+      await writePicture(PICTURES_OUT, 'extents/east-fills-sketched', sketched.picture);
+      await writePicture(PICTURES_OUT, 'extents/east-fills-written', written.picture);
+    }
+    expect(sketched.many).toBe(true);
+    // The middle of each diamond east of the antimeridian shows its fill, as once written
+    const filled = ([r, g, b, a]: [number, number, number, number]) => a > 0 && b > r && b > g;
+    expect(writtenFills.map(filled)).toEqual(east.map(() => true));
+    const off = sketchedFills.flatMap((pixel, i) => {
+      const like = pixel.every((v, c) => Math.abs(v - (writtenFills[i]?.[c] ?? 0)) <= 8);
+      return filled(pixel) && like ? [] : [`e${i}: ${pixel.join(', ')}`];
+    });
+    expect(off).toEqual([]);
   });
 
   it('of rows on both sides of it in one layer are written once, and the drawing finishes', {
