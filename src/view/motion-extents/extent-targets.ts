@@ -25,6 +25,8 @@
  * four sides side by side (`EXTENT_SIDE`).
  */
 
+import type { RowGroup } from '../../store/built-in/drawn-rows.js';
+import { type GpuLedger, giveStorage, textureBytes } from '../gpu-ledger.js';
 import { ROW_STATE_WIDTH } from '../renderers/row-state.js';
 
 /**
@@ -50,6 +52,24 @@ export const EXTENT_ROWS_PER_LINE = ROW_STATE_WIDTH;
  * @internal
  */
 export const EXTENT_SIDE = { west: 0, east: 1, south: 2, north: 3 } as const;
+
+/**
+ * The width of a target of the extents of the rows: the four sides of a line of rows side by side
+ *
+ * @internal
+ */
+export const EXTENT_TARGET_WIDTH = 4 * EXTENT_ROWS_PER_LINE;
+
+/**
+ * The most lines a target of the extents of the rows has: a row group of 2^21 rows, the most a
+ * group holds
+ *
+ * @internal
+ */
+export const EXTENT_MOST_LINES = 16_384;
+
+/** The bytes of a texel of a target of the extents (`DEPTH_COMPONENT32F`) */
+const EXTENT_TEXEL_BYTES = 4;
 
 /** ε of the mapping, in degrees */
 const EXTENT_EPSILON_DEGREES = 1e-7;
@@ -113,4 +133,177 @@ export function extentDegreesOf(depth: number): number {
  */
 export function extentStepDegrees(degrees: number): number {
   return EXTENT_STEP_RATIO * Math.hypot(degrees, EXTENT_EPSILON_DEGREES);
+}
+
+/**
+ * Whether the reference point A is to move to the center of the camera K: the step of the mapping
+ * at K (`extentStepDegrees` of the distance of K from A) is more than a quarter of a device pixel of
+ * the frame along the latitude there (a pixel along the longitude times the cosine of the latitude
+ * of K, which a pixel along the latitude is on the Web Mercator plane)
+ *
+ * @param anchor A, in degrees
+ * @param center K, in degrees
+ * @param zoom The zoom of the frame
+ * @param pixelRatio Device pixels per CSS pixel
+ * @internal
+ */
+export function anchorMoves(
+  anchor: readonly [number, number],
+  center: readonly [number, number],
+  zoom: number,
+  pixelRatio: number,
+): boolean {
+  const pixel =
+    (360 / (512 * 2 ** zoom * Math.max(pixelRatio, 1))) * Math.cos((center[1] * Math.PI) / 180);
+  const step = extentStepDegrees(Math.hypot(center[0] - anchor[0], center[1] - anchor[1]));
+  return step > pixel / 4;
+}
+
+/**
+ * Counts of the passes of the extents, each apart: the edge pass of the rows, the gathering pass
+ * and the compacting pass
+ *
+ * @internal
+ */
+export interface ExtentPassCounts {
+  edge: number;
+  gather: number;
+  compact: number;
+}
+
+/**
+ * A target of the extents of the rows of a row group: a depth texture of `DEPTH_COMPONENT32F`, as
+ * the depth attachment of its framebuffer
+ *
+ * @internal
+ */
+export interface RowExtentTarget {
+  readonly texture: WebGLTexture;
+  readonly framebuffer: WebGLFramebuffer;
+  readonly width: number;
+  readonly height: number;
+  /** The rows of the group it was made for */
+  readonly rows: number;
+}
+
+/**
+ * The lines a GPU lets a target of the extents of the rows have: the most lines, within the size
+ * of a texture, of a viewport and of a render buffer (a target is drawn into); 0 when the width of
+ * a target does not fit. A limit given as one number (as the counting GL of the tests gives every
+ * parameter) is taken for both sides
+ */
+function linesAllowed(gl: WebGL2RenderingContext): number {
+  const side = (value: unknown, i: number): number => {
+    const read =
+      value !== null && typeof value === 'object' && 'length' in value
+        ? (value as ArrayLike<unknown>)[i]
+        : value;
+    return typeof read === 'number' && Number.isFinite(read) ? read : 0;
+  };
+  const texture = side(gl.getParameter(gl.MAX_TEXTURE_SIZE), 0);
+  const buffer = side(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), 0);
+  const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as unknown;
+  const wide = Math.min(texture, buffer, side(viewport, 0));
+  if (wide < EXTENT_TARGET_WIDTH) return 0;
+  return Math.min(EXTENT_MOST_LINES, texture, buffer, side(viewport, 1));
+}
+
+/**
+ * The targets of the extents of the rows of the row groups that hold rows moved, recorded in the
+ * ledger under `motionExtents` while they are held
+ *
+ * A target is made for a group the first time it is asked for, when its lines fit what the GPU
+ * lets a target have; a group that does not fit gets none (its rows have no extents) and is not
+ * asked again while it is held. The targets of the groups a pass does not draw are released
+ * (`keepOnly`), and every target when no sketch moves rows any more (`release`).
+ *
+ * @internal
+ */
+export class RowExtentTargets {
+  private readonly held = new Map<RowGroup, RowExtentTarget | null>();
+  /** The lines the GPU lets a target have (read once) */
+  private allowed = -1;
+
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    private readonly ledger: GpuLedger,
+  ) {}
+
+  /** The target of a group of `rows` rows, made when it is asked for first (null when too large) */
+  targetOf(group: RowGroup, rows: number): RowExtentTarget | null {
+    const held = this.held.get(group);
+    if (held !== undefined && (held === null || held.rows === rows)) return held;
+    if (held) this.drop(held);
+    const lines = Math.max(1, Math.ceil(rows / EXTENT_ROWS_PER_LINE));
+    if (this.allowed < 0) this.allowed = linesAllowed(this.gl);
+    const target = lines <= this.allowed ? this.make(lines, rows) : null;
+    this.held.set(group, target);
+    return target;
+  }
+
+  /** The targets held, by their groups */
+  entries(): IterableIterator<[RowGroup, RowExtentTarget | null]> {
+    return this.held.entries();
+  }
+
+  /** The groups a target, or the refusal of one, is held for */
+  get size(): number {
+    return this.held.size;
+  }
+
+  /** Releases the targets of the groups that are not among `groups` */
+  keepOnly(groups: ReadonlySet<RowGroup>): void {
+    for (const [group, target] of this.held) {
+      if (groups.has(group)) continue;
+      if (target) this.drop(target);
+      this.held.delete(group);
+    }
+  }
+
+  /** Releases every target */
+  release(): void {
+    for (const target of this.held.values()) if (target) this.drop(target);
+    this.held.clear();
+  }
+
+  /** Makes a target of `lines` lines, recorded in the ledger (null when GL makes none) */
+  private make(lines: number, rows: number): RowExtentTarget | null {
+    const { gl, ledger } = this;
+    const texture = gl.createTexture();
+    if (!texture) return null;
+    ledger.record(texture, MOTION_EXTENTS_PART, 'texture');
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    giveStorage(gl, ledger, texture, () =>
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT32F, EXTENT_TARGET_WIDTH, lines),
+    );
+    ledger.record(
+      texture,
+      MOTION_EXTENTS_PART,
+      'texture',
+      textureBytes(EXTENT_TARGET_WIDTH, lines, EXTENT_TEXEL_BYTES),
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    const framebuffer = gl.createFramebuffer();
+    if (!framebuffer) {
+      ledger.release(texture);
+      gl.deleteTexture(texture);
+      return null;
+    }
+    ledger.record(framebuffer, MOTION_EXTENTS_PART, 'framebuffer');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
+    return { texture, framebuffer, width: EXTENT_TARGET_WIDTH, height: lines, rows };
+  }
+
+  /** Deletes a target and takes it out of the ledger */
+  private drop(target: RowExtentTarget): void {
+    this.ledger.release(target.framebuffer);
+    this.gl.deleteFramebuffer(target.framebuffer);
+    this.ledger.release(target.texture);
+    this.gl.deleteTexture(target.texture);
+  }
 }

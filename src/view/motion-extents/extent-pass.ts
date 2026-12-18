@@ -1,0 +1,624 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The edge pass of the rows: the westmost, eastmost, southmost and northmost values of the
+ * positions the rows moved by a set are drawn at, written into the target of the extents of their
+ * row group (`extent-targets.ts`)
+ *
+ * The pass draws the instances of a chunk of rows as points, `4 × k` vertices an instance: the
+ * vertex `4 p + s` takes the position `p` the instance stands for and the side `s` (west, east,
+ * south, north). A point and a segment of a line stand for the position they start at (the last
+ * segment of a line, whose position after is none, for its end as well), an edge of an outline
+ * for its start; a fill stands for its four positions, only in a chunk that holds a row with fills
+ * and no outline (`RowsChunk.fillsWithoutOutline`): the positions of the other fills are those of
+ * their outlines. A vertex that stands for no position, and one of a row not written, is put out
+ * of the target before any position is moved. A position is moved as the program of the rows moves
+ * it (`ROW_MOTION_GLSL`, with the Circles placed about their centers moved), by the motions of the
+ * sets written with the reference point A as their center, so that it comes out as its offset from
+ * A; a row of no set is taken where its chunk holds it. The offset of the side is mapped into a
+ * depth (`EXTENT_MAP_GLSL`, the west and the south negated) and the point is put at the texel of
+ * the side of its row, with the depth test keeping the greatest. The target is cleared to 0 before
+ * the pass, and every row is written again: a texel left at 0 is a row without extents.
+ *
+ * The rows written are those of the sets the drawing moves with the program of the rows (the fast
+ * path) whose stack does not turn: the rows moved by the CPU (the rows of the sets the drawing
+ * does not read for them, packed as drawn) and those of a set whose stack turns are not written.
+ *
+ * The pass runs in a frame where something it reads changed since it ran (`RowExtents.run`): the
+ * motion of a set, the rows of a set or the rows not drawn (the bytes of the state of the rows), a
+ * chunk written or released, or the reference point that is to move to the center of the camera
+ * (`anchorMoves`). The targets are made when a sketch moves rows a frame may be drawn around
+ * (rows selected, or of a set framed in a color) and released when no sketch moves rows any more.
+ *
+ * @internal
+ */
+
+import type { RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { GpuLedger } from '../gpu-ledger.js';
+import { setDepthTestEnabled } from '../layer/depth-state.js';
+import { GlStateBorrow } from '../layer/gl-state.js';
+import type { TableMotion } from '../layer/table-motion.js';
+import {
+  MOTION_DASHED_SHIFT,
+  MOTION_SETS,
+  MOTION_SHAPES_SHIFT,
+  MotionUniformValues,
+  ROW_MOTION_GLSL,
+} from '../renderers/row-motion.js';
+import {
+  ROW_HIDDEN_POSITION_GLSL,
+  ROW_STATE_GLSL,
+  ROW_STATE_MOTION_GLSL,
+  ROW_STATE_TEXTURE_UNIT,
+  type RowStateTexture,
+} from '../renderers/row-state.js';
+import {
+  ROWS_INSTANCE_BYTES,
+  ROWS_KIND,
+  ROWS_KIND_SHIFT,
+  ROWS_ROW_MASK,
+  ROWS_STYLE_TEXELS,
+  ROWS_STYLE_WIDTH,
+} from '../renderers/rows/rows-format.js';
+import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
+import { UNIT_COORDS, UNIT_ROW_STYLES, UNIT_STYLES } from '../renderers/rows/rows-uniforms.js';
+import { texelPlaceGlsl, widthShift } from '../renderers/rows/rows-writes.js';
+import { createProgram } from '../shaders/helpers.js';
+import { stackParts } from '../sketch/drawn-inverse.js';
+import { EXTENT_MAP_GLSL } from './extent-glsl.js';
+import { ExtentCompactor, readExtentsNow } from './extent-readback.js';
+import {
+  anchorMoves,
+  EXTENT_ROWS_PER_LINE,
+  EXTENT_TARGET_WIDTH,
+  type ExtentPassCounts,
+  MOTION_EXTENTS_PART,
+  RowExtentTargets,
+} from './extent-targets.js';
+
+/** The vertices of a position of an instance: one for each side */
+const SIDES = 4;
+/** The positions an instance stands for: 4 in a chunk whose fills stand for theirs, else 2 */
+const FILL_POSITIONS = 4;
+const LINE_POSITIONS = 2;
+
+/**
+ * The vertex shader of the edge pass
+ *
+ * @internal
+ */
+export const EXTENT_PASS_VERTEX_SOURCE = `#version 300 es
+precision highp float;
+precision highp int;
+${ROW_STATE_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${EXTENT_MAP_GLSL}
+// The tag (the kind and the row) and the coordinates of the instance, as the program of the rows
+// reads them
+layout(location = 1) in uint a_tag;
+layout(location = 2) in vec3 a_head;
+layout(location = 3) in vec4 a_tail;
+
+uniform sampler2D u_coords;
+uniform int u_coord_mask;
+uniform int u_coord_shift;
+uniform sampler2D u_row_styles;
+uniform int u_row_style_mask;
+uniform int u_row_style_shift;
+uniform int u_row_base;
+uniform sampler2D u_styles;
+// The origin of the chunk from A (degrees)
+uniform vec2 u_extent_origin;
+// The lines of the target
+uniform float u_extent_lines;
+// 1 when the fills of the chunk stand for their positions (a row with fills and no outline)
+uniform float u_extent_fills;
+
+vec2 rowsTexel(float index) {
+    int i = int(index + 0.5);
+    return texelFetch(u_coords, ${texelPlaceGlsl('i', 'u_coord_mask', 'u_coord_shift')}, 0).xy;
+}
+
+vec4 rowsStyle(int style, int texel) {
+    int i = style * ${ROWS_STYLE_TEXELS} + texel;
+    return texelFetch(u_styles, ${texelPlaceGlsl('i', String(ROWS_STYLE_WIDTH - 1), String(widthShift(ROWS_STYLE_WIDTH)))}, 0);
+}
+
+// The coordinate the position p of the instance is (-1 for none)
+float extentCoord(int kind, int p) {
+    if (kind == ${ROWS_KIND.point}) return p == 0 ? a_head.x : -1.0;
+    if (kind == ${ROWS_KIND.segment}) {
+        if (p == 0) return a_head.y;
+        return p == 1 && a_tail.x < 0.0 ? a_head.z : -1.0;
+    }
+    if (kind == ${ROWS_KIND.outline} || kind == ${ROWS_KIND.dashedOutline}) {
+        return p == 0 ? a_head.y : -1.0;
+    }
+    if (kind != ${ROWS_KIND.fill} || u_extent_fills < 0.5) return -1.0;
+    return p == 0 ? a_head.x : (p == 1 ? a_head.y : (p == 2 ? a_head.z : a_tail.x));
+}
+
+void main() {
+    gl_PointSize = 1.0;
+    gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
+    int side = gl_VertexID & ${SIDES - 1};
+    int kind = int(a_tag >> ${ROWS_KIND_SHIFT}u);
+    int row = int(a_tag & ${ROWS_ROW_MASK}u);
+    float coord = extentCoord(kind, gl_VertexID >> 2);
+    if (coord < 0.0 || rowStateHidden(rowMotionState(row))) return;
+    int motionSet = rowStateMotion(g_motion_state);
+    if (motionSet != 0) {
+        // A row of a set not written (moved by the CPU, or of a stack that turns) is left out
+        if (((u_motion_sets >> motionSet) & 1) == 0) return;
+        int local = row - u_row_base;
+        vec4 rowStyle = texelFetch(
+            u_row_styles,
+            ${texelPlaceGlsl('local', 'u_row_style_mask', 'u_row_style_shift')},
+            0
+        );
+        int style = int(rowStyle.x + 0.5);
+        if (rowStyle.w > 0.5) rowMotionCircle(rowsTexel(rowStyle.w - 1.0));
+        rowMotionReads(kind != ${ROWS_KIND.point} && rowsStyle(style, kind == ${ROWS_KIND.segment} ? 1 : 2).w > 0.5);
+        // The drawing packs a row like it as it is drawn (moved by the CPU)
+        if (rowStateMotion(g_motion_state) == 0) return;
+    }
+    vec2 d = rowMotionOffset(g_motion_state, rowsTexel(coord)) + u_extent_origin * g_origin_shift_on;
+    float value = side == 0 ? -d.x : (side == 1 ? d.x : (side == 2 ? -d.y : d.y));
+    float column = float(side * ${EXTENT_ROWS_PER_LINE} + (row & ${EXTENT_ROWS_PER_LINE - 1}));
+    float line = float(row >> ${widthShift(EXTENT_ROWS_PER_LINE)});
+    gl_Position = vec4(
+        (column + 0.5) * ${2 / EXTENT_TARGET_WIDTH} - 1.0,
+        (line + 0.5) / u_extent_lines * 2.0 - 1.0,
+        2.0 * extentDepth(value) - 1.0,
+        1.0
+    );
+}`;
+
+/**
+ * The fragment shader of the edge pass: it writes the depth only
+ *
+ * @internal
+ */
+export const EXTENT_PASS_FRAGMENT_SOURCE = `#version 300 es
+precision highp float;
+
+void main() {}`;
+
+/** The uniforms of the program of the edge pass */
+interface PassLocations {
+  readonly coords: WebGLUniformLocation | null;
+  readonly coordMask: WebGLUniformLocation | null;
+  readonly coordShift: WebGLUniformLocation | null;
+  readonly rowStyles: WebGLUniformLocation | null;
+  readonly rowStyleMask: WebGLUniformLocation | null;
+  readonly rowStyleShift: WebGLUniformLocation | null;
+  readonly rowBase: WebGLUniformLocation | null;
+  readonly styles: WebGLUniformLocation | null;
+  readonly rowState: WebGLUniformLocation | null;
+  readonly origin: WebGLUniformLocation | null;
+  readonly lines: WebGLUniformLocation | null;
+  readonly fills: WebGLUniformLocation | null;
+  readonly motionSets: WebGLUniformLocation | null;
+  readonly motionRows: WebGLUniformLocation | null;
+  readonly motionOffsets: WebGLUniformLocation | null;
+  readonly motionFrom: WebGLUniformLocation | null;
+  readonly motionTo: WebGLUniformLocation | null;
+}
+
+/** The motion uniforms of a run: the sets written, packed as `u_motion_sets`, and their values */
+interface PassMotion {
+  readonly packed: number;
+  readonly values: MotionUniformValues;
+}
+
+/**
+ * The program of the edge pass and its vertex array, made the first time a chunk is drawn and held
+ * until the GPU side of the instance goes, recorded in the ledger under `motionExtents`
+ *
+ * @internal
+ */
+export class RowExtentPass {
+  private program: WebGLProgram | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
+  private locations: PassLocations | null = null;
+  /** Whether the program did not build (it is not tried again) */
+  private broken = false;
+
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    private readonly ledger: GpuLedger,
+  ) {}
+
+  /** Builds the program and the vertex array once (false when they cannot be built) */
+  ensure(): boolean {
+    if (this.program) return true;
+    if (this.broken) return false;
+    const gl = this.gl;
+    let program: WebGLProgram;
+    try {
+      program = createProgram(gl, EXTENT_PASS_VERTEX_SOURCE, EXTENT_PASS_FRAGMENT_SOURCE);
+    } catch (error) {
+      this.broken = true;
+      console.warn('The edge pass of the extents did not build:', error);
+      return false;
+    }
+    this.ledger.record(program, MOTION_EXTENTS_PART, 'program');
+    const vao = gl.createVertexArray();
+    this.ledger.record(vao, MOTION_EXTENTS_PART, 'vertex-array');
+    gl.bindVertexArray(vao);
+    for (const location of [1, 2, 3]) {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribDivisor(location, 1);
+    }
+    gl.bindVertexArray(null);
+    const at = (name: string) => gl.getUniformLocation(program, name);
+    this.locations = {
+      coords: at('u_coords'),
+      coordMask: at('u_coord_mask'),
+      coordShift: at('u_coord_shift'),
+      rowStyles: at('u_row_styles'),
+      rowStyleMask: at('u_row_style_mask'),
+      rowStyleShift: at('u_row_style_shift'),
+      rowBase: at('u_row_base'),
+      styles: at('u_styles'),
+      rowState: at('u_row_state'),
+      origin: at('u_extent_origin'),
+      lines: at('u_extent_lines'),
+      fills: at('u_extent_fills'),
+      motionSets: at('u_motion_sets'),
+      motionRows: at('u_motion_rows'),
+      motionOffsets: at('u_motion_offsets'),
+      motionFrom: at('u_motion_from'),
+      motionTo: at('u_motion_to'),
+    };
+    this.program = program;
+    this.vao = vao;
+    return true;
+  }
+
+  /**
+   * Puts the program in use with the values of a run that do not depend on the chunk (the program
+   * must be built)
+   */
+  begin(motion: PassMotion): void {
+    const gl = this.gl;
+    const l = this.locations as PassLocations;
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    if (l.coords) gl.uniform1i(l.coords, UNIT_COORDS);
+    if (l.rowStyles) gl.uniform1i(l.rowStyles, UNIT_ROW_STYLES);
+    if (l.styles) gl.uniform1i(l.styles, UNIT_STYLES);
+    if (l.rowState) gl.uniform1i(l.rowState, ROW_STATE_TEXTURE_UNIT);
+    if (l.motionSets) gl.uniform1i(l.motionSets, motion.packed);
+    if (l.motionRows) gl.uniform4fv(l.motionRows, motion.values.rows);
+    if (l.motionFrom) gl.uniform4fv(l.motionFrom, motion.values.from);
+    if (l.motionTo) gl.uniform4fv(l.motionTo, motion.values.to);
+  }
+
+  /**
+   * Draws the instances of a chunk into the target bound (`begin` first)
+   *
+   * @param anchor A, in degrees
+   * @param lines The lines of the target
+   * @returns Whether it was drawn (false for a chunk whose GPU side is not complete)
+   */
+  draw(
+    chunk: RowsChunk,
+    state: RowStateTexture,
+    motion: PassMotion,
+    anchor: readonly [number, number],
+    lines: number,
+  ): boolean {
+    const data = chunk.data;
+    const { coords, rowStyles, instanceBuffer } = chunk;
+    const palette = data.palette.gpu;
+    if (!coords || !rowStyles || !instanceBuffer || !palette || data.instanceCount <= 0) {
+      return false;
+    }
+    const gl = this.gl;
+    const l = this.locations as PassLocations;
+    if (l.coordMask) gl.uniform1i(l.coordMask, (1 << coords.shift) - 1);
+    if (l.coordShift) gl.uniform1i(l.coordShift, coords.shift);
+    if (l.rowStyleMask) gl.uniform1i(l.rowStyleMask, (1 << rowStyles.shift) - 1);
+    if (l.rowStyleShift) gl.uniform1i(l.rowStyleShift, rowStyles.shift);
+    if (l.rowBase) gl.uniform1i(l.rowBase, data.rowBase);
+    // O − A in float64, rounded once
+    if (l.origin) gl.uniform2f(l.origin, data.origin[0] - anchor[0], data.origin[1] - anchor[1]);
+    if (l.lines) gl.uniform1f(l.lines, lines);
+    if (l.fills) gl.uniform1f(l.fills, chunk.fillsWithoutOutline ? 1 : 0);
+    if (motion.packed !== 0) {
+      motion.values.writeOrigin(data.origin);
+      if (l.motionOffsets) gl.uniform4fv(l.motionOffsets, motion.values.offsets);
+    }
+    for (const [unit, texture] of [
+      [ROW_STATE_TEXTURE_UNIT, state.texture],
+      [UNIT_ROW_STYLES, rowStyles.texture],
+      [UNIT_STYLES, palette.texture],
+      [UNIT_COORDS, coords.texture],
+    ] as const) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+    gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, ROWS_INSTANCE_BYTES, 0);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, ROWS_INSTANCE_BYTES, 4);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, ROWS_INSTANCE_BYTES, 16);
+    const positions = chunk.fillsWithoutOutline ? FILL_POSITIONS : LINE_POSITIONS;
+    gl.drawArraysInstanced(gl.POINTS, 0, SIDES * positions, data.instanceCount);
+    return true;
+  }
+
+  /** Deletes the program and the vertex array */
+  dispose(): void {
+    const { gl, ledger } = this;
+    if (this.vao) {
+      ledger.release(this.vao);
+      gl.deleteVertexArray(this.vao);
+    }
+    if (this.program) {
+      ledger.release(this.program);
+      gl.deleteProgram(this.program);
+    }
+    this.vao = null;
+    this.program = null;
+    this.locations = null;
+  }
+}
+
+/**
+ * The view a run of the edge pass is decided from: the center of the camera K, the zoom and the
+ * device pixels per CSS pixel
+ *
+ * @internal
+ */
+export interface ExtentView {
+  readonly center: readonly [number, number];
+  readonly zoom: number;
+  readonly pixelRatio: number;
+}
+
+/**
+ * The target of a group read by a test (`RowExtents.readTargets`)
+ *
+ * @internal
+ */
+export interface ExtentTargetRead {
+  readonly group: RowGroup;
+  readonly rows: number;
+  readonly values: Float32Array | null;
+}
+
+/** What a run read: when it changes, the pass runs again */
+interface RunKey {
+  readonly packed: number;
+  /** The operation, the operations under it and the fallback of each set (1 to 7) */
+  readonly motions: ReadonlyArray<readonly unknown[] | null>;
+  readonly states: number;
+  readonly chunks: number;
+}
+
+/** Whether two keys of a run are the same */
+function sameKey(a: RunKey, b: RunKey): boolean {
+  if (a.packed !== b.packed || a.states !== b.states || a.chunks !== b.chunks) return false;
+  for (let set = 1; set <= MOTION_SETS; set++) {
+    const x = a.motions[set];
+    const y = b.motions[set];
+    if (x === y) continue;
+    if (!x || !y || x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * The extents of the rows moved by the sketches: the targets of the row groups, the edge pass, and
+ * when it runs (6.4, 6.6)
+ *
+ * `run` is called once a frame, before the main pass (or at the start of the first render of a
+ * frame `prerender` did not come before). It runs the pass when what the pass reads changed since
+ * it ran, or when A is to move to the center of the camera; it makes the targets of the groups
+ * whose rows may be framed (rows selected, or a set framed in a color) and releases them when no
+ * sketch moves rows any more.
+ *
+ * @internal
+ */
+export class RowExtents {
+  /** The runs of each pass so far */
+  readonly passRuns: ExtentPassCounts = { edge: 0, gather: 0, compact: 0 };
+  /** The draws of each pass so far */
+  readonly passDraws: ExtentPassCounts = { edge: 0, gather: 0, compact: 0 };
+  /** A, the center of the camera when the pass ran last (null while it did not run for a sketch) */
+  anchor: [number, number] | null = null;
+  private readonly targets: RowExtentTargets;
+  private readonly pass: RowExtentPass;
+  private readonly values = new MotionUniformValues();
+  /** The layer of each group with a target */
+  private readonly layerOf = new Map<RowGroup, string>();
+  /** What the last run read (null before one, and after the sketches) */
+  private last: RunKey | null = null;
+  /** The reader of the tests (made when a test reads first) */
+  private compactor: ExtentCompactor | null = null;
+
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    private readonly ledger: GpuLedger,
+  ) {
+    this.targets = new RowExtentTargets(gl, ledger);
+    this.pass = new RowExtentPass(gl, ledger);
+  }
+
+  /** What the pass reads now (null when no sketch moves rows the pass writes) */
+  private keyOf(motion: TableMotion, chunks: number): RunKey | null {
+    const reads = motion.extentReads();
+    if (reads.sets === 0) return null;
+    const motions: Array<readonly unknown[] | null> = new Array(MOTION_SETS + 1).fill(null);
+    let sets = 0;
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      if ((reads.sets & (1 << set)) === 0) continue;
+      const of = motion.extentMotionOf(set);
+      if (!of) continue;
+      // Stage 1 writes the rows of a stack that does not turn only
+      if (stackParts([...of.under, of.operation]).turns) continue;
+      sets |= 1 << set;
+      motions[set] = [of.operation, of.fallback[0], of.fallback[1], ...of.under];
+    }
+    if (sets === 0) return null;
+    const packed =
+      sets |
+      ((reads.dashed & sets) << MOTION_DASHED_SHIFT) |
+      ((reads.shapes & sets) << MOTION_SHAPES_SHIFT);
+    return { packed, motions, states: motion.extentStates, chunks };
+  }
+
+  /**
+   * Whether the pass is to run for what it reads now and the view
+   *
+   * @param chunks The count of the changes of the chunks on the GPU (`RowsRenderer.changes`)
+   */
+  stale(motion: TableMotion, chunks: number, view: ExtentView): boolean {
+    const key = this.keyOf(motion, chunks);
+    if (!key) return this.last !== null || this.targets.size > 0;
+    if (!this.last || !sameKey(key, this.last)) return true;
+    return (
+      this.anchor !== null && anchorMoves(this.anchor, view.center, view.zoom, view.pixelRatio)
+    );
+  }
+
+  /**
+   * Runs the pass when it is to run (`stale`), and releases the targets when no sketch moves rows
+   * the pass writes
+   *
+   * @returns Whether it ran
+   */
+  run(motion: TableMotion, chunks: number, view: ExtentView): boolean {
+    const key = this.keyOf(motion, chunks);
+    if (!key) {
+      this.release();
+      return false;
+    }
+    const moves =
+      this.anchor !== null && anchorMoves(this.anchor, view.center, view.zoom, view.pixelRatio);
+    if (this.last && sameKey(key, this.last) && !moves) return false;
+    this.last = key;
+    const anchor: [number, number] = [view.center[0], view.center[1]];
+    this.anchor = anchor;
+    this.passRuns.edge++;
+    const values = this.values;
+    let moving = 0;
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      const of = (key.packed & (1 << set)) !== 0 ? motion.extentMotionOf(set) : null;
+      const written = of
+        ? values.writeSet(set, of.operation, anchor, of.fallback, of.under)
+        : values.writeSet(set, null, anchor, anchor);
+      if (written) moving |= 1 << set;
+    }
+    const sets = key.packed & moving;
+    const passMotion: PassMotion = {
+      packed:
+        sets |
+        (((key.packed >> MOTION_DASHED_SHIFT) & sets) << MOTION_DASHED_SHIFT) |
+        (((key.packed >> MOTION_SHAPES_SHIFT) & sets) << MOTION_SHAPES_SHIFT),
+      values,
+    };
+    this.draw(motion, key.packed & 0xff, passMotion, anchor);
+    return true;
+  }
+
+  /** Draws the chunks of the groups that may be framed into their targets */
+  private draw(
+    motion: TableMotion,
+    sets: number,
+    passMotion: PassMotion,
+    anchor: readonly [number, number],
+  ): void {
+    const gl = this.gl;
+    const drawn = new Set<RowGroup>();
+    const cleared = new Set<RowGroup>();
+    let borrow: GlStateBorrow | null = null;
+    let arrayBuffer: WebGLBuffer | null = null;
+    let bound: RowGroup | null = null;
+    try {
+      motion.forEachExtentChunk(sets, (layerId, group, framed, chunk, state) => {
+        if (!framed) return;
+        const target = this.targets.targetOf(group, state.rows);
+        drawn.add(group);
+        this.layerOf.set(group, layerId);
+        if (!target) return;
+        if (!borrow) {
+          if (!this.pass.ensure()) return;
+          borrow = new GlStateBorrow(gl, [
+            UNIT_COORDS,
+            ROW_STATE_TEXTURE_UNIT,
+            UNIT_ROW_STYLES,
+            UNIT_STYLES,
+          ]);
+          arrayBuffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+          gl.colorMask(false, false, false, false);
+          gl.disable(gl.BLEND);
+          gl.disable(gl.SCISSOR_TEST);
+          gl.disable(gl.CULL_FACE);
+          gl.disable(gl.STENCIL_TEST);
+          setDepthTestEnabled(gl, true);
+          gl.depthFunc(gl.GREATER);
+          gl.depthMask(true);
+          gl.clearDepth(0);
+          this.pass.begin(passMotion);
+        }
+        if (bound !== group) {
+          bound = group;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+          gl.viewport(0, 0, target.width, target.height);
+          if (!cleared.has(group)) {
+            cleared.add(group);
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+          }
+        }
+        if (this.pass.draw(chunk, state, passMotion, anchor, target.height)) {
+          this.passDraws.edge++;
+        }
+      });
+    } finally {
+      if (borrow) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, arrayBuffer);
+        (borrow as GlStateBorrow).restore();
+      }
+    }
+    this.targets.keepOnly(drawn);
+    for (const group of [...this.layerOf.keys()]) if (!drawn.has(group)) this.layerOf.delete(group);
+  }
+
+  /** Releases the targets (no sketch moves rows the pass writes) */
+  release(): void {
+    this.targets.release();
+    this.layerOf.clear();
+    this.last = null;
+    this.anchor = null;
+  }
+
+  /**
+   * Reads the targets of the groups of a layer at once, for the tests on a real WebGL2: the rows of
+   * each group and the value of each texel of its target, line by line (0 for a texel not written;
+   * null for a group refused a target)
+   */
+  readTargets(layerId: string): ExtentTargetRead[] {
+    const out: ExtentTargetRead[] = [];
+    for (const [group, target] of this.targets.entries()) {
+      if (this.layerOf.get(group) !== layerId) continue;
+      if (!target) {
+        out.push({ group, rows: 0, values: null });
+        continue;
+      }
+      this.compactor ??= new ExtentCompactor(this.gl, this.ledger);
+      const [values] = readExtentsNow(this.gl, [target], this.compactor);
+      out.push({ group, rows: target.rows, values: values ?? null });
+    }
+    return out;
+  }
+
+  /** Deletes everything it holds on the GPU */
+  dispose(): void {
+    this.release();
+    this.pass.dispose();
+    this.compactor?.dispose();
+    this.compactor = null;
+  }
+}

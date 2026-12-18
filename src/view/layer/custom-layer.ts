@@ -55,6 +55,7 @@ import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-com
 import { updateGlobeSubdivision } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import type { HighlightSets } from '../highlight-sets.js';
+import { type ExtentView, RowExtents } from '../motion-extents/extent-pass.js';
 import { beginRenderFrame } from '../shaders/frame.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { HeldTarget } from '../sketch/sketches.js';
@@ -231,6 +232,11 @@ export interface CustomLayerInterface extends BaseCustomLayerInterface {
   /** The drawing of the layers from their rows (null while the GPU side is not built) */
   getTableRenderer(): TableLayerRenderer | null;
   /**
+   * The extents of the rows moved by the sketches (null while the layers are not drawn from their
+   * rows), for the tests
+   */
+  getRowExtents(): RowExtents | null;
+  /**
    * The reading of the selection its selection UI is drawn from, when many features are selected
    * and the layers are drawn from their rows (null otherwise: the features selected are read then)
    */
@@ -279,6 +285,10 @@ interface EngineState {
    * the configuration: the immediate mode is used then)
    */
   tableRetained: TableLayerRenderer | null;
+  /** The extents of the rows moved by the sketches (null while `tableRetained` is) */
+  rowExtents: RowExtents | null;
+  /** Whether the extents were brought up to date in the prerender of the frame about to be drawn */
+  extentsPrepared: boolean;
   /**
    * The rendering pixel ratio baked into the retained batches (null when not built yet)
    *
@@ -336,6 +346,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     mapInstance: null,
     renderers: null,
     tableRetained: null,
+    rowExtents: null,
+    extentsPrepared: false,
     builtPixelRatio: null,
     unsubscribeStore: null,
     unwatchContextLoss: null,
@@ -640,6 +652,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
           drawnByKind: tellDrawnByKind,
           highlights: rowsOfSets()?.lit,
         });
+        engine.rowExtents = new RowExtents(gl, renderScope.gpu);
       }
     }
 
@@ -677,6 +690,9 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     datasets?.disposeRetained();
 
     // Release the drawing of the rows too (before disposing the renderers)
+    engine.rowExtents?.dispose();
+    engine.rowExtents = null;
+    engine.extentsPrepared = false;
     engine.tableRetained?.dispose();
     engine.tableRetained = null;
     engine.builtPixelRatio = null;
@@ -801,6 +817,9 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     }
     // The work of the tables and what this client hides and selects, before the frame is built
     engine.tableRetained?.beginFrame();
+    // The extents of the rows moved, when prerender did not bring them up to date
+    if (!engine.extentsPrepared) runExtents();
+    engine.extentsPrepared = false;
 
     return buildFrameState({
       gl,
@@ -822,6 +841,30 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       overlayRenderers: dynamicOverlayRenderers,
       segments: slots.segments,
     });
+  }
+
+  /** The view the extents of the rows moved are decided from: the camera of the map now */
+  function extentView(): ExtentView {
+    const center = map?.getCenter?.();
+    return {
+      center: center ? [center.lng, center.lat] : [0, 0],
+      zoom: map?.getZoom() ?? 14,
+      pixelRatio: resolvePixelRatio(pixelRatio),
+    };
+  }
+
+  /** Runs the edge pass of the extents of the rows moved when what it reads changed (6.6) */
+  function runExtents(): void {
+    const { tableRetained, rowExtents, renderers } = engine;
+    if (!tableRetained || !rowExtents || !renderers) return;
+    rowExtents.run(tableRetained.motion, renderers.rowsRenderer.changes, extentView());
+  }
+
+  /** Whether the edge pass of the extents is to run for what it reads now */
+  function extentsStale(): boolean {
+    const { tableRetained, rowExtents, renderers } = engine;
+    if (!tableRetained || !rowExtents || !renderers) return false;
+    return rowExtents.stale(tableRetained.motion, renderers.rowsRenderer.changes, extentView());
   }
 
   // ---------------------------------------------------------------------------
@@ -867,6 +910,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     if (index === frame.segments.length - 1) {
       renderForeground(renderDeps, frame);
       engine.tableRetained?.endFrame();
+      // What the extents read changed while the frame was drawn: the next frame runs the pass
+      if (engine.rowExtents && extentsStale()) engine.mapInstance?.triggerRepaint();
       engine.frame = null;
     }
   }
@@ -914,8 +959,11 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       const { gl } = engine;
       if (!gl || !engine.renderers || gl.isContextLost()) return;
       engine.preparedTerrainState = terrainResolver.resolve(gl);
-      // What the drawing of the rows queued is written before the main pass
+      // What the drawing of the rows queued is written before the main pass, then the extents of
+      // the rows moved from it
       engine.tableRetained?.prerender();
+      runExtents();
+      engine.extentsPrepared = true;
     },
 
     // The first argument also accepts WebGL1, to match the declaration of CustomRenderMethod
@@ -997,6 +1045,10 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
 
     getTableRenderer(): TableLayerRenderer | null {
       return engine.tableRetained;
+    },
+
+    getRowExtents(): RowExtents | null {
+      return engine.rowExtents;
     },
 
     getManySelection(): ManySelection | null {

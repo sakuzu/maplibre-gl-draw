@@ -87,6 +87,12 @@ export interface TableRowStateHost {
  */
 const READ_AS_IT_IS = ROW_STATE_HIGHLIGHT_MASK | ROW_STATE_MOTION_MASK | ROW_STATE_KEEPS_SHAPE;
 
+/**
+ * The bits of the byte of a row the edge pass of the extents reads: whether the row is drawn, its
+ * set of motion and whether it keeps its shape
+ */
+const READ_BY_EXTENTS = ROW_STATE_HIDDEN | ROW_STATE_MOTION_MASK | ROW_STATE_KEEPS_SHAPE;
+
 /** A byte with the set of motion a row waits with (as it is for a row that does not wait) */
 function withSet(byte: number, set: number | undefined): number {
   if (set === undefined) return byte;
@@ -103,6 +109,11 @@ export class TableRowState {
   statesWritten = false;
   /** Advances whenever what this client hides or selects of a group or a layer changes */
   clientGeneration = 0;
+  /**
+   * Advances whenever a byte of a row changes what the edge pass of the extents reads of it
+   * (`READ_BY_EXTENTS`): the pass is run again then
+   */
+  extentChanges = 0;
   /** The generation of the sets of motion the bytes of each group were made with (6.6) */
   private readonly setsMadeAt = new WeakMap<GroupCache, number>();
 
@@ -150,6 +161,16 @@ export class TableRowState {
     if (!groupCache || groupCache.stateVersion < 0 || row >= groupCache.bytes.length) return false;
     const byte = groupCache.bytes[row];
     return (byte & ROW_STATE_SELECTED) !== 0 && (byte & ROW_STATE_HIDDEN) === 0;
+  }
+
+  /**
+   * Whether a row of a group may be framed: this client selects something, or the state of the
+   * group marks a row with the number of a set framed in a color
+   */
+  mayFrame(groupCache: GroupCache): boolean {
+    const client = this.host.client();
+    if (client.selectedRows.count > 0 || client.selectedGroups.size > 0) return true;
+    return client.selectedLayers.size > 0 || this.host.lit.holds(groupCache.bytes);
   }
 
   /** The number of the set framed in a color the byte of a row marks (0 for none, or not drawn) */
@@ -227,6 +248,7 @@ export class TableRowState {
     groupCache.bytes[row] = byte;
     this.host.stats.stateRowsWritten++;
     if (((before ^ byte) & ~READ_AS_IT_IS) !== 0) this.stateChanged(groupCache, row);
+    if (((before ^ byte) & READ_BY_EXTENTS) !== 0) this.extentChanges++;
     if (((before ^ byte) & ROW_STATE_MOTION_MASK) !== 0) {
       this.host.motion().written(groupCache, row, byte);
     }

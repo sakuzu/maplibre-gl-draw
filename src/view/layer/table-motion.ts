@@ -72,7 +72,9 @@ import {
   ROW_STATE_KEEPS_SHAPE,
   ROW_STATE_MOTION_MASK,
   ROW_STATE_MOTION_SHIFT,
+  type RowStateTexture,
 } from '../renderers/row-state.js';
+import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { NO_ROWS_MOTION, type RowsMotion } from '../renderers/rows/rows-uniforms.js';
 import { sizeOf, widthOf } from '../sketch/drawn-bend.js';
 import { variantsOf } from '../sketch/drawn-hits.js';
@@ -84,6 +86,28 @@ import { TableWrittenRows, type WaitingOf, type WaitingRows } from './table-writ
 
 /** No operation under that of a set */
 const NO_UNDER: readonly TransformOperation[] = Object.freeze([]);
+
+/**
+ * The motion of a set the edge pass of the extents moves its rows by: its operation over the moves
+ * stacked under it, and the point it falls back to (`SetMotion`)
+ *
+ * @internal
+ */
+export type ExtentSetMotion = Pick<SetMotion, 'operation' | 'under' | 'fallback'>;
+
+/**
+ * A chunk the edge pass of the extents draws: its layer, its group, whether a row of the group may
+ * be framed, the chunk on the GPU and the texture of the state of the rows of its group
+ *
+ * @internal
+ */
+export type ExtentChunkVisitor = (
+  layerId: string,
+  group: RowGroup,
+  framed: boolean,
+  chunk: RowsChunk,
+  state: RowStateTexture,
+) => void;
 
 export type { WaitingOf };
 
@@ -102,7 +126,10 @@ export interface TableMotionHost {
   /** The center of the camera the program of the rows projects from (null without one) */
   cameraCenter(): readonly [number, number] | null;
   /** The state of the rows of the groups drawn */
-  rowState(): Pick<TableRowState, 'cacheOfGroup' | 'writeByte' | 'upload' | 'dropBatches'>;
+  rowState(): Pick<
+    TableRowState,
+    'cacheOfGroup' | 'writeByte' | 'upload' | 'dropBatches' | 'mayFrame' | 'extentChanges'
+  >;
   /** The rows packed into chunks so far (`TableWorkStats.rowsPacked`) */
   rowsPacked(): number;
 }
@@ -721,6 +748,65 @@ export class TableMotion {
             dashed: read & ~unread.dashed,
             values: this.values,
           };
+  }
+
+  /**
+   * The motion of a set the edge pass of the extents moves its rows by (6.6): as the drawing moves
+   * them now (a set no sketch holds any more keeps the motion it was drawn with while rows written
+   * that wait for their chunks name it); null for a set without one
+   */
+  extentMotionOf(set: number): ExtentSetMotion | null {
+    const motion = this.placed?.setMotionOf(set);
+    if (motion || !this.writes.names(set)) return motion ?? null;
+    const operation = this.operations[set];
+    return operation ? { operation, under: this.unders[set], fallback: this.fallbacks[set] } : null;
+  }
+
+  /**
+   * The sets whose rows the drawing moves (bit s for set s) as the edge pass of the extents reads
+   * them, those of them it moves for a row that keeps its shape and for a dashed or dotted row: the
+   * sets with a motion now, with what the drawing reads as the last frame decided it
+   */
+  extentReads(): Pick<RowsMotion, 'sets' | 'shapes' | 'dashed'> {
+    if (!this.fast || !this.placed) return NO_ROWS_MOTION;
+    const unread = this.exceptionsNow();
+    let sets = 0;
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      if (this.extentMotionOf(set)) sets |= 1 << set;
+    }
+    sets &= ~unread.all;
+    return { sets, shapes: sets & ~unread.shapes, dashed: sets & ~unread.dashed };
+  }
+
+  /** The count of the changes of the bytes of the rows the edge pass of the extents reads */
+  get extentStates(): number {
+    return this.host.rowState().extentChanges;
+  }
+
+  /**
+   * Calls `fn` with the chunks the edge pass of the extents draws (6.6): the chunks of rows drawn in
+   * one draw, written to the GPU, that hold a row of one of `sets`, in view or not. The chunks of
+   * the cut before, drawn while those of the new cut are built, are left out (they may hold an older
+   * shape of their rows)
+   */
+  forEachExtentChunk(sets: number, fn: ExtentChunkVisitor): void {
+    if (sets === 0) return;
+    const rowState = this.host.rowState();
+    for (const [layerId, cache] of this.host.layers) {
+      for (const groups of [cache.groups.values(), cache.extras.values()]) {
+        for (const groupCache of groups) {
+          const texture = groupCache.texture;
+          if (!texture || groupCache.drawing !== 'one-draw') continue;
+          let framed: boolean | undefined;
+          for (const chunk of groupCache.chunks ?? []) {
+            const gpu = chunk.type === 'rows' ? chunk.batches : null;
+            if (!gpu?.uploaded || (this.maskOf(groupCache, chunk) & sets) === 0) continue;
+            framed ??= rowState.mayFrame(groupCache);
+            fn(layerId, groupCache.group, framed, gpu, texture);
+          }
+        }
+      }
+    }
   }
 
   /** The motion a draw of a chunk of rows of a group is given (none for one with no set read) */

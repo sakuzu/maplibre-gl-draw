@@ -89,6 +89,7 @@ const TEXEL_BYTES: Readonly<Record<string, number>> = {
   RG32F: 8,
   RGBA32F: 16,
   DEPTH_COMPONENT24: 4,
+  DEPTH_COMPONENT32F: 4,
 };
 
 /** The bytes of a texel of a format, sized or not (an unsized one by its type) */

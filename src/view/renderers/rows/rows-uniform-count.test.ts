@@ -11,7 +11,9 @@
  * custom layer (Mercator and globe, taken from a map running in the page), in both variants (with
  * and without the dashes), and linked on the WebGL2 of headless Chromium; so is the program of the
  * frames of the rows (`ui/bulk-frames.ts`), which moves the frames by the same motions, in both
- * projections (it has no other variant). The active uniforms of each are
+ * projections (it has no other variant), and so is the program of the edge pass of the extents of
+ * the rows (`motion-extents/extent-pass.ts`), which moves the positions by the same motions (it
+ * takes no prelude). The active uniforms of each are
  * counted as vectors, an element of a scalar or a vector type one vector, of a matrix one vector
  * a column, of a sampler one: the count is of the whole program, the uniforms of the fragment
  * stage too, so it is no less than what the vertex stage takes.
@@ -30,6 +32,10 @@ import { dirname, join } from 'node:path';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { browserTimeout } from '../../../test-utils.js';
+import {
+  EXTENT_PASS_FRAGMENT_SOURCE,
+  EXTENT_PASS_VERTEX_SOURCE,
+} from '../../motion-extents/extent-pass.js';
 import type { ShaderData } from '../../shaders/helpers.js';
 import { BULK_FRAMES_FRAGMENT_SOURCE, buildBulkFramesVertexSource } from '../../ui/bulk-frames.js';
 import { MOTION_SLOTS } from '../row-motion.js';
@@ -185,6 +191,8 @@ describe('the uniforms of the program of the rows', () => {
   let counts: UniformCount[] = [];
   /** The counts of the program of the frames of the rows */
   let frameCounts: UniformCount[] = [];
+  /** The count of the program of the edge pass of the extents */
+  let edgeCounts: UniformCount[] = [];
 
   beforeAll(async () => {
     try {
@@ -215,6 +223,13 @@ describe('the uniforms of the program of the rows', () => {
         fragment: BULK_FRAMES_FRAGMENT_SOURCE,
       })),
     );
+    edgeCounts = await countOnPage(page, [
+      {
+        name: 'edge pass',
+        vertex: EXTENT_PASS_VERTEX_SOURCE,
+        fragment: EXTENT_PASS_FRAGMENT_SOURCE,
+      },
+    ]);
   }, browserTimeout(60_000));
 
   afterAll(async () => {
@@ -257,9 +272,19 @@ describe('the uniforms of the program of the rows', () => {
       // The sets read, the pass of the second origin, the sets that turn, and six vectors a motion
       expect(count.motionVectors, count.name).toBe(3 + 6 * MOTION_SLOTS);
     }
+  });
+
+  it('counts fewer vectors for the program of the edge pass than every WebGL2 gives', () => {
+    expect(edgeCounts.filter((c) => !c.linked)).toEqual([]);
+    for (const count of edgeCounts) {
+      expect(count.vectors, count.name).toBeLessThan(WEBGL2_VERTEX_UNIFORM_VECTORS);
+      expect(count.vectors, count.name).toBeLessThanOrEqual(count.max);
+      // The sets read, and six vectors a motion
+      expect(count.motionVectors, count.name).toBe(1 + 6 * MOTION_SLOTS);
+    }
     // The record of 10.1: the counts are kept in the report of the work
     if (process.env.RECORD_UNIFORMS) {
-      for (const { name, vectors, motionVectors } of [...counts, ...frameCounts]) {
+      for (const { name, vectors, motionVectors } of [...counts, ...frameCounts, ...edgeCounts]) {
         process.stdout.write(`${name}: ${vectors} vectors, ${motionVectors} of the motions\n`);
       }
     }
