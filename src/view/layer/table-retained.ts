@@ -984,17 +984,12 @@ export class TableLayerRenderer {
    * (false for a row of a group not drawn)
    */
   rowSelected(group: RowGroup, row: number): boolean {
-    const groupCache = this.state.cacheOfGroup(group);
-    if (!groupCache || groupCache.stateVersion < 0 || row >= groupCache.bytes.length) return false;
-    const byte = groupCache.bytes[row];
-    return (byte & ROW_STATE_SELECTED) !== 0 && (byte & ROW_STATE_HIDDEN) === 0;
+    return this.state.rowSelected(group, row);
   }
 
   /** The number of the set framed in a color the byte of a row marks (0 for none, or not drawn) */
   rowHighlight(group: RowGroup, row: number): number {
-    const groupCache = this.state.cacheOfGroup(group);
-    if (!groupCache || groupCache.stateVersion < 0 || row >= groupCache.bytes.length) return 0;
-    return (groupCache.bytes[row] & ROW_STATE_HIGHLIGHT_MASK) >> ROW_STATE_HIGHLIGHT_SHIFT;
+    return this.state.rowHighlight(group, row);
   }
 
   /**

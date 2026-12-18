@@ -24,10 +24,13 @@ import type { DrawnRows, GroupVersion, RowGroup } from '../../store/built-in/dra
 import type { GpuLedger } from '../gpu-ledger.js';
 import {
   createRowStateTexture,
+  ROW_STATE_HIDDEN,
   ROW_STATE_HIGHLIGHT_MASK,
+  ROW_STATE_HIGHLIGHT_SHIFT,
   ROW_STATE_KEEPS_SHAPE,
   ROW_STATE_MOTION_MASK,
   ROW_STATE_MOTION_SHIFT,
+  ROW_STATE_SELECTED,
   uploadRowState,
 } from '../renderers/row-state.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
@@ -136,6 +139,24 @@ export class TableRowState {
       if (found?.group === group) return found;
     }
     return undefined;
+  }
+
+  /**
+   * Whether the byte of the state of a row, as it is written, marks it as selected and not hidden
+   * (false for a row of a group not drawn)
+   */
+  rowSelected(group: RowGroup, row: number): boolean {
+    const groupCache = this.cacheOfGroup(group);
+    if (!groupCache || groupCache.stateVersion < 0 || row >= groupCache.bytes.length) return false;
+    const byte = groupCache.bytes[row];
+    return (byte & ROW_STATE_SELECTED) !== 0 && (byte & ROW_STATE_HIDDEN) === 0;
+  }
+
+  /** The number of the set framed in a color the byte of a row marks (0 for none, or not drawn) */
+  rowHighlight(group: RowGroup, row: number): number {
+    const groupCache = this.cacheOfGroup(group);
+    if (!groupCache || groupCache.stateVersion < 0 || row >= groupCache.bytes.length) return 0;
+    return (groupCache.bytes[row] & ROW_STATE_HIGHLIGHT_MASK) >> ROW_STATE_HIGHLIGHT_SHIFT;
   }
 
   /** The byte of the state of a row, from the state of its copy and from this client */
