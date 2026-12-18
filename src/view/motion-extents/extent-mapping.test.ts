@@ -11,11 +11,14 @@
  *   (a texel left at 0 is one not written)
  * - The mapping increases with the offset, so the largest value is the largest offset
  * - A's longitude is the copy of the center of the camera, by whole turns of 360 degrees, nearest
- *   the rows moved; the far mark is above every value mapped, and is read as no extents, as 0 is
+ *   the middle of the box of the rows moved, or the camera's own for a box wider than 180 degrees;
+ *   the far mark is above every value mapped, and is read as no extents, as 0 is
+ * - A chunk whose origin is more than 180 degrees from A along the longitude is far (not drawn)
  */
 
 import { describe, expect, it } from 'vitest';
 import {
+  chunkFar,
   EXTENT_FAR_DEPTH,
   EXTENT_LIMIT_DEGREES,
   extentDegreesOf,
@@ -94,26 +97,63 @@ describe('the mapping of the extents', () => {
 });
 
 describe('the copy of the world A is put on', () => {
+  /** A box around the rows moved, from its middle and its width */
+  const box = (middle: number, width = 0.01): [number, number] => [
+    middle - width / 2,
+    middle + width / 2,
+  ];
+
   it('is the center of the camera when the rows moved are on its copy, or there are none', () => {
-    expect(nearestCopyLongitude(139.7, 139.8)).toBe(139.7);
-    expect(nearestCopyLongitude(139.7, -40)).toBe(139.7);
+    expect(nearestCopyLongitude(139.7, box(139.8))).toBe(139.7);
+    expect(nearestCopyLongitude(139.7, box(-40))).toBe(139.7);
     expect(nearestCopyLongitude(139.7, null)).toBe(139.7);
-    expect(nearestCopyLongitude(139.7, Number.NaN)).toBe(139.7);
+    expect(nearestCopyLongitude(139.7, [Number.NaN, 139.8])).toBe(139.7);
   });
 
   it('turns the center by 360 degrees to the rows across the antimeridian', () => {
     // The camera just east of the antimeridian, the rows just west of it
-    expect(nearestCopyLongitude(-179.9999, 179.9999)).toBeCloseTo(180.0001, 9);
+    expect(nearestCopyLongitude(-179.9999, box(179.9999, 1e-4))).toBeCloseTo(180.0001, 9);
     // The camera just west of it, the rows just east of it
-    expect(nearestCopyLongitude(179.9999, -179.9999)).toBeCloseTo(-180.0001, 9);
+    expect(nearestCopyLongitude(179.9999, box(-179.9999, 1e-4))).toBeCloseTo(-180.0001, 9);
     // Rows moved by whole worlds
-    expect(nearestCopyLongitude(10, 10 + 720.4)).toBe(730);
-    expect(nearestCopyLongitude(10, 10 - 1_080 + 100)).toBe(-1_070);
+    expect(nearestCopyLongitude(10, box(10 + 720.4))).toBe(730);
+    expect(nearestCopyLongitude(10, box(10 - 1_080 + 100))).toBe(-1_070);
   });
 
-  it('stays when the rows are on both sides of the antimeridian (their middle near 0)', () => {
-    expect(nearestCopyLongitude(-179.99995, 0)).toBe(-179.99995);
-    expect(nearestCopyLongitude(179.99995, 0)).toBe(179.99995);
+  it('keeps the rule of the middle for a box of 180 degrees or less', () => {
+    // A shape written from 170 to 190 degrees, seen from just east of the antimeridian
+    expect(nearestCopyLongitude(-179.99995, [170, 190])).toBeCloseTo(180.00005, 9);
+    // A box of 180 degrees whose middle is past the antipode of the camera
+    expect(nearestCopyLongitude(-179.99995, [-89.5, 90.5])).toBeCloseTo(180.00005, 9);
+    expect(nearestCopyLongitude(-179.99995, [90, 180 + 89.99])).toBeCloseTo(180.00005, 9);
+  });
+
+  it('stays on the copy of the camera when the box is wider than 180 degrees', () => {
+    // Rows on both sides of the antimeridian, held from -179.9998 to 179.9999: the middle is near
+    // 0, the antipode of the camera, a little to one side or the other
+    for (const camera of [-179.99995, 179.99995]) {
+      for (const middle of [0, 6e-5, -6e-5, 1e-3, -1e-3]) {
+        const width = 359.9997;
+        expect(nearestCopyLongitude(camera, box(middle, width)), `${camera}, ${middle}`).toBe(
+          camera,
+        );
+      }
+    }
+    expect(nearestCopyLongitude(10, [-170, 10.01])).toBe(10);
+    expect(nearestCopyLongitude(10, [-170.01, 10])).toBe(10);
+  });
+});
+
+describe('a chunk far from A', () => {
+  it('is one whose origin is more than 180 degrees from A along the longitude', () => {
+    expect(chunkFar([0, 0], [180, 0])).toBe(false);
+    expect(chunkFar([0, 0], [-180, 10])).toBe(false);
+    expect(chunkFar([0, 0], [180.0001, 0])).toBe(true);
+    // The origin of a chunk built for the copy east of the antimeridian, A on the copy west of it
+    expect(chunkFar([-179.997894, 0], [179.99995, 0])).toBe(true);
+    expect(chunkFar([-179.997894, 0], [-179.99995, 0])).toBe(false);
+    // The latitude does not count
+    expect(chunkFar([10, 80], [10, -80])).toBe(false);
   });
 });
 

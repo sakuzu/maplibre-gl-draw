@@ -123,15 +123,35 @@ export function extentMissing(depth: number): boolean {
 
 /**
  * The longitude of A: the longitude of the center of the camera K plus the whole number of turns of
- * 360 degrees that brings it nearest the longitude of the rows moved (K's own when there is none)
+ * 360 degrees that brings it nearest the middle of the box around the rows moved. K's own when
+ * there is none, and when the box spans more than 180 degrees of longitude (rows on both sides of
+ * the antimeridian, whose middle near 0 does not tell a copy)
  *
  * @param center The longitude of K, in degrees (as maplibre gives it, in [-180, 180])
- * @param moved The longitude of the middle of the newest box around the rows moved (null: none)
+ * @param moved The west and the east of the newest box around the rows moved (null: none)
  * @internal
  */
-export function nearestCopyLongitude(center: number, moved: number | null): number {
-  if (moved === null || !Number.isFinite(moved)) return center;
-  return center + 360 * Math.round((moved - center) / 360);
+export function nearestCopyLongitude(
+  center: number,
+  moved: readonly [number, number] | null,
+): number {
+  if (moved === null) return center;
+  const [west, east] = moved;
+  const width = east - west;
+  if (!Number.isFinite(width) || width > EXTENT_FAR_DEGREES) return center;
+  return center + 360 * Math.round(((west + east) / 2 - center) / 360);
+}
+
+/**
+ * Whether a chunk is too far from A for the edge pass to draw it: its origin more than 180 degrees
+ * from A along the longitude. The chunk holds its positions as float32 offsets from its origin, so
+ * those of its rows near A would be held a whole turn coarsely; its rows no other chunk writes are
+ * rows without extents
+ *
+ * @internal
+ */
+export function chunkFar(origin: readonly [number, number], anchor: readonly [number, number]) {
+  return Math.abs(origin[0] - anchor[0]) > EXTENT_FAR_DEGREES;
 }
 
 /** The offset whose mapping is 1, in degrees */

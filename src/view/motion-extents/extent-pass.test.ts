@@ -7,7 +7,9 @@
  * changes of 6.6 and on the move of A, not on a pan, a zoom, a change of the selection only or a
  * chunk of rows no sketch moves), the GL state it gives back (the framebuffer the layer goes on
  * drawing into, the depth range and the textures, seen through a GL that keeps them), the
- * targets it holds in the ledger (only for the groups with a row framed), the limits of their size, the split of a stack of operations
+ * targets it holds in the ledger (only for the groups with a row framed), the limits of their size,
+ * the chunk whose origin is more than 180 degrees from A (not drawn, and the run when a new origin
+ * makes a chunk far or near), the split of a stack of operations
  * it moves the rows by, the mark of the chunks whose fills stand for their positions, and the work
  * of a frame of a drag
  */
@@ -146,6 +148,8 @@ interface TrackedDraw {
  */
 function trackedGL() {
   const draws: TrackedDraw[] = [];
+  /** The clears into a framebuffer the instance made */
+  const clears: unknown[] = [];
   const made = new Set<unknown>();
   const state = {
     draw: null as unknown,
@@ -178,6 +182,10 @@ function trackedGL() {
       bindTexture: (kind, texture) => {
         if (kind === base.TEXTURE_2D) state.textures.set(state.active, texture);
         return call('bindTexture')(kind, texture);
+      },
+      clear: (mask) => {
+        if (made.has(state.draw)) clears.push(state.draw);
+        return call('clear')(mask);
       },
       depthRange: (near, far) => {
         state.range = [near as number, far as number];
@@ -215,7 +223,7 @@ function trackedGL() {
     }) as unknown as WebGL2RenderingContext;
     return wrapped;
   };
-  return { wrap, draws, state };
+  return { wrap, draws, clears, state };
 }
 
 /** The runs of the edge pass in one frame */
@@ -540,8 +548,10 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
    * view of both copies, each copy finds its origin far (`rebasedRetainedOrigin`) and builds it again
    * about its own part, two builds in every frame
    */
-  function acrossTheAntimeridian(): Instance {
-    const instance = instanceOf();
+  function acrossTheAntimeridian(
+    wrap?: (gl: WebGL2RenderingContext) => WebGL2RenderingContext,
+  ): Instance {
+    const instance = instanceOf(undefined, wrap);
     const ids = (
       instance.draw.features.createMany(
         Array.from({ length: 40 }, (_, i) => ({
@@ -558,19 +568,57 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     ).map((f) => f.id);
     instance.draw.selection.set('feature', ids);
     settle(instance);
-    camera(instance, [-180, 0], 18);
-    Object.assign(instance.map.map as object, {
-      getBounds: () => ({
-        getWest: () => -180.002,
-        getEast: () => -179.998,
-        getSouth: () => -0.002,
-        getNorth: () => 0.002,
-        getSouthWest: () => ({ lng: -180.002, lat: -0.002 }),
-        getNorthEast: () => ({ lng: -179.998, lat: 0.002 }),
-      }),
-    });
+    look(instance, -180, [-180.002, -179.998]);
     move(instance, ids, [1e-6, 0]);
     return instance;
+  }
+
+  /** Points the camera at a longitude on the equator, at zoom 18, with a view from west to east */
+  function look(instance: Instance, center: number, [west, east]: [number, number]): void {
+    camera(instance, [center, 0], 18);
+    Object.assign(instance.map.map as object, {
+      getBounds: () => ({
+        getWest: () => west,
+        getEast: () => east,
+        getSouth: () => -0.002,
+        getNorth: () => 0.002,
+        getSouthWest: () => ({ lng: west, lat: -0.002 }),
+        getNorthEast: () => ({ lng: east, lat: 0.002 }),
+      }),
+    });
+  }
+
+  /** The longitude of the origin of the batches of the chunk the edge pass reads now */
+  function originOf(instance: Instance): number {
+    let origin = Number.NaN;
+    const table = instance.engine.customLayer.getTableRenderer();
+    table?.motion.forEachExtentChunk(0b10, (_layerId, _group, _framed, chunk) => {
+      origin = chunk.data.origin[0];
+    });
+    return origin;
+  }
+
+  /** The draws of a frame into a framebuffer the instance made: points (the pass) and clears */
+  function passFrame(instance: Instance, tracked: ReturnType<typeof trackedGL>) {
+    tracked.draws.length = 0;
+    tracked.clears.length = 0;
+    const before = { runs: runs(instance), draws: extentsOf(instance).passDraws.edge };
+    instance.map.render();
+    return {
+      runs: runs(instance) - before.runs,
+      draws: extentsOf(instance).passDraws.edge - before.draws,
+      points: tracked.draws.filter((draw) => draw.intoMade && draw.points).length,
+      clears: tracked.clears.length,
+    };
+  }
+
+  /** A new operation of the sketch of the select mode, for the features of the scene */
+  function moveAll(instance: Instance, to: [number, number]): void {
+    move(
+      instance,
+      instance.draw.features.list().map((f) => f.id),
+      to,
+    );
   }
 
   /** The chunks built so far */
@@ -630,6 +678,71 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     expect(held.content).toBeGreaterThan(content);
     expect(runs(instance)).toBeGreaterThan(before);
     expect(runsOfFrame(instance)).toBe(0);
+  });
+
+  it('does not draw the chunk whose origin is more than 180 degrees from A', () => {
+    // The camera just west of the antimeridian, two copies in view: the chunk is built last for the
+    // copy east of it, its origin a whole turn from A, which is on the copy of the camera
+    const tracked = trackedGL();
+    const instance = acrossTheAntimeridian(tracked.wrap);
+    look(instance, 179.99995, [179.998, 180.002]);
+    settle(instance);
+    const extents = extentsOf(instance);
+    expect(extents.anchor?.[0]).toBe(179.99995);
+    expect(Math.abs(originOf(instance) - 179.99995)).toBeGreaterThan(180);
+    // A new operation runs the pass: the target of the group is cleared and nothing is drawn into
+    // it, so that the texels of its rows are left at 0 (rows without extents)
+    moveAll(instance, [2e-6, 0]);
+    expect(passFrame(instance, tracked)).toEqual({ runs: 1, draws: 0, points: 0, clears: 1 });
+    expect(extentBytes(instance)).toBe(targetBytes(40));
+    expect(extents.extentSets).toBe(0b10);
+  });
+
+  it('draws the chunk whose origin is 180 degrees or less from A', () => {
+    // The camera just east of the antimeridian: A and the origin are on the same copy
+    const tracked = trackedGL();
+    const instance = acrossTheAntimeridian(tracked.wrap);
+    look(instance, -179.99995, [-180.002, -179.998]);
+    settle(instance);
+    expect(extentsOf(instance).anchor?.[0]).toBe(-179.99995);
+    expect(Math.abs(originOf(instance) + 179.99995)).toBeLessThanOrEqual(180);
+    moveAll(instance, [2e-6, 0]);
+    const frame = passFrame(instance, tracked);
+    expect(frame).toMatchObject({ runs: 1, draws: 1, clears: 1 });
+    expect(frame.points).toBeGreaterThan(0);
+  });
+
+  it('runs again when a new origin only makes the chunk far from A or near it', () => {
+    const tracked = trackedGL();
+    const instance = acrossTheAntimeridian(tracked.wrap);
+    // Far: the camera just west of the antimeridian, two copies in view
+    look(instance, 179.99995, [179.998, 180.002]);
+    settle(instance);
+    expect(passFrame(instance, tracked)).toMatchObject({ runs: 0 });
+    // The view (expanded twice, `getViewportCopies`) keeps only the copy west of the antimeridian,
+    // the camera moved by much less than A moves for: the chunk is built again about the rows west
+    // of it, near A, and is drawn
+    look(instance, 179.999905, [179.99988, 179.99993]);
+    // It may take the frame of the build and the next one
+    const near = passFrame(instance, tracked);
+    const next = passFrame(instance, tracked);
+    // A is put on the center of the camera by the run
+    expect(extentsOf(instance).anchor?.[0]).toBe(179.999905);
+    expect(Math.abs(originOf(instance) - 179.999905)).toBeLessThanOrEqual(180);
+    expect(near.runs + next.runs).toBe(1);
+    expect(near.draws + next.draws).toBe(1);
+    expect(passFrame(instance, tracked)).toMatchObject({ runs: 0 });
+    // Two copies again: built last for the copy east of it, far, and the pass runs to clear it
+    look(instance, 179.99995, [179.998, 180.002]);
+    const far = [passFrame(instance, tracked), passFrame(instance, tracked)];
+    expect(Math.abs(originOf(instance) - 179.99995)).toBeGreaterThan(180);
+    expect(far.reduce((sum, frame) => sum + frame.runs, 0)).toBe(1);
+    expect(far.reduce((sum, frame) => sum + frame.draws, 0)).toBe(0);
+    expect(far.reduce((sum, frame) => sum + frame.clears, 0)).toBe(1);
+    // And not again while the view holds, though the chunk is built twice at every frame
+    for (let frame = 0; frame < 5; frame++) {
+      expect(passFrame(instance, tracked), `frame ${frame}`).toMatchObject({ runs: 0 });
+    }
   });
 });
 

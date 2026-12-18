@@ -42,10 +42,11 @@ export interface FrameExtentSource {
   /** The target of the extents of the rows of a group (null: none, its rows have no extents) */
   extentTextureOf(group: RowGroup): WebGLTexture | null;
   /**
-   * Is told, once a frame, the longitude of the middle of the newest box the frames hold around the
-   * rows moved (null for none): the extents are written about the copy of the world nearest it
+   * Is told, once a frame, the west and the east of the newest box the frames hold around the rows
+   * moved (null for none): the extents are written about the copy of the world nearest its middle
+   * (on the copy of the center of the camera, for a box wider than 180 degrees)
    */
-  noteMovedLongitude(longitude: number | null): void;
+  noteMovedSpan(span: readonly [number, number] | null): void;
 }
 
 /**

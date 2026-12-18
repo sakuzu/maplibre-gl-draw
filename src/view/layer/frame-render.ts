@@ -309,8 +309,8 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // The extents of the rows moved are written about the copy of the world nearest the box of the
   // selection (of many features, from its rows; of a few, the box their frames are drawn around,
   // which the selection UI reads in this frame too), else nearest these boxes
-  deps.rowExtents?.noteMovedLongitude(
-    movedLongitudeOf(many?.selection.bbox ?? f.frameBoxes.wholeOf(f.selectedFeatures), boxes),
+  deps.rowExtents?.noteMovedSpan(
+    movedSpanOf(many?.selection.bbox ?? f.frameBoxes.wholeOf(f.selectedFeatures), boxes),
   );
   const boxStyle = boxes.length > 0 ? highlightBoxStyle(r.selectionUIRenderer.config) : null;
   let oneAtATime = sets?.oneAtATime.length ?? 0;
@@ -506,22 +506,26 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
 }
 
 /**
- * The longitude of the middle of the newest box around the rows moved a frame holds: the box of the
+ * The west and the east of the newest box around the rows moved a frame holds: the box of the
  * selection as estimated (of many features, moved by the sets; of a few, their frames moved by the
  * sketches), or else the boxes of the sets framed in a color (null for none)
  */
-function movedLongitudeOf(
+function movedSpanOf(
   selection: BoundingBoxCoords | null,
   boxes: readonly SetBox[],
-): number | null {
-  if (selection) return selection.center[0];
+): [number, number] | null {
+  if (selection) {
+    const { topLeft, topRight, bottomRight, bottomLeft } = selection;
+    const longitudes = [topLeft[0], topRight[0], bottomRight[0], bottomLeft[0]];
+    return [Math.min(...longitudes), Math.max(...longitudes)];
+  }
   let west = Number.POSITIVE_INFINITY;
   let east = Number.NEGATIVE_INFINITY;
   for (const { box } of boxes) {
     west = Math.min(west, box[0]);
     east = Math.max(east, box[2]);
   }
-  return west <= east ? (west + east) / 2 : null;
+  return west <= east ? [west, east] : null;
 }
 
 /** The reading of a selection of many features, and what its rows are drawn with */

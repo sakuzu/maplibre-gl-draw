@@ -24,12 +24,16 @@
  * The rows written are those of the sets the drawing moves with the program of the rows (the fast
  * path) whose stack does not turn: the rows moved by the CPU (the rows of the sets the drawing
  * does not read for them, packed as drawn) and those of a set whose stack turns are not written.
+ * Nor is a chunk whose origin is more than 180 degrees from A along the longitude (`chunkFar`):
+ * the chunk holds its positions as float32 offsets from its origin, too coarse for its rows near A.
  *
  * The pass runs in a frame where something it reads changed since it ran (`RowExtents.run`): the
  * motion of a set, the rows of a set or the rows not drawn (the bytes of the state of the rows), a
  * chunk of rows moved made, written in place or released, a group that comes to be framed or no
- * longer is, or the reference point that is to move to the center of the camera (`anchorMoves`).
- * A chunk of rows no sketch moves, made or released as the view pans, does not run it. The targets are made when a sketch moves rows a frame may be drawn around
+ * longer is, the reference point that is to move to the center of the camera (`anchorMoves`), or a
+ * chunk built again for a new origin that makes it far from A or near it. A chunk of rows no sketch
+ * moves, made or released as the view pans, does not run it. The targets are made when a sketch
+ * moves rows a frame may be drawn around
  * (rows selected, or of a set framed in a color) and released when no sketch moves rows any more.
  *
  * @internal
@@ -71,6 +75,7 @@ import { EXTENT_MAP_GLSL } from './extent-glsl.js';
 import { ExtentCompactor, readExtentsNow } from './extent-readback.js';
 import {
   anchorMoves,
+  chunkFar,
   EXTENT_ROWS_PER_LINE,
   EXTENT_TARGET_WIDTH,
   type ExtentPassCounts,
@@ -431,7 +436,8 @@ interface ExtentChunk {
  * Whether two keys of a run are the same. A chunk is compared by its state and the generation of
  * what it holds, not by its batches: batches built again for a new origin only hold the same rows
  * at the same places (a row group with rows on two copies of the world in view has them built for
- * each copy, in every frame)
+ * each copy, in every frame). Whether a new origin brings a chunk across the distance from A past
+ * which it is not drawn is asked apart (`RowExtents.farFlips`)
  */
 function sameKey(a: RunKey, b: RunKey): boolean {
   if (a.packed !== b.packed || a.states !== b.states) return false;
@@ -473,11 +479,11 @@ export class RowExtents {
    */
   anchor: [number, number] | null = null;
   /**
-   * The longitude of the middle of the newest box the frames hold around the rows moved (the box of
-   * the selection, or of the sets framed in a color; null for none): A is put on the copy of the
-   * center of the camera nearest it
+   * The west and the east of the newest box the frames hold around the rows moved (the box of the
+   * selection, or of the sets framed in a color; null for none): A is put on the copy of the center
+   * of the camera nearest its middle (`nearestCopyLongitude`)
    */
-  private movedLongitude: number | null = null;
+  private movedSpan: readonly [number, number] | null = null;
   private readonly targets: RowExtentTargets;
   private readonly pass: RowExtentPass;
   private readonly values = new MotionUniformValues();
@@ -489,6 +495,11 @@ export class RowExtents {
   private compactor: ExtentCompactor | null = null;
   /** The sets whose rows the last run wrote (bit s for set s) */
   private written = 0;
+  /**
+   * Whether the last run left each of its chunks out as far from A (`chunkFar`), in the order of
+   * the chunks of its key
+   */
+  private leftOut: readonly boolean[] = [];
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -520,7 +531,8 @@ export class RowExtents {
       ((reads.shapes & sets) << MOTION_SHAPES_SHIFT);
     // A chunk of rows moved made, made again for a change, written in place or released runs the
     // pass again, and so does a group that comes to be framed (its target is made then); a chunk
-    // made again for a new origin only, and a chunk of rows no sketch moves, do not
+    // made again for a new origin only (but one that makes it far from A or near it, `farFlips`),
+    // and a chunk of rows no sketch moves, do not
     const chunks: ExtentChunk[] = [];
     const contents: number[] = [];
     const versions: number[] = [];
@@ -534,16 +546,16 @@ export class RowExtents {
   }
 
   /**
-   * Notes the newest box around the rows moved, by the longitude of its middle (null for none), for
-   * the copy of the world A is put on from the next run
+   * Notes the newest box around the rows moved, by its west and its east (null for none), for the
+   * copy of the world A is put on from the next run
    */
-  noteMovedLongitude(longitude: number | null): void {
-    this.movedLongitude = longitude;
+  noteMovedSpan(span: readonly [number, number] | null): void {
+    this.movedSpan = span;
   }
 
   /** K, its longitude on the copy of the world nearest the rows moved */
   private centerOf(view: ExtentView): [number, number] {
-    return [nearestCopyLongitude(view.center[0], this.movedLongitude), view.center[1]];
+    return [nearestCopyLongitude(view.center[0], this.movedSpan), view.center[1]];
   }
 
   /** Whether A is to move to the center of the camera (on the copy nearest the rows moved) */
@@ -554,12 +566,28 @@ export class RowExtents {
     );
   }
 
+  /**
+   * Whether a chunk of the last run is far from A now and was not then, or the other way: its
+   * batches were built again for a new origin only (the copies of the world in view changed), which
+   * does not change the key. The pass runs again, so that a chunk near A has its rows written and a
+   * far one has them as rows without extents, as for a run from scratch. The origin the pass finds
+   * is that of the copy drawn last, the same at every frame while the view holds, so that the
+   * builds of a chunk for each of two copies of the world do not run it at every frame
+   */
+  private farFlips(key: RunKey): boolean {
+    const anchor = this.anchor;
+    if (!anchor) return false;
+    return key.chunks.some(
+      ({ chunk }, i) => this.leftOut[i] !== chunkFar(chunk.data.origin, anchor),
+    );
+  }
+
   /** Whether the pass is to run for what it reads now and the view */
   stale(motion: TableMotion, view: ExtentView): boolean {
     const key = this.keyOf(motion);
     if (!key) return this.last !== null || this.targets.size > 0;
     if (!this.last || !sameKey(key, this.last)) return true;
-    return this.anchorMovesFor(view);
+    return this.anchorMovesFor(view) || this.farFlips(key);
   }
 
   /**
@@ -574,11 +602,14 @@ export class RowExtents {
       this.release();
       return false;
     }
-    const moves = this.anchorMovesFor(view);
+    const moves = this.anchorMovesFor(view) || this.farFlips(key);
     if (this.last && sameKey(key, this.last) && !moves) return false;
     this.last = key;
     const anchor = this.centerOf(view);
     this.anchor = anchor;
+    // A chunk whose origin is more than 180 degrees from A is not drawn (6.5): its rows no other
+    // chunk writes are left at 0, rows without extents
+    this.leftOut = key.chunks.map(({ chunk }) => chunkFar(chunk.data.origin, anchor));
     this.passRuns.edge++;
     const values = this.values;
     let moving = 0;
@@ -624,7 +655,7 @@ export class RowExtents {
     let arrayBuffer: WebGLBuffer | null = null;
     let bound: RowGroup | null = null;
     try {
-      for (const { layerId, group, chunk, state } of chunks) {
+      for (const [i, { layerId, group, chunk, state }] of chunks.entries()) {
         drawn.add(group);
         this.layerOf.set(group, layerId);
         if (ready === null) {
@@ -645,6 +676,7 @@ export class RowExtents {
             gl.clear(gl.DEPTH_BUFFER_BIT);
           }
         }
+        if (this.leftOut[i]) continue;
         if (this.pass.draw(chunk, state, passMotion, anchor, target.height)) {
           this.passDraws.edge++;
         }
@@ -692,6 +724,7 @@ export class RowExtents {
     this.last = null;
     this.anchor = null;
     this.written = 0;
+    this.leftOut = [];
   }
 
   /** The sets whose rows the last run wrote, for the frames (bit s for set s; none without A) */
