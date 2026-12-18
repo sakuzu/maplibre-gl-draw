@@ -597,7 +597,7 @@ describe('the features of the groups and of the layers selected', () => {
 
   /**
    * A layer of points drawn, with its ID and the IDs of its features, in a Store whose listener
-   * keeps the rows deleted (as one that can bring them back does): they stay in the row
+   * keeps the rows deleted (as a listener that can bring them back does): they stay in the row
    * groups of the layer
    */
   function layerOf(count: number) {

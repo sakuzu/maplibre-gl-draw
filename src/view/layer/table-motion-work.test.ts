@@ -338,8 +338,11 @@ describe(`${WORK_SCENES.dragFrame}: a write of the document while a sketch with 
 interface PartFrame {
   rowsTouched: number;
   objectsCreated: number;
-  /** The numbers copied into new arrays of 32-bit integers (sets of rows made of references) */
-  refsCopied: number;
+  /**
+   * The numbers copied into new arrays of 32-bit integers: the places of the rows a version merges
+   * (two numbers a row) and the ends of its cuts, or sets of rows made of references
+   */
+  numbersCopied: number;
 }
 
 /**
@@ -391,7 +394,7 @@ function partFrames(sketched: boolean): PartFrame[] {
     frames.push({
       rowsTouched: work.rowsTouched,
       objectsCreated: work.objectsCreated,
-      refsCopied: copied,
+      numbersCopied: copied,
     });
   }
   copies.mockRestore();
@@ -400,18 +403,22 @@ function partFrames(sketched: boolean): PartFrame[] {
 
 describe(`${WORK_SCENES.releasePart}: the frames after the parts of the write of a sketch with a set`, () => {
   it('do no more work after a later part than after the second', () => {
-    // From the second part on, each part is followed by the same work of the next version of the
-    // group it wrote: what the frames read of the sketch must not add the rows written before. The
-    // rows of the set the version put in are not told again (their states are made with the sets
-    // of now), so no row of the Store is read. The references of the version are copied, as many as
-    // the group has rows: the sketch copies none beside them, so they are as many without it
+    // Each part is followed by the same work of the next version of the group it wrote: what the
+    // frames read of the sketch must not add the rows written before. The rows of the set the
+    // version put in are not told again (their states are made with the sets of now), so no row of
+    // the Store is read. The version copies the places of the rows it merges and the ends of its
+    // cuts, the sketch nothing beside them: the numbers are as many without it. They are those of
+    // the group written by the part alone: at least the 500 rows of the part, at most the 5,120
+    // rows of a group, and not those of the groups written before. With the ids fixed, each part
+    // makes one version, so as many objects
     const frames = partFrames(true);
     const alone = partFrames(false);
     for (const [k, frame] of frames.entries()) {
-      expect(frame.refsCopied, `a version after part ${k + 1}`).toBeGreaterThan(0);
-      expect(frame.refsCopied, `the references copied after part ${k + 1}`).toBe(
-        alone[k].refsCopied,
+      expect(frame.numbersCopied, `the numbers copied after part ${k + 1}`).toBe(
+        alone[k].numbersCopied,
       );
+      expect(frame.numbersCopied, `a version after part ${k + 1}`).toBeGreaterThanOrEqual(2 * 500);
+      expect(frame.numbersCopied, `one group after part ${k + 1}`).toBeLessThan(2 * 5_120 + 100);
     }
     const [, second, ...later] = frames;
     for (const [k, frame] of later.entries()) {
