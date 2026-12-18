@@ -456,4 +456,9 @@ export interface RowsChunkData extends RowsChunkLayout {
   readonly rowStyles: Float32Array;
   /** Whether a row of it is dashed or dotted (it is drawn with the dashes of the shader) */
   readonly dashed: boolean;
+  /**
+   * Whether a row of it has instances of a fill and none of an outline (the edge pass of the
+   * extents takes the positions of its fills then); none when left out
+   */
+  readonly fillsWithoutOutline?: boolean;
 }

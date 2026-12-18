@@ -9,6 +9,7 @@
 
 import {
   ROWS_INSTANCE_FLOATS,
+  ROWS_KIND,
   ROWS_ROW_STYLE_FLOATS,
   type RowsChunkData,
   type RowsKind,
@@ -49,6 +50,13 @@ export class RowsDraft {
   readonly lines: RowsLineMetrics = { surface: false, maxSegmentMeters: 0, maxSegmentMercator: 0 };
   /** Whether a row packed is dashed or dotted (by the layout of its resolved style) */
   dashed = false;
+  /**
+   * Whether a row packed has instances of a fill and none of an outline: the edge pass of the
+   * extents takes the positions of the fills of the chunk then (`motion-extents/extent-pass.ts`)
+   */
+  fillsWithoutOutline = false;
+  /** The row whose instances are added now, and whether it has a fill and an outline so far */
+  private readonly marking = { row: -1, fill: false, outline: false };
 
   /**
    * @param rows The rows of the chunk
@@ -114,6 +122,7 @@ export class RowsDraft {
     t0 = 0,
     t1 = 1,
   ) {
+    this.mark(kind, row);
     if ((this.instanceCount + 1) * ROWS_INSTANCE_FLOATS > this.instances.length) {
       this.instances = grown(this.instances, (this.instanceCount + 1) * ROWS_INSTANCE_FLOATS);
     }
@@ -132,8 +141,31 @@ export class RowsDraft {
     );
   }
 
+  /**
+   * Follows the fills and the outlines of the row an instance is added to (the instances of a row
+   * are added one after the other), and marks the draft when a row before it had fills only
+   */
+  private mark(kind: RowsKind, row: number): void {
+    const marking = this.marking;
+    if (row !== marking.row) {
+      this.settleMark();
+      marking.row = row;
+    }
+    if (kind === ROWS_KIND.fill) marking.fill = true;
+    else if (kind === ROWS_KIND.outline || kind === ROWS_KIND.dashedOutline) marking.outline = true;
+  }
+
+  /** Marks the draft when the row whose instances were added last had fills only */
+  private settleMark(): void {
+    const marking = this.marking;
+    if (marking.fill && !marking.outline) this.fillsWithoutOutline = true;
+    marking.fill = false;
+    marking.outline = false;
+  }
+
   /** The packed arrays of the chunk */
   finish(origin: [number, number], palette: RowsPalette): RowsChunkData {
+    this.settleMark();
     return {
       origin,
       rowBase: this.rowBase,
@@ -149,6 +181,7 @@ export class RowsDraft {
       palette,
       lines: this.lines,
       dashed: this.dashed,
+      fillsWithoutOutline: this.fillsWithoutOutline,
     };
   }
 

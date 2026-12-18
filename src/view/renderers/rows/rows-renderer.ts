@@ -151,6 +151,12 @@ export interface RowsChunk {
    * until it is made again
    */
   dashed: boolean;
+  /**
+   * Whether a row of it has instances of a fill and none of an outline: the edge pass of the
+   * extents takes the positions of its fills then (`motion-extents/extent-pass.ts`). Set when it
+   * is packed and when a row of it is packed again so, and kept until it is made again
+   */
+  fillsWithoutOutline: boolean;
 }
 
 /**
@@ -336,6 +342,7 @@ export class RowsRenderer {
       writes: null,
       disposed: false,
       dashed: data.dashed,
+      fillsWithoutOutline: data.fillsWithoutOutline === true,
     };
     data.palette.refs++;
     this.palettes.add(data.palette);
@@ -434,6 +441,7 @@ export class RowsRenderer {
       data.rowStyle[row] = patch.rowStyle[r];
     }
     if (patch.dashed) chunk.dashed = true;
+    if (patch.fillsWithoutOutline) chunk.fillsWithoutOutline = true;
     return true;
   }
 
