@@ -167,14 +167,15 @@ function centers(count: number): Array<[number, number]> {
   ]);
 }
 
-/** Circles in a layer of their own: the id of the layer */
-function addCircles(instance: Instance, count: number): string {
+/** Circles in a layer of their own, with the ids given (random without): the id of the layer */
+function addCircles(instance: Instance, count: number, idOf?: (i: number) => string): string {
   const made = instance.draw.layers.create({ name: 'circles' }) as unknown as
     | { id: string }
     | string;
   const layerId = typeof made === 'string' ? made : made.id;
   instance.draw.features.createMany(
-    centers(count).map((coordinates) => ({
+    centers(count).map((coordinates, i) => ({
+      ...(idOf && { id: idOf(i) }),
       type: 'Circle',
       layerId,
       geometry: { type: 'Point', coordinates },
@@ -184,12 +185,13 @@ function addCircles(instance: Instance, count: number): string {
   return layerId;
 }
 
-/** The same rings as polygons in a layer of their own */
-function addRings(instance: Instance, count: number): void {
+/** The same rings as polygons in a layer of their own, with the ids given (random without) */
+function addRings(instance: Instance, count: number, idOf?: (i: number) => string): void {
   const made = instance.draw.layers.create({ name: 'rings' }) as unknown as { id: string } | string;
   const layerId = typeof made === 'string' ? made : made.id;
   instance.draw.features.createMany(
-    centers(count).map((center) => ({
+    centers(count).map((center, i) => ({
+      ...(idOf && { id: idOf(i) }),
       type: 'Polygon',
       layerId,
       geometry: { type: 'Polygon', coordinates: [generateCirclePolygon(center, RADIUS)] },
@@ -258,11 +260,14 @@ describe('the centers of the Circles the chunks of rows hold', () => {
   });
 
   it('hold at most 8 bytes per Circle more than the same rings as polygons, the texture rounded up', () => {
+    // The same ids for both: the rows are cut into row groups by their ids, so random ids would
+    // cut the Circles and the rings into other chunks
+    const idOf = (i: number) => `f${i}`;
     const measure = (circles: boolean) => {
       const uploads = watchUploads();
       const instance = tracked();
-      if (circles) addCircles(instance, COUNT);
-      else addRings(instance, COUNT);
+      if (circles) addCircles(instance, COUNT, idOf);
+      else addRings(instance, COUNT, idOf);
       settle(instance);
       const bytes = instance.ledger.snapshot().rowBytes;
       const chunks = uploads.map(({ packed, kept }) => ({
