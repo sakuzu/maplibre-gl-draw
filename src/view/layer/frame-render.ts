@@ -306,8 +306,12 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   const sets = setFramesOf(deps, f, many);
   // The boxes of the sets, read once a frame and drawn on each copy over the frames
   const boxes = deps.setBoxes?.drawn() ?? [];
-  // The extents of the rows moved are written about the copy of the world nearest these boxes
-  deps.rowExtents?.noteMovedLongitude(movedLongitudeOf(many?.selection.bbox ?? null, boxes));
+  // The extents of the rows moved are written about the copy of the world nearest the box of the
+  // selection (of many features, from its rows; of a few, the box their frames are drawn around,
+  // which the selection UI reads in this frame too), else nearest these boxes
+  deps.rowExtents?.noteMovedLongitude(
+    movedLongitudeOf(many?.selection.bbox ?? f.frameBoxes.wholeOf(f.selectedFeatures), boxes),
+  );
   const boxStyle = boxes.length > 0 ? highlightBoxStyle(r.selectionUIRenderer.config) : null;
   let oneAtATime = sets?.oneAtATime.length ?? 0;
   const selectionLocked = !selectionDragOf(
@@ -502,9 +506,9 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
 }
 
 /**
- * The longitude of the middle of the newest box around the rows moved a frame holds: the box of a
- * selection of many features as estimated (moved by the sets), or else the boxes of the sets framed
- * in a color (null for none)
+ * The longitude of the middle of the newest box around the rows moved a frame holds: the box of the
+ * selection as estimated (of many features, moved by the sets; of a few, their frames moved by the
+ * sketches), or else the boxes of the sets framed in a color (null for none)
  */
 function movedLongitudeOf(
   selection: BoundingBoxCoords | null,

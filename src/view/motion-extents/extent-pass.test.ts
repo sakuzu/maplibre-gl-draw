@@ -384,39 +384,45 @@ describe('the edge pass runs on what changes the extents', () => {
     expect(runsOfFrame(instance)).toBe(0);
   });
 
-  it('puts A on the copy of the center of the camera nearest the rows moved', () => {
-    const instance = instanceOf();
-    // Points just west of the antimeridian (178 to 180 degrees), more than a few (their frames are
-    // drawn from their rows, around the box of the selection), selected and moved
-    const ids = (
-      instance.draw.features.createMany(
-        gridPoints(FEATURES_KEPT + 1).map((point) => ({
-          ...point,
-          geometry: {
-            type: 'Point' as const,
-            coordinates: [point.geometry.coordinates[0] + 179, point.geometry.coordinates[1]] as [
-              number,
-              number,
-            ],
-          },
-        })),
-      ) ?? []
-    ).map((f) => f.id);
-    instance.draw.selection.set('feature', ids);
-    settle(instance);
-    move(instance, ids, [0.1, 0]);
-    // The camera just east of the antimeridian: maplibre gives its longitude wrapped
-    camera(instance, [-179.5, 0], 14);
-    settle(instance);
-    const anchor = extentsOf(instance).anchor;
-    expect(anchor?.[0]).toBeCloseTo(180.5, 9);
-    expect(anchor?.[1]).toBe(0);
-    // Held still: A is where the camera is on that copy, and the pass does not run again
-    expect(runsOfFrame(instance)).toBe(0);
-    // The camera moves to the copy of the rows: A stays, the center being the same place
-    camera(instance, [180.5, 0], 14);
-    expect(runsOfFrame(instance)).toBe(0);
-  });
+  // The box of the selection the frames hold: of many features, from their rows (more than
+  // `FEATURES_KEPT`); of a few, from their frames
+  for (const [selection, count] of [
+    ['many', FEATURES_KEPT + 1],
+    ['a few', 200],
+  ] as const) {
+    it(`puts A on the copy of the center of the camera nearest the rows moved: ${selection} selected`, () => {
+      const instance = instanceOf();
+      // Points just west of the antimeridian (178 to 180 degrees), selected and moved
+      const ids = (
+        instance.draw.features.createMany(
+          gridPoints(count).map((point) => ({
+            ...point,
+            geometry: {
+              type: 'Point' as const,
+              coordinates: [point.geometry.coordinates[0] + 179, point.geometry.coordinates[1]] as [
+                number,
+                number,
+              ],
+            },
+          })),
+        ) ?? []
+      ).map((f) => f.id);
+      instance.draw.selection.set('feature', ids);
+      settle(instance);
+      move(instance, ids, [0.1, 0]);
+      // The camera just east of the antimeridian: maplibre gives its longitude wrapped
+      camera(instance, [-179.5, 0], 14);
+      settle(instance);
+      const anchor = extentsOf(instance).anchor;
+      expect(anchor?.[0]).toBeCloseTo(180.5, 9);
+      expect(anchor?.[1]).toBe(0);
+      // Held still: A is where the camera is on that copy, and the pass does not run again
+      expect(runsOfFrame(instance)).toBe(0);
+      // The camera moves to the copy of the rows: A stays, the center being the same place
+      camera(instance, [180.5, 0], 14);
+      expect(runsOfFrame(instance)).toBe(0);
+    });
+  }
 
   it('does not run on a change of the selection only', () => {
     const instance = instanceOf();
