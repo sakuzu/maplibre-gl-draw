@@ -32,6 +32,15 @@
  * drawing moves it by the CPU and the pass does not write it, is made from its instance box, and
  * lies within a pixel of its frame once the scaling is written. With `DRAW_PICTURES_OUT` set to a
  * folder, the pictures are written there (`compare-pictures.ts`), as `extents/<name>`.
+ *
+ * And the rows moved across the antimeridian, at zoom 18, more than 1,024 features selected: small
+ * diamonds written just west of it, seen from a camera just east of it (maplibre gives the
+ * longitude of the center wrapped, a whole turn from the rows), have their extents within a pixel,
+ * written about the copy of the center nearest the rows (A a whole turn from where maplibre gives
+ * it), and their frames lie within a pixel of their frames once the scaling is written. With
+ * diamonds on both sides, those more than 180 degrees from A are written as the far mark and framed
+ * from the boxes of their instances, the others have their extents within a pixel, and the frames
+ * of both sides lie within a pixel of the frames written.
  */
 
 import type { Browser, Page } from 'playwright-core';
@@ -258,6 +267,8 @@ function movedBox(feature: Feature, operation: TransformOperation): Box {
 interface MotionExtents {
   anchor: [number, number] | null;
   rows: Record<string, Box | null>;
+  /** The rows written as the far mark */
+  far: string[];
   passRuns: { edge: number; gather: number; compact: number };
   passDraws: { edge: number; gather: number; compact: number };
 }
@@ -707,18 +718,50 @@ function framePixelsApart(a: Picture, b: Picture): { apart: number; drawn: numbe
   return { apart, drawn };
 }
 
+/** A scene of frames: its document, its camera, the features selected and the scaling of layers */
+interface FrameScene {
+  readonly document: DrawDocument;
+  readonly center: [number, number];
+  readonly zoom: number;
+  readonly ids: readonly string[];
+  /** The layers scaled */
+  readonly layerIds: readonly string[];
+  readonly scaling: Scaling;
+}
+
 /**
  * The picture of the frames of the scene: the document loaded at the camera given, its diamonds
  * scaled by the sketch of an extension, or by the write (`features.scale`) first; and whether the
  * selection is one of many
  */
-async function takeFrames(
+function takeFrames(
   center: [number, number],
   how: 'sketch' | 'written',
   dashed = false,
 ): Promise<{ picture: Picture; many: boolean }> {
+  return framesOf(
+    {
+      document: diamondsDocument(dashed),
+      center,
+      zoom: FRAME_ZOOM,
+      ids: [...DIAMOND_IDS, ...(dashed ? [DASHED_ID] : []), ...FAR_POINT_IDS],
+      layerIds: ['grid'],
+      scaling: FRAME_SCALING,
+    },
+    how,
+  );
+}
+
+/**
+ * The picture of the frames of a scene, its layers scaled by the sketch of an extension, or by the
+ * write (`features.scale`) first; and whether the selection is one of many
+ */
+async function framesOf(
+  scene: FrameScene,
+  how: 'sketch' | 'written',
+): Promise<{ picture: Picture; many: boolean }> {
   const many = await page.evaluate(
-    async ({ document, center, zoom, ids, color, scaling, how }) => {
+    async ({ document, center, zoom, ids, layerIds, color, scaling, how }) => {
       const { draw, map } = window as unknown as E2EWindow;
       map.jumpTo({ center, zoom });
       for (const sketch of draw.sketches.list()) {
@@ -735,7 +778,7 @@ async function takeFrames(
       if (!(await draw.document.load(document as DrawDocument))) {
         throw new Error('the document of the scene was not loaded');
       }
-      if (how === 'written' && !(await draw.features.scale({ layerIds: ['grid'] }, scaling))) {
+      if (how === 'written' && !(await draw.features.scale({ layerIds: [...layerIds] }, scaling))) {
         throw new Error('the scaling of the scene was not written');
       }
       draw.selection.set('feature', ids);
@@ -744,22 +787,14 @@ async function takeFrames(
           id: 'scale',
           edit: {
             kind: 'transform',
-            target: { layerIds: ['grid'] },
+            target: { layerIds },
             operation: { kind: 'scale', ...scaling },
           },
         } as SketchInput);
       }
       return ids.length > 1_024;
     },
-    {
-      document: diamondsDocument(dashed),
-      center,
-      zoom: FRAME_ZOOM,
-      ids: [...DIAMOND_IDS, ...(dashed ? [DASHED_ID] : []), ...FAR_POINT_IDS],
-      color: FRAME_COLOR,
-      scaling: FRAME_SCALING,
-      how,
-    },
+    { ...scene, color: FRAME_COLOR, how },
   );
   return { picture: await capture(page), many };
 }
@@ -869,5 +904,333 @@ describe('the frames of the rows drawn around their extents', () => {
     const compared = framePixelsApart(sketched.picture, written.picture);
     expect(compared.drawn).toBeGreaterThan(2_000);
     expect(compared.apart).toBe(0);
+  });
+});
+
+/** The zoom and the latitude of the scenes across the antimeridian */
+const EDGE_ZOOM = 18;
+const EDGE_LAT = 10;
+
+/** A pixel of the scenes across the antimeridian, along the longitude and the latitude (degrees) */
+const EDGE_PIXEL_LON = 360 / (512 * 2 ** EDGE_ZOOM);
+const EDGE_PIXEL_LAT = EDGE_PIXEL_LON * Math.cos((EDGE_LAT * Math.PI) / 180);
+
+/** A side of a grid of diamonds of the scenes across the antimeridian, their spacing, half a size */
+const EDGE_SIDE = 3;
+const EDGE_SPACING = 30 * EDGE_PIXEL_LON;
+const EDGE_HALF = 6 * EDGE_PIXEL_LON;
+
+/**
+ * The points of the layer of the diamonds, out of the view: the sketch moves more features than an
+ * extension moves without a set (`EXTENSION_ROWS`), and more than 1,024 are selected
+ */
+const EDGE_PADS = 1_020;
+
+/** The diamonds of a grid of the scenes across the antimeridian about a center, by their IDs */
+function edgeDiamonds(prefix: string, center: [number, number]): Map<string, [number, number][]> {
+  const rings = new Map<string, [number, number][]>();
+  for (let i = 0; i < EDGE_SIDE * EDGE_SIDE; i++) {
+    const x = center[0] + ((i % EDGE_SIDE) - (EDGE_SIDE - 1) / 2) * EDGE_SPACING;
+    const y = center[1] + (Math.floor(i / EDGE_SIDE) - (EDGE_SIDE - 1) / 2) * EDGE_SPACING;
+    rings.set(`${prefix}${i}`, [
+      [x - EDGE_HALF, y],
+      [x, y + EDGE_HALF],
+      [x + EDGE_HALF, y],
+      [x, y - EDGE_HALF],
+    ]);
+  }
+  return rings;
+}
+
+/**
+ * A line around the view of a scene across the antimeridian, out of it (to the west, the north and
+ * the east of a center, `west` and `east` degrees away), whose box holds the view: the box of the
+ * features selected in the view, drawn on each of two copies of the world from the boxes the
+ * document holds them in (`selectedInView` of `frame-render.ts`, not moved by a sketch), has its
+ * sides out of the view, as it has once the scaling is written
+ */
+function edgeSurround(center: [number, number], west: number, east: number): [number, number][] {
+  const [x, y] = center;
+  return [
+    [x - west, y - 0.005],
+    [x - west, y + 0.005],
+    [x + east, y + 0.005],
+    [x + east, y - 0.005],
+  ];
+}
+
+/** A layer of a scene across the antimeridian: its diamonds, its points and its line around */
+interface EdgeLayer {
+  readonly id: string;
+  readonly diamonds: ReadonlyMap<string, [number, number][]>;
+  readonly pads: readonly [number, number][];
+  readonly surround: [number, number][];
+}
+
+/**
+ * A scene across the antimeridian: layers of diamonds, of points out of the view (`<layer>-q0`,
+ * `<layer>-q1`...) and of a line around it (`<layer>-u`), every feature selected and scaled, the
+ * camera at zoom 18
+ */
+function edgeScene(
+  center: [number, number],
+  layers: readonly EdgeLayer[],
+  scaling: Scaling,
+): FrameScene {
+  const features: Feature[] = [];
+  const add = (
+    id: string,
+    layerId: string,
+    geometry: Feature['geometry'],
+    style: Feature['style'],
+  ) =>
+    features.push({
+      id,
+      type: geometry.type,
+      geometry,
+      layerId,
+      groupId: undefined,
+      visible: true,
+      locked: false,
+      properties: { 'maplibre-gl-draw:createdZoom': EDGE_ZOOM },
+      style,
+    });
+  for (const { id: layerId, diamonds, pads, surround } of layers) {
+    for (const [id, ring] of diamonds) {
+      add(
+        id,
+        layerId,
+        { type: 'Polygon', coordinates: [[...ring, ring[0] as [number, number]]] },
+        { fillColor: '#2050ff', fillOpacity: 0.5, strokeColor: '#2050ff', strokeWidth: 1 },
+      );
+    }
+    pads.forEach((at, i) => {
+      add(`${layerId}-q${i}`, layerId, { type: 'Point', coordinates: at }, { pointRadius: 2 });
+    });
+    add(
+      `${layerId}-u`,
+      layerId,
+      { type: 'LineString', coordinates: surround },
+      { strokeColor: '#2050ff', strokeWidth: 1 },
+    );
+  }
+  const layerIds = layers.map((layer) => layer.id);
+  return {
+    document: {
+      version: '3.0.0',
+      metadata: { title: 'extents across the antimeridian' },
+      layerOrder: layerIds,
+      layers: layerIds.map((id) => ({
+        id,
+        name: id,
+        visible: true,
+        locked: false,
+        opacity: 1,
+        styleRule: undefined,
+        metadata: undefined,
+        items: features.filter((f) => f.layerId === id).map((f) => f.id),
+      })),
+      features,
+    },
+    center,
+    zoom: EDGE_ZOOM,
+    ids: features.map((f) => f.id),
+    layerIds,
+    scaling,
+  };
+}
+
+/**
+ * Points out of the view to the north of a scene (and to its south, when asked), from one longitude
+ * to another
+ */
+function edgePads(
+  count: number,
+  [from, to]: [number, number],
+  southToo: boolean,
+): [number, number][] {
+  return Array.from({ length: count }, (_, i): [number, number] => {
+    const north = !southToo || i % 2 === 0;
+    const k = southToo ? Math.floor(i / 2) : i;
+    const lon = from + ((k % 40) / 39) * (to - from);
+    const lat = EDGE_LAT + (north ? 1 : -1) * (0.01 + Math.floor(k / 40) * 1e-4);
+    return [lon, lat];
+  });
+}
+
+/**
+ * The diamonds of a scene across the antimeridian whose extents are more than a pixel from their
+ * boxes moved in float64 (or that have none), but those given
+ */
+function edgeRowsOff(
+  extents: MotionExtents,
+  diamonds: ReadonlyMap<string, [number, number][]>,
+  operation: TransformOperation,
+  skipped: ReadonlySet<string> = new Set(),
+): string[] {
+  const off: string[] = [];
+  for (const [id, ring] of diamonds) {
+    if (skipped.has(id)) continue;
+    const read = extents.rows[id];
+    if (!read) {
+      off.push(`${id}: no extents`);
+      continue;
+    }
+    const expected = boxOf(movedBy(ring, operation));
+    const apart = [
+      Math.abs(read[0] - expected[0]) / EDGE_PIXEL_LON,
+      Math.abs(read[1] - expected[1]) / EDGE_PIXEL_LAT,
+      Math.abs(read[2] - expected[2]) / EDGE_PIXEL_LON,
+      Math.abs(read[3] - expected[3]) / EDGE_PIXEL_LAT,
+    ];
+    if (apart.some((pixels) => !(pixels <= 1))) {
+      off.push(`${id}: ${apart.map((p) => p.toFixed(3)).join(', ')} pixels`);
+    }
+  }
+  return off;
+}
+
+/**
+ * The extents of the rows of some layers as the page holds them now, together (null when the
+ * instance has none)
+ */
+async function extentsOf(layerIds: readonly string[]): Promise<MotionExtents | null> {
+  const read = (await page.evaluate(
+    (layerIds) => {
+      const w = window as unknown as { readMotionExtents: (layerId: string) => unknown };
+      return layerIds.map((layerId) => w.readMotionExtents(layerId));
+    },
+    [...layerIds],
+  )) as (MotionExtents | null)[];
+  const [first] = read;
+  if (!first) return null;
+  return {
+    ...first,
+    rows: Object.assign({}, ...read.map((each) => each?.rows ?? {})),
+    far: read.flatMap((each) => each?.far ?? []),
+  };
+}
+
+describe('the extents of the rows moved across the antimeridian', () => {
+  it('of rows just west of it seen from just east of it are written about the copy of the rows', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // The camera just east of the antimeridian (maplibre gives its longitude wrapped), the
+    // diamonds just west of it, points west of it out of the view to the north and to the south,
+    // and a line around the view, scaled about a point east of the diamonds and west of it
+    const scaling: Scaling = {
+      center: [179.99995, EDGE_LAT],
+      eastFactor: 1.5,
+      northFactor: 1.5,
+      sizeFactor: 1.5,
+    };
+    const diamonds = edgeDiamonds('w', [179.99975, EDGE_LAT]);
+    const scene = edgeScene(
+      [-179.9999, EDGE_LAT],
+      [
+        {
+          id: 'west',
+          diamonds,
+          pads: edgePads(EDGE_PADS, [179.999, 179.9999], true),
+          surround: edgeSurround([180.0001, EDGE_LAT], 0.002, 0.002),
+        },
+      ],
+      scaling,
+    );
+    const operation: TransformOperation = { kind: 'scale', ...scaling };
+    const written = await framesOf(scene, 'written');
+    const sketched = await framesOf(scene, 'sketch');
+    const extents = await extentsOf(scene.layerIds);
+    if (PICTURES_OUT) {
+      await writePicture(PICTURES_OUT, 'extents/west-sketched', sketched.picture);
+      await writePicture(PICTURES_OUT, 'extents/west-written', written.picture);
+    }
+    expect(sketched.many).toBe(true);
+    if (!extents) throw new Error('the instance has no extents');
+    expect(extents.passRuns.edge).toBeGreaterThan(0);
+    // Every diamond has its extents within a pixel, and no row is written as the far mark
+    expect(edgeRowsOff(extents, diamonds, operation)).toEqual([]);
+    expect(extents.far).toEqual([]);
+    // Their frames are drawn around them
+    const compared = framePixelsApart(sketched.picture, written.picture);
+    expect(compared.drawn).toBeGreaterThan(1_000);
+    expect(compared.apart).toBe(0);
+    // A is the center of the camera on the copy of the rows, a whole turn from where maplibre gives
+    // it
+    expect(extents.anchor?.[0]).toBeCloseTo(180.0001, 9);
+    if (process.env.RECORD_EXTENTS) {
+      process.stdout.write(
+        `west: A at ${extents.anchor?.[0]}, ${compared.drawn} pixels drawn, ${compared.apart} apart, runs ${JSON.stringify(extents.passRuns)}\n`,
+      );
+    }
+  });
+
+  it('of rows on both sides of it are those of the side of A, and the far mark on the other', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // Diamonds on both sides of the antimeridian, with points out of the view to the north and a
+    // line around the view on each side, scaled about the center of the camera on it. One layer a
+    // side: a row group with rows moved on both copies of the world in view has its chunk built
+    // again at every frame, and the pass runs again with it, so that the drawing never finishes.
+    // The line written east of the antimeridian reaches farther from it, so that the box of the
+    // rows moved has its middle on the side of the camera as maplibre gives it
+    const center: [number, number] = [-179.99995, EDGE_LAT];
+    const scaling: Scaling = { center, eastFactor: 1.5, northFactor: 1.5, sizeFactor: 1.5 };
+    const diamonds = new Map([
+      ...edgeDiamonds('w', [179.99975, EDGE_LAT]),
+      ...edgeDiamonds('e', [-179.99965, EDGE_LAT]),
+    ]);
+    const side = (prefix: string) => new Map([...diamonds].filter(([id]) => id.startsWith(prefix)));
+    const scene = edgeScene(
+      center,
+      [
+        {
+          id: 'west',
+          diamonds: side('w'),
+          pads: edgePads(EDGE_PADS / 2, [179.999, 179.9999], false),
+          surround: edgeSurround([center[0] + 360, EDGE_LAT], 0.002, 0.002),
+        },
+        {
+          id: 'east',
+          diamonds: side('e'),
+          pads: edgePads(EDGE_PADS / 2, [-179.99999, -179.999], false),
+          surround: edgeSurround(center, 0.004, 0.002),
+        },
+      ],
+      scaling,
+    );
+    const operation: TransformOperation = { kind: 'scale', ...scaling };
+    const written = await framesOf(scene, 'written');
+    const sketched = await framesOf(scene, 'sketch');
+    const extents = await extentsOf(scene.layerIds);
+    if (PICTURES_OUT) {
+      await writePicture(PICTURES_OUT, 'extents/both-sketched', sketched.picture);
+      await writePicture(PICTURES_OUT, 'extents/both-written', written.picture);
+    }
+    expect(sketched.many).toBe(true);
+    if (!extents?.anchor) throw new Error('the instance has no extents');
+    expect(extents.passRuns.edge).toBeGreaterThan(0);
+    // The diamonds more than 180 degrees from A along the longitude, moved: one side of them
+    const anchor = extents.anchor[0];
+    const far = new Set(
+      [...diamonds].flatMap(([id, ring]) => {
+        const box = boxOf(movedBy(ring, operation));
+        return Math.abs((box[0] + box[2]) / 2 - anchor) > 180 ? [id] : [];
+      }),
+    );
+    expect(far.size).toBe(EDGE_SIDE * EDGE_SIDE);
+    // Those are written as the far mark, the others have their extents within a pixel
+    expect(extents.far.filter((id) => diamonds.has(id)).sort()).toEqual([...far].sort());
+    expect(edgeRowsOff(extents, diamonds, operation, far)).toEqual([]);
+    // The frames of both sides are drawn where they are written: of the far ones, from the box of
+    // their instance moved, within a pixel at zoom 18 for diamonds this small
+    const compared = framePixelsApart(sketched.picture, written.picture);
+    expect(compared.drawn).toBeGreaterThan(2_000);
+    expect(compared.apart).toBe(0);
+    if (process.env.RECORD_EXTENTS) {
+      process.stdout.write(
+        `both: A at ${anchor}, ${far.size} far, ${compared.drawn} pixels drawn, ${compared.apart} apart, runs ${JSON.stringify(extents.passRuns)}\n`,
+      );
+    }
   });
 });
