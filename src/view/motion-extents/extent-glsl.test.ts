@@ -263,7 +263,7 @@ void main() {
     const sinh = evaluate(input.sinh, true);
 
     // Writes depths into a depth target as the passes do: a point, its depth the mapping
-    const writer = programOf(
+    const depthProgram = programOf(
       `#version 300 es
 ${m.EXTENT_MAP_GLSL}
 uniform float u_at[64];
@@ -285,10 +285,10 @@ void main() {
       gl.depthMask(true);
       gl.clearDepth(0);
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      gl.useProgram(writer);
-      gl.uniform1fv(gl.getUniformLocation(writer, 'u_at'), at);
-      gl.uniform1fv(gl.getUniformLocation(writer, 'u_d'), d);
-      gl.uniform1i(gl.getUniformLocation(writer, 'u_width'), width);
+      gl.useProgram(depthProgram);
+      gl.uniform1fv(gl.getUniformLocation(depthProgram, 'u_at'), at);
+      gl.uniform1fv(gl.getUniformLocation(depthProgram, 'u_d'), d);
+      gl.uniform1i(gl.getUniformLocation(depthProgram, 'u_width'), width);
       gl.drawArrays(gl.POINTS, 0, at.length);
       gl.disable(gl.DEPTH_TEST);
       return target;
