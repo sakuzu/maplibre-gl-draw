@@ -688,10 +688,12 @@ export class TableMotion {
   /**
    * Starts the drawing of a layer in a frame: what the drawing reads (the motion of the sets in one
    * draw on the flat map with a camera, nothing on the terrain and the globe; every row of a set
-   * written again when it changes), and, once per frame, the uniforms of the sets whose operation, or the
-   * center of the camera, changed. A set no sketch holds any more keeps the motion it was drawn
-   * with while rows written that wait for their chunks name it (`TableWrittenRows`): they are drawn
-   * from the shapes their chunks held, moved where they were written
+   * written again when it changes), once per frame the uniforms of the sets whose operation
+   * changed, and the uniforms of every set with a motion whenever the center of the camera changed,
+   * within a frame too (each copy of the world in view is drawn about its own center). A set no
+   * sketch holds any more keeps the motion it was drawn with while rows written that wait for their
+   * chunks name it (`TableWrittenRows`): they are drawn from the shapes their chunks held, moved
+   * where they were written
    */
   frame(
     oneDraw: boolean,
@@ -708,7 +710,18 @@ export class TableMotion {
       // What the drawing reads changed: every row of a set is written again
       this.readChanged(EVERY_ROW);
     }
-    if (frame === this.framed) return;
+    const moved = center?.[0] !== this.center?.[0] || center?.[1] !== this.center?.[1];
+    this.center = center;
+    if (frame === this.framed) {
+      // Another copy of the world in the same frame: the sets are written again about its center
+      const at = center ?? [0, 0];
+      for (let set = 1; set <= MOTION_SETS && moved; set++) {
+        const operation = this.operations[set];
+        if (!operation) continue;
+        this.values.writeSet(set, operation, at, this.fallbacks[set], this.unders[set]);
+      }
+      return;
+    }
     this.framed = frame;
     // A new zoom may change the sets whose Circles are read: taken in the next pass before the main
     // one, with the rows written again
@@ -719,8 +732,6 @@ export class TableMotion {
       }
     }
     this.regions.clear();
-    const moved = center?.[0] !== this.center?.[0] || center?.[1] !== this.center?.[1];
-    this.center = center;
     let read = 0;
     for (let set = 1; set <= MOTION_SETS; set++) {
       const motion = placed.setMotionOf(set);
