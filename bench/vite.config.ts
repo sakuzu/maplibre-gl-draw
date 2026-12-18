@@ -22,6 +22,7 @@ export default defineConfig({
         bench: resolve(root, 'bench.html'),
         drape: resolve(root, 'drape.html'),
         edit: resolve(root, 'edit.html'),
+        extentMapping: resolve(root, 'extent-mapping.html'),
       },
     },
   },

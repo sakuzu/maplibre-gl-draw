@@ -331,6 +331,133 @@ export function gpuMemoryOf(
 }
 
 /**
+ * What the drawing tells of the extents of the rows moved by the sketches (the edge pass of 6.6 of
+ * its design): the runs and the draws of its passes, and the call that runs the edge pass once a
+ * frame when it is to run. Not part of the interface of the library: the page reads it from the
+ * layer, as a measuring tool does
+ */
+interface EdgePassRead {
+  readonly passRuns: { readonly edge: number };
+  readonly passDraws: { readonly edge: number };
+  run: (...args: never[]) => boolean;
+}
+
+/** The extents of the rows of the drawing of the page (null when the layer does not tell them) */
+function rowExtentsOf(
+  map: Pick<maplibregl.Map, 'getLayer'>,
+  customLayerIds: Iterable<string>,
+): EdgePassRead | null {
+  for (const id of customLayerIds) {
+    const layer = map.getLayer(id) as
+      | { implementation?: { getRowExtents?: () => EdgePassRead | null } }
+      | undefined;
+    const extents = layer?.implementation?.getRowExtents?.();
+    if (extents) return extents;
+  }
+  return null;
+}
+
+/** The most timer queries the watch of the edge pass waits for at once */
+const EDGE_QUERIES = 32;
+
+/** The timer queries of WebGL2 (`EXT_disjoint_timer_query_webgl2`) */
+interface TimerQueries {
+  readonly TIME_ELAPSED_EXT: number;
+  readonly GPU_DISJOINT_EXT: number;
+}
+
+/**
+ * Watches the edge pass of the extents while a scene runs, until `stop`, which notes what it saw:
+ * the runs and the draws of the pass (`edgeRuns`, `edgeDraws`); the time the GPU took for each run,
+ * with the timer queries when the browser has them (`edgeGpuMedianMs`, `edgeGpuWorstMs`; at most
+ * {@link EDGE_QUERIES} waiting at once, the runs past them not timed); and, with them or not, the
+ * intervals of the animation frames whose drawing ran the pass and of those whose drawing did not
+ * (`edgeFrames`, `edgeFrameMedianMs`, `plainFrames`, `plainFrameMedianMs`), the difference of
+ * which tells its time where the timer queries are not given (as in Chrome, usually). Nothing is
+ * left running or held after `stop`: the call is given back and the queries are deleted
+ */
+function watchEdgePass(ctx: SceneContext): { stop(): void } {
+  const extents = rowExtentsOf(ctx.map, ctx.customLayerIds);
+  const gl = ctx.map.getCanvas().getContext('webgl2');
+  const timer = gl?.getExtension('EXT_disjoint_timer_query_webgl2') as TimerQueries | null;
+  const runs0 = extents?.passRuns.edge ?? 0;
+  const draws0 = extents?.passDraws.edge ?? 0;
+  const gpu: number[] = [];
+  const waiting: WebGLQuery[] = [];
+  const original = extents?.run;
+  const wrapped = extents !== null && original !== undefined && gl !== null && timer !== null;
+  if (wrapped) {
+    extents.run = function (this: EdgePassRead, ...args: never[]): boolean {
+      const query = waiting.length < EDGE_QUERIES ? gl.createQuery() : null;
+      if (!query) return original.apply(this, args);
+      gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+      let ran = false;
+      try {
+        ran = original.apply(this, args);
+      } finally {
+        gl.endQuery(timer.TIME_ELAPSED_EXT);
+      }
+      if (ran) waiting.push(query);
+      else gl.deleteQuery(query);
+      return ran;
+    };
+  }
+  /** Takes the times of the queries answered (all of them dropped after a disjoint) */
+  const collect = (): void => {
+    if (!gl || !timer) return;
+    const disjoint = gl.getParameter(timer.GPU_DISJOINT_EXT) === true;
+    while (waiting.length > 0) {
+      const query = waiting[0];
+      if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) break;
+      const ns = gl.getQueryParameter(query, gl.QUERY_RESULT) as number;
+      if (!disjoint) gpu.push(ns / 1e6);
+      gl.deleteQuery(query);
+      waiting.shift();
+    }
+  };
+  const withPass: number[] = [];
+  const without: number[] = [];
+  let alive = true;
+  let last = 0;
+  let runs = runs0;
+  const tick = (now: number): void => {
+    if (!alive) return;
+    const ran = (extents?.passRuns.edge ?? 0) !== runs;
+    runs = extents?.passRuns.edge ?? 0;
+    if (last > 0) (ran ? withPass : without).push(now - last);
+    last = now;
+    collect();
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  const median = (values: readonly number[]): number => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted.length === 0 ? 0 : sorted[Math.floor(sorted.length / 2)];
+  };
+  const round = (ms: number): number => Math.round(ms * 100) / 100;
+  return {
+    stop(): void {
+      alive = false;
+      // The call of the class again (the wrapper was a property of the object only)
+      if (wrapped) Reflect.deleteProperty(extents, 'run');
+      collect();
+      for (const query of waiting.splice(0)) gl?.deleteQuery(query);
+      ctx.note('edgeRuns', (extents?.passRuns.edge ?? 0) - runs0);
+      ctx.note('edgeDraws', (extents?.passDraws.edge ?? 0) - draws0);
+      ctx.note('edgeTimer', timer ? 'yes' : 'no');
+      if (gpu.length > 0) {
+        ctx.note('edgeGpuMedianMs', round(median(gpu)));
+        ctx.note('edgeGpuWorstMs', round(Math.max(...gpu)));
+      }
+      ctx.note('edgeFrames', withPass.length);
+      ctx.note('edgeFrameMedianMs', round(median(withPass)));
+      ctx.note('plainFrames', without.length);
+      ctx.note('plainFrameMedianMs', round(median(without)));
+    },
+  };
+}
+
+/**
  * The scenes of the bulk edits that move, turn and scale every feature selected
  * (`draw.features.translate`, `rotate` and `scale` on `{ selection: true }`), about the middle of
  * the grid, and the scene that moves every feature of the layer with nothing selected (`{
@@ -481,6 +608,68 @@ const TURN_STEP_DEG = 3;
 /** The ID of the sketch the pan with a sketch adds */
 const PAN_SKETCH_ID = 'bench-pan';
 
+/** The ID of the sketch that moves features as another program would (an extension of the page) */
+const PEER_SKETCH_ID = 'bench-peer';
+/** The moves of the sketch of another program, one per frame */
+const PEER_MOVES = 60;
+/** The features a scene selects of a group of many rows: one more than the box frames of a few */
+const FEW_OF_MANY = 1_025;
+/** The zoom the scene of the sketch seen up close adds to the view of the whole grid */
+const ZOOM_IN = 4;
+
+/**
+ * Moves `target` as another program moving the features would: a sketch of this ID added again
+ * every frame (`draw.sketches.add`), its move from the middle of the map to a point
+ * {@link DRAG_STEP_PX} further east each frame, then taken away (never written). Watches the edge
+ * pass of the extents meanwhile, and notes the moves
+ */
+async function moveBySketch(
+  ctx: SceneContext,
+  target: readonly string[] | { readonly layerIds: readonly string[] },
+): Promise<void> {
+  const { map, draw } = ctx;
+  const canvas = map.getCanvas();
+  const [cx, cy] = [canvas.clientWidth / 2, canvas.clientHeight / 2];
+  const from = map.unproject([cx, cy]);
+  const edge = watchEdgePass(ctx);
+  let moves = 0;
+  try {
+    for (let step = 1; step <= PEER_MOVES && !ctx.expired(); step++) {
+      const to = map.unproject([cx + DRAG_STEP_PX * step, cy]);
+      ctx.input(() =>
+        draw.sketches.add({
+          id: PEER_SKETCH_ID,
+          edit: {
+            kind: 'transform',
+            target,
+            operation: {
+              kind: 'translate',
+              from: [from.lng, from.lat],
+              to: [to.lng, to.lat],
+            },
+          },
+        }),
+      );
+      moves++;
+      await ctx.frame();
+    }
+  } finally {
+    edge.stop();
+    draw.sketches.remove(PEER_SKETCH_ID);
+  }
+  ctx.note('moves', moves);
+}
+
+/**
+ * {@link FEW_OF_MANY} of the IDs, spread evenly from the first to the last (all of them when there
+ * are no more)
+ */
+function fewOfMany(ids: readonly string[]): string[] {
+  if (ids.length <= FEW_OF_MANY) return [...ids];
+  const step = (ids.length - 1) / (FEW_OF_MANY - 1);
+  return Array.from({ length: FEW_OF_MANY }, (_, i) => ids[Math.round(i * step)]);
+}
+
 /** Pans the map right and back, a step per frame */
 async function panRightAndBack(ctx: SceneContext): Promise<void> {
   const { map } = ctx;
@@ -519,14 +708,19 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
     const { map, draw } = ctx;
     ctx.markChanged();
     ctx.note('selected', draw.selection.get().ids.count());
-    ctx.input(() => mouse(map, 'mousedown', from[0], from[1], { pressed: true }));
-    await ctx.frame();
+    const edge = watchEdgePass(ctx);
     let last = from;
-    for (let step = 1; step <= DRAG_MOVES && !ctx.expired(); step++) {
-      const [x, y] = to(step);
-      last = [x, y];
-      ctx.input(() => mouse(map, 'mousemove', x, y, { pressed: true }));
+    try {
+      ctx.input(() => mouse(map, 'mousedown', from[0], from[1], { pressed: true }));
       await ctx.frame();
+      for (let step = 1; step <= DRAG_MOVES && !ctx.expired(); step++) {
+        const [x, y] = to(step);
+        last = [x, y];
+        ctx.input(() => mouse(map, 'mousemove', x, y, { pressed: true }));
+        await ctx.frame();
+      }
+    } finally {
+      edge.stop();
     }
     const edit = draw.sketches.list().find((sketch) => sketch.edit.kind === 'transform')?.edit;
     ctx.note('operation', edit?.kind === 'transform' ? edit.operation.kind : 'none');
@@ -556,7 +750,12 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
         const to = (step: number): [number, number] => [cx + DRAG_STEP_PX * step, cy];
         ctx.markChanged();
         ctx.note('selected', ctx.draw.selection.get().ids.count());
-        ctx.note('moves', await pressAndMove(ctx, [cx, cy], to, false));
+        const edge = watchEdgePass(ctx);
+        try {
+          ctx.note('moves', await pressAndMove(ctx, [cx, cy], to, false));
+        } finally {
+          edge.stop();
+        }
         await ctx.settle();
       },
     }),
@@ -646,6 +845,77 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
           south + BOX_MARGIN + DRAG_STEP_PX * step,
         ];
         await dragHandle(ctx, at(0), at);
+      },
+    }),
+    scene({
+      name: 'dragUnoutlined',
+      label:
+        'Drag the layer selected from the middle of the map, a move per frame, over polygons ' +
+        'without an outline, lines and points one after another',
+      async prepare(ctx) {
+        // The interleaved document, its polygons without an outline, is not the one the other
+        // scenes open
+        ctx.markChanged();
+        const document = ctx.makeInterleavedDocument();
+        await ctx.draw.document.load({
+          ...document,
+          features: document.features.map((feature) =>
+            feature.type === 'Polygon'
+              ? { ...feature, style: { ...feature.style, strokeWidth: 0 } }
+              : feature,
+          ),
+        });
+        ctx.draw.selection.set('layer', [LAYER_ID]);
+        await rest(ctx);
+      },
+      async run(ctx) {
+        const [cx, cy] = middleOf(ctx);
+        const to = (step: number): [number, number] => [cx + DRAG_STEP_PX * step, cy];
+        ctx.note('selected', ctx.draw.selection.get().ids.count());
+        const edge = watchEdgePass(ctx);
+        try {
+          ctx.note('moves', await pressAndMove(ctx, [cx, cy], to, false));
+        } finally {
+          edge.stop();
+        }
+        await ctx.settle();
+      },
+    }),
+    scene({
+      name: 'sketchZoomedIn',
+      label:
+        `Select every feature, draw the whole grid, zoom in by ${ZOOM_IN} and move them by the ` +
+        'sketch of another program, a move per frame (not written)',
+      async prepare(ctx) {
+        await ctx.openDocument();
+        ctx.draw.selection.set('feature', { layerIds: [LAYER_ID] });
+        // The whole grid drawn first, so that its chunks are made, then only a part of it seen
+        await rest(ctx);
+        ctx.map.setZoom(ctx.map.getZoom() + ZOOM_IN);
+        await ctx.settle();
+      },
+      async run(ctx) {
+        ctx.note('selected', ctx.draw.selection.get().ids.count());
+        await moveBySketch(ctx, { layerIds: [LAYER_ID] });
+        await ctx.settle();
+      },
+    }),
+    scene({
+      name: 'sketchFewOfMany',
+      label:
+        `Select ${FEW_OF_MANY.toLocaleString('en')} features spread over the layer and move ` +
+        'them by the sketch of another program, a move per frame (not written)',
+      async prepare(ctx) {
+        await ctx.openDocument();
+        const ids = fewOfMany(ctx.featureIds);
+        ctx.draw.selection.set('feature', ids);
+        await rest(ctx);
+        return ids;
+      },
+      async run(ctx, ids) {
+        ctx.note('selected', ctx.draw.selection.get().ids.count());
+        await moveBySketch(ctx, ids);
+        await ctx.settle();
       },
     }),
   ];

@@ -108,6 +108,9 @@ first part and is stopped at the next.
 | `releaseKept` | Drags the layer selected and lets go with it selected |
 | `rotateLayer` | Turns the layer selected by its rotate handle, kept selected |
 | `scaleLayer` | Scales the layer selected by a corner handle, kept selected |
+| `dragUnoutlined` | `dragLayer` over fills without outline, lines and points |
+| `sketchZoomedIn` | All selected, zoomed in by 4, moved by a sketch a frame |
+| `sketchFewOfMany` | 1,025 selected over the layer, moved by a sketch a frame |
 | `translateAll` | Moves every feature selected 100 m east (`translate`) |
 | `rotateAll` | Turns every feature selected 90 degrees (`rotate`) |
 | `scaleAll` | Scales every feature selected by 2 (`scale`) |
@@ -128,6 +131,22 @@ camera over the middle of the grid at zoom 13, pitched 60 degrees, where
 the drape paints the polygons and the lines, and notes whether the drape
 painted the frames before and after the pan (`drapeBefore`,
 `drapeAfter`).
+
+The scenes that move the layer (`dragLayer`, `rotateLayer`,
+`scaleLayer` and `dragUnoutlined`) and those that move features by a
+sketch (`sketchZoomedIn` and `sketchFewOfMany`) watch the edge pass, the
+pass of the drawing that writes the extents of the rows moved, which the
+frames of a selection of more than 1,024 features read. They note its runs
+and draws (`edgeRuns`, `edgeDraws`) and whether the browser gives the
+timer queries of the GPU (`edgeTimer`). With them, the scene also notes the
+median and the worst GPU time of a run (`edgeGpuMedianMs`,
+`edgeGpuWorstMs`). Chrome usually does not give them, so the scene always
+notes the frames whose drawing ran the pass and those whose drawing did not,
+and the median of their intervals (`edgeFrames`, `edgeFrameMedianMs`,
+`plainFrames`, `plainFrameMedianMs`); the difference tells the time of the
+pass. `sketchZoomedIn` and `sketchFewOfMany` are meant for `n=100000`:
+the first draws the whole grid before it zooms in by 4, and the second
+moves 1,025 features spread over the 100,000 rows.
 
 `open` and `import` start from a document with the layer and no
 features. The box and the drag are made with the events of the mouse sent
