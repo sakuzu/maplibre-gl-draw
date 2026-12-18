@@ -8,6 +8,10 @@
     "native-format-version-4": {
       "doc": "docs/reference/data-format.md#version",
       "summary": "The native format is written as version 4.0.0, whatever the document holds, because a feature without a geometry has the geometry null, which a reader of 3.x (the library 2.x) refuses with the whole document; data of 3.x is still read."
+    },
+    "transform-drags-are-feature-drags": {
+      "doc": "docs/reference/events.md#drags",
+      "summary": "A drag of the select mode that rotates or resizes the selection is told with kind feature, as a move is, instead of handle: they move the features by an operation alike, and handle names the handles that give a patch."
     }
   },
   "marks": {
@@ -1823,7 +1827,8 @@
       },
       "a corner of the frame of two selected features | events": {
         "changes": [23, 49, 62, 70, 72],
-        "after": "23: The resize is written when it is let go of, as features.scale about the point the handle leaves where it is, with the factors the handle gives (sizeFactor the distance to that point over the one it started at), with the built-in computation: the positions land where that computation scales them on the ground, not where the scaling on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "23: The resize is written when it is let go of, as features.scale about the point the handle leaves where it is, with the factors the handle gives (sizeFactor the distance to that point over the one it started at), with the built-in computation: the positions land where that computation scales them on the ground, not where the scaling on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. transform-drags-are-feature-drags: drag.started and drag.ended carry kind feature for a rotation and a resize of the selection, as for a move, instead of handle.",
+        "decisions": ["transform-drags-are-feature-drags"]
       },
       "a corner of the frame of two selected features | order": {
         "changes": [49, 62, 72],
@@ -1839,7 +1844,8 @@
       },
       "a corner of the frame, cancelled with Escape | events": {
         "changes": [49, 62, 70, 72],
-        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. transform-drags-are-feature-drags: drag.started and drag.ended carry kind feature for a rotation and a resize of the selection, as for a move, instead of handle.",
+        "decisions": ["transform-drags-are-feature-drags"]
       },
       "a corner of the frame, cancelled with Escape | order": {
         "changes": [49, 62, 72],
@@ -2107,7 +2113,8 @@
       },
       "the rotate handle above the frame of two selected features | events": {
         "changes": [22, 49, 62, 70, 72],
-        "after": "22: The rotation is written when it is let go of, as features.rotate about the center of the frame by the angle the pointer turned about it, with the built-in computation: the positions land where that computation turns them on the ground, not where the turn on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId."
+        "after": "22: The rotation is written when it is let go of, as features.rotate about the center of the frame by the angle the pointer turned about it, with the built-in computation: the positions land where that computation turns them on the ground, not where the turn on the plane of the map put them. 49: The drag does not write in the middle: the features read as before the drag until the release, and a drag given up writes nothing. 62: A drag gives no feature.updated in the middle. 70: drag.started carries operationId and selection, and featureIds is an IdSet (read with toArray: the same ids). 72: drag.ended comes at the release, before the write, which arrives after it as the operation of its operationId. transform-drags-are-feature-drags: drag.started and drag.ended carry kind feature for a rotation and a resize of the selection, as for a move, instead of handle.",
+        "decisions": ["transform-drags-are-feature-drags"]
       },
       "the rotate handle above the frame of two selected features | order": {
         "changes": [49, 62, 72],

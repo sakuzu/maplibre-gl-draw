@@ -34,12 +34,13 @@ import {
   selectDragParts,
   testFeatureBulk,
 } from '../../test-utils.js';
+import { movedPositions } from '../../view/sketch/drawn-inverse.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import type { EngineModeContext } from '../handler.js';
 import { SelectModeDragHandler } from './drag-handler.js';
-import { handleNudgeShortcut } from './shortcut-handler.js';
+import { Nudges } from './nudge.js';
 
 const NO_MODIFIERS = { shift: false, ctrl: false, alt: false, meta: false };
 
@@ -326,11 +327,23 @@ describe('a rotation and a resize of the selection', () => {
       (Math.atan2(py - cy, px - cx) * 180) / Math.PI,
       12,
     );
-    // The frame is drawn from the box it started with, turned by that angle
-    expect(store.getDragState()?.rotateInfo?.currentAngle).toBeCloseTo(
-      (operation.counterclockwiseDegrees * Math.PI) / 180,
-      12,
-    );
+    // The frame is drawn from the box of all of them, its corners moved by that rotation. The frame
+    // of the image, the farthest east, is made again from the image moved: the rotation takes it
+    // away from the equator, from latitude 1 to about 3.1, where it is smaller on the ground, so the
+    // side of the box it defines, the north side once turned, moves in by about 1.1e-5 degrees (and
+    // its corner east or west by less than 1e-8 degrees, as the side moved in is turned on the globe)
+    expect(store.getDragState()?.operation).toBe('rotate');
+    const selected = ['f1', 'img', 'cir'].map((id) => store.getFeature(id) as Feature);
+    const whole = parts.drawn.frameBoxes(selected).wholeOf(selected);
+    const corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft, box.center];
+    const moved = movedPositions(operation, Float64Array.from(corners.flat()), false);
+    expect(whole?.topLeft[0]).toBeCloseTo(moved[0], 12);
+    expect(whole?.topLeft[1]).toBeCloseTo(moved[1], 12);
+    const east = (whole?.bottomRight[0] ?? Number.NaN) - moved[4];
+    const north = (whole?.bottomRight[1] ?? Number.NaN) - moved[5];
+    expect(Math.abs(east)).toBeLessThan(1e-8);
+    expect(north).toBeLessThan(0);
+    expect(north).toBeGreaterThan(-1.2e-5);
   });
 
   it('turns a single point with a field of rotation about its position', async () => {
@@ -452,7 +465,7 @@ describe('the locks of the features a drag of the selection moves', () => {
       expect(parts.drawn.drawsElsewhere('f1')).toBe(true);
       const started = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
       expect(started).toMatchObject({
-        kind: hit.type === 'move' ? 'feature' : 'handle',
+        kind: 'feature',
       });
       expect(started.featureIds.toArray()).toEqual(['f1', 'f3']);
       handler.endDrag(context);
@@ -562,7 +575,7 @@ describe('a selection with locked features, of a few and of many', () => {
         made.mockRestore();
         const announced = emit.mock.calls.find((call) => call[0] === 'drag.started')?.[1];
         expect(announced).toMatchObject({
-          kind: hit.type === 'move' ? 'feature' : 'handle',
+          kind: 'feature',
         });
         expect([...announced.featureIds.iterate()]).toEqual(
           ids.filter((id) => !locked.includes(id)),
@@ -797,10 +810,15 @@ describe('the arrow keys', () => {
     store.createFeature(square('f2', 3, 0));
   });
 
-  const key = (name: string, shift = false) =>
-    handleNudgeShortcut(context, name, { ...NO_MODIFIERS, shift });
+  // A press and its release: the move of a hold is written when the key is let go of
+  const key = (name: string, shift = false) => {
+    const nudges = new Nudges();
+    const used = nudges.press(context, name, { ...NO_MODIFIERS, shift });
+    nudges.release(name);
+    return used;
+  };
 
-  it('move the selection as features.translate to the selection writes, one press per write', async () => {
+  it('move the selection as features.translate to the selection writes, one hold per write', async () => {
     const numbers: number[] = [];
     rows.subscribe((change) => {
       if (change.rows) numbers.push(change.operationId);
@@ -863,7 +881,7 @@ describe('read-only while a drag of the selection goes on', () => {
       const [name, ended] = emit.mock.calls[emit.mock.calls.length - 1];
       expect(name).toBe('drag.ended');
       expect(ended).toMatchObject({
-        kind: hit.type === 'move' ? 'feature' : 'handle',
+        kind: 'feature',
         cancelled: true,
       });
       expect(ended.featureIds.toArray()).toEqual(['f1']);

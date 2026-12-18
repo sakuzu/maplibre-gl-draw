@@ -1480,6 +1480,11 @@
       "path": "src/api/impl/extensions.test.ts",
       "change": "the result of document.loaded built as the declared LoadResult, with featureIds an IdSet",
       "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/modes/select/mode.test.ts",
+      "change": "the arrow keys of the select mode drawn by a sketch and written once, when the key is let go of (a key-up added after each key-down; the moves expected do not change)",
+      "unit": "the moves of many features drawn on the GPU: the arrow keys written once a hold"
     }
   ]
 }

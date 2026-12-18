@@ -55,6 +55,7 @@ import { POINT_SHAPE_CODE } from '../renderers/point/point-sdf.js';
 import { buildEarcutInput } from '../renderers/polygon/earcut-input.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
 import {
+  noteDashedRow,
   ROWS_DASH,
   ROWS_INSTANCE_FLOATS,
   ROWS_KIND,
@@ -79,6 +80,7 @@ import {
 } from '../terrain/polygon.js';
 import { reportTerrainCoarsening } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
+import { dashSegmentLength, packCircleCenter, writeRowStyle } from './table-collect-circle.js';
 
 /** The key of the created zoom in the attributes of a row */
 const CREATED_ZOOM_KEY = drawPropertyKey('createdZoom');
@@ -94,12 +96,6 @@ const RADIUS_KEY = drawPropertyKey('radiusMeters');
 export function isPackedKey(key: string): boolean {
   return key === CREATED_ZOOM_KEY || key === RADIUS_KEY;
 }
-
-/** The degrees of the Web Mercator world per CSS px at zoom 0 (the 512 px tiles of maplibre) */
-const CSS_PX_PER_DEGREE = 512 / 360;
-
-/** The radians of a degree */
-const RADIANS = Math.PI / 180;
 
 /** The style of a point for one style, type and rule color */
 export interface PointSlot {
@@ -877,15 +873,6 @@ function isLineType(type: string): boolean {
   return type === 'LineString' || type === 'Freehand' || type === 'MultiLineString';
 }
 
-/** The length of a segment as the dashes cut on the CPU measure it, in CSS px at zoom 0 */
-function dashSegmentLength(lng0: number, lat0: number, lng1: number, lat1: number): number {
-  const latitude = (lat0 + lat1) / 2;
-  const cosLatitude = Math.max(Math.cos(latitude * RADIANS), 1e-6);
-  const x = (lng1 - lng0) * CSS_PX_PER_DEGREE;
-  const y = ((lat1 - lat0) * CSS_PX_PER_DEGREE) / cosLatitude;
-  return Math.hypot(x, y);
-}
-
 /**
  * The polygons of a row as the features of the row are drawn: each polygon as its rings, the
  * Circle as the ring of its radius (none for a row that is not a polygon, or a Circle without a
@@ -950,7 +937,8 @@ export function resolveRowStyle(group: RowGroup, row: number, context: RowsPackC
  *   length of its part before each segment
  * - a polygon: for each polygon of the row in order, the triangles of its fill (when its fill is
  *   seen), then the edges of its rings, the outer ring first (when it has an outline; a dashed
- *   outline is drawn as lines, each ring from its first coordinate back to it)
+ *   outline is drawn as lines, each ring from its first coordinate back to it); a Circle has its
+ *   center packed first, as a coordinate whose number its style holds (`packCircleCenter`)
  *
  * @param i The row in the chunk (`row - draft.rowBase`)
  * @param origin The origin the coordinates are offsets from
@@ -998,19 +986,6 @@ export function collectRow(
   }
   draft.rowFirst[i + 1] = draft.instanceCount;
   draft.coordFirst[i + 1] = draft.coordCount;
-}
-
-/** Writes the style of a row: the number of its style, its created zoom and whether it has one */
-function writeRowStyle(
-  draft: RowsDraft,
-  at: number,
-  style: number,
-  createdZoom: number | undefined,
-): void {
-  draft.setRowStyle(at / ROWS_ROW_STYLE_FLOATS, style);
-  draft.rowStyles[at] = style;
-  draft.rowStyles[at + 1] = createdZoom ?? 0;
-  draft.rowStyles[at + 2] = createdZoom === undefined ? 0 : 1;
 }
 
 function collectPointRow(
@@ -1079,7 +1054,8 @@ function collectLineRow(
   const style = context.rowsStyles.line(styleNumber, type, ruleColor);
   writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));
   if ((context.rowsStyles.layoutOf(style) & ROWS_LAYOUT.dashed) !== 0) draft.dashed = true;
-  const dashed = context.slots.line(styleNumber, type, ruleColor).stroke.lineStyle !== 'solid';
+  const stroke = context.slots.line(styleNumber, type, ruleColor).stroke;
+  const dashed = stroke.lineStyle !== 'solid';
   const coords = reader.coords;
   const stride = reader.stride;
   // On the surface, the longest segment of the line, in meters and on the Mercator plane: each
@@ -1132,6 +1108,8 @@ function collectLineRow(
         before += dashSegmentLength(coords[a], coords[a + 1], coords[b], coords[b + 1]);
       }
     }
+    const zoom = rowCreatedZoom(group, row);
+    if (dashed) noteDashedRow(draft.lines, before, stroke.width, zoom, stroke.lineStyle);
   }
 }
 
@@ -1152,6 +1130,7 @@ function collectPolygonRow(
   if (polygons.length === 0) return;
   const style = context.rowsStyles.polygon(styleNumber, type, ruleColor);
   writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));
+  if (type === 'Circle') packCircleCenter(context.rows, group, row, draft, styleAt, origin);
   if ((context.rowsStyles.layoutOf(style) & ROWS_LAYOUT.dashed) !== 0) draft.dashed = true;
   const solidOutline = slot.hasStroke && !slot.dashedStroke;
   const dashedOutline = slot.hasStroke && slot.dashedStroke;
@@ -1254,6 +1233,9 @@ function collectPolygonRow(
         const b = ring[(j + 1) % n];
         before += dashSegmentLength(a[0], a[1], b[0], b[1]);
       }
+      // The pattern of the outline of a Circle does not slide (`row-motion-dash.ts`)
+      const pattern = type === 'Circle' || !dashedOutline ? 'solid' : slot.lineStyle;
+      noteDashedRow(draft.lines, before, slot.strokeWidth, rowCreatedZoom(group, row), pattern);
       ringBase += n;
     }
   }

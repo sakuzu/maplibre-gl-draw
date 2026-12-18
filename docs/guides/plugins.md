@@ -371,6 +371,17 @@ every move. The vertices put by sketches of vertices are the
 exception: those of different vertices are all applied, and for one
 vertex the one added last.
 
+A move is the other exception. A move added while an earlier move
+marked as being written has not written a feature yet is stacked on
+it: it moves that feature from where the earlier one draws it, its
+operation over the earlier one. When the earlier write arrives, the
+document holds the feature there and the later move goes on from
+there, so the feature does not jump. This holds for the sketches of
+the select mode and of plugins alike. Whether a move is stacked is
+decided when it is first added: added again with its ID, it keeps
+that, so remove a move added before the earlier one was marked, and
+add it again, to stack it.
+
 What else to know:
 
 - The hit test, the box selection and the snapping find a feature
@@ -392,6 +403,18 @@ What else to know:
 - When another program takes a feature over that this user is dragging,
   `ctx.draw.drag.remove([id])` takes it out of the drag: the drag no
   longer draws it moved nor writes it, and goes on with the others
+- `ctx.draw.drag.remove([id], { write: true })` writes it first where the
+  drag shows it, as an operation of its own, so that the moves made so
+  far are kept. Until that write arrives, a sketch of the select mode
+  marked as being written draws it there, and a move added over it
+  afterwards moves it from there (a placement of one of the vertices
+  taken out added afterwards replaces it). When it is all the drag
+  changes, the drag ends as when it is let go of: written as its
+  operation, `drag.ended` not cancelled, then `drag.written`
+- Called from a listener of a drag event, that write starts, and
+  `drag.ended` is told, once the event has reached every listener:
+  `draw.waitForWrites()` in the same listener does not wait for it.
+  Wait for the change of its operation, or for `drag.written`
 
 A key of the look that the library does not know is kept and handed to
 the renderers of the feature types, in the `style` of the feature that

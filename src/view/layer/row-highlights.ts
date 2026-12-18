@@ -36,8 +36,11 @@ import {
   ROW_STATE_HIDDEN,
   ROW_STATE_HIGHLIGHT_MASK,
   ROW_STATE_HIGHLIGHT_SHIFT,
+  ROW_STATE_KEEPS_SHAPE,
+  ROW_STATE_MOTION_SHIFT,
   ROW_STATE_SELECTED,
 } from '../renderers/row-state.js';
+import type { PlacedRows } from '../sketch/drawn-shapes.js';
 
 /**
  * The rows of references, with one bit per reference, to tell whether a row is among them
@@ -228,7 +231,8 @@ export function forEachRowChanged(
 
 /**
  * The byte of the state of a row, from the state of its copy and from this client: whether it is
- * not drawn, whether it is selected, and the number of the set framed in a color it is in
+ * not drawn, whether it is selected, the number of the set framed in a color it is in, and its set
+ * of motion with whether it keeps its shape (6.9)
  *
  * @param gone - Whether the row is of a part of the delta marked gone (read elsewhere now)
  * @internal
@@ -269,6 +273,14 @@ export function rowByte(
   }
   if (hidden) byte |= ROW_STATE_HIDDEN;
   if (selected) byte |= ROW_STATE_SELECTED;
+  // The set of motion of the row and whether it keeps its shape, read from the sketches (never
+  // from an ID) only while a sketch holds a set: a reader of the rows as placed only
+  const placed = reader as Partial<PlacedRows>;
+  const motion = placed.motionOf?.(group, row) ?? 0;
+  if (motion !== 0) {
+    byte |= motion << ROW_STATE_MOTION_SHIFT;
+    if (placed.keepsShapeOf?.(group, row)) byte |= ROW_STATE_KEEPS_SHAPE;
+  }
   if (!lit.active) return byte;
   return byte | (lit.numberOf(reader.refOf(group, row)) << ROW_STATE_HIGHLIGHT_SHIFT);
 }

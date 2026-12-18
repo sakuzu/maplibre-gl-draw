@@ -10,6 +10,7 @@
 import type { IdSet } from '../../api/model.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
+import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import { type MembersDocument, membersOf } from '../sketch/selected-members.js';
 import type { BoundingBoxCoords, SelectionExtensionRegistry } from './selection-ui/index.js';
 import {
@@ -92,23 +93,31 @@ export function getSelectedFeatures(store: SelectionDocument): Feature[] {
  * Compute the bounding box from the selected features
  * When there are features other than Point, the bbox is computed from those alone
  *
+ * Given the boxes the frames are drawn from (`DrawnShapes.frameBoxes`), the boxes of the features
+ * are those (the box of a feature a `transform` sketch moves is the box the document holds it in,
+ * moved), so that a drag started on a handle drawn on them starts from the box it is drawn on
+ *
  * @internal
  */
 export function computeSelectionBoundingBox(
   selectedFeatures: Feature[],
   extensions?: SelectionExtensionRegistry,
+  frames?: Pick<FrameBoxes, 'boxOf' | 'wholeOf'>,
 ): BoundingBoxCoords | null {
   if (selectedFeatures.length === 0) {
     return null;
   }
+  const boxOf = (f: Feature) => (frames ? frames.boxOf(f) : computeBoundingBox(f, extensions));
+  const combined = (features: Feature[]) =>
+    frames ? frames.wholeOf(features) : computeCombinedBoundingBox(features, extensions);
 
   // Exclude features with zero area (a single coordinate)
   const nonPointFeatures = selectedFeatures.filter((f) => {
-    const bbox = computeBoundingBox(f, extensions);
+    const bbox = boxOf(f);
     return bbox !== null && !hasZeroArea(bbox);
   });
   if (nonPointFeatures.length > 0) {
-    return computeCombinedBoundingBox(nonPointFeatures, extensions);
+    return combined(nonPointFeatures);
   }
-  return computeCombinedBoundingBox(selectedFeatures, extensions);
+  return combined(selectedFeatures);
 }

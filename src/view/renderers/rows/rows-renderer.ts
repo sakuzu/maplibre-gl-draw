@@ -28,7 +28,7 @@
  * dotted rows into their dashes, and one without the dashes, lighter, that draws the chunks
  * without a dashed or dotted row (`RowsChunk.dashed`, set when a chunk is packed or a row of it
  * is packed again with dashes, and kept until the chunk is made again). Each variant keeps the
- * values last written to its uniforms. When the program cannot be made (`failed`), the side that
+ * values last written to its uniforms (`rows-uniforms.ts`). When the program cannot be made (`failed`), the side that
  * draws the rows draws them another way.
  *
  * The textures of a chunk are a power of two wide (the smallest that holds what they hold, up to
@@ -47,10 +47,7 @@
  */
 
 import type { ProjectionData } from 'maplibre-gl';
-import { RENDERING_DEFAULTS } from '../../../shared/math/index.js';
-import { globeGridOf } from '../../globe-subdivision.js';
 import { type GpuLedger, giveStorage, textureBytes } from '../../gpu-ledger.js';
-import { getRenderFrame } from '../../shaders/frame.js';
 import {
   calculateOffsetUniforms,
   createProgram,
@@ -60,11 +57,7 @@ import {
 import { ProjectionUniformManager } from '../../shaders/projection.js';
 import { TerrainContext } from '../../terrain/context.js';
 import { NEUTRAL_DRAW_FACTORS, type RetainedDrawFactors } from '../draw-factors.js';
-import {
-  lineStationsOnMercatorPlane,
-  MAX_LINE_STATIONS,
-  resolveLineStations,
-} from '../line/line-geometry.js';
+import { MAX_LINE_STATIONS, resolveLineStations } from '../line/line-geometry.js';
 import { type RowStateTexture, RowStateUniforms } from '../row-state.js';
 import {
   ROWS_COORD_WIDTH,
@@ -77,16 +70,24 @@ import {
   type RowsChunkData,
   type RowsChunkLayout,
   type RowsPalette,
+  widenLineMetrics,
   writeCollapsedInstance,
 } from './rows-format.js';
 import { TerrainOcclusionUniforms } from './rows-occlusion.js';
 import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
+import {
+  emptyMemo,
+  locationsOf,
+  NO_ROWS_MOTION,
+  type RowsMotion,
+  type RowsUniformLocations,
+  type RowsUniformMemo,
+  UNIT_COORDS,
+  UNIT_ROW_STYLES,
+  UNIT_STYLES,
+  writeRowsUniforms,
+} from './rows-uniforms.js';
 import { TexelWrites, widthShift } from './rows-writes.js';
-
-/** The texture units of the program (the state of the rows is on its own unit, 1) */
-const UNIT_COORDS = 0;
-const UNIT_ROW_STYLES = 2;
-const UNIT_STYLES = 3;
 
 /** The part the GPU memory of this renderer is recorded under in the ledger (row data) */
 export const ROWS_PART = 'rows';
@@ -163,32 +164,6 @@ export interface RowsChunkWrites {
   readonly rowStyles: TexelWrites;
 }
 
-/** The uniforms of the program that are not the projection */
-interface RowsUniformLocations {
-  readonly coords: WebGLUniformLocation | null;
-  readonly coordMask: WebGLUniformLocation | null;
-  readonly coordShift: WebGLUniformLocation | null;
-  readonly rowStyles: WebGLUniformLocation | null;
-  readonly rowStyleMask: WebGLUniformLocation | null;
-  readonly rowStyleShift: WebGLUniformLocation | null;
-  readonly rowBase: WebGLUniformLocation | null;
-  readonly styles: WebGLUniformLocation | null;
-  readonly viewport: WebGLUniformLocation | null;
-  readonly zoom: WebGLUniformLocation | null;
-  readonly miterLimit: WebGLUniformLocation | null;
-  readonly sizeScale: WebGLUniformLocation | null;
-  readonly pixelToClip: WebGLUniformLocation | null;
-  readonly opacity: WebGLUniformLocation | null;
-  readonly stations: WebGLUniformLocation | null;
-  readonly stationStep: WebGLUniformLocation | null;
-  readonly stationGrid: WebGLUniformLocation | null;
-  readonly stationMercator: WebGLUniformLocation | null;
-  readonly surface: WebGLUniformLocation | null;
-  readonly surfacesFlat: WebGLUniformLocation | null;
-  readonly pointsOnly: WebGLUniformLocation | null;
-  readonly fillCull: WebGLUniformLocation | null;
-}
-
 /** A variant of the program of the projection of the frame */
 interface RowsProgram {
   readonly program: WebGLProgram;
@@ -198,25 +173,6 @@ interface RowsProgram {
   readonly ghosts: TerrainOcclusionUniforms;
   /** The values written to the uniforms, and the frame they were written in */
   readonly memo: RowsUniformMemo;
-}
-
-/** The values last written to the uniforms of the program */
-interface RowsUniformMemo {
-  frame: number;
-  zoom: number;
-  scale: number;
-  opacity: number;
-  coordShift: number;
-  rowBase: number;
-  rowStyleShift: number;
-  stations: number;
-  stationStep: number;
-  stationGrid: number;
-  stationMercator: number;
-  surface: number;
-  surfacesFlat: number;
-  pointsOnly: number;
-  fillCull: number;
 }
 
 /**
@@ -347,6 +303,15 @@ export class RowsRenderer {
     this.offsetUniforms = uniforms;
   }
 
+  /**
+   * The center of the camera the rows are projected from, rounded to 32-bit floats as the program
+   * takes it (null before the uniforms of the offset mode are set: each chunk is then projected
+   * from its own origin)
+   */
+  get cameraCenter(): readonly [number, number] | null {
+    return this.offsetUniforms?.centerLngLat ?? null;
+  }
+
   // === Chunks ===
 
   /**
@@ -433,9 +398,8 @@ export class RowsRenderer {
       }
     }
     // The longest segment of the rows written may be longer than the ones of the chunk
-    const lines = data.lines;
-    lines.maxSegmentMeters = Math.max(lines.maxSegmentMeters, patch.lines.maxSegmentMeters);
-    lines.maxSegmentMercator = Math.max(lines.maxSegmentMercator, patch.lines.maxSegmentMercator);
+    // (and its dashed rows longer, or narrower)
+    widenLineMetrics(data.lines, patch.lines);
     const scratch = this.scratch;
     for (let r = 0; r < patch.rows; r++) {
       const row = fromRow + r;
@@ -463,7 +427,7 @@ export class RowsRenderer {
       for (let c = patch.coordFirst[r]; c < patch.coordFirst[r + 1]; c++) {
         this.writeTexel(chunk, 'coords', c + shift, patch.coords, c * 2);
       }
-      this.writeTexel(chunk, 'rowStyles', row, patch.rowStyles, r * ROWS_ROW_STYLE_FLOATS);
+      this.writeRowStyle(chunk, row, patch.rowStyles, r * ROWS_ROW_STYLE_FLOATS, shift);
       // The row takes the style the patch counted, and stops counting the one it had
       const old = data.rowStyle[row];
       if (old >= 0) data.palette.release(old);
@@ -511,11 +475,33 @@ export class RowsRenderer {
     scratch[0] = style;
     scratch[1] = createdZoom ?? 0;
     scratch[2] = createdZoom === undefined ? 0 : 1;
-    scratch[3] = 0;
+    // The center of a Circle is where it was (the row is not packed again)
+    scratch[3] = data.centers?.[row] ?? 0;
     this.writeTexel(chunk, 'rowStyles', row, scratch);
     const old = data.rowStyle[row];
     if (old >= 0) data.palette.release(old);
     data.rowStyle[row] = style;
+  }
+
+  /**
+   * Writes the style of a row packed again into its place: the number of the coordinate of the
+   * center of a Circle moved by the shift of the coordinates of its place, and kept
+   */
+  private writeRowStyle(
+    chunk: RowsChunk,
+    row: number,
+    styles: Float32Array,
+    at: number,
+    shift: number,
+  ): void {
+    const data = chunk.data;
+    const center = styles[at + 3] > 0 ? styles[at + 3] + shift : 0;
+    if (center > 0 && !data.centers) data.centers = new Float32Array(data.rows);
+    if (data.centers) data.centers[row] = center;
+    const style = this.scratch.subarray(0, ROWS_ROW_STYLE_FLOATS);
+    style.set(styles.subarray(at, at + 3));
+    style[3] = center;
+    this.writeTexel(chunk, 'rowStyles', row, style);
   }
 
   /**
@@ -609,6 +595,8 @@ export class RowsRenderer {
    *   analytic drape paints)
    * @param pointsOnly Whether only its points are drawn (a chunk of the other frames drawn on a
    *   frame the drape paints, which paints the rest of it)
+   * @param motion The motions of the sets of motion the drawing reads for it (none when omitted:
+   *   every row is drawn where it is)
    * The chunk is drawn with the variant of the program that cuts the dashes when it is marked
    * dashed, with the one without them otherwise
    *
@@ -624,6 +612,7 @@ export class RowsRenderer {
     factors: RetainedDrawFactors = NEUTRAL_DRAW_FACTORS,
     ghosts = false,
     pointsOnly = false,
+    motion: RowsMotion = NO_ROWS_MOTION,
   ): boolean {
     const program = chunk.dashed ? this.dashedProgram : this.program;
     if (!chunk.uploaded || !program) return false;
@@ -655,7 +644,17 @@ export class RowsRenderer {
       program.projection.setUniforms(projectionData, zoom, center);
     }
     const stations = this.stationsOf(chunk);
-    this.writeUniforms(program, chunk, zoom, factors, stations, pointsOnly);
+    writeRowsUniforms(
+      gl,
+      this.terrain,
+      program,
+      chunk,
+      zoom,
+      factors,
+      stations,
+      pointsOnly,
+      motion,
+    );
     program.ghosts.write(ghosts && data.lines.surface, this.terrain, center);
     program.rowState.bind(rowState);
     this.bindTextures(chunk);
@@ -716,99 +715,6 @@ export class RowsRenderer {
     this.program = null;
     this.dashedProgram = null;
     this.lastUsed = null;
-  }
-
-  /**
-   * Writes the uniforms of a draw into a variant of the program (those of the frame once per frame,
-   * the others when changed, from the values the variant last had)
-   */
-  private writeUniforms(
-    program: RowsProgram,
-    chunk: RowsChunk,
-    zoom: number,
-    factors: RetainedDrawFactors,
-    stations: number,
-    pointsOnly: boolean,
-  ): void {
-    const gl = this.gl;
-    const locations = program.locations;
-    const memo = program.memo;
-    const frame = getRenderFrame();
-    const stale = memo.frame !== frame;
-    if (stale) {
-      memo.frame = frame;
-      if (locations.coords) gl.uniform1i(locations.coords, UNIT_COORDS);
-      if (locations.rowStyles) gl.uniform1i(locations.rowStyles, UNIT_ROW_STYLES);
-      if (locations.styles) gl.uniform1i(locations.styles, UNIT_STYLES);
-      if (locations.viewport) {
-        gl.uniform2f(locations.viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
-      }
-      if (locations.pixelToClip) {
-        gl.uniform2f(locations.pixelToClip, 2 / gl.drawingBufferWidth, 2 / gl.drawingBufferHeight);
-      }
-      if (locations.miterLimit) gl.uniform1f(locations.miterLimit, RENDERING_DEFAULTS.MITER_LIMIT);
-    }
-    if (locations.zoom && (stale || memo.zoom !== zoom)) {
-      gl.uniform1f(locations.zoom, zoom);
-      memo.zoom = zoom;
-    }
-    if (locations.sizeScale && (stale || memo.scale !== factors.scale)) {
-      gl.uniform1f(locations.sizeScale, factors.scale);
-      memo.scale = factors.scale;
-    }
-    if (locations.opacity && (stale || memo.opacity !== factors.opacity)) {
-      gl.uniform1f(locations.opacity, factors.opacity);
-      memo.opacity = factors.opacity;
-    }
-    // The mask and the shift of the widths of the textures of the chunk
-    const coordShift = (chunk.coords as SizedTexture).shift;
-    if (stale || memo.coordShift !== coordShift) {
-      if (locations.coordMask) gl.uniform1i(locations.coordMask, (1 << coordShift) - 1);
-      if (locations.coordShift) gl.uniform1i(locations.coordShift, coordShift);
-      memo.coordShift = coordShift;
-    }
-    const rowStyleShift = (chunk.rowStyles as SizedTexture).shift;
-    if (stale || memo.rowStyleShift !== rowStyleShift) {
-      if (locations.rowStyleMask) gl.uniform1i(locations.rowStyleMask, (1 << rowStyleShift) - 1);
-      if (locations.rowStyleShift) gl.uniform1i(locations.rowStyleShift, rowStyleShift);
-      memo.rowStyleShift = rowStyleShift;
-    }
-    const rowBase = chunk.data.rowBase;
-    if (locations.rowBase && (stale || memo.rowBase !== rowBase)) {
-      gl.uniform1i(locations.rowBase, rowBase);
-      memo.rowBase = rowBase;
-    }
-    const terrain = this.terrain;
-    const surface = chunk.data.lines.surface ? 1 : 0;
-    // What the stations of a segment are decided from, as `resolveLineStations` decides them: the
-    // step of the terrain while it is drawn with one, else the cell of the globe for the lines
-    const state = terrain.renderState;
-    const stationStep = state.active && state.stepMeters > 0 ? state.stepMeters : 0;
-    const stationGrid = stationStep > 0 ? 0 : Math.max(globeGridOf(terrain, 'line'), 0);
-    const values: Array<[WebGLUniformLocation | null, keyof RowsUniformMemo, number]> = [
-      [locations.stations, 'stations', stations],
-      [locations.stationStep, 'stationStep', stationStep],
-      [locations.stationGrid, 'stationGrid', stationGrid],
-      [
-        locations.stationMercator,
-        'stationMercator',
-        stations > 1 && lineStationsOnMercatorPlane(terrain) ? 1 : 0,
-      ],
-      [locations.surface, 'surface', surface],
-      [
-        locations.surfacesFlat,
-        'surfacesFlat',
-        terrain.renderState.active && terrain.surfacesFlattened ? 1 : 0,
-      ],
-      [locations.fillCull, 'fillCull', terrain.renderState.active ? 1 : 0],
-      [locations.pointsOnly, 'pointsOnly', pointsOnly ? 1 : 0],
-    ];
-    for (const [location, key, value] of values) {
-      if (location && (stale || memo[key] !== value)) {
-        gl.uniform1f(location, value);
-        memo[key] = value;
-      }
-    }
   }
 
   /** Binds the textures of a chunk on their units, the unit 0 active again afterwards */
@@ -1045,26 +951,6 @@ export class RowsRenderer {
   }
 }
 
-function emptyMemo(): RowsUniformMemo {
-  return {
-    frame: -1,
-    zoom: Number.NaN,
-    scale: Number.NaN,
-    opacity: Number.NaN,
-    coordShift: Number.NaN,
-    rowBase: Number.NaN,
-    rowStyleShift: Number.NaN,
-    stations: Number.NaN,
-    stationStep: Number.NaN,
-    stationGrid: Number.NaN,
-    stationMercator: Number.NaN,
-    surface: Number.NaN,
-    surfacesFlat: Number.NaN,
-    pointsOnly: Number.NaN,
-    fillCull: Number.NaN,
-  };
-}
-
 /**
  * The size of a texture of `count` texels: the smallest power of two that holds them on one line,
  * `widest` (a power of two) at most, and as many lines as they take. The one place the widths of
@@ -1105,7 +991,20 @@ function layoutOf(data: RowsChunkData): RowsChunkLayout {
     rowStyle: data.rowStyle,
     palette: data.palette,
     lines: { ...data.lines },
+    centers: centersOf(data),
   };
+}
+
+/** The centers of the Circles of the rows of a chunk packed (null for a chunk without one) */
+function centersOf(data: RowsChunkData): Float32Array | null {
+  let centers: Float32Array | null = null;
+  for (let row = 0; row < data.rows; row++) {
+    const center = data.rowStyles[row * ROWS_ROW_STYLE_FLOATS + 3] as number;
+    if (center <= 0) continue;
+    centers ??= new Float32Array(data.rows);
+    centers[row] = center;
+  }
+  return centers;
 }
 
 /**
@@ -1127,35 +1026,6 @@ function pointInstanceAttribs(gl: WebGL2RenderingContext, first: number, setup: 
     gl.vertexAttribPointer(location, size, gl.FLOAT, false, ROWS_INSTANCE_BYTES, base + offset);
     if (setup) gl.vertexAttribDivisor(location, 1);
   }
-}
-
-/** The uniforms of the program */
-function locationsOf(gl: WebGL2RenderingContext, program: WebGLProgram): RowsUniformLocations {
-  const at = (name: string) => gl.getUniformLocation(program, name);
-  return {
-    coords: at('u_coords'),
-    coordMask: at('u_coord_mask'),
-    coordShift: at('u_coord_shift'),
-    rowStyles: at('u_row_styles'),
-    rowStyleMask: at('u_row_style_mask'),
-    rowStyleShift: at('u_row_style_shift'),
-    rowBase: at('u_row_base'),
-    styles: at('u_styles'),
-    viewport: at('u_viewport'),
-    zoom: at('u_zoom'),
-    miterLimit: at('u_miter_limit'),
-    sizeScale: at('u_size_scale'),
-    pixelToClip: at('u_pixel_to_clip'),
-    opacity: at('u_opacity'),
-    stations: at('u_stations'),
-    stationStep: at('u_station_step'),
-    stationGrid: at('u_station_grid'),
-    stationMercator: at('u_station_mercator'),
-    surface: at('u_surface'),
-    surfacesFlat: at('u_surfaces_flat'),
-    pointsOnly: at('u_points_only'),
-    fillCull: at('u_fill_cull'),
-  };
 }
 
 /**

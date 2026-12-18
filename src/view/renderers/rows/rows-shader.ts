@@ -37,6 +37,17 @@
  * of the point). Those frames can draw the points of a chunk of the other frames only
  * (`u_points_only`): the drape paints the rest of it.
  *
+ * A row in a set of motion (bits 1 to 3 of the state of the row) whose motion the drawing reads
+ * (`u_motion_sets`) has every position moved where it is read (`rowsCoord`), by the motion of its
+ * set (`row-motion.ts`): the branches take the positions moved as they take any. A Circle, whose
+ * style holds the number of the coordinate of its center, has its ring placed about its center
+ * moved (`rowMotionCircle`); a row that keeps its shape, and a dashed or dotted row (the pattern in
+ * the widths of its style: of a line for a segment, of a polygon for its other kinds), read only
+ * the sets the drawing reads for such rows (`rowMotionReads`, once the style of the row is read):
+ * the drawing packs the others as they are drawn. The pattern of a dashed segment moved is cut from the length of its line before
+ * it times the factor of the lengths of its motion (`g_motion_length`): a rotation, a scaling of
+ * other factors along the east and the north and a long move slide the pattern along the line.
+ *
  * The blending is the one of the layer, so the branches differ only in what they emit. The
  * shaders never read `gl_InstanceID`: a range of rows is drawn by pointing the instance
  * attributes at its first instance, so the place of an instance in a draw means nothing.
@@ -49,7 +60,6 @@
  * and a mask (`rows-writes.ts`).
  */
 
-import { DEFAULT_TILE_SIZE } from '../../../shared/math/index.js';
 import { getProjectionTransitionUniform, OFFSET_MODE_GLSL } from '../../shaders/helpers.js';
 import {
   TERRAIN_SHADE_FRAGMENT_GLSL,
@@ -58,7 +68,9 @@ import {
 import { DASH_COEFFICIENTS } from '../line/dash.js';
 import { POINT_AA_PADDING_PX, POINT_MIN_OUTER_PX } from '../point/point-instance.js';
 import { POINT_SDF_GLSL } from '../point/point-sdf.js';
-import { ROW_HIDDEN_POSITION_GLSL, ROW_STATE_GLSL } from '../row-state.js';
+import { ROW_MOTION_GLSL, ROW_MOTION_PROJECT_GLSL } from '../row-motion.js';
+import { ROW_HIDDEN_POSITION_GLSL, ROW_STATE_GLSL, ROW_STATE_MOTION_GLSL } from '../row-state.js';
+import { FAR, ROWS_DASH_VERTEX_GLSL } from './rows-dash.js';
 import {
   ROWS_KIND,
   ROWS_KIND_SHIFT,
@@ -74,9 +86,6 @@ function glslFloat(value: number): string {
   const text = String(value);
   return /[.eE]/.test(text) ? text : `${text}.0`;
 }
-
-/** A distance no fragment is near (device px): the end of a dash that has none */
-const FAR = 1e6;
 
 /** The depth of a point on the terrain in normalized device coordinates: just past the near plane */
 const POINT_NEAR_DEPTH = -0.999999;
@@ -101,7 +110,7 @@ export function buildRowsVertexSource(prelude: string, define: string, withDashe
   return `#version 300 es
 ${dashedDefine(withDashes)}${prelude}
 ${define}
-${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${TERRAIN_SHADE_VERTEX_GLSL}${ROW_STATE_GLSL}${TERRAIN_OCCLUSION_GLSL}
+${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${TERRAIN_SHADE_VERTEX_GLSL}${ROW_STATE_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${TERRAIN_OCCLUSION_GLSL}${ROW_MOTION_PROJECT_GLSL}
 
 // The vertex of the strip: a corner (0 to 3) for every kind, and for a segment the side (its
 // lowest bit) and the station along it (the rest)
@@ -205,7 +214,7 @@ vec2 stationMercatorToLngLat(vec2 mercator) {
 // the straight line of the Mercator plane on the globe (the path maplibre draws an edge along)
 vec2 stationOffset(vec2 a, vec2 b, float t) {
     if (u_station_mercator < 0.5) return mix(a, b, t);
-    vec2 base = u_origin_shift + u_center_lnglat;
+    vec2 base = u_origin_shift * g_origin_shift_on + u_center_lnglat;
     vec2 la = a + base;
     vec2 lb = b + base;
     la.y = clamp(la.y, -STATION_MAX_LAT, STATION_MAX_LAT);
@@ -214,19 +223,20 @@ vec2 stationOffset(vec2 a, vec2 b, float t) {
     return stationMercatorToLngLat(mercator) - base;
 }
 
-vec2 rowsCoord(float index) {
+// A coordinate as the chunk holds it, and moved by the motion of the row when the drawing reads it
+vec2 rowsTexel(float index) {
     int i = int(index + 0.5);
     return texelFetch(u_coords, ${texelPlaceGlsl('i', 'u_coord_mask', 'u_coord_shift')}, 0).xy;
 }
+
+vec2 rowsCoord(float index) { return rowMotionOffset(g_motion_state, rowsTexel(index)); }
 
 vec4 rowsStyle(int style, int texel) {
     int i = style * ${ROWS_STYLE_TEXELS} + texel;
     return texelFetch(u_styles, ${texelPlaceGlsl('i', String(ROWS_STYLE_WIDTH - 1), String(widthShift(ROWS_STYLE_WIDTH)))}, 0);
 }
 
-vec4 rowsProject(vec2 offset) {
-    return project_position_to_clipspace_from_offset(offset, u_projection_matrix);
-}
+vec4 rowsProject(vec2 offset) { return rowMotionProject(offset, u_projection_matrix); }
 
 vec2 clipToScreen(vec4 clip) {
     vec2 ndc = clip.xy / clip.w;
@@ -242,67 +252,11 @@ vec2 quadCorner() {
     return vec2((g_corner & 1) == 1 ? 1.0 : -1.0, (g_corner & 2) == 2 ? 1.0 : -1.0);
 }
 
-#ifdef ROWS_DASHED
-// The length of a segment as the lines dashed on the CPU measure it, in CSS px at zoom 0
-float dashLength0(vec2 a, vec2 b) {
-    vec2 base = u_origin_shift + u_center_lnglat;
-    float latitude = (a.y + b.y) * 0.5 + base.y;
-    float cosLatitude = max(cos(latitude * PI / 180.0), 1e-6);
-    float perDegree = ${glslFloat(DEFAULT_TILE_SIZE)} / 360.0;
-    return length(vec2((b.x - a.x) * perDegree, (b.y - a.y) * perDegree / cosLatitude));
-}
-
-// The device px from the corner along a segment next to a dashed one of a position on the line
-// (CSS px), the segment from \`base\` on the line \`lengthCss\` long and \`px\` long on the screen,
-// through the perspective of its ends (\`cornerAt\`: 1 when the corner is its end, 0 its start)
-float neighborPx(float base, float lengthCss, float wFrom, float wTo, float cornerAt, float px, float c) {
-    float g = (c - base) / lengthCss;
-    float den = (1.0 - g) * wFrom + g * wTo;
-    float u = den > 0.0 ? g * wTo / den : g;
-    return (u - cornerAt) * px;
-}
-
-// The dash of the segment from \`from\` to \`to\` (on screen, \`lengthCss\` long on the line) next to
-// a dashed segment going along \`dir\` whose round end is at the corner they share (at \`corner\` on
-// the line, CSS px), as \`v_dash_prev\` and \`v_dash_next\` hold it. A dash that goes on over the
-// corner is drawn on both sides of it up to the miter, so nothing of it reaches over; one cut at
-// the corner or near it has a round end that does. \`before\`: the segment is the one before the
-// corner (its last dash), else the one after it (its first dash)
-// \`wFrom\` and \`wTo\` are the w of the clip positions of the ends of that segment: a position on it
-// is put on the screen through their perspective, where its dash ends are drawn
-vec4 dashNeighbor(vec2 from, vec2 to, float wFrom, float wTo, float lengthCss, vec2 dir, float corner, vec2 pattern, bool before) {
-    vec4 none = before ? vec4(1.0, 0.0, -2.0 * ${glslFloat(FAR)}, -${glslFloat(FAR)})
-        : vec4(1.0, 0.0, ${glslFloat(FAR)}, 2.0 * ${glslFloat(FAR)});
-    vec2 along = to - from;
-    float px = length(along);
-    if (px <= 0.0) return none;
-    vec2 other = along / px;
-    float dash = pattern.x;
-    float period = pattern.x + pattern.y;
-    float m = mod(corner, period);
-    if (m > 0.0 && m < dash) return none;
-    vec2 turn = vec2(dot(dir, other), dot(dir, vec2(-other.y, other.x)));
-    // The device px from the corner on the screen of a position on the line (CSS px)
-    float base = before ? corner - lengthCss : corner;
-    float cornerAt = before ? 1.0 : 0.0;
-    if (before) {
-        // The last dash that ends at the corner or before it, on the segment
-        float end = m >= dash ? corner - m + dash : corner - pattern.y;
-        float first = corner - lengthCss;
-        if (end <= first) return none;
-        return vec4(turn, neighborPx(base, lengthCss, wFrom, wTo, cornerAt, px, max(end - dash, first)), neighborPx(base, lengthCss, wFrom, wTo, cornerAt, px, end));
-    }
-    // The first dash that starts at the corner or after it, on the segment
-    float start = m > 0.0 ? corner - m + period : corner;
-    float last = corner + lengthCss;
-    if (start >= last) return none;
-    return vec4(turn, neighborPx(base, lengthCss, wFrom, wTo, cornerAt, px, start), neighborPx(base, lengthCss, wFrom, wTo, cornerAt, px, min(start + dash, last)));
-}
-#endif
+${ROWS_DASH_VERTEX_GLSL}
 
 void drawPoint(int style) {
     vec2 offset = rowsCoord(a_head.x);
-    emitShadeOffset(offset);
+    rowMotionEmitShade(offset);
     // Packed for the surface, the point stands at the elevation it carries
     if (u_surface > 0.5) {
         g_anchor_elevation_m = a_tail.w;
@@ -330,6 +284,7 @@ void drawPoint(int style) {
     // Hidden by the terrain on a frame the drape paints: faint, its fill and its stroke (the
     // vertices past the fourth repeat it, and draw nothing)
     if (u_ghost_on > 0.5 && u_surface > 0.5 && g_vertex < 4) {
+        vec2 offset = rowMotionFromOrigin(offset);
         float ghost = terrain_occlusion_opacity(offset, a_tail.w);
         v_color.a *= ghost;
         v_color2.a *= ghost;
@@ -411,7 +366,7 @@ void drawSegment(int kind, int style, float createdZoom, bool hasCreatedZoom) {
             normal = vec2(-segmentDir.y, segmentDir.x);
         }
     }
-    emitShadeOffset(currentOffset);
+    rowMotionEmitShade(currentOffset);
 
     vec3 miter0 = vec3(normal, 1.0);
     vec3 miter1 = vec3(normal, 1.0);
@@ -478,7 +433,7 @@ void drawSegment(int kind, int style, float createdZoom, bool hasCreatedZoom) {
         float gap = max(cssWidth + 1.0, k.z * cssWidth);
         float scale = pow(2.0, u_zoom);
         float lengthCss = dashLength0(startOffset, endOffset) * scale;
-        float startCss = a_tail.w * scale;
+        float startCss = a_tail.w * g_motion_length * scale;
         float cssPerPx = lengthCss / screenSegmentLength;
         v_dash = vec3(dash, dash + gap, cssPerPx);
         v_dash_range = vec3(startCss, startCss + lengthCss, nextIdx < 0 ? 1.0 : 0.0);
@@ -519,7 +474,7 @@ void drawOutline(int style, float createdZoom, bool hasCreatedZoom) {
     vec2 pos = rowsCoord(first ? a_head.y : a_head.z);
     vec2 prev = rowsCoord(first ? a_head.x : a_head.y);
     vec2 next = rowsCoord(first ? a_head.z : a_tail.x);
-    emitShadeOffset(pos);
+    rowMotionEmitShade(pos);
 
     vec4 clipPos = rowsProject(pos);
     vec4 clipPrev = rowsProject(prev);
@@ -560,7 +515,7 @@ void drawOutline(int style, float createdZoom, bool hasCreatedZoom) {
 void drawFill(int style) {
     float index = g_corner == 0 ? a_head.x : (g_corner == 1 ? a_head.y : (g_corner == 2 ? a_head.z : a_tail.x));
     vec2 pos = rowsCoord(index);
-    emitShadeOffset(pos);
+    rowMotionEmitShade(pos);
     gl_Position = rowsProject(pos);
     v_color = rowsStyle(style, 0);
 }
@@ -589,7 +544,7 @@ void main() {
 
     // The state of the row: a hidden row draws nothing; nor does a row that is not a point when
     // only the points are drawn
-    if (rowStateHidden(readRowState(row)) || (u_points_only > 0.5 && kind != ${ROWS_KIND.point})) {
+    if (rowStateHidden(rowMotionState(row)) || (u_points_only > 0.5 && kind != ${ROWS_KIND.point})) {
         emitShadeOffset(vec2(0.0));
         gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
         return;
@@ -604,6 +559,9 @@ void main() {
     int style = int(rowStyle.x + 0.5);
     float createdZoom = rowStyle.y;
     bool hasCreatedZoom = rowStyle.z > 0.5;
+    // The center of a Circle (w: the number of its coordinate plus 1), and the motion of the row
+    if (rowStyle.w > 0.5) rowMotionCircle(rowsTexel(rowStyle.w - 1.0));
+    rowMotionReads(kind != ${ROWS_KIND.point} && rowsStyle(style, kind == ${ROWS_KIND.segment} ? 1 : 2).w > 0.5);
     // On a frame that draws the polygons and the lines flat, they get no elevation
     if (u_surfaces_flat > 0.5 && kind != ${ROWS_KIND.point}) {
         g_anchor_elevation_m = 0.0;

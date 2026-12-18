@@ -214,7 +214,16 @@ export function createRenderedResource(deps: SketchResourceDeps): RenderedResour
  */
 export function createDragResource(deps: SketchResourceDeps): DragResource {
   return {
-    remove(target): boolean {
+    remove(target, options): boolean {
+      let write = false;
+      if (options !== undefined) {
+        if (!isRecord(options)) throw invalidInput('The options must be an object');
+        onlyKeys(options, ['write'], 'The options');
+        if (options.write !== undefined && typeof options.write !== 'boolean') {
+          throw invalidInput('write must be a boolean');
+        }
+        write = options.write === true;
+      }
       let leave: DragLeave;
       if (Array.isArray(target) || isIdSet(target)) {
         const ids = requireIdsOrSet(target, 'The features');
@@ -231,7 +240,7 @@ export function createDragResource(deps: SketchResourceDeps): DragResource {
           'The target must be an array of IDs, an IdSet or { featureId, vertices }',
         );
       }
-      return deps.modes.getHandler()?.takeOutOfDrag?.(leave) ?? false;
+      return deps.modes.getHandler()?.takeOutOfDrag?.(leave, write) ?? false;
     },
   };
 }

@@ -321,8 +321,11 @@ export interface DrawEvents {
     previous: VertexSelection | null;
   };
   /**
-   * A drag of the select mode started: of the selected features (`feature`), of a vertex
-   * (`vertex`), or of a handle (`handle`). Nothing is written while it goes on: the features
+   * A drag of the select mode started: of the selected features moved by an operation, a move, a
+   * rotation or a scaling (`feature`, whether it was pressed on a feature or on a handle of the
+   * box of the selection), of a vertex (`vertex`), or of a handle that gives a patch or belongs to
+   * no feature (`handle`: the radius of a circle, a handle of a feature type or of a handle
+   * provider). Nothing is written while it goes on: the features
    * are drawn where the drag puts them, by the built-in computation (a sketch of the select
    * mode, see {@link SketchesCollection}), and the document changes once, when it ends.
    * `featureIds` are the features it changes when it starts; `selection` is what was selected
@@ -332,10 +335,11 @@ export interface DrawEvents {
    *
    * While it goes on, a feature of a drag of features that is deleted leaves it at once (it is
    * no longer drawn) and the others go on; so does a feature an extension takes out
-   * (`draw.drag.remove`). A drag of vertices follows its vertices as their features change (see
-   * {@link VertexRef}): a vertex it cannot follow, and the vertices of a feature deleted or
-   * locked, leave it and the others go on. The drag ends as cancelled only when nothing is left
-   * in it, or when the document turns read-only
+   * (`draw.drag.remove`; written where the drag shows it first with `write`). A drag of vertices
+   * follows its vertices as their features change (see {@link VertexRef}): a vertex it cannot
+   * follow, and the vertices of a feature deleted or locked, leave it and the others go on. The
+   * drag ends as cancelled only when nothing is left in it, or when the document turns read-only
+   * (with `write`, a drag left with nothing ends as let go of instead)
    */
   'drag.started': {
     kind: 'feature' | 'vertex' | 'handle';

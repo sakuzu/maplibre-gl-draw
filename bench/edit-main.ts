@@ -187,8 +187,8 @@ function describe(r: SceneResult): string {
     `  longest task ${fmt(r.longestTaskMs)} ms` +
     `${r.longTasks === null ? '' : `, long tasks ${r.longTasks}`}, run ${fmt(r.runMs)} ms ` +
     `(prepared in ${fmt(r.prepareMs)} ms)\n` +
-    `  frames ${r.frames.count}: interval median ${fmt(r.frames.medianMs)} / worst ` +
-    `${fmt(r.frames.worstMs)} ms; draw median ${fmt(r.draws.medianMs)} / worst ` +
+    `  frames ${r.frames.count}: interval median ${fmt(r.frames.medianMs)} / p95 ` +
+    `${fmt(r.frames.p95Ms)} / worst ${fmt(r.frames.worstMs)} ms; draw median ${fmt(r.draws.medianMs)} / worst ` +
     `${fmt(r.draws.worstMs)} ms\n` +
     `  inputs ${r.inputs.count} (longest ${fmt(r.inputs.longestMs)} ms)` +
     `${r.parts ? `, parts ${r.parts.count} (longest ${fmt(r.parts.longestMs)} ms)` : ''}` +

@@ -20,7 +20,8 @@
  * A feature named by sketches of several kinds is drawn with one of each kind (`DrawnEdit`),
  * applied in one order whatever the order they were added in (`STACKED`): the patch over the
  * feature the document holds, then the vertices placed on that (the sketches place none on a
- * feature whose patch gives a geometry), then the move over all of it, a field moved from the
+ * feature whose patch gives a geometry), then the moves of earlier sketches being written that
+ * have not written it (`stacked-moves.ts`), then the move over all of it, a field moved from the
  * value the patch gives it. A row is drawn so through what each kind reads of the row as the kinds
  * before it draw it (`RowBelow`); a row one kind alone draws reads the document, as it did before
  * the kinds were put together.
@@ -302,6 +303,16 @@ export interface RowSketches {
   dragged: boolean;
   /** Whether a sketch of vertices places vertices of it */
   places: boolean;
+  /**
+   * The set of motion that moves it (0 for none, and when none moves it): that of the sketch that
+   * moves it, or the set decided for the moves stacked on it (`stacked-moves.ts`)
+   */
+  motion: number;
+  /**
+   * The earlier sketches being written whose moves are stacked under that of `transform`, in the
+   * order they were added (none: empty)
+   */
+  readonly under: Sketch[];
 }
 
 /** What a sketch names as it is given: its target, its placements, or the ID of its feature */
@@ -490,6 +501,55 @@ const TRANSFORM = Object.freeze<SketchKind<TransformEdit, TransformOperation>>({
   },
 });
 
+/**
+ * The moves of earlier sketches being written stacked under the move of a later one, each applied
+ * as `TRANSFORM` applies its operation, in the order they were added
+ */
+const UNDER = Object.freeze<SketchKind<TransformEdit, readonly TransformOperation[]>>({
+  given: (edit) => edit.target,
+  reshapes: () => false,
+  what: () => ROW_WRITE_GEOMETRY,
+  read: TRANSFORM.read,
+  valueOf: (drawn) => drawn.under,
+  feature(feature, operations, fieldsOf, counts) {
+    let out = feature;
+    for (const operation of operations) out = TRANSFORM.feature(out, operation, fieldsOf, counts);
+    return out;
+  },
+  geometry(at, geometry, operations, tools, below) {
+    let out = geometry;
+    let under = below;
+    for (const operation of operations) {
+      const before = under;
+      const moved = TRANSFORM.geometry(at, out, operation, tools, before);
+      out = moved;
+      under = {
+        geometry: () => moved,
+        numberOf: (row, key) => TRANSFORM.numberOf(row, key, operation, tools, before),
+      };
+    }
+    return out;
+  },
+  numberOf(at, key, operations, tools, below) {
+    let under = below;
+    for (const operation of operations) {
+      const before = under;
+      under = {
+        geometry: (row) => {
+          const geometry = before.geometry(row);
+          return geometry && TRANSFORM.geometry(row, geometry, operation, tools, before);
+        },
+        numberOf: (row, name) => TRANSFORM.numberOf(row, name, operation, tools, before),
+      };
+    }
+    return under.numberOf(at, key);
+  },
+  indexedBox(at, out, operations, tools) {
+    for (const operation of operations) TRANSFORM.indexedBox(at, out, operation, tools);
+    return true;
+  },
+});
+
 /** A sketch that places vertices of its features */
 const PLACEMENT = Object.freeze<SketchKind<PlacementEdit, readonly VertexPlace[]>>({
   given: (edit) => edit.vertices,
@@ -557,9 +617,10 @@ const SKETCH_KINDS = {
 
 /**
  * The kinds in the order they are applied to a feature: the patch over the feature the document
- * holds, then the vertices placed on it, then the move over all of it
+ * holds, then the vertices placed on it, then the moves stacked under the move, then the move over
+ * all of it
  */
-const STACKED: readonly AnyKind[] = [UPDATE, PLACEMENT, TRANSFORM] as unknown as AnyKind[];
+const STACKED: readonly AnyKind[] = [UPDATE, PLACEMENT, UNDER, TRANSFORM] as unknown as AnyKind[];
 
 /**
  * The kind of an edit

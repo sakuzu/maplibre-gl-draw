@@ -20,6 +20,7 @@ import type { BoundingBox, Feature } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';
 import { type HighlightSets, highlightBoxStyle, highlightFrameStyle } from '../highlight-sets.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
+import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import type { TerrainContext } from '../terrain/context.js';
 import {
   setDrapePaintedDatasets,
@@ -82,9 +83,10 @@ export interface FrameRenderDeps {
   anchorProjector: AnchorProjector;
   /**
    * The features as they are drawn (with the sketches), and whether another sketch gives a feature
-   * a geometry (the selection draws no vertex handle of it then)
+   * a geometry (the selection draws no vertex handle of it then), and the boxes of the frames
+   * of the features a `transform` sketch moves (the box of the document moved by the same move)
    */
-  drawn: Pick<DrawnShapes, 'over' | 'givesGeometry'>;
+  drawn: Pick<DrawnShapes, 'over' | 'givesGeometry' | 'frameBoxes' | 'frameOutlines'>;
   /** The sets of features framed in a color (none when omitted) */
   highlights?: HighlightSets;
   /** The boxes of those sets (none when omitted) */
@@ -290,6 +292,8 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // A selection of many features is drawn from its rows: the frames of its rows on the GPU, and
   // the frame of all of them with its handles from what is read of the rows selected
   const many = f.manySelected ? manySelectionOf(deps, f, f.manySelected) : null;
+  // A reading of many features held (the boxes of its rows kept under a write) goes once fewer are
+  if (!f.manySelected) r.bulkFramesRenderer.selection.release();
   // The frames of the sets framed in a color: of their rows on the GPU, of the features drawn one
   // at a time from those features, up to the number the sets hold over every set
   const sets = setFramesOf(deps, f, many);
@@ -351,13 +355,15 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
       const renderer = r.selectionUIRenderer;
       renderer.setTransform(createCoordinateTransform(map, deps.anchorProjector));
       renderer.setProjectionData(copy.projectionData);
-      renderer.drawSetFrames(entries, sets.style, f.zoom);
+      renderer.drawSetFrames(entries, sets.style, f.zoom, sets.frames);
     }
     if (boxStyle) {
       const renderer = r.selectionUIRenderer;
       renderer.setTransform(createCoordinateTransform(map, deps.anchorProjector));
       renderer.setProjectionData(copy.projectionData);
-      for (const { set, box } of boxes) renderer.drawSetBox(box, set.rgb, boxStyle, f.zoom);
+      for (const { set, box, corners } of boxes) {
+        renderer.drawSetBox(box, set.rgb, boxStyle, f.zoom, corners);
+      }
     }
     if (many) {
       r.bulkFramesRenderer.drawGroups(
@@ -392,6 +398,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
         selectionUIDeps,
         store.getDragState(),
         selectionLocked,
+        many.frames,
       );
     } else {
       renderSelectionUI(
@@ -402,6 +409,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
         store.getDragState(),
         store.getVertexSelection(),
         selectionLocked,
+        f.frameBoxes,
       );
     }
     // The handles of the extensions that belong to no feature, while they can be grabbed
@@ -495,6 +503,8 @@ interface ManySelectionRead {
 interface ManySelectionFrame extends ManySelectionRead {
   /** The features selected framed from their features, drawn in the frame */
   readonly framed: readonly Feature[];
+  /** The boxes their frames are drawn from (moved while a `transform` sketch moves them) */
+  readonly frames: FrameBoxes;
 }
 
 /**
@@ -521,16 +531,26 @@ export function readManySelection(
 ): ManySelectionRead | null {
   const drawnGroups = readDrawnGroups(deps, reader);
   if (!drawnGroups) return null;
-  const { rows, groups, classification } = drawnGroups;
+  const { rows, groups, classification, framing } = drawnGroups;
   const { store, selectionScope } = deps;
   const extensions = selectionScope.extensions;
+  // The outlines of the rows selected drawn one at a time, fitted with those of the box for each
+  // sketch (the images of the drape have none)
+  const one: Feature[] = [];
+  deps.tableRetained?.forEachDrawnAtOnce((feature, _group, _row, selected) => {
+    if (selected) one.push(feature);
+  });
+  const besides = deps.drawn.frameOutlines(one, extensions);
   // The selection of a group or a layer is read with the reads by position of the layer
   const selection = deps.renderers.bulkFramesRenderer.selection.read(store as SelectionDocument, {
     reader,
     featureOf: (id) => deps.drawn.over(store.getFeature(id)),
+    documentFeatureOf: (id) => store.getFeature(id),
     boxedByFeature: (type) => boxedByFeature(rows, type),
     classification,
+    framing,
     extensions,
+    besides,
   });
   return { selection, rows, groups };
 }
@@ -546,7 +566,12 @@ function readDrawnGroups(
     'tableRetained' | 'customRenderers' | 'featureCompanions' | 'selectionScope'
   >,
   reader: DrawnRows,
-): { rows: BulkFrameRows; groups: DrawnRowGroup[]; classification: string } | null {
+): {
+  rows: BulkFrameRows;
+  groups: DrawnRowGroup[];
+  classification: string;
+  framing: string;
+} | null {
   const table = deps.tableRetained;
   if (!table) return null;
   const { customRenderers, featureCompanions, selectionScope } = deps;
@@ -557,14 +582,12 @@ function readDrawnGroups(
     groups.push(entry);
     generations.set(entry.layerId, entry.generation);
   });
-  const classification = [
-    ...generations.entries(),
-    ['companions', featureCompanions.generation()],
-    ['types', customRenderers.size],
-  ].join(',');
+  const framing = `companions,${featureCompanions.generation()},types,${customRenderers.size}`;
+  const classification = [...generations.entries(), framing].join(',');
   const rows: BulkFrameRows = {
     reader,
     revision: `${reader.revision}|${classification}`,
+    classification,
     framedByFeature: (type) =>
       type === 'Image' ||
       customRenderers.has(type) ||
@@ -586,7 +609,7 @@ function readDrawnGroups(
       return [extent.halfWidth, extent.halfHeight];
     },
   };
-  return { rows, groups, classification };
+  return { rows, groups, classification, framing };
 }
 
 /** A feature framed one at a time in the color of its set */
@@ -605,6 +628,8 @@ interface SetFramesFrame {
   } | null;
   /** The features framed one at a time (on the first copy without the drawing of the rows) */
   readonly oneAtATime: readonly SetFrame[];
+  /** The boxes their frames are drawn from (moved while a `transform` sketch moves them) */
+  readonly frames: FrameBoxes;
   readonly colors: SetColors;
   readonly style: { readonly width: number; readonly margin: number };
 }
@@ -629,7 +654,7 @@ function setFramesOf(
   const drawnGroups = f.highlighted ? (many ?? readDrawnGroups(deps, f.highlighted)) : null;
   if (!table || !drawnGroups) {
     const oneAtATime = framedOneAtATime(sets, f.copies[0]?.features ?? [], quads, 0);
-    return { gpu: null, oneAtATime, colors, style };
+    return { gpu: null, oneAtATime, colors, style, frames: framesOf(deps, oneAtATime) };
   }
   const lit = new Set<RowGroup>();
   for (const entry of drawnGroups.groups) if (entry.highlighted) lit.add(entry.group);
@@ -645,7 +670,14 @@ function setFramesOf(
     oneAtATime,
     colors,
     style,
+    frames: framesOf(deps, oneAtATime),
   };
+}
+
+/** The boxes the frames of the features framed one at a time in a color are drawn from */
+function framesOf(deps: FrameRenderDeps, entries: readonly SetFrame[]): FrameBoxes {
+  const features = entries.map((entry) => entry.feature);
+  return deps.drawn.frameBoxes(features, deps.selectionScope.extensions);
 }
 
 /**
@@ -694,7 +726,13 @@ function manySelectionOf(
   for (const feature of [...f.pendingQuads.map((quad) => quad.feature), ...f.drapeFallbackQuads]) {
     if (selectedIn(chosen, feature)) framed.push(feature);
   }
-  return { ...read, framed };
+  // The outlines of the features of a sketch as fitted with those of the box of the selection
+  const frames = deps.drawn.frameBoxes(
+    framed,
+    deps.selectionScope.extensions,
+    read.selection.fitted,
+  );
+  return { ...read, framed, frames };
 }
 
 /** Whether a feature is in a selection (by its ID, its group or its layer) */

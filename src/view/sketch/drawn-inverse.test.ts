@@ -15,7 +15,12 @@
 
 import { describe, expect, it } from 'vitest';
 import type { TransformOperation } from '../../shared/types/model.js';
-import { inversePositions, inverseRegion, movedPositions } from './drawn-inverse.js';
+import {
+  inversePositions,
+  inverseRegion,
+  movedPositions,
+  undonePositions,
+} from './drawn-inverse.js';
 
 /** Meters per degree of latitude, about */
 const METERS_PER_DEGREE = 111_320;
@@ -168,5 +173,47 @@ describe('a box whose inverse does not land where it is asked for', () => {
       expect(region, name).not.toBeNull();
       expect(Number.isFinite(region?.margin), name).toBe(true);
     }
+  });
+});
+
+describe('a move or a rotation undone by its opposite alone', () => {
+  /** How far positions undone, moved again by the operation, land from those asked for, in degrees */
+  const landing = (operation: TransformOperation, west: number, south: number, size: number) => {
+    const asked: number[] = [];
+    for (let i = 0; i <= 10; i++) {
+      for (let j = 0; j <= 10; j++) asked.push(west + (size * i) / 10, south + (size * j) / 10);
+    }
+    const again = movedPositions(
+      operation,
+      undonePositions(operation, Float64Array.from(asked)),
+      false,
+    );
+    return Math.max(...asked.map((value, k) => Math.abs(again[k] - value)));
+  };
+
+  it('lands within the bounds its note gives', () => {
+    const rotation = (center: [number, number], degrees: number): TransformOperation => ({
+      kind: 'rotate',
+      center,
+      counterclockwiseDegrees: degrees,
+    });
+    expect(landing(rotation([139.15, 35.15], 20), 139, 35, 0.32)).toBeLessThan(1e-11);
+    expect(landing(rotation([1.5, 1.5], 90), 0, 0, 3)).toBeLessThan(3e-8);
+    // The frames drawn lie about where the move goes to
+    const north: TransformOperation = { kind: 'translate', from: [139, 10], to: [139, 35] };
+    expect(landing(north, 134, 30, 10)).toBeLessThan(3e-7);
+    expect(landing(north, 138.5, 34.5, 1)).toBeLessThan(1e-9);
+  });
+
+  it('writes a scaling back as the inverse does', () => {
+    const scaling: TransformOperation = {
+      kind: 'scale',
+      center: [139, 35],
+      eastFactor: 1.5,
+      northFactor: 0.8,
+      sizeFactor: 1.1,
+    };
+    const asked = Float64Array.of(139.2, 35.1, 138.7, 34.6);
+    expect(undonePositions(scaling, asked)).toEqual(inversePositions(scaling, asked, false));
   });
 });

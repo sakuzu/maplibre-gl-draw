@@ -137,7 +137,12 @@ const FEATURES = ['a', 'b', 'c', 'd', 'e'];
  * A sketch as the naive table keeps it, from the text of the declaration alone: the features it
  * names (for `{ layerIds }`, the features of the layers when it was first added with them), those
  * it leaves out, what it draws, and the features whose shape was written once it was marked. One
- * of each kind is applied to a feature (every sketch of vertices that places one of its vertices)
+ * of each kind is applied to a feature (every sketch of vertices that places one of its vertices).
+ * A sketch that moves features, when it is added, is stacked on the earlier sketches that move
+ * features and are being written that name a feature it names and have not written it (user
+ * decision 9): on a feature it moves, the moves of those of them that still move features, are
+ * still being written, name the feature and have not written it are applied under its move, in
+ * the order they were added
  */
 interface NaiveSketch {
   id: string;
@@ -151,6 +156,8 @@ interface NaiveSketch {
   places: Map<string, number>;
   marked: boolean;
   written: Set<string>;
+  /** The IDs of the earlier sketches it is stacked on, decided when it was added */
+  below: string[];
 }
 
 describe('the sketches against a naive table, for operations drawn at random', () => {
@@ -219,7 +226,27 @@ describe('the sketches against a naive table, for operations drawn at random', (
               places: new Map(),
               marked,
               written: new Set(),
+              below: [],
             };
+            // Added (not put again): stacked on the earlier sketches that move features, are being
+            // written, and have a feature it names not written yet
+            if (!before) {
+              const later = naive;
+              naive.below = table
+                .filter(
+                  (entry) =>
+                    entry.drawn.kind === 'transform' &&
+                    entry.marked &&
+                    [...entry.names].some(
+                      (f) =>
+                        !entry.except.has(f) &&
+                        !entry.written.has(f) &&
+                        later.names.has(f) &&
+                        !later.except.has(f),
+                    ),
+                )
+                .map((entry) => entry.id);
+            }
             sketches.put({
               id,
               edit: { kind, target, operation: move(x) },
@@ -243,6 +270,7 @@ describe('the sketches against a naive table, for operations drawn at random', (
               places,
               marked,
               written: new Set(),
+              below: [],
             };
             sketches.put({ id, edit: { kind, vertices }, isBeingWritten: marked });
           } else {
@@ -258,6 +286,7 @@ describe('the sketches against a naive table, for operations drawn at random', (
               places: new Map(),
               marked,
               written: new Set(),
+              below: [],
             };
             sketches.put({
               id,
@@ -271,9 +300,11 @@ describe('the sketches against a naive table, for operations drawn at random', (
               isBeingWritten: marked,
             });
           }
-          // Added again, a sketch keeps its place, and what was written while it stays marked
+          // Added again, a sketch keeps its place, what was written while it stays marked, and the
+          // sketches it is stacked on
           if (before) {
             if (marked && before.marked) naive.written = before.written;
+            naive.below = before.below;
             table[table.indexOf(before)] = naive;
           } else {
             table.push(naive);
@@ -282,6 +313,7 @@ describe('the sketches against a naive table, for operations drawn at random', (
           const at = table.findIndex((entry) => entry.id === id);
           expect(sketches.remove(id)).toBe(at >= 0);
           if (at >= 0) table.splice(at, 1);
+          for (const entry of table) entry.below = entry.below.filter((other) => other !== id);
         } else if (roll < 0.85) {
           // A write of the shapes of some features, after a sketch was marked
           const entry = table.find((sketch) => sketch.id === id);
@@ -343,6 +375,18 @@ describe('the sketches against a naive table, for operations drawn at random', (
               : { properties: { x: update.drawn.x } };
           }
           if (transform?.drawn.kind === 'transform') {
+            // The moves stacked under it, in the order they were added
+            const under = table.filter(
+              (entry) =>
+                transform.below.includes(entry.id) &&
+                entry.drawn.kind === 'transform' &&
+                entry.marked &&
+                names(entry) &&
+                !entry.written.has(featureId),
+            );
+            if (under.length > 0) {
+              expected.under = under.map((entry) => move((entry.drawn as { x: number }).x));
+            }
             expected.transform = move(transform.drawn.x);
           }
           const edit = sketches.drawnEditOf(featureId);

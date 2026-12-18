@@ -12,7 +12,9 @@
  *
  * - the coordinates of the chunk (`RG32F`, offsets from the origin of the chunk), by number
  * - the style of each row of the chunk (`RGBA32F`, one texel per row): the number of its
- *   resolved style, its created zoom and whether it has one
+ *   resolved style, its created zoom, whether it has one, and for a Circle the number of the
+ *   coordinate of its center plus 1 (the program of the rows moves its ring about the center,
+ *   `row-motion.ts`; one coordinate, 8 bytes, per Circle, in the chunks that hold one only)
  * - the values of the resolved styles of the layer (`RGBA32F`, four texels per style)
  * - the state of the rows of the group (`R16UI`, `row-state.ts`)
  *
@@ -329,6 +331,75 @@ export interface RowsLineMetrics {
   maxSegmentMeters: number;
   /** The longest segment of its lines on the Mercator plane (the world is 1 wide) */
   maxSegmentMercator: number;
+  /**
+   * What its dashed and dotted rows (lines, and outlines but those of the Circles) are cut with:
+   * what bounds how far their patterns slide while a set of motion moves them (absent while it
+   * holds none)
+   */
+  dashes?: RowsDashes;
+}
+
+/**
+ * What the dashed and dotted rows of a chunk are cut with: the longest of them, and the narrowest
+ * width each pattern is cut with (the pattern of a row grows with its width, `dash.ts`)
+ *
+ * @internal
+ */
+export interface RowsDashes {
+  /** The length of the longest, in CSS px at zoom 0 (the length its pattern is cut along) */
+  length: number;
+  /**
+   * The narrowest width of the rows of each pattern, dashed then dotted: of those whose width is
+   * fixed (CSS px), then of those whose width follows the zoom from their created zoom (CSS px at
+   * zoom 0); Infinity for none
+   */
+  readonly widths: Float64Array;
+}
+
+/** What the dashed rows of a chunk are cut with, made empty when it holds none yet */
+function dashesOf(lines: RowsLineMetrics): RowsDashes {
+  lines.dashes ??= { length: 0, widths: new Float64Array(4).fill(Number.POSITIVE_INFINITY) };
+  return lines.dashes;
+}
+
+/**
+ * Notes a dashed or dotted row packed in a chunk (`RowsLineMetrics.dashes`)
+ *
+ * @param length The length its pattern is cut along (CSS px at zoom 0)
+ * @param width Its width (CSS px; at its created zoom when it has one)
+ * @param createdZoom The zoom its width follows from (undefined for a width fixed)
+ * @internal
+ */
+export function noteDashedRow(
+  lines: RowsLineMetrics,
+  length: number,
+  width: number,
+  createdZoom: number | undefined,
+  lineStyle: 'solid' | 'dashed' | 'dotted',
+): void {
+  if (lineStyle === 'solid') return;
+  const dashes = dashesOf(lines);
+  dashes.length = Math.max(dashes.length, length);
+  const at = (lineStyle === 'dashed' ? 0 : 2) + (createdZoom === undefined ? 0 : 1);
+  const w = createdZoom === undefined ? width : width * 2 ** -createdZoom;
+  dashes.widths[at] = Math.min(dashes.widths[at] as number, w);
+}
+
+/**
+ * Widens what the lines of a chunk hold by those of rows written into it in place
+ *
+ * @internal
+ */
+export function widenLineMetrics(lines: RowsLineMetrics, by: RowsLineMetrics): void {
+  lines.maxSegmentMeters = Math.max(lines.maxSegmentMeters, by.maxSegmentMeters);
+  lines.maxSegmentMercator = Math.max(lines.maxSegmentMercator, by.maxSegmentMercator);
+  const from = by.dashes;
+  if (!from) return;
+  const into = dashesOf(lines);
+  into.length = Math.max(into.length, from.length);
+  for (let at = 0; at < 4; at++) {
+    into.widths[at] = Math.min(into.widths[at] as number, from.widths[at] as number);
+  }
 }
 
 /**
@@ -361,6 +432,13 @@ export interface RowsChunkLayout {
   readonly palette: RowsPalette;
   /** What the stations of its segments are decided from (a row written in place widens it) */
   readonly lines: RowsLineMetrics;
+  /**
+   * The center of the Circle of each row, as the fourth number of the style of the row holds it:
+   * the number of its coordinate plus 1 (0 for a row without one); null while no row of the chunk
+   * has one (undefined in the arrays packed: their styles hold them). Kept so that a write of the
+   * style of a row alone keeps it
+   */
+  centers?: Float32Array | null;
 }
 
 /**

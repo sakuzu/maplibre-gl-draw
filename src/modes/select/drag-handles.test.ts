@@ -533,7 +533,7 @@ const KINDS: {
   },
   {
     name: 'a rotation',
-    kind: 'handle',
+    kind: 'feature',
     start: () => grab({ type: 'rotate' }, [20, 15], ['ln', 'sq']),
     move: (step) => handler.updateDrag(dragEvent(20 + step, 15, [20, 15])),
     release: () => handler.endDrag(context),
@@ -541,7 +541,7 @@ const KINDS: {
   },
   {
     name: 'a resize',
-    kind: 'handle',
+    kind: 'feature',
     start: () => grab({ type: 'resize', handle: 'resize-se' }, [40, -1], ['ln', 'sq']),
     move: (step) => handler.updateDrag(dragEvent(40 + step, -1 - step, [40, -1])),
     release: () => handler.endDrag(context),

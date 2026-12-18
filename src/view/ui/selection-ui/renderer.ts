@@ -4,9 +4,15 @@
 /**
  * SelectionUIRenderer
  *
- * Draws the visual feedback of the selection state (the BoundingBox + the OBB while rotating).
- * The BoundingBox computation logic itself is separated into ./bounding-box.ts, and this
+ * Draws the visual feedback of the selection state (the BoundingBox of each feature and of all of
+ * them). The BoundingBox computation logic itself is separated into ./bounding-box.ts, and this
  * file concentrates on orchestrating the rendering and the application of the margin.
+ *
+ * The boxes are read from the boxes of the frames of the frame (`FrameBoxes`) when they are given:
+ * the box of a feature a `transform` sketch moves is the box the document holds it in with its
+ * corners and its center moved (`sketch/frame-boxes.ts`), a quad that leans as the feature turns,
+ * and the box of all of them that box moved when one move moves every one of them. Without them,
+ * the boxes are those of the features given.
  */
 
 import type { ProjectionData } from 'maplibre-gl';
@@ -17,18 +23,14 @@ import {
   type ScreenPoint,
 } from '../../../shared/math/index.js';
 import type { StrokeStyle } from '../../../shared/types/style.js';
-import type { Coordinate, DragState, Feature } from '../../../store/types.js';
+import type { Coordinate, Feature } from '../../../store/types.js';
 import type { AnchoredOutlineRenderer } from '../../renderers/anchored-outline.js';
 import type { StrokeRenderer } from '../../renderers/stroke.js';
+import type { FrameBoxes } from '../../sketch/frame-boxes.js';
 import { anchorElevationMeters, isAnchorActive, projectAnchorAt } from '../../terrain/anchor.js';
 import { TerrainContext } from '../../terrain/context.js';
 import { anchorGhostOpacity } from '../../terrain/occlusion.js';
-import {
-  computeBoundingBox,
-  computeCombinedBoundingBox,
-  hasZeroArea,
-  rotateBoundingBox,
-} from './bounding-box.js';
+import { computeBoundingBox, computeCombinedBoundingBox, hasZeroArea } from './bounding-box.js';
 import type { SelectionExtensionRegistry } from './extension-registry.js';
 import type { BoundingBoxCoords, FramePoint } from './types.js';
 
@@ -70,6 +72,25 @@ export class SelectionUIRenderer {
     this.#terrain = terrain;
   }
 
+  /** The selection extension points of the draw instance this renderer belongs to */
+  get extensions(): SelectionExtensionRegistry {
+    return this.#extensions;
+  }
+
+  /**
+   * The boxes of the features themselves, as they are given: what the frames are drawn from when
+   * no boxes of the frame are given
+   */
+  #ownBoxes(): FrameBoxes {
+    return {
+      movedOf: () => null,
+      movedAlone: () => false,
+      boxOf: (feature) => computeBoundingBox(feature, this.#extensions),
+      wholeOf: (features) => computeCombinedBoundingBox([...features], this.#extensions),
+      wholeTurns: () => false,
+    };
+  }
+
   /** Compute the BoundingBox of a feature (also usable from outside) */
   computeFeatureBoundingBox(feature: Feature): BoundingBoxCoords | null {
     return computeBoundingBox(feature, this.#extensions);
@@ -93,75 +114,58 @@ export class SelectionUIRenderer {
   }
 
   /**
-   * Draw the UI of the selected features
+   * Draw the UI of the selected features, from the boxes of their frames in this frame (those of
+   * the features given when omitted)
    */
-  draw(features: Feature[], zoom: number, dragState?: DragState | null): void {
+  draw(features: Feature[], zoom: number, frames: FrameBoxes = this.#ownBoxes()): void {
     if (features.length === 0) return;
-
-    // While rotating, the rotated BoundingBox is drawn
-    if (dragState?.operation === 'rotate' && dragState.rotateInfo) {
-      this.#drawRotatingBoundingBox(features, zoom, dragState);
-      return;
-    }
 
     // A single selection
     if (features.length === 1) {
       const feature = features[0];
-      const bbox = computeBoundingBox(feature, this.#extensions);
+      const bbox = frames.boxOf(feature);
       if (bbox && hasZeroArea(bbox)) {
         this.#drawPointBoundingBox(feature, bbox.center, zoom);
       } else {
-        this.#drawBoundingBoxWithMargin([feature], zoom);
+        this.#drawBoundingBoxWithMargin(frames.wholeOf(features), zoom);
       }
       return;
     }
 
     // A multi-selection: the individual bboxes + the combined bbox
-    for (const feature of features) this.#drawMemberBoundingBox(feature, zoom);
-    this.#drawBoundingBoxWithMargin(features, zoom);
+    for (const feature of features) this.#drawMemberBoundingBox(feature, zoom, frames);
+    this.#drawBoundingBoxWithMargin(frames.wholeOf(features), zoom);
   }
 
   /**
    * Draw the UI of a selection of many features whose rows are framed on the GPU: the frame of
    * each feature given (the ones framed from their features), as for a selection of several, and
    * the frame of every feature selected, from the box of all of them (`bbox`, as
-   * computeCombinedBoundingBox gives it; no such frame when it is null)
-   *
-   * While rotating, the features given and the box of all of them are turned as for several.
+   * computeCombinedBoundingBox gives it, its corners moved while a sketch moves them; no such
+   * frame when it is null). The features given are framed from the boxes of their frames in this
+   * frame (those of the features when omitted), as for several.
    */
   drawMany(
     features: readonly Feature[],
     bbox: BoundingBoxCoords | null,
     zoom: number,
-    dragState?: DragState | null,
+    frames: FrameBoxes = this.#ownBoxes(),
   ): void {
-    const rotateInfo = dragState?.operation === 'rotate' ? dragState.rotateInfo : undefined;
-    if (rotateInfo) {
-      const { initialBbox, initialFeatureBboxes, currentAngle } = rotateInfo;
-      for (const feature of features) {
-        const initial = initialFeatureBboxes?.get(feature.id);
-        if (!initial) continue;
-        const rotated = rotateBoundingBox(initial, currentAngle, initialBbox.center);
-        this.#strokeBoundingBox(this.#applyMargin(rotated, zoom), zoom);
-      }
-      if (!bbox) return;
-      const rotated = rotateBoundingBox(initialBbox, currentAngle);
-      this.#strokeBoundingBox(this.#applyMargin(rotated, zoom), zoom);
-      return;
-    }
-    for (const feature of features) this.#drawMemberBoundingBox(feature, zoom);
+    for (const feature of features) this.#drawMemberBoundingBox(feature, zoom, frames);
     if (bbox) this.#strokeBoundingBox(this.#applyMargin(bbox, zoom), zoom);
   }
 
   /**
    * Draw the frames of features of the sets framed in a color, one at a time: the frame of each
    * feature as for a selection of several (the frame of a point for a feature of no extent, else
-   * its box), in the color given with it, solid, with the width and the margin given (CSS px)
+   * its box, from the boxes of the frames of the frame when given), in the color given with it,
+   * solid, with the width and the margin given (CSS px)
    */
   drawSetFrames(
     entries: readonly { readonly feature: Feature; readonly color: readonly number[] }[],
     style: { readonly width: number; readonly margin: number },
     zoom: number,
+    frames: FrameBoxes = this.#ownBoxes(),
   ): void {
     for (const { feature, color } of entries) {
       const stroke: StrokeStyle = {
@@ -170,7 +174,7 @@ export class SelectionUIRenderer {
         opacity: 1,
         lineStyle: 'solid',
       };
-      const bbox = computeBoundingBox(feature, this.#extensions);
+      const bbox = frames.boxOf(feature);
       if (!bbox) continue;
       if (hasZeroArea(bbox)) {
         this.#drawPointBoundingBox(feature, bbox.center, zoom, style.margin, stroke);
@@ -182,20 +186,24 @@ export class SelectionUIRenderer {
 
   /**
    * Draw the box of a set framed in a color: a box `[west, south, east, north]` with the margin
-   * given (CSS px), in the color given, with the width and the dashes given, and no handle
+   * given (CSS px), in the color given, with the width and the dashes given, and no handle; or, with
+   * `corners` (top left, top right, bottom right, bottom left, one pair after the other), the quad
+   * of those corners in its place
    */
   drawSetBox(
     box: readonly [number, number, number, number],
     color: readonly number[],
     style: { readonly width: number; readonly margin: number; readonly dash: readonly number[] },
     zoom: number,
+    corners?: ArrayLike<number> | null,
   ): void {
     const [west, south, east, north] = box;
+    const at = corners ?? [west, north, east, north, east, south, west, south];
     const bbox: BoundingBoxCoords = {
-      topLeft: [west, north],
-      topRight: [east, north],
-      bottomRight: [east, south],
-      bottomLeft: [west, south],
+      topLeft: [at[0], at[1]],
+      topRight: [at[2], at[3]],
+      bottomRight: [at[4], at[5]],
+      bottomLeft: [at[6], at[7]],
       center: [(west + east) / 2, (south + north) / 2],
     };
     const stroke: StrokeStyle = {
@@ -217,55 +225,14 @@ export class SelectionUIRenderer {
    * Draw the frame of one feature of a selection of several: the frame of a point for a feature
    * of no extent, else its box with the margin
    */
-  #drawMemberBoundingBox(feature: Feature, zoom: number): void {
-    const bbox = computeBoundingBox(feature, this.#extensions);
-    if (bbox && hasZeroArea(bbox)) {
+  #drawMemberBoundingBox(feature: Feature, zoom: number, frames: FrameBoxes): void {
+    const bbox = frames.boxOf(feature);
+    if (!bbox) return;
+    if (hasZeroArea(bbox)) {
       this.#drawPointBoundingBox(feature, bbox.center, zoom);
     } else {
-      this.#drawIndividualBoundingBox(feature, zoom);
+      this.#strokeBoundingBox(this.#applyMargin(bbox, zoom), zoom);
     }
-  }
-
-  /**
-   * Draw the BoundingBox while rotating
-   *
-   * Rotates the AABB from when the rotation started by the current rotation angle and draws it.
-   * In a multi-selection the individual feature bboxes are also rotated about the center
-   * of the combined bbox.
-   */
-  #drawRotatingBoundingBox(features: Feature[], zoom: number, dragState: DragState): void {
-    // When dragState.operation === 'rotate', rotateInfo always exists
-    const rotateInfo = dragState.rotateInfo;
-    if (!rotateInfo) return;
-    const { initialBbox, initialFeatureBboxes, currentAngle } = rotateInfo;
-    const rotationCenter = initialBbox.center;
-
-    if (features.length > 1 && initialFeatureBboxes) {
-      for (const feature of features) {
-        const featureInitialBbox = initialFeatureBboxes.get(feature.id);
-        if (!featureInitialBbox) continue;
-        const rotatedFeatureBbox = rotateBoundingBox(
-          featureInitialBbox,
-          currentAngle,
-          rotationCenter,
-        );
-        const marginedBbox = this.#applyMargin(rotatedFeatureBbox, zoom);
-        this.#strokeBoundingBox(marginedBbox, zoom);
-      }
-    }
-
-    const rotatedBbox = rotateBoundingBox(initialBbox, currentAngle);
-    const marginedBbox = this.#applyMargin(rotatedBbox, zoom);
-    this.#strokeBoundingBox(marginedBbox, zoom);
-  }
-
-  /**
-   * Draw the BoundingBox of an individual feature (for a multi-selection)
-   */
-  #drawIndividualBoundingBox(feature: Feature, zoom: number): void {
-    const bbox = computeBoundingBox(feature, this.#extensions);
-    if (!bbox) return;
-    this.#strokeBoundingBox(this.#applyMargin(bbox, zoom), zoom);
   }
 
   /**
@@ -277,8 +244,7 @@ export class SelectionUIRenderer {
    * the handles), so its corners are the corner handles on every map. It is drawn on the map like
    * any frame with an area, so the far side of the globe clips it as it clips the features.
    */
-  #drawBoundingBoxWithMargin(features: Feature[], zoom: number): void {
-    const bbox = computeCombinedBoundingBox(features, this.#extensions);
+  #drawBoundingBoxWithMargin(bbox: BoundingBoxCoords | null, zoom: number): void {
     if (!bbox) return;
     this.#strokeBoundingBox(this.#applyMargin(bbox, zoom), zoom);
   }

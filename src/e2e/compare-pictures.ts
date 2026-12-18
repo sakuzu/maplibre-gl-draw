@@ -99,6 +99,45 @@ export function shareOver(d: Difference, levels: number): number {
   return d.drawn === 0 ? 1 : over / d.drawn;
 }
 
+/**
+ * The pixels of either picture whose color is not within the colors the other takes at most 1
+ * pixel away (each channel between the least and the most of the 3 by 3 pixels around, within 1
+ * level): a picture whose shapes lie less than a pixel from those of the other. An edge moved
+ * by a fraction of a pixel (a position worked out in Float32 on the GPU against one written in
+ * Float64) changes the coverage of its smoothed pixels by more than a level, but keeps it between
+ * those of its neighbours
+ */
+export function unmatchedBetweenNeighbours(a: Picture, b: Picture): number {
+  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
+  const { width, height } = a;
+  let unmatched = 0;
+  for (const [p, q] of [
+    [a.pixels, b.pixels],
+    [b.pixels, a.pixels],
+  ]) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        let within = true;
+        for (let c = 0; c < 4 && within; c++) {
+          let least = 255;
+          let most = 0;
+          for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++) {
+            for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+              const value = q[(ny * width + nx) * 4 + c];
+              least = Math.min(least, value);
+              most = Math.max(most, value);
+            }
+          }
+          within = p[i + c] >= least - 1 && p[i + c] <= most + 1;
+        }
+        if (!within) unmatched++;
+      }
+    }
+  }
+  return unmatched;
+}
+
 /** The name of the file of a scene: the name of the scene with `/` written as `~` */
 export function fileNameOf(scene: string): string {
   if (!/^[a-z0-9/-]+$/.test(scene)) throw new Error(`a scene is named in [a-z0-9/-]: ${scene}`);

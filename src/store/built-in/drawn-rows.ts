@@ -728,3 +728,22 @@ export function drawnRowsOf(tables: unknown): DrawnRows | undefined {
   if (typeof tables !== 'object' || tables === null) return undefined;
   return (tables as { [DRAWN_ROWS]?: DrawnRows })[DRAWN_ROWS];
 }
+
+/**
+ * The number of positions the rows of references hold in the tables of a Store, counted until past
+ * `most` (0 for tables that are not those of a built-in Store)
+ *
+ * @internal
+ */
+export function positionsOfRows(tables: unknown, refs: Int32Array, most: number): number {
+  const reader = drawnRowsOf(tables);
+  let positions = 0;
+  for (let k = 0; reader && k < refs.length && positions <= most; k++) {
+    const place = reader.placeOf(refs[k]);
+    const geometry = place && reader.geometryOf(place.group, place.row);
+    if (!geometry) continue;
+    const { reader: form, at } = geometry;
+    positions += form.depth === 0 ? 1 : form.vertexStart(at + 1) - form.vertexStart(at);
+  }
+  return positions;
+}

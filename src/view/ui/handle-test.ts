@@ -17,6 +17,7 @@ import type { CoordinateTransform } from '../../shared/math/index.js';
 import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { nearestLongitude } from '../../shared/math/longitude.js';
 import type { Coordinate, Feature, VertexRef } from '../../store/types.js';
+import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import type {
   AuxiliaryHandleCandidate,
   AuxiliaryHandleContext,
@@ -40,6 +41,7 @@ import {
   computeBoundingBox,
   computeCombinedBoundingBox,
   hasZeroArea,
+  isLevelBox,
 } from './selection-ui/index.js';
 
 /**
@@ -487,6 +489,11 @@ export function hitTestGlobalAuxiliaryHandles(
  * @param noVertices Whether the vertex and midpoint handles of the feature selected are left
  *   out (another sketch gives it a geometry: its vertices are named on the geometry the document
  *   holds, and none of its handles is drawn), so that the point is tested as where no handle is
+ * @param frames The boxes the frames and the handles are drawn from (`DrawnShapes.frameBoxes`):
+ *   the rotate and resize handles are tested where they are drawn, on the box of a feature a
+ *   `transform` sketch moves made from the box the document holds it in, moved (from the boxes of
+ *   the features given when omitted); the resize handles are not, as they are not drawn, while a
+ *   sketch turns that box (`FrameBoxes.wholeTurns`: it leans until the move is written)
  *
  * @internal
  */
@@ -500,6 +507,7 @@ export function hitTestHandles(
   getAdditionalResizeHandles?: (marginedBbox: BoundingBoxCoords) => HandleInfo[],
   getAuxiliaryHandles?: AuxiliaryHandlesCallback,
   noVertices = false,
+  frames?: Pick<FrameBoxes, 'boxOf' | 'wholeOf' | 'wholeTurns'>,
 ): HandleHitResult | null {
   if (features.length === 0) {
     return null;
@@ -512,8 +520,10 @@ export function hitTestHandles(
     return null;
   }
 
-  // Compute the bbox without the margin (for computing the handle positions)
-  const rawBbox = computeCombinedBoundingBox(features, scope.extensions);
+  // Compute the bbox without the margin (for computing the handle positions), as the frame is drawn
+  const rawBbox = frames
+    ? frames.wholeOf(features)
+    : computeCombinedBoundingBox(features, scope.extensions);
   if (!rawBbox) {
     return null;
   }
@@ -534,7 +544,7 @@ export function hitTestHandles(
   // When only single-coordinate features (Point and the like) are selected, one or several, the
   // rotate and resize handles are not drawn, and are not tested
   const isPointOnly = !features.some((feature) => {
-    const bbox = computeBoundingBox(feature, scope.extensions);
+    const bbox = frames ? frames.boxOf(feature) : computeBoundingBox(feature, scope.extensions);
     return bbox !== null && !hasZeroArea(bbox);
   });
   // A Circle has no rotate handle; it has a radius handle instead
@@ -551,13 +561,10 @@ export function hitTestHandles(
       if (rotateHit) return rotateHit;
     }
 
-    // 2. Resize handles (including the additional handles)
-    const resizeHit = hitTestResizeHandles(
-      marginedBbox,
-      config,
-      params,
-      getAdditionalResizeHandles,
-    );
+    // 2. Resize handles (including the additional handles), but on a box a sketch turns
+    const resizeHit = frames?.wholeTurns(features)
+      ? null
+      : hitTestResizeHandles(marginedBbox, config, params, getAdditionalResizeHandles);
     if (resizeHit) return resizeHit;
   }
 
@@ -607,7 +614,8 @@ export function hitTestHandles(
 /**
  * Hit test against the handles of a selection of many features, from the box of all of them (what
  * their frame is drawn with, `ManySelection`): the rotate handle and the resize handles when one of
- * them has an area (they are drawn only then), then the inside of the frame (move)
+ * them has an area (they are drawn only then; the resize handles not while the box leans, turned
+ * by a sketch of a set until it is written), then the inside of the frame (move)
  *
  * The other handles belong to a single feature, so a selection of several has none of them.
  *
@@ -636,7 +644,7 @@ export function hitTestManyHandles(
   if (many.hasArea) {
     const hit =
       hitTestRotateHandle(marginedBbox, config, zoom, params) ??
-      hitTestResizeHandles(marginedBbox, config, params);
+      (isLevelBox(bbox) ? hitTestResizeHandles(marginedBbox, config, params) : null);
     if (hit) return hit;
   }
   const { lng, lat } = params.transform.unproject(screenPoint);

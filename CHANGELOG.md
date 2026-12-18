@@ -71,7 +71,22 @@ features, groups, files and layers without writing it.
   the map nor `snap.changed`. Once the plugin is removed or the mode is
   left, `hitTest` returns null and `snap` the position of the point.
 
+- `draw.drag.remove(target, { write: true })` writes the features or the
+  vertices taken out of the drag where the drag shows them first, as an
+  operation of their own, so that the moves made of them so far are kept.
+  A sketch of the select mode marked as being written draws them there
+  until the write arrives, and a sketch added over them moves them from
+  there. When they are all the drag changes, the drag ends as when it is
+  let go of: written as its operation, `drag.ended` not cancelled, then
+  `drag.written`.
+
 ### Changed in 2.3.0
+
+- The drags of the select mode that rotate or resize the selection are
+  told with `kind: 'feature'` instead of `'handle'`, as a move is: they
+  move the features by an operation alike. `handle` names the handles
+  that give a patch (the radius of a circle, the handles of a feature type
+  or of a handle provider).
 
 - Reading the box of a layer or a group (`features.getBBox`) is faster
   for many features: the rows are read a batch at a time instead of one at

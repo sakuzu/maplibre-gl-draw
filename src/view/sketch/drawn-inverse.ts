@@ -137,6 +137,38 @@ export function movedFeatures(
 }
 
 /**
+ * Whether operations applied one after the other turn what they move: whether one of them is a
+ * rotation. Under moves and scalings alone the frame of an area or a line is the level box around
+ * the vertices of its hull that can be extreme, or around the simplified outline of a large shape,
+ * moved (`simplified-outline.ts`), as the box written after them is level; the corners of its box
+ * moved by the built-in computation lean and bend a little on the globe, and swing outward from a
+ * shape with no position at those corners
+ *
+ * @internal
+ */
+export function operationsTurn(operations: Iterable<TransformOperation>): boolean {
+  for (const operation of operations) if (operation.kind === 'rotate') return true;
+  return false;
+}
+
+/**
+ * The number of operations, applied one after the other, up to their last scaling and with it (0
+ * for none). A scaling moves a feature that keeps its shape by `sizeFactor` and the others by the
+ * factors along the axes, so a box moved through it does not hold them all; the box of several
+ * features turned with a scaling is taken around their frames moved up to there (a level box, so
+ * that it holds every frame), and moved by the rest. Under operations that end with a scaling, the
+ * box is level, though the frames lean by a rotation under it
+ *
+ * @internal
+ */
+export function scaledThrough(operations: readonly TransformOperation[]): number {
+  for (let i = operations.length - 1; i >= 0; i--) {
+    if (operations[i].kind === 'scale') return i + 1;
+  }
+  return 0;
+}
+
+/**
  * Positions moved by an operation with the built-in computation, as the positions of one feature
  *
  * @param positions - Longitudes and latitudes, one pair after the other
@@ -247,6 +279,29 @@ export function inversePositions(
   uniform: boolean,
 ): Float64Array {
   return inverseOf(operation, positions, uniform).positions;
+}
+
+/**
+ * The positions a move or a rotation moves to the positions given, as the positions of a feature
+ * that does not keep its shape, by its opposite operation alone, without the corrections of
+ * `inversePositions`: one computation, no step read about each position. The opposite turns the
+ * earth-centred positions back by the transpose of the matrix that turned them, so what is left is
+ * only the height dropped at height 0 between the two, which grows with the size of the positions,
+ * not with the length of the operation: below 1e-11 degrees for a rotation of 20 degrees over a
+ * third of a degree, 3e-8 for 90 degrees over 3 degrees, and, about where a move of 25 degrees
+ * north goes to, 3e-7 over 10 degrees and 1e-9 over 1 degree, far below the bend of the straight
+ * sides of a box moved by them.
+ * A scaling, which the opposite does not take back so, is written back by `inversePositions`
+ *
+ * @param positions - Longitudes and latitudes, one pair after the other
+ * @internal
+ */
+export function undonePositions(
+  operation: TransformOperation,
+  positions: Float64Array,
+): Float64Array {
+  if (operation.kind === 'scale') return inversePositions(operation, positions, false);
+  return movedPositions(oppositeOf(operation), positions, false);
 }
 
 /**

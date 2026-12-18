@@ -16,8 +16,9 @@
  * - A rotation turns about the center of the box by the angle the pointer turned about it; a
  *   selection of a single feature of a `Point` geometry with a field of rotation turns about its
  *   position (a selection with a locked feature has more than one, and turns about the center of
- *   the box, which holds the locked ones too). The frame of the selection is drawn from the box it
- *   started with, turned by that angle.
+ *   the box, which holds the locked ones too). The frames of the selection are drawn from the boxes
+ *   the document holds the features in, moved by the rotation of the sketch with the built-in
+ *   computation (`view/sketch/frame-boxes.ts`), as the features are.
  */
 
 import type { EditCounts } from '../../../api/features.js';
@@ -29,15 +30,8 @@ import type {
 } from '../../../operations/bulk-transform.js';
 import type { HandleType } from '../../../shared/config/constants.js';
 import { toPlane } from '../../../shared/math/mercator-plane.js';
-import type {
-  Coordinate,
-  DragState,
-  RotateInfo,
-  TransformOperation,
-} from '../../../shared/types/model.js';
-import type { Feature } from '../../../store/types.js';
+import type { Coordinate, DragState, TransformOperation } from '../../../shared/types/model.js';
 import type { BoundingBoxCoords } from '../../../view/ui/selection-ui/index.js';
-import { computeBoundingBox } from '../../../view/ui/selection-ui/index.js';
 import type { EngineModeContext } from '../../handler.js';
 import type { DragScope, TransformDrag } from './operation.js';
 import { dragStartLngLat } from './operation.js';
@@ -214,6 +208,9 @@ function angleOf(center: [number, number], point: LngLat): number {
   return Math.atan2(py - center[1], px - center[0]);
 }
 
+/** The drag state of a rotation */
+const ROTATE_STATE: DragState = Object.freeze({ operation: 'rotate' });
+
 /** @internal */
 export class RotateDrag implements TransformDrag {
   readonly type = 'rotate' as const;
@@ -224,12 +221,10 @@ export class RotateDrag implements TransformDrag {
 
   /**
    * @param center - The center it turns about
-   * @param frame - The boxes its frame is drawn from, turned by the angle shown
    */
   constructor(
     private readonly center: Coordinate,
     start: LngLat,
-    private readonly frame: RotateInfo,
   ) {
     this.#plane = toPlane(center);
     this.#startAngle = angleOf(this.#plane, start);
@@ -248,16 +243,8 @@ export class RotateDrag implements TransformDrag {
     };
   }
 
-  /**
-   * The frame of the selection is drawn from the box it started with, turned by the angle of the
-   * rotation shown (the drag state holds it in radians)
-   */
-  stateOf(operation: TransformOperation | null): DragState {
-    const degrees = operation?.kind === 'rotate' ? operation.counterclockwiseDegrees : 0;
-    return {
-      operation: 'rotate',
-      rotateInfo: { ...this.frame, currentAngle: (degrees * Math.PI) / 180 },
-    };
+  stateOf(): DragState {
+    return ROTATE_STATE;
   }
 
   write(
@@ -271,45 +258,17 @@ export class RotateDrag implements TransformDrag {
 }
 
 /**
- * Start a rotate drag of the selection given from the rotation handle, with the boxes its frame
- * is drawn from
+ * Start a rotate drag of the selection given from the rotation handle
  *
  * @param onlyId - The feature of the selection, when it has one feature only
- * @param features - The features of the selection it moves (their frames turn while it goes on)
  * @param transforms - What tells the center a single feature turns about
  */
 export function startRotateDrag(
   event: DragNormalizedEvent,
   bbox: BoundingBoxCoords,
   onlyId: string | undefined,
-  features: readonly Feature[],
   transforms: TransformStarter,
-  scope: DragScope,
 ): RotateDrag {
   const center = (onlyId !== undefined && transforms.rotationCenterOf(onlyId)) || bbox.center;
-
-  // On a multiple selection, also save the initialBbox of each feature
-  let initialFeatureBboxes: Map<string, BoundingBoxCoords> | undefined;
-  if (features.length > 1) {
-    initialFeatureBboxes = new Map();
-    for (const feature of features) {
-      const featureBbox = computeBoundingBox(feature, scope?.extensions);
-      if (featureBbox) {
-        initialFeatureBboxes.set(feature.id, featureBbox);
-      }
-    }
-  }
-
-  // The bbox at the start of the rotation (for drawing the bbox during the rotation)
-  return new RotateDrag([center[0], center[1]], dragStartLngLat(event), {
-    initialBbox: {
-      topLeft: bbox.topLeft,
-      topRight: bbox.topRight,
-      bottomRight: bbox.bottomRight,
-      bottomLeft: bbox.bottomLeft,
-      center: bbox.center,
-    },
-    initialFeatureBboxes,
-    currentAngle: 0,
-  });
+  return new RotateDrag([center[0], center[1]], dragStartLngLat(event));
 }

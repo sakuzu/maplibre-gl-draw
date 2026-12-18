@@ -3,9 +3,9 @@
 
 /**
  * A drag of the selection drawn from the rows, on the GL that counts its calls: while it goes
- * on, nothing is written to the Store and the rows it moves are written into the chunks that draw
- * them in place, with the positions the write gives them when it is let go of; once the write
- * has arrived, the chunks hold the same positions
+ * on, nothing is written to the Store, the chunks keep the positions the document holds (the
+ * shader moves the rows of the set of the drag), and the features are drawn and hit where the drag
+ * draws them; once the write has arrived, they are drawn and hit there still
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -124,9 +124,42 @@ function instanceWithShapes(): { instance: Instance; square: Feature; point: Fea
   return { instance, square, point };
 }
 
+/** The positions of a feature, one number after the other */
+function renderedCoordsOf(feature: Feature): number[] {
+  const geometry = feature.geometry as { type: string; coordinates: unknown };
+  return (geometry.type === 'Point' ? [geometry.coordinates] : (geometry.coordinates as unknown[]))
+    .flat(2)
+    .map(Number);
+}
+
+/** The positions of a feature as it is drawn (`draw.rendered`) */
+function renderedCoords(instance: Instance, id: string): number[] {
+  const rendered = instance.draw.rendered.get(id);
+  if (!rendered) throw new Error('the feature is not drawn');
+  return renderedCoordsOf(rendered as Feature);
+}
+
+/** Expects positions to be others moved by an offset (on the sphere: within 1e-3 degree) */
+function expectMoved(moved: number[], from: number[], by: [number, number]): void {
+  expect(moved.length).toBe(from.length);
+  for (let i = 0; i < moved.length; i++) {
+    expect(Math.abs(moved[i] - from[i] - by[i % 2])).toBeLessThan(1e-3);
+  }
+}
+
+/** The feature hit at a position (undefined for none) */
+function hitAt(instance: Instance, at: [number, number]): string | undefined {
+  const { engine } = instance;
+  const point = engine.map.project(at);
+  const hit = engine.context.hitTestService.hitTest({ x: point.x, y: point.y }, (p) =>
+    engine.map.unproject([p.x, p.y]),
+  );
+  return hit?.feature.id;
+}
+
 describe('a drag of the selection drawn from the rows', () => {
   for (const which of ['square', 'point'] as const) {
-    it(`writes the ${which} it moves into its chunk in place, as the write lands it`, async () => {
+    it(`draws the ${which} it moves where the drag draws it, and there once the write lands it`, async () => {
       const mirrors = watchCoords();
       const shapes = instanceWithShapes();
       const { instance } = shapes;
@@ -139,7 +172,6 @@ describe('a drag of the selection drawn from the rows', () => {
       const to: [number, number] = [at[0] + 0.25, at[1] + 0.15];
       const stats = rendererOf(instance).stats;
       const built = stats.chunksBuilt;
-      const writtenInPlace = stats.rowsWrittenInPlace;
       const writes = instance.storeWork.featuresWritten;
 
       const drag = createSyntheticDrag(instance.engine);
@@ -148,22 +180,28 @@ describe('a drag of the selection drawn from the rows', () => {
       settle(instance);
       drag.move(to);
       settle(instance);
-      const during = drawnCoords(instance, mirrors);
+      const during = renderedCoords(instance, feature.id);
 
-      // Nothing is written while it goes on; the chunk is written in place, not built again
+      // Nothing is written while it goes on, and no chunk is built again: the shape as drawn
+      // moves, where it is hit (the rows keep the shape the document holds, the shader moves them)
       expect(instance.storeWork.featuresWritten).toBe(writes);
       expect(stats.chunksBuilt).toBe(built);
-      expect(stats.rowsWrittenInPlace).toBeGreaterThan(writtenInPlace);
-      expect(during).not.toEqual(before);
+      expect(drawnCoords(instance, mirrors)).toEqual(before);
+      expectMoved(during, renderedCoordsOf(feature), [to[0] - at[0], to[1] - at[1]]);
+      expect(hitAt(instance, to)).toBe(feature.id);
 
       drag.end(to);
       await instance.draw.waitForWrites();
       await new Promise((resolve) => setTimeout(resolve, 0));
       settle(instance);
 
+      // Written: drawn where the drag drew it, the chunk holding the shape written
       expect(instance.storeWork.featuresWritten).toBe(writes + 1);
-      expect(drawnCoords(instance, mirrors)).toEqual(during);
       expect(instance.draw.features.get(feature.id)?.geometry).not.toEqual(feature.geometry);
+      const after = renderedCoords(instance, feature.id);
+      for (let i = 0; i < after.length; i++) expect(after[i]).toBeCloseTo(during[i], 9);
+      expect(hitAt(instance, to)).toBe(feature.id);
+      expect(drawnCoords(instance, mirrors)).not.toEqual(before);
     });
   }
 
@@ -249,7 +287,9 @@ describe('a drag of the selection drawn from the rows', () => {
     settle(instance);
 
     const after = frameOf();
-    for (let k = 0; k < 4; k++) expect(after[k]).toBeCloseTo(during[k], 9);
+    // During the drag the corners of the box of the document moved, after the write the box of
+    // the points written: they differ by less than a pixel
+    for (let k = 0; k < 4; k++) expect(Math.abs(after[k] - during[k])).toBeLessThan(1e-5);
   });
 
   it('draws the features as the document holds them again when it is given up', () => {
@@ -259,17 +299,22 @@ describe('a drag of the selection drawn from the rows', () => {
     instance.draw.selection.set('feature', [square.id]);
     settle(instance);
     const before = drawnCoords(instance, mirrors);
+    const held = renderedCoords(instance, square.id);
     const writes = instance.storeWork.featuresWritten;
 
     const drag = createSyntheticDrag(instance.engine);
     drag.start([0.2, 0.2]);
     drag.move([0.4, 0.3]);
     settle(instance);
-    expect(drawnCoords(instance, mirrors)).not.toEqual(before);
+    expectMoved(renderedCoords(instance, square.id), held, [0.2, 0.1]);
+    expect(hitAt(instance, [0.4, 0.3])).toBe(square.id);
     instance.input.key('Escape');
     drag.end([0.4, 0.3]);
     settle(instance);
 
+    expect(renderedCoords(instance, square.id)).toEqual(held);
+    expect(hitAt(instance, [0.2, 0.2])).toBe(square.id);
+    expect(hitAt(instance, [0.4, 0.3])).toBeUndefined();
     expect(drawnCoords(instance, mirrors)).toEqual(before);
     expect(instance.storeWork.featuresWritten).toBe(writes);
   });

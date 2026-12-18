@@ -280,9 +280,11 @@ many features), so a listener groups its changes by that number.
 that operation, or as soon as the write is refused or writes nothing.
 The sketch of the drag is gone by then.
 
-- `kind` is `feature` for moving features, `vertex` for moving or adding a
-  vertex, and `handle` for the handles (resizing, rotating, the radius of
-  a circle, the handles of a feature type or of a handle provider)
+- `kind` is `feature` for moving, rotating or resizing the selected
+  features (from a feature or from a handle of the box of the selection),
+  `vertex` for moving or adding a vertex, and `handle` for the handles
+  that give a patch (the radius of a circle, the handles of a feature type
+  or of a handle provider)
 - `selection` is what was selected when the drag started, and
   `featureIds` (an `IdSet`) the features the drag changes
 - `drag.changed` carries what the drag shows now: `operation` for a move,

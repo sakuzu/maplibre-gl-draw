@@ -54,7 +54,7 @@ import {
 } from '../../view/viewport.js';
 import type { BulkEdits } from './bulk-edits.js';
 import { createBulkEdits } from './bulk-edits.js';
-import { summaryOfChange } from './document-access.js';
+import { type ChangeSummary, summaryOfChange } from './document-access.js';
 import type { Context, EngineOptions } from './engine-context.js';
 import { createContext } from './engine-context.js';
 import type { EventHub } from './events.js';
@@ -220,8 +220,24 @@ export function connectSketchWrites(
         },
       });
     }
-    drawn.readChange(changes);
+    // Without a summary, what the rows wrote is not known: every feature updated is read
+    drawn.readChange(changes, summary ? rowsChangedBy(summary.rowsWritten) : undefined);
   });
+}
+
+/** The fields of rows whose writes change which rows a reading of many rows takes, and how */
+const ROWS_READ_FIELDS: ReadonlySet<string> = new Set(['type', 'visible', 'locked', 'parent']);
+
+/**
+ * Whether the rows a change wrote change which rows a reading of many rows takes, or how: rows
+ * created or deleted, or their types, their visibility, their locks or their parents written
+ */
+function rowsChangedBy(written: ChangeSummary['rowsWritten']): boolean {
+  for (const { rows } of written) {
+    if (rows.created.length > 0 || rows.deleted.length > 0) return true;
+    for (const field of rows.fields) if (ROWS_READ_FIELDS.has(field)) return true;
+  }
+  return false;
 }
 
 /**

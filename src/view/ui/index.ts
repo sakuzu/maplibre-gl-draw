@@ -46,7 +46,6 @@ export {
   computeCombinedBoundingBox,
   createSelectionExtensionRegistry,
   DEFAULT_POINT_FRAME_SIZE,
-  rotateBoundingBox,
   SelectionUIRenderer,
 } from './selection-ui/index.js';
 // Drawing the tentative state

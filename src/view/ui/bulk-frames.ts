@@ -49,7 +49,11 @@
  * The instances of a group are made from its rows when it is first drawn, and again when the rows
  * of the Store change, or a style or an attribute is written in place where they were made from
  * the styles or the attributes of their rows (the extents of the markers, the boxes of the
- * circles); the instances of the groups not drawn in a frame are released at its end,
+ * circles). With the rows as placed, the instances of the rows told written in place (a write of
+ * the document, a sketch without a set that moves them) are written again where they are, in a
+ * range of the buffer of their group (`bulk-frames-instances.ts`), and the group is made again
+ * whole only when a row comes or leaves; the instances of the groups not drawn in a frame are
+ * released at its end,
  * and everything (the program too) when no selection of many features and no set is drawn. Every
  * buffer, vertex
  * array and program is recorded in the ledger of the instance under `frames`, a part of the rows:
@@ -63,16 +67,16 @@ import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import { getDashPattern, pixelsToDegreesLng, RENDERING_DEFAULTS } from '../../shared/math/index.js';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
-import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
-import type { Feature } from '../../store/types.js';
+import type { RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.js';
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import { GpuLedger } from '../gpu-ledger.js';
-import { drawnRowBox } from '../layer/table-partition.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
+import { ROW_MOTION_GLSL } from '../renderers/row-motion.js';
 import {
   ROW_HIDDEN_POSITION_GLSL,
   ROW_STATE_GLSL,
   ROW_STATE_HIGHLIGHT_GLSL,
+  ROW_STATE_MOTION_GLSL,
   ROW_STATE_SELECTED_GLSL,
   RowStateUniforms,
 } from '../renderers/row-state.js';
@@ -89,17 +93,37 @@ import {
 } from '../shaders/helpers.js';
 import { ProjectionUniformManager } from '../shaders/projection.js';
 import type { TerrainContext } from '../terrain/context.js';
+import {
+  type BulkFrameRows,
+  buildFrameInstances,
+  FLOATS_PER_ROW,
+  patchFrameInstances,
+} from './bulk-frames-instances.js';
+import {
+  FRAME_MOTION_GLSL,
+  type FrameKey,
+  FrameKeys,
+  FrameMotion,
+  type FramesBefore,
+  type FramesMade,
+  framesFresh,
+  waitedRows,
+} from './bulk-frames-motion.js';
 import { SelectedRows } from './bulk-selection.js';
 import { SET_COLORS_GLSL, type SetColors, SetColorsTexture } from './set-colors.js';
 
 /** The part the frames record what they hold on the GPU under (a part of the rows) */
 const FRAMES_PART = 'frames';
 
-/**
- * The floats of the instance of a row: its box from the origin of its group, its row, its marker,
- * and its kind (bit 0: a row of one position; bit 1: its box is taken from the second origin)
- */
-const FLOATS_PER_ROW = 8;
+export {
+  type BulkFrameRows,
+  boxedByFeature,
+  buildFrameInstances,
+  framedByFeature,
+  type PointHalf,
+} from './bulk-frames-instances.js';
+
+/** The bytes of the instance of a row (`FLOATS_PER_ROW`) */
 const STRIDE = FLOATS_PER_ROW * 4;
 /** The vertices of a side of a frame (two triangles) */
 const VERTICES_PER_SIDE = 6;
@@ -111,70 +135,6 @@ const VERTICES_PER_SIDE = 6;
  * the group needs, up to this many; a longer side is drawn in this many segments.
  */
 export const MAX_SEGMENTS = 64;
-
-/** The types whose rows the drawing of the rows draws (an image is drawn from its feature) */
-const ROW_DRAWN_TYPES: ReadonlySet<string> = new Set([
-  'Point',
-  'MultiPoint',
-  'LineString',
-  'MultiLineString',
-  'Polygon',
-  'MultiPolygon',
-  'Circle',
-  'Freehand',
-]);
-
-/** The types whose box is that of one position, whatever their positions are (no empty box) */
-const POSITION_TYPES: ReadonlySet<string> = new Set(['Point', 'Circle']);
-
-/**
- * How the frames of the rows of a frame are read: which rows are framed from their features, and
- * the extent of the marker of a row of one position
- *
- * @internal
- */
-export interface BulkFrameRows {
-  readonly reader: DrawnRows;
-  /** Changes whenever the instances are to be made again (the rows, their classification) */
-  readonly revision: string;
-  /**
-   * Whether the rows of a type are framed from their features (the images, the custom types, a
-   * type whose box is worked out by a calculator registered for it)
-   */
-  framedByFeature(type: string): boolean;
-  /**
-   * The half width and the half height, in CSS px, of the marker of a row of one position of a
-   * type, a style and a position (the extent the frame of a point spans before the margin)
-   */
-  pointExtent(type: string, style: Feature['style'] | undefined, at: [number, number]): PointHalf;
-}
-
-/** The half width and the half height of the marker of a point, in CSS px */
-export type PointHalf = readonly [number, number];
-
-/**
- * Whether the box of a row is that of its feature and not of its row (the types that are not
- * built-in points, lines and areas, and the types whose box a calculator works out)
- *
- * @internal
- */
-export function boxedByFeature(rows: Pick<BulkFrameRows, 'framedByFeature'>, type: string) {
-  return !ROW_DRAWN_TYPES.has(type) || rows.framedByFeature(type);
-}
-
-/**
- * Whether the frame of a row is drawn from its feature (and not by the frames of the rows): its
- * box is that of its feature, or it is drawn one at a time in the frame
- *
- * @internal
- */
-export function framedByFeature(
-  rows: Pick<BulkFrameRows, 'framedByFeature'>,
-  type: string,
-  drawnAtOnce: () => boolean,
-): boolean {
-  return boxedByFeature(rows, type) || drawnAtOnce();
-}
 
 /**
  * The view the frames of a copy of the world are drawn in
@@ -197,18 +157,14 @@ export interface BulkFramesView {
   readonly ghosts?: boolean;
 }
 
-/** The instances of the framed rows of a group */
-interface GroupFrames {
-  readonly revision: string;
-  /** The writes of styles they were made after (null: made from no style) */
-  readonly styleWrites: number | null;
-  /** The writes of attributes they were made after (null: made from no attribute) */
-  readonly valueWrites: number | null;
+/**
+ * The instances of the framed rows of a group, and what they were made from
+ *
+ * @internal
+ */
+export interface GroupFrames extends FramesMade, FramesBefore {
   readonly buffer: WebGLBuffer | null;
   readonly vao: WebGLVertexArrayObject | null;
-  readonly origin: [number, number];
-  /** The second origin, of the rows more than 180 degrees of longitude away from the first */
-  readonly second: [number, number];
   readonly count: number;
   /** The longest side of the box of a row framed, in Mercator units */
   readonly longest: number;
@@ -258,98 +214,6 @@ const UNIFORMS: readonly UniformName[] = [
 ];
 
 /**
- * The instance data of the rows of a group: the box of each framed row from the origin of the
- * group, its row, and the half extent of the marker of a row of one position (none for a box)
- *
- * The box of a row more than 180 degrees of longitude away from the first origin (a group on both
- * sides of the antimeridian) is taken from a second origin, its own box, so that no offset of a
- * row holds the whole turn of the world, which Float32 holds to about a pixel only
- *
- * @returns The data, the two origins and the number of rows framed, and whether a style (the
- *   extent of a marker) and an attribute (the radius of a Circle) were read
- * @internal
- */
-export function buildFrameInstances(
-  group: RowGroup,
-  rows: BulkFrameRows,
-  drawnAtOnce: (row: number) => boolean,
-): {
-  data: Float32Array;
-  origin: [number, number];
-  second: [number, number];
-  count: number;
-  longest: number;
-  readsStyles: boolean;
-  readsValues: boolean;
-} {
-  const reader = rows.reader;
-  const n = group.data.length;
-  const box = new Float64Array(4);
-  const values = new Float32Array(n * FLOATS_PER_ROW);
-  let origin: [number, number] | null = null;
-  let second: [number, number] | null = null;
-  let count = 0;
-  let longest = 0;
-  let readsStyles = false;
-  let readsValues = false;
-  /** The extents of the markers by type and style, made once per group */
-  const extents = new Map<string, PointHalf>();
-  for (let row = 0; row < n; row++) {
-    if (!reader.hasGeometry(group, row)) continue;
-    const type = reader.typeOf(group, row);
-    if (framedByFeature(rows, type, () => drawnAtOnce(row))) continue;
-    if (type === 'Circle') readsValues = true;
-    if (!drawnRowBox(reader, group, row, box)) continue;
-    if (!POSITION_TYPES.has(type) && box[0] === 0 && box[1] === 0 && box[2] === 0 && box[3] === 0) {
-      // The selection UI gives such a feature no frame
-      continue;
-    }
-    if (!origin) origin = [Math.fround(box[0]), Math.fround(box[1])];
-    let from = origin;
-    let kind = 0;
-    if (Math.abs(box[0] - origin[0]) > 180) {
-      second ??= [Math.fround(box[0]), Math.fround(box[1])];
-      from = second;
-      kind = 2;
-    }
-    const at = count * FLOATS_PER_ROW;
-    values[at] = box[0] - from[0];
-    values[at + 1] = box[1] - from[1];
-    values[at + 2] = box[2] - from[0];
-    values[at + 3] = box[3] - from[1];
-    values[at + 4] = row;
-    values[at + 7] = kind;
-    if (box[0] === box[2] && box[1] === box[3]) {
-      readsStyles = true;
-      const style = reader.styleNumberOf(group, row);
-      const key = `${type}\u0000${style}`;
-      let extent = extents.get(key);
-      if (!extent) {
-        extent = rows.pointExtent(type, reader.styleOf(style), [box[0], box[1]]);
-        extents.set(key, extent);
-      }
-      values[at + 5] = extent[0];
-      values[at + 6] = extent[1];
-      values[at + 7] = kind + 1;
-    } else {
-      const width = (box[2] - box[0]) / 360;
-      const height = Math.abs(mercatorY(box[3]) - mercatorY(box[1]));
-      longest = Math.max(longest, width, height);
-    }
-    count++;
-  }
-  return {
-    data: values.subarray(0, count * FLOATS_PER_ROW),
-    origin: origin ?? [0, 0],
-    second: second ?? origin ?? [0, 0],
-    count,
-    longest,
-    readsStyles,
-    readsValues,
-  };
-}
-
-/**
  * Draws the frames of the rows of a selection of many features, one draw per row group
  *
  * @internal
@@ -380,6 +244,14 @@ export class BulkFramesRenderer {
   draws = 0;
   /** The draw calls made for the sets framed in a color, counted for the tests */
   setDraws = 0;
+  /** The instances made (one a row framed), counted for the tests */
+  instancesBuilt = 0;
+  /** The rows whose instances were written again in place, counted for the tests */
+  instancesPatched = 0;
+  /** The motions of the sets of the rows the program reads */
+  private readonly motion = new FrameMotion();
+  /** The keys the instances of the groups are made from */
+  private readonly keys = new FrameKeys();
 
   constructor(gl: WebGL2RenderingContext, ledger?: GpuLedger, pixelRatio?: PixelRatioInput) {
     this.gl = gl;
@@ -460,6 +332,7 @@ export class BulkFramesRenderer {
       if (!frames || frames.count === 0 || !frames.vao) continue;
       if (!begun) {
         if (!this.begin(view, segmentLength)) return made;
+        this.motion.begin(this.gl, rows.reader, view.offsetUniforms?.centerLngLat ?? [0, 0]);
         begun = true;
       }
       const gl = this.gl;
@@ -479,7 +352,9 @@ export class BulkFramesRenderer {
       if (loc.u_segments) gl.uniform1i(loc.u_segments, segments);
       this.rowState?.bind(entry.texture);
       gl.bindVertexArray(frames.vao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 4 * segments * VERTICES_PER_SIDE, frames.count);
+      this.motion.drawGroup(gl, origin, second, () =>
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 4 * segments * VERTICES_PER_SIDE, frames.count),
+      );
       gl.bindVertexArray(null);
       made++;
       if (this.setColors) this.setDraws++;
@@ -492,10 +367,19 @@ export class BulkFramesRenderer {
    * Ends a frame: the instances of the groups not drawn in it are released
    */
   endFrame(): void {
+    const gone: RowGroupHandle[] = [];
     for (const [group, frames] of this.frames) {
       if (this.drawn.has(group)) continue;
       this.release(frames);
       this.frames.delete(group);
+      gone.push(group.handle);
+    }
+    // A next version that replaces one group keeps its handle: the writes of a handle a group
+    // still framed holds are still counted
+    if (gone.length > 0) {
+      const held = new Set<RowGroupHandle>();
+      for (const group of this.frames.keys()) held.add(group.handle);
+      for (const handle of gone) if (!held.has(handle)) this.keys.forget(handle);
     }
     this.drawn.clear();
   }
@@ -512,6 +396,8 @@ export class BulkFramesRenderer {
     }
     this.palette.release();
     this.variantName = '';
+    this.motion.release();
+    this.keys.release();
     this.rowState = null;
     this.ghosts = null;
     this.locations = {};
@@ -599,6 +485,7 @@ export class BulkFramesRenderer {
     this.projection.getLocations(program);
     this.rowState = new RowStateUniforms(gl, program);
     this.ghosts = new TerrainOcclusionUniforms(gl, program);
+    this.motion.locate(gl, program);
     const locations: Partial<Record<UniformName, WebGLUniformLocation | null>> = {};
     for (const name of UNIFORMS) locations[name] = gl.getUniformLocation(program, name);
     this.locations = locations;
@@ -607,22 +494,25 @@ export class BulkFramesRenderer {
 
   /** The instances of a group (made again when the rows changed, or what they were made from) */
   private framesOf(entry: DrawnRowGroup, rows: BulkFrameRows): GroupFrames | null {
-    const revision = `${rows.revision}|${entry.generation}`;
+    const key = this.keys.of(rows, entry);
     const known = this.frames.get(entry.group);
-    const { styleWrites, valueWrites } = rows.reader;
-    if (
-      known &&
-      known.revision === revision &&
-      (known.styleWrites === null || known.styleWrites === styleWrites) &&
-      (known.valueWrites === null || known.valueWrites === valueWrites)
-    ) {
-      return known;
+    const written = this.keys.take(entry.group.handle);
+    if (known && written.length === 0 && framesFresh(known, key, entry)) return known;
+    const patched =
+      known && written.length > 0 && patchedFrames(this.gl, known, key, entry, rows, written);
+    if (known && patched) {
+      this.instancesPatched += written.length;
+      this.frames.set(entry.group, patched);
+      return patched;
     }
+    this.keys.made(entry.group.handle);
     if (known) {
       this.release(known);
       this.frames.delete(entry.group);
     }
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const waited = waitedRows(entry.waiting, known);
+    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row), waited);
+    this.instancesBuilt += built.count;
     const gl = this.gl;
     let buffer: WebGLBuffer | null = null;
     let vao: WebGLVertexArrayObject | null = null;
@@ -651,9 +541,12 @@ export class BulkFramesRenderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
     }
     const frames: GroupFrames = {
-      revision,
-      styleWrites: built.readsStyles ? styleWrites : null,
-      valueWrites: built.readsValues ? valueWrites : null,
+      revision: key.key,
+      styleWrites: built.readsStyles ? key.styles : null,
+      valueWrites: built.readsValues ? key.values : null,
+      waiting: entry.waiting,
+      waits: entry.waiting?.changes ?? 0,
+      data: built.data,
       buffer,
       vao,
       origin: built.origin,
@@ -675,6 +568,47 @@ export class BulkFramesRenderer {
       this.gl.deleteBuffer(frames.buffer);
     }
   }
+}
+
+/**
+ * The instances of a group with those of rows written again in place (`patchFrameInstances`), each
+ * run of instances that follow each other written to its range of the buffer the group has (no
+ * buffer made): null when they are to be made again whole, or what they were made from changed
+ * otherwise (the key, the rows waiting)
+ *
+ * @internal
+ */
+export function patchedFrames(
+  gl: WebGL2RenderingContext,
+  known: GroupFrames,
+  key: FrameKey,
+  entry: DrawnRowGroup,
+  rows: BulkFrameRows,
+  written: readonly number[],
+): GroupFrames | null {
+  if (known.revision !== key.key || entry.waiting || known.waiting || !known.buffer) return null;
+  const drawnAtOnce = (row: number) => entry.drawnAtOnce(row);
+  const patched = patchFrameInstances(known, entry.group, rows, drawnAtOnce, written);
+  if (!patched) return null;
+  const { data } = known;
+  gl.bindBuffer(gl.ARRAY_BUFFER, known.buffer);
+  const { at } = patched;
+  for (let i = 0; i < at.length; ) {
+    let end = i + 1;
+    while (end < at.length && at[end] === at[end - 1] + 1) end++;
+    const run = data.subarray(at[i] * FLOATS_PER_ROW, (at[end - 1] + 1) * FLOATS_PER_ROW);
+    gl.bufferSubData(gl.ARRAY_BUFFER, at[i] * STRIDE, run);
+    i = end;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  const styles = known.styleWrites !== null || patched.readsStyles;
+  const values = known.valueWrites !== null || patched.readsValues;
+  return {
+    ...known,
+    styleWrites: styles ? key.styles : null,
+    valueWrites: values ? key.values : null,
+    longest: patched.longest,
+  };
 }
 
 /**
@@ -713,12 +647,6 @@ export function segmentsOfGroup(
   return Math.max(1, Math.min(MAX_SEGMENTS, Math.ceil((longest + margin) / segmentLength)));
 }
 
-/** The Web Mercator y of a latitude (the world is 1 high) */
-function mercatorY(lat: number): number {
-  const latRad = (lat * Math.PI) / 180;
-  return (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2;
-}
-
 /**
  * The vertex shader of the frames
  *
@@ -736,12 +664,13 @@ export function buildBulkFramesVertexSource(prelude: string, define: string): st
   return `#version 300 es
 ${prelude}
 ${define}
-${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${SET_COLORS_GLSL}${TERRAIN_OCCLUSION_GLSL}
+${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${SET_COLORS_GLSL}${TERRAIN_OCCLUSION_GLSL}
 
 // The box of the row from the origin of its group: west, south, east, north
 layout(location = 0) in vec4 a_bounds;
 // x: the row in its group; y and z: the half extent of the marker of a row of one position
-// (CSS px); w: its kind (bit 0: a row of one position; bit 1: its box is from the second origin)
+// (CSS px); w: its kind (bit 0: a row of one position; bit 1: its box is from the second origin;
+// bit 2: its byte waits, its set not read)
 layout(location = 1) in vec4 a_meta;
 
 uniform vec2 u_viewport;
@@ -787,7 +716,7 @@ int g_per_side = 1;
 // The latitude of the origin of the row, and the origin from the camera
 float g_origin_lat = 0.0;
 vec2 g_shift = vec2(0.0);
-
+${FRAME_MOTION_GLSL}
 // Projects a position from the origin of the row
 vec4 projectFromOrigin(vec2 offset) {
     return project_position_to_clipspace_from_offset(offset + g_shift, u_projection_matrix);
@@ -838,15 +767,15 @@ void main() {
     v_dist = 0.0;
     v_distance = 0.0;
     v_ghost = 1.0;
-    bool second = a_meta.w > 1.5;
-    float point = second ? a_meta.w - 2.0 : a_meta.w;
+    bool second = mod(a_meta.w, 4.0) > 1.5;
+    float point = mod(a_meta.w, 2.0);
     v_point = point;
     g_origin_lat = second ? u_origins.y : u_origins.x;
     g_shift = second ? u_shifts.zw : u_shifts.xy;
     float halfWidth = u_width / 2.0;
     float expanded = halfWidth + 1.0;
     v_width = halfWidth;
-    uint state = readRowState(int(a_meta.x));
+    uint state = frameMotionState(readRowState(int(a_meta.x)), a_meta.w);
     v_color = u_color;
     if (u_sets > 0.5) {
         // The frame of a set: in the color of the number of the set of the row, none for no set
@@ -857,6 +786,10 @@ void main() {
         }
         v_color = vec4(setColor(setNumber), 1.0);
     } else if (rowStateHidden(state) || !rowStateSelected(state)) {
+        gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
+        return;
+    }
+    if (!frameMotionDrawn(state, second)) {
         gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
         return;
     }
@@ -897,7 +830,8 @@ void main() {
             }
         }
         vec2 offset = corner * u_ratio + normal * across * expanded * scale;
-        vec4 centerClip = projectFromOrigin(a_bounds.xy);
+        vec2 at = frameMotionAt(state, a_bounds.xy);
+        vec4 centerClip = projectFromOrigin(at);
         if (centerClip.w <= 0.0) {
             gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
             return;
@@ -905,7 +839,7 @@ void main() {
         // Hidden by the terrain from the camera: as faint as the point (its ground read from the
         // atlas, as the frame stands on it)
         if (u_ghost_on > 0.5) {
-            vec2 anchor = shade_mercator_offset(a_bounds.xy + g_shift);
+            vec2 anchor = shade_mercator_offset(at + g_shift);
             v_ghost = terrainGhostOpacity(anchor, dem_elevation_meters(anchor) * u_elevation_params.x);
         }
         gl_Position = vec4(
@@ -922,14 +856,8 @@ void main() {
         return;
     }
 
-    // A row with an extent: its box widened by the margin on the map plane, in the pixels of the
-    // latitude of its center
-    float latitude = g_origin_lat + (a_bounds.y + a_bounds.w) * 0.5;
-    vec2 margin = vec2(u_deg_per_px, u_deg_per_px * cos(radians(latitude))) * u_margin;
-    g_corners[0] = vec2(a_bounds.x - margin.x, a_bounds.w + margin.y);
-    g_corners[1] = vec2(a_bounds.z + margin.x, a_bounds.w + margin.y);
-    g_corners[2] = vec2(a_bounds.z + margin.x, a_bounds.y - margin.y);
-    g_corners[3] = vec2(a_bounds.x - margin.x, a_bounds.y - margin.y);
+    // A row with an extent: its box (moved with its row) widened by the margin
+    frameMotionCorners(state, a_bounds);
     // On the terrain and on the globe the sides are cut into segments no longer than those of
     // the surface
     if (u_segment_length > 0.0 && u_segments > 1) {

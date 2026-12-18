@@ -137,9 +137,13 @@ export interface EngineModeContext {
    * feature drawn so to the extension that makes its patch; a drag of a midpoint starts on the
    * segment as the document holds it on a feature another sketch moves (the sketches applied to
    * it, `sketches`); no drag of vertices takes a feature another sketch gives a geometry to
-   * (`givesGeometry`)
+   * (`givesGeometry`); the handles of a few features selected are hit where their frames are drawn
+   * (`frameBoxes`)
    */
-  drawn: Pick<import('../view/sketch/drawn-shapes.js').DrawnShapes, 'over' | 'givesGeometry'>;
+  drawn: Pick<
+    import('../view/sketch/drawn-shapes.js').DrawnShapes,
+    'over' | 'givesGeometry' | 'frameBoxes'
+  >;
   /**
    * The queries of the spatial index of the document (it is derived from the Store, so a mode only
    * reads it): what reads the document, such as the shared vertices of a drag of vertices
@@ -274,9 +278,10 @@ export interface EngineModeHandler {
    * Takes features, or vertices of a feature, out of the drag of the mode going on
    * (`draw.drag.remove`); a mode without such drags leaves it out
    *
+   * @param write - Whether they are written where the drag shows them first
    * @returns False when no drag goes on, or none of them is in it
    */
-  takeOutOfDrag?(target: DragLeave): boolean;
+  takeOutOfDrag?(target: DragLeave, write?: boolean): boolean;
 
   /** Called on a click */
   onClick?(event: MouseNormalizedEvent): void;

@@ -5,10 +5,12 @@
  * What is made of the rows of a selection of many features, after a row is written in place
  *
  * In the next frame, the instances of the frames of the rows and the reading of the selection are
- * those made anew of the rows as they are written: for a row of every built-in kind, in a row group
+ * those made anew of the rows as they are written (the boxes where they are: an instance written
+ * again in place keeps the origins of its group): for a row of every built-in kind, in a row group
  * or in a part of a delta, written each value a feature has. What was not read of the rows makes
- * nothing again when it is written: the styles and the attributes of the lines and the areas, the
- * attributes of the points.
+ * no buffer again when it is written: the styles and the attributes of the lines and the areas, the
+ * attributes of the points; a style of a point and the radius of a circle write the instance of
+ * the row again in place.
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
@@ -45,17 +47,27 @@ afterEach(() => {
   for (const instance of instances.splice(0)) instance.draw.destroy();
 });
 
-/** An instance on a GL that keeps the data given to the buffers */
+/**
+ * An instance on a GL that keeps the data given to the buffers: a copy of what `bufferData` gave,
+ * with the ranges `bufferSubData` wrote since written into it
+ */
 function instanceOf(): Instance {
   const uploads = new Map<object, unknown>();
   let bound: object | null = null;
+  const kept = new Set(['bindBuffer', 'bufferData', 'bufferSubData']);
   const gl = new Proxy(createCountingGL().gl, {
     get(target, prop) {
       const value = Reflect.get(target, prop);
-      if (prop !== 'bindBuffer' && prop !== 'bufferData') return value;
+      if (typeof prop !== 'string' || !kept.has(prop)) return value;
       return (...args: unknown[]) => {
         if (prop === 'bindBuffer') bound = (args[1] as object | null) ?? null;
-        else if (bound) uploads.set(bound, args[1]);
+        else if (bound && prop === 'bufferData') {
+          const data = args[1];
+          uploads.set(bound, data instanceof Float32Array ? data.slice() : data);
+        } else if (bound) {
+          const into = uploads.get(bound) as Float32Array;
+          into.set(args[2] as Float32Array, (args[1] as number) / 4);
+        }
         return (value as (...a: unknown[]) => unknown)(...args);
       };
     },
@@ -202,11 +214,12 @@ function expectMadeAnew(instance: Instance, frame: ReturnType<typeof drawFrame>)
     if (!entry) throw new Error('frames of a row group not drawn');
     const built = buildFrameInstances(group, rows, (row) => entry.drawnAtOnce(row));
     expect(held.count).toBe(built.count);
-    expect(held.origin).toEqual(built.origin);
-    expect(held.second).toEqual(built.second);
-    expect(held.longest).toBe(built.longest);
+    // The longest side may stay that of a row written again in place since (more segments)
+    expect(held.longest).toBeGreaterThanOrEqual(built.longest);
     const data = held.buffer ? (instance.uploads.get(held.buffer) as Float32Array) : [];
-    expect([...data]).toEqual([...built.data]);
+    // The instances written again in place keep the origins of the group: the boxes are compared
+    // where they are, the rest as made
+    expect(instancesOf(data, held)).toEqual(instancesOf(built.data, built));
   }
   const anew = new SelectedRows().read(...readArgs);
   expect({
@@ -220,6 +233,25 @@ function expectMadeAnew(instance: Instance, frame: ReturnType<typeof drawFrame>)
     hasArea: anew.hasArea,
     allLocked: anew.allLocked,
   });
+}
+
+/**
+ * The instances of a group as they are drawn: the box of each where it is (its origin added, to
+ * the precision of the floats), its row, its marker and its kind
+ */
+function instancesOf(
+  data: ArrayLike<number>,
+  made: { readonly origin: readonly [number, number]; readonly second: readonly [number, number] },
+): number[][] {
+  const out: number[][] = [];
+  const near = (value: number) => Math.round(value * 1e5) / 1e5;
+  for (let at = 0; at < data.length; at += 8) {
+    const kind = data[at + 7];
+    const [x, y] = kind % 4 >= 2 ? made.second : made.origin;
+    const box = [data[at] + x, data[at + 1] + y, data[at + 2] + x, data[at + 3] + y].map(near);
+    out.push([...box, data[at + 4], data[at + 5], data[at + 6], kind]);
+  }
+  return out;
 }
 
 /** The row group the row of a feature is read from */
@@ -314,26 +346,35 @@ describe('the work after a row is written in place', () => {
     }
   });
 
-  it('is none for an attribute of the points, and the instances alone for a style', () => {
+  it('is none for an attribute of the points, and the instance of the row alone for a style', () => {
     const instance = instanceOf();
     const { draw } = instance;
     const ids = selectMany(instance, featuresOf(['Point']));
     const { renderer } = drawFrame(instance);
     draw.features.update(ids[500], NAME);
     expect(workOfNextFrame(instance, renderer)).toEqual(NOTHING);
+    const patched = renderer.instancesPatched;
     draw.features.update(ids[500], { style: { pointRadius: 9 } });
-    expect(workOfNextFrame(instance, renderer)).toEqual({ frames: 1, readings: 0 });
+    // The instance of the row written again in place, in the buffer of its group
     expect(workOfNextFrame(instance, renderer)).toEqual(NOTHING);
+    expect(renderer.instancesPatched - patched).toBe(1);
+    expect(workOfNextFrame(instance, renderer)).toEqual(NOTHING);
+    expectMadeAnew(instance, drawFrame(instance));
   });
 
-  it('is the instances and the reading once for the radius of a circle', () => {
+  it('is the instance of the row once for the radius of a circle, the reading following its row alone', () => {
     const instance = instanceOf();
     const { draw } = instance;
     const ids = selectMany(instance, featuresOf(['Circle with a radius']));
     const { renderer } = drawFrame(instance);
+    const followed = renderer.selection.followed;
+    const patched = renderer.instancesPatched;
     draw.features.update(ids[500], { properties: { [RADIUS]: 900 } });
-    expect(workOfNextFrame(instance, renderer)).toEqual({ frames: 1, readings: 1 });
     expect(workOfNextFrame(instance, renderer)).toEqual(NOTHING);
+    expect(renderer.instancesPatched - patched).toBe(1);
+    expect(renderer.selection.followed - followed).toBe(1);
+    expect(workOfNextFrame(instance, renderer)).toEqual(NOTHING);
+    expectMadeAnew(instance, drawFrame(instance));
   });
 });
 

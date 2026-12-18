@@ -140,15 +140,19 @@ export interface FeatureTypeDefinition {
     ctx: HitTestContext,
   ): boolean;
   /**
-   * The extent of the selection box of a feature on the screen, in pixels, given as it is
-   * drawn (see {@link SketchesCollection}).
+   * The extent of the selection box of a feature on the screen, in pixels, given as it is drawn
+   * (see {@link SketchesCollection}); for a feature a `transform` sketch moves, of a type whose
+   * geometry is not `Point`, given as the document holds it, the engine moving the corners of this
+   * box.
    *
    * @returns The corners of the extent, or `null` when the feature has nothing to draw
    */
   bounds?(feature: Feature, ctx: ScreenContext): { min: ScreenPoint; max: ScreenPoint } | null;
   /**
-   * The outline of the selection frame of a feature on the screen, in pixels, given as it is
-   * drawn (see {@link SketchesCollection}), for a type whose shape turns: its four corners in
+   * The outline of the selection frame of a feature on the screen, in pixels, given as it is drawn
+   * (see {@link SketchesCollection}; given as the document holds it, as `bounds` is, for a feature
+   * a `transform` sketch moves, of a type whose geometry is not `Point`), for a type whose shape
+   * turns: its four corners in
    * the order top left, top right, bottom right, bottom left
    * of the shape as it stands unturned, without the margin of the frame
    * (`selectionStyle.boundingBox.margin`). The engine draws the selection frame along it when

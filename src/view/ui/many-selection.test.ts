@@ -594,6 +594,67 @@ describe('the features of the groups and of the layers selected', () => {
       expect(large).toBeLessThan(20);
     }
   });
+
+  /**
+   * A layer of points drawn, with its ID and the IDs of its features, in a Store whose listener
+   * keeps the rows deleted (as a history that can bring them back does): they stay in the row
+   * groups of the layer
+   */
+  function layerOf(count: number) {
+    const instance = instanceOf();
+    const ids = idsOf(instance.draw.features.createMany(gridPoints(count) as never));
+    settle(instance);
+    instance.store.subscribe(() => {}, { keepDeletedRows: true });
+    const layerId = instance.draw.features.get(ids[0])?.layerId as string;
+    const store = instance.engine.context.store as unknown as SelectionDocument;
+    return { instance, ids, layerId, store };
+  }
+
+  it('of a layer are read without the features deleted, and with those changed once', () => {
+    const { instance, ids, layerId, store } = layerOf(FEATURES_KEPT + 10);
+    const { draw } = instance;
+    for (const id of ids.slice(0, 3)) draw.features.delete(id);
+    for (const id of ids.slice(10, 15)) {
+      draw.features.update(id, { geometry: { type: 'Point', coordinates: [5, 5] } });
+    }
+    settle(instance);
+    draw.selection.set('layer', [layerId]);
+    expect(getSelectedFeatureIdSet(store).count()).toBe(FEATURES_KEPT + 7);
+    expect(instance.engine.customLayer.getManySelection()?.count).toBe(FEATURES_KEPT + 7);
+    // The reading of the frame is made again when features of the layer selected are deleted
+    for (const id of ids.slice(3, 5)) draw.features.delete(id);
+    settle(instance);
+    expect(instance.engine.customLayer.getManySelection()?.count).toBe(FEATURES_KEPT + 5);
+  });
+
+  it('of a layer are a few once enough of its features are deleted', () => {
+    const { instance, ids, layerId } = layerOf(FEATURES_KEPT + 1);
+    for (const id of ids.slice(0, 2)) instance.draw.features.delete(id);
+    settle(instance);
+    instance.draw.selection.set('layer', [layerId]);
+    expect(instance.engine.customLayer.getManySelection()).toBeNull();
+    // And counted again when they are deleted while the layer stays selected
+    const other = layerOf(FEATURES_KEPT + 2);
+    other.instance.draw.selection.set('layer', [other.layerId]);
+    expect(other.instance.engine.customLayer.getManySelection()).not.toBeNull();
+    for (const id of other.ids.slice(0, 2)) other.instance.draw.features.delete(id);
+    settle(other.instance);
+    expect(other.instance.engine.customLayer.getManySelection()).toBeNull();
+  });
+
+  it('of a layer are as many after some of its features changed (each counted once)', () => {
+    for (const count of [FEATURES_KEPT, FEATURES_KEPT + 1]) {
+      const { instance, ids, layerId } = layerOf(count);
+      for (const id of ids.slice(0, 5)) {
+        instance.draw.features.update(id, { geometry: { type: 'Point', coordinates: [5, 5] } });
+      }
+      settle(instance);
+      instance.draw.selection.set('layer', [layerId]);
+      const many = instance.engine.customLayer.getManySelection();
+      if (count > FEATURES_KEPT) expect(many?.count).toBe(count);
+      else expect(many).toBeNull();
+    }
+  });
 });
 
 describe('a drag of a selection with a locked feature, from the pointer', () => {

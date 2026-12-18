@@ -53,6 +53,7 @@ import {
   resolveSnapKinds,
 } from '../../snapping/types.js';
 import { createStore } from '../../store/built-in/create-store.js';
+import { positionsOfRows } from '../../store/built-in/drawn-rows.js';
 import type { Store } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
@@ -345,6 +346,7 @@ export function createContext(
     rowOf: (id) => store.getTables().getRowRef(id),
     idOf: (ref) => store.getTables().getRowId(ref),
     rowMembership: (ids) => store.rowMembershipOf(ids),
+    positionsOf: (refs, most) => positionsOfRows(store.getTables(), refs, most),
   });
   // The feature types of the instance, read once a feature is moved or drawn moved
   let typeOf: ReturnType<typeof registeredTypeOf> | null = null;
@@ -360,6 +362,8 @@ export function createContext(
     fieldsOf,
     // The locks of the document: a locked feature a sketch names is drawn as the document holds it
     isRowLocked: (ref) => store.isRowLocked(ref),
+    lockedRowsOf: (runs) => store.lockedRowsOf(runs),
+    fieldsReader,
     isFeatureLocked: (feature) => isFeatureLocked(feature, store),
     rowOf: (id) => store.getTables().getRowRef(id),
     rowsOf: (ids) => store.rowsOfFeatureSet(ids),

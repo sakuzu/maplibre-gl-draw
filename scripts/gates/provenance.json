@@ -307,7 +307,7 @@
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/renderers/rows/rows-shader.ts",
       "to": "src/view/renderers/rows/rows-shader.ts",
-      "note": "the branches of the kinds and the dashes of the segments of the program of the rows, written again on the projection and the formulas of the renderers of the features (flat map only); the globe, the terrain, the ground and the pictures are not brought"
+      "note": "the branches of the kinds and the dashes of the segments of the program of the rows, written again on the projection and the formulas of the renderers of the features (flat map only); the globe, the terrain, the ground and the pictures are not brought; a row of a set of motion has its positions moved where they are read (rowsCoord), by the GLSL of row-motion.ts, where that branch moved the rows of its moving sets in the GLSL of the state of the rows"
     },
     {
       "branch": "rebuild/text-draw",
@@ -321,7 +321,21 @@
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/renderers/row-state.ts",
       "to": "src/view/renderers/row-state.ts",
-      "note": "the texture of one byte per row and its upload; the moving sets, their motions and the GPU of the extensions are not brought"
+      "note": "the texture of one byte per row and its upload; the bits of the set of motion of a row (the moving set of that branch, seven sets in three bits) and of a row that keeps its shape, with the GLSL that reads them; the translations of the moving sets, the rotations and the scales of their rows and the GPU of the extensions are not brought, and the motions are in row-motion.ts"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
+      "from": "src/view/renderers/row-motion.ts",
+      "to": "src/view/renderers/row-motion.ts",
+      "note": "the motion of a moving set on the GPU for seven sets of motion: the reference point, the values of the uniforms, the GLSL (with the series of the sine, the cosine and the arctangent that branch kept in the GLSL of the state of the rows) and the GLSL in float32 in JavaScript; the affine map of the edit is not brought (affineOf of shared/math/enu-transform.ts gives it), the reference point is kept at its nearest to the center of the camera and falls back to a point given when it is not near, the offset of the origin of a chunk from it is written apart from the values that depend only on the camera and the operation, and a moved offset is projected from the center of the camera through g_origin_shift_on of the helpers of the shaders"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
+      "from": "src/view/renderers/row-motion.test.ts",
+      "to": "src/view/renderers/row-motion.test.ts",
+      "note": "the gap between what is drawn moved and what is written, over Tokyo and over Japan at zoom 18, 22 and the zoom that fits the selection, compared with applyBuiltInTransform in place of the edits of that branch; the scenes near the pole and across the 180 degree meridian, the reference point given in place, the motion that moves nothing of a set and a set taken away are added"
     },
     {
       "branch": "rebuild/text-draw",
@@ -342,7 +356,7 @@
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/layer/table-retained.ts",
       "to": "src/view/layer/table-retained.ts",
-      "note": "the drawing of the layers from their row groups and the parts of their deltas, the next versions, the state of the rows and the writes in place, written again over the reader of the built-in Store; the drape, the surfaces, the extensions and the moving sets are not brought"
+      "note": "the drawing of the layers from their row groups and the parts of their deltas, the next versions, the state of the rows and the writes in place, written again over the reader of the built-in Store; the drape, the surfaces and the extensions are not brought, nor the moving sets of that branch (the motion of the sets of rows is written anew in table-motion.ts, over the motion of row-motion.ts)"
     },
     {
       "branch": "rebuild/text-draw",
@@ -377,7 +391,14 @@
       "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
       "from": "src/view/ui/bulk-frames.ts",
       "to": "src/view/ui/bulk-frames.ts",
-      "note": "only the frames of the rows drawn in one instanced draw per row group, four sides a row, from the boxes of the rows and the byte of their state, with the miters and the coverage of the line of the frames; the boxes are read through the reader of the drawing, the ledger is that of the instance, the rows framed are marked as selected by the selection itself, and the move of the rows by their moving set, the scale of the frame of the map and the frame of a point turned are not brought"
+      "note": "only the frames of the rows drawn in one instanced draw per row group, four sides a row, from the boxes of the rows and the byte of their state, with the miters and the coverage of the line of the frames; the boxes are read through the reader of the drawing, the ledger is that of the instance, the rows framed are marked as selected by the selection itself, the move of the frames of the rows by their set of motion is in bulk-frames-motion.ts, and the scale of the frame of the map and the frame of a point turned are not brought"
+    },
+    {
+      "branch": "rebuild/text-draw",
+      "commit": "36086b35d8e93d48c8df282fb988d81e4f3b2713",
+      "from": "src/view/ui/bulk-frames.ts",
+      "to": "src/view/ui/bulk-frames-motion.ts",
+      "note": "the corners of the box of a row moved as the row is and widened by the margin along the sides of the quad they make, in the pixels of the latitude of its center; moved by the motions of the sets of row-motion.ts in place of the moving sets of that branch, the margin on the map plane as the frames of the rows lay it, the unmoved frames as they were; the motions written per draw for the center of the camera, the second draw of the rows from the second origin of a group, the keys of the instances per group and the corners of a box moved on the CPU are new"
     },
     {
       "branch": "rebuild/text-draw",
