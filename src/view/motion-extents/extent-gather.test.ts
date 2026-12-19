@@ -319,6 +319,40 @@ describe('what the gathering pass holds', () => {
     expect(extentsOf(instance).gathers).toMatchObject({ selection: null, sets: [] });
   });
 
+  it('has a target of the rows of a group with a set without frames alone, while it moves', () => {
+    const instance = instanceOf();
+    const ids = points(instance, 400);
+    instance.draw.highlights.set({
+      id: 'boxed',
+      target: ids.slice(0, 40),
+      color: '#ff0000',
+      frames: false,
+    });
+    settle(instance);
+    const ledger = instance.engine.customLayer.getGpuLedger();
+    const before = ledger.snapshot();
+    // None of the rows of the set moves: no target
+    move(instance, ids.slice(200), by(0.1));
+    expect(passesDuring(instance, () => settle(instance)).draws).toBe(0);
+    expect(heldBytes(instance)).toEqual({ extents: 0, aggregates: 0 });
+    for (const x of [0.2, 0.3]) {
+      move(instance, ids.slice(0, 30), by(x));
+      const passes = passesDuring(instance, () => settle(instance));
+      expect(passes).toMatchObject({ edge: 1, gather: 1, draws: 1 });
+      // 16 bytes a row, the rows in lines of 128, and the instances of the rows moved
+      const target = Math.ceil(400 / 128) * 128 * 16;
+      expect(heldBytes(instance)).toEqual({
+        extents: target + 30 * FLOATS_PER_ROW * 4,
+        aggregates: TARGET_BYTES,
+      });
+    }
+    instance.engine.sketches.remove(MOVE);
+    settle(instance);
+    expect(heldBytes(instance)).toEqual({ extents: 0, aggregates: 0 });
+    expect(ledger.snapshot().byPart).toEqual(before.byPart);
+    expect(ledger.audit()).toBe(true);
+  });
+
   it('keeps the instances of a set removed no longer, the sketch still shown', () => {
     const instance = instanceOf();
     const ids = points(instance, 200);

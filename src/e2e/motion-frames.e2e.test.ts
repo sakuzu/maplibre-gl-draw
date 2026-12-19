@@ -1363,7 +1363,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     expect(boxed?.others).toBeNull();
   });
 
-  it('of a set without frames hold its shapes, by the boxes held moved when no row is framed', {
+  it('of a set without frames are the box of its shapes, alone in its row group or not', {
     timeout: browserTimeout(180_000),
   }, async () => {
     const grid = gridFeatures();
@@ -1375,15 +1375,14 @@ describe('the extents of the aggregates of the rows moved', () => {
       sets: [{ id: 'boxed', target: idsOf(grid), frames: false }],
     };
     const shapes = unionOf(grid.map((f) => drawnBox(f, [SCALING]))) as Box;
-    // The extents of the rows are held for the groups with a row framed alone (6.4, 6.6)
-    const alone = (await gathered(scene)).aggregates.sets[0];
-    near(alone?.box, unionOf(grid.map((f) => estimatedBox(f, [SCALING]))), ZOOM, 'alone');
-    const pixel = 360 / (512 * 2 ** ZOOM);
-    const box = alone?.box as Box;
-    expect(box[0]).toBeLessThanOrEqual(shapes[0] + pixel);
-    expect(box[1]).toBeLessThanOrEqual(shapes[1] + pixel);
-    expect(box[2]).toBeGreaterThanOrEqual(shapes[2] - pixel);
-    expect(box[3]).toBeGreaterThanOrEqual(shapes[3] - pixel);
+    // No row of the group is marked as framed: its rows moved are gathered (6.6)
+    const alone = await gathered(scene);
+    near(alone.aggregates.sets[0]?.box, shapes, ZOOM, 'alone');
+    const boxes = new Map(grid.map((f) => [f.id, drawnBox(f, [SCALING])]));
+    expect(extentsOff(alone, boxes, ZOOM)).toEqual([]);
+    // The boxes held, moved, lie apart from it
+    const estimate = unionOf(grid.map((f) => estimatedBox(f, [SCALING]))) as Box;
+    expect(boxApart(estimate, shapes, ZOOM)).toBeGreaterThan(2);
     // With a row of their group selected
     const framed = await gathered({ ...scene, ids: ['d0'] });
     near(framed.aggregates.sets[0]?.box, shapes, ZOOM, 'with a row selected');

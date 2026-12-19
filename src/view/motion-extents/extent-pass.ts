@@ -458,6 +458,9 @@ interface RunKey {
   readonly origins: readonly number[];
 }
 
+/** No row group */
+const NO_GROUPS: Iterable<RowGroup> = Object.freeze([]);
+
 /** What the key holds in place of the origin of a chunk the pass leaves out: none is infinite */
 const FAR_ORIGIN = Number.POSITIVE_INFINITY;
 
@@ -521,8 +524,9 @@ function sameKey(a: RunKey, b: RunKey): boolean {
  * `run` is called once a frame, before the main pass (or at the start of the first render of a
  * frame `prerender` did not come before). It runs the pass when what the pass reads changed since
  * it ran, or when A is to move to the center of the camera; it makes the targets of the groups
- * whose rows may be framed (rows selected, or a set framed in a color) and releases them when no
- * sketch moves rows any more.
+ * whose rows may be framed (rows selected, or a set framed in a color) or are gathered (a set whose
+ * box alone is drawn marks no row: the groups of its rows moved are given by the gathering pass,
+ * `groupsGathered`) and releases them when no sketch moves rows any more.
  *
  * @internal
  */
@@ -569,8 +573,13 @@ export class RowExtents {
    * What the pass reads now (null when no sketch moves rows the pass writes)
    *
    * @param anchor The A the chunks far from it are told by (null: only the wide ones)
+   * @param gathered The groups whose rows are gathered, framed or not
    */
-  private keyOf(motion: ExtentMotions, anchor: readonly [number, number] | null): RunKey | null {
+  private keyOf(
+    motion: ExtentMotions,
+    anchor: readonly [number, number] | null,
+    gathered: ReadonlySet<RowGroup>,
+  ): RunKey | null {
     const reads = motion.reads();
     const motions: Array<readonly unknown[] | null> = new Array(MOTION_SETS + 1).fill(null);
     let moved = 0;
@@ -604,7 +613,7 @@ export class RowExtents {
     const versions: number[] = [];
     const origins: number[] = [];
     motion.forEachChunk(sets, (layerId, group, framed, chunk, state, held) => {
-      if (!framed) return;
+      if (!framed && !gathered.has(group)) return;
       const entry = { layerId, group, chunk, state, held };
       chunks.push(entry);
       contents.push(held.content);
@@ -639,9 +648,9 @@ export class RowExtents {
     return this.anchor !== null && this.movesFrom(this.anchor, view);
   }
 
-  /** Whether the pass is to run for what it reads now and the view */
-  stale(table: ExtentTable, view: ExtentView): boolean {
-    const key = this.keyOf(table.extents, this.anchor);
+  /** Whether the pass is to run for what it reads now and the view (`run`) */
+  stale(table: ExtentTable, view: ExtentView, gathered = NO_GROUPS): boolean {
+    const key = this.keyOf(table.extents, this.anchor, new Set(gathered));
     if (!key) return this.last !== null || this.targets.size > 0;
     if (!this.last || !sameKey(key, this.last)) return true;
     return this.anchorMovesFor(view);
@@ -651,11 +660,13 @@ export class RowExtents {
    * Runs the pass when it is to run (`stale`), and releases the targets when no sketch moves rows
    * the pass writes
    *
+   * @param gathered The groups whose rows the gathering pass reads after it, framed or not
    * @returns Whether it ran
    */
-  run(table: ExtentTable, view: ExtentView): boolean {
+  run(table: ExtentTable, view: ExtentView, gathered = NO_GROUPS): boolean {
     const motion = table.extents;
-    const read = this.keyOf(motion, this.anchor);
+    const groups = new Set(gathered);
+    const read = this.keyOf(motion, this.anchor, groups);
     if (!read) {
       this.release();
       return false;
@@ -663,7 +674,8 @@ export class RowExtents {
     if (this.last && sameKey(read, this.last) && !this.anchorMovesFor(view)) return false;
     const anchor = this.centerFor(view);
     // The chunks far from A are told again for a new A
-    const key = this.anchor?.[0] === anchor[0] ? read : (this.keyOf(motion, anchor) ?? read);
+    const key =
+      this.anchor?.[0] === anchor[0] ? read : (this.keyOf(motion, anchor, groups) ?? read);
     this.last = key;
     this.anchor = anchor;
     this.passRuns.edge++;
@@ -684,7 +696,7 @@ export class RowExtents {
   }
 
   /**
-   * Draws the chunks of the groups that may be framed into their targets
+   * Draws the chunks of the groups that may be framed or are gathered into their targets
    *
    * The GL state is taken before anything of the pass is made or bound (its program, its vertex
    * array, a target and its framebuffer), so that it is given back as the caller left it: in the

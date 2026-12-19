@@ -55,7 +55,7 @@ import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-com
 import { updateGlobeSubdivision } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import type { HighlightSets } from '../highlight-sets.js';
-import type { GatherPlan } from '../motion-extents/extent-gather.js';
+import { type GatherPlan, groupsGathered } from '../motion-extents/extent-gather.js';
 import { RowExtents } from '../motion-extents/extent-pass.js';
 import type { ExtentView } from '../motion-extents/extent-targets.js';
 import { type GatherInput, GatherSource } from '../motion-extents/gather-source.js';
@@ -909,8 +909,9 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     const { tableRetained, rowExtents } = engine;
     if (!tableRetained || !rowExtents) return;
     const view = extentView();
-    rowExtents.run(tableRetained.motion, view);
-    rowExtents.gather.run(gatherPlan(true, before), view);
+    const plan = gatherPlan(true, before);
+    rowExtents.run(tableRetained.motion, view, groupsGathered(plan));
+    rowExtents.gather.run(plan, view);
   }
 
   /** Whether a pass of the extents is to run for what it reads now */
@@ -918,8 +919,9 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     const { tableRetained, rowExtents } = engine;
     if (!tableRetained || !rowExtents) return false;
     const view = extentView();
-    if (rowExtents.stale(tableRetained.motion, view)) return true;
-    return rowExtents.gather.stale(gatherPlan(false, 0), view);
+    const plan = gatherPlan(false, 0);
+    if (rowExtents.stale(tableRetained.motion, view, groupsGathered(plan))) return true;
+    return rowExtents.gather.stale(plan, view);
   }
 
   // ---------------------------------------------------------------------------

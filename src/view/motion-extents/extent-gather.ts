@@ -218,6 +218,16 @@ export interface GatherPlan {
 }
 
 /**
+ * The groups of the rows a run of the pass gathers (with a group once for each aggregate): the edge
+ * pass writes the extents of their rows first, framed or not
+ *
+ * @internal
+ */
+export function* groupsGathered(plan: GatherPlan | null): Iterable<RowGroup> {
+  for (const { rows } of plan?.aggregates ?? []) for (const { group } of rows) yield group;
+}
+
+/**
  * The extents of the rows as the pass reads them (`RowExtents`)
  *
  * @internal
