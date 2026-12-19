@@ -66,14 +66,16 @@ import type {
   ModifierKeys,
   MouseNormalizedEvent,
 } from './dispatcher/types.js';
+import { circleBoundingBox } from './geometry/circle.js';
 import type { EngineModeContext } from './modes/handler.js';
 import type { ModeManager } from './modes/manager.js';
 import { SelectModeDragHandler } from './modes/select/drag-handler.js';
 import { DEFAULT_BOX_SELECTION_STYLE_CONFIG } from './shared/config/rendering.js';
 import { DEFAULT_SELECTION_CONFIG } from './shared/config/selection.js';
 import { DEFAULT_TOPOLOGY_CONFIG } from './shared/config/topology.js';
+import { drawPropertyKey } from './shared/properties.js';
 import { createFieldsResolver, type FieldsResolver } from './shared/transform-fields.js';
-import type { Feature } from './shared/types/model.js';
+import type { Feature, TransformOperation } from './shared/types/model.js';
 import { type EngineSignals, EventEmitterImpl } from './shared/utils/event-emitter.js';
 import { getBoundingBox } from './shared/utils/feature-bbox.js';
 import { idSetOfIds } from './shared/utils/id-set-view.js';
@@ -81,6 +83,7 @@ import { AutoNameGenerator } from './shared/utils/name-generator.js';
 import { type WorkCounts, workCountsOf } from './shared/work-counts.js';
 import type { SnapResult } from './snapping/types.js';
 import { createStore } from './store/built-in/create-store.js';
+import type { RowGroup } from './store/built-in/drawn-rows.js';
 import { createOrderKeyBetween } from './store/built-in/order-keys.js';
 import type {
   FeatureRowField,
@@ -99,7 +102,16 @@ import type {
   Layer as StoreLayer,
   SelectionType as StoreSelectionType,
 } from './store/types.js';
-import { createDrawnShapes } from './view/sketch/drawn-shapes.js';
+import { boxedBySelection } from './view/layer/table-row-state.js';
+import type {
+  ExtentReadback,
+  GatheredFrame,
+  ReadExtents,
+} from './view/motion-extents/extent-readback.js';
+import { AGGREGATE_LINE } from './view/motion-extents/extent-targets.js';
+import { ROW_STATE_HIDDEN } from './view/renderers/row-state.js';
+import { movedFeatures } from './view/sketch/drawn-inverse.js';
+import { createDrawnShapes, type PlacedRows } from './view/sketch/drawn-shapes.js';
 import { memberRowsOf } from './view/sketch/selected-members.js';
 import {
   type HeldTarget,
@@ -108,6 +120,7 @@ import {
   type SketchesDeps,
 } from './view/sketch/sketches.js';
 import type { TerrainContext } from './view/terrain/context.js';
+import { FLOATS_PER_ROW } from './view/ui/bulk-frames-instances.js';
 import type { HandleHitResult } from './view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from './view/ui/helper.js';
 import { createSelectionScope } from './view/ui/selection-scope.js';
@@ -1510,6 +1523,186 @@ export function createDrawingMapStub(gl: WebGL2RenderingContext) {
 }
 
 // ============================================================================
+// The readback of the tests
+// ============================================================================
+
+/** A box being widened, `[west, south, east, north]` in degrees */
+type WidenedBox = [number, number, number, number];
+
+/** Widens a box by positions, longitudes and latitudes one pair after the other */
+function widenBy(box: WidenedBox, positions: ArrayLike<number>): void {
+  for (let i = 0; i + 1 < positions.length; i += 2) {
+    box[0] = Math.min(box[0], positions[i]);
+    box[1] = Math.min(box[1], positions[i + 1]);
+    box[2] = Math.max(box[2], positions[i]);
+    box[3] = Math.max(box[3], positions[i + 1]);
+  }
+}
+
+/** A box nothing widened yet */
+function noBox(): WidenedBox {
+  const { POSITIVE_INFINITY: most, NEGATIVE_INFINITY: least } = Number;
+  return [most, most, least, least];
+}
+
+/** The positions of a geometry, longitudes and latitudes one pair after the other */
+function positionsOf(geometry: Geometry): Float64Array {
+  const out: number[] = [];
+  const add = (coordinates: unknown): void => {
+    const list = coordinates as readonly unknown[];
+    if (typeof list[0] === 'number') out.push(list[0], list[1] as number);
+    else for (const each of list) add(each);
+  };
+  if (geometry.type !== 'GeometryCollection') add(geometry.coordinates);
+  return Float64Array.from(out);
+}
+
+/**
+ * The readback of the extents of the rows moved for the instances drawn on a GL that draws nothing
+ * (`createCountedInstance`): what the GPU would hold, worked out in float64 from the positions the
+ * Store holds
+ *
+ * It keeps what the gathering pass was run for, and works its values out when they are read first
+ * (`latest`), once for a run. The sets of the rows are read then: a row a write took out of its set
+ * since the run is where the document holds it, as it is once the next run comes.
+ */
+export class CountedReadback implements ExtentReadback {
+  /** The positions moved here: the tests that count the positions moved take them away */
+  positionsMoved = 0;
+  /** The runs of the gathering pass whose values were worked out */
+  worked = 0;
+  private frame: GatheredFrame | null = null;
+  private read: ReadExtents | null = null;
+
+  /**
+   * @param store The Store the positions are read from: not the one that counts
+   * @param engineOf The engine of the instance, for the rows as they are placed
+   */
+  constructor(
+    private readonly store: RowStore,
+    private readonly engineOf: () => Engine,
+  ) {}
+
+  gathered(frame: GatheredFrame): void {
+    this.frame = frame;
+    this.read = null;
+  }
+
+  latest(): ReadExtents | null {
+    if (!this.frame) return null;
+    this.read ??= this.work(this.frame);
+    return this.read;
+  }
+
+  step(): void {}
+
+  release(): void {
+    this.frame = null;
+    this.read = null;
+  }
+
+  dispose(): void {
+    this.release();
+  }
+
+  /** Works out the box of each line of a run */
+  private work(frame: GatheredFrame): ReadExtents {
+    this.worked++;
+    const lines = new Map<number, WidenedBox>();
+    const motion = this.engineOf().customLayer.getTableRenderer()?.motion.extents;
+    const placed = motion?.placed;
+    const widen = (line: number, tilt: number, row: { box: WidenedBox; set: number }): void => {
+      const box = lines.get(line) ?? noBox();
+      lines.set(line, box);
+      const parts = frame.parts[row.set];
+      // In an aggregate that does not lean with its set: the level box around its frame
+      if (parts?.turns && row.set !== tilt) widenBy(box, this.frameOf(row.box, parts.after));
+      else widenBy(box, row.box);
+    };
+    for (const { line, tilts, rows } of placed ? frame.aggregates : []) {
+      const selection = line === AGGREGATE_LINE.selection;
+      for (const { group, data, count } of rows) {
+        for (let i = 0; i < count; i++) {
+          const at = i * FLOATS_PER_ROW;
+          const row = data[at + 4];
+          const byte = motion?.byteOf(group, row) ?? 0;
+          if (selection ? !boxedBySelection(byte) : (byte & ROW_STATE_HIDDEN) !== 0) continue;
+          const read = this.rowOf(frame, placed as PlacedRows, group, row);
+          if (!read) continue;
+          widen(line, tilts[0], read);
+          // Bit 0 of the kind: a row of one position, without an area
+          if (selection && (data[at + 7] & 1) === 0) widen(AGGREGATE_LINE.areas, tilts[1], read);
+        }
+      }
+    }
+    return { frame, boxAt: (line) => lines.get(line) ?? null };
+  }
+
+  /**
+   * The box of a row as the edge pass writes it, and the set that moves it (0 for none): of its
+   * positions, moved by the part before of the stack of the set, or by the sketch without a set that
+   * moves it
+   */
+  private rowOf(
+    frame: GatheredFrame,
+    placed: PlacedRows,
+    group: RowGroup,
+    row: number,
+  ): { box: WidenedBox; set: number } | null {
+    const id = this.store.tables.getRowId(placed.refOf(group, row));
+    let feature = id === undefined ? undefined : readRowFeature(this.store, id);
+    if (!feature) return null;
+    const set = placed.motionOf(group, row);
+    let operations: readonly TransformOperation[] = [];
+    if (set !== 0) {
+      operations = frame.parts[set]?.before ?? [];
+    } else {
+      const edit = placed.movingSketchOf(group, row)?.edit;
+      if (edit?.kind === 'transform') operations = [edit.operation];
+      else feature = this.engineOf().context.drawn.over(feature) ?? feature;
+    }
+    const uniform = placed.keepsShapeOf(group, row);
+    const positions = this.movedThrough(operations, positionsOf(feature.geometry), uniform);
+    const box = noBox();
+    const radius = feature.properties[drawPropertyKey('radiusMeters')];
+    if (feature.type === 'Circle' && typeof radius === 'number') {
+      const factor = operations.reduce(
+        (product, each) => product * (each.kind === 'scale' ? each.sizeFactor : 1),
+        1,
+      );
+      const around = circleBoundingBox([positions[0], positions[1]], radius * factor);
+      if (around) widenBy(box, around);
+    } else {
+      widenBy(box, positions);
+    }
+    return { box, set };
+  }
+
+  /** The corners and the center of a box, moved by the part after of the stack of its set */
+  private frameOf(box: WidenedBox, after: readonly TransformOperation[]): Float64Array {
+    const [west, south, east, north] = box;
+    const five = [west, north, east, north, east, south, west, south];
+    five.push((west + east) / 2, (south + north) / 2);
+    return this.movedThrough(after, Float64Array.from(five), false);
+  }
+
+  /** The positions of one row moved by operations, one after the other */
+  private movedThrough(
+    operations: readonly TransformOperation[],
+    positions: Float64Array,
+    uniform: boolean,
+  ): Float64Array {
+    let moved = positions;
+    for (const operation of operations) {
+      this.positionsMoved += positions.length / 2;
+      const starts = Int32Array.of(0, positions.length / 2);
+      moved = movedFeatures(operation, moved, starts, uniform ? Uint8Array.of(1) : null);
+    }
+    return moved;
+  }
+}
+
+// ============================================================================
 // An instance to count
 // ============================================================================
 
@@ -1518,7 +1711,8 @@ export function createDrawingMapStub(gl: WebGL2RenderingContext) {
  *
  * It is built as `createDraw` builds it (the engine is kept, for the synthetic input), with the
  * Store wrapped by `createCountingStore` (`storeWork`). Each call makes a new Store, so the
- * numbers of two instances never mix.
+ * numbers of two instances never mix. The extents of the rows moved, which that GL does not write, are
+ * read back from `CountedReadback`.
  */
 export function createCountedInstance(options: DrawOptions = {}): {
   draw: Draw;
@@ -1529,6 +1723,7 @@ export function createCountedInstance(options: DrawOptions = {}): {
   gl: ReturnType<typeof createCountingGL>;
   map: ReturnType<typeof createDrawingMapStub>;
   input: ReturnType<typeof createSyntheticInput>;
+  readback: CountedReadback;
 } {
   const gl = createCountingGL();
   const map = createDrawingMapStub(gl.gl);
@@ -1538,12 +1733,11 @@ export function createCountedInstance(options: DrawOptions = {}): {
   const counting = createCountingStore(store);
   const drawOptions: DrawOptions = { ...options, store: counting.store };
   checkDrawOptions(drawOptions);
-  const engine = createEngine(
+  const readback = new CountedReadback(store, () => engine);
+  const engine: Engine = createEngine(
     map.map as MapLibreMap,
     toEngineOptions(drawOptions, () => false),
-    {
-      deferDefaultMode: true,
-    },
+    { deferDefaultMode: true, extentReadback: readback },
   );
   const draw = createDrawOnEngine(engine, drawOptions);
   engine.enterDefaultMode();
@@ -1556,6 +1750,7 @@ export function createCountedInstance(options: DrawOptions = {}): {
     gl,
     map,
     input: createSyntheticInput(engine),
+    readback,
   };
 }
 

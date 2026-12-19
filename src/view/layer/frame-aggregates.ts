@@ -18,6 +18,7 @@
  * @internal
  */
 
+import type { TransformOperation } from '../../shared/types/model.js';
 import type { DrawnRows } from '../../store/built-in/drawn-rows.js';
 import type { Feature } from '../../store/types.js';
 import type { HighlightSet } from '../highlight-sets.js';
@@ -78,8 +79,12 @@ export interface FewMoving extends MovingSelection {
   readonly points: boolean;
 }
 
-/** The level box around the corners of some quads (null for none) */
-function sidesOf(points: ArrayLike<number>): SidesBox | null {
+/**
+ * The level box around some points, longitude and latitude one after the other (null for none)
+ *
+ * @internal
+ */
+export function sidesOf(points: ArrayLike<number>): SidesBox | null {
   const out: [number, number, number, number] = [
     Number.POSITIVE_INFINITY,
     Number.POSITIVE_INFINITY,
@@ -95,12 +100,33 @@ function sidesOf(points: ArrayLike<number>): SidesBox | null {
   return out[0] <= out[2] ? out : null;
 }
 
-/** Adds the corners of a box to points, longitude and latitude one after the other */
-function addCorners(box: BoundingBoxCoords | null, points: number[]): void {
+/**
+ * Adds the corners of a box to points, longitude and latitude one after the other
+ *
+ * @internal
+ */
+export function addCorners(box: BoundingBoxCoords | null, points: number[]): void {
   if (!box) return;
   for (const [x, y] of [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
     points.push(x, y);
   }
+}
+
+/**
+ * Points written back through the part after of the stack of a set (as they are for none): what that
+ * part moves to them
+ *
+ * @internal
+ */
+export function undoneBy(
+  after: readonly TransformOperation[],
+  positions: readonly number[],
+): Float64Array {
+  let points: Float64Array = Float64Array.from(positions);
+  for (let i = after.length - 1; i >= 0 && points.length > 0; i--) {
+    points = undonePositions(after[i], points);
+  }
+  return points;
 }
 
 /**
@@ -118,10 +144,6 @@ function boxOfLine(
   const parts = tilt === 0 ? null : motions.partsOf(tilt);
   if (!held || !anchor || (tilt !== 0 && !parts)) return null;
   const after = parts?.after ?? [];
-  let points: Float64Array = Float64Array.from(beside);
-  for (let i = after.length - 1; i >= 0 && points.length > 0; i--) {
-    points = undonePositions(after[i], points);
-  }
   return {
     texture: held.texture,
     anchor,
@@ -129,15 +151,17 @@ function boxOfLine(
     tilt,
     after,
     fallback: parts?.fallback ?? [0, 0],
-    beside: sidesOf(points),
+    beside: sidesOf(undoneBy(after, beside)),
   };
 }
 
 /**
  * The features of rows, by their groups (null for more than {@link MOST_BESIDE} rows), but for those
  * of the IDs of `read`, which are not read again
+ *
+ * @internal
  */
-function featuresOf(
+export function featuresOf(
   reader: DrawnRows,
   rows: RowsByGroup,
   features: AggregateFeatures,

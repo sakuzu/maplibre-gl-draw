@@ -73,6 +73,9 @@ export interface GatherInput {
   readonly boxes: Pick<ManySelectionRows, 'featureOf' | 'boxedByFeature' | 'extensions'>;
 }
 
+/** What is selected, as the Store gives it: the same list while the selection stands */
+type SelectionOf = Pick<ReturnType<SelectionDocument['getSelection']>, 'type' | 'ids'>;
+
 /**
  * The aggregates of the selection as they were gathered last: the set each of its two boxes leans
  * with (the box of all of it, and that of the features with an area, which leans with the first for
@@ -82,12 +85,12 @@ export interface GatherInput {
  *
  * @internal
  */
-export interface GatheredSelection {
+export interface GatheredSelection extends SelectionOf {
   readonly tilts: readonly [number, number];
   readonly few: FewSelected | null;
   /** Whether the line of the selection holds its rows with an instance (else it is not read) */
   readonly gathered: boolean;
-  /** The rows of it framed from their features, which the line does not hold (none for a few) */
+  /** The rows of it framed from their features, which the line does not hold */
   readonly without: RowsByGroup;
 }
 
@@ -275,7 +278,7 @@ export class GatherSource {
 
   /** The selection of many features (null when no sketch moves a row of it drawn) */
   private manyOf(reading: Reading): GatheredRows | null {
-    const { drawnGroups, held, without, frames, make, motion } = reading;
+    const { store, drawnGroups, held, without, frames, make, motion } = reading;
     const groups: Array<[DrawnRowGroup, ArrayLike<number>]> = [];
     let moved = false;
     for (const entry of drawnGroups.groups) {
@@ -304,8 +307,8 @@ export class GatherSource {
       made.push(stands, texture);
       const buffer = instances?.buffer;
       if (!texture || !instances || !buffer) continue;
-      const { count, origin, second } = instances;
-      rows.push({ group, state: texture, buffer, at: 0, count, origin, second });
+      const { data, count, origin, second } = instances;
+      rows.push({ group, state: texture, buffer, data, at: 0, count, origin, second });
     }
     const waits = groups.map(([{ waiting }]) => waiting?.changes ?? 0);
     const tilts = this.read(
@@ -321,8 +324,9 @@ export class GatherSource {
         boxedBySelection,
       ),
     );
+    const { type, ids } = store.getSelection();
     return {
-      selection: { tilts, few: null, gathered: rows.length > 0, without: atOnce },
+      selection: { type, ids, tilts, few: null, gathered: rows.length > 0, without: atOnce },
       rows,
       made,
     };
@@ -365,7 +369,10 @@ export class GatherSource {
     const { rows, made, gathered } = list;
     const { turns } = held;
     const tilts = [tiltingSet(few.bySet, turns), tiltingSet(few.areasBySet, turns)] as const;
-    return { selection: { tilts, few, gathered, without: [] }, rows, made };
+    const without = this.read(SELECTION, 'without', [motion.gatherStates, list.without], () =>
+      rowsWith(motion, list.without, framedBySelection),
+    );
+    return { selection: { type, ids, tilts, few, gathered, without }, rows, made };
   }
 
   /** The rows of a set framed in a color a sketch moves (null for none) */
@@ -529,8 +536,8 @@ function drawnRowsOf(
     const state = entries.get(group)?.texture;
     made.push(state);
     if (!state || !buffer) continue;
-    const { origin, second, count } = built;
-    rows.push({ group, state, buffer, at, count, origin, second });
+    const { data, origin, second, count } = built;
+    rows.push({ group, state, buffer, data, at, count, origin, second });
   }
   // A group whose state has no texture yet leaves its rows out: the line does not hold them all
   return { rows, made, gathered: rows.length > 0 && rows.length === parts.size, without };

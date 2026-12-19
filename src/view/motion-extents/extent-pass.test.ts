@@ -324,7 +324,10 @@ describe('the edge pass gives the GL state back as it was', () => {
     const rest = tracked.draws.filter((draw) => !(draw.points && draw.intoMade));
     expect(pass.length).toBeGreaterThan(0);
     expect(rest.length).toBeGreaterThan(0);
-    expect(rest.filter((draw) => draw.intoMade)).toEqual([]);
+    // The aggregates are packed to be read back, into a target of their own; the layer draws into none
+    const { compact } = extentsOf(instance).passDraws;
+    expect(compact).toBe(1);
+    expect(rest.filter((draw) => draw.intoMade)).toHaveLength(compact);
     expect(tracked.state.draw).toBeNull();
     expect(tracked.state.read).toBeNull();
   });

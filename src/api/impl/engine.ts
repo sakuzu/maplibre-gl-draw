@@ -46,6 +46,7 @@ import { HighlightSets } from '../../view/highlight-sets.js';
 import { attachSlotLayers } from '../../view/layer/attach.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import { createCustomLayer } from '../../view/layer/index.js';
+import type { ExtentReadback } from '../../view/motion-extents/extent-readback.js';
 import type { DrawnShapes } from '../../view/sketch/drawn-shapes.js';
 import type { Sketches } from '../../view/sketch/sketches.js';
 import {
@@ -251,6 +252,8 @@ export function createEngine(
   build: {
     /** Leaves the entering of the default mode to `enterDefaultMode` */
     deferDefaultMode?: boolean;
+    /** How the CPU gets the extents of the rows moved (`CustomLayerDeps.extentReadback`) */
+    extentReadback?: ExtentReadback;
   } = {},
 ): Engine {
   // 1. Create the context, with the sketches, the fields of the features (by the feature types of
@@ -419,6 +422,7 @@ export function createEngine(
     onImageError: (featureId, error) =>
       eventEmitter.emit('load.error', { source: 'image', featureId, error }),
     highlights,
+    extentReadback: build.extentReadback,
   });
   // Runs after the layers are taken off the map (the releases run in the reverse order): what
   // the drawing still holds on the GPU is given back, and what a part forgot is counted

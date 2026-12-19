@@ -57,6 +57,11 @@ import type { GpuLedger } from '../gpu-ledger.js';
 import type { HighlightSets } from '../highlight-sets.js';
 import { type GatherPlan, groupsGathered } from '../motion-extents/extent-gather.js';
 import { RowExtents } from '../motion-extents/extent-pass.js';
+import {
+  type ExtentReadback,
+  GlExtentReadback,
+  gatheredFrameOf,
+} from '../motion-extents/extent-readback.js';
 import type { ExtentView } from '../motion-extents/extent-targets.js';
 import { type GatherInput, GatherSource } from '../motion-extents/gather-source.js';
 import { beginRenderFrame } from '../shaders/frame.js';
@@ -185,6 +190,11 @@ export interface CustomLayerDeps {
   onImageError?: (featureId: string, error: Error) => void;
   /** The sets of features framed in a color of this draw instance (none when omitted) */
   highlights?: HighlightSets;
+  /**
+   * How the CPU gets the extents of the aggregates of the rows moved (from the GPU when omitted;
+   * the tests on a GL that draws nothing give their own)
+   */
+  extentReadback?: ExtentReadback;
 }
 
 /**
@@ -297,6 +307,8 @@ interface EngineState {
   rowExtents: RowExtents | null;
   /** What the gathering pass of the extents gathers (null while `rowExtents` is) */
   gathers: GatherSource | null;
+  /** How the CPU gets the extents of the aggregates (null while `rowExtents` is) */
+  readback: ExtentReadback | null;
   /** Whether the extents were brought up to date in the prerender of the frame about to be drawn */
   extentsPrepared: boolean;
   /**
@@ -358,6 +370,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     tableRetained: null,
     rowExtents: null,
     gathers: null,
+    readback: null,
     extentsPrepared: false,
     builtPixelRatio: null,
     unsubscribeStore: null,
@@ -665,6 +678,11 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
         });
         engine.rowExtents = new RowExtents(gl, renderScope.gpu);
         engine.gathers = new GatherSource(gl, renderScope.gpu);
+        engine.readback =
+          deps.extentReadback ??
+          new GlExtentReadback(gl, renderScope.gpu, engine.rowExtents, () =>
+            engine.mapInstance?.triggerRepaint(),
+          );
       }
     }
 
@@ -702,6 +720,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     datasets?.disposeRetained();
 
     // Release the drawing of the rows too (before disposing the renderers)
+    engine.readback?.dispose();
+    engine.readback = null;
     engine.rowExtents?.dispose();
     engine.rowExtents = null;
     engine.gathers?.dispose();
@@ -922,17 +942,22 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
   /**
    * Runs the passes of the extents of the rows moved when what they read changed: the edge pass
    * (6.6), then the gathering pass (6.8), which runs alone when only the selection, the sets or
-   * the sets framed in a color changed
+   * the sets framed in a color changed. What the gathering pass wrote is then read back, some
+   * frames later (6.10)
    *
    * @param before - The frames ago the layers were drawn last (1 from the start of a frame)
    */
   function runExtents(before = 0): void {
-    const { tableRetained, rowExtents } = engine;
-    if (!tableRetained || !rowExtents) return;
+    const { tableRetained, rowExtents, gathers, readback } = engine;
+    if (!tableRetained || !rowExtents || !gathers || !readback) return;
     const view = extentView();
     const plan = gatherPlan(true, before);
     rowExtents.run(tableRetained.motion, view, groupsGathered(plan));
-    rowExtents.gather.run(plan, view);
+    const { gather } = rowExtents;
+    const ran = gather.run(plan, view);
+    if (!plan || !gather.held || !gather.anchor) readback.release();
+    else if (ran) readback.gathered(gatheredFrameOf(plan, gather.anchor, gathers));
+    readback.step();
   }
 
   /** Whether a pass of the extents is to run for what it reads now */

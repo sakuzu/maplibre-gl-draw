@@ -183,6 +183,8 @@ export interface GatherRows {
   /** The texture of the state of the rows of the group */
   readonly state: RowStateTexture;
   readonly buffer: WebGLBuffer;
+  /** The instances as the buffer holds them (`FLOATS_PER_ROW` values a row) */
+  readonly data: Float32Array;
   /** Where the instances start in the buffer, in bytes */
   readonly at: number;
   readonly count: number;
