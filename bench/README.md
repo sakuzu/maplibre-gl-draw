@@ -111,6 +111,7 @@ first part and is stopped at the next.
 | `dragUnoutlined` | `dragLayer` over fills without outline, lines and points |
 | `sketchZoomedIn` | All selected, zoomed in by 4, moved by a sketch a frame |
 | `sketchFewOfMany` | 1,025 selected over the layer, moved by a sketch a frame |
+| `dragCompanioned` | Drags one area of 10,000 vertices with a companion |
 | `translateAll` | Moves every feature selected 100 m east (`translate`) |
 | `rotateAll` | Turns every feature selected 90 degrees (`rotate`) |
 | `scaleAll` | Scales every feature selected by 2 (`scale`) |
@@ -147,6 +148,12 @@ and the median of their intervals (`edgeFrames`, `edgeFrameMedianMs`,
 pass. `sketchZoomedIn` and `sketchFewOfMany` are meant for `n=100000`:
 the first draws the whole grid before it zooms in by 4, and the second
 moves 1,025 features spread over the 100,000 rows.
+
+`dragCompanioned` adds to the document an area of 10,000 vertices that has
+a companion (a shape an extension draws beside a feature). Such a feature
+is drawn one at a time, and the box of its frame is worked out from its
+positions on the CPU in every frame: compare its frames with those of
+`drag`.
 
 `open` and `import` start from a document with the layer and no
 features. The box and the drag are made with the events of the mouse sent

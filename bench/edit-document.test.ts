@@ -59,6 +59,7 @@ describe('the scenes', () => {
       'dragUnoutlined',
       'sketchZoomedIn',
       'sketchFewOfMany',
+      'dragCompanioned',
       'translateAll',
       'rotateAll',
       'scaleAll',

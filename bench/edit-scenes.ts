@@ -614,6 +614,11 @@ const OTHER_SKETCH_ID = 'bench-other';
 const OTHER_MOVES = 60;
 /** The features a scene selects of a group of many rows: one more than the box frames of a few */
 const FEW_OF_MANY = 1_025;
+/** The name of the provider of the companion of the large area, and the ID of that area */
+const COMPANION_NAME = 'bench-companion';
+const COMPANIONED_ID = 'bench-companioned';
+/** The vertices of the area with a companion */
+const COMPANIONED_VERTICES = 10_000;
 /** The zoom the scene of the sketch seen up close adds to the view of the whole grid */
 const ZOOM_IN = 4;
 
@@ -668,6 +673,37 @@ function fewOfMany(ids: readonly string[]): string[] {
   if (ids.length <= FEW_OF_MANY) return [...ids];
   const step = (ids.length - 1) / (FEW_OF_MANY - 1);
   return Array.from({ length: FEW_OF_MANY }, (_, i) => ids[Math.round(i * step)]);
+}
+
+/**
+ * The document of the page with an area of {@link COMPANIONED_VERTICES} vertices in front of its
+ * features, a circle over the middle of the grid
+ */
+function withCompanioned(document: DrawDocument, n: number): DrawDocument {
+  const grid = gridOf(n);
+  const [x, y] = [(grid.west + grid.east) / 2, (grid.south + grid.north) / 2];
+  const radius = (grid.north - grid.south) / 4;
+  const ring = Array.from({ length: COMPANIONED_VERTICES + 1 }, (_, i): [number, number] => {
+    const angle = (2 * Math.PI * (i % COMPANIONED_VERTICES)) / COMPANIONED_VERTICES;
+    return [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
+  });
+  const [layer, ...layers] = document.layers ?? [];
+  if (!layer) throw new Error('the document has no layer');
+  return {
+    ...document,
+    layers: [{ ...layer, items: [...(layer.items ?? []), COMPANIONED_ID] }, ...layers],
+    features: [
+      ...document.features,
+      {
+        ...document.features[0],
+        id: COMPANIONED_ID,
+        type: 'Polygon',
+        layerId: LAYER_ID,
+        geometry: { type: 'Polygon', coordinates: [ring] },
+        style: {},
+      },
+    ],
+  };
 }
 
 /** Pans the map right and back, a step per frame */
@@ -916,6 +952,40 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
         ctx.note('selected', ctx.draw.selection.get().ids.count());
         await moveBySketch(ctx, ids);
         await ctx.settle();
+      },
+    }),
+    scene({
+      name: 'dragCompanioned',
+      label:
+        `Drag one area of ${COMPANIONED_VERTICES.toLocaleString('en')} vertices with a ` +
+        'companion, drawn and framed one at a time, a move per frame',
+      async prepare(ctx) {
+        const { companionProviders } = ctx.draw.extensions;
+        // Not the document the other scenes open
+        ctx.markChanged();
+        // Left by a run whose preparation did not finish
+        if (companionProviders.has(COMPANION_NAME)) companionProviders.remove(COMPANION_NAME);
+        companionProviders.add({
+          name: COMPANION_NAME,
+          has: (feature) => feature.id === COMPANIONED_ID,
+          // Nothing of the companion itself is drawn: the time is that of the feature
+          draw: () => {},
+          hitTest: () => null,
+        });
+        await ctx.draw.document.load(withCompanioned(ctx.makeDocument(), ctx.n));
+        ctx.draw.selection.set('feature', [COMPANIONED_ID]);
+        await rest(ctx);
+      },
+      async run(ctx) {
+        const [cx, cy] = middleOf(ctx);
+        const to = (step: number): [number, number] => [cx + DRAG_STEP_PX * step, cy];
+        ctx.note('selected', ctx.draw.selection.get().ids.count());
+        try {
+          ctx.note('moves', await pressAndMove(ctx, [cx, cy], to, false));
+          await ctx.settle();
+        } finally {
+          ctx.draw.extensions.companionProviders.remove(COMPANION_NAME);
+        }
       },
     }),
   ];
