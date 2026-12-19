@@ -129,8 +129,8 @@ export interface FrameState {
   readonly selectedIdSet: Pick<SelectedFeatureIds, 'has'>;
   /**
    * The features selected, when a few are (none when many are: see `manySelected`): as they are
-   * drawn, but those a `transform` sketch moves, framed from their boxes moved (`frameBoxes`), as
-   * the document holds them when their frames read no more than their boxes
+   * drawn, but those a `transform` sketch moves whose frames are drawn from their rows on the GPU,
+   * as the document holds them
    */
   readonly selectedFeatures: Feature[];
   /** The boxes the frames of the features selected are drawn from in this frame */

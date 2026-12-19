@@ -81,8 +81,9 @@ export function renderSelectionUI(
   isLocked = false,
   /**
    * The boxes of the frames of the frame (`DrawnShapes.frameBoxes`): the box of a feature a
-   * `transform` sketch moves, and the box of all of them the handles sit on, are the boxes the
-   * document holds them in, moved (those of the features given when omitted)
+   * `transform` sketch moves, and the box of all of them the handles sit on, are read from the
+   * newest values read back, or are the boxes from before the sketch until the first come (those of
+   * the features given when omitted)
    */
   frames?: FrameBoxes,
   /**

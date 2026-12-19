@@ -8,10 +8,11 @@
  *
  * Such a box is the one the foreground draws (`frame-aggregates.ts`) from the same parts: the line of
  * the target, here the values read back (`motion-extents/extent-readback.ts`), and the boxes of what
- * the line does not hold (the rows no sketch moves, the features framed one at a time). The line, the
- * rows no sketch moves and the set the aggregate leans with are those of the run of the gathering
- * pass the values are from. An aggregate that leans is moved by the part after of its stack as it is
- * now, so that a rotation alone does not wait for the GPU.
+ * the line does not hold (the rows no sketch moves, the features framed one at a time). The line and
+ * the set the aggregate leans with are those of the run of the gathering pass the values are from;
+ * the rows no sketch moves are too, or those of the last frame since in which that pass had no
+ * reason to run (`ExtentReadback.stands`). An aggregate that leans is moved by the part after of its
+ * stack as it is now, so that a rotation alone does not wait for the GPU.
  *
  * Where there is no such box, what there is in its place is told ({@link NoReadBox}). Nothing is
  * worked out on the CPU for a row with an instance: until the first values come, the box is the one
