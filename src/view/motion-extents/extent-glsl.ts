@@ -118,7 +118,7 @@ vec2 extentCenter(vec4 box) {
 }
 `;
 
-const AFTER_BANK_GLSL = rowMotionBankGlsl(AFTER_MOTION_BANK);
+const AFTER_BANK_GLSL = Object.freeze(rowMotionBankGlsl(AFTER_MOTION_BANK));
 
 /**
  * The part after the last scaling of the stacks that turn (after `ROW_MOTION_GLSL`):

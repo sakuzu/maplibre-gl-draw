@@ -276,7 +276,7 @@ vec4 rowMotionStep(vec4 base, float delta) {
 
 `;
 
-const MOTION_BANK_GLSL = rowMotionBankGlsl(MOTION_BANK);
+const MOTION_BANK_GLSL = Object.freeze(rowMotionBankGlsl(MOTION_BANK));
 
 /**
  * The GLSL of the motions: `rowMotionOffset(state, offset)` moves the offset of a position of a
