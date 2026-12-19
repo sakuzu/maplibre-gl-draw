@@ -88,6 +88,7 @@ import { DisplayListCache } from './display-list.js';
 import { DrapePlanner, isOpacityOnlyLayersChange } from './drape-planner.js';
 import type { FrameAggregates } from './frame-aggregates.js';
 import {
+  aggregateFeaturesOf,
   type FrameRenderDeps,
   readDrawnGroups,
   readManySelection,
@@ -102,6 +103,12 @@ import {
   placedRowsIn,
   StyleZoom,
 } from './frame-state.js';
+import {
+  type AggregateAsked,
+  levelSidesOf,
+  type ReadBox,
+  readAggregateBox,
+} from './read-aggregates.js';
 import { createRenderScope } from './render-scope.js';
 import { disposeRenderers, initRenderers, type Renderers } from './renderers.js';
 import { RowHighlights } from './row-highlights.js';
@@ -254,6 +261,13 @@ export interface CustomLayerInterface extends BaseCustomLayerInterface {
   getRowExtents(): RowExtents | null;
   /** What the gathering pass of the extents gathers (null while `getRowExtents` is), for the tests */
   getGathers(): GatherSource | null;
+  /** How the CPU gets the extents of the aggregates (null while `getRowExtents` is), for the tests */
+  getReadback(): ExtentReadback | null;
+  /**
+   * The box of an aggregate while a sketch moves rows of it, from the extents read back last (null
+   * when none is to be read, `readAggregateBox`: the box the document holds is read then)
+   */
+  getReadBox(asked: AggregateAsked): ReadBox | null;
   /**
    * The reading of the selection its selection UI is drawn from, when many features are selected
    * and the layers are drawn from their rows (null otherwise: the features selected are read then)
@@ -1158,6 +1172,27 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
 
     getGathers(): GatherSource | null {
       return engine.gathers;
+    },
+
+    getReadback(): ExtentReadback | null {
+      return engine.readback;
+    },
+
+    getReadBox(asked: AggregateAsked): ReadBox | null {
+      const { tableRetained, readback } = engine;
+      if (!tableRetained) return null;
+      const selectionScope = renderScope.selection;
+      const aggregates = {
+        read: readback?.latest() ?? null,
+        motions: tableRetained.motion.extents,
+        selection: store.getSelection(),
+        features: aggregateFeaturesOf({ store, drawn, selectionScope }),
+      };
+      return readAggregateBox(aggregates, asked, () => {
+        if (typeof asked !== 'string') return setBoxes?.boxOf(asked.id) ?? null;
+        const many = customLayer.getManySelection();
+        return levelSidesOf((asked === 'areas' ? many?.areaBbox : many?.bbox) ?? null);
+      });
     },
 
     getManySelection(): ManySelection | null {

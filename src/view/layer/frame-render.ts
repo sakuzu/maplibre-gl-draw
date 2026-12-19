@@ -538,8 +538,15 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   if (f.quadDrapeFrame) setQuadDrapeFrame(terrainContext, null);
 }
 
-/** How the features of an aggregate framed one at a time are read in a frame */
-function aggregateFeaturesOf(deps: FrameRenderDeps): AggregateFeatures {
+/**
+ * How the features of an aggregate framed one at a time are read: in a frame, and when the box of an
+ * aggregate is read back outside one
+ *
+ * @internal
+ */
+export function aggregateFeaturesOf(
+  deps: Pick<FrameRenderDeps, 'store' | 'drawn' | 'selectionScope'>,
+): AggregateFeatures {
   const { store, drawn, selectionScope } = deps;
   const { extensions } = selectionScope;
   return {
