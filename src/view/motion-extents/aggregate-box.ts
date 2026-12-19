@@ -38,6 +38,38 @@ const AGGREGATE_BOX_TEXTURE_UNIT = 3;
 /** The number of the rotate handle of a box (0 to 3: its corners, from the top left, clockwise) */
 export const ROTATE_HANDLE = 4;
 
+/** The number of a handle put at a place of the box given with it ({@link BoxPlace}) */
+export const PLACED_HANDLE = 5;
+
+/**
+ * A place of a box: how far along its top side from the left, and how far down its left side from
+ * the top (0 to 1), then how far off that place it is (degrees of longitude and of latitude)
+ *
+ * @internal
+ */
+export type BoxPlace = readonly [along: number, down: number, east: number, north: number];
+
+/**
+ * The place of a position of a box the CPU estimates, to put it in the same place of the box drawn:
+ * on the box and inside it by how far along its sides it is, off it as far from the nearest place
+ * of it (null for a box without an area)
+ *
+ * @internal
+ */
+export function boxPlaceOf(
+  { topLeft, topRight, bottomLeft }: Pick<BoundingBoxCoords, 'topLeft' | 'topRight' | 'bottomLeft'>,
+  [lng, lat]: readonly [number, number],
+): BoxPlace | null {
+  const [ax, ay] = [topRight[0] - topLeft[0], topRight[1] - topLeft[1]];
+  const [dx, dy] = [bottomLeft[0] - topLeft[0], bottomLeft[1] - topLeft[1]];
+  const area = ax * dy - ay * dx;
+  if (!(Math.abs(area) > 0)) return null;
+  const [x, y] = [lng - topLeft[0], lat - topLeft[1]];
+  const along = Math.min(1, Math.max(0, (x * dy - y * dx) / area));
+  const down = Math.min(1, Math.max(0, (ax * y - ay * x) / area));
+  return [along, down, x - along * ax - down * dx, y - along * ay - down * dy];
+}
+
 /** A level box, as `[west, south, east, north]` in degrees */
 export type SidesBox = readonly [number, number, number, number];
 
@@ -96,6 +128,7 @@ export interface MovingSelection {
  * - `aggregateBoxAlong(a, b, t)`: the point at `t` from a to b along the straight line of the
  *   Mercator plane between them
  * - `aggregateBoxHandle(handle)`: the position of a handle of the box (`ROTATE_HANDLE`)
+ * - `aggregateBoxPlace(place)`: the position of a place of the box (`BoxPlace`)
  * - `aggregateBoxElevation(at)`: the elevation of the ground at a position, in meters, as the
  *   handles and the box drawn from the CPU stand on it (without the lift)
  *
@@ -179,6 +212,12 @@ vec2 aggregateBoxHandle(int handle) {
         at.y = sign(at.y + u_center_lnglat.y) * 89.9 - u_center_lnglat.y;
     }
     return at;
+}
+
+vec2 aggregateBoxPlace(vec4 place) {
+    vec2 top = mix(g_box[0], g_box[1], place.x);
+    vec2 bottom = mix(g_box[3], g_box[2], place.x);
+    return mix(top, bottom, place.y) + place.zw;
 }
 
 float aggregateBoxElevation(vec2 at) {

@@ -90,6 +90,8 @@ function createDrawWithEngine(map: maplibregl.Map, options: DrawOptions = {}) {
     readMotionExtents: (layerId: string) => readMotionExtents(engine, layerId),
     /** The extents of the rows moved of the instance (null while it draws no rows) */
     rowExtents: () => engine.customLayer.getRowExtents(),
+    /** The registry of the selection UI (the resize handles a type adds are registered in it) */
+    selectionExtensions: engine.context.selectionScope.extensions,
     /** The ledger of what the instance holds on the GPU */
     gpuLedger: () => engine.customLayer.getGpuLedger(),
   };

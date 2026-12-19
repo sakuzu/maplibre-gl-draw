@@ -18,7 +18,12 @@ import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import { getCircleRadius, getRadiusHandleAngle } from '../../shared/utils/property.js';
 import { hasVertexRef, isSameVertexRef } from '../../shared/utils/vertex-ref.js';
 import type { Coordinate, Feature, VertexRef } from '../../store/types.js';
-import { boxSizesOf, type MovingBox, ROTATE_HANDLE } from '../motion-extents/aggregate-box.js';
+import {
+  boxPlaceOf,
+  boxSizesOf,
+  type MovingBox,
+  ROTATE_HANDLE,
+} from '../motion-extents/aggregate-box.js';
 import type {
   PointInstanceDataFull,
   PointInstanceRenderer,
@@ -467,8 +472,9 @@ export class SelectionHandlesRenderer {
    * @param zoom Zoom level
    * @param getAdditionalHandles Callback that computes the additional handles (it receives
    *   the bbox after the margin is applied)
-   * @param moving The box as the GPU moves it, while a sketch moves rows selected: the four corner
-   *   handles are put on its corners by the shader
+   * @param moving The box as the GPU moves it, while a sketch moves rows selected: the shader puts
+   *   the four corner handles on its corners, and the additional ones in the place of it that they
+   *   have in the box given
    */
   drawResizeHandles(
     bbox: BoundingBoxCoords,
@@ -498,8 +504,9 @@ export class SelectionHandlesRenderer {
     const sizes = boxSizesOf(zoom, this.config.boundingBox.margin);
     handles.forEach((handle, i) => {
       // The four corners come first, in the order of the corners of the box
-      if (moving && i < 4 && this.pointRenderer.drawHandle(moving.box, i, sizes, style, zoom)) {
-        return;
+      const place = moving && (i < 4 ? i : boxPlaceOf(marginedBbox, handle.position));
+      if (moving && place !== null && place !== undefined) {
+        if (this.pointRenderer.drawHandle(moving.box, place, sizes, style, zoom)) return;
       }
       this.pointRenderer.draw(handle.position, style, zoom);
     });

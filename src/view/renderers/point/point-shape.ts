@@ -24,6 +24,8 @@ import {
   type AggregateBox,
   type AggregateBoxSizes,
   AggregateBoxUniforms,
+  type BoxPlace,
+  PLACED_HANDLE,
 } from '../../motion-extents/aggregate-box.js';
 import type { OffsetUniforms, ShaderData } from '../../shaders/helpers.js';
 import {
@@ -205,6 +207,7 @@ uniform float u_anchor_elevation_m;`;
 const HANDLE_POSITION_GLSL = `${AGGREGATE_BOX_GLSL}
 uniform vec2 u_size_clip;
 uniform int u_box_handle;
+uniform vec4 u_box_place;
 vec2 u_point_offset = vec2(0.0);
 float u_anchor_elevation_m = 0.0;`;
 
@@ -213,7 +216,9 @@ const HANDLE_POSITION_MAIN_GLSL = `    if (!aggregateBoxRead()) {
         gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
         return;
     }
-    u_point_offset = aggregateBoxHandle(u_box_handle);
+    u_point_offset = u_box_handle == ${PLACED_HANDLE}
+        ? aggregateBoxPlace(u_box_place)
+        : aggregateBoxHandle(u_box_handle);
     u_anchor_elevation_m = aggregateBoxElevation(u_point_offset);
 `;
 
@@ -232,6 +237,7 @@ interface ShapeProgram {
 interface HandleProgram extends ShapeProgram {
   readonly box: AggregateBoxUniforms;
   readonly handle: WebGLUniformLocation | null;
+  readonly place: WebGLUniformLocation | null;
 }
 
 /** Packs vertices into an interleaved Float32Array (x, y) */
@@ -318,6 +324,7 @@ export class PointShapeRenderer {
         ...form,
         box: new AggregateBoxUniforms(gl, form.program),
         handle: gl.getUniformLocation(form.program, 'u_box_handle'),
+        place: gl.getUniformLocation(form.program, 'u_box_place'),
       };
     } catch (error) {
       this.handleBroken = true;
@@ -491,7 +498,8 @@ void main() {
   /**
    * Draws a handle of the box of an aggregate a sketch moves, its position read from the target of
    * the aggregates: 0 to 3 the corners of the box with its margin (from the top left, clockwise),
-   * `ROTATE_HANDLE` the rotate handle. It is drawn as `draw` draws the handle at that position
+   * `ROTATE_HANDLE` the rotate handle, or a place of the box (`boxPlaceOf`). It is drawn as `draw`
+   * draws the handle at that position
    *
    * @returns Whether it is drawn (false when that form of the program cannot be made: the handle is
    *   then drawn from the CPU)
@@ -499,7 +507,7 @@ void main() {
    */
   drawHandle(
     box: AggregateBox,
-    handle: number,
+    handle: number | BoxPlace,
     sizes: AggregateBoxSizes,
     style: PointStyle,
     zoom: number,
@@ -510,7 +518,9 @@ void main() {
     gl.useProgram(form.program);
     form.projection.setUniforms(this.projectionData, zoom, this.offsetUniforms);
     form.box.begin(box, sizes, this.offsetUniforms?.centerLngLat ?? [0, 0]);
-    if (form.handle) gl.uniform1i(form.handle, handle);
+    const place = typeof handle === 'number' ? null : handle;
+    if (form.handle) gl.uniform1i(form.handle, place ? PLACED_HANDLE : (handle as number));
+    if (form.place && place) gl.uniform4f(form.place, ...place);
     this.drawShape(form, style);
     form.box.end();
     return true;

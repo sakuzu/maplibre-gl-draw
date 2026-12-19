@@ -22,6 +22,7 @@
  * - The boxes of the sets, with frames and without, of features all moved or some of them
  * - On both sides of the antimeridian, over two copies of the world: one box on each
  * - Features drawn one at a time (a custom type), in the view and out of it
+ * - The resize handles an extension adds to one feature, where the box the CPU estimates is another
  * - A layer selected with features hidden on this client: the box of many holds them, at rest and while
  *   they move, the box of a few does not, and neither does that of a set
  *
@@ -741,6 +742,96 @@ describe('the box, the frames and the handles of a selection moved on the flat m
       };
       await compareWritten(`world-${to}`, scene);
     }
+  });
+});
+
+describe('the resize handles an extension adds to a feature a sketch moves', () => {
+  const WIDE = 2;
+  let page: Page;
+
+  beforeAll(async () => {
+    page = await openPage({ center: [0, 66], zoom: WIDE });
+    await page.evaluate(
+      (px) => {
+        type Corner = [number, number];
+        type Box = Record<'topLeft' | 'topRight' | 'bottomRight' | 'bottomLeft', Corner>;
+        const w = window as unknown as E2EWindow & {
+          e2e: {
+            internals: {
+              createDrawWithEngine: (map: unknown) => {
+                draw: E2EWindow['draw'];
+                selectionExtensions: {
+                  registerAdditionalResizeHandles(
+                    type: string,
+                    handles: (
+                      feature: unknown,
+                      box: Box,
+                    ) => Array<{ type: string; position: Corner }>,
+                  ): void;
+                };
+              };
+            };
+          };
+        };
+        w.draw.destroy();
+        const { draw, selectionExtensions } = w.e2e.internals.createDrawWithEngine(w.map);
+        w.draw = draw;
+        // The middles of the sides, and one that stands off the west side, nearer the bottom
+        selectionExtensions.registerAdditionalResizeHandles('Polygon', (_feature, box) => {
+          const { topLeft, topRight, bottomRight, bottomLeft } = box;
+          const between = (a: Corner, b: Corner, t = 0.5): Corner => [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+          ];
+          const off = between(topLeft, bottomLeft, 0.75);
+          return [
+            { type: 'resize-n', position: between(topLeft, topRight) },
+            { type: 'resize-e', position: between(topRight, bottomRight) },
+            { type: 'resize-s', position: between(bottomRight, bottomLeft) },
+            { type: 'resize-w', position: between(bottomLeft, topLeft) },
+            { type: 'resize-w', position: [off[0] - 20 * px, off[1]] },
+          ];
+        });
+      },
+      360 / (512 * 2 ** WIDE),
+    );
+  }, browserTimeout(180_000));
+
+  afterAll(async () => {
+    await page?.close();
+  });
+
+  it('lie on the box drawn, and as far off it, where the CPU estimates another box', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // An arch as wide as a continent, made ten times narrower: the top of its hollow, deep inside it,
+    // becomes its south end, which the outline the CPU moves does not hold
+    const ring: Position[] = [
+      [-75, 35],
+      [0, 58],
+      [75, 35],
+      [0, 72],
+      [-75, 35],
+    ];
+    const arch = featureOf('arch', 'land', { type: 'Polygon', coordinates: [ring] }, AREA, WIDE);
+    const operation: TransformOperation = {
+      kind: 'scale',
+      center: [0, 61],
+      eastFactor: 0.1,
+      northFactor: 1,
+      sizeFactor: 1,
+    };
+    const moves = [{ target: ['arch'], operation }];
+    const camera: Camera = { center: [0, 66], zoom: WIDE };
+    const scene = { features: [arch], camera, ids: ['arch'], moves };
+    const written = await take(page, scene, 'written');
+    const sketched = await take(page, scene, 'sketch');
+    await expectSame('added-handles', sketched.picture, written.picture, {
+      frames: 500,
+      handles: 400,
+    });
+    // The four corners, the rotate handle and the five added
+    expect([written.handles, sketched.handles]).toEqual([0, 10]);
   });
 });
 
