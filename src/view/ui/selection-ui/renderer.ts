@@ -9,10 +9,9 @@
  * file concentrates on orchestrating the rendering and the application of the margin.
  *
  * The boxes are read from the boxes of the frames of the frame (`FrameBoxes`) when they are given:
- * the box of a feature a `transform` sketch moves is the box the document holds it in with its
- * corners and its center moved (`sketch/frame-boxes.ts`), a quad that leans as the feature turns,
- * and the box of all of them that box moved when one move moves every one of them. Without them,
- * the boxes are those of the features given.
+ * the box of a feature a `transform` sketch moves is that of the feature as it is drawn, or a quad
+ * that leans as the feature turns, and so is the box of all of them when one move turns every one of
+ * them (`sketch/frame-boxes.ts`). Without them, the boxes are those of the features given.
  */
 
 import type { ProjectionData } from 'maplibre-gl';

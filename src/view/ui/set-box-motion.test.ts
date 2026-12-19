@@ -3,9 +3,8 @@
 
 /**
  * The boxes of the sets framed in a color while a sketch that holds a set of motion moves their
- * rows: the box of the rows of each set of motion is kept where the document holds them, and the
- * box of a set is the corners of those boxes moved by the operation of their set with the box of
- * the rows that do not move. A set whose rows all move by one set of motion is drawn as the quad
+ * rows: the box of a set is the box of its rows as they are drawn, those that move and those that do
+ * not (change 202). A set whose rows all turn by one set of motion is drawn as the quad
  * of the corners of its box moved; `HighlightsCollection.getBox` gives the box around it. A change
  * of the operation alone reads no box of a set again.
  *
@@ -15,7 +14,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SketchEdit } from '../../index.js';
+import type { SketchEdit, TransformOperation } from '../../index.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
 import { movedPositions } from '../sketch/drawn-inverse.js';
@@ -66,6 +65,12 @@ function boxOfPoints(points: readonly (readonly number[])[]): Box {
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+/** Points moved by an operation as the write moves them */
+function pointsMoved(operation: TransformOperation, points: readonly number[][]): number[][] {
+  const at = movedPositions(operation, Float64Array.from(points.flat()), false);
+  return points.map((_, i) => [at[i * 2], at[i * 2 + 1]]);
 }
 
 /** The four corners `movedCorners` gives, as points */
@@ -120,7 +125,7 @@ function readingsOf(instance: Instance, id: string): number {
 
 describe('the box of a set while a drag of the select mode moves some of its features', () => {
   for (const size of [20, 1_100]) {
-    it(`is the moved corners of the box of those with the box of the others (${size} features)`, async () => {
+    it(`is the box of those as they are drawn with the box of the others (${size} features)`, async () => {
       const { instance, ids } = scene(size);
       const { draw, engine } = instance;
       // A set of every feature; the drag moves the first half, selected
@@ -139,9 +144,13 @@ describe('the box of a set while a drag of the select mode moves some of its fea
         drag.move(to);
         const held = boxOfPoints(moving.map((id) => heldAt(instance, id)));
         const drawn = boxesDrawn(instance, held);
-        const corners = cornersOf(movedCorners(operationOfSet(instance, 1), ...held));
+        // The box of those that move is that of their positions moved, as they are drawn
+        const drawnAt = pointsMoved(
+          operationOfSet(instance, 1),
+          moving.map((id) => heldAt(instance, id)),
+        );
         const others = boxOfPoints(staying.map((id) => heldAt(instance, id)));
-        const expected = boxOfPoints([...corners, [others[0], others[1]], [others[2], others[3]]]);
+        const expected = boxOfPoints([...drawnAt, [others[0], others[1]], [others[2], others[3]]]);
         expectBox(draw.highlights.getBox('a'), expected);
         expect(drawn).toHaveLength(1);
         expect(drawn[0].moving).toBe(true);
@@ -224,9 +233,9 @@ describe('the box of a set whose features all move by one set of motion', () => 
         ['a', ids.slice(0, 600)],
         ['b', ids.slice(400)],
       ] as const) {
-        const held = boxOfPoints(members.map((each) => heldAt(instance, each)));
-        const quad = cornersOf(movedCorners(operationOfSet(instance, 3), ...held));
-        expectBox(draw.highlights.getBox(id), boxOfPoints(quad));
+        const at = members.map((each) => heldAt(instance, each));
+        const moved = pointsMoved(operationOfSet(instance, 3), at);
+        expectBox(draw.highlights.getBox(id), boxOfPoints(moved));
       }
     }
     expect([readingsOf(instance, 'a'), readingsOf(instance, 'b')]).toEqual(readings);

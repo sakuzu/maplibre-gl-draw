@@ -136,32 +136,17 @@ export function movedFeatures(
   return output;
 }
 
-/**
- * Whether operations applied one after the other turn what they move: whether one of them is a
- * rotation. Under moves and scalings alone the frame of an area or a line is the level box around
- * the vertices of its hull that can be extreme, or around the simplified outline of a large shape,
- * moved (`simplified-outline.ts`), as the box written after them is level; the corners of its box
- * moved by the built-in computation lean and bend a little on the globe, and swing outward from a
- * shape with no position at those corners
- *
- * @internal
- */
-export function operationsTurn(operations: Iterable<TransformOperation>): boolean {
+/** Whether one of some operations is a rotation */
+function operationsTurn(operations: Iterable<TransformOperation>): boolean {
   for (const operation of operations) if (operation.kind === 'rotate') return true;
   return false;
 }
 
 /**
  * The number of operations, applied one after the other, up to their last scaling and with it (0
- * for none). A scaling moves a feature that keeps its shape by `sizeFactor` and the others by the
- * factors along the axes, so a box moved through it does not hold them all; the box of several
- * features turned with a scaling is taken around their frames moved up to there (a level box, so
- * that it holds every frame), and moved by the rest. Under operations that end with a scaling, the
- * box is level, though the frames lean by a rotation under it
- *
- * @internal
+ * for none)
  */
-export function scaledThrough(operations: readonly TransformOperation[]): number {
+function scaledThrough(operations: readonly TransformOperation[]): number {
   for (let i = operations.length - 1; i >= 0; i--) {
     if (operations[i].kind === 'scale') return i + 1;
   }
@@ -184,7 +169,9 @@ export interface StackParts {
 }
 
 /**
- * Splits a stack of operations after its last scaling (`scaledThrough`). A stack whose part after
+ * Splits a stack of operations after its last scaling. A scaling moves a feature that keeps its shape
+ * by `sizeFactor` and the others by the factors along the axes, so a box moved through it does not
+ * hold them all: what is boxed is moved up to there first. A stack whose part after
  * the last scaling does not turn takes that part into the part before as well: the part before is
  * the whole stack, and the box of the positions moved by it is level. A stack that turns there
  * keeps it apart: the box of the positions moved up to the last scaling is turned by it

@@ -2,91 +2,57 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The boxes the frames of a selection of a few features are drawn from, with the sketches
+ * The boxes the frames of features drawn one at a time are drawn from, with the sketches: the
+ * features with no row in the tables of the drawing (the images, the custom types, those with
+ * companions), and every feature of an instance without these tables. The frames of the rows of a
+ * table are drawn from the extents the GPU holds, and what the CPU reads of them is read back
+ * (`layer/read-aggregates.ts`): their boxes are not worked out here while they move, as that would
+ * move every position of each of them.
  *
- * A feature a `transform` sketch moves is framed by the box of the feature as the document holds
- * it (`computeBoundingBox`: the box of its positions, the box of a circle, the box a custom type
- * gives), its four corners and its center moved by the operation of that sketch with the built-in
- * computation, those of the earlier sketches being written stacked under it first, and as the
- * positions of a feature that keeps its shape for one that does (`movedFeatures`): a quad that
- * leans as the feature turns, as the frames of the rows of a selection of many features lean in
- * their program (`ui/bulk-frames-motion.ts`). The box under the move is that of the feature with
- * the patch and the vertices placed of the other sketches applied, as it is drawn before the
- * move. The work of a move is a few points of each feature, whatever the number of its positions:
- * the box of a feature of a built-in type is read once for the object of the feature (its box does
- * not depend on the camera), and that of a custom type, read from the screen, at each reading.
- * Every feature of one sketch, with the same sketches under it, is moved in one computation.
+ * Each box is worked out when it is asked for, once a reading. What a `transform` sketch moves is
+ * split after its last scaling (`stackParts`):
  *
- * A feature of one position whose box is made from its fields (an image, turned by its field of
- * angle and sized by its field of size in the pixels of its latitude; a point of a custom type that
- * gives its box) is framed by the box of the feature moved as the write moves it: its position and
- * its fields (the angle turned, the size times `sizeFactor`), its box made again from them, as it
- * is drawn and once written. So is a circle, whose box is made from its position and its radius,
- * under operations that do not turn it (under a rotation its frame leans as the others do). That
- * is one position per feature too.
+ * - When nothing turns after it, the frame of a feature is the box of the feature as it is drawn
+ *   (`computeBoundingBox` of its shape with every sketch applied), which is the box it has once
+ *   written: level for an area, a line or a point, and leaning by its field of angle for an image.
+ *   The shape is the one made to draw the feature, so the work is one reading of its positions
+ * - When it turns, the frame is the box of the feature moved up to the last scaling (the box the
+ *   document holds, with the patch and the vertices placed of the other sketches, for a stack with
+ *   no scaling), its four corners and its center moved by the rest with the built-in computation:
+ *   a quad that leans as the feature turns, as the frames of the rows of a table lean. A feature of
+ *   one position whose box is made from its fields (an image, turned by its field of angle and sized
+ *   by its field of size in the pixels of its latitude; a point of a custom type that gives its box)
+ *   is framed by the box of the feature as it is drawn under it too
  *
- * When none of those operations turns (moves and scalings alone, `operationsTurn`, read once for
- * the operations of a sketch, not for each feature), the frame of an area, a line or a point is a
- * level box, as the box written after it is, where the corners of its box moved lean and bend a
- * little on the globe, and swing outward from a shape with no position at the corners of its box (a
- * diamond, a triangle); and the positions extreme before the move are not always those extreme
- * after it (the far end of a side nearly level, under a scaling far from its center or a move near
- * a pole). Its shape is built once for the object of the feature while sketches are put, and
- * dropped when none is (`simplified-outline.ts`): for a small shape, the convex hull of its
- * positions, whose vertices that can be extreme are chosen at each move by the lean of the
- * operations at the middle and the corners of the box of the hull and moved (`convex-hull.ts`, some
- * four to ten a feature for a drag); for a shape as large as a country, a simplified outline of its
- * positions, moved whole (all of its positions under a move that takes a pole near it, not counted
- * below). The outlines one sketch moves are at most `MOST_OUTLINE_POSITIONS` positions in all,
- * those of its features and those of the box of a selection of many features it moves: past that,
- * they are simplified again together to the least tolerance that fits (`withinPositions`), the
- * outlines of the features with those of the box when it gives them so (`ManySelection.fitted`).
- * A feature the sketch also patches or places is built again at each reading: its outline is left
- * out of that fit and moved as it is, outside those positions. A feature whose box a custom type
- * gives, level, is framed by the level box around the corners of that box moved. The box of
- * several features is then the level box around their frames, as the box written after them is
- * that of the boxes written (a feature that keeps its shape is scaled by `sizeFactor`, not by the
- * factors along the axes, so it does not lie where the box of all of them moved would put it).
- *
- * When one of them turns, the box of several features the same sketches move is the box of their
- * boxes under the move, its corners and its center moved as theirs are: a quad that leans as they
- * turn, which holds them all as they turn together. Under operations with a scaling it is the
- * level box around their frames moved up to the last scaling, each as its feature is (one that
- * keeps its shape by `sizeFactor`, `scaledThrough`; by its hull or its outline when no operation up
- * to there turns), moved by the rest; when the scaling is the last, the level box around their
- * frames, which lean by a rotation under it. A frame made again from its position and its fields
- * is not its box moved (an image moved toward the equator is larger on the ground): it is written
- * back through the rest, moves and rotations, by the opposite of each (`undonePositions`, four
- * points per feature, one computation per operation), so that the box moved by the rest holds it.
- * The box is taken once for the same features under the same operations: the renderer and the
- * drawer of the handles read it in one frame.
+ * When one sketch, with the same sketches under it, moves several features and turns them, the box
+ * of them all is the level box around their boxes moved up to the last scaling, its corners and its
+ * center moved by the rest: a quad that holds them all as they turn together. A frame made again
+ * from a position and fields is not its box moved (an image moved toward the equator is larger on
+ * the ground): it is written back through the rest, moves and rotations, by the opposite of each
+ * (`undonePositions`, four points per feature, one computation per operation), so that the box moved
+ * by the rest holds it. The box is taken once for the same features under the same operations: the
+ * renderer and the drawer of the handles read it in one frame. Else the box of several features is
+ * the level box around the corners of their frames.
  *
  * A feature no `transform` sketch moves (none names it, or it is locked) is framed by the box of
- * the feature given, as it is drawn; the box of several features not all moved by the same
- * sketches is the box of the corners of their frames.
+ * the feature given, as it is drawn. The box of a feature of a built-in type is read once for the
+ * object of the feature (its box does not depend on the camera), and that of a custom type, read
+ * from the screen, at each reading.
  *
  * @internal
  */
 
 import type { FieldsResolver } from '../../shared/transform-fields.js';
-import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import type { WorkCounts } from '../../shared/work-counts.js';
 import type { Feature, TransformOperation } from '../../store/types.js';
 import {
   type BoundingBoxCoords,
   computeBoundingBox,
-  isLevelBox,
   type SelectionExtensionRegistry,
 } from '../ui/selection-ui/index.js';
-import { type FrameShape, hullFrames, isOutline } from './convex-hull.js';
-import { movedFeatures, operationsTurn, scaledThrough, undonePositions } from './drawn-inverse.js';
-import {
-  MOST_OUTLINE_POSITIONS,
-  shapeOfCoordinates,
-  withinPositions,
-} from './simplified-outline.js';
+import { movedFeatures, type StackParts, stackParts, undonePositions } from './drawn-inverse.js';
 import { drawnFeature } from './sketch-kinds.js';
-import type { Sketches } from './sketches.js';
+import type { DrawnEdit, Sketches } from './sketches.js';
 
 /**
  * The boxes the frames of some features are drawn from, in one frame
@@ -95,17 +61,15 @@ import type { Sketches } from './sketches.js';
  */
 export interface FrameBoxes {
   /**
-   * The box of a feature a `transform` sketch moves: under operations that do not turn, the level
-   * box around the vertices of the hull of its positions that can be extreme, moved, or around the
-   * positions of the simplified outline of a large shape, all moved; else the box
-   * the document holds it in, its corners and its center moved by the operations (null for a
-   * feature no such sketch moves, and for one not among those read)
+   * The box of a feature a `transform` sketch moves: the box of the feature as it is drawn, or,
+   * while it turns after its last scaling, its box up to there with its corners and its center
+   * moved by the rest (null for a feature no such sketch moves, and for one not among those read)
    */
   movedOf(id: string): BoundingBoxCoords | null;
   /**
    * Whether a `transform` sketch alone draws a feature otherwise (no patch nor vertices placed of
    * another sketch): its shape drawn is that of the document moved, so that what reads no more of
-   * it than its box reads the feature the document holds
+   * it than its box reads the feature the document holds. No position is moved to tell
    */
   movedAlone(id: string): boolean;
   /**
@@ -116,17 +80,15 @@ export interface FrameBoxes {
   /** The box the frame of a feature is drawn from: its box moved, else the box of the feature given */
   boxOf(feature: Feature): BoundingBoxCoords | null;
   /**
-   * The box of several features: their boxes under the move with the corners moved (up to the last
-   * scaling, the level box around them moved one by one), when the same sketches move every one of
-   * them and turn them, else the box of the corners of their frames
-   * (null for none)
+   * The box of several features: the level box around their boxes moved up to the last scaling, with
+   * its corners moved by the rest, when the same sketches move every one of them and turn them after
+   * it, else the level box around the corners of their frames (null for none)
    */
   wholeOf(features: readonly Feature[]): BoundingBoxCoords | null;
   /**
    * Whether the box of some features (`wholeOf`) is turned by the sketches that move them: the box
-   * of one feature a sketch that turns moves, or of several the same such sketches move, but for a
-   * scaling last, which leaves it level. It leans until their write is done, so a resize, which
-   * reads a level box, does not start from it
+   * of one feature a sketch turns after the last scaling, or of several the same such sketches move.
+   * It leans until their write is done, so a resize, which reads a level box, does not start from it
    */
   wholeTurns(features: readonly Feature[]): boolean;
 }
@@ -139,29 +101,9 @@ export interface FrameBoxes {
 export interface FrameBoxesReader {
   /**
    * The boxes the frames of some features (as the document holds them, or as they are drawn) are
-   * drawn from in a frame, with the registrations of the selection UI (for the custom types). The
-   * outlines of the features of each sketch are simplified again together to the least tolerance
-   * that fits `MOST_OUTLINE_POSITIONS` (`withinPositions`); or, given `fitted`, as it gives them:
-   * fitted with the outlines the sketch moves besides them (the box of a selection of many
-   * features, `ManySelection.fitted`), to one tolerance for all of them
+   * drawn from in a frame, with the registrations of the selection UI (for the custom types)
    */
-  frameBoxes(
-    features: readonly Feature[],
-    extensions?: SelectionExtensionRegistry,
-    fitted?: ReadonlyMap<FrameShape, FrameShape>,
-  ): FrameBoxes;
-  /**
-   * The simplified outlines the frames of some features are moved from, by the top operation of
-   * the sketch that moves them: the shapes `frameBoxes` reads for them, for a fit with the outlines
-   * a sketch moves besides them. A feature the sketch also patches or places is left out: it is
-   * built again at each reading, so its outline is a new object each time, which no fit would hold
-   * and which would have the box moved again at every reading; its frame moves its own outline,
-   * outside the positions of the sketch
-   */
-  frameOutlines(
-    features: readonly Feature[],
-    extensions?: SelectionExtensionRegistry,
-  ): ReadonlyMap<TransformOperation, readonly FrameShape[]>;
+  frameBoxes(features: readonly Feature[], extensions?: SelectionExtensionRegistry): FrameBoxes;
 }
 
 /**
@@ -176,30 +118,35 @@ export interface FrameBoxesDeps {
   /** A feature as the document holds it (undefined for none) */
   readonly featureOf: (id: string) => Feature | undefined;
   readonly counts?: WorkCounts;
+  /**
+   * A feature of the document as it is drawn, kept for the frame (`DrawnShapes.over`); made for each
+   * reading when omitted
+   */
+  readonly over?: (feature: Feature) => Feature;
 }
 
 /** The operations a feature is moved by, in the order they apply (the top one last) */
 type Chain = readonly TransformOperation[];
 
-/**
- * A feature moved: its box under the move, the operations and whether one of them turns, its box
- * moved, and whether alone
- */
-interface Moved {
-  readonly under: BoundingBoxCoords;
+/** The operations of some features, and what they are split in after the last scaling */
+interface Stack extends StackParts {
   readonly chain: Chain;
-  readonly turns: boolean;
-  readonly box: BoundingBoxCoords;
+}
+
+/** A feature a `transform` sketch moves, its boxes worked out when they are asked for */
+interface Moved {
+  readonly stack: Stack;
+  /** Whether no other kind of sketch draws it otherwise */
   readonly alone: boolean;
-  /** Whether its box is made again from its position and its fields moved (`boxFromFields`) */
-  readonly rebuilt: boolean;
   /**
-   * The hull of its positions under the move, or their simplified outline for a large shape (null
-   * for a box not made from its positions)
+   * Whether its box is that of the feature as it is drawn under operations that turn it too (made
+   * from its position and its fields, `boxFromFields`)
    */
-  readonly hull: FrameShape | null;
-  /** Whether it keeps its shape (a scaling moves it by `sizeFactor`) */
-  readonly uniform: boolean;
+  readonly rebuilt: boolean;
+  /** The box its frame is drawn from */
+  box(): BoundingBoxCoords | null;
+  /** Its box under the operations up to the last scaling, with it */
+  before(): BoundingBoxCoords | null;
 }
 
 /** No box read */
@@ -233,21 +180,13 @@ function boxAt(points: Float64Array, at: number): BoundingBoxCoords {
   };
 }
 
-/**
- * Moves the five points of each box by the operations, in order, with the built-in computation, as
- * the positions of a feature that keeps its shape for the boxes `uniform` marks (1 for one; null
- * for none)
- */
-function moveBoxes(chain: Chain, boxes: readonly BoundingBoxCoords[], uniform: Uint8Array | null) {
-  if (boxes.length === 0) return [];
-  let points: Float64Array = new Float64Array(boxes.length * 10);
-  const starts = new Int32Array(boxes.length + 1);
-  boxes.forEach((box, i) => {
-    pointsOf(box, points, i * 10);
-    starts[i + 1] = (i + 1) * 5;
-  });
-  for (const operation of chain) points = movedFeatures(operation, points, starts, uniform);
-  return boxes.map((_, i) => boxAt(points, i * 10));
+/** The corners and the center of a box moved by operations, in order, with the built-in computation */
+function moveBox(chain: Chain, box: BoundingBoxCoords): BoundingBoxCoords {
+  let points: Float64Array = new Float64Array(10);
+  pointsOf(box, points, 0);
+  const starts = Int32Array.of(0, 5);
+  for (const operation of chain) points = movedFeatures(operation, points, starts, null);
+  return boxAt(points, 0);
 }
 
 /**
@@ -282,82 +221,6 @@ function writtenBack(chain: Chain, boxes: readonly BoundingBoxCoords[]): Boundin
   });
 }
 
-/** The level box of `[minX, minY, maxX, maxY]` from `at`, its center in its middle */
-function levelBox(edges: ArrayLike<number>, at: number): BoundingBoxCoords {
-  const [minX, minY, maxX, maxY] = [edges[at], edges[at + 1], edges[at + 2], edges[at + 3]];
-  return {
-    topLeft: [minX, maxY],
-    topRight: [maxX, maxY],
-    bottomRight: [maxX, minY],
-    bottomLeft: [minX, minY],
-    center: [(minX + maxX) / 2, (minY + maxY) / 2],
-  };
-}
-
-/**
- * What the frame of a feature is moved from: its box under the move, the hull of its positions or
- * their simplified outline
- */
-interface Framed {
-  readonly under: BoundingBoxCoords;
-  /**
-   * The hull of its positions under the move, or their simplified outline for a large shape (null
-   * for a box not made from its positions)
-   */
-  readonly hull: FrameShape | null;
-  readonly uniform: boolean;
-}
-
-/** Which of some features keep their shape: 1 for one that does (null for none) */
-function keepsOf(framed: readonly Framed[]): Uint8Array | null {
-  const keeps = Uint8Array.from(framed, (each) => (each.uniform ? 1 : 0));
-  return keeps.includes(1) ? keeps : null;
-}
-
-/**
- * The frames of features moved by operations: under operations that turn (`turns`), the corners
- * and the center of each box moved, a quad; else the level box around the vertices of the hull of
- * each that can be extreme after the move, moved (`convex-hull.ts`), or around the positions of
- * the simplified outline of a large one, all moved; or, for a box not made from positions, around
- * its corners moved when it is level (a quad when it is not)
- */
-function framesMoved(chain: Chain, framed: readonly Framed[], turns: boolean): BoundingBoxCoords[] {
-  const out: BoundingBoxCoords[] = new Array(framed.length);
-  const hulled: number[] = [];
-  const boxed: number[] = [];
-  framed.forEach((each, i) => {
-    (!turns && each.hull ? hulled : boxed).push(i);
-  });
-  if (hulled.length > 0) {
-    const of = hulled.map((i) => framed[i]);
-    const edges = hullFrames(
-      chain,
-      of.map((each) => each.hull as FrameShape),
-      keepsOf(of),
-    );
-    hulled.forEach((i, k) => {
-      out[i] = levelBox(edges, k * 4);
-    });
-  }
-  if (boxed.length > 0) {
-    const of = boxed.map((i) => framed[i]);
-    const moved = moveBoxes(
-      chain,
-      of.map((each) => each.under),
-      keepsOf(of),
-    );
-    boxed.forEach((i, k) => {
-      const box = moved[k];
-      if (turns || !isLevelBox(framed[i].under)) {
-        out[i] = box;
-        return;
-      }
-      out[i] = cornersBox([box]) as BoundingBoxCoords;
-    });
-  }
-  return out;
-}
-
 /** Whether two chains are the same operations */
 function sameChain(a: Chain, b: Chain): boolean {
   return a.length === b.length && a.every((operation, i) => operation === b[i]);
@@ -365,20 +228,17 @@ function sameChain(a: Chain, b: Chain): boolean {
 
 /**
  * Whether the box of a feature is made from one position and its fields, so that it is made again
- * from the feature moved: an image, a point of a type with a field of angle, or of a custom type
- * that gives its box; and, under operations that do not turn (`turns` false), a point of a type
- * with a field of size (a circle), whose box is level
+ * from the feature as it is drawn when operations turn it: an image, a point of a type with a field
+ * of angle, or of a custom type that gives its box
  */
 function boxFromFields(
   feature: Feature,
   fieldsOf: FieldsResolver,
   extensions: SelectionExtensionRegistry | undefined,
-  turns: boolean,
 ): boolean {
   if (feature.geometry?.type !== 'Point') return false;
   if (extensions?.getBoundingBoxCalculator(feature.type)) return true;
-  const fields = fieldsOf(feature.type, feature.id);
-  return fields.rotation !== undefined || (!turns && fields.size !== undefined);
+  return fieldsOf(feature.type, feature.id).rotation !== undefined;
 }
 
 /**
@@ -410,43 +270,44 @@ export function cornersBox(boxes: Iterable<BoundingBoxCoords | null>): BoundingB
   };
 }
 
+/** A value worked out the first time it is asked for */
+function once<T>(make: () => T): () => T {
+  let made: { readonly value: T } | null = null;
+  return () => {
+    made ??= { value: make() };
+    return made.value;
+  };
+}
+
 /**
- * The box of several features the same sketches move and turn (`first` the move of the first of
- * them, `members` the moves of each): under a scaling last, the level box around their frames, as
- * they are drawn; else, up to the last scaling, the level box around the frames, each moved as its
- * feature is (one that keeps its shape by `sizeFactor`; by its hull or its outline when none of
- * those operations turns), and around the frames made again from their position and their fields
- * written back through the rest; then that box moved by the rest
+ * The box of several features the same sketches move, and turn after the last scaling of them
+ * (`stack`): the level box around their boxes moved up to there, and around the frames made again
+ * from their position and their fields written back through the rest; then that box moved by the
+ * rest
  */
-function turnedWhole(members: readonly Moved[], first: Moved): BoundingBoxCoords | null {
-  const cut = scaledThrough(first.chain);
-  if (cut === first.chain.length) return cornersBox(members.map((each) => each.box));
-  const rest = first.chain.slice(cut);
-  const scaledBy = first.chain.slice(0, cut);
-  const scaled = cornersBox([
-    ...framesMoved(
-      scaledBy,
-      members.filter((each) => !each.rebuilt),
-      operationsTurn(scaledBy),
-    ),
-    ...writtenBack(
-      rest,
-      members.filter((each) => each.rebuilt).map((each) => each.box),
-    ),
-  ]);
-  if (!scaled) return null;
-  return moveBoxes(rest, [scaled], null)[0];
+function turnedWhole(members: readonly Moved[], { after }: Stack): BoundingBoxCoords | null {
+  const rebuilt: BoundingBoxCoords[] = [];
+  const before: (BoundingBoxCoords | null)[] = [];
+  for (const each of members) {
+    if (!each.rebuilt) before.push(each.before());
+    else {
+      const box = each.box();
+      if (box) rebuilt.push(box);
+    }
+  }
+  const held = cornersBox([...before, ...writtenBack(after, rebuilt)]);
+  return held && moveBox(after, held);
 }
 
 /**
  * Makes the readings of the frames of an instance: given features (as the document holds them, or
  * as they are drawn) and the registrations of the selection UI, the boxes their frames are drawn
- * from in this frame, and the outlines they are moved from, with the shapes built once for both
+ * from in this frame
  *
  * @internal
  */
 export function createFrameReading(deps: FrameBoxesDeps): FrameBoxesReader {
-  const { sketches, fieldsOf, isFeatureLocked, featureOf } = deps;
+  const { sketches, fieldsOf, isFeatureLocked, featureOf, counts } = deps;
   /** The boxes of the features of the built-in types, by the object of the feature */
   const boxes = new WeakMap<Feature, BoundingBoxCoords | null>();
 
@@ -465,225 +326,119 @@ export function createFrameReading(deps: FrameBoxesDeps): FrameBoxesReader {
     }
     return box;
   };
-  /**
-   * The shapes the frames of the features whose box is that of their positions are moved from (the
-   * hull of their positions, or their simplified outline for a large shape), by the object of the
-   * feature (null for one whose box is not): dropped at a reading with no sketch put, so that the
-   * positions an outline keeps for a move near a pole (all of those of the shape, and their
-   * earth-centred coordinates) live with the sketches, not with the object of the feature
-   */
-  let shapes = new WeakMap<Feature, FrameShape | null>();
-  let shapesKept = false;
 
   /**
-   * The shape the frame of a feature whose box is that of its positions is moved from (null for an
-   * image, a circle and a type that gives its box): built once for the object of a feature the
-   * document holds, at the first reading after a sketch is put
+   * A feature a sketch moves by the operations of a stack, with what its boxes are read from (no
+   * position is read before a box is asked for)
    */
-  const shapeOf = (
+  const movedBy = (
     feature: Feature,
+    edit: DrawnEdit,
+    stack: Stack,
     extensions: SelectionExtensionRegistry | undefined,
-  ): FrameShape | null => {
-    if (feature.type === 'Image' || feature.type === 'Circle') return null;
-    if (extensions?.getBoundingBoxCalculator(feature.type)) return null;
-    let found = shapes.get(feature);
-    if (found === undefined) {
-      found = feature.geometry ? shapeOfCoordinates(coordinatesOf(feature)) : null;
-      shapes.set(feature, found);
-      shapesKept = true;
-    }
-    return found;
+  ): Moved => {
+    const { update, places } = edit;
+    const rebuilt = stack.turns && boxFromFields(feature, fieldsOf, extensions);
+    const drawn = once(() =>
+      boxOfFeature(
+        deps.over ? deps.over(feature) : drawnFeature(feature, edit, fieldsOf, counts),
+        extensions,
+      ),
+    );
+    const before = once(() => {
+      const { before: chain } = stack;
+      if (chain.length === 0 && !update && !places) return boxOfFeature(feature, extensions);
+      const transform = chain.at(-1);
+      const upTo = { update, places, ...(transform && { transform, under: chain.slice(0, -1) }) };
+      return computeBoundingBox(drawnFeature(feature, upTo, fieldsOf, counts), extensions);
+    });
+    const turned = once(() => {
+      const box = before();
+      return box && moveBox(stack.after, box);
+    });
+    return {
+      stack,
+      alone: !update && !places,
+      rebuilt,
+      box: stack.turns && !rebuilt ? turned : drawn,
+      before,
+    };
   };
 
-  /** The shapes dropped at a reading with no sketch put */
-  const dropShapes = (): void => {
-    if (sketches.empty && shapesKept) {
-      shapes = new WeakMap();
-      shapesKept = false;
-    }
-  };
-
-  /**
-   * The feature a sketch moves, and the feature under its move (with the other kinds applied, as
-   * drawn before it), with its edit; null for one no `transform` sketch moves or a locked one
-   */
-  const movedOf = (given: Feature) => {
-    const edit = sketches.drawnEditOf(given.id);
-    if (!edit?.transform) return null;
-    const feature = featureOf(given.id);
-    if (!feature || isFeatureLocked(feature)) return null;
-    const below =
-      edit.update || edit.places
-        ? drawnFeature(feature, { update: edit.update, places: edit.places }, fieldsOf, deps.counts)
-        : feature;
-    return { edit, transform: edit.transform, feature, below };
-  };
-
-  const frameOutlines: FrameBoxesReader['frameOutlines'] = (features, extensions) => {
-    dropShapes();
-    const out = new Map<TransformOperation, FrameShape[]>();
-    if (sketches.empty) return out;
-    for (const given of features) {
-      const moved = movedOf(given);
-      if (!moved || moved.below !== moved.feature) continue;
-      const shape = shapeOf(moved.feature, extensions);
-      if (!(shape && isOutline(shape))) continue;
-      const list = out.get(moved.transform);
-      if (list) list.push(shape);
-      else out.set(moved.transform, [shape]);
-    }
-    return out;
-  };
-
-  const frameBoxes: FrameBoxesReader['frameBoxes'] = (features, extensions, fitted) => {
-    dropShapes();
+  const frameBoxes: FrameBoxesReader['frameBoxes'] = (features, extensions) => {
     if (features.length === 0) return NONE;
     const boxOf = (feature: Feature) => boxOfFeature(feature, extensions);
     const moved = new Map<string, Moved>();
-    // The features to move, by the operations that move them (the top one, then those under it)
-    const groups = new Map<
-      TransformOperation,
-      {
-        chain: Chain;
-        turns: boolean;
-        features: Feature[];
-        framed: Framed[];
-        alone: boolean[];
-        rebuilt: (BoundingBoxCoords | null)[];
-      }[]
-    >();
+    // The stacks of the features, by their top operation: split once for the operations, not for
+    // each feature
+    const stacks = new Map<TransformOperation, Stack[]>();
+    const stackOf = (transform: TransformOperation, under: Chain): Stack => {
+      const chain = [...under, transform];
+      const list = stacks.get(transform) ?? [];
+      let stack = list.find((each) => sameChain(each.chain, chain));
+      if (!stack) {
+        stack = { chain, ...stackParts(chain) };
+        stacks.set(transform, [...list, stack]);
+      }
+      return stack;
+    };
     if (!sketches.empty) {
-      for (const given of features) {
-        const found = movedOf(given);
-        if (!found) continue;
-        const { edit, transform, feature, below } = found;
-        // The box under the move: of the feature with the other kinds applied, as drawn before it
-        const under = below === feature ? boxOf(feature) : computeBoundingBox(below, extensions);
-        if (!under) continue;
-        const chain = [...(edit.under ?? []), transform];
-        const list = groups.get(transform) ?? [];
-        if (list.length === 0) groups.set(transform, list);
-        let group = list.find((each) => sameChain(each.chain, chain));
-        if (!group) {
-          // Whether the operations turn, once for the operations, not for each feature
-          group = {
-            chain,
-            turns: operationsTurn(chain),
-            features: [],
-            framed: [],
-            alone: [],
-            rebuilt: [],
-          };
-          list.push(group);
-        }
-        group.features.push(feature);
-        group.framed.push({
-          under,
-          hull: shapeOf(below, extensions),
-          uniform: fieldsOf(feature.type, feature.id).uniform === true,
-        });
-        group.alone.push(below === feature);
-        // The box of a feature made from one position and its fields: made again from it moved
-        group.rebuilt.push(
-          boxFromFields(feature, fieldsOf, extensions, group.turns)
-            ? computeBoundingBox(drawnFeature(feature, edit, fieldsOf, deps.counts), extensions)
-            : null,
-        );
+      for (const { id } of features) {
+        const edit = sketches.drawnEditOf(id);
+        if (!edit?.transform) continue;
+        const feature = featureOf(id);
+        if (!feature || isFeatureLocked(feature)) continue;
+        const stack = stackOf(edit.transform, edit.under ?? []);
+        moved.set(id, movedBy(feature, edit, stack, extensions));
       }
     }
-    for (const list of groups.values()) {
-      // The outlines of the features of one sketch within the most positions it moves: fitted
-      // with the outlines it moves besides them when given
-      const shapesOfSketch = list.flatMap((group) => group.framed.map((each) => each.hull));
-      const within = fitted
-        ? shapesOfSketch.map((shape) => (shape ? (fitted.get(shape) ?? shape) : shape))
-        : withinPositions(shapesOfSketch, MOST_OUTLINE_POSITIONS);
-      let at = 0;
-      for (const group of list) {
-        group.framed = group.framed.map((each) => ({ ...each, hull: within[at++] }));
-      }
-      for (const { chain, turns, features: members, framed, alone, rebuilt } of list) {
-        // The frames moved, but for the frames made again from the features moved
-        const kept = members.flatMap((_, i) => (rebuilt[i] ? [] : [i]));
-        const movedKept = framesMoved(
-          chain,
-          kept.map((i) => framed[i]),
-          turns,
-        );
-        const at: BoundingBoxCoords[] = [];
-        kept.forEach((i, k) => {
-          at[i] = movedKept[k];
-        });
-        members.forEach((feature, i) => {
-          moved.set(feature.id, {
-            ...framed[i],
-            chain,
-            turns,
-            box: rebuilt[i] ?? at[i],
-            alone: alone[i],
-            rebuilt: rebuilt[i] !== null,
-          });
-        });
-      }
-    }
+    const frameOf = (feature: Feature): BoundingBoxCoords | null => {
+      const move = moved.get(feature.id);
+      return move ? move.box() : boxOf(feature);
+    };
     /**
-     * The move of the first of several features, when the same sketches move every one of them and
-     * turn them (null otherwise)
+     * The stack that moves every one of several features, when it turns them after its last scaling
+     * (null otherwise)
      */
-    const turnedTogether = (list: readonly Feature[]): Moved | null => {
-      const first = moved.get(list[0].id);
-      if (!first?.turns) return null;
-      for (const feature of list) {
-        const each = moved.get(feature.id);
-        if (each === undefined || !sameChain(each.chain, first.chain)) return null;
-      }
-      return first;
+    const turnedTogether = (list: readonly Feature[]): Stack | null => {
+      const stack = moved.get(list[0].id)?.stack;
+      if (!stack?.turns) return null;
+      return list.every((feature) => moved.get(feature.id)?.stack === stack) ? stack : null;
     };
     /**
      * The last box of several features turned together, with the features (the objects, in order)
-     * and the operations it was taken for: the renderer and the drawer of the handles read it for
-     * the same features in one frame. The boxes it is taken from are read once, above, so it holds
-     * for the same features under the same operations; other features or operations take another
+     * it was taken for: the renderer and the drawer of the handles read it for the same features in
+     * one frame
      */
     let lastWhole: {
       readonly list: readonly Feature[];
-      readonly chain: Chain;
       readonly box: BoundingBoxCoords | null;
     } | null = null;
     const sameList = (a: readonly Feature[], b: readonly Feature[]) =>
       a.length === b.length && a.every((feature, i) => feature === b[i]);
     return {
-      movedOf: (id) => moved.get(id)?.box ?? null,
+      movedOf: (id) => moved.get(id)?.box() ?? null,
       movedAlone: (id) => moved.get(id)?.alone === true,
       heldOf: (feature) => boxOf(featureOf(feature.id) ?? feature),
-      boxOf: (feature) => moved.get(feature.id)?.box ?? boxOf(feature),
+      boxOf: frameOf,
       wholeOf: (list) => {
         if (list.length === 0) return null;
-        if (list.length === 1) return moved.get(list[0].id)?.box ?? boxOf(list[0]);
-        const first = turnedTogether(list);
-        if (!first)
-          return cornersBox(list.map((feature) => moved.get(feature.id)?.box ?? boxOf(feature)));
-        if (
-          lastWhole &&
-          sameChain(lastWhole.chain, first.chain) &&
-          sameList(lastWhole.list, list)
-        ) {
-          return lastWhole.box;
-        }
+        if (list.length === 1) return frameOf(list[0]);
+        const stack = turnedTogether(list);
+        if (!stack) return cornersBox(list.map(frameOf));
+        if (lastWhole && sameList(lastWhole.list, list)) return lastWhole.box;
         const members = list.map((feature) => moved.get(feature.id) as Moved);
-        const box = turnedWhole(members, first);
-        lastWhole = { list: [...list], chain: first.chain, box };
+        const box = turnedWhole(members, stack);
+        lastWhole = { list: [...list], box };
         return box;
       },
       wholeTurns: (list) => {
-        if (list.length === 1) return moved.get(list[0].id)?.turns === true;
-        if (list.length < 2) return false;
-        // A scaling last leaves the box of several features level, as the box of many features
-        const first = turnedTogether(list);
-        return first !== null && scaledThrough(first.chain) < first.chain.length;
+        if (list.length === 0) return false;
+        if (list.length === 1) return moved.get(list[0].id)?.stack.turns === true;
+        return turnedTogether(list) !== null;
       },
     };
   };
 
-  return { frameBoxes, frameOutlines };
+  return { frameBoxes };
 }

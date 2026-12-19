@@ -447,9 +447,9 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     if (!feature?.visible || isLocallyHidden(feature, store)) continue;
     held.push(feature);
   }
-  // A feature a `transform` sketch moves is framed from its box moved, so it is not made as it is
-  // drawn in every frame (its positions moved), but for what reads the shape drawn: the handles of
-  // a single selection, and the frame of a point of a type that gives its outline or its extent
+  // A feature a `transform` sketch moves is framed on the GPU, from its row, so it is not made as it
+  // is drawn in every frame (its positions moved), but for what reads the shape drawn: the handles
+  // of a single selection, and the frame of a point of a type that gives its outline or its extent
   const extensions = r.selectionUIRenderer.extensions;
   const frameBoxes = input.drawn.frameBoxes(held, extensions);
   const selectedFeatures = held.map((feature) =>

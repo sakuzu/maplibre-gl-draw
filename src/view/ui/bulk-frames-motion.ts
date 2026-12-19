@@ -30,13 +30,9 @@
  * (`FrameKeys`), so that a change of the operation of a set alone makes no instance. A row moved by
  * a sketch without a set alone is framed by the box the document holds it in, its corners and its
  * center moved by the operation of that sketch on the CPU (`movedFrameBoxes`): the instances of its
- * group are made again whenever that sketch changes, as its rows are told written then. The boxes
- * moved on the CPU (the frame of all of the features selected, the boxes of the sets framed in a
- * color) move their corners with the built-in computation (`movedCorners`); the frame of all of
- * them under operations that do not turn moves the vertices of the hull of the rows that can be
- * extreme and the simplified outlines of the rows as large as a country
- * (`bulk-selection-hull.ts`). The frame of each row keeps the corners of its box: its
- * instance holds one box, and the positions of every row selected would be read for its hull.
+ * group are made again whenever that sketch changes, as its rows are told written then. What the CPU
+ * reads of the boxes of rows that turn moves their corners with the built-in computation
+ * (`movedCorners`).
  *
  * A row written whose byte waits for its chunk built again (`table-written-rows.ts`) still names
  * its set, so that the GPU draws it from the shape its chunk holds, moved by the set, while its
@@ -92,21 +88,6 @@ function fiveStarts(): Int32Array {
 /** Five features of one position each that keep their shape (made per call: a move reads it) */
 function fiveKept(): Uint8Array {
   return new Uint8Array(5).fill(1);
-}
-
-/**
- * Five points moved by an operation with the built-in computation, one pair after the other (as
- * those of a feature that keeps its shape when `keeps`: a scaling moves them by `sizeFactor`)
- *
- * @internal
- */
-export function movedFive(
-  operation: TransformOperation,
-  points: readonly (readonly number[])[],
-  under: readonly TransformOperation[] = NO_UNDER,
-  keeps = false,
-): Float64Array {
-  return movedThrough(operation, under, new Float64Array(points.flat()), keeps);
 }
 
 /** Five points moved by the operations under an operation, in order, then by the operation */

@@ -3,12 +3,11 @@
 
 /**
  * The work of one move of a drag, and of one frame of a scaling, of a few features selected, by the
- * number of their vertices: the frames of the features a set of motion moves are the vertices of
- * the hull of the feature the document holds that can be extreme, moved (the hull built once; at
- * each move fifteen positions for the lean of the operations, at the middle and the corners of the
- * box of the hull, and the candidates, one or two a side for a round shape; one for a point), and
- * no feature is made as drawn for them, so 1,000 areas of 100 vertices make as many objects in a
- * move as 1,000 points, and move some twenty positions an area
+ * number of their vertices: the frames of the features a set of motion moves are drawn from the
+ * extents of their shapes the GPU holds, so no feature is made as drawn for them and the CPU moves
+ * none of their positions for them: 1,000 areas of 100 vertices make as many objects in a move as
+ * 1,000 points. The readback of these tests stands in for the GPU and moves every position it is
+ * asked for, which the GPU would move: what it moved is left out of what is counted
  *
  * Before the change it holds, the selection made each feature as drawn with all of its vertices
  * moved at each frame of the drag, for the frame and the handles of each.
@@ -76,6 +75,11 @@ function featuresOf(kind: 'points' | 'areas') {
   });
 }
 
+/** The positions moved so far, but for those the readback moved in place of the GPU */
+function movedByCpu({ readback }: Instance): number {
+  return positionsMoved.count - readback.positionsMoved;
+}
+
 /** The work of one move of a drag of every feature, selected by their IDs */
 async function moveWork(kind: 'points' | 'areas') {
   const instance = createCountedInstance({ defaultMode: 'select' });
@@ -97,12 +101,12 @@ async function moveWork(kind: 'points' | 'areas') {
     drag.move([at[0] + k * 0.05, at[1] + k * 0.02]);
     settle(instance);
   }
-  positionsMoved.count = 0;
+  const start = movedByCpu(instance);
   const work = workDuring(instance.counts, () => {
     drag.move([at[0] + 0.15, at[1] + 0.06]);
     instance.map.render();
   });
-  const moved = positionsMoved.count;
+  const moved = movedByCpu(instance) - start;
   drag.end([at[0] + 0.15, at[1] + 0.06]);
   await draw.waitForWrites();
   settle(instance);
@@ -120,7 +124,7 @@ async function moveWork(kind: 'points' | 'areas') {
 
 /**
  * The work of one frame of a scaling of every feature, selected by their IDs, by a sketch whose
- * operation changes: the frames of the features, made from their hulls
+ * operation changes
  */
 async function scaleWork(kind: 'points' | 'areas') {
   const instance = createCountedInstance({ defaultMode: 'select' });
@@ -145,24 +149,22 @@ async function scaleWork(kind: 'points' | 'areas') {
       },
     },
   });
-  // The first frames build the hulls
+  // The first frames take the set
   draw.sketches.add(scaling(1.2));
   settle(instance);
   draw.sketches.add(scaling(1.3));
   settle(instance);
-  positionsMoved.count = 0;
+  const start = movedByCpu(instance);
   const work = workDuring(instance.counts, () => {
     draw.sketches.add(scaling(1.4));
     instance.map.render();
   });
-  return { objects: work.objectsCreated, moved: positionsMoved.count };
+  return { objects: work.objectsCreated, moved: movedByCpu(instance) - start };
 }
 
 /**
- * The positions a frame moves for 1,000 areas of 100 vertices: for each, fifteen for the lean of
- * the operation (the middle and the four corners of the box of its hull, each with a point a step
- * east and one a step north) and the vertices that can be extreme, one or two a side for a round
- * shape, so some twenty; and one for each point. Far below the 100 vertices of each area
+ * The most positions a frame may move for an area of 100 vertices, far below them: the limit set
+ * when the frames were worked out on the CPU from some twenty positions of each area
  */
 const MOVED_AN_AREA = 24;
 

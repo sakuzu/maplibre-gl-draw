@@ -5,13 +5,13 @@
  * The boxes of the frames of features a `transform` sketch moves without turning them: a scaling
  * along the east alone about a center far to the west, whose axes lean against the meridians where
  * the features lie, so that the corners of their boxes moved make a quad that slants. The frame of
- * an area is the level box around the vertices of its hull that can be extreme, moved, as the box
- * of the area once written is level, and so is the box of all of them; the turned box of an image,
- * which leans by
+ * an area is the level box of the area as it is drawn, as the box of the area once written is
+ * level, and so is the box of all of them; the turned box of an image, which leans by
  * its field of angle, is made again from the image moved (its position moved as one that keeps
  * its shape, its size times `sizeFactor`), as it is written. Under a rotation, the frames of the
- * areas are the quads of the corners moved; under a scaling over a rotation, the box of all of them
- * is the level box around their frames, which holds them all.
+ * areas are the quads of the corners moved; under a scaling over a rotation, the frame of an area
+ * is the level box of the area as it is drawn (change 202), and the box of all of them is the level
+ * box around their frames, which holds them all.
  *
  * Shapes with no position at the corners of their boxes (a diamond, a triangle, a ring of many
  * positions), in the scenes where the corners of their boxes moved swing outward (user decision 20
@@ -145,8 +145,8 @@ function level(box: BoundingBoxCoords | null): boolean {
 }
 
 /** The level box of an area once written: that of its positions moved */
-function writtenBox(operation: TransformOperation): number[] {
-  const ring = (AREA.geometry as GeoJSON.Polygon).coordinates[0];
+function writtenBox(operation: TransformOperation, area = AREA): number[] {
+  const ring = (area.geometry as GeoJSON.Polygon).coordinates[0];
   const at = movedFeatures(
     operation,
     Float64Array.from(ring.flat()),
@@ -154,7 +154,7 @@ function writtenBox(operation: TransformOperation): number[] {
     null,
   );
   const coordinates = [Array.from({ length: ring.length }, (_, i) => [at[2 * i], at[2 * i + 1]])];
-  const written = { ...AREA, geometry: { type: 'Polygon', coordinates } } as Feature;
+  const written = { ...area, geometry: { type: 'Polygon', coordinates } } as Feature;
   return pointsOf(computeBoundingBox(written));
 }
 
@@ -200,13 +200,12 @@ describe('the boxes of the frames of features moved by a sketch that does not tu
     expectNear(pointsOf(frame), pointsOf(computeBoundingBox(written)));
   });
 
-  it('frame an area by its corners moved when an operation under the top one turns', () => {
-    const area = computeBoundingBox(AREA) as BoundingBoxCoords;
+  it('frame an area by the level box written when a scaling is over the operation that turns', () => {
     const list = [AREA, IMAGE, CIRCLE];
     const frames = framesUnder(SCALING, [ROTATION], list);
     const box = frames.boxOf(AREA);
-    expect(level(box)).toBe(false);
-    expectNear(pointsOf(box), moved(SCALING, { ...boxOfPoints(moved(ROTATION, area)) }));
+    expect(level(box)).toBe(true);
+    expectNear(pointsOf(box), writtenBox(SCALING, writtenArea(AREA, ROTATION)));
     // The box of all of them, the scaling last, is the level box around their frames moved: it
     // holds every frame, those of the image and the circle the scaling moves by `sizeFactor` too
     const whole = frames.wholeOf(list);

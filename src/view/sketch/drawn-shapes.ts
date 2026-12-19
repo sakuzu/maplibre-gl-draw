@@ -1278,7 +1278,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
     subscribeMoves,
     targetOfSet: heldOfSet,
     over,
-    ...createFrameReading(deps),
+    ...createFrameReading({ ...deps, over }),
     subscribe,
     readChange,
     drawsElsewhere,
