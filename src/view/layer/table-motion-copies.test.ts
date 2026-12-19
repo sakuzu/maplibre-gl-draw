@@ -33,13 +33,17 @@ interface MovedDraw {
  * The counting GL seen through a wrapper that keeps, for each program, the center of the camera
  * (`u_center_lnglat`), the sets read (`u_motion_sets`) and the motion values (`u_motion_rows`) last
  * written to it; it records the draws of a program that reads a set, and the program of each write
- * of the motion values
+ * of the motion values. The programs that draw the boxes of the extents (the frames of the rows, the
+ * boxes and the handles) are left out: they read the part of a motion after its last scaling too
+ * (`u_after_*`), and work about a point of their own
  */
 function motionGL() {
   const draws: MovedDraw[] = [];
   /** The program of each write of the motion values */
   const uploads: unknown[] = [];
   const names = new WeakMap<object, string>();
+  /** The programs that draw the boxes of the extents */
+  const boxes = new Set<unknown>();
   const programs = new Map<
     unknown,
     { center?: [number, number]; sets: number; rows?: Float32Array }
@@ -66,6 +70,7 @@ function motionGL() {
       getUniformLocation: (program, name) => {
         const location = call('getUniformLocation')(program, name);
         if (location && typeof location === 'object') names.set(location, name as string);
+        if ((name as string).startsWith('u_after')) boxes.add(program);
         return location;
       },
       uniform2fv: (location, value) => {
@@ -92,6 +97,7 @@ function motionGL() {
     for (const name of ['drawArraysInstanced', 'drawElementsInstanced']) {
       tracked[name] = (...args) => {
         const state = programs.get(current);
+        if (boxes.has(current)) return call(name)(...args);
         if (state && (state.sets & 0xff) !== 0 && state.center && state.rows) {
           draws.push({ program: current, center: state.center, rows: state.rows });
         }
