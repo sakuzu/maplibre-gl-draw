@@ -65,6 +65,7 @@ import {
 import type { DrawnRowGroup } from '../layer/table-retained.js';
 import type { WaitingOf, WaitingRows } from '../layer/table-written-rows.js';
 import { AfterMotionValues } from '../motion-extents/after-motion.js';
+import { EXTENT_MARGIN_GLSL } from '../motion-extents/extent-glsl.js';
 import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
 import { ROW_STATE_MOTION_MASK } from '../renderers/row-state.js';
 import { movedFeatures, stackParts } from '../sketch/drawn-inverse.js';
@@ -554,7 +555,7 @@ bool frameMotionDrawn(uint state, bool second) {
  *
  * @internal
  */
-export const FRAME_MOTION_GLSL = `${FRAME_MOTION_ROW_GLSL}
+export const FRAME_MOTION_GLSL = `${FRAME_MOTION_ROW_GLSL}${EXTENT_MARGIN_GLSL}
 vec2 frameMotionAt(uint state, vec2 at) {
     vec2 moved = rowMotionOffset(state, at);
     if (g_origin_shift_on > 0.5) return moved;
@@ -595,25 +596,11 @@ void frameMotionCorners(uint state, vec4 bounds, int row, bool written) {
     g_shift = vec2(0.0);
     g_origin_lat = u_center_lnglat.y;
     float latitude = g_origin_lat + (c0.y + c1.y + c2.y + c3.y) * 0.25;
-    vec2 perPx = vec2(u_deg_per_px, u_deg_per_px * cos(radians(latitude)));
-    vec2 q0 = c0 / perPx;
-    vec2 q1 = c1 / perPx;
-    vec2 q2 = c2 / perPx;
-    vec2 q3 = c3 / perPx;
-    vec2 right = q1 - q0;
-    if (length(right) == 0.0) right = q2 - q3;
-    vec2 down = q3 - q0;
-    if (length(down) == 0.0) down = q2 - q1;
-    bool hasRight = length(right) > 0.0;
-    bool hasDown = length(down) > 0.0;
-    right = hasRight ? normalize(right) : vec2(1.0, 0.0);
-    down = hasDown ? normalize(down) : vec2(0.0, -1.0);
-    if (!hasRight && hasDown) right = vec2(-down.y, down.x);
-    if (hasRight && !hasDown) down = vec2(right.y, -right.x);
-    g_corners[0] = (q0 + (-right - down) * u_margin) * perPx;
-    g_corners[1] = (q1 + (right - down) * u_margin) * perPx;
-    g_corners[2] = (q2 + (right + down) * u_margin) * perPx;
-    g_corners[3] = (q3 + (-right + down) * u_margin) * perPx;
+    g_corners[0] = c0;
+    g_corners[1] = c1;
+    g_corners[2] = c2;
+    g_corners[3] = c3;
+    extentMargin(g_corners, latitude, u_deg_per_px, u_margin);
 }
 `;
 

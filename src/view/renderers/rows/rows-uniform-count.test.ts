@@ -16,7 +16,10 @@
  * the rows (`motion-extents/extent-pass.ts`), which moves the positions by the same motions (it
  * takes no prelude), and the program of the gathering pass of the extents
  * (`motion-extents/extent-gather.ts`), which moves the boxes of the rows by both banks of motions
- * (it takes no prelude either). The active uniforms of each are counted as vectors, an element of a scalar or a vector type one vector, of a matrix one vector
+ * (it takes no prelude either), and the forms of the programs of the strokes and of the shapes of the
+ * points that draw the box of an aggregate and its handles (`renderers/stroke.ts`,
+ * `renderers/point/point-shape.ts`), which move the corners of the box by the parts after, in both
+ * projections. The active uniforms of each are counted as vectors, an element of a scalar or a vector type one vector, of a matrix one vector
  * a column, of a sampler one: the count is of the whole program, the uniforms of the fragment
  * stage too, so it is no less than what the vertex stage takes.
  *
@@ -34,6 +37,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { browserTimeout } from '../../../test-utils.js';
@@ -47,7 +51,9 @@ import {
 } from '../../motion-extents/extent-pass.js';
 import type { ShaderData } from '../../shaders/helpers.js';
 import { BULK_FRAMES_FRAGMENT_SOURCE, buildBulkFramesVertexSource } from '../../ui/bulk-frames.js';
+import { PointShapeRenderer } from '../point/point-shape.js';
 import { MOTION_SETS, MOTION_SLOTS, ROW_MOTION_GLSL, rowMotionBankGlsl } from '../row-motion.js';
+import { StrokeRenderer } from '../stroke.js';
 import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
 
 /** The uniform vectors every WebGL2 gives a vertex shader */
@@ -147,6 +153,40 @@ async function capturePreludes(page: Page): Promise<ShaderData[]> {
   }, browserTimeout(15_000));
 }
 
+/**
+ * The sources of the forms of the programs that draw the box of an aggregate and its handles, taken
+ * as the renderers hand them to a WebGL2 that accepts every call
+ */
+function boxPrograms(
+  prelude: ShaderData,
+): Array<{ name: string; vertex: string; fragment: string }> {
+  let sources: string[] = [];
+  const calls: Record<string, unknown> = {
+    shaderSource: (_shader: unknown, source: string) => sources.push(source),
+    getShaderParameter: () => true,
+    getProgramParameter: () => true,
+  };
+  const gl = new Proxy(
+    {},
+    { get: (_target, name) => calls[String(name)] ?? (() => ({})) },
+  ) as unknown as WebGL2RenderingContext;
+  const map = {} as unknown as MapLibreMap;
+  const formOf = (name: string, build: () => boolean) => {
+    sources = [];
+    expect(build(), name).toBe(true);
+    const [vertex, fragment] = sources.slice(-2);
+    return { name: `${name} ${prelude.variantName}`, vertex, fragment };
+  };
+  const strokes = new StrokeRenderer(map, gl);
+  strokes.ensureShader(prelude);
+  const points = new PointShapeRenderer(map, gl);
+  points.ensureShader(prelude);
+  return [
+    formOf('box', () => strokes.ensureBoxShader()),
+    formOf('handles', () => points.ensureHandleShader()),
+  ];
+}
+
 /** Links programs on the page's WebGL2 and counts the vectors of their active uniforms */
 async function countOnPage(
   page: Page,
@@ -227,6 +267,8 @@ describe('the uniforms of the program of the rows', () => {
   let edgeCounts: UniformCount[] = [];
   /** The count of the program of the gathering pass of the extents */
   let gatherCounts: UniformCount[] = [];
+  /** The counts of the programs of the box of an aggregate and of its handles */
+  let boxCounts: UniformCount[] = [];
 
   beforeAll(async () => {
     try {
@@ -271,6 +313,7 @@ describe('the uniforms of the program of the rows', () => {
         fragment: EXTENT_GATHER_FRAGMENT_SOURCE,
       },
     ]);
+    boxCounts = await countOnPage(page, preludes.flatMap(boxPrograms));
   }, browserTimeout(60_000));
 
   afterAll(async () => {
@@ -336,9 +379,25 @@ describe('the uniforms of the program of the rows', () => {
       expect(count.motionVectors, count.name).toBe(3 + 6 * MOTION_SLOTS);
       expect(count.afterVectors, count.name).toBe(6 * MOTION_SETS);
     }
+  });
+
+  it('counts fewer vectors for the programs of the box of an aggregate than every WebGL2 gives', () => {
+    expect(boxCounts.map((c) => [c.name, c.log]).sort()).toEqual([
+      ['box globe', ''],
+      ['box mercator', ''],
+      ['handles globe', ''],
+      ['handles mercator', ''],
+    ]);
+    for (const count of boxCounts) {
+      expect(count.vectors, count.name).toBeLessThan(WEBGL2_VERTEX_UNIFORM_VECTORS);
+      expect(count.vectors, count.name).toBeLessThanOrEqual(count.max);
+      // The sets that turn, and one motion a set for the corners: none of the motions of the rows
+      expect(count.motionVectors, count.name).toBe(1);
+      expect(count.afterVectors, count.name).toBe(6 * MOTION_SETS);
+    }
     // The record of 10.1: the counts are kept in the report of the work
     if (process.env.RECORD_UNIFORMS) {
-      const all = [...counts, ...frameCounts, ...edgeCounts, ...gatherCounts];
+      const all = [...counts, ...frameCounts, ...edgeCounts, ...gatherCounts, ...boxCounts];
       for (const { name, vectors, motionVectors } of all) {
         process.stdout.write(`${name}: ${vectors} vectors, ${motionVectors} of the motions\n`);
       }

@@ -6,6 +6,10 @@
  *
  * A renderer that draws a point as a shape of a fixed size in screen pixels.
  * The Mercator-to-clip-space conversion is done on the GPU (using MapLibre's projectTile)
+ *
+ * Its program has a second form, made when it is first drawn with: a handle of the box of an
+ * aggregate a sketch moves, whose position the vertex shader reads from the target of the
+ * aggregates (`drawHandle`, `motion-extents/aggregate-box.ts`).
  */
 
 import type { Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
@@ -15,6 +19,12 @@ import type { PixelRatioInput } from '../../../shared/utils/pixel-ratio.js';
 import { resolvePixelRatio } from '../../../shared/utils/pixel-ratio.js';
 import { BufferCache } from '../../cache/buffer.js';
 import { GpuLedger } from '../../gpu-ledger.js';
+import {
+  AGGREGATE_BOX_GLSL,
+  type AggregateBox,
+  type AggregateBoxSizes,
+  AggregateBoxUniforms,
+} from '../../motion-extents/aggregate-box.js';
 import type { OffsetUniforms, ShaderData } from '../../shaders/helpers.js';
 import {
   calculateLngLatOffset,
@@ -25,6 +35,7 @@ import {
 import { ProjectionUniformManager } from '../../shaders/projection.js';
 import { anchorElevationMeters } from '../../terrain/anchor.js';
 import { TerrainContext } from '../../terrain/context.js';
+import { ROW_HIDDEN_POSITION_GLSL } from '../row-state.js';
 import { drawBillboardsWithoutDepth } from './billboard-depth.js';
 import { samplePointShapeRings } from './point-sdf.js';
 
@@ -184,6 +195,43 @@ function generateStrokeVertices(shape: PointShape, outerRatio: number): ShapeVer
   }
 }
 
+/** The GLSL of the position of a point given: from the center of the camera, with its elevation */
+const POINT_POSITION_GLSL = `uniform vec2 u_point_offset;
+// Ground elevation of the anchor (meters). It comes from the same source as hit testing (CPU)
+uniform float u_anchor_elevation_m;`;
+
+/** The GLSL of the position of a handle of the box of an aggregate, in place of those uniforms */
+const HANDLE_POSITION_GLSL = `${AGGREGATE_BOX_GLSL}
+uniform int u_box_handle;
+vec2 u_point_offset = vec2(0.0);
+float u_anchor_elevation_m = 0.0;`;
+
+/** The GLSL that reads that position at the start of `main` */
+const HANDLE_POSITION_MAIN_GLSL = `    if (!aggregateBoxRead()) {
+        gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
+        return;
+    }
+    u_point_offset = aggregateBoxHandle(u_box_handle);
+    u_anchor_elevation_m = aggregateBoxElevation(u_point_offset);
+`;
+
+/** A form of the program: its projection and the locations of its uniforms */
+interface ShapeProgram {
+  readonly program: WebGLProgram;
+  readonly projection: ProjectionUniformManager;
+  readonly color: WebGLUniformLocation | null;
+  readonly pointOffset: WebGLUniformLocation | null;
+  /** The ground elevation of the anchor (meters) */
+  readonly anchorElevation: WebGLUniformLocation | null;
+  readonly sizeClip: WebGLUniformLocation | null;
+}
+
+/** The form of the program that draws a handle of the box of an aggregate */
+interface HandleProgram extends ShapeProgram {
+  readonly box: AggregateBoxUniforms;
+  readonly handle: WebGLUniformLocation | null;
+}
+
 /** Packs vertices into an interleaved Float32Array (x, y) */
 function toVertexData(vertices: ShapeVertex[]): Float32Array {
   const data = new Float32Array(vertices.length * 2);
@@ -204,19 +252,14 @@ function toVertexData(vertices: ShapeVertex[]): Float32Array {
  */
 export class PointShapeRenderer {
   private gl: WebGL2RenderingContext;
-  private program: WebGLProgram | null = null;
+  private program: ShapeProgram | null = null;
+  /** The form that draws the handles of the box of an aggregate (null until it is first drawn with) */
+  private handleProgram: HandleProgram | null = null;
+  /** Whether that form did not build for the variant (it is not tried again) */
+  private handleBroken = false;
+  private shaderData: ShaderData | null = null;
   private variantName = '';
   private bufferCache: BufferCache;
-
-  // Projection uniform management
-  private projectionUniformManager: ProjectionUniformManager;
-
-  // Uniform locations (specific to this renderer)
-  private colorLoc: WebGLUniformLocation | null = null;
-  private pointLngLatLoc: WebGLUniformLocation | null = null;
-  /** Uniform for the ground elevation of the anchor (meters) */
-  private anchorElevationLoc: WebGLUniformLocation | null = null;
-  private sizeClipLoc: WebGLUniformLocation | null = null;
 
   // ProjectionData
   private projectionData: ProjectionData | null = null;
@@ -242,7 +285,6 @@ export class PointShapeRenderer {
     this.pixelRatio = pixelRatio;
     this.terrain = terrain;
     this.ledger = ledger;
-    this.projectionUniformManager = new ProjectionUniformManager(gl).useTerrainState(terrain);
     this.bufferCache = new BufferCache(gl, { ledger, part: POINT_SHAPES_PART });
   }
 
@@ -251,24 +293,47 @@ export class PointShapeRenderer {
    */
   ensureShader(shaderData: ShaderData): void {
     if (this.variantName === shaderData.variantName) return;
-
-    if (this.program) {
-      this.ledger.release(this.program);
-      this.gl.deleteProgram(this.program);
-    }
-
-    this.program = this.createShaderProgram(shaderData.vertexShaderPrelude, shaderData.define);
-    this.ledger.record(this.program, POINT_SHAPES_PART, 'program');
+    this.releasePrograms();
+    this.program = this.createShaderProgram(shaderData);
     this.variantName = shaderData.variantName;
+    this.shaderData = shaderData;
+  }
 
-    // Get the projection uniform locations
-    this.projectionUniformManager.getLocations(this.program);
+  /**
+   * Ensures the form of the program that draws the handles of the box of an aggregate exists
+   *
+   * @returns Whether a handle can be drawn with it
+   * @internal
+   */
+  ensureHandleShader(): boolean {
+    if (this.handleProgram) return true;
+    const gl = this.gl;
+    const shaderData = this.shaderData;
+    if (!shaderData || this.handleBroken) return false;
+    try {
+      const form = this.createShaderProgram(shaderData, true);
+      this.handleProgram = {
+        ...form,
+        box: new AggregateBoxUniforms(gl, form.program),
+        handle: gl.getUniformLocation(form.program, 'u_box_handle'),
+      };
+    } catch (error) {
+      this.handleBroken = true;
+      console.warn('The handles of a selection that moves are drawn as the CPU estimates:', error);
+    }
+    return this.handleProgram !== null;
+  }
 
-    // Get the uniform locations specific to this renderer
-    this.colorLoc = this.gl.getUniformLocation(this.program, 'u_color');
-    this.pointLngLatLoc = this.gl.getUniformLocation(this.program, 'u_point_offset');
-    this.anchorElevationLoc = this.gl.getUniformLocation(this.program, 'u_anchor_elevation_m');
-    this.sizeClipLoc = this.gl.getUniformLocation(this.program, 'u_size_clip');
+  /** Deletes both forms of the program */
+  private releasePrograms(): void {
+    for (const form of [this.program, this.handleProgram]) {
+      if (!form) continue;
+      this.ledger.release(form.program);
+      this.gl.deleteProgram(form.program);
+    }
+    this.program = null;
+    this.handleProgram = null;
+    this.handleBroken = false;
   }
 
   /**
@@ -280,8 +345,14 @@ export class PointShapeRenderer {
 
   /**
    * Creates the shader program (offset mode)
+   *
+   * @param handle Whether the point is a handle of the box of an aggregate: its position is read
+   *   from the target of the aggregates in place of the uniform
    */
-  private createShaderProgram(prelude: string, define: string): WebGLProgram {
+  private createShaderProgram(
+    { vertexShaderPrelude: prelude, define }: ShaderData,
+    handle = false,
+  ): ShapeProgram {
     const projTransitionUniform = getProjectionTransitionUniform(prelude);
     // Vertex shader:
     // - a_offset: the normalized offset (a vertex of the shape)
@@ -293,11 +364,10 @@ ${prelude}
 ${define}
 ${projTransitionUniform}${OFFSET_MODE_GLSL}
 in vec2 a_offset;
-uniform vec2 u_point_offset;
 uniform vec2 u_size_clip;
-// Ground elevation of the anchor (meters). It comes from the same source as hit testing (CPU)
-uniform float u_anchor_elevation_m;
+${handle ? HANDLE_POSITION_GLSL : POINT_POSITION_GLSL}
 void main() {
+${handle ? HANDLE_POSITION_MAIN_GLSL : ''}
     // The elevation is not sampled from the DEM atlas; the value passed by the CPU is used as is
     // (two sources make the drawn position and the hit area disagree)
     g_anchor_elevation_m = u_anchor_elevation_m;
@@ -324,16 +394,20 @@ void main() {
     fragColor = u_color;
 }`;
 
-    return createProgram(this.gl, vertexSource, fragmentSource);
-  }
-
-  /**
-   * Sets the projection uniforms (supporting the offset mode and the globe mode)
-   * @param zoom The current zoom level (used to switch the offset mode)
-   */
-  private setProjectionUniforms(zoom: number): void {
-    if (!this.projectionData) return;
-    this.projectionUniformManager.setUniforms(this.projectionData, zoom, this.offsetUniforms);
+    const gl = this.gl;
+    const program = createProgram(gl, vertexSource, fragmentSource);
+    this.ledger.record(program, POINT_SHAPES_PART, 'program');
+    const projection = new ProjectionUniformManager(gl).useTerrainState(this.terrain);
+    projection.getLocations(program);
+    const at = (name: string) => gl.getUniformLocation(program, name);
+    return {
+      program,
+      projection,
+      color: at('u_color'),
+      pointOffset: at('u_point_offset'),
+      anchorElevation: at('u_anchor_elevation_m'),
+      sizeClip: at('u_size_clip'),
+    };
   }
 
   /**
@@ -386,6 +460,64 @@ void main() {
     const gl = this.gl;
     const [lng, lat] = coord;
 
+    gl.useProgram(this.program.program);
+
+    // Set the projection uniforms (supporting the offset mode and the globe mode)
+    this.program.projection.setUniforms(this.projectionData, zoom, this.offsetUniforms);
+
+    // Compute the relative coordinates on the CPU side (offset mode: 64-bit precision)
+    const centerLngLat: [number, number] = this.offsetUniforms?.centerLngLat ?? [0, 0];
+    const pointOffset = calculateLngLatOffset([lng, lat], centerLngLat);
+
+    // Set the relative coordinates
+    if (this.program.pointOffset) {
+      gl.uniform2f(this.program.pointOffset, pointOffset[0], pointOffset[1]);
+    }
+
+    // Ground elevation of the anchor. It is taken from the same function that hit testing
+    // (createCoordinateTransform) goes through, so the drawn position and the hit area match
+    // structurally. When terrain is disabled it returns 0, giving the same result as before
+    // terrain was introduced.
+    if (this.program.anchorElevation) {
+      gl.uniform1f(
+        this.program.anchorElevation,
+        elevationMeters ?? anchorElevationMeters(this.terrain, lng, lat),
+      );
+    }
+
+    this.drawShape(this.program, style, featureId);
+  }
+
+  /**
+   * Draws a handle of the box of an aggregate a sketch moves, its position read from the target of
+   * the aggregates: 0 to 3 the corners of the box with its margin (from the top left, clockwise),
+   * `ROTATE_HANDLE` the rotate handle. It is drawn as `draw` draws the handle at that position
+   *
+   * @returns Whether it is drawn (false when that form of the program cannot be made: the handle is
+   *   then drawn from the CPU)
+   * @internal
+   */
+  drawHandle(
+    box: AggregateBox,
+    handle: number,
+    sizes: AggregateBoxSizes,
+    style: PointStyle,
+    zoom: number,
+  ): boolean {
+    if (!this.projectionData || !this.ensureHandleShader()) return false;
+    const gl = this.gl;
+    const form = this.handleProgram as HandleProgram;
+    gl.useProgram(form.program);
+    form.projection.setUniforms(this.projectionData, zoom, this.offsetUniforms);
+    form.box.begin(box, sizes, this.offsetUniforms?.centerLngLat ?? [0, 0]);
+    if (form.handle) gl.uniform1i(form.handle, handle);
+    this.drawShape(form, style);
+    form.box.end();
+    return true;
+  }
+
+  /** Draws the fill and the stroke of a shape with the form of the program in use */
+  private drawShape(form: ShapeProgram, style: PointStyle, featureId?: string): void {
     // Convert the size to clip space
     const radiusClip = this.pixelsToClipSize(style.size / 2);
     // Ratio of the outer edge (radius + stroke width) to the radius. The vertices are normalized
@@ -393,43 +525,18 @@ void main() {
     const radiusPx = style.size / 2;
     const outerRatio = radiusPx > 0 ? (radiusPx + Math.max(0, style.strokeWidth)) / radiusPx : 1;
 
-    gl.useProgram(this.program);
-
-    // Set the projection uniforms
-    this.setProjectionUniforms(zoom);
-
-    // Compute the relative coordinates on the CPU side (offset mode: 64-bit precision)
-    const centerLngLat: [number, number] = this.offsetUniforms?.centerLngLat ?? [0, 0];
-    const pointOffset = calculateLngLatOffset([lng, lat], centerLngLat);
-
-    // Set the relative coordinates
-    if (this.pointLngLatLoc) {
-      gl.uniform2f(this.pointLngLatLoc, pointOffset[0], pointOffset[1]);
-    }
-
-    // Ground elevation of the anchor. It is taken from the same function that hit testing
-    // (createCoordinateTransform) goes through, so the drawn position and the hit area match
-    // structurally. When terrain is disabled it returns 0, giving the same result as before
-    // terrain was introduced.
-    if (this.anchorElevationLoc) {
-      gl.uniform1f(
-        this.anchorElevationLoc,
-        elevationMeters ?? anchorElevationMeters(this.terrain, lng, lat),
-      );
-    }
-
     // Billboards are drawn without the depth test (see the note in billboard-depth.ts). A
     // hand-drawn Point can arrive here through a FeatureTypeRenderer, so wrapping only the
     // instanced side would leave the points of this path as half circles.
-    drawBillboardsWithoutDepth(gl, () => {
+    drawBillboardsWithoutDepth(this.gl, () => {
       // Draw the fill
       if (style.fillOpacity > 0) {
-        this.drawFill(radiusClip.x, radiusClip.y, outerRatio, style, featureId);
+        this.drawFill(form, radiusClip.x, radiusClip.y, outerRatio, style, featureId);
       }
 
       // Draw the stroke
       if (style.strokeOpacity > 0 && style.strokeWidth > 0) {
-        this.drawStroke(radiusClip.x, radiusClip.y, outerRatio, style, featureId);
+        this.drawStroke(form, radiusClip.x, radiusClip.y, outerRatio, style, featureId);
       }
     });
   }
@@ -440,6 +547,7 @@ void main() {
    * and the star, whose fill is the inside of the stroke band, by the outer ratio)
    */
   private drawFill(
+    form: ShapeProgram,
     radiusX: number,
     radiusY: number,
     outerRatio: number,
@@ -449,8 +557,8 @@ void main() {
     const gl = this.gl;
 
     // Set the size
-    if (this.sizeClipLoc) {
-      gl.uniform2f(this.sizeClipLoc, radiusX, radiusY);
+    if (form.sizeClip) {
+      gl.uniform2f(form.sizeClip, radiusX, radiusY);
     }
 
     // Set the color
@@ -460,8 +568,8 @@ void main() {
       style.fillColor[2],
       style.fillColor[3] * style.fillOpacity,
     ];
-    if (this.colorLoc) {
-      gl.uniform4fv(this.colorLoc, color);
+    if (form.color) {
+      gl.uniform4fv(form.color, color);
     }
 
     const insetShape = style.shape === 'triangle' || style.shape === 'star';
@@ -485,6 +593,7 @@ void main() {
    * The stroke geometry depends on outerRatio, so it is cached by shape type + outerRatio
    */
   private drawStroke(
+    form: ShapeProgram,
     radiusX: number,
     radiusY: number,
     outerRatio: number,
@@ -494,8 +603,8 @@ void main() {
     const gl = this.gl;
 
     // Set the size (uses the same radius as the fill)
-    if (this.sizeClipLoc) {
-      gl.uniform2f(this.sizeClipLoc, radiusX, radiusY);
+    if (form.sizeClip) {
+      gl.uniform2f(form.sizeClip, radiusX, radiusY);
     }
 
     // Set the color
@@ -505,8 +614,8 @@ void main() {
       style.strokeColor[2],
       style.strokeColor[3] * style.strokeOpacity,
     ];
-    if (this.colorLoc) {
-      gl.uniform4fv(this.colorLoc, color);
+    if (form.color) {
+      gl.uniform4fv(form.color, color);
     }
 
     // Cache key: the shape type + outerRatio (rounded to two decimal places)
@@ -588,11 +697,7 @@ void main() {
    * @internal
    */
   dispose(): void {
-    if (this.program) {
-      this.ledger.release(this.program);
-      this.gl.deleteProgram(this.program);
-      this.program = null;
-    }
+    this.releasePrograms();
     this.bufferCache.dispose();
   }
 }

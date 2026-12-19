@@ -217,9 +217,12 @@ vec2 ${move}(int k, vec2 offset) {
 
 /**
  * The part of the GLSL of the motions every bank uses: the constants, the functions, and
- * `g_origin_shift_on`
+ * `g_origin_shift_on`. A program that moves positions by another bank alone includes it with that
+ * bank, in place of {@link ROW_MOTION_GLSL}
+ *
+ * @internal
  */
-const ROW_MOTION_SHARED_GLSL = `
+export const ROW_MOTION_SHARED_GLSL = `
 // 1 while the positions the vertex projects are from the origin of its chunk (u_origin_shift is
 // added to them), 0 once they are from the center of the camera (a moved row)
 float g_origin_shift_on = 1.0;

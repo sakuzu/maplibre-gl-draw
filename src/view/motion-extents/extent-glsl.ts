@@ -141,3 +141,35 @@ vec2 extentAfter(int motionSet, vec2 at) {
     return extentTurns(motionSet) ? ${AFTER_MOTION_BANK.move}(${AFTER_MOTION_BANK.slotOf('motionSet', 'false')}, at) : at;
 }
 `;
+
+/**
+ * The margin of a frame: `extentMargin(corners, latitude, degPerPx, margin)` widens a quad (top
+ * left, top right, bottom right, bottom left; offsets in degrees) by a margin in CSS px along its
+ * sides, in the pixels of a latitude, as `applyMarginToBoundingBox` widens one on the map plane.
+ * `degPerPx` is the degrees of longitude of a CSS px
+ *
+ * @internal
+ */
+export const EXTENT_MARGIN_GLSL = `
+void extentMargin(inout vec2 corners[4], float latitude, float degPerPx, float margin) {
+    vec2 perPx = vec2(degPerPx, degPerPx * cos(radians(latitude)));
+    vec2 q0 = corners[0] / perPx;
+    vec2 q1 = corners[1] / perPx;
+    vec2 q2 = corners[2] / perPx;
+    vec2 q3 = corners[3] / perPx;
+    vec2 right = q1 - q0;
+    if (length(right) == 0.0) right = q2 - q3;
+    vec2 down = q3 - q0;
+    if (length(down) == 0.0) down = q2 - q1;
+    bool hasRight = length(right) > 0.0;
+    bool hasDown = length(down) > 0.0;
+    right = hasRight ? normalize(right) : vec2(1.0, 0.0);
+    down = hasDown ? normalize(down) : vec2(0.0, -1.0);
+    if (!hasRight && hasDown) right = vec2(-down.y, down.x);
+    if (hasRight && !hasDown) down = vec2(right.y, -right.x);
+    corners[0] = (q0 + (-right - down) * margin) * perPx;
+    corners[1] = (q1 + (right - down) * margin) * perPx;
+    corners[2] = (q2 + (right + down) * margin) * perPx;
+    corners[3] = (q3 + (-right + down) * margin) * perPx;
+}
+`;

@@ -7,6 +7,11 @@
  * A renderer that draws lines with thickness using triangle strips.
  * It uses the same HHAA scheme as SDFLineRenderer.
  * Normals are computed in screen space to achieve a uniform line width.
+ *
+ * Its program has a second form, made when it is first drawn with: the box of an aggregate a sketch
+ * moves (all of the selection, a set framed in a color), and the line to its rotate handle, read by
+ * the vertex shader from the target of the aggregates (`drawBox`,
+ * `motion-extents/aggregate-box.ts`). It strokes the path as the first form strokes one given.
  */
 
 import type { Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
@@ -16,6 +21,13 @@ import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolveContentPixelRatio, resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import { GpuLedger } from '../gpu-ledger.js';
+import {
+  AGGREGATE_BOX_GLSL,
+  AGGREGATE_BOX_PATH_GLSL,
+  type AggregateBox,
+  type AggregateBoxSizes,
+  AggregateBoxUniforms,
+} from '../motion-extents/aggregate-box.js';
 import type { OffsetUniforms, ShaderData } from '../shaders/helpers.js';
 import {
   calculateLngLatOffset,
@@ -29,6 +41,7 @@ import { TerrainContext } from '../terrain/context.js';
 import { densifyPath } from '../terrain/tessellation.js';
 import { screenPixelDistance } from './line/line-geometry.js';
 import type { WidthUnit } from './line/line-types.js';
+import { ROW_HIDDEN_POSITION_GLSL } from './row-state.js';
 
 /** Sentinel meaning that there is no per-vertex elevation (the same convention as the shader) */
 const NO_ELEVATION = -1.0e6;
@@ -45,6 +58,27 @@ const STROKES_PART = 'strokes';
  * so without an upper limit the number of points diverges.
  */
 const UI_DENSIFY_MAX_POINTS = 4096;
+
+/** The most segments a side of the box of an aggregate is cut into (as many points as a path) */
+const MAX_BOX_SEGMENTS = UI_DENSIFY_MAX_POINTS / 4;
+
+/**
+ * The path drawn of the box of an aggregate, and the surface it lies on
+ *
+ * @internal
+ */
+export interface BoxPath {
+  /** The box, or the line from the middle of its top side to the rotate handle */
+  readonly path: 'box' | 'stem';
+  readonly sizes: AggregateBoxSizes;
+  /** The longest segment of a side, in Mercator units (0 on a flat map) */
+  readonly segmentLength: number;
+  /**
+   * The length of its longest side as the CPU estimates it, in Mercator units: the segments drawn
+   * hold a side twice as long, a longer one is cut into longer segments
+   */
+  readonly longest: number;
+}
 
 // The style types are defined in shared/ so that the configuration in shared/config can use them
 export type { Color, LineStyle, StrokeStyle } from '../../shared/types/style.js';
@@ -127,6 +161,72 @@ export function strokeDashDistances(
   return distances;
 }
 
+/** The GLSL of the points of a path given: the vertex attributes */
+const PATH_VERTEX_GLSL = `// Vertex attributes
+// The current vertex (relative coordinates: dLng, dLat - the offset from the center)
+layout(location = 0) in vec2 a_pos;
+layout(location = 1) in vec2 a_prev;     // The previous vertex (relative coordinates: dLng, dLat)
+layout(location = 2) in vec2 a_next;     // The next vertex (relative coordinates: dLng, dLat)
+layout(location = 3) in float a_side;    // +1 (left side) or -1 (right side)
+layout(location = 4) in float a_distance;
+// The elevation (in meters) to place this vertex on. Below the sentinel, the ground
+// elevation is used
+layout(location = 5) in float a_elevation_m;
+`;
+
+/** The GLSL of the points of the box of an aggregate, in place of the attributes */
+const BOX_VERTEX_GLSL = `${AGGREGATE_BOX_GLSL}${AGGREGATE_BOX_PATH_GLSL}
+vec2 a_pos = vec2(0.0);
+vec2 a_prev = vec2(0.0);
+vec2 a_next = vec2(0.0);
+float a_side = 1.0;
+float a_distance = 0.0;
+float a_elevation_m = ${NO_ELEVATION.toFixed(1)};
+`;
+
+/**
+ * The GLSL that reads the point of a vertex of the box at the start of `main`: two vertices a point,
+ * as the points of a path given (the vertices past the last point stay on it), standing on the
+ * ground as the handles do
+ */
+const BOX_VERTEX_MAIN_GLSL = `    v_dist = 0.0;
+    v_width = 0.0;
+    v_distance = 0.0;
+    if (!boxPathRead()) {
+        gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
+        return;
+    }
+    bool closed = u_box_path.x == 0;
+    int last = g_path_sides * g_path_segments;
+    int i = min(gl_VertexID >> 1, last);
+    a_side = (gl_VertexID & 1) == 0 ? 1.0 : -1.0;
+    a_pos = boxPathPoint(i);
+    a_prev = boxPathPoint(i > 0 ? i - 1 : (closed ? last - 1 : 0));
+    a_next = boxPathPoint(i < last ? i + 1 : (closed ? 1 : last));
+    a_distance = boxPathDistance(i);
+    if (u_terrain_on > 0.5) a_elevation_m = aggregateBoxElevation(a_pos);
+`;
+
+/** A form of the program: its projection and the locations of its uniforms */
+interface StrokeProgram {
+  readonly program: WebGLProgram;
+  readonly projection: ProjectionUniformManager;
+  readonly color: WebGLUniformLocation | null;
+  readonly dashArray: WebGLUniformLocation | null;
+  readonly dashEnabled: WebGLUniformLocation | null;
+  readonly width: WebGLUniformLocation | null;
+  readonly viewport: WebGLUniformLocation | null;
+  readonly miterLimit: WebGLUniformLocation | null;
+  readonly explicitElevation: WebGLUniformLocation | null;
+}
+
+/** The form of the program that draws the box of an aggregate */
+interface BoxProgram extends StrokeProgram {
+  readonly box: AggregateBoxUniforms;
+  readonly path: WebGLUniformLocation | null;
+  readonly plane: WebGLUniformLocation | null;
+}
+
 /**
  * StrokeRenderer
  */
@@ -137,18 +237,13 @@ export class StrokeRenderer {
   private pixelRatio: PixelRatioInput | undefined;
   /** The terrain state of the draw instance this renderer belongs to */
   private readonly terrain: TerrainContext;
-  private program: WebGLProgram | null = null;
+  private program: StrokeProgram | null = null;
   private variantName = '';
-  private projectionUniformManager: ProjectionUniformManager;
-
-  // Uniform locations (specific to this renderer)
-  private colorLoc: WebGLUniformLocation | null = null;
-  private dashArrayLoc: WebGLUniformLocation | null = null;
-  private dashEnabledLoc: WebGLUniformLocation | null = null;
-  private widthLoc: WebGLUniformLocation | null = null;
-  private viewportLoc: WebGLUniformLocation | null = null;
-  private miterLimitLoc: WebGLUniformLocation | null = null;
-  private explicitElevationLoc: WebGLUniformLocation | null = null;
+  /** The form that draws the box of an aggregate (null until it is first drawn with) */
+  private boxProgram: BoxProgram | null = null;
+  /** Whether that form did not build for the variant (it is not tried again) */
+  private boxBroken = false;
+  private shaderData: ShaderData | null = null;
 
   // Holds the uniforms for offset mode
   private offsetUniforms: OffsetUniforms | null = null;
@@ -172,9 +267,6 @@ export class StrokeRenderer {
     this.pixelRatio = pixelRatio;
     this.terrain = terrain;
     this.ledger = ledger;
-    this.projectionUniformManager = new ProjectionUniformManager(gl, {
-      surface: true,
-    }).useTerrainState(terrain);
     this.vertexBuffer = gl.createBuffer();
     ledger.record(this.vertexBuffer, STROKES_PART, 'buffer');
     this.vao = gl.createVertexArray();
@@ -214,31 +306,49 @@ export class StrokeRenderer {
    * Make sure the shader exists (recreating it when necessary)
    */
   ensureShader(shaderData: ShaderData): void {
-    if (this.variantName !== shaderData.variantName) {
-      if (this.program) {
-        this.ledger.release(this.program);
-        this.gl.deleteProgram(this.program);
-      }
+    if (this.variantName === shaderData.variantName) return;
+    this.releasePrograms();
+    this.program = this.createShaderProgram(shaderData);
+    this.variantName = shaderData.variantName;
+    this.shaderData = shaderData;
+  }
 
-      this.program = this.createShaderProgram(shaderData.vertexShaderPrelude, shaderData.define);
-      this.ledger.record(this.program, STROKES_PART, 'program');
-      this.variantName = shaderData.variantName;
-
-      // Get the uniform locations specific to this renderer
-      this.colorLoc = this.gl.getUniformLocation(this.program, 'u_color');
-      this.dashArrayLoc = this.gl.getUniformLocation(this.program, 'u_dashArray');
-      this.dashEnabledLoc = this.gl.getUniformLocation(this.program, 'u_dashEnabled');
-      this.widthLoc = this.gl.getUniformLocation(this.program, 'u_width');
-      this.viewportLoc = this.gl.getUniformLocation(this.program, 'u_viewport');
-      this.miterLimitLoc = this.gl.getUniformLocation(this.program, 'u_miter_limit');
-      this.explicitElevationLoc = this.gl.getUniformLocation(
-        this.program,
-        'u_explicit_elevation_m',
-      );
-
-      // Get the projection-related uniform locations (shared implementation)
-      this.projectionUniformManager.getLocations(this.program);
+  /**
+   * Make sure the form of the program that draws the box of an aggregate exists
+   *
+   * @returns Whether the box can be drawn with it
+   * @internal
+   */
+  ensureBoxShader(): boolean {
+    if (this.boxProgram) return true;
+    const gl = this.gl;
+    const shaderData = this.shaderData;
+    if (!shaderData || this.boxBroken) return false;
+    try {
+      const form = this.createShaderProgram(shaderData, true);
+      this.boxProgram = {
+        ...form,
+        box: new AggregateBoxUniforms(gl, form.program),
+        path: gl.getUniformLocation(form.program, 'u_box_path'),
+        plane: gl.getUniformLocation(form.program, 'u_box_plane'),
+      };
+    } catch (error) {
+      this.boxBroken = true;
+      console.warn('The box of a selection that moves is drawn as the CPU estimates it:', error);
     }
+    return this.boxProgram !== null;
+  }
+
+  /** Delete both forms of the program */
+  private releasePrograms(): void {
+    for (const form of [this.program, this.boxProgram]) {
+      if (!form) continue;
+      this.ledger.release(form.program);
+      this.gl.deleteProgram(form.program);
+    }
+    this.program = null;
+    this.boxProgram = null;
+    this.boxBroken = false;
   }
 
   /**
@@ -257,25 +367,21 @@ export class StrokeRenderer {
    * 3. Miter computation
    * 4. Apply the offset in screen space
    * 5. Antialiasing in the fragment shader
+   *
+   * @param box Whether the path is the box of an aggregate: its points are read from the target of
+   *   the aggregates in place of the attributes
    */
-  private createShaderProgram(prelude: string, define: string): WebGLProgram {
+  private createShaderProgram(
+    { vertexShaderPrelude: prelude, define }: ShaderData,
+    box = false,
+  ): StrokeProgram {
     const projTransitionUniform = getProjectionTransitionUniform(prelude);
     const vertexSource = `#version 300 es
 ${prelude}
 ${define}
 ${projTransitionUniform}${OFFSET_MODE_GLSL}
 
-// Vertex attributes
-// The current vertex (relative coordinates: dLng, dLat - the offset from the center)
-layout(location = 0) in vec2 a_pos;
-layout(location = 1) in vec2 a_prev;     // The previous vertex (relative coordinates: dLng, dLat)
-layout(location = 2) in vec2 a_next;     // The next vertex (relative coordinates: dLng, dLat)
-layout(location = 3) in float a_side;    // +1 (left side) or -1 (right side)
-layout(location = 4) in float a_distance;
-// The elevation (in meters) to place this vertex on. Below the sentinel, the ground
-// elevation is used
-layout(location = 5) in float a_elevation_m;
-
+${box ? BOX_VERTEX_GLSL : PATH_VERTEX_GLSL}
 uniform float u_width;        // The line width (in pixels)
 uniform vec2 u_viewport;      // The viewport size
 uniform float u_miter_limit;  // The miter limit
@@ -305,7 +411,7 @@ vec2 screenToClipOffset(vec2 screenOffset, float w) {
 }
 
 void main() {
-    // When an explicit elevation is given, place the vertex at that height rather
+${box ? BOX_VERTEX_MAIN_GLSL : ''}    // When an explicit elevation is given, place the vertex at that height rather
     // than using the DEM. A "single plate enclosing the feature", such as a selection
     // box, twists in space if a different height is picked up for each vertex
     // (view/ui/selection-ui-drawer.ts)
@@ -438,16 +544,98 @@ void main() {
     fragColor = u_color * coverage;
 }`;
 
-    return createProgram(this.gl, vertexSource, fragmentSource);
+    const gl = this.gl;
+    const program = createProgram(gl, vertexSource, fragmentSource);
+    this.ledger.record(program, STROKES_PART, 'program');
+    const projection = new ProjectionUniformManager(gl, { surface: true });
+    projection.useTerrainState(this.terrain).getLocations(program);
+    const at = (name: string) => gl.getUniformLocation(program, name);
+    return {
+      program,
+      projection,
+      color: at('u_color'),
+      dashArray: at('u_dashArray'),
+      dashEnabled: at('u_dashEnabled'),
+      width: at('u_width'),
+      viewport: at('u_viewport'),
+      miterLimit: at('u_miter_limit'),
+      explicitElevation: at('u_explicit_elevation_m'),
+    };
   }
 
   /**
-   * Set the projection uniforms (supports offset mode and globe mode)
-   * @param projectionData MapLibre's ProjectionData
-   * @param zoom The current zoom level (used to switch offset mode)
+   * Use a form of the program and set the uniforms of a stroke: the projection, the viewport, the
+   * line width (device px), the color and the dashes
    */
-  private setProjectionUniforms(projectionData: ProjectionData, zoom: number): void {
-    this.projectionUniformManager.setUniforms(projectionData, zoom, this.offsetUniforms);
+  private useForm(
+    form: StrokeProgram,
+    style: StrokeStyle,
+    widthPixels: number,
+    zoom: number,
+    projectionData: ProjectionData,
+    elevationMeters?: number,
+  ): void {
+    const gl = this.gl;
+    gl.useProgram(form.program);
+    form.projection.setUniforms(projectionData, zoom, this.offsetUniforms);
+    if (form.viewport) {
+      gl.uniform2f(form.viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    }
+    if (form.width) gl.uniform1f(form.width, widthPixels);
+    if (form.miterLimit) gl.uniform1f(form.miterLimit, RENDERING_DEFAULTS.MITER_LIMIT);
+    if (form.explicitElevation) {
+      // The sentinel meaning that there is no explicit elevation. A depth that cannot exist is used
+      gl.uniform1f(form.explicitElevation, elevationMeters ?? NO_ELEVATION);
+    }
+    const color = [style.color[0], style.color[1], style.color[2], style.color[3] * style.opacity];
+    if (form.color) gl.uniform4fv(form.color, color);
+    const dashPattern = style.dashArray ?? getDashPattern(style.lineStyle);
+    const isDashed = style.lineStyle !== 'solid' && dashPattern.length >= 2;
+    if (form.dashEnabled) gl.uniform1f(form.dashEnabled, isDashed ? 1.0 : 0.0);
+    if (isDashed && form.dashArray) {
+      const [dashLength, gapLength] = dashPattern;
+      gl.uniform4fv(form.dashArray, [dashLength, gapLength, dashLength + gapLength, 0]);
+    }
+  }
+
+  /**
+   * Draw the box of an aggregate a sketch moves, or the line to its rotate handle, read from the
+   * target of the aggregates: stroked as `draw` strokes the path of a box that follows the ground,
+   * its width in CSS px
+   *
+   * @returns Whether it is drawn (false when that form of the program cannot be made: the box is
+   *   then drawn from the CPU)
+   * @internal
+   */
+  drawBox(
+    box: AggregateBox,
+    { path, sizes, segmentLength, longest }: BoxPath,
+    style: StrokeStyle,
+    zoom: number,
+    projectionData?: ProjectionData,
+  ): boolean {
+    if (!projectionData || !this.ensureBoxShader()) return false;
+    const gl = this.gl;
+    const form = this.boxProgram as BoxProgram;
+    this.useForm(
+      form,
+      style,
+      this.getWidthInPixels(style.width, 'pixels', zoom, 0),
+      zoom,
+      projectionData,
+    );
+    form.box.begin(box, sizes, this.offsetUniforms?.centerLngLat ?? [0, 0]);
+    const stem = path === 'stem';
+    const needed = segmentLength > 0 ? Math.ceil((2 * longest) / segmentLength) : 1;
+    const segments = Math.max(1, Math.min(MAX_BOX_SEGMENTS, needed));
+    if (form.path) gl.uniform2i(form.path, stem ? 1 : 0, segments);
+    if (form.plane) gl.uniform2f(form.plane, segmentLength, 512 * 2 ** zoom);
+    // Its points come from the number of the vertex: no attribute of the vertex array is read
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 2 * ((stem ? 1 : 4) * segments + 1));
+    gl.bindVertexArray(null);
+    form.box.end();
+    return true;
   }
 
   /**
@@ -633,42 +821,7 @@ void main() {
     this.ledger.record(this.vertexBuffer, STROKES_PART, 'buffer', vertexData.byteLength);
     gl.bindVertexArray(this.vao);
 
-    gl.useProgram(this.program);
-    this.setProjectionUniforms(projectionData, zoom);
-
-    // Set the viewport size and the line width
-    if (this.viewportLoc) {
-      gl.uniform2f(this.viewportLoc, gl.drawingBufferWidth, gl.drawingBufferHeight);
-    }
-    if (this.widthLoc) {
-      gl.uniform1f(this.widthLoc, widthPixels);
-    }
-    if (this.miterLimitLoc) {
-      gl.uniform1f(this.miterLimitLoc, RENDERING_DEFAULTS.MITER_LIMIT);
-    }
-    if (this.explicitElevationLoc) {
-      // The sentinel meaning that there is no explicit elevation. A depth that cannot exist is used
-      gl.uniform1f(this.explicitElevationLoc, options.elevationMeters ?? -1.0e6);
-    }
-
-    const color = [style.color[0], style.color[1], style.color[2], style.color[3] * style.opacity];
-    if (this.colorLoc) {
-      gl.uniform4fv(this.colorLoc, color);
-    }
-
-    const dashPattern = style.dashArray ?? getDashPattern(style.lineStyle);
-    const isDashed = style.lineStyle !== 'solid' && dashPattern.length >= 2;
-
-    if (this.dashEnabledLoc) {
-      gl.uniform1f(this.dashEnabledLoc, isDashed ? 1.0 : 0.0);
-    }
-
-    if (isDashed && this.dashArrayLoc) {
-      const dashLength = dashPattern[0];
-      const gapLength = dashPattern[1];
-      const patternLength = dashLength + gapLength;
-      gl.uniform4fv(this.dashArrayLoc, [dashLength, gapLength, patternLength, 0]);
-    }
+    this.useForm(this.program, style, widthPixels, zoom, projectionData, options.elevationMeters);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, vertices.length);
 
@@ -705,11 +858,7 @@ void main() {
    * Dispose of the resources
    */
   dispose(): void {
-    if (this.program) {
-      this.ledger.release(this.program);
-      this.gl.deleteProgram(this.program);
-      this.program = null;
-    }
+    this.releasePrograms();
     if (this.vao) {
       this.ledger.release(this.vao);
       this.gl.deleteVertexArray(this.vao);

@@ -175,16 +175,22 @@ function recordPrograms(shaderData: ShaderData): RecordedProgram[] {
     build();
   };
 
-  withLabel('StrokeRenderer', () => new StrokeRenderer(mapStub, gl).ensureShader(shaderData));
+  withLabel('StrokeRenderer', () => {
+    const strokes = new StrokeRenderer(mapStub, gl);
+    strokes.ensureShader(shaderData);
+    expect(strokes.ensureBoxShader()).toBe(true);
+  });
   withLabel('AnchoredOutlineRenderer', () =>
     new AnchoredOutlineRenderer(mapStub, gl).ensureShader(shaderData),
   );
   withLabel('PointInstanceRenderer', () =>
     new PointInstanceRenderer(mapStub, gl).ensureShader(shaderData),
   );
-  withLabel('PointShapeRenderer', () =>
-    new PointShapeRenderer(mapStub, gl).ensureShader(shaderData),
-  );
+  withLabel('PointShapeRenderer', () => {
+    const points = new PointShapeRenderer(mapStub, gl);
+    points.ensureShader(shaderData);
+    expect(points.ensureHandleShader()).toBe(true);
+  });
   withLabel('SDFPolygonRenderer', () => new SDFPolygonRenderer(gl).ensureShader(shaderData));
   withLabel('PolygonBatchRenderer', () => new PolygonBatchRenderer(gl).ensureShader(shaderData));
   withLabel('FillShaderManager', () => new FillShaderManager(gl).ensureShader(shaderData));
@@ -363,18 +369,20 @@ describe('shader programs on a real WebGL2', () => {
         () => file,
       ),
     );
-    // 15 renderers and passes with one program each and the drape of a quad with two (image and
-    // paper); the image and the paper share one call site
+    // 13 renderers and passes with one program each, and three with two: the drape of a quad (image
+    // and paper), and the strokes and the shapes of the points, with a form that reads the target of
+    // the aggregates (the box of a selection that moves, and its handles). The two share one call
+    // site in each
     expect(sites).toHaveLength(16);
     const programs = recordPrograms(preludes[0]);
-    expect(programs).toHaveLength(17);
+    expect(programs).toHaveLength(19);
   });
 
   it(
     'compiles and links every program with the Mercator and the globe prelude',
     async () => {
       const programs = preludes.flatMap((prelude) => recordPrograms(prelude));
-      expect(programs.length).toBe(34);
+      expect(programs.length).toBe(38);
       const failures = (await compileOnPage(page, programs)).filter((result) => !result.ok);
       expect(failures).toEqual([]);
     },
