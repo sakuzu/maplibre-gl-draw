@@ -197,11 +197,13 @@ function generateStrokeVertices(shape: PointShape, outerRatio: number): ShapeVer
 
 /** The GLSL of the position of a point given: from the center of the camera, with its elevation */
 const POINT_POSITION_GLSL = `uniform vec2 u_point_offset;
+uniform vec2 u_size_clip;
 // Ground elevation of the anchor (meters). It comes from the same source as hit testing (CPU)
 uniform float u_anchor_elevation_m;`;
 
 /** The GLSL of the position of a handle of the box of an aggregate, in place of those uniforms */
 const HANDLE_POSITION_GLSL = `${AGGREGATE_BOX_GLSL}
+uniform vec2 u_size_clip;
 uniform int u_box_handle;
 vec2 u_point_offset = vec2(0.0);
 float u_anchor_elevation_m = 0.0;`;
@@ -364,11 +366,9 @@ ${prelude}
 ${define}
 ${projTransitionUniform}${OFFSET_MODE_GLSL}
 in vec2 a_offset;
-uniform vec2 u_size_clip;
 ${handle ? HANDLE_POSITION_GLSL : POINT_POSITION_GLSL}
 void main() {
-${handle ? HANDLE_POSITION_MAIN_GLSL : ''}
-    // The elevation is not sampled from the DEM atlas; the value passed by the CPU is used as is
+${handle ? HANDLE_POSITION_MAIN_GLSL : ''}    // The elevation is not sampled from the DEM atlas; the value passed by the CPU is used as is
     // (two sources make the drawn position and the hit area disagree)
     g_anchor_elevation_m = u_anchor_elevation_m;
     g_anchor_elevation_on = 1.0;
