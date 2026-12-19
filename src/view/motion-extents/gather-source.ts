@@ -16,7 +16,9 @@
  *
  * A row drawn from its feature (an image, a custom type, a row drawn at once) has no instance: its
  * box comes from its feature (`DrawnShapes.frameBoxes`), where the aggregate is drawn
- * (`layer/frame-aggregates.ts`, which is told those rows here).
+ * (`layer/frame-aggregates.ts`, which is told those rows here). An aggregate none of whose rows
+ * has an instance is not in the plan (6.10): what is known of it is told all the same (`selection`,
+ * `sets`), its box is drawn and read from its features, and with no other there is no plan.
  *
  * There is nothing to gather (and nothing is made, or held) unless a sketch moves a row of one of
  * them. What is read of the rows is kept until something it was read from changed, so a move of a
@@ -123,7 +125,10 @@ export interface FewInstances {
 }
 
 /** The rows of an aggregate, and what tells their instances from others (`GatherAggregate`) */
-type Gathered = Pick<GatherAggregate, 'rows' | 'made'>;
+interface Gathered extends Pick<GatherAggregate, 'rows' | 'made'> {
+  /** Whether none of its rows has an instance to draw (false while the instances are to be made) */
+  readonly none: boolean;
+}
 
 /** The rows of a set gathered, whether all of them with an instance are, and those without one */
 type GatheredList = Gathered & Pick<GatheredSet, 'gathered' | 'without'>;
@@ -183,7 +188,8 @@ export class GatherSource {
   }
 
   /**
-   * What there is to gather now (null when no sketch moves a row of the selection or of a set)
+   * What there is to gather now (null when no sketch moves a row of the selection or of a set that
+   * has an instance)
    *
    * @param make Whether the instances are made where they are not up to date, for a run of the
    *   pass; else nothing is made, and instances to be made stand as others than those gathered
@@ -201,8 +207,8 @@ export class GatherSource {
       if (gathered) {
         selection = gathered.selection;
         const { tilts } = gathered.selection;
-        const { rows, made } = gathered;
-        aggregates.push({ line: AGGREGATE_LINE.selection, tilts, rows, made });
+        const { rows, made, none } = gathered;
+        if (!none) aggregates.push({ line: AGGREGATE_LINE.selection, tilts, rows, made });
       }
       for (const moving of input.setBoxes?.moving() ?? []) {
         read.add(holderOf(moving.set));
@@ -212,8 +218,8 @@ export class GatherSource {
         holders.add(holderOf(set));
         const tilt = tiltingSet(bySet, reading.held.turns);
         const line = aggregateLineOfSet(set.number);
-        const { rows, made, gathered: whole, without } = gathered;
-        aggregates.push({ line, tilts: [tilt, tilt], rows, made });
+        const { rows, made, none, gathered: whole, without } = gathered;
+        if (!none) aggregates.push({ line, tilts: [tilt, tilt], rows, made });
         sets.push({ set, line, tilt, others, gathered: whole, without });
       }
     }
@@ -222,7 +228,7 @@ export class GatherSource {
       this.sets = sets;
       this.instances.keepOnly(holders);
       for (const holder of this.kept.keys()) if (!read.has(holder)) this.kept.delete(holder);
-      if (aggregates.length === 0) {
+      if (!selection && sets.length === 0) {
         this.kept.clear();
         this.manyMade.clear();
       }
@@ -325,10 +331,14 @@ export class GatherSource {
       ),
     );
     const { type, ids } = store.getSelection();
+    // None of the rows selected has an instance, whatever the other rows of their groups
+    const none = countOf(groups.map(([, selected]) => selected)) <= rowsOf(atOnce);
+    const gathered = rows.length > 0 && !none;
     return {
-      selection: { type, ids, tilts, few: null, gathered: rows.length > 0, without: atOnce },
+      selection: { type, ids, tilts, few: null, gathered, without: atOnce },
       rows,
       made,
+      none,
     };
   }
 
@@ -366,13 +376,13 @@ export class GatherSource {
       this.steady(SELECTION, 'steady', signsOf(reading, few.moved)),
     );
     const list = this.rowsOf(reading, SELECTION, [signs], few.moved);
-    const { rows, made, gathered } = list;
+    const { rows, made, none, gathered } = list;
     const { turns } = held;
     const tilts = [tiltingSet(few.bySet, turns), tiltingSet(few.areasBySet, turns)] as const;
     const without = this.read(SELECTION, 'without', [motion.gatherStates, list.without], () =>
       rowsWith(motion, list.without, framedBySelection),
     );
-    return { selection: { type, ids, tilts, few, gathered, without }, rows, made };
+    return { selection: { type, ids, tilts, few, gathered, without }, rows, made, none };
   }
 
   /** The rows of a set framed in a color a sketch moves (null for none) */
@@ -420,7 +430,7 @@ export class GatherSource {
     const { instances } = this;
     const from = instances.of(holder)?.from ?? null;
     let kept = instances.heldFor(holder, [...signs, ...keyOfGroups(reading, from)]);
-    if (!kept && !make) return { rows: [], made: [{}], gathered: false, without: [] };
+    if (!kept && !make) return { rows: [], made: [{}], none: false, gathered: false, without: [] };
     if (!kept) {
       const { parts, whole } = this.build(reading, holder, refs);
       const groups = whole ? parts.map(({ group }) => group) : null;
@@ -540,7 +550,8 @@ function drawnRowsOf(
     rows.push({ group, state, buffer, data, at, count, origin, second });
   }
   // A group whose state has no texture yet leaves its rows out: the line does not hold them all
-  return { rows, made, gathered: rows.length > 0 && rows.length === parts.size, without };
+  const gathered = rows.length > 0 && rows.length === parts.size;
+  return { rows, made, none: rows.length === 0, gathered, without };
 }
 
 /** The rows of groups whose byte is as asked (a group with none left out) */
@@ -554,6 +565,18 @@ function rowsWith(
       ([group, list]) => [group, list.filter((row) => holds(motion.byteOf(group, row)))] as const,
     )
     .filter(([, list]) => list.length > 0);
+}
+
+/** How many rows some counts by their sets hold */
+function countOf(counts: readonly ArrayLike<number>[]): number {
+  let count = 0;
+  for (const each of counts) for (let set = 0; set <= MOTION_SETS; set++) count += each[set];
+  return count;
+}
+
+/** How many rows are listed by their groups */
+function rowsOf(rows: RowsByGroup): number {
+  return rows.reduce((sum, [, list]) => sum + list.length, 0);
 }
 
 /** Whether a count of rows by their sets holds one */
