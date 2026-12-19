@@ -36,7 +36,9 @@ import {
   extentDegreesOf,
   extentMissing,
 } from '../view/motion-extents/extent-targets.js';
+import { PointShapeRenderer } from '../view/renderers/point/point-shape.js';
 import { RowsRenderer } from '../view/renderers/rows/rows-renderer.js';
+import { StrokeRenderer } from '../view/renderers/stroke.js';
 import { DemAtlas } from '../view/terrain/dem-atlas.js';
 import {
   getMapTerrain,
@@ -215,5 +217,7 @@ function boxOfSides(
     TERRAIN_SAMPLE_GLSL,
     createDrawWithEngine,
     RowsRenderer,
+    StrokeRenderer,
+    PointShapeRenderer,
   },
 };
