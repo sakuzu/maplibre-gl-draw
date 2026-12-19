@@ -75,6 +75,19 @@ export class SetBoxMotion {
     return count;
   }
 
+  /** The rows counted in the box of each set of motion, by the number of the set (0: none) */
+  get bySet(): ArrayLike<number> {
+    return this.counts;
+  }
+
+  /**
+   * The references of the rows counted in the boxes of the sets (those of the features read from
+   * their features are not among them)
+   */
+  get rows(): IterableIterator<number> {
+    return this.sets.keys();
+  }
+
   /** Forgets every row (the set framed in a color is read again whole) */
   clear(): void {
     this.boxes.fill(Number.POSITIVE_INFINITY);

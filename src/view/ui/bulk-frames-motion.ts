@@ -512,28 +512,18 @@ export class FrameKeys {
 }
 
 /**
- * The GLSL that moves the frames of the rows of the sets of motion, for the vertex shader of the
- * frames: included after its globals (`g_corners`, `g_origin_lat`, `g_shift`), after
- * `ROW_STATE_MOTION_GLSL` and `ROW_MOTION_GLSL`
+ * The GLSL that reads the motion of the row of an instance (`bulk-frames-instances.ts`), for a
+ * vertex shader drawn with `FrameMotion`, after `ROW_STATE_MOTION_GLSL` and `ROW_MOTION_GLSL`
  *
  * - `frameMotionState(state, kind)`: the state of a row, its set left out for a row whose byte
  *   waits (bit 2 of its kind): its instance holds the box it was written with, where its set draws
  *   the row from the shape its chunk still holds
- * - `frameMotionDrawn(state, second)`: whether the frame of a row is drawn in the draw of the
- *   group (`u_motion_pass` 0: every frame but those of the rows moved from the second origin; 1:
- *   only those)
- * - `frameMotionAt(state, at)`: the point of a row of one position, moved by the parts before and
- *   after of the stack of its set (from the center of the camera then, `g_shift` set to 0)
- * - `frameMotionCorners(state, bounds, row, written)`: the corners of the frame of a row with an
- *   extent, with the margin, into `g_corners`: those of the level box of the extents the edge pass
- *   wrote for it (`frameExtentBox`, `motion-extents/extent-frames.ts`, included before; not read for
- *   a row framed where it was written, `written`), else of the level box around the corners of its
- *   box moved by the part before of the stack of its set; then moved by the part after
- *   (`extentAfter`) for a set that turns
+ * - `frameMotionDrawn(state, second)`: whether a row is drawn in the draw of the group
+ *   (`u_motion_pass` 0: every row but those moved from the second origin; 1: only those)
  *
  * @internal
  */
-export const FRAME_MOTION_GLSL = `
+export const FRAME_MOTION_ROW_GLSL = `
 uniform int u_motion_pass;
 
 uint frameMotionState(uint state, float kind) {
@@ -545,7 +535,26 @@ bool frameMotionDrawn(uint state, bool second) {
     bool moved = second && motionSet != 0 && ((u_motion_sets >> motionSet) & 1) != 0;
     return u_motion_pass == 1 ? moved : !moved;
 }
+`;
 
+/**
+ * The GLSL that moves the frames of the rows of the sets of motion, for the vertex shader of the
+ * frames: included after its globals (`g_corners`, `g_origin_lat`, `g_shift`), after
+ * `ROW_STATE_MOTION_GLSL` and `ROW_MOTION_GLSL`
+ *
+ * - `frameMotionState` and `frameMotionDrawn` ({@link FRAME_MOTION_ROW_GLSL})
+ * - `frameMotionAt(state, at)`: the point of a row of one position, moved by the parts before and
+ *   after of the stack of its set (from the center of the camera then, `g_shift` set to 0)
+ * - `frameMotionCorners(state, bounds, row, written)`: the corners of the frame of a row with an
+ *   extent, with the margin, into `g_corners`: those of the level box of the extents the edge pass
+ *   wrote for it (`frameExtentBox`, `motion-extents/extent-frames.ts`, included before; not read for
+ *   a row framed where it was written, `written`), else of the level box around the corners of its
+ *   box moved by the part before of the stack of its set; then moved by the part after
+ *   (`extentAfter`) for a set that turns
+ *
+ * @internal
+ */
+export const FRAME_MOTION_GLSL = `${FRAME_MOTION_ROW_GLSL}
 vec2 frameMotionAt(uint state, vec2 at) {
     vec2 moved = rowMotionOffset(state, at);
     if (g_origin_shift_on > 0.5) return moved;

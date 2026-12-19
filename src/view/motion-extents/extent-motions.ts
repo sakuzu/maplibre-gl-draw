@@ -91,13 +91,17 @@ interface ExtentLayer {
  */
 export interface ExtentMotionSource {
   /** The rows as they are placed (null for the rows as drawn, which no sketch moves) */
-  readonly placed: Pick<PlacedRows, 'revision' | 'rowsWithoutSet' | 'placeOf'> | null;
+  readonly placed: PlacedRows | null;
   /** What is kept of the layers drawn */
   layers(): ReadonlyMap<string, ExtentLayer>;
   /** Whether a row of a group may be framed (selected, or of a set framed in a color) */
   mayFrame(groupCache: GroupCache): boolean;
   /** The count of the changes of the bytes of the rows the pass reads */
   states(): number;
+  /** The count of the changes of the bytes of the rows the gathering pass reads */
+  gatherStates(): number;
+  /** The byte of the state of a row of a group, as it is written (0 for a group not drawn) */
+  byteOf(group: RowGroup, row: number): number;
   /** Whether the program of the rows moves rows (in one draw, on the flat map, with a camera) */
   moves(): boolean;
   /**
@@ -110,6 +114,25 @@ export interface ExtentMotionSource {
   unread(): { readonly all: number; readonly shapes: number; readonly dashed: number };
   /** The sets of the rows of a chunk (bit s for set s) */
   maskOf(groupCache: GroupCache, chunk: TableChunk): number;
+}
+
+/**
+ * The set of motion an aggregate leans with (6.3): the only one the rows of the aggregate are in,
+ * when its stack turns; 0 for an aggregate with rows of no set or of several, or of a set that does
+ * not turn, whose box is level
+ *
+ * @param counts The rows of the aggregate by their set of motion (the index 0: the rows of no set)
+ * @param turns The sets whose stack turns (bit s for set s; `ExtentMotions.held`)
+ * @internal
+ */
+export function tiltingSet(counts: ArrayLike<number>, turns: number): number {
+  let only = 0;
+  for (let set = 0; set <= MOTION_SETS; set++) {
+    if ((counts[set] ?? 0) <= 0) continue;
+    if (set === 0 || only !== 0) return 0;
+    only = set;
+  }
+  return ((turns >> only) & 1) !== 0 ? only : 0;
 }
 
 /**
@@ -152,13 +175,40 @@ export class ExtentMotions {
     return this.source.states();
   }
 
+  /** The count of the changes of the bytes of the rows the gathering pass of the extents reads */
+  get gatherStates(): number {
+    return this.source.gatherStates();
+  }
+
+  /** The byte of the state of a row of a group, as it is written (0 for a group not drawn) */
+  byteOf(group: RowGroup, row: number): number {
+    return this.source.byteOf(group, row);
+  }
+
+  /** The rows as they are placed (null for the rows as drawn, which no sketch moves) */
+  get placed(): PlacedRows | null {
+    return this.source.placed;
+  }
+
   /** Whether a sketch moves rows without a set */
   get withoutSet(): boolean {
     return this.rowsWithoutSet().size > 0;
   }
 
+  /** The sets a sketch holds now (bit s for set s), and those of them whose stack turns */
+  held(): { readonly sets: number; readonly turns: number } {
+    let sets = 0;
+    let turns = 0;
+    for (let set = 1; set <= MOTION_SETS; set++) {
+      if (!this.source.placed?.setMotionOf(set)) continue;
+      sets |= 1 << set;
+      if (this.partsOf(set)?.turns) turns |= 1 << set;
+    }
+    return { sets, turns };
+  }
+
   /** The rows of the sketches that move rows without a set, by their groups, each list in order */
-  private rowsWithoutSet(): ReadonlyMap<RowGroup, Int32Array> {
+  rowsWithoutSet(): ReadonlyMap<RowGroup, Int32Array> {
     const { placed } = this.source;
     const revision = placed?.revision ?? 0;
     if (this.listed?.revision === revision) return this.listed.rows;

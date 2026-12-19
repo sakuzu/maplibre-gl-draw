@@ -506,8 +506,13 @@ export class BulkFramesRenderer {
     return true;
   }
 
+  /** The instances held of a group, as they were made last (undefined: none) */
+  heldOf(group: RowGroup): GroupFrames | undefined {
+    return this.frames.get(group);
+  }
+
   /** The instances of a group (made again when the rows changed, or what they were made from) */
-  private framesOf(entry: DrawnRowGroup, rows: BulkFrameRows): GroupFrames | null {
+  framesOf(entry: DrawnRowGroup, rows: BulkFrameRows): GroupFrames | null {
     const key = this.keys.of(rows, entry);
     const known = this.frames.get(entry.group);
     const written = this.keys.take(entry.group.handle);

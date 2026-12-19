@@ -97,9 +97,34 @@ export interface SetBox {
   readonly corners: Float64Array | null;
 }
 
+/**
+ * A set framed in a color as the gathering pass of the extents reads it
+ * (`motion-extents/extent-gather.ts`): its rows a set of motion moves, and the box of the others
+ *
+ * @internal
+ */
+export interface MovingSet {
+  readonly set: HighlightSet;
+  /** Advances whenever the rows of the set, or one of them, may have changed */
+  readonly changes: number;
+  /** Whether a row is of the set */
+  has(ref: number): boolean;
+  /** The references of the rows of the set that a set of motion moves */
+  moved(): Iterable<number>;
+  /**
+   * The box of the rows of no set of motion, where they are drawn (`[west, south, east, north]` in
+   * degrees; null for none). The rows a sketch without a set of motion moves are among them
+   */
+  readonly others: readonly number[] | null;
+  /** The rows of the set drawn, by their set of motion (the index 0: whether there are others) */
+  readonly bySet: ArrayLike<number>;
+}
+
 /** What is kept of a set */
 interface Entry {
   readonly set: HighlightSet;
+  /** Advances whenever its rows, or one of them, may have changed (`MovingSet.changes`) */
+  changes: number;
   /** Whether it is to be read again */
   stale: boolean;
   /** The rows of the set it was read from (undefined without the rows, or for none read) */
@@ -248,6 +273,33 @@ export class SetBoxes {
     return out;
   }
 
+  /**
+   * The sets with rows as the gathering pass of the extents reads them, in their order (none
+   * without the rows as placed)
+   */
+  moving(): MovingSet[] {
+    this.#takeIn();
+    const placed = this.#followed && placedOf(this.#followed);
+    if (!placed) return [];
+    const out: MovingSet[] = [];
+    for (const entry of this.#entries.values()) {
+      const { set, rows, motion } = entry;
+      if (!rows) continue;
+      this.#readIfStale(entry);
+      out.push({
+        set,
+        changes: entry.changes,
+        has: (ref) => rows.bits.has(ref),
+        // The rows of a small set are read from their features, which are not told by their rows
+        moved: () =>
+          entry.counted ? motion.rows : rows.refs.filter((ref) => placed.motionOfRow(ref) !== 0),
+        others: entry.box,
+        bySet: [entry.box ? 1 : 0, ...Array.from(motion.bySet).slice(1)],
+      });
+    }
+    return out;
+  }
+
   /** The box of a set as it is drawn: with the rows of the sets of motion moved */
   #shown(entry: Entry): { box: Box | null; corners: Float64Array | null } {
     if (entry.motion.count === 0) return { box: entry.box, corners: null };
@@ -340,6 +392,7 @@ export class SetBoxes {
           break;
         }
         entry.pending.add(ref);
+        entry.changes++;
         if (entry.pending.size > limit) {
           markStale(entry);
           break;
@@ -373,6 +426,7 @@ export class SetBoxes {
       if (all) markStale(entry);
       const now = rows?.lit.rowsOf(set);
       if (now !== entry.rows) {
+        entry.changes++;
         const took = now ? takeNewRows(entry, now) : null;
         if (!took) {
           entry.rows = now;
@@ -687,6 +741,7 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 function newEntry(set: HighlightSet): Entry {
   return {
     set,
+    changes: 0,
     stale: true,
     rows: undefined,
     box: null,
@@ -701,6 +756,7 @@ function newEntry(set: HighlightSet): Entry {
 /** Marks a set to be read again whole, with nothing kept to read alone */
 function markStale(entry: Entry): void {
   entry.stale = true;
+  entry.changes++;
   entry.pending.clear();
 }
 

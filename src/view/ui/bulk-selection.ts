@@ -882,10 +882,18 @@ export function readRowBox(
   return read;
 }
 
-/** The layer of every row group and of every part of the deltas the rows are read from */
-function layersOfGroups(store: DocumentAccess, reader: DrawnRows): Map<RowGroup, string> {
+/**
+ * The layer of every row group and of every part of the deltas the rows are read from (of the
+ * layers of `only`, when it is given)
+ */
+function layersOfGroups(
+  store: DocumentAccess,
+  reader: DrawnRows,
+  only?: ReadonlySet<string>,
+): Map<RowGroup, string> {
   const layers = new Map<RowGroup, string>();
   for (const { id } of store.listLayers()) {
+    if (only && !only.has(id)) continue;
     const table = reader.table(id);
     if (!table) continue;
     for (let g = 0; g < table.groupCount; g++) layers.set(table.groupAt(g), id);
@@ -1030,6 +1038,99 @@ export function composesOver(follows: HeldRows, over: number): boolean {
 
 /** The most rows told written a reading held keeps to follow, between two readings of it */
 const TOLD_KEPT = 1 << 17;
+
+/**
+ * The rows of the features selected, read without an ID: those of a selection of features, of the
+ * members of the groups, or of the layers selected
+ */
+function selectedRefs(store: SelectionDocument, reader: DrawnRows): Iterable<number> {
+  const { type, ids } = store.getSelection();
+  if (type === 'feature') return store.rowsOfFeatureSet(ids);
+  // Each row once: a row in a part of the delta has a place in its row group too
+  const refs = new Set<number>();
+  if (type === 'group') {
+    for (const id of ids.iterate()) {
+      const group = store.getGroup(id);
+      for (const ref of group ? reader.membersOf(group.layerId, id) : []) refs.add(ref);
+    }
+  } else if (type === 'layer') {
+    for (const [group] of layersOfGroups(store, reader, new Set(ids.iterate()))) {
+      for (let row = 0; row < group.data.length; row++) refs.add(reader.refOf(group, row));
+    }
+  }
+  return refs;
+}
+
+/**
+ * A selection of a few features while a sketch moves some of them, as the gathering pass of the
+ * extents reads it (`motion-extents/extent-gather.ts`)
+ *
+ * @internal
+ */
+export interface FewSelected {
+  /** The references of the rows selected and drawn a sketch moves */
+  readonly moved: readonly number[];
+  /**
+   * The level box of the rows selected and drawn no sketch moves, and of those of them with an area
+   * (null for none), an image and a custom type by the box of its feature
+   */
+  readonly still: BoundingBoxCoords | null;
+  readonly stillAreas: BoundingBoxCoords | null;
+  /** Whether a row of it has an area, moved or not (moving a row does not change it) */
+  readonly hasArea: boolean;
+  /** The rows of it, and those of them with an area, by the set that moves them (0: none) */
+  readonly bySet: ArrayLike<number>;
+  readonly areasBySet: ArrayLike<number>;
+}
+
+/**
+ * Reads a selection of a few features for the gathering pass of the extents: the rows a sketch
+ * moves, and the box of the others. The work is that of the features selected
+ *
+ * @param isDrawn Whether a row is selected and drawn as the state of the rows marks it, which the
+ *   pass reads too
+ * @param movedBy The set of motion a row is drawn moved by (0 for a row a sketch moves without a
+ *   set), or null for a row no sketch moves
+ * @internal
+ */
+export function readFewSelected(
+  store: SelectionDocument,
+  rows: Omit<ManySelectionRows, 'classification'>,
+  isDrawn: (group: RowGroup, row: number) => boolean,
+  movedBy: (ref: number, group: RowGroup, row: number) => number | null,
+): FewSelected {
+  const { reader } = rows;
+  const moved: number[] = [];
+  const all = newExtent();
+  const areas = newExtent();
+  const bySet = new Int32Array(MOTION_SETS + 1);
+  const areasBySet = new Int32Array(MOTION_SETS + 1);
+  const box = new Float64Array(4);
+  const read = newRowBoxRead();
+  for (const ref of selectedRefs(store, reader)) {
+    const place = reader.placeOf(ref);
+    if (!place || !isDrawn(place.group, place.row)) continue;
+    if (!reader.hasGeometry(place.group, place.row)) continue;
+    const area = boxOfRead(readRowBox(reader, place.group, place.row, rows, box, read), box);
+    const set = movedBy(ref, place.group, place.row);
+    bySet[set ?? 0]++;
+    if (area) areasBySet[set ?? 0]++;
+    if (set !== null) {
+      moved.push(ref);
+      continue;
+    }
+    if (area !== null) widen(all, box[0], box[1], box[2], box[3]);
+    if (area) widen(areas, box[0], box[1], box[2], box[3]);
+  }
+  return {
+    moved,
+    still: Number.isFinite(all.minX) ? boxOfExtent(all) : null,
+    stillAreas: Number.isFinite(areas.minX) ? boxOfExtent(areas) : null,
+    hasArea: areasBySet.some((n) => n > 0),
+    bySet,
+    areasBySet,
+  };
+}
 
 /**
  * The box of a row read (`readRowBox`) into `box`: the box of the corners of the box of its

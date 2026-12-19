@@ -109,7 +109,14 @@ export interface TableMotionHost {
   /** The state of the rows of the groups drawn */
   rowState(): Pick<
     TableRowState,
-    'cacheOfGroup' | 'writeByte' | 'upload' | 'dropBatches' | 'mayFrame' | 'extentChanges'
+    | 'cacheOfGroup'
+    | 'writeByte'
+    | 'upload'
+    | 'dropBatches'
+    | 'mayFrame'
+    | 'extentChanges'
+    | 'gatherChanges'
+    | 'byteWritten'
   >;
   /** The rows packed into chunks so far (`TableWorkStats.rowsPacked`) */
   rowsPacked(): number;
@@ -292,6 +299,8 @@ export class TableMotion {
       layers: () => host.layers,
       mayFrame: (groupCache) => host.rowState().mayFrame(groupCache),
       states: () => host.rowState().extentChanges,
+      gatherStates: () => host.rowState().gatherChanges,
+      byteOf: (group, row) => host.rowState().byteWritten(group, row),
       moves: () => this.fast && placed !== null,
       motionOf: (set) => this.extentMotionOf(set),
       unread: () => this.exceptionsNow(),

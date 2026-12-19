@@ -180,6 +180,22 @@ function writeInstance(
 }
 
 /**
+ * The instances of rows of a group: the data, the two origins and the number of rows framed, and
+ * whether a style (the extent of a marker) and an attribute (the radius of a Circle) were read
+ *
+ * @internal
+ */
+export interface BuiltInstances {
+  readonly data: Float32Array;
+  readonly origin: [number, number];
+  readonly second: [number, number];
+  readonly count: number;
+  readonly longest: number;
+  readonly readsStyles: boolean;
+  readonly readsValues: boolean;
+}
+
+/**
  * The instance data of the rows of a group: the box of each framed row from the origin of the
  * group, its row, and the half extent of the marker of a row of one position (none for a box)
  *
@@ -188,8 +204,6 @@ function writeInstance(
  * row holds the whole turn of the world, which Float32 holds to about a pixel only
  *
  * @param waiting - How its rows whose bytes wait are framed (`waitedRows`)
- * @returns The data, the two origins and the number of rows framed, and whether a style (the
- *   extent of a marker) and an attribute (the radius of a Circle) were read
  * @internal
  */
 export function buildFrameInstances(
@@ -197,24 +211,45 @@ export function buildFrameInstances(
   rows: BulkFrameRows,
   drawnAtOnce: (row: number) => boolean,
   waiting?: WaitedRows,
-): {
-  data: Float32Array;
-  origin: [number, number];
-  second: [number, number];
-  count: number;
-  longest: number;
-  readsStyles: boolean;
-  readsValues: boolean;
-} {
-  const n = group.data.length;
+): BuiltInstances {
+  return buildInstances(group, rows, null, drawnAtOnce, waiting);
+}
+
+/**
+ * The instance data of rows of a group listed, in the order of the list (as `buildFrameInstances`
+ * makes those of every row). The work is that of the rows listed, whatever the rows of the group
+ *
+ * @param list - The rows, by their numbers in the group
+ * @internal
+ */
+export function buildFrameInstancesOf(
+  group: RowGroup,
+  rows: BulkFrameRows,
+  list: readonly number[],
+  drawnAtOnce: (row: number) => boolean,
+  waiting?: WaitedRows,
+): BuiltInstances {
+  return buildInstances(group, rows, list, drawnAtOnce, waiting);
+}
+
+/** The instance data of the rows of a group (null), or of those listed */
+function buildInstances(
+  group: RowGroup,
+  rows: BulkFrameRows,
+  list: readonly number[] | null,
+  drawnAtOnce: (row: number) => boolean,
+  waiting: WaitedRows | undefined,
+): BuiltInstances {
+  const n = list ? list.length : group.data.length;
   const box = new Float64Array(4);
   const values = new Float32Array(n * FLOATS_PER_ROW);
   let origin: [number, number] | null = null;
   let second: [number, number] | null = null;
   let count = 0;
   const framing = newFraming();
-  const moved = movedFrameBoxes(rows.reader, group, waiting);
-  for (let row = 0; row < n; row++) {
+  const moved = movedFrameBoxes(rows.reader, group, waiting, list ?? undefined);
+  for (let i = 0; i < n; i++) {
+    const row = list ? list[i] : i;
     const type = frameBoxOf(rows, group, row, drawnAtOnce, moved, box, framing);
     if (type === null) continue;
     if (!origin) origin = [Math.fround(box[0]), Math.fround(box[1])];

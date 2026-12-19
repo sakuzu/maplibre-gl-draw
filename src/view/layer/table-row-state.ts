@@ -22,6 +22,7 @@
 import type { BBox } from '../../geometry/types.js';
 import type { DrawnRows, GroupVersion, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GpuLedger } from '../gpu-ledger.js';
+import { MOTION_SETS } from '../renderers/row-motion.js';
 import {
   createRowStateTexture,
   ROW_STATE_HIDDEN,
@@ -93,9 +94,32 @@ const READ_AS_IT_IS = ROW_STATE_HIGHLIGHT_MASK | ROW_STATE_MOTION_MASK | ROW_STA
  */
 const READ_BY_EXTENTS = ROW_STATE_HIDDEN | ROW_STATE_MOTION_MASK | ROW_STATE_KEEPS_SHAPE;
 
-/** Whether a byte marks its row as selected and drawn: a frame is drawn around the row */
-function framedBySelection(byte: number): boolean {
+/**
+ * The bits of the byte of a row the gathering pass of the extents reads: those the edge pass reads
+ * and whether the row is selected (the number of the set framed in a color is not read: the rows
+ * of each set are listed, `SetBoxes.moving`)
+ */
+const READ_BY_GATHER = READ_BY_EXTENTS | ROW_STATE_SELECTED;
+
+/** The rows selected and drawn of a group with none, by their sets of motion */
+const NONE_SELECTED: ArrayLike<number> = Object.freeze(new Array(MOTION_SETS + 1).fill(0));
+
+/**
+ * Whether a byte marks its row as selected and drawn: a frame is drawn around the row
+ *
+ * @internal
+ */
+export function framedBySelection(byte: number): boolean {
   return (byte & (ROW_STATE_SELECTED | ROW_STATE_HIDDEN)) === ROW_STATE_SELECTED;
+}
+
+/**
+ * The set of motion a byte names (0 for none)
+ *
+ * @internal
+ */
+export function motionSetOf(byte: number): number {
+  return (byte & ROW_STATE_MOTION_MASK) >> ROW_STATE_MOTION_SHIFT;
 }
 
 /** A byte with the set of motion a row waits with (as it is for a row that does not wait) */
@@ -119,10 +143,18 @@ export class TableRowState {
    * (`READ_BY_EXTENTS`): the pass is run again then
    */
   extentChanges = 0;
+  /**
+   * Advances whenever a byte of a row changes what the gathering pass of the extents reads of it
+   * (`READ_BY_GATHER`), in a render too: the pass is run again in the next frame then
+   */
+  gatherChanges = 0;
   /** The generation of the sets of motion the bytes of each group were made with (6.6) */
   private readonly setsMadeAt = new WeakMap<GroupCache, number>();
-  /** The rows the bytes of each group mark as selected and drawn, counted as they are written */
-  private readonly selectedCounts = new WeakMap<Uint16Array, number>();
+  /**
+   * The rows the bytes of each group mark as selected and drawn, by the set of motion they name (0
+   * for none), counted as they are written
+   */
+  private readonly selectedCounts = new WeakMap<Uint16Array, Int32Array>();
 
   constructor(private readonly host: TableRowStateHost) {}
 
@@ -164,10 +196,7 @@ export class TableRowState {
    * (false for a row of a group not drawn)
    */
   rowSelected(group: RowGroup, row: number): boolean {
-    const groupCache = this.cacheOfGroup(group);
-    if (!groupCache || groupCache.stateVersion < 0 || row >= groupCache.bytes.length) return false;
-    const byte = groupCache.bytes[row];
-    return (byte & ROW_STATE_SELECTED) !== 0 && (byte & ROW_STATE_HIDDEN) === 0;
+    return framedBySelection(this.byteWritten(group, row));
   }
 
   /**
@@ -177,14 +206,26 @@ export class TableRowState {
    */
   mayFrame(groupCache: GroupCache): boolean {
     const bytes = groupCache.bytes;
-    return (this.selectedCounts.get(bytes) ?? 0) > 0 || this.host.lit.holds(bytes);
+    return this.selectedCounts.get(bytes)?.some((n) => n > 0) || this.host.lit.holds(bytes);
+  }
+
+  /**
+   * The rows of a group its bytes mark as selected and drawn, by the set of motion they name (the
+   * index 0: none): counted as the bytes are written, so that no row is read
+   */
+  selectedBySet(groupCache: GroupCache): ArrayLike<number> {
+    return this.selectedCounts.get(groupCache.bytes) ?? NONE_SELECTED;
+  }
+
+  /** The byte of the state of a row of a group, as it is written (0 for a group not drawn) */
+  byteWritten(group: RowGroup, row: number): number {
+    const groupCache = this.cacheOfGroup(group);
+    return groupCache && groupCache.stateVersion >= 0 ? (groupCache.bytes[row] ?? 0) : 0;
   }
 
   /** The number of the set framed in a color the byte of a row marks (0 for none, or not drawn) */
   rowHighlight(group: RowGroup, row: number): number {
-    const groupCache = this.cacheOfGroup(group);
-    if (!groupCache || groupCache.stateVersion < 0 || row >= groupCache.bytes.length) return 0;
-    return (groupCache.bytes[row] & ROW_STATE_HIGHLIGHT_MASK) >> ROW_STATE_HIGHLIGHT_SHIFT;
+    return (this.byteWritten(group, row) & ROW_STATE_HIGHLIGHT_MASK) >> ROW_STATE_HIGHLIGHT_SHIFT;
   }
 
   /** The byte of the state of a row, from the state of its copy and from this client */
@@ -252,11 +293,7 @@ export class TableRowState {
     const before = groupCache.bytes[row];
     if (before === byte) return false;
     this.host.lit.written(groupCache.bytes, before, byte);
-    const selected = framedBySelection(byte);
-    if (framedBySelection(before) !== selected) {
-      const count = this.selectedCounts.get(groupCache.bytes) ?? 0;
-      this.selectedCounts.set(groupCache.bytes, count + (selected ? 1 : -1));
-    }
+    if (((before ^ byte) & READ_BY_GATHER) !== 0) this.selectedChanged(groupCache, before, byte);
     groupCache.bytes[row] = byte;
     this.host.stats.stateRowsWritten++;
     if (((before ^ byte) & ~READ_AS_IT_IS) !== 0) this.stateChanged(groupCache, row);
@@ -265,6 +302,21 @@ export class TableRowState {
       this.host.motion().written(groupCache, row, byte);
     }
     return true;
+  }
+
+  /** Counts a byte of a row whose bits the gathering pass reads changed (`selectedBySet`) */
+  private selectedChanged(groupCache: GroupCache, before: number, byte: number): void {
+    this.gatherChanges++;
+    const was = framedBySelection(before);
+    const is = framedBySelection(byte);
+    if (!was && !is) return;
+    let counts = this.selectedCounts.get(groupCache.bytes);
+    if (!counts) {
+      counts = new Int32Array(MOTION_SETS + 1);
+      this.selectedCounts.set(groupCache.bytes, counts);
+    }
+    if (was) counts[motionSetOf(before)]--;
+    if (is) counts[motionSetOf(byte)]++;
   }
 
   /**

@@ -942,9 +942,9 @@ export class TableLayerRenderer {
    * drawn in the last frame, with the texture of the state of its rows as it is written (null
    * before it is made). Nothing is changed
    */
-  forEachDrawnGroup(fn: (group: DrawnRowGroup) => void): void {
+  forEachDrawnGroup(fn: (group: DrawnRowGroup) => void, before = 0): void {
     for (const [layerId, cache] of this.layers) {
-      if (cache.drawnFrame !== this.frameCount) continue;
+      if (cache.drawnFrame !== this.frameCount - before) continue;
       if (cache.layer?.visible === false || this.client.hiddenLayers.has(layerId)) continue;
       for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
         fn({
@@ -953,6 +953,7 @@ export class TableLayerRenderer {
           texture: groupCache.texture,
           generation: cache.generation + this.atOnceRevision,
           highlighted: this.lit.holds(groupCache.bytes),
+          selected: this.state.selectedBySet(groupCache),
           drawnAtOnce: (row) => this.drawnAtOnceIn(groupCache, row),
           waiting: this.motion.waitingIn(groupCache),
         });
@@ -1008,9 +1009,7 @@ export class TableLayerRenderer {
       const ref = reader.refOfId(id);
       const place = ref === undefined ? undefined : reader.placeOf(ref);
       if (!place) return;
-      const groupCache = this.state.cacheOfGroup(place.group);
-      const byte =
-        groupCache !== undefined && groupCache.stateVersion >= 0 ? groupCache.bytes[place.row] : 0;
+      const byte = this.state.byteWritten(place.group, place.row);
       const set = (byte & ROW_STATE_HIGHLIGHT_MASK) >> ROW_STATE_HIGHLIGHT_SHIFT;
       fn(
         this.options.drawn.over(feature),
@@ -2373,6 +2372,11 @@ export interface DrawnRowGroup extends WaitingOf {
   readonly generation: number;
   /** Whether the bytes of the state of its rows mark a row in a set framed in a color */
   readonly highlighted?: boolean;
+  /**
+   * The rows of it the bytes of the state mark as selected and drawn, by the set of motion they
+   * name (the index 0: none)
+   */
+  readonly selected?: ArrayLike<number>;
   /** Whether a row of it is drawn at once from its feature */
   drawnAtOnce(row: number): boolean;
 }
