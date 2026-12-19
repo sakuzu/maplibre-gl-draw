@@ -983,7 +983,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
    * Runs the passes of the extents of the rows moved when what they read changed: the edge pass
    * (6.6), then the gathering pass (6.8), which runs alone when only the selection, the sets or
    * the sets framed in a color changed. What the gathering pass wrote is then read back, some
-   * frames later (6.10)
+   * frames later (6.10). What the CPU holds beside it is told in each frame, run or not
    *
    * @param before - The frames ago the layers were drawn last (1 from the start of a frame)
    */
@@ -995,8 +995,9 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     rowExtents.run(tableRetained.motion, view, groupsGathered(plan));
     const { gather } = rowExtents;
     const ran = gather.run(plan, view);
-    if (!plan || !gather.held || !gather.anchor) readback.release();
-    else if (ran) readback.gathered(gatheredFrameOf(plan, gather.anchor, gathers));
+    const anchor = gather.held && gather.anchor;
+    if (!plan || !anchor) readback.release();
+    else readback[ran ? 'gathered' : 'stands'](gatheredFrameOf(plan, anchor, gathers));
     readback.step();
   }
 

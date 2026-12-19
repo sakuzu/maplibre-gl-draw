@@ -1607,6 +1607,13 @@ export class CountedReadback implements ExtentReadback {
     this.read = null;
   }
 
+  /** The values worked out for the last run stand, with what is beside them now */
+  stands(frame: GatheredFrame): void {
+    if (!this.frame) return;
+    this.frame = frame;
+    if (this.read) this.read = { ...this.read, frame };
+  }
+
   latest(): ReadExtents | null {
     if (!this.frame) return null;
     this.read ??= this.work(this.frame);

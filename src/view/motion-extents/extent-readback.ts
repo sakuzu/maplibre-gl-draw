@@ -248,8 +248,9 @@ function packInto(
  * The aggregates as a run of the gathering pass wrote them: all a box read back of them is made from
  * besides the values of their lines
  *
- * The boxes of the rows that are not in a line, and the set each aggregate leans with, are those the
- * run was given: they go with the values of the run, which come some frames later.
+ * The boxes of the rows that are not in a line, and the set each aggregate leans with, go with the
+ * values of the run, which come some frames later: they are those the run was given, or those of the
+ * last frame since in which the pass had no reason to run (`ExtentReadback.stands`).
  *
  * @internal
  */
@@ -305,6 +306,14 @@ export interface ReadExtents {
 export interface ExtentReadback {
   /** The gathering pass ran: its values are to be read */
   gathered(frame: GatheredFrame): void;
+  /**
+   * The gathering pass did not run, since its target holds what it would write: the values of its
+   * last run, read or still to be read, go with this frame from now on, with no run, no reading and
+   * no frame asked for (what the CPU holds beside the lines may have changed: the selection, the
+   * sets, the boxes of the rows no sketch moves, the rows without an instance). The values of an
+   * older run keep the frame they came with until those of the last one come
+   */
+  stands(frame: GatheredFrame): void;
   /** The newest values that came (null before the first of a sketch, and once the sketch is gone) */
   latest(): ReadExtents | null;
   /**
@@ -368,6 +377,8 @@ export class GlExtentReadback implements ExtentReadback {
   /** What was gathered last and is not being read yet (null for nothing) */
   private unread: GatheredFrame | null = null;
   private read: ReadExtents | null = null;
+  /** What goes with the values of the last run, wherever they are (null before one) */
+  private last: GatheredFrame | null = null;
 
   /**
    * @param requestRepaint Asks for another frame
@@ -383,6 +394,17 @@ export class GlExtentReadback implements ExtentReadback {
 
   gathered(frame: GatheredFrame): void {
     this.unread = frame;
+    this.last = frame;
+  }
+
+  stands(frame: GatheredFrame): void {
+    const last = this.last;
+    if (!last) return;
+    const { reading, read } = this;
+    if (this.unread === last) this.unread = frame;
+    if (reading?.frame === last) this.reading = { ...reading, frame };
+    if (read?.frame === last) this.read = { ...read, frame };
+    this.last = frame;
   }
 
   latest(): ReadExtents | null {
@@ -468,6 +490,7 @@ export class GlExtentReadback implements ExtentReadback {
     const { gl, ledger } = this;
     this.unread = null;
     this.read = null;
+    this.last = null;
     if (this.reading) gl.deleteSync(this.reading.fence);
     this.reading = null;
     if (this.packed) dropPacked(gl, ledger, this.packed);

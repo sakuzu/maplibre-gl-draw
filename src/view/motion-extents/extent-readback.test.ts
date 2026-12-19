@@ -225,6 +225,45 @@ describe('the readback of the extents of the aggregates', () => {
     expect(requestRepaint).toHaveBeenCalledTimes(4);
   });
 
+  it('gives what was told of the last run since it ran to the values of that run alone', () => {
+    const fake = fakeGL();
+    const { source, requestRepaint, readback } = readbackOf(fake);
+    const set = { set: 'other' } as unknown as GatheredFrame['sets'][number];
+    const told = { ...frameAt(11), sets: [set] };
+    const again = { ...frameAt(11), sets: [set, set] };
+    readback.gathered(frameAt(10));
+    readback.step();
+    // A second run waits while the first is being read, and something beside it changes
+    readback.gathered(frameAt(11));
+    readback.stands(told);
+    readback.step();
+    fake.status = CONDITION_SATISFIED;
+    readback.step();
+    expect(readback.latest()?.frame).toEqual(frameAt(10));
+    // Beside the second, being read now, and then beside its values that came
+    fake.status = TIMEOUT_EXPIRED;
+    readback.stands(again);
+    readback.step();
+    expect(readback.latest()?.frame).toEqual(frameAt(10));
+    fake.status = CONDITION_SATISFIED;
+    readback.step();
+    expect(readback.latest()?.frame).toBe(again);
+    const asked = requestRepaint.mock.calls.length;
+    const runs = { ...source.passRuns };
+    readback.stands(told);
+    expect(readback.latest()?.frame).toBe(told);
+    readback.step();
+    expect(readback.latest()?.frame).toBe(told);
+    expect(source.passRuns).toEqual(runs);
+    expect(requestRepaint).toHaveBeenCalledTimes(asked);
+    // Nothing stands once the sketch is gone
+    readback.release();
+    readback.stands(told);
+    readback.step();
+    expect(readback.latest()).toBeNull();
+    expect(requestRepaint).toHaveBeenCalledTimes(asked);
+  });
+
   it('gives the box of a line in degrees, from the reference point of its values', () => {
     const fake = fakeGL();
     const { readback } = readbackOf(fake);
