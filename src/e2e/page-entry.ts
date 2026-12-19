@@ -33,6 +33,7 @@ import {
   extentDegreesOf,
   extentMissing,
 } from '../view/motion-extents/extent-targets.js';
+import { RowsRenderer } from '../view/renderers/rows/rows-renderer.js';
 import { DemAtlas } from '../view/terrain/dem-atlas.js';
 import {
   getMapTerrain,
@@ -84,6 +85,8 @@ function createDrawWithEngine(map: maplibregl.Map, options: DrawOptions = {}) {
     readMotionExtents: (layerId: string) => readMotionExtents(engine, layerId),
     /** The extents of the rows moved of the instance (null while it draws no rows) */
     rowExtents: () => engine.customLayer.getRowExtents(),
+    /** The ledger of what the instance holds on the GPU */
+    gpuLedger: () => engine.customLayer.getGpuLedger(),
   };
 }
 
@@ -161,5 +164,6 @@ function extentBoxOf(
     getTerrainTileData,
     TERRAIN_SAMPLE_GLSL,
     createDrawWithEngine,
+    RowsRenderer,
   },
 };
