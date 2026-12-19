@@ -23,6 +23,12 @@
  * and points moved and scaled. On the drape only the points are in chunks of rows, and the case of
  * their chunk refused for the share of the parts of the GPU memory that give way is drawn too.
  *
+ * The extents of the aggregates (`extent-gather.ts`), read from their target, against the boxes
+ * worked out in float64 of what they hold: the whole selection and its features with an area, of
+ * many features and of a few, with rows not in view, parts of the features moved or written, sets
+ * framed in a color with and without frames, turning sets the aggregate leans with or not, a
+ * selection on both sides of the antimeridian and one over the world carried to a pole.
+ *
  * The outlines of the quads worked out are drawn as lines, and the pictures are compared as
  * `frame-pictures.e2e.test.ts` compares them (no pixel of the color of the frames more than 1 pixel
  * away from one of the other picture). With `DRAW_PICTURES_OUT` set to a folder, the pictures are
@@ -66,11 +72,35 @@ type Box = [number, number, number, number];
 /** The corners of a frame: top left, top right, bottom right, bottom left */
 type Quad = [Position, Position, Position, Position];
 
+/** The extents of the aggregates, and what they are drawn with besides (`readMotionExtents`) */
+interface Aggregates {
+  anchor: Position;
+  selection: {
+    all: Box | null;
+    areas: Box | null;
+    tilts: [number, number];
+    few: {
+      moved: number;
+      still: Box | null;
+      stillAreas: Box | null;
+      hasArea: boolean;
+    } | null;
+  } | null;
+  sets: Array<{
+    id: string;
+    line: number;
+    tilt: number;
+    others: Box | null;
+    box: Box | null;
+  }>;
+}
+
 /** What `readMotionExtents` gives */
 interface MotionExtents {
   anchor: Position | null;
   rows: Record<string, Box | null>;
   far: string[];
+  aggregates: Aggregates | null;
   passRuns: { edge: number; gather: number; compact: number };
   passDraws: { edge: number; gather: number; compact: number };
 }
@@ -587,6 +617,9 @@ function gridScene(
   };
 }
 
+/** The middle of the grid scaled, which the turn of a grid scaled goes about */
+const scaledMiddle = (): Position => movedBy([MIDDLE], [SCALING])[0] as Position;
+
 /** The features of the grid about its middle, which the camera of a scene looks at */
 const SEEN = ['d44', 'd45', 'd54', 'd55'];
 
@@ -615,15 +648,12 @@ describe('the frames of the rows moved on the flat map', () => {
     return pixelsApart(frameMask(picture), frameMask(expected.picture));
   }
 
-  /** The middle of the grid scaled, which the turn of a grid scaled goes about */
-  const scaledMiddle = movedBy([MIDDLE], [SCALING])[0] as Position;
-
   /** The scenes of the diamonds: the operations up to the last scaling, and those after it */
   const stacks: ReadonlyArray<
     readonly [string, readonly TransformOperation[], readonly TransformOperation[]]
   > = [
     ['turned', [], [turnAbout(MIDDLE)]],
-    ['scaled-turned', [SCALING], [turnAbout(scaledMiddle)]],
+    ['scaled-turned', [SCALING], [turnAbout(scaledMiddle())]],
     ['turned-scaled', [turnAbout(MIDDLE), SCALING], []],
   ];
 
@@ -677,7 +707,7 @@ describe('the frames of the rows moved on the flat map', () => {
     timeout: browserTimeout(180_000),
   }, async () => {
     const grid = gridFeatures(true);
-    const turn = turnAbout(scaledMiddle);
+    const turn = turnAbout(scaledMiddle());
     const scene = gridScene(grid, [SCALING, turn]);
     const { picture } = await take(page, scene, 'sketch');
     const extents = await extentsOf(page, 'grid');
@@ -1008,3 +1038,468 @@ for (const name of ['terrain', 'drape', 'globe'] as const) {
     }
   });
 }
+
+/** A scene the extents of the aggregates are read of */
+interface GatherScene {
+  readonly features: readonly Feature[];
+  readonly camera: Camera;
+  /** The features selected */
+  readonly ids: readonly string[];
+  /** The sketches added one after the other, every one but the last being written */
+  readonly sketches: ReadonlyArray<{
+    readonly target: readonly string[];
+    readonly operation: TransformOperation;
+  }>;
+  /** The features written with the operation of the last sketch while it is shown, being written */
+  readonly written?: readonly string[];
+  /** The sets framed in a color */
+  readonly sets?: ReadonlyArray<{
+    readonly id: string;
+    readonly target: readonly string[];
+    readonly frames?: boolean;
+  }>;
+}
+
+/** The union of boxes (null for none) */
+function unionOf(boxes: ReadonlyArray<Box | null>): Box | null {
+  const held = boxes.filter((box) => box !== null);
+  if (held.length === 0) return null;
+  return boxOf(
+    held.flatMap(([west, south, east, north]) => [
+      [west, south],
+      [east, north],
+    ]),
+  );
+}
+
+describe('the extents of the aggregates of the rows moved', () => {
+  let page: Page;
+
+  beforeAll(async () => {
+    page = await openPage({ center: MIDDLE, zoom: ZOOM });
+  }, browserTimeout(180_000));
+
+  afterAll(async () => {
+    await page?.close();
+  });
+
+  /** Draws a scene until its drawing is settled, and reads the extents of the grid */
+  async function gathered(scene: GatherScene): Promise<MotionExtents & { aggregates: Aggregates }> {
+    await page.evaluate(
+      async ({ document, camera, ids, sketches, written, sets, most }) => {
+        const { draw, map } = window as unknown as E2EWindow;
+        const frame = (): Promise<void> =>
+          new Promise((resolve) => {
+            map.once('render', () => resolve());
+            map.triggerRepaint();
+          });
+        const settled = async (): Promise<void> => {
+          for (let i = 0; i < most; i++) {
+            await frame();
+            if (!draw.hasPendingWork() && map.loaded() && map.areTilesLoaded()) return;
+          }
+          throw new Error('the drawing did not finish');
+        };
+        for (const sketch of draw.sketches.list()) {
+          if (!sketch.id.startsWith('maplibre-gl-draw:')) draw.sketches.remove(sketch.id);
+        }
+        for (const { id } of draw.highlights.list()) draw.highlights.remove(id);
+        draw.selection.clear();
+        map.jumpTo(camera);
+        if (!(await draw.document.load(document as DrawDocument))) {
+          throw new Error('the document of the scene was not loaded');
+        }
+        draw.setMode('select');
+        for (const { id, target, frames } of sets) {
+          draw.highlights.set({ id, target: [...target], color: '#e11d48', frames });
+        }
+        draw.selection.set('feature', [...ids]);
+        await settled();
+        sketches.forEach(({ target, operation }, i) => {
+          draw.sketches.add({
+            id: `move-${i}`,
+            edit: { kind: 'transform', target: [...target], operation },
+            isBeingWritten: i < sketches.length - 1 || written.length > 0,
+          } as SketchInput);
+        });
+        await settled();
+        const last = sketches.at(-1);
+        if (last && written.length > 0) {
+          const { kind, ...values } = last.operation;
+          const edit = draw.features[kind] as (t: unknown, v: unknown) => Promise<unknown>;
+          if (!(await edit.call(draw.features, [...written], values))) {
+            throw new Error('the part of the scene was not written');
+          }
+          await settled();
+        }
+      },
+      {
+        document: documentOf(scene.features),
+        camera: scene.camera,
+        ids: scene.ids,
+        sketches: scene.sketches,
+        written: scene.written ?? [],
+        sets: scene.sets ?? [],
+        most: SETTLE_FRAMES,
+      },
+    );
+    const read = await extentsOf(page, 'grid');
+    if (!read.aggregates) throw new Error('nothing was gathered');
+    if (process.env.RECORD_EXTENTS) {
+      const { passRuns, passDraws } = read;
+      process.stdout.write(
+        `gathered: runs ${JSON.stringify(passRuns)}, draws ${JSON.stringify(passDraws)}\n`,
+      );
+    }
+    return { ...read, aggregates: read.aggregates };
+  }
+
+  /** Expects a box gathered to lie within a pixel of one worked out */
+  function near(box: Box | null | undefined, expected: Box | null, zoom = ZOOM, label = ''): void {
+    if (!box || !expected) {
+      expect(box ?? null, label).toEqual(expected);
+      return;
+    }
+    expect(boxApart(box, expected, zoom), `${label} ${box} for ${expected}`).toBeLessThanOrEqual(1);
+  }
+
+  /** Points of the grid, between its diamonds, the ones of `[from, to)` */
+  function gridPoints(from: number, to: number): Feature[] {
+    return Array.from({ length: to - from }, (_, k) => {
+      const i = from + k;
+      const at: Position = [
+        FIRST[0] + ((i % SIDE) - 0.5) * SPACING,
+        FIRST[1] + (Math.floor(i / SIDE) - 0.5) * SPACING,
+      ];
+      return featureOf(
+        `p${i}`,
+        'grid',
+        { type: 'Point', coordinates: at },
+        { pointRadius: 3 },
+        ZOOM,
+      );
+    });
+  }
+
+  /** Diamonds of a layer of their own far out of the view, whose chunk no frame has drawn */
+  function unseen(): Feature[] {
+    return Array.from({ length: 4 }, (_, i) =>
+      featureOf(`u${i}`, 'out', diamond([150 + i, 45], HALF), AREA, ZOOM),
+    );
+  }
+
+  /** The box of a feature drawn moved by operations */
+  const drawnBox = (feature: Feature, operations: readonly TransformOperation[]): Box =>
+    boxOf(drawnPositions(feature, operations));
+
+  /** The box of a row without extents: the corners and the center of the box held, moved */
+  function estimatedBox(feature: Feature, operations: readonly TransformOperation[]): Box {
+    const held = drawnBox(feature, []);
+    const center: Position = [(held[0] + held[2]) / 2, (held[1] + held[3]) / 2];
+    return boxOf(movedBy([...cornersOf(held), center], operations));
+  }
+
+  const idsOf = (features: readonly Feature[]): string[] => features.map((f) => f.id);
+
+  const many = farPoints(
+    [
+      [139, 33],
+      [147, 42],
+    ],
+    ZOOM,
+  );
+
+  for (const [label, others] of [
+    ['a few', []],
+    ['many', many],
+  ] as const) {
+    const about = { center: scaledMiddle(), zoom: ZOOM };
+
+    it(`are the box of the shapes drawn, with the features of an area apart: ${label} selected`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      // The points reach farther than the diamonds, to the south-west
+      const areas = gridFeatures().slice(44);
+      const points = gridPoints(0, 30);
+      const features = [...areas, ...points, ...others];
+      const { aggregates } = await gathered({
+        features,
+        camera: about,
+        ids: idsOf(features),
+        sketches: [{ target: idsOf([...areas, ...points]), operation: SCALING }],
+      });
+      const selection = aggregates.selection;
+      if (!selection) throw new Error('the selection is not gathered');
+      const moved = [...areas, ...points].map((f) => drawnBox(f, [SCALING]));
+      near(selection.all, unionOf([...moved, ...others.map((f) => drawnBox(f, []))]), ZOOM, 'all');
+      near(selection.areas, unionOf(areas.map((f) => drawnBox(f, [SCALING]))), ZOOM, 'areas');
+      expect(selection.tilts).toEqual([0, 0]);
+      if (others.length === 0) {
+        expect(selection.few).toEqual({
+          moved: areas.length + points.length,
+          still: null,
+          stillAreas: null,
+          hasArea: true,
+        });
+      } else {
+        expect(selection.few).toBeNull();
+      }
+    });
+
+    it(`hold the rows without extents, by the boxes held moved: ${label} selected`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      const grid = gridFeatures();
+      const out = unseen();
+      const features = [...grid, ...out, ...others];
+      const read = await gathered({
+        features,
+        camera: about,
+        ids: idsOf(features),
+        sketches: [{ target: idsOf([...grid, ...out]), operation: SCALING }],
+      });
+      expect(
+        extentsOff(read, new Map(grid.map((f) => [f.id, drawnBox(f, [SCALING])])), ZOOM),
+      ).toEqual([]);
+      const estimated = out.map((f) => estimatedBox(f, [SCALING]));
+      const boxes = [...grid.map((f) => drawnBox(f, [SCALING])), ...estimated];
+      // The boxes of the corners moved are not those of the shapes, and they set the east side
+      const shapes = unionOf(out.map((f) => drawnBox(f, [SCALING]))) as Box;
+      expect(boxApart(unionOf(estimated) as Box, shapes, ZOOM)).toBeGreaterThan(2);
+      const expected = unionOf([...boxes, ...others.map((f) => drawnBox(f, []))]);
+      near(read.aggregates.selection?.all, expected, ZOOM, 'all');
+      near(read.aggregates.selection?.areas, unionOf(boxes), ZOOM, 'areas');
+    });
+
+    it(`are the level box around the frames turned, or lean with their set: ${label} selected`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      const grid = gridFeatures();
+      const turn = turnAbout(scaledMiddle());
+      const sketches = [SCALING, turn].map((operation) => ({ target: idsOf(grid), operation }));
+      const points = gridPoints(0, 10);
+      // With points that do not move the box is level, and that of the areas leans
+      const features = [...grid, ...points, ...others];
+      const level = await gathered({ features, camera: about, ids: idsOf(features), sketches });
+      const selection = level.aggregates.selection;
+      const scaled = grid.map((f) => drawnBox(f, [SCALING]));
+      const quads = scaled.map((box) => boxOf(movedBy(cornersOf(box), [turn])));
+      const still = [...points, ...others].map((f) => drawnBox(f, []));
+      expect(selection?.tilts[0]).toBe(0);
+      expect(selection?.tilts[1]).toBeGreaterThan(0);
+      near(
+        unionOf([selection?.all ?? null, selection?.few?.still ?? null]),
+        unionOf([...quads, ...still]),
+      );
+      near(selection?.areas, unionOf(scaled), ZOOM, 'areas');
+      if (others.length > 0) return;
+      near(selection?.few?.still, unionOf(still));
+      expect(selection?.few?.stillAreas).toBeNull();
+      // Every feature moves with the set: both boxes are those of the part before, which lean
+      const leaning = await gathered({ features: grid, camera: about, ids: idsOf(grid), sketches });
+      const all = leaning.aggregates.selection;
+      expect(all?.tilts[0]).toBeGreaterThan(0);
+      expect(all?.tilts[1]).toBe(all?.tilts[0]);
+      near(all?.all, unionOf(scaled));
+      near(all?.areas, unionOf(scaled));
+    });
+
+    it(`follow the parts of a write: ${label} selected`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      const grid = gridFeatures();
+      const features = [...grid, ...others];
+      const scene = {
+        features,
+        camera: about,
+        ids: idsOf(features),
+        sketches: [{ target: idsOf(grid), operation: SCALING }],
+      };
+      const boxes = grid.map((f) => drawnBox(f, [SCALING]));
+      const expected = unionOf([...boxes, ...others.map((f) => drawnBox(f, []))]);
+      const { aggregates } = await gathered({ ...scene, written: idsOf(grid.slice(0, 40)) });
+      const selection = aggregates.selection;
+      near(unionOf([selection?.all ?? null, selection?.few?.still ?? null]), expected);
+      near(unionOf([selection?.areas ?? null, selection?.few?.stillAreas ?? null]), unionOf(boxes));
+      if (others.length > 0) return;
+      // The features written are with those no sketch moves
+      expect(selection?.few?.moved).toBe(60);
+      near(selection?.all, unionOf(boxes.slice(40)));
+      near(selection?.few?.still, unionOf(boxes.slice(0, 40)));
+    });
+  }
+
+  it('hold the moved part of a selection of a few and of sets, the box of the others apart', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const grid = gridFeatures();
+    // Enough features for an extension to move them with a set of motion
+    const moved = grid.slice(30);
+    const move: TransformOperation = { kind: 'translate', from: [142, 37], to: [142.3, 37.2] };
+    const { aggregates } = await gathered({
+      features: grid,
+      camera: { center: MIDDLE, zoom: ZOOM },
+      ids: idsOf(grid.slice(0, 60)),
+      sketches: [{ target: idsOf(moved), operation: move }],
+      sets: [
+        { id: 'framed', target: idsOf(grid.slice(20, 60)) },
+        { id: 'boxed', target: idsOf(grid.slice(60, 100)), frames: false },
+        { id: 'still', target: idsOf(grid.slice(0, 10)) },
+      ],
+    });
+    const { selection, sets } = aggregates;
+    expect(selection?.few).toMatchObject({ moved: 30, hasArea: true });
+    const shown = (features: readonly Feature[], operations: readonly TransformOperation[]) =>
+      unionOf(features.map((f) => drawnBox(f, operations)));
+    near(selection?.all, shown(grid.slice(30, 60), [move]));
+    near(selection?.few?.still, shown(grid.slice(0, 30), []));
+    // A set none of whose features move is not gathered
+    expect(sets.map(({ id }) => id).sort()).toEqual(['boxed', 'framed']);
+    const framed = sets.find(({ id }) => id === 'framed');
+    near(framed?.box, shown(grid.slice(30, 60), [move]), ZOOM, 'framed');
+    near(framed?.others, shown(grid.slice(20, 30), []), ZOOM, 'framed, the others');
+    const boxed = sets.find(({ id }) => id === 'boxed');
+    near(boxed?.box, shown(grid.slice(60, 100), [move]), ZOOM, 'boxed');
+    expect(boxed?.others).toBeNull();
+  });
+
+  it('of sets lean with the one set of motion their rows are in, and are level else', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const grid = gridFeatures();
+    const turn = turnAbout(MIDDLE);
+    const { aggregates } = await gathered({
+      features: grid,
+      camera: { center: MIDDLE, zoom: ZOOM },
+      ids: [],
+      sketches: [{ target: idsOf(grid.slice(30)), operation: turn }],
+      sets: [
+        { id: 'leans', target: idsOf(grid.slice(60, 80)) },
+        { id: 'level', target: idsOf(grid.slice(20, 60)) },
+      ],
+    });
+    expect(aggregates.selection).toBeNull();
+    const held = grid.map((f) => drawnBox(f, []));
+    const leans = aggregates.sets.find(({ id }) => id === 'leans');
+    expect(leans?.tilt).toBeGreaterThan(0);
+    near(leans?.box, unionOf(held.slice(60, 80)), ZOOM, 'leans');
+    const level = aggregates.sets.find(({ id }) => id === 'level');
+    expect(level?.tilt).toBe(0);
+    near(
+      level?.box,
+      unionOf(held.slice(30, 60).map((box) => boxOf(movedBy(cornersOf(box), [turn])))),
+      ZOOM,
+      'level',
+    );
+    near(level?.others, unionOf(held.slice(20, 30)), ZOOM, 'level, the others');
+  });
+
+  it('hold the rows moved by a sketch without a set where they are drawn', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const grid = gridFeatures();
+    const turn = turnAbout(MIDDLE);
+    const turned = grid.slice(20, 80);
+    const features = [...grid, ...many];
+    const { aggregates } = await gathered({
+      features,
+      camera: { center: MIDDLE, zoom: ZOOM },
+      ids: idsOf(features),
+      sketches: [{ target: idsOf(turned), operation: turn }],
+      sets: [{ id: 'turned', target: idsOf(turned) }],
+    });
+    const boxes = grid.map((f, i) => drawnBox(f, i >= 20 && i < 80 ? [turn] : []));
+    expect(aggregates.selection?.tilts).toEqual([0, 0]);
+    near(aggregates.selection?.areas, unionOf(boxes));
+    near(aggregates.sets[0]?.box, unionOf(boxes.slice(20, 80)));
+    // The CPU holds them among the rows of no set, where they are drawn: the union is the same box
+    near(aggregates.sets[0]?.others, unionOf(boxes.slice(20, 80)));
+  });
+
+  for (const [label, others] of [
+    ['a few', 0],
+    ['many', 1_100],
+  ] as const) {
+    it(`are one box over the antimeridian, seen on two copies of the world: ${label} selected`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      const zoom = 5;
+      const areas = [179, -179].map((x, i) =>
+        featureOf(`a${i}`, 'grid', diamond([x, 1], 0.5), AREA, zoom),
+      );
+      const points = [179, -179].map((x, i) =>
+        featureOf(
+          `p${i}`,
+          'grid',
+          { type: 'Point', coordinates: [x, -2] },
+          { pointRadius: 3 },
+          zoom,
+        ),
+      );
+      const rest = Array.from({ length: others }, (_, i) => {
+        const at: Position = [((i % 40) - 20) * 0.1, Math.floor(i / 40) * 0.1];
+        return featureOf(
+          `q${i}`,
+          'far',
+          { type: 'Point', coordinates: at },
+          { pointRadius: 2 },
+          zoom,
+        );
+      });
+      const move: TransformOperation = { kind: 'translate', from: [179, 0], to: [179.2, 0.3] };
+      const features = [...areas, ...points, ...rest];
+      for (const center of [179.9, -179.9]) {
+        const { aggregates } = await gathered({
+          features,
+          camera: { center: [center, 0], zoom },
+          ids: idsOf(features),
+          sketches: [{ target: idsOf([...areas, ...points]), operation: move }],
+        });
+        const areaBoxes = areas.map((f) => drawnBox(f, [move]));
+        const all = [...areaBoxes, ...points.map((f) => drawnBox(f, [move]))];
+        const still = rest.map((f) => drawnBox(f, []));
+        near(aggregates.selection?.all, unionOf([...all, ...still]), zoom, `all from ${center}`);
+        near(aggregates.selection?.areas, unionOf(areaBoxes), zoom, `areas from ${center}`);
+      }
+    });
+
+    it(`are the box written of a selection over the world carried to a pole: ${label} selected`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      const zoom = 1;
+      const spread = Array.from({ length: 70 }, (_, i) =>
+        featureOf(
+          `w${i}`,
+          'grid',
+          diamond([-85 + (i % 10) * 19, -50 + Math.floor(i / 10) * 15], 4),
+          AREA,
+          zoom,
+        ),
+      );
+      const rest = Array.from({ length: others }, (_, i) => {
+        const at: Position = [((i % 40) - 20) * 0.1, Math.floor(i / 40) * 0.1];
+        return featureOf(
+          `q${i}`,
+          'grid',
+          { type: 'Point', coordinates: at },
+          { pointRadius: 2 },
+          zoom,
+        );
+      });
+      const features = [...spread, ...rest];
+      for (const to of [-25, 25]) {
+        const move: TransformOperation = { kind: 'translate', from: [0, 0], to: [0, to] };
+        const { aggregates } = await gathered({
+          features,
+          camera: { center: [0, 0], zoom },
+          ids: idsOf(features),
+          sketches: [{ target: idsOf(features), operation: move }],
+        });
+        const { selection } = aggregates;
+        const areas = unionOf(spread.map((f) => drawnBox(f, [move])));
+        near(selection?.areas, areas, zoom, `areas carried by ${to}`);
+        near(selection?.all, unionOf(features.map((f) => drawnBox(f, [move]))), zoom);
+      }
+    });
+  }
+});

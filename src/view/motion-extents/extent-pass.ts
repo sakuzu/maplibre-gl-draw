@@ -798,6 +798,18 @@ export class RowExtents {
     return out;
   }
 
+  /**
+   * Reads the target of the aggregates at once, for the tests on a real WebGL2: the four sides of
+   * each line (0 for one not written), with the A they are from; null while none is gathered
+   */
+  readAggregates(): { anchor: readonly [number, number]; values: Float32Array } | null {
+    const { held, anchor } = this.gather;
+    if (!held || !anchor) return null;
+    this.compactor ??= new ExtentCompactor(this.gl, this.ledger);
+    const [values] = readExtentsNow(this.gl, [held], this.compactor);
+    return values ? { anchor, values } : null;
+  }
+
   /** Deletes everything it holds on the GPU */
   dispose(): void {
     this.gather.dispose();

@@ -23,9 +23,12 @@ import { checkDrawOptions, toEngineOptions } from '../api/impl/options.js';
 import type { Feature } from '../api/model.js';
 import type { DrawOptions } from '../api/options.js';
 import { createDraw } from '../index.js';
+import type { BoundingBoxCoords } from '../shared/types/selection-box.js';
 import { createOrderKeyBetween, createStore, type Store } from '../store/index.js';
 import { prepareTable } from '../table/index.js';
 import {
+  AGGREGATE_LINE,
+  AGGREGATE_TARGET_WIDTH,
   EXTENT_FAR_DEPTH,
   EXTENT_ROWS_PER_LINE,
   EXTENT_SIDE,
@@ -96,7 +99,8 @@ type ExtentBox = [number, number, number, number];
 /**
  * The extents of the rows of a layer moved by the sketches as the GPU holds them now (a row of a
  * group with a target: its box, or null for a row without extents, a texel not written or the far
- * mark), the rows written as the far mark, A, and the counts of the passes
+ * mark), the rows written as the far mark, A, the extents of the aggregates and the counts of the
+ * passes
  */
 function readMotionExtents(engine: Engine, layerId: string) {
   const extents = engine.customLayer.getRowExtents();
@@ -118,9 +122,48 @@ function readMotionExtents(engine: Engine, layerId: string) {
     anchor: anchor ? [anchor[0], anchor[1]] : null,
     rows,
     far,
-    aggregates: null,
+    aggregates: readAggregates(engine),
     passRuns: { ...extents.passRuns },
     passDraws: { ...extents.passDraws },
+  };
+}
+
+/**
+ * The extents of the aggregates (the selection, and the sets framed in a color) as the GPU holds
+ * them now, and what they are drawn with besides: the sets they lean with, and the boxes of their
+ * rows no sketch moves (null while none is gathered)
+ */
+function readAggregates(engine: Engine) {
+  const read = engine.customLayer.getRowExtents()?.readAggregates();
+  const gathers = engine.customLayer.getGathers();
+  if (!read || !gathers) return null;
+  const { anchor, values } = read;
+  const boxAt = (line: number): ExtentBox | null =>
+    boxOfSides((side) => values[line * AGGREGATE_TARGET_WIDTH + side] as number, anchor);
+  const { selection, sets } = gathers;
+  const few = selection?.few ?? null;
+  const edges = (box: BoundingBoxCoords | null): ExtentBox | null =>
+    box && [box.topLeft[0], box.bottomRight[1], box.bottomRight[0], box.topLeft[1]];
+  return {
+    anchor: [anchor[0], anchor[1]],
+    selection: selection && {
+      all: boxAt(AGGREGATE_LINE.selection),
+      areas: boxAt(AGGREGATE_LINE.areas),
+      tilts: [...selection.tilts],
+      few: few && {
+        moved: few.moved.length,
+        still: edges(few.still),
+        stillAreas: edges(few.stillAreas),
+        hasArea: few.hasArea,
+      },
+    },
+    sets: sets.map(({ set, line, tilt, others }) => ({
+      id: set.id,
+      line,
+      tilt,
+      others: others && [...others],
+      box: boxAt(line),
+    })),
   };
 }
 
@@ -139,7 +182,14 @@ function extentBoxOf(
   row: number,
   anchor: readonly [number, number],
 ): ExtentBox | null {
-  const at = (side: number) => values[extentTexelOf(row, side)] as number;
+  return boxOfSides((side) => values[extentTexelOf(row, side)] as number, anchor);
+}
+
+/** The box four sides held stand for, from A (null for sides not written, or the far mark) */
+function boxOfSides(
+  at: (side: number) => number,
+  anchor: readonly [number, number],
+): ExtentBox | null {
   const west = at(EXTENT_SIDE.west);
   if (extentMissing(west)) return null;
   return [
