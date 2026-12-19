@@ -88,6 +88,8 @@ function createDrawWithEngine(map: maplibregl.Map, options: DrawOptions = {}) {
   return {
     draw,
     readMotionExtents: (layerId: string) => readMotionExtents(engine, layerId),
+    /** The extents of the aggregates as the CPU read them back last, without reading the GPU */
+    readBack: () => readBack(engine),
     /** The extents of the rows moved of the instance (null while it draws no rows) */
     rowExtents: () => engine.customLayer.getRowExtents(),
     /** The registry of the selection UI (the resize handles a type adds are registered in it) */
@@ -168,6 +170,39 @@ function readAggregates(engine: Engine) {
       others: others && [...others],
       box: boxAt(line),
     })),
+  };
+}
+
+/**
+ * The extents of the aggregates as the CPU read them back last (null for none), and the boxes it
+ * makes of them with what they do not hold (`getReadBox`). Nothing is asked of the GPU, so that a
+ * frame that reads it is as one that does not
+ */
+function readBack(engine: Engine) {
+  const { customLayer } = engine;
+  const read = customLayer.getReadback()?.latest();
+  if (!read) return null;
+  const { anchor, selection, sets } = read.frame;
+  const copy = (box: readonly number[] | null) => box && [...box];
+  const boxOf = (asked: Parameters<typeof customLayer.getReadBox>[0]) => {
+    const made = customLayer.getReadBox(asked);
+    return made && { box: [...made.box], corners: made.corners && [...made.corners] };
+  };
+  return {
+    anchor: [anchor[0], anchor[1]],
+    selection: selection && {
+      all: copy(read.boxAt(AGGREGATE_LINE.selection)),
+      areas: copy(read.boxAt(AGGREGATE_LINE.areas)),
+      tilts: [...selection.tilts],
+    },
+    sets: sets.map(({ set, line, tilt }) => ({
+      id: set.id,
+      tilt,
+      box: copy(read.boxAt(line)),
+      whole: boxOf(set),
+    })),
+    whole: boxOf('selection'),
+    wholeAreas: boxOf('areas'),
   };
 }
 
