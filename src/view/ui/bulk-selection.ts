@@ -558,14 +558,7 @@ function readSelectedRows(
   /** Whether a box was made from a style, and from an attribute, of its row */
   let readsStyles = false;
   let readsValues = false;
-  /** The layers of the row groups, made when a row is read without its layer */
-  let layerOfGroup: Map<RowGroup, string> | null = null;
-  const layerOf = (group: RowGroup): string | undefined => {
-    layerOfGroup ??= layersOfGroups(store, reader);
-    return layerOfGroup.get(group);
-  };
-  const layerLocked = (layerId: string | undefined): boolean => {
-    if (layerId === undefined) return false;
+  const layerLocked = (layerId: string): boolean => {
     if (!layers.has(layerId)) layers.set(layerId, store.getLayer(layerId));
     return layers.get(layerId)?.locked === true;
   };
@@ -574,10 +567,10 @@ function readSelectedRows(
     if (!groupsRead.has(groupId)) groupsRead.set(groupId, store.getGroup(groupId));
     return groupsRead.get(groupId)?.locked === true;
   };
-  const rowLocked = (group: RowGroup, row: number, layerId: string | undefined): boolean =>
+  const rowLocked = (group: RowGroup, row: number, layerId: string): boolean =>
     reader.lockedOf(group, row) ||
     groupLocked(reader.groupIdOf(group, row)) ||
-    layerLocked(layerId ?? layerOf(group));
+    layerLocked(layerId);
   /** The layers of the rows read (their groups are followed while the reading is held) */
   const layersRead = new Set<string>();
   /**
@@ -590,21 +583,15 @@ function readSelectedRows(
   const hullRows: Array<HullRows | null> = new Array(MOTION_SETS + 1).fill(null);
   /** Whether the box of the first feature with an area is that of its positions */
   let firstAreaPositions = false;
-  /**
-   * Whether a row selected is not drawn yet (no group of a table holds it), or a layer selected has
-   * no rows
-   */
+  /** Whether a row selected has no place yet, or a layer selected has no rows */
   let unplaced = false;
   let movable = 0;
   const anySet = placed !== null && heldSets(placed);
-  const visit = (group: RowGroup, row: number, layerId: string | undefined): void => {
+  // A row of no group of its table yet (the rows not cut into groups) has its layer by its place, so
+  // that the groups that come are seen (`sameGroups`)
+  const visit = (group: RowGroup, row: number, layerId: string): void => {
     if (reader.notDrawn(group, row) || !reader.hasGeometry(group, row)) return;
-    if (!groups.has(group)) {
-      const of = layerId ?? layerOf(group);
-      if (of !== undefined) layersRead.add(of);
-      // A row of no group of a table yet (the rows not cut into groups): read again with them
-      else unplaced = true;
-    }
+    layersRead.add(layerId);
     groups.add(group);
     if (!unlocked || !locked) {
       if (rowLocked(group, row, layerId)) locked = true;
@@ -661,9 +648,9 @@ function readSelectedRows(
       firstArea = { ...firstArea, center: [box[0], box[1]] };
     }
   };
-  const visitRef = (ref: number, layerId?: string): void => {
+  const visitRef = (ref: number): void => {
     const place = reader.placeOf(ref);
-    if (place) visit(place.group, place.row, layerId);
+    if (place) visit(place.group, place.row, place.layerId);
     else unplaced = true;
   };
 
@@ -679,7 +666,7 @@ function readSelectedRows(
         if (!group) continue;
         groupsRead.set(id, group);
         layerLocked(group.layerId);
-        for (const ref of reader.membersOf(group.layerId, id)) visitRef(ref, group.layerId);
+        for (const ref of reader.membersOf(group.layerId, id)) visitRef(ref);
       }
       break;
     case 'layer':
@@ -882,26 +869,6 @@ export function readRowBox(
   return read;
 }
 
-/**
- * The layer of every row group and of every part of the deltas the rows are read from (of the
- * layers of `only`, when it is given)
- */
-function layersOfGroups(
-  store: DocumentAccess,
-  reader: DrawnRows,
-  only?: ReadonlySet<string>,
-): Map<RowGroup, string> {
-  const layers = new Map<RowGroup, string>();
-  for (const { id } of store.listLayers()) {
-    if (only && !only.has(id)) continue;
-    const table = reader.table(id);
-    if (!table) continue;
-    for (let g = 0; g < table.groupCount; g++) layers.set(table.groupAt(g), id);
-    for (const part of reader.deltaParts(table)) layers.set(part.group, id);
-  }
-  return layers;
-}
-
 /** The row groups and the parts of the deltas of layers, in their order, by layer */
 type LayerGroups = ReadonlyMap<string, readonly RowGroup[]>;
 
@@ -924,7 +891,10 @@ function groupsOfLayers(reader: DrawnRows, layers: Iterable<string>): LayerGroup
 function sameGroups(tables: LayerGroups, reader: DrawnRows): boolean {
   for (const [id, groups] of tables) {
     const table = reader.table(id);
-    if (!table) return groups.length === 0;
+    if (!table) {
+      if (groups.length > 0) return false;
+      continue;
+    }
     const parts = reader.deltaParts(table);
     if (table.groupCount + parts.length !== groups.length) return false;
     for (let g = 0; g < table.groupCount; g++) if (table.groupAt(g) !== groups[g]) return false;
@@ -1054,8 +1024,10 @@ function selectedRefs(store: SelectionDocument, reader: DrawnRows): Iterable<num
       for (const ref of group ? reader.membersOf(group.layerId, id) : []) refs.add(ref);
     }
   } else if (type === 'layer') {
-    for (const [group] of layersOfGroups(store, reader, new Set(ids.iterate()))) {
-      for (let row = 0; row < group.data.length; row++) refs.add(reader.refOf(group, row));
+    for (const list of groupsOfLayers(reader, ids.iterate()).values()) {
+      for (const group of list) {
+        for (let row = 0; row < group.data.length; row++) refs.add(reader.refOf(group, row));
+      }
     }
   }
   return refs;
