@@ -294,7 +294,13 @@ export function setBoxNow(
 /**
  * The boxes of the frames of a selection of a few features as they are drawn now, read for all of
  * them at once: the box of all of them (or of those of them with an area) as it is read. The box of
- * one of them is that the document holds, which tells whether it has an area
+ * one of them is that of its shape before the operations (`FrameBoxes.heldOf`), which tells whether
+ * it has an area
+ *
+ * While no `transform` sketch moves one of them, there is nothing to wait for from the GPU: their
+ * boxes are those of the shapes drawn, with the geometries and the vertices other sketches give them,
+ * as their frames are drawn. Until the first values of a move come, the box is the one from before
+ * it, in those shapes too
  *
  * @param features The features selected
  * @param frames The boxes of their frames worked out one at a time: read for the features framed
@@ -309,10 +315,11 @@ export function fewFrames(
   frames: FrameBoxes,
   moving: FewMoving | null = null,
 ): FrameBoxes {
+  if (!frames.moves) return frames;
   const all = readAggregateBox(aggregates, 'selection', () => []);
   if (all === 'features') return frames;
   const boxesOf = (list: readonly Feature[]) => list.map((feature) => frames.heldOf(feature));
-  /** The box of the features without a sketch: that of the only one, as it leans */
+  /** The box of the features without the operations: that of the only one, as it leans */
   const heldWhole = (list: readonly Feature[]) =>
     list.length === 1 ? frames.heldOf(list[0]) : cornersBox(boxesOf(list));
   const read = (list: readonly Feature[]) =>
@@ -322,6 +329,7 @@ export function fewFrames(
     return typeof whole === 'string' ? heldWhole(list) : coordsOf(whole);
   };
   return {
+    moves: frames.moves,
     movedOf: frames.movedOf,
     movedAlone: frames.movedAlone,
     heldOf: frames.heldOf,

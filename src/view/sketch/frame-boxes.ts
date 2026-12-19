@@ -60,6 +60,8 @@ import type { DrawnEdit, Sketches } from './sketches.js';
  * @internal
  */
 export interface FrameBoxes {
+  /** Whether a `transform` sketch moves one of the features the boxes are read for */
+  readonly moves: boolean;
   /**
    * The box of a feature a `transform` sketch moves: the box of the feature as it is drawn, or,
    * while it turns after its last scaling, its box up to there with its corners and its center
@@ -73,8 +75,9 @@ export interface FrameBoxes {
    */
   movedAlone(id: string): boolean;
   /**
-   * The box of a feature as the document holds it (of the feature given, for one it does not hold):
-   * no operation is read for it
+   * The box of a feature with no operation read for it: of the feature the document holds in the
+   * shape the patch and the vertices placed of the other sketches give it, for one a `transform`
+   * sketch moves, else of the feature given, as it is drawn
    */
   heldOf(feature: Feature): BoundingBoxCoords | null;
   /** The box the frame of a feature is drawn from: its box moved, else the box of the feature given */
@@ -145,12 +148,15 @@ interface Moved {
   readonly rebuilt: boolean;
   /** The box its frame is drawn from */
   box(): BoundingBoxCoords | null;
+  /** Its box with no operation, in the shape the other sketches give it (`FrameBoxes.heldOf`) */
+  held(): BoundingBoxCoords | null;
   /** Its box under the operations up to the last scaling, with it */
   before(): BoundingBoxCoords | null;
 }
 
 /** No box read */
 const NONE: FrameBoxes = Object.freeze({
+  moves: false,
   movedOf: () => null,
   movedAlone: () => false,
   heldOf: () => null,
@@ -345,11 +351,16 @@ export function createFrameReading(deps: FrameBoxesDeps): FrameBoxesReader {
         extensions,
       ),
     );
+    const held = once(() => {
+      if (!update && !places) return boxOfFeature(feature, extensions);
+      const patched = drawnFeature(feature, { update, places }, fieldsOf, counts);
+      return computeBoundingBox(patched, extensions);
+    });
     const before = once(() => {
       const { before: chain } = stack;
-      if (chain.length === 0 && !update && !places) return boxOfFeature(feature, extensions);
       const transform = chain.at(-1);
-      const upTo = { update, places, ...(transform && { transform, under: chain.slice(0, -1) }) };
+      if (!transform) return held();
+      const upTo = { update, places, transform, under: chain.slice(0, -1) };
       return computeBoundingBox(drawnFeature(feature, upTo, fieldsOf, counts), extensions);
     });
     const turned = once(() => {
@@ -361,6 +372,7 @@ export function createFrameReading(deps: FrameBoxesDeps): FrameBoxesReader {
       alone: !update && !places,
       rebuilt,
       box: stack.turns && !rebuilt ? turned : drawn,
+      held,
       before,
     };
   };
@@ -417,9 +429,10 @@ export function createFrameReading(deps: FrameBoxesDeps): FrameBoxesReader {
     const sameList = (a: readonly Feature[], b: readonly Feature[]) =>
       a.length === b.length && a.every((feature, i) => feature === b[i]);
     return {
+      moves: moved.size > 0,
       movedOf: (id) => moved.get(id)?.box() ?? null,
       movedAlone: (id) => moved.get(id)?.alone === true,
-      heldOf: (feature) => boxOf(featureOf(feature.id) ?? feature),
+      heldOf: (feature) => moved.get(feature.id)?.held() ?? boxOf(feature),
       boxOf: frameOf,
       wholeOf: (list) => {
         if (list.length === 0) return null;

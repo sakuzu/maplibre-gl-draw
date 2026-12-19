@@ -88,6 +88,7 @@ export class SelectionUIRenderer {
    */
   #ownBoxes(): FrameBoxes {
     return {
+      moves: false,
       movedOf: () => null,
       movedAlone: () => false,
       heldOf: (feature) => computeBoundingBox(feature, this.#extensions),
