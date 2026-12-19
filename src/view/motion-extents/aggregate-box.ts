@@ -50,7 +50,7 @@ export const PLACED_HANDLE = 5;
 export type BoxPlace = readonly [along: number, down: number, east: number, north: number];
 
 /**
- * The place of a position of a box the CPU estimates, to put it in the same place of the box drawn:
+ * The place of a position of a box the CPU reads, to put it in the same place of the box drawn:
  * on the box and inside it by how far along its sides it is, off it as far from the nearest place
  * of it (null for a box without an area)
  *
@@ -98,7 +98,7 @@ export interface AggregateBox {
 
 /**
  * The box of an aggregate as the renderers of the selection UI are given it, next to the box the
- * CPU estimates
+ * CPU reads (the newest read back from the GPU, or the one from before the sketch)
  *
  * @internal
  */
@@ -313,7 +313,7 @@ export interface BoxPath {
   /** The longest segment of a side, in Mercator units (0 on a flat map) */
   readonly segmentLength: number;
   /**
-   * The length of its longest side as the CPU estimates it, in Mercator units: the segments drawn
+   * The length of its longest side as the CPU reads it, in Mercator units: the segments drawn
    * hold a side twice as long, a longer one is cut into longer segments
    */
   readonly longest: number;
@@ -335,7 +335,7 @@ export function boxSizesOf(zoom: number, margin: number, handleDistance = 0): Ag
   };
 }
 
-/** The length of the longest side of a box the CPU estimates, with its margin, in Mercator units */
+/** The length of the longest side of a box the CPU reads, with its margin, in Mercator units */
 export function longestSideOf(box: BoundingBoxCoords, sizes: AggregateBoxSizes): number {
   const corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft].map(
     ([lng, lat]) => [mercatorX(lng), mercatorY(lat)] as const,

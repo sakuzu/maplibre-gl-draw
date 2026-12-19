@@ -1232,6 +1232,16 @@ so a rotation alone is not behind. From the time a sketch is put until its
 first values come, the box is the one from before the sketch. When no sketch
 moves a row of the aggregate any more, the box at rest is read at once.
 
+What the CPU holds beside the values (which features are selected and which
+set is framed, the box of the rows no sketch moves, the rows without an
+instance) goes with the run of the gathering pass they came from. In a frame
+where that pass has no reason to run, the values of its last run get what the
+CPU holds now, with no new reading (`ExtentReadback.stands`).
+
+The box of a few features selected that no `transform` sketch moves is worked
+out from their shapes as they are drawn, with the geometries and the vertices
+other sketches give them. No value is waited for.
+
 #### Rows without extents
 
 A row the edge pass did not write has a texel of 0, or the far mark. It is

@@ -316,7 +316,7 @@ export class StrokeRenderer {
       };
     } catch (error) {
       this.boxBroken = true;
-      console.warn('The box of a selection that moves is drawn as the CPU estimates it:', error);
+      console.warn('The box of a selection that moves is drawn where the CPU reads it:', error);
     }
     return this.boxProgram !== null;
   }

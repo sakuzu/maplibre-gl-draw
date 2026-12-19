@@ -93,9 +93,10 @@ export function getSelectedFeatures(store: SelectionDocument): Feature[] {
  * Compute the bounding box from the selected features
  * When there are features other than Point, the bbox is computed from those alone
  *
- * Given the boxes the frames are drawn from (`DrawnShapes.frameBoxes`), the boxes of the features
- * are those (the box of a feature a `transform` sketch moves is the box the document holds it in,
- * moved), so that a drag started on a handle drawn on them starts from the box it is drawn on
+ * Given the boxes the frames are drawn from, as the CPU reads them
+ * (`CustomLayerInterface.getSelectionFrames`), the boxes of the features are those (while a
+ * `transform` sketch moves them, the newest box read back from the GPU), so that a drag started on
+ * a handle drawn on them starts from the box it is drawn on
  *
  * @internal
  */

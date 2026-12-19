@@ -328,7 +328,7 @@ export class PointShapeRenderer {
       };
     } catch (error) {
       this.handleBroken = true;
-      console.warn('The handles of a selection that moves are drawn as the CPU estimates:', error);
+      console.warn('The handles of a selection that moves are drawn where the CPU reads:', error);
     }
     return this.handleProgram !== null;
   }

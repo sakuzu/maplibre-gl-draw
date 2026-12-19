@@ -22,7 +22,7 @@
  * - The boxes of the sets, with frames and without, of features all moved or some of them
  * - On both sides of the antimeridian, over two copies of the world: one box on each
  * - Features drawn one at a time (a custom type), in the view and out of it
- * - The resize handles an extension adds to one feature, where the box the CPU estimates is another
+ * - The resize handles an extension adds to one feature, where the move makes other positions extreme
  * - A layer selected with features hidden on this client: the box of many holds them, at rest and while
  *   they move, the box of a few does not, and neither does that of a set
  *
@@ -801,11 +801,11 @@ describe('the resize handles an extension adds to a feature a sketch moves', () 
     await page?.close();
   });
 
-  it('lie on the box drawn, and as far off it, where the CPU estimates another box', {
+  it('lie on the box drawn, and as far off it, where the move makes other positions extreme', {
     timeout: browserTimeout(180_000),
   }, async () => {
     // An arch as wide as a continent, made ten times narrower: the top of its hollow, deep inside it,
-    // becomes its south end, which the outline the CPU moves does not hold
+    // becomes its south end, which no corner of its box moved shows
     const ring: Position[] = [
       [-75, 35],
       [0, 58],

@@ -27,12 +27,12 @@
  * offset of that origin.
  *
  * The instances of a group are made again only when the shapes of its rows as placed were written
- * (`FrameKeys`), so that a change of the operation of a set alone makes no instance. A row moved by
- * a sketch without a set alone is framed by the box the document holds it in, its corners and its
- * center moved by the operation of that sketch on the CPU (`movedFrameBoxes`): the instances of its
- * group are made again whenever that sketch changes, as its rows are told written then. What the CPU
- * reads of the boxes of rows that turn moves their corners with the built-in computation
- * (`movedCorners`).
+ * (`FrameKeys`), so that a change of the operation of a set alone makes no instance. The instance of
+ * a row moved by a sketch without a set alone holds the box the document holds it in, its corners and
+ * its center moved by the operation of that sketch on the CPU (`movedFrameBoxes`), which frames the
+ * row while it has no extents: the instances of its group are made again whenever that sketch
+ * changes, as its rows are told written then. What the CPU reads of the boxes of rows that turn
+ * moves their corners with the built-in computation (`movedCorners`).
  *
  * A row written whose byte waits for its chunk built again (`table-written-rows.ts`) still names
  * its set, so that the GPU draws it from the shape its chunk holds, moved by the set, while its

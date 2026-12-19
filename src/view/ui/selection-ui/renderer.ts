@@ -282,12 +282,12 @@ export class SelectionUIRenderer {
    * Stroke the box of an aggregate read from the target of the aggregates (`StrokeRenderer.drawBox`),
    * widened by a margin (CSS px)
    *
-   * @param estimate The box as the CPU estimates it
-   * @returns Whether it is drawn (the estimate is drawn when it is not)
+   * @param read The box as the CPU reads it
+   * @returns Whether it is drawn (the box read is drawn when it is not)
    */
   #strokeMoving(
     { box, segmentLength }: MovingBox,
-    estimate: BoundingBoxCoords,
+    read: BoundingBoxCoords,
     zoom: number,
     margin: number,
     stroke: StrokeStyle,
@@ -295,7 +295,7 @@ export class SelectionUIRenderer {
     const sizes = boxSizesOf(zoom, margin);
     return this.#strokeRenderer.drawBox(
       box,
-      { path: 'box', sizes, segmentLength, longest: longestSideOf(estimate, sizes) },
+      { path: 'box', sizes, segmentLength, longest: longestSideOf(read, sizes) },
       stroke,
       zoom,
       this.#projectionData ?? undefined,

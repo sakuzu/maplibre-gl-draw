@@ -489,11 +489,11 @@ export function hitTestGlobalAuxiliaryHandles(
  * @param noVertices Whether the vertex and midpoint handles of the feature selected are left
  *   out (another sketch gives it a geometry: its vertices are named on the geometry the document
  *   holds, and none of its handles is drawn), so that the point is tested as where no handle is
- * @param frames The boxes the frames and the handles are drawn from (`DrawnShapes.frameBoxes`):
- *   the rotate and resize handles are tested where they are drawn, on the box of a feature a
- *   `transform` sketch moves made from the box the document holds it in, moved (from the boxes of
- *   the features given when omitted); the resize handles are not, as they are not drawn, while a
- *   sketch turns that box (`FrameBoxes.wholeTurns`: it leans until the move is written)
+ * @param frames The boxes the frames and the handles are drawn from, as the CPU reads them
+ *   (`CustomLayerInterface.getSelectionFrames`): the rotate and resize handles are tested on them,
+ *   on the newest box read back from the GPU while a `transform` sketch moves the features (on the
+ *   boxes of the features given when omitted); the resize handles are not, as they are not drawn,
+ *   while a sketch turns that box (`FrameBoxes.wholeTurns`: it leans until the move is written)
  *
  * @internal
  */

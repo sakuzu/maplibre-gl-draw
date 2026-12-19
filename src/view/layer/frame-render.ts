@@ -103,7 +103,7 @@ export interface FrameRenderDeps {
   /**
    * The features as they are drawn (with the sketches), and whether another sketch gives a feature
    * a geometry (the selection draws no vertex handle of it then), and the boxes of the frames
-   * of the features a `transform` sketch moves (the box of the document moved by the same move)
+   * of the features drawn one at a time (the boxes of their shapes as they are drawn)
    */
   drawn: Pick<DrawnShapes, 'over' | 'givesGeometry' | 'frameBoxes'>;
   /** The sets of features framed in a color (none when omitted) */
