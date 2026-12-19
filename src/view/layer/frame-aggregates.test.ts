@@ -14,6 +14,8 @@
  *   sets, nor when the pass gathered nothing: the frame is drawn as at rest, from the CPU
  * - The features framed one at a time stand beside the target by their boxes; past 1,024 of them, the
  *   box the CPU estimates of all of the aggregate does
+ * - Over the terrain, the points of a few features selected are framed from their features, at the
+ *   elevation their markers stand at; the areas from their rows
  * - A second drag of a few features makes no program nor vertex array again
  */
 
@@ -105,6 +107,29 @@ function gathers(instance: Instance): number {
   const extents = instance.engine.customLayer.getRowExtents();
   if (!extents) throw new Error('the instance draws no rows');
   return extents.passRuns.gather;
+}
+
+/** The terrain of the map stub: four DEM tiles over the area it shows */
+function demTerrain() {
+  const keys = ['7/63/63', '7/64/63', '7/63/64', '7/64/64'];
+  const textures = new Map(keys.map((key) => [key, { id: key }]));
+  return {
+    exaggeration: 1,
+    meshSize: 32,
+    tileManager: {
+      getRenderableTiles: () =>
+        keys.map((key) => {
+          const [z, x, y] = key.split('/').map(Number);
+          return { tileID: { canonical: { x, y, z }, key, wrap: 0 } };
+        }),
+    },
+    getTerrainData: (tileID: { key: string }) => ({
+      texture: textures.get(tileID.key),
+      u_terrain_matrix: new Float64Array(16).fill(1),
+      u_terrain_unpack: [6553.6, 25.6, 0.1, 10000],
+      u_terrain_dim: 512,
+    }),
+  };
 }
 
 describe('the box of a selection over two copies of the world', () => {
@@ -287,6 +312,44 @@ describe('the features framed one at a time in a selection of many', () => {
 });
 
 describe('the frames of a few features moved', () => {
+  it('are drawn from the rows, but for those of the points over the terrain', () => {
+    const square = (x: number) => ({
+      type: 'Polygon' as const,
+      geometry: {
+        type: 'Polygon' as const,
+        coordinates: [
+          [
+            [x, 0],
+            [x + 0.1, 0],
+            [x + 0.1, 0.1],
+            [x, 0.1],
+            [x, 0],
+          ],
+        ],
+      },
+    });
+    for (const terrain of [false, true]) {
+      const instance = instanceOf();
+      if (terrain) {
+        Object.assign(instance.map.map as object, {
+          terrain: demTerrain(),
+          queryTerrainElevation: ([lng, lat]: [number, number]) => 100 + 40 * lng + 25 * lat,
+        });
+      }
+      const areas = create(instance, [square(-0.5), square(0.2)]);
+      const ids = [...areas, ...create(instance, gridPoints(30))];
+      instance.draw.selection.set('feature', ids);
+      settle(instance);
+      move(instance, ids, by(0.01));
+      const { few } = drawnBy(instance);
+      expect(few.length).toBeGreaterThan(0);
+      const framed = [...(few[0]?.moving?.framed ?? [])].sort();
+      expect(framed, `terrain: ${terrain}`).toEqual([...(terrain ? areas : ids)].sort());
+      // The box of all of them holds the points either way: the target has their rows
+      expect(few[0]?.moving?.whole.box.beside).toBeNull();
+    }
+  });
+
   it('make no program nor vertex array again at a second drag, and hold no buffer between', () => {
     const instance = instanceOf();
     const ids = create(instance, gridPoints(300));

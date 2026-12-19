@@ -69,6 +69,13 @@ export interface AggregateFeatures {
 export interface FewMoving extends MovingSelection {
   /** The instances whose frames the GPU draws (null: every frame is drawn from its feature) */
   readonly instances: FewInstances | null;
+  /**
+   * Whether the GPU frames their rows of one position too. Not on the terrain: the marker of a point
+   * stands at the elevation the CPU reads for it, and the program of the frames reads the ground
+   * from the atlas, some pixels off on a steep slope. Its frame is drawn from its feature there, at
+   * the elevation of its marker
+   */
+  readonly points: boolean;
 }
 
 /** The level box around the corners of some quads (null for none) */
@@ -151,6 +158,7 @@ function featuresOf(
  *
  * @param features The features selected, as the selection UI is given them
  * @param frames The boxes of their frames
+ * @param points Whether their rows of one position are framed on the GPU (`FewMoving.points`)
  * @internal
  */
 export function fewMoving(
@@ -159,6 +167,7 @@ export function fewMoving(
   frames: FrameBoxes,
   reads: AggregateFeatures,
   segmentLength: number,
+  points = true,
 ): FewMoving | null {
   const selection = aggregates?.gathers.selection;
   const reader = aggregates?.motions.placed;
@@ -182,18 +191,19 @@ export function fewMoving(
     (features.length === 1 && !(alone && hasZeroArea(alone))) ||
     features.some((feature) => reads.framesFromFeature(feature.type))
   ) {
-    return { whole, framed: new Set(), instances: null };
+    return { whole, framed: new Set(), instances: null, points };
   }
   const drawn = new Set<unknown>();
   for (const { group, texture } of few.groups.groups) if (texture) drawn.add(group);
-  return { whole, framed: idsOf(few.made, reader, drawn), instances: few };
+  return { whole, framed: idsOf(few.made, reader, drawn, points), instances: few, points };
 }
 
-/** The IDs of the rows of instances (of the groups given) */
+/** The IDs of the rows of instances (of the groups given; without `points`, not those of one position) */
 function idsOf(
   { parts }: MadeInstances,
   reader: DrawnRows,
   groups?: ReadonlySet<unknown>,
+  points = true,
 ): Set<string> {
   const ids = new Set<string>();
   for (const [group, { built }] of parts) {
@@ -201,6 +211,8 @@ function idsOf(
     const { data, count } = built;
     const floats = data.length / Math.max(1, count);
     for (let i = 0; i < count; i++) {
+      // Bit 0 of the kind: a row of one position (`FLOATS_PER_ROW`)
+      if (!points && (data[i * floats + 7] & 1) !== 0) continue;
       const id = reader.idOf(reader.refOf(group, data[i * floats + 4]));
       if (id !== undefined) ids.add(id);
     }

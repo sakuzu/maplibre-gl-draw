@@ -338,7 +338,14 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
     : 0;
   const few = many
     ? null
-    : fewMoving(deps.aggregates, f.selectedFeatures, f.frameBoxes, reads, segment);
+    : fewMoving(
+        deps.aggregates,
+        f.selectedFeatures,
+        f.frameBoxes,
+        reads,
+        segment,
+        !terrainContext.anchorFrame.terrain,
+      );
   const whole =
     many &&
     manyMoving(deps.aggregates, many.framed, many.frames, many.selection.bbox, reads, segment);
@@ -437,7 +444,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
     } else {
       if (few?.instances) {
         const { made, groups } = few.instances;
-        r.bulkFramesRenderer.drawListed(view, groups.rows, groups.groups, made);
+        r.bulkFramesRenderer.drawListed(view, groups.rows, groups.groups, made, few.points);
         f.restoreBlendState();
       }
       renderSelectionUI(

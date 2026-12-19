@@ -183,28 +183,7 @@ export interface GroupFrames extends FramesMade, FramesBefore {
 type FramesDrawn = Pick<GroupFrames, 'vao' | 'origin' | 'second' | 'count' | 'longest'>;
 
 /** The uniforms of the program of the frames (besides those of the projection and the rows) */
-type UniformName =
-  | 'u_viewport'
-  | 'u_width'
-  | 'u_miter_limit'
-  | 'u_margin'
-  | 'u_deg_per_px'
-  | 'u_origins'
-  | 'u_shifts'
-  | 'u_segments'
-  | 'u_segment_length'
-  | 'u_world'
-  | 'u_ratio'
-  | 'u_pixel_to_clip'
-  | 'u_flat_surface'
-  | 'u_color'
-  | 'u_dash_array'
-  | 'u_dash_enabled'
-  | 'u_sets'
-  | 'u_set_colors';
-
-/** The uniforms whose locations are looked up */
-const UNIFORMS: readonly UniformName[] = [
+const UNIFORMS = [
   'u_viewport',
   'u_width',
   'u_miter_limit',
@@ -218,12 +197,15 @@ const UNIFORMS: readonly UniformName[] = [
   'u_ratio',
   'u_pixel_to_clip',
   'u_flat_surface',
+  'u_points',
   'u_color',
   'u_dash_array',
   'u_dash_enabled',
   'u_sets',
   'u_set_colors',
-];
+] as const;
+
+type UniformName = (typeof UNIFORMS)[number];
 
 /**
  * Draws the frames of the rows of a selection of many features, one draw per row group
@@ -272,6 +254,8 @@ export class BulkFramesRenderer {
    * goes: they hold no buffer, and a program is not built again at every drag of a few features
    */
   private listed: WebGLVertexArrayObject | null = null;
+  /** Whether the frames of the rows of one position are drawn */
+  private points = true;
 
   constructor(gl: WebGL2RenderingContext, ledger?: GpuLedger, pixelRatio?: PixelRatioInput) {
     this.gl = gl;
@@ -311,6 +295,7 @@ export class BulkFramesRenderer {
    * Draws the frames of the rows selected of instances made for the gathering pass of the extents
    * (those of a selection of a few features a sketch moves), as `drawGroups` draws those of a group
    *
+   * @param points - Whether the frames of the rows of one position are drawn
    * @returns The draws made
    */
   drawListed(
@@ -318,6 +303,7 @@ export class BulkFramesRenderer {
     rows: BulkFrameRows,
     groups: Iterable<DrawnRowGroup>,
     made: ListedInstances,
+    points: boolean,
   ): number {
     const gl = this.gl;
     if (!made.buffer) return 0;
@@ -326,7 +312,8 @@ export class BulkFramesRenderer {
       this.ledger.record(this.listed, FRAMES_PART, 'vertex-array');
     }
     const vao = this.listed;
-    return this.drawEach(view, rows, groups, ({ group }) => {
+    this.points = points;
+    const draws = this.drawEach(view, rows, groups, ({ group }) => {
       const part = made.parts.get(group);
       if (!part || !vao) return null;
       gl.bindVertexArray(vao);
@@ -336,6 +323,8 @@ export class BulkFramesRenderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return { ...part.built, vao };
     });
+    this.points = true;
+    return draws;
   }
 
   /** The instances of each group that is in `selected`, made when they are to be */
@@ -507,6 +496,7 @@ export class BulkFramesRenderer {
     if (loc.u_pixel_to_clip) {
       gl.uniform2f(loc.u_pixel_to_clip, 2 / gl.drawingBufferWidth, 2 / gl.drawingBufferHeight);
     }
+    if (loc.u_points) gl.uniform1f(loc.u_points, this.points ? 1 : 0);
     if (loc.u_flat_surface) {
       gl.uniform1f(loc.u_flat_surface, view.terrain.surfacesFlattened ? 1 : 0);
     }
@@ -773,6 +763,8 @@ uniform float u_ratio;
 uniform vec2 u_pixel_to_clip;
 // 1 when the frame lays the surfaces flat on the terrain (the frames with an extent are flat then)
 uniform float u_flat_surface;
+// 0 to leave out the frames of the rows of one position
+uniform float u_points;
 // The color of the frames of the selection; 1 when the frames of the sets are drawn, and the
 // colors of the numbers of the sets
 uniform vec4 u_color;
@@ -881,7 +873,7 @@ void main() {
 
     if (point > 0.5) {
         // A row of one position: the rectangle of its marker and the margin around the point
-        if (quad >= 4) {
+        if (quad >= 4 || u_points < 0.5) {
             gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
             return;
         }
