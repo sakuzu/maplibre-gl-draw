@@ -192,17 +192,21 @@ describe('the boxes read while a sketch stands still', () => {
   });
 });
 
-/** The IDs of the rows the last run of the gathering pass gathered for the first aggregate */
-function gatheredIds(instance: Instance): string[] {
+/** The rows the last run of the gathering pass gathered for the first aggregate: ID and west side */
+function gatheredRows(instance: Instance): Array<{ id: string; west: number }> {
   const placed = instance.engine.customLayer.getTableRenderer()?.motion.extents.placed;
   const rows = instance.readback.latest()?.frame.aggregates[0]?.rows ?? [];
-  return rows.flatMap(({ group, data, count }) =>
+  return rows.flatMap(({ group, data, count, origin }) =>
     Array.from({ length: count }, (_, i) => {
-      const ref = placed?.refOf(group, data[i * FLOATS_PER_ROW + 4]);
-      return (ref === undefined ? undefined : placed?.idOf(ref)) ?? '';
+      const at = i * FLOATS_PER_ROW;
+      const ref = placed?.refOf(group, data[at + 4]);
+      const id = (ref === undefined ? undefined : placed?.idOf(ref)) ?? '';
+      return { id, west: origin[0] + data[at] };
     }),
   );
 }
+
+const gatheredIds = (instance: Instance) => gatheredRows(instance).map(({ id }) => id);
 
 describe('a set framed in a color put again with as many other features while a sketch moves them', () => {
   for (const [label, sketch] of [
@@ -225,24 +229,59 @@ describe('a set framed in a color put again with as many other features while a 
       settle(instance);
       moveEast(instance, ids, 0.5, sketch);
       settle(instance);
-      for (const which of [
+      /** The box and the rows are those of the features put, moved */
+      const holds = ([first, last]: readonly [number, number], degrees: number) => {
+        settle(instance);
+        expectNear(instance.draw.highlights.getBox('set'), [
+          first + degrees,
+          first,
+          last + 0.2 + degrees,
+          last + 0.2,
+        ]);
+        expect(gatheredIds(instance).sort()).toEqual([ids[first], ids[last]].sort());
+      };
+      const others = [
         [4, 5],
         [0, 5],
         [2, 3],
-      ]) {
+      ] as const;
+      // While the sketch stands, then with a move after each
+      for (const which of others) {
+        put(...which);
+        holds(which, 0.5);
+      }
+      for (const which of others) {
         put(...which);
         for (const degrees of [0.5, 0.6]) {
           moveEast(instance, ids, degrees, sketch);
-          settle(instance);
-          const [first, last] = which;
-          expectNear(instance.draw.highlights.getBox('set'), [
-            first + degrees,
-            first,
-            last + 0.2 + degrees,
-            last + 0.2,
-          ]);
-          expect(gatheredIds(instance).sort()).toEqual(which.map((k) => ids[k]).sort());
+          holds(which, degrees);
         }
+      }
+    });
+
+    it(`makes the instance of a feature written just before again, under a sketch ${label}`, () => {
+      const instance = instanceOf();
+      const ids = create(instance, [squareAt(0, 0), squareAt(1, 1)]);
+      const put = (color: string) =>
+        instance.draw.highlights.set({ id: 'set', target: ids, color });
+      put('#ff0000');
+      settle(instance);
+      moveEast(instance, ids, 0.5, sketch);
+      settle(instance);
+      // An instance holds the box of the document under a set of motion, and the box moved without
+      const ahead = sketch ? 0.5 : 0;
+      for (const [x, color] of [
+        [3, '#00ff00'],
+        [4, '#0000ff'],
+        [5, '#00ffff'],
+      ] as const) {
+        // No frame is drawn between the write and the set
+        const { geometry } = squareAt(x, x);
+        instance.draw.features.update(ids[1], { geometry } as never);
+        put(color);
+        settle(instance);
+        const west = gatheredRows(instance).find(({ id }) => id === ids[1])?.west;
+        expect(west).toBeCloseTo(x + ahead, 5);
       }
     });
   }

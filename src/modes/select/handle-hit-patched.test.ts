@@ -233,3 +233,39 @@ for (const [kind, edit] of [
     });
   });
 }
+
+it('the handles of a feature drawn in one shape after another wait for no value read back', () => {
+  const { instance, ids } = selectedScene([ringAt(3, 0, 0.2)]);
+  instance.draw.selection.set('feature', ids.slice(0, 1));
+  const shape = (size: number) =>
+    instance.engine.sketches.put({
+      id: 'shape',
+      edit: {
+        kind: 'update',
+        featureId: ids[0],
+        patch: { geometry: polygon(ringAt(0, 0, size)) },
+      },
+      isBeingWritten: false,
+    });
+  // The other feature moves meanwhile, so that the passes of the extents run
+  instance.engine.sketches.put({
+    id: 'maplibre-gl-draw:move',
+    edit: {
+      kind: 'transform',
+      target: ids.slice(1),
+      operation: { kind: 'translate', from: [0, 0], to: [0.5, 0] },
+    },
+    isBeingWritten: false,
+  });
+  shape(1);
+  settle(instance);
+  expect(hitBox(instance)).toEqual([0, 0, 1, 1]);
+  // No newer value comes from here on
+  const read = instance.readback.latest();
+  vi.spyOn(instance.readback, 'latest').mockReturnValue(read);
+  for (const size of [2, 3]) {
+    shape(size);
+    settle(instance);
+    expect(hitBox(instance)).toEqual([0, 0, size, size]);
+  }
+});
