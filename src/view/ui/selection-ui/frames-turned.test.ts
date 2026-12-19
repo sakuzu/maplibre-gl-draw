@@ -5,7 +5,7 @@
  * The frames of a selection a rotating drag turns, on a real instance: the frame of each feature,
  * the box of all of them and the rotate handle on that box
  *
- * The expectations come from the text of the declaration (change 201): the frame of the selection
+ * The expectations come from the text of the declaration (change 202): the frame of the selection
  * of a feature a `transform` sketch moves is made from the box its type gives for the feature as
  * the document holds it, its corners moved by the same move, however many features are selected, a
  * quad that leans as the feature turns (an image is framed from the image moved, its angle turned);

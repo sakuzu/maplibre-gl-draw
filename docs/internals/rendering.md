@@ -1168,245 +1168,107 @@ rows as written.
 
 ### Frames and boxes while a sketch moves
 
-The frame of a feature a `transform` sketch moves, the box of all of the
-features selected and the handles on it are the box of the document moved
-by the same operation: its corners and its center, so the frame leans as
-the features turn. Once written, the frames are the boxes of the features
-written: an area and a line get a level box again, and an image or a type
-with an outline keeps the lean of its rotation. When the features selected
-are not all moved by one operation (some locked, or moved by different
-sketches), the box of all of them is the level box around their frames.
-When a rotation is stacked over a scaling (the rotate handle grabbed again
-while a resize is written), the box of all of them is the level box around
-their frames moved up to the last scaling, each as its feature is
-(`scaledThrough` in `sketch/drawn-inverse.ts`; for many features, the rows
-that keep their shape and the others apart), its corners moved by the rest.
-When the scaling is the last (a scaling over a rotation, which only the
-sketches of extensions make), the box of all of them is that level box,
-though the frames lean: it holds every frame.
-While the box of all of them leans, turned by a sketch until its write is
-done, only its rotate handle is drawn and hit: a resize reads a level box.
+The frame of a feature a `transform` sketch moves is the level box around
+its positions where they are drawn, which is its box once written. The
+corners of the box the document holds, moved, would not give it: on the
+globe they lean and bend even under a move, they swing outward from a shape
+with no position at the corners of its box (a diamond, most real shapes),
+and the positions extreme before a move are not always those extreme after
+it. So every position is measured as it is drawn. The GPU has them already
+moved, and measures them.
 
-A feature of one position whose box is made from its fields (an image,
-sized in the pixels of its latitude and turned by its field of angle, and a
-point of a type that gives its box) is framed by the box of the feature
-moved as the write moves it, its position and its fields, made again: its
-size in degrees changes as it moves north or south, which its corners moved
-do not follow. So is a circle under operations that do not turn. The
-program of the frames of many features moves the corners of their boxes.
-When the box of a few features leans, such a frame is written back through
-the operations after the last scaling (all of them when none scales),
-moves and rotations, each by its opposite operation once
-(`undonePositions` in `sketch/drawn-inverse.ts`: the opposite turns the
-earth-centred positions back, and what is left is far below the bend of
-the sides of the box), before the level box is taken around the frames, so
-the box holds it where it is drawn, larger on the ground toward the
-equator. The box of a few features is taken once in a frame for the same
-features under the same operations, and read by the renderer and by the
-drawer of the handles.
+The operations that move a row are split after the last scaling
+(`stackParts` in `sketch/drawn-inverse.ts`):
 
-When none of the operations turns (moves and scalings alone,
-`operationsTurn` in `sketch/drawn-inverse.ts`, read once for the
-operations of a sketch or a set, not for each feature), the frame of an
-area, a line or a point is a level box around those of its positions that
-can be extreme after the move, moved. On the globe the corners of a box
-moved lean and bend a little even under a move, and far from the center
-of a scaling the axes of the center lean against the meridians, so the
-corners moved slant; from a shape with no position at the corners of its
-box (a diamond, a triangle, most real shapes) they swing outward, and the
-level box around them is wider than the box written (up to 15 pixels for
-a diamond of 3 degrees scaled at zoom 5). The positions extreme before the
-move are not always those extreme after it: under that lean the far end
-of a side nearly level becomes extreme (a frame kept to them fell up to
-11 pixels inside the box written). What the frame is moved from is built
-once for a feature, at the first reading after a sketch is put, in the
-Web Mercator plane, its longitudes as the document holds them, as the box
-written takes them (a feature split at the ±180 degree meridian keeps its
-frame from -180 to 180 during a drag, as its box before and after); past
-89 degrees of latitude its heights grow on as they grow there, so that
-two positions of one longitude never share one
-(`sketch/simplified-outline.ts`). It depends on the size of the shape,
-the longer side of its box in the plane:
+- The part before is the whole stack, unless a rotation follows the last
+  scaling. The extents are those of the positions moved by it
+- The part after holds the moves and the rotations after the last scaling,
+  when one of them is a rotation. It moves the corners and the center of the
+  box of those extents, so the frame leans as the feature turns. A stack that
+  only turns has an empty part before: the extents are the box the document
+  holds
 
-- A shape shorter than 8 degrees (`LARGE_SIZE`) is framed by the convex
-  hull of its positions (`sketch/convex-hull.ts`), the positions along its
-  edges kept. At each move the lean of the operations is read at the
-  middle and the four corners of the box of the hull, by moving each and
-  two points a step east and north of it; for each of the four sides the
-  directions the side goes to at those five places span a range (next to
-  nothing for a short drag, wide for a long move near a pole), widened by
-  a degree either way, and the vertices extreme in the directions of the
-  range are the candidates (found by a search over the directions of the
-  edges, read once). A side takes 16 candidates at most: past that, the
-  vertices extreme at the two ends of the range, and the others spread
-  evenly round the hull between them, counted by the turn of the
-  directions and by the length along the edges, so that a corner or a cape
-  that holds a wide turn is always taken, and the positions of a straight
-  side, which a long move bends out, are spread along it. A hull of 19
-  vertices or fewer moves them all. The work of a move is fifteen
-  positions for the lean and the candidates, some twenty for a round shape
-  dragged, whatever its positions
-- A larger shape, as large as a country or a continent, is framed by a
-  simplified outline of its positions, moved whole, with no lean read: across
-  such a shape the lean varies too much for five places to follow it (a frame of
-  the hull fell 140 pixels inside the box written for an outline as large as
-  Russia resized by 1.5 about a corner), and a long move bends a long side of
-  its hull past the positions just inside it (27 pixels for one as large as
-  Africa dragged 40 degrees north). The outline takes the vertices of the hull
-  and the positions inside a long edge of it by at most 0.2 times the square of
-  the length of the edge over the size, which a move can bend out past them (the
-  band: without it, one as large as the USA dragged 25 degrees north falls 14
-  pixels inside), and simplifies them run by run (Douglas-Peucker to 2e-4 of the
-  size, no stretch with positions dropped longer than a 32nd of it, the
-  westmost, eastmost, southmost and northmost positions kept; a run whose
-  positions taken lie within the tolerance of each other, a small island, keeps
-  one of them, and the last position of a ring, the first again, is kept once).
-  It has no cap of its own but the 16,384 positions a sketch moves at most:
-  capped at 512, a country with hundreds of islands along its hull was
-  simplified to 8 to 64 times the tolerance and fell 1 to 11 pixels inside,
-  where an outline as large as Canada with 600 islands now keeps 1,489
-  positions, 0.3 ms a move. Past 16,384, the positions in one cell of a grid of
-  the tolerance are taken once, then the tolerance and the longest stretch are
-  doubled until they fit. The work of a move is the positions of the outline,
-  some 150 to 500 for a country of thousands of positions, moved from their
-  earth-centred coordinates read once (the same bits as the built-in
-  computation, some 30 percent less time). The outline, with all of the
-  positions of the shape and, after a move near a pole, their earth-centred
-  coordinates, is kept for the object of the feature while sketches are put, and
-  dropped at the first reading with none. The band holds while the lines of one
-  latitude after the move are nearly straight across the shape; about the
-  position the move takes to a pole they are circles, which sag across an edge
-  of length L by L² / (8 r) at a distance r. A move that takes a pole within the
-  size over 1.6 (8 times 0.2) of the hull of the shape, in the plane, or inside
-  it (the poles taken back through the operations: the line of the axis of the
-  poles taken back through the affine map of each meets the earth at two
-  positions at most) moves all of the positions of the shape, read once, in
-  place of the outline: a scaling that carries a shape over a pole fell 94
-  pixels inside through the outline. That is 659 of 4,564 moves in the scans,
-  for 0.146 microseconds a position: 0.5 ms a move for an outline as large as
-  Russia of 3,000 positions, 14.6 ms for one of 100,000. A move takes one or two
-  positions to the poles, so only the large shapes near them are moved whole,
-  but near is wide for a large shape: one as large as Russia (a reach of 79
-  degrees) or Canada (50) is moved whole by drags north of 5 and 8 degrees or
-  more, one as large as the USA only at 30, Australia and Brazil by none of the
-  drags of the scan, and one spread over the world by any drag north or south of
-  1 to 2 degrees or more. Their positions are not counted in the positions a
-  sketch moves at most (below)
-- The band is no bound for a strong shrink, which bends the lines of one
-  latitude across a shape as large as a continent past it with no pole near (a
-  side handle scales east and north by different factors; a shrink about a far
-  corner pulls the positions far from the centre), and the frame then falls
-  inside the box written. Over 10 country boxes, 5 seeds, factors 0.1 to 0.6 and
-  the 4 corners and 4 side middles, 22 of 3,600 scalings are off by more than a
-  pixel at the zoom where the shape fills 1,000 pixels: 21 of Russia's size, by
-  a side handle at 0.25 or less (17, 56, 111 and 200 pixels at most at 0.25,
-  0.2, 0.15 and 0.1) and about a corner at 0.3 or less (4.4 pixels at 0.3, 11 at
-  0.15), and one of Antarctica's (5.3 pixels by a side handle at 0.1). The hull
-  gives the same. This is a limit (user decision 26)
-- A sketch moves 16,384 positions of outlines at most at each move, counted from
-  the outlines it moves: those of the box of many features (for each set of
-  motion, the outline of the corners of its small rows and the outline of each
-  of its large rows, of all the rows and of the areas, and of the only area, a
-  large row counted and moved once) and those of its features framed one by one
-  beside it, together. Past that, all of them are simplified again from the
-  positions they kept, together, to one tolerance in the plane: the least that
-  fits, tried by doubling and then by halving the ratio down to 1.02. One
-  tolerance is the same part of a pixel for every outline at the zoom where the
-  whole selection fills 1,000 pixels, so each frame and the box of them all are
-  within a pixel of the boxes written there. 200 outlines of countries resized
-  together move 16,259 positions, some 3 ms a move, in place of 59,219; each
-  frame falls 0.39 pixels inside at most at that zoom and the box of all 0.07
-  (through a tolerance doubled relative to each outline, 9,173 positions and 2.4
-  pixels). Building the 200 outlines at the press and the search take 240 to 280
-  ms. The box of many features and the features framed one at a time beside it
-  are fitted in one search (`ManySelection.fitted`,
-  `FrameBoxesReader.frameOutlines`): fitted one after the other, the box took
-  the whole budget and left a large feature beside it a few positions, which
-  fell 10 pixels inside at the zoom of the selection (60 large rows with 600
-  islands each and Canada with 600 islands beside them). A feature the sketch
-  also patches (`update`) or places (`places`) is left out: it is built again
-  at each reading, so its outline is a new object that no fit holds. Its
-  outline is moved to its own tolerance, outside the 16,384, and its frame can
-  differ slightly from the box of them all. Put in the fit, it had the box moved
-  again at every reading with no move: with 10 such features beside the 60
-  rows, 77.5 ms and 25,409 positions a frame, and with 60, 434 ms and 70,904
+The box of all of the features selected, and that of a set framed in a color,
+lean only when one set of motion turns every row of them. Otherwise they are
+the level box around the frames. While the box of the selection leans, only
+its rotate handle is drawn and hit, as a resize reads a level box.
 
-The 8 degrees is where the hull holds within a pixel of the box written,
-with a margin: in scans of scalings about the corners and the handles of
-country outlines, drags of up to 40 degrees north and south and parts
-spread apart, at the zoom where the shape fills 1,000 pixels, the first
-shape off by more than a pixel was 16.2 degrees long, and below 8 none was
-off by more than 0.3 pixel. The box of all of them is the level box
-around their frames: a feature that keeps its shape is scaled by
-`sizeFactor`, not by the factors along the axes, and lies where the box of
-all of them moved would not put it. The positions moved are positions the
-write moves, so their box is the box written, but for the candidates
-thinned (some hundredths of a pixel inside for a ring of 4,096 positions),
-the positions dropped from an outline (some tenths of a pixel), positions
-just inside a long straight side of a small hull, which a long move north
-or south bends outward (0.3 pixel at most in the scans; 3.5 pixels for a
-square of 4 degrees whose middle positions lie 1e-9 degree inside its top,
-moved 15 degrees north, at zoom 7; 0.1 pixel for one of 0.3 degree moved
-from Tokyo to Sapporo, at zoom 11), and the outlines simplified again past
-the positions of a sketch.
+#### The passes of the extents
 
-- A selection of more than 1,024 features is framed by the program of the
-  frames, which moves the corners of the box of each row by the motion of its
-  set (`ui/bulk-frames-motion.ts`); for a set whose operations do not turn (bit
-  s of `u_motion_turns` clear), it draws the level box around the corners moved,
-  wider than the box written for a shape with no position at the corners of its
-  box. A row moved by a sketch without a set is framed by the level box around
-  its corners moved on the CPU, as an instance holds one level box. The box of
-  all of them keeps the boxes of the rows of a set that keep their shape apart
-  from the others, and moves each as its rows are; under operations that do not
-  turn, the box of the others is the level box around the vertices of their hull
-  that can be extreme, moved (`ui/bulk-selection-hull.ts`): the hull of the
-  corners of the boxes of the rows, built while the rows are read for a sketch
-  put, the rows inside the ring of the middles of the rows farthest in eight
-  directions left out; the rows at its vertices whose boxes are longer in one
-  direction than a 2,048th of the box of the set (a line along a parallel among
-  them) have their positions read and the vertices of their hulls put in place
-  of their corners, until no such row is at a vertex. A row as large as a shape
-  framed by its simplified outline (8 degrees) gives neither its corners nor its
-  hull: its outline is read, and frames it beside the rest, as that of a feature
-  does, with its own reach of a pole. When the box of the corners and the
-  vertices of the hulls read of the other rows is 8 degrees or longer, they are
-  framed as a large shape, by the simplified outline of them (the same rule, the
-  candidates put in order round their hull first), moved whole, with no lean
-  read: across a set as wide as a continent the lean read at five places of its
-  hull varies (nine squares over the world dragged 24 to 30 degrees north fell 4
-  to 7 pixels inside through the hull). A move that takes a pole near one of
-  these outlines moves all of what it was simplified from: all of the positions
-  of a large row near the pole, and no others (folded into one outline of the
-  set, whose reach is that of the set, the large rows not inside moved all of
-  their positions for almost any drag north or south of a set over the world:
-  132,044 positions a move for 60 outlines of countries, against 6,201 now, and
-  9,000 to 17,000 for a drag that takes a pole into one to four of them, 1.4 to
-  3.2 ms); the rows inside the ring are not among them. That is a limit taken
-  (user decision 25): with more than 1,024 features spread over a continent or
-  the world, while a drag takes a position near the selection to a pole (a drag
-  of such a selection 20 to 30 degrees north or south), the box of all of them
-  falls inside the box written by tens to hundreds of pixels at the zoom where
-  it fills 1,000 pixels, until the drag is released: a row deep inside, left
-  out, becomes the extreme one near the pole (80 to 154 pixels for nine squares
-  of 2 degrees over the world dragged 21 to 30 degrees south, 68 to 622 pixels
-  for clouds of 20,000 points over the world dragged 21 to 30 degrees). Moving
-  every row of the set for those moves would cost 13 to 50 ms a move. The frame
-  of each feature, and a selection of 1,024 features or fewer, are not affected.
-  The hull holds while the box of the set and its rows are those read; otherwise
-  the corners of the box of the set are moved. The box of the only area of a
-  selection is the level box around the vertices of the hull of its positions
-  that can be extreme, or around its simplified outline, moved
-- A selection of 1,024 features or fewer, and the features drawn one by
-  one, are framed from the boxes of the document moved on the CPU, five
-  positions a feature whatever its vertices, or the candidates of its hull
-  or its simplified outline under operations that do not turn
-  (`sketch/frame-boxes.ts`). No
-  feature is made as drawn for a frame, but for the looks that read the
-  shape as drawn (an outline, the handles, the vertex handles)
-- The box of a set framed in a color is the box of its rows moved by
-  their sets (`ui/set-box-motion.ts`); `HighlightsCollection.getBox`
-  gives the level box around it
+Three passes run before the main pass, in the first slot layer's
+`prerender`, or at the start of the first `render` of a frame `prerender` did
+not come before (`view/motion-extents/`). Each runs only in a frame where
+something it reads changed.
+
+- The edge pass (`extent-pass.ts`) draws the instances of the chunks that
+  hold rows moved as points, one for each side of each position, into a depth
+  target of the row group. The depth of a point is how far the position lies
+  from a reference point A, mapped into [0, 1], and the depth test keeps the
+  greatest, so each texel ends as one side of one row (`extent-targets.ts`)
+- The gathering pass (`extent-gather.ts`) draws the rows of each aggregate
+  into one small depth target in the same way: the whole selection, its
+  features with an area, and each set framed in a color. An aggregate none of
+  whose rows has an instance is left out (`gather-source.ts`)
+- The compacting pass (`extent-readback.ts`) packs the target of the
+  aggregates into RGBA8, which is copied into a pixel pack buffer behind a
+  fence
+
+The frames of the rows read the first target, and the boxes and the handles
+on them read the second, in the vertex shader. They are drawn in the frame
+the features are moved in, without the CPU working out a box. The targets are
+made when a sketch moves rows a frame may be drawn around, and released when
+none does. They are recorded in the GPU ledger as `motionExtents` and
+`motionAggregates`.
+
+#### What the CPU reads
+
+The hits of the handles, the box a drag and the arrow keys start from, and
+`HighlightsCollection.getBox` read the values that came back last
+(`layer/read-aggregates.ts`). Nothing waits for the GPU: one reading is under
+way at a time, a frame is asked for while it is, and the values are taken in
+the first frame that finds the fence passed. So a box read can be some
+frames behind the one drawn. The part after of now is applied to its corners,
+so a rotation alone is not behind. From the time a sketch is put until its
+first values come, the box is the one from before the sketch. When no sketch
+moves a row of the aggregate any more, the box at rest is read at once.
+
+#### Rows without extents
+
+A row the edge pass did not write has a texel of 0, or the far mark. It is
+framed by the level box around the corners and the center of the box of its
+instance, moved by the part before, which can be wider or narrower than the
+shape. These are:
+
+- The rows whose chunk no frame has drawn yet (off the screen), and those of a
+  chunk in the frame it is built in
+- The rows with a position more than 180 degrees of longitude from A, and
+  those of a chunk wider than that. A is put on the copy of the world nearest
+  the rows moved, so this is a feature as wide as half of the world, a row far
+  from the others at a zoom that shows the world, or rows written on both sides
+  of the antimeridian. At the zoom of the world the difference can be large: a
+  selection over the whole world dragged 21 degrees south has a box more than a
+  hundred pixels off
+- Under a rotation stacked over a scaling, the rows the CPU moves (dashed
+  lines, Circles drawn again, and every row on a terrain or a globe): their
+  chunk holds them moved by the whole stack, not by the part before
+
+#### Features drawn one at a time
+
+The features with no row in a table of the drawing (images, custom types,
+those with companions) are framed by `sketch/frame-boxes.ts`, from the shape
+made to draw them: the box of that shape, or, under a stack that turns, the box
+of the positions moved by the part before, its corners moved by the part after.
+A feature of one position whose box is made from its fields (an image, sized in
+the pixels of its latitude and turned by its field of angle) is framed by the
+box of the feature as it is drawn under a rotation too. When the box of several
+of them leans, such a frame is written back through the part after
+(`undonePositions`), so that the box holds it.
+
+These boxes are handed to the gathering as boxes beside its target, and so is
+the box of the rows no sketch moves. Past 1,024 such features in one aggregate,
+they are not worked out one by one in each frame: the corners of the boxes the
+document holds its rows in, moved, stand for them
+(`estimatedPoints` in `layer/frame-aggregates.ts`).
 
 ## Retained mode for datasets
 

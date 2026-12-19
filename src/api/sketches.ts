@@ -52,44 +52,17 @@ export interface VertexPlacement {
  *   of the feature types (`FeatureRenderer.draw`), the companions (`CompanionProvider.draw`), the
  *   handles of the selection (`FeatureTypeDefinition.handles`), and the frame of the selection of a
  *   feature no `transform` sketch moves.
- * - The frame of the selection of a feature a `transform` sketch moves is made from the box its
- *   type gives (`FeatureTypeDefinition.bounds` or `outline`, which the engine calls with the
- *   feature as the document holds it), its corners moved by the same move: a quad that leans as the
- *   feature turns. Under a move that does not turn (moves and scalings alone), the frame of an area
- *   or a line is the level box around those of its positions that can be extreme after the move,
- *   moved by the same move, as the box written is: for a shape whose box is shorter than 8 degrees
- *   of longitude in the Web Mercator plane, the vertices of the convex hull of its positions toward
- *   which the move leans the axes; for a larger one, as large as a country or a continent, a
- *   simplified outline of its positions (to 2e-4 of its size; a country with hundreds of islands
- *   keeps them), moved whole. It is within a pixel of the box written at the zoom where the shape
- *   fills 1,000 pixels: inside it by some tenths of a pixel at most, but for a shape whose
- *   positions lie just inside a long straight side of its hull, which a move far north or south
- *   bends outward (3.5 pixels for a square of 4 degrees whose middle positions lie 1e-9 degree
- *   inside its top, moved 15 degrees north, at zoom 7), and for a shape as large as a continent
- *   shrunk strongly, which can fall inside by up to hundreds of pixels: by a factor of 0.3 or
- *   less about a corner (4 to 11 pixels for one of Russia's size by 0.3 to 0.15), or narrowed to
- *   0.25 or less by a side handle (17 to 200 pixels for one of Russia's size by 0.25 to 0.1, 5
- *   pixels for one of Antarctica's by 0.1). A move that carries a large shape over a pole, or a
- *   pole into it, moves all of its positions: a move takes one or two positions to the poles, so
- *   that is only the large shapes near them, but for a shape as large as Russia or Canada a drag
- *   north of 5 to 8 degrees or more does so, and for one spread over the world any drag north or
- *   south of 1 to 2 degrees or more. Those positions are not counted below, and cost 0.146
- *   microseconds each a move (14.6 ms for one shape of 100,000 positions). The outlines a sketch
- *   moves are at most 16,384 positions in all, counted from those it moves: past that (many large
- *   shapes selected), they are simplified further together to the least tolerance that fits, and
- *   each frame and the box of them all are within a pixel of the boxes written at the zoom where
- *   the box of them all fills 1,000 pixels. A feature the sketch also patches (`update`) or
- *   places (`places`) is built again at each reading: its outline is moved to its own tolerance,
- *   outside those positions, and its frame can differ slightly from the box of them all. A
- *   feature of one position whose box comes from its fields is framed from the feature moved as
- *   the write moves it, as it is drawn: an image, a circle under a move that does not turn, and a
- *   feature of a type of a `Point` geometry (`bounds` and `outline` are given it so). The box of all the
- *   features selected, which the handles of the selection sit on, is the level box around their
- *   frames, or, when the move turns them all together, the box the document holds them in with its
- *   corners moved (after a scaling, the level box around their frames as the scaling moves them,
- *   its corners moved by the rest of the move, and level when the scaling is the last); while it
- *   leans, only its rotate handle is shown. Once the move is written, the frames are those of the
- *   features written.
+ * - The frame of the selection of a feature a `transform` sketch moves is the level box around its
+ *   positions where they are drawn, which is its box once the move is written. When the move turns
+ *   (a rotation after the last scaling), it is the level box around its positions as they are moved
+ *   up to the last scaling (where the document holds them, for a move without a scaling), its
+ *   corners moved by the rest of the move: a quad that leans as the feature turns. The frame of an
+ *   image, or of a feature of a type of a `Point` geometry that gives its box
+ *   (`FeatureTypeDefinition.bounds`), is the box of the feature as it is drawn. The box of all the
+ *   features selected, which the handles of the selection sit on, leans with them only when one and
+ *   the same move turns every one of them, and is the level box around their frames otherwise;
+ *   while it leans, only its rotate handle is shown. Once the move is written, the frames are those
+ *   of the features written.
  *   `ScreenContext.bounds` and `outline` answer for the feature they are given.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
@@ -98,28 +71,18 @@ export interface VertexPlacement {
  *   where it is drawn.
  * - What writes, and `draw.features`, use the document. `draw.rendered` reads the features as
  *   they are drawn.
- * - The limits of the frames: with more than 1,024 features selected, a feature moved by a sketch
- *   the engine draws by writing its features at every move (a sketch of an extension that names 64
- *   features or fewer with 512 positions or fewer, or one added while the five places the engine
- *   keeps for the sketches of extensions are taken, by such sketches or by a third drag of the
- *   select mode while the two before it are written) is framed, while it turns or is scaled, by the
- *   level box around that quad. With more than 1,024 features selected, the frame of each area or
- *   line under a move that does not turn is the level box around the corners of its box moved: for
- *   a shape whose positions do not reach those corners (a diamond, a triangle, most real shapes) it
- *   is wider than the box written, by about a pixel for shapes of 0.1 degrees scaled at a zoom
- *   where a selection of them fills the screen, and by more seen closer (some 14 pixels at zoom 9
- *   for one scaled about a center 15 degrees away). An image is framed so by its box with the
- *   corners moved, not by the box of the image moved: moved far north or south, its frame is a
- *   little larger or smaller than the box written (by about 16 pixels on each side for a move of
- *   10 degrees at zoom 6), and the box of all of them may miss it by as much. With more than 1,024
- *   features selected spread over a continent or the world, while a drag takes a position near the
- *   selection to a pole (a drag of such a selection 20 to 30 degrees north or south), the box of
- *   them all falls inside the box written by tens to hundreds of pixels at the zoom where it fills
- *   1,000 pixels, until the drag is released: only the features at the outside of the selection are
- *   moved at each move, and a feature deep inside it, which becomes the extreme one near the pole,
- *   is not seen (80 to 154 pixels for nine squares of 2 degrees over the world dragged 21 to 30
- *   degrees south, 68 to 622 pixels for points spread over the world). The frame of each feature,
- *   and a selection of 1,024 features or fewer, are not affected.
+ * - The limits of the frames: the positions are measured on the GPU as they are drawn, so the
+ *   frames are the same for 1,025 features selected or more as for a few. Some features are framed
+ *   from the corners of the box the document holds them in instead, moved by the same move, which
+ *   can give a frame, and a box of them all, some pixels wider or narrower than the shapes: those
+ *   not on the screen yet; those wider than 180 degrees of longitude or farther than that from the
+ *   others, for which the difference can be large at a zoom that shows the world; and, while a
+ *   rotation follows a scaling that is not written yet, dashed lines, circles, and the features on
+ *   a terrain or a globe. What is read of the boxes without drawing them (the hits of the handles,
+ *   the box a drag starts from, {@link HighlightsCollection.getBox}) comes back from the GPU: while
+ *   the features move, it is the newest box read back, which can be some frames behind the one
+ *   drawn, and from the time a sketch is added until its first box comes back, it is the box from
+ *   before the sketch. After that, under a move that only turns, it is not behind.
  *
  * The select mode shows its own drags so, under an ID that starts with {@link DRAW_PROPERTY_PREFIX}
  * (`maplibre-gl-draw:`): a drag of the selection adds a sketch that moves the features dragged, and

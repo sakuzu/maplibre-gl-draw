@@ -52,12 +52,13 @@ export interface HighlightsCollection {
   remove(id: string): boolean;
   /**
    * The box of a set as it is drawn now, as `[west, south, east, north]` in
-   * degrees (where its features are drawn; for the features a `transform`
-   * sketch moves, the box around the corners of the box the document holds them
-   * in, moved by the same move, which may be wider than where they are drawn
-   * while they turn; for the features of a sketch the engine draws by writing
-   * its features at every move, see {@link SketchesCollection}, where they are
-   * drawn), also when no box is drawn for it; null when no feature of the set
+   * degrees: the box around the shapes of its features where they are drawn
+   * (around the quad that leans, while one move turns every one of them),
+   * also when no box is drawn for it (`frames: false`). While a `transform`
+   * sketch moves its features, it is the newest box read back from the GPU,
+   * which can be some frames behind the one drawn; from the time the sketch
+   * is added until its first box comes back, it is the box from before the
+   * sketch (see {@link SketchesCollection}). Null when no feature of the set
    * is drawn, or there is no set of this ID
    */
   getBox(id: string): BBox | null;

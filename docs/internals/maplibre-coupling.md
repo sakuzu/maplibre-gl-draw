@@ -862,24 +862,36 @@ Each item has the same five parts.
   by `context.setDirty()`. `render` is called later in the translucent
   pass.
 - What we rely on — assumption. The first slot layer
-  (`src/view/layer/custom-layer.ts`) resolves the frame's terrain state in
-  `prerender` (`TerrainResolver` in `src/view/layer/terrain-resolver.ts`),
-  which bakes the DEM atlas into its own framebuffer when it changed (item
-  26); `render` then uses that state. Switching framebuffers in the middle
-  of the main pass would make a tiled GPU store and reload the whole frame.
-  When `prerender` did not run for a frame, `render` resolves the state
-  itself, so a version without the offscreen pass still draws correctly.
-  The atlas restores the framebuffer, viewport and capabilities it changed.
+  (`src/view/layer/custom-layer.ts`) does two things in `prerender` that draw
+  into framebuffers of their own, as switching framebuffers in the middle of
+  the main pass would make a tiled GPU store and reload the whole frame. It
+  resolves the frame's terrain state (`TerrainResolver` in
+  `src/view/layer/terrain-resolver.ts`), which bakes the DEM atlas when it
+  changed (item 26). While a sketch moves rows, it runs the passes of the
+  extents (`src/view/motion-extents/`: the edge pass, the gathering pass and
+  the compacting pass). `render` then uses both. When `prerender` did not run
+  for a frame, `render` does the same itself, so a version without the
+  offscreen pass still draws correctly. Both give back the GL state they
+  changed: the atlas its framebuffer, viewport and capabilities, and each pass
+  of the extents what `GlStateBorrow` (`src/view/layer/gl-state.ts`) takes (the
+  framebuffers, the viewport, the depth test with its mask, function, clear
+  value and range, the color mask, the blending, the scissor test, the culling,
+  the stencil test, the program, the vertex array and the textures). The pixel
+  pack buffer is left unbound: maplibre keeps no record of it.
 - Symptoms when it breaks — if `prerender` ran for a frame that is then not
   rendered, the state would be one frame old; if it ran before `onAdd`,
   nothing would happen (the GPU side is checked first). If `prerender` were
-  no longer called, the only sign would be slower terrain frames on mobile
-  GPUs.
+  no longer called, the only sign would be slower terrain frames, and slower
+  frames while features move, on mobile GPUs. If maplibre came to keep a
+  record of a state `GlStateBorrow` does not take, the map drawn after a pass
+  would be wrong while features move.
 - Check when upgrading — compare the offscreen pass of `Painter.render`
   and `draw_custom.ts` with the new source.
   `src/view/layer/context-loss.test.ts` covers rendering without
-  `prerender`.
-- Conditions for removal — none while the atlas is baked on the GPU.
+  `prerender`, `src/view/layer/gl-state-borrow.test.ts` what a pass gives back,
+  and `src/e2e/motion-extents.e2e.test.ts` the map drawn while features move.
+- Conditions for removal — none while the atlas and the extents are drawn on
+  the GPU.
 
 ## 28. The Subdivision of the Globe and Its Bounds
 
