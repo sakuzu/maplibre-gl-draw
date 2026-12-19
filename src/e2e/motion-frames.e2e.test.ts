@@ -1363,6 +1363,32 @@ describe('the extents of the aggregates of the rows moved', () => {
     expect(boxed?.others).toBeNull();
   });
 
+  it('of a set without frames hold its shapes, by the boxes held moved when no row is framed', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const grid = gridFeatures();
+    const scene = {
+      features: grid,
+      camera: { center: scaledMiddle(), zoom: ZOOM },
+      ids: [],
+      sketches: [{ target: idsOf(grid), operation: SCALING }],
+      sets: [{ id: 'boxed', target: idsOf(grid), frames: false }],
+    };
+    const shapes = unionOf(grid.map((f) => drawnBox(f, [SCALING]))) as Box;
+    // The extents of the rows are held for the groups with a row framed alone (6.4, 6.6)
+    const alone = (await gathered(scene)).aggregates.sets[0];
+    near(alone?.box, unionOf(grid.map((f) => estimatedBox(f, [SCALING]))), ZOOM, 'alone');
+    const pixel = 360 / (512 * 2 ** ZOOM);
+    const box = alone?.box as Box;
+    expect(box[0]).toBeLessThanOrEqual(shapes[0] + pixel);
+    expect(box[1]).toBeLessThanOrEqual(shapes[1] + pixel);
+    expect(box[2]).toBeGreaterThanOrEqual(shapes[2] - pixel);
+    expect(box[3]).toBeGreaterThanOrEqual(shapes[3] - pixel);
+    // With a row of their group selected
+    const framed = await gathered({ ...scene, ids: ['d0'] });
+    near(framed.aggregates.sets[0]?.box, shapes, ZOOM, 'with a row selected');
+  });
+
   it('of sets lean with the one set of motion their rows are in, and are level else', {
     timeout: browserTimeout(180_000),
   }, async () => {
