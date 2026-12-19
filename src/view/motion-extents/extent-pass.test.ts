@@ -39,6 +39,7 @@ import { ROWS_KIND, type RowsKind, RowsPalette } from '../renderers/rows/rows-fo
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { invalidateChunk, type RetainedChunkState } from '../retained/chunk-scheduler.js';
 import { stackParts } from '../sketch/drawn-inverse.js';
+import { FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
 import { EXTENT_ROWS_PER_LINE } from './extent-targets.js';
 
 /** The ID of the sketch of the select mode that moves the features (it holds set 1) */
@@ -113,6 +114,11 @@ function extentBytes(instance: Instance): number {
 /** The bytes of the target of a group of `rows` rows */
 function targetBytes(rows: number): number {
   return Math.ceil(rows / EXTENT_ROWS_PER_LINE) * EXTENT_ROWS_PER_LINE * 16;
+}
+
+/** The bytes of the instances the gathering pass reads of rows moved of a selection of a few */
+function instanceBytes(rows: number): number {
+  return rows * FLOATS_PER_ROW * 4;
 }
 
 /** Moves features with the sketch of the select mode */
@@ -607,13 +613,16 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
   function passFrame(instance: Instance, tracked: ReturnType<typeof trackedGL>) {
     tracked.draws.length = 0;
     tracked.clears.length = 0;
-    const before = { runs: runs(instance), draws: extentsOf(instance).passDraws.edge };
+    const { passRuns, passDraws } = extentsOf(instance);
+    const before = { runs: { ...passRuns }, draws: { ...passDraws } };
     instance.map.render();
+    // Those of the gathering pass, which draws points into a target made too, are left out
+    const points = tracked.draws.filter((draw) => draw.intoMade && draw.points).length;
     return {
-      runs: runs(instance) - before.runs,
-      draws: extentsOf(instance).passDraws.edge - before.draws,
-      points: tracked.draws.filter((draw) => draw.intoMade && draw.points).length,
-      clears: tracked.clears.length,
+      runs: passRuns.edge - before.runs.edge,
+      draws: passDraws.edge - before.draws.edge,
+      points: points - (passDraws.gather - before.draws.gather),
+      clears: tracked.clears.length - (passRuns.gather - before.runs.gather),
     };
   }
 
@@ -699,7 +708,7 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     // it, so that the texels of its rows are left at 0 (rows without extents)
     moveAll(instance, [2e-6, 0]);
     expect(passFrame(instance, tracked)).toEqual({ runs: 1, draws: 0, points: 0, clears: 1 });
-    expect(extentBytes(instance)).toBe(targetBytes(40));
+    expect(extentBytes(instance)).toBe(targetBytes(40) + instanceBytes(40));
     expect(extents.extentSets).toBe(0b10);
   });
 
@@ -966,7 +975,7 @@ describe('the targets of the extents in the ledger', () => {
     const ids = selectedPoints(instance, 200);
     move(instance, ids, [0.1, 0]);
     settle(instance);
-    expect(extentBytes(instance)).toBe(before + targetBytes(200));
+    expect(extentBytes(instance)).toBe(before + targetBytes(200) + instanceBytes(200));
     instance.engine.sketches.remove(MOVE);
     settle(instance);
     expect(extentBytes(instance)).toBe(before);
@@ -1001,7 +1010,8 @@ describe('the targets of the extents in the ledger', () => {
     // A row of the layer moved is selected: its group is framed, and its target is made
     instance.draw.selection.set('feature', [...other, ids[0] as string]);
     settle(instance);
-    expect(extentBytes(instance)).toBe(targetBytes(200));
+    // With the instance of the one row of it selected
+    expect(extentBytes(instance)).toBe(targetBytes(200) + instanceBytes(1));
     expect(extentsOf(instance).passDraws.edge).toBeGreaterThan(0);
   });
 
@@ -1010,18 +1020,19 @@ describe('the targets of the extents in the ledger', () => {
     const small = instanceOf({ MAX_VIEWPORT_DIMS: Int32Array.of(4096, 1) });
     move(small, selectedPoints(small, 100), [0.1, 0]);
     settle(small);
-    expect(extentBytes(small)).toBe(targetBytes(100));
+    expect(extentBytes(small)).toBe(targetBytes(100) + instanceBytes(100));
     const large = instanceOf({ MAX_VIEWPORT_DIMS: Int32Array.of(4096, 1) });
     move(large, selectedPoints(large, 200), [0.1, 0]);
     settle(large);
-    expect(extentBytes(large)).toBe(0);
+    // The aggregates are gathered from the boxes of the instances then
+    expect(extentBytes(large)).toBe(instanceBytes(200));
   });
 
   it('are not made when the width of a target does not fit a texture', () => {
     const instance = instanceOf({ MAX_TEXTURE_SIZE: 256 });
     move(instance, selectedPoints(instance, 100), [0.1, 0]);
     settle(instance);
-    expect(extentBytes(instance)).toBe(0);
+    expect(extentBytes(instance)).toBe(instanceBytes(100));
   });
 });
 

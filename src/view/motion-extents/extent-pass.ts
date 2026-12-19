@@ -84,6 +84,7 @@ import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { UNIT_COORDS, UNIT_ROW_STYLES, UNIT_STYLES } from '../renderers/rows/rows-uniforms.js';
 import { texelPlaceGlsl, widthShift } from '../renderers/rows/rows-writes.js';
 import { createProgram } from '../shaders/helpers.js';
+import { ExtentGather } from './extent-gather.js';
 import { EXTENT_MAP_GLSL } from './extent-glsl.js';
 import type { ExtentMotions } from './extent-motions.js';
 import { ExtentCompactor, readExtentsNow } from './extent-readback.js';
@@ -94,6 +95,7 @@ import {
   EXTENT_ROWS_PER_LINE,
   EXTENT_TARGET_WIDTH,
   type ExtentPassCounts,
+  type ExtentView,
   MOTION_EXTENTS_PART,
   nearestCopyLongitude,
   RowExtentTargets,
@@ -415,18 +417,6 @@ export class RowExtentPass {
 }
 
 /**
- * The view a run of the edge pass is decided from: the center of the camera K, the zoom and the
- * device pixels per CSS pixel
- *
- * @internal
- */
-export interface ExtentView {
-  readonly center: readonly [number, number];
-  readonly zoom: number;
-  readonly pixelRatio: number;
-}
-
-/**
  * The target of a group read by a test (`RowExtents.readTargets`)
  *
  * @internal
@@ -563,6 +553,8 @@ export class RowExtents {
   private compactor: ExtentCompactor | null = null;
   /** The sets whose rows the last run wrote (bit s for set s) */
   private written = 0;
+  /** The gathering pass of the extents of the aggregates, run after this one */
+  readonly gather: ExtentGather;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -570,6 +562,7 @@ export class RowExtents {
   ) {
     this.targets = new RowExtentTargets(gl, ledger);
     this.pass = new RowExtentPass(gl, ledger);
+    this.gather = new ExtentGather(gl, ledger, this);
   }
 
   /**
@@ -632,16 +625,18 @@ export class RowExtents {
   }
 
   /** K, its longitude on the copy of the world nearest the rows moved */
-  private centerOf(view: ExtentView): [number, number] {
+  centerFor(view: ExtentView): [number, number] {
     return [nearestCopyLongitude(view.center[0], this.movedSpan), view.center[1]];
+  }
+
+  /** Whether a reference point is to move to K (`centerFor`) */
+  movesFrom(anchor: readonly [number, number], view: ExtentView): boolean {
+    return anchorMoves(anchor, this.centerFor(view), view.zoom, view.pixelRatio);
   }
 
   /** Whether A is to move to the center of the camera (on the copy nearest the rows moved) */
   private anchorMovesFor(view: ExtentView): boolean {
-    return (
-      this.anchor !== null &&
-      anchorMoves(this.anchor, this.centerOf(view), view.zoom, view.pixelRatio)
-    );
+    return this.anchor !== null && this.movesFrom(this.anchor, view);
   }
 
   /** Whether the pass is to run for what it reads now and the view */
@@ -666,7 +661,7 @@ export class RowExtents {
       return false;
     }
     if (this.last && sameKey(read, this.last) && !this.anchorMovesFor(view)) return false;
-    const anchor = this.centerOf(view);
+    const anchor = this.centerFor(view);
     // The chunks far from A are told again for a new A
     const key = this.anchor?.[0] === anchor[0] ? read : (this.keyOf(motion, anchor) ?? read);
     this.last = key;
@@ -805,6 +800,7 @@ export class RowExtents {
 
   /** Deletes everything it holds on the GPU */
   dispose(): void {
+    this.gather.dispose();
     this.release();
     this.pass.dispose();
     this.compactor?.dispose();

@@ -594,22 +594,36 @@ export function readManySelection(
 }
 
 /**
+ * The row groups drawn in a frame, and how the frames of their rows are read: whether a row is
+ * framed from its feature (`framing` names what tells it), and the generations of what is kept of
+ * the layers drawn with it (`classification`)
+ *
+ * @internal
+ */
+export interface DrawnGroups {
+  readonly rows: BulkFrameRows;
+  readonly groups: readonly DrawnRowGroup[];
+  readonly classification: string;
+  readonly framing: string;
+}
+
+/**
  * Reads the row groups drawn in the last frame and how the frames of their rows are read (null
  * without the drawing of the rows): what the frames of the selection and of the sets framed in a
- * color are drawn from
+ * color are drawn from, and what the extents of the rows moved are gathered for
+ *
+ * @param before - The frames ago the groups were drawn (1 from the start of a frame, before its
+ *   layers are drawn)
+ * @internal
  */
-function readDrawnGroups(
+export function readDrawnGroups(
   deps: Pick<
     FrameRenderDeps,
     'tableRetained' | 'customRenderers' | 'featureCompanions' | 'selectionScope'
   >,
   reader: DrawnRows,
-): {
-  rows: BulkFrameRows;
-  groups: DrawnRowGroup[];
-  classification: string;
-  framing: string;
-} | null {
+  before = 0,
+): DrawnGroups | null {
   const table = deps.tableRetained;
   if (!table) return null;
   const { customRenderers, featureCompanions, selectionScope } = deps;
@@ -619,7 +633,7 @@ function readDrawnGroups(
   table.forEachDrawnGroup((entry) => {
     groups.push(entry);
     generations.set(entry.layerId, entry.generation);
-  });
+  }, before);
   const framing = `companions,${featureCompanions.generation()},types,${customRenderers.size}`;
   const classification = [...generations.entries(), framing].join(',');
   const rows: BulkFrameRows = {

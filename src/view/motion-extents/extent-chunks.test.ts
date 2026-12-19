@@ -26,6 +26,7 @@ import type { Draw, SketchInput, TransformOperation } from '../../index.js';
 import { createStore } from '../../store/index.js';
 import { createCountingGL, createDrawingMapStub, gridPoints } from '../../test-utils.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
+import { FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
 import { RowExtentPass } from './extent-pass.js';
 
 const draws: Draw[] = [];
@@ -250,7 +251,8 @@ describe('the edge pass on a stack of operations that turns', () => {
     expect(instance.engine.sketches.motionSets.any).toBe(true);
     expect(runs(instance)).toBe(0);
     expect(instance.passed).toEqual([]);
-    expect(extentBytes(instance)).toBe(held);
+    // No target of the rows: the instances the gathering pass reads alone
+    expect(extentBytes(instance)).toBe(held + 200 * FLOATS_PER_ROW * 4);
   });
 
   it('runs for the part up to the last scaling, and not again as the angle over it changes', () => {

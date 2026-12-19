@@ -1,0 +1,443 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * What the gathering pass of the extents gathers (`extent-gather.ts`, 6.8): the aggregates with a
+ * row a sketch moves, the instances of the rows of each, the set each leans with (6.3), and the
+ * boxes of the rows no sketch moves, which the CPU gives what draws the aggregates
+ *
+ * - The selection of many features: the instances its frames are drawn from, of every row of the
+ *   groups that hold a row selected; the pass reads which are selected from the state of the rows
+ * - The selection of a few features: instances of the rows of it a sketch moves, made here, and the
+ *   box of the others (`readFewSelected`)
+ * - A set framed in a color, whether its rows are framed or not: instances of its rows a sketch
+ *   moves, made here, and the box of the others (`SetBoxes.moving`)
+ *
+ * A row drawn from its feature (an image, a custom type, a row drawn at once) has no instance: its
+ * box comes from its feature (`DrawnShapes.frameBoxes`), where the aggregate is drawn.
+ *
+ * There is nothing to gather (and nothing is made, or held) unless a sketch moves a row of one of
+ * them. What is read of the rows is kept until something it was read from changed, so a move of a
+ * set alone reads no row again.
+ *
+ * @internal
+ */
+
+import type { RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { GpuLedger } from '../gpu-ledger.js';
+import type { HighlightSet } from '../highlight-sets.js';
+import type { DrawnGroups } from '../layer/frame-render.js';
+import type { DrawnRowGroup } from '../layer/table-retained.js';
+import { framedBySelection, motionSetOf } from '../layer/table-row-state.js';
+import { MOTION_SETS } from '../renderers/row-motion.js';
+import type { DrawnShapes, PlacedRows } from '../sketch/drawn-shapes.js';
+import type { BulkFramesRenderer } from '../ui/bulk-frames.js';
+import { buildFrameInstancesOf, FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
+import { waitedRows } from '../ui/bulk-frames-motion.js';
+import { type FewSelected, type ManySelectionRows, readFewSelected } from '../ui/bulk-selection.js';
+import type { SelectionDocument } from '../ui/helper.js';
+import type { MovingSet, SetBoxes } from '../ui/set-boxes.js';
+import {
+  type GatherAggregate,
+  GatherInstances,
+  type GatherPart,
+  type GatherPlan,
+  type GatherRows,
+  type OwnedInstances,
+  sameValues,
+} from './extent-gather.js';
+import { type ExtentMotions, tiltingSet } from './extent-motions.js';
+import { AGGREGATE_LINE, aggregateLineOfSet } from './extent-targets.js';
+
+/**
+ * What the aggregates are read from, in a frame or outside one
+ *
+ * @internal
+ */
+export interface GatherInput {
+  readonly motion: ExtentMotions;
+  readonly store: SelectionDocument;
+  readonly drawn: Pick<DrawnShapes, 'drawsElsewhereRow'>;
+  /** Whether many features are selected (`manySelectedRows`) */
+  many(): boolean;
+  /** The row groups drawn in the last frame (null without the drawing of the rows) */
+  groups(reader: PlacedRows): DrawnGroups | null;
+  readonly frames: Pick<BulkFramesRenderer, 'framesOf' | 'heldOf'>;
+  readonly setBoxes: Pick<SetBoxes, 'moving'> | null;
+  /** How the box of a row whose box is that of its feature is read */
+  readonly boxes: Pick<ManySelectionRows, 'featureOf' | 'boxedByFeature' | 'extensions'>;
+}
+
+/**
+ * The aggregates of the selection as they were gathered last: the set each of its two boxes leans
+ * with (the box of all of it, and that of the features with an area), and, for a selection of a few
+ * features, the boxes of the rows no sketch moves and whether one has an area (null for a selection
+ * of many features, whose rows are all gathered; `ManySelection.hasArea`)
+ *
+ * @internal
+ */
+export interface GatheredSelection {
+  readonly tilts: readonly [number, number];
+  readonly few: FewSelected | null;
+}
+
+/**
+ * The aggregate of a set framed in a color as it was gathered last: its line of the target, the
+ * set it leans with (0 for a level box), and the box of its rows that are not gathered (`[west,
+ * south, east, north]`; null for none)
+ *
+ * @internal
+ */
+export interface GatheredSet {
+  readonly set: HighlightSet;
+  readonly line: number;
+  readonly tilt: number;
+  readonly others: readonly number[] | null;
+}
+
+/** The rows of an aggregate, and what tells their instances from others (`GatherAggregate`) */
+type Gathered = Pick<GatherAggregate, 'rows' | 'made'>;
+
+/** The selection gathered: its rows, and what it is drawn with besides the target */
+type GatheredRows = Gathered & { readonly selection: GatheredSelection };
+
+/** A value read, with the key it was read for */
+interface Kept<T> {
+  readonly key: readonly unknown[];
+  readonly value: T;
+}
+
+/** What the aggregates are read with in one reading */
+interface Reading extends GatherInput {
+  readonly placed: PlacedRows;
+  readonly drawnGroups: DrawnGroups;
+  /** The row groups drawn, by their groups */
+  readonly entries: ReadonlyMap<RowGroup, DrawnRowGroup>;
+  /** The sets a sketch holds, and those whose stack turns (`ExtentMotions.held`) */
+  readonly held: { readonly sets: number; readonly turns: number };
+  readonly without: ReadonlyMap<RowGroup, Int32Array>;
+  /** Whether the instances are made when they are not up to date (else nothing is made) */
+  readonly make: boolean;
+}
+
+/** The owner of the instances of a selection of a few features */
+const SELECTION = 'selection';
+
+/** The owner of the instances of a set framed in a color */
+const ownerOf = (set: HighlightSet): string => `set:${set.id}`;
+
+/**
+ * Reads what there is to gather, and keeps the instances made for it
+ *
+ * @internal
+ */
+export class GatherSource {
+  /** The instances made for the pass alone */
+  readonly instances: GatherInstances;
+  /** The selection as the pass gathered it last (null for none gathered) */
+  selection: GatheredSelection | null = null;
+  /** The sets framed in a color as the pass gathered them last */
+  sets: readonly GatheredSet[] = [];
+  /** What was read of the rows, by what it is */
+  private readonly kept = new Map<string, Kept<unknown>>();
+  /** The instances of the frames of a selection of many features last gathered, by their groups */
+  private readonly manyMade = new Map<RowGroup, object>();
+
+  constructor(gl: WebGL2RenderingContext, ledger: GpuLedger) {
+    this.instances = new GatherInstances(gl, ledger);
+  }
+
+  /**
+   * What there is to gather now (null when no sketch moves a row of the selection or of a set)
+   *
+   * @param make Whether the instances are made where they are not up to date, for a run of the
+   *   pass; else nothing is made, and instances to be made stand as others than those gathered
+   */
+  plan(input: GatherInput, make: boolean): GatherPlan | null {
+    const aggregates: GatherAggregate[] = [];
+    let selection: GatheredSelection | null = null;
+    const sets: GatheredSet[] = [];
+    const owners = new Set<string>();
+    const reading = readingOf(input, make);
+    if (reading) {
+      const gathered = input.many() ? this.manyOf(reading) : this.fewOf(reading, owners);
+      if (gathered) {
+        selection = gathered.selection;
+        const { tilts } = gathered.selection;
+        const { rows, made } = gathered;
+        aggregates.push({ line: AGGREGATE_LINE.selection, tilts, rows, made });
+      }
+      for (const moving of input.setBoxes?.moving() ?? []) {
+        const gathered = this.setOf(reading, moving);
+        if (!gathered) continue;
+        const { set, bySet, others } = moving;
+        owners.add(ownerOf(set));
+        const tilt = tiltingSet(bySet, reading.held.turns);
+        const line = aggregateLineOfSet(set.number);
+        aggregates.push({ line, tilts: [tilt, tilt], ...gathered });
+        sets.push({ set, line, tilt, others });
+      }
+    }
+    if (make) {
+      this.selection = selection;
+      this.sets = sets;
+      this.instances.keepOnly(owners);
+      if (aggregates.length === 0) {
+        this.kept.clear();
+        this.manyMade.clear();
+      }
+    }
+    return reading && aggregates.length > 0
+      ? { reader: reading.placed, motion: input.motion, aggregates }
+      : null;
+  }
+
+  /** A value read for a key, kept until it is read for another one */
+  private read<T>(what: string, key: readonly unknown[], read: () => T): T {
+    const kept = this.kept.get(what);
+    if (kept && sameValues(kept.key, key)) return kept.value as T;
+    const value = read();
+    this.kept.set(what, { key, value });
+    return value;
+  }
+
+  /** The selection of many features (null when no sketch moves a row of it drawn) */
+  private manyOf(reading: Reading): GatheredRows | null {
+    const { drawnGroups, held, without, frames, make, motion } = reading;
+    const groups: Array<[DrawnRowGroup, ArrayLike<number>]> = [];
+    let moved = false;
+    for (const entry of drawnGroups.groups) {
+      const { selected } = entry;
+      if (!selected || !entry.texture || !holdsAny(selected)) continue;
+      groups.push([entry, selected]);
+      for (let set = 1; set <= MOTION_SETS; set++) {
+        moved ||= selected[set] > 0 && ((held.sets >> set) & 1) !== 0;
+      }
+    }
+    if (groups.length === 0) return null;
+    moved ||=
+      without.size > 0 &&
+      this.read('moved', [without, motion.gatherStates], () => selectsOneOf(reading));
+    if (!moved) return null;
+    const rows: GatherRows[] = [];
+    const made: unknown[] = [];
+    const read: GroupInstances[] = [];
+    for (const [entry] of groups) {
+      const { group, texture } = entry;
+      const instances = make ? frames.framesOf(entry, drawnGroups.rows) : frames.heldOf(group);
+      read.push({ entry, data: instances?.data });
+      // Let go of since they were gathered: they are made again when the pass runs
+      const stands = instances ?? this.manyMade.get(group) ?? {};
+      if (make) this.manyMade.set(group, stands);
+      made.push(stands, texture);
+      const buffer = instances?.buffer;
+      if (!texture || !instances || !buffer) continue;
+      const { count, origin, second } = instances;
+      rows.push({ group, state: texture, buffer, at: 0, count, origin, second });
+    }
+    const waits = groups.map(([{ waiting }]) => waiting?.changes ?? 0);
+    const tilts = this.read('tilts', [held.turns, motion.gatherStates, ...waits, ...made], () =>
+      manyTilts(reading, read),
+    );
+    return { selection: { tilts, few: null }, rows, made };
+  }
+
+  /** The selection of a few features (null when no sketch moves a row of it drawn) */
+  private fewOf(reading: Reading, owners: Set<string>): GatheredRows | null {
+    const { store, drawn, placed, motion, boxes, entries, held } = reading;
+    const { type, ids } = store.getSelection();
+    if (type === null) return null;
+    const key = [
+      type,
+      ids,
+      placed.revision,
+      placed.setsGeneration,
+      motion.gatherStates,
+      ...keyOfGroups(reading),
+    ];
+    const movedBy = (ref: number, group: RowGroup, row: number): number | null => {
+      const waiting = entries.get(group)?.waiting;
+      // Drawn from where it was before it was written, moved by its set, until its chunk is written
+      if (waiting?.crossed.has(row)) return waiting.get(row) ?? 0;
+      return placed.motionOfRow(ref) || (drawn.drawsElsewhereRow(ref) ? 0 : null);
+    };
+    const few = this.read('few', key, () =>
+      readFewSelected(
+        store,
+        { reader: placed, ...boxes },
+        (group, row) => framedBySelection(motion.byteOf(group, row)),
+        movedBy,
+      ),
+    );
+    if (few.moved.length === 0) return null;
+    owners.add(SELECTION);
+    const gathered = this.rowsOf(reading, SELECTION, [few], () => few.moved);
+    const { turns } = held;
+    const tilts = [tiltingSet(few.bySet, turns), tiltingSet(few.areasBySet, turns)] as const;
+    return { selection: { tilts, few }, ...gathered };
+  }
+
+  /** The rows of a set framed in a color a sketch moves (null for none) */
+  private setOf(reading: Reading, moving: MovingSet): Gathered | null {
+    const { placed, without, drawn } = reading;
+    const { set, changes, bySet } = moving;
+    const key = [changes, placed.setsGeneration, without, ...Array.from(bySet)];
+    const owner = ownerOf(set);
+    const refs = this.read(owner, key, (): readonly number[] => {
+      const out = [...moving.moved()];
+      for (const [group, rows] of without) {
+        for (const row of rows) {
+          const ref = placed.refOf(group, row);
+          if (moving.has(ref) && drawn.drawsElsewhereRow(ref)) out.push(ref);
+        }
+      }
+      return out;
+    });
+    if (refs.length === 0) return null;
+    return this.rowsOf(reading, owner, [refs, ...keyOfGroups(reading)], () => refs);
+  }
+
+  /** The rows of an owner of instances, its instances made for `key` from the rows of `refs` */
+  private rowsOf(
+    reading: Reading,
+    owner: string,
+    key: readonly unknown[],
+    refs: () => readonly number[],
+  ): Gathered {
+    const { make, entries } = reading;
+    let owned = this.instances.heldFor(owner, key);
+    if (!owned && !make) return { rows: [], made: [{}] };
+    owned ??= this.instances.put(owner, key, this.build(reading, owner, refs()));
+    return drawnRowsOf(owned, entries);
+  }
+
+  /** Makes the instances of rows, by the groups they are in */
+  private build(reading: Reading, owner: string, refs: readonly number[]): readonly GatherPart[] {
+    const { placed, entries, drawnGroups } = reading;
+    const lists = new Map<RowGroup, number[]>();
+    for (const ref of refs) {
+      const place = placed.placeOf(ref);
+      if (!place || !entries.has(place.group)) continue;
+      const list = lists.get(place.group);
+      if (list) list.push(place.row);
+      else lists.set(place.group, [place.row]);
+    }
+    const parts: GatherPart[] = [];
+    for (const [group, list] of lists) {
+      const entry = entries.get(group) as DrawnRowGroup;
+      const waiting = waitedRows(entry.waiting, this.instances.before(owner, group));
+      const drawnAtOnce = (row: number) => entry.drawnAtOnce(row);
+      const built = buildFrameInstancesOf(group, drawnGroups.rows, list, drawnAtOnce, waiting);
+      parts.push({ group, built });
+    }
+    return parts;
+  }
+
+  /** Releases everything it holds on the GPU */
+  dispose(): void {
+    this.instances.keepOnly(new Set());
+    this.kept.clear();
+    this.manyMade.clear();
+    this.selection = null;
+    this.sets = [];
+  }
+}
+
+/** What the aggregates are read with now (null when no sketch moves a row, or no row is drawn) */
+function readingOf(input: GatherInput, make: boolean): Reading | null {
+  const { motion } = input;
+  const { placed } = motion;
+  if (!placed) return null;
+  const held = motion.held();
+  const without = motion.rowsWithoutSet();
+  if (held.sets === 0 && without.size === 0) return null;
+  const drawnGroups = input.groups(placed);
+  if (!drawnGroups) return null;
+  const entries = new Map(drawnGroups.groups.map((entry) => [entry.group, entry]));
+  return { ...input, placed, drawnGroups, entries, held, without, make };
+}
+
+/** What the instances made of listed rows are made from besides the rows: the groups drawn */
+function keyOfGroups({ drawnGroups }: Reading): unknown[] {
+  const key: unknown[] = [drawnGroups.classification];
+  for (const { group, waiting } of drawnGroups.groups) key.push(group, waiting?.changes ?? 0);
+  return key;
+}
+
+/** The rows of the instances of an owner the pass draws */
+function drawnRowsOf(
+  owned: OwnedInstances,
+  entries: ReadonlyMap<RowGroup, DrawnRowGroup>,
+): Gathered {
+  const { parts, buffer } = owned;
+  const rows: GatherRows[] = [];
+  const made: unknown[] = [owned];
+  for (const [group, { built, at }] of parts) {
+    const state = entries.get(group)?.texture;
+    made.push(state);
+    if (!state || !buffer) continue;
+    const { origin, second, count } = built;
+    rows.push({ group, state, buffer, at, count, origin, second });
+  }
+  return { rows, made };
+}
+
+/** Whether a count of rows by their sets holds one */
+function holdsAny(counts: ArrayLike<number>): boolean {
+  for (let set = 0; set <= MOTION_SETS; set++) if (counts[set] > 0) return true;
+  return false;
+}
+
+/** Whether a row selected and drawn is moved by a sketch without a set */
+function selectsOneOf({ without, placed, drawn, motion }: Reading): boolean {
+  for (const [group, rows] of without) {
+    for (const row of rows) {
+      if (!framedBySelection(motion.byteOf(group, row))) continue;
+      if (drawn.drawsElsewhereRow(placed.refOf(group, row))) return true;
+    }
+  }
+  return false;
+}
+
+/** The instances of the frames of a group of rows, as the tilts are counted from them */
+interface GroupInstances {
+  readonly entry: DrawnRowGroup;
+  readonly data: Float32Array | undefined;
+}
+
+/**
+ * The sets the two aggregates of a selection of many features lean with: from the rows selected by
+ * their sets, counted as the bytes of the rows are written. The rows with an area are counted from
+ * the instances, only when a set turns and the selection whole does not lean with one
+ */
+function manyTilts(
+  { held, motion }: Reading,
+  groups: readonly GroupInstances[],
+): readonly [number, number] {
+  if (held.turns === 0) return [0, 0];
+  const all = new Int32Array(MOTION_SETS + 1);
+  for (const { entry } of groups) {
+    for (let set = 0; set <= MOTION_SETS; set++) all[set] += entry.selected?.[set] ?? 0;
+    // A row written that waits for its chunk stands where it was written: its set moves it no more
+    for (const [row, set] of entry.waiting ?? []) {
+      if (set === 0 || entry.waiting?.crossed.has(row)) continue;
+      if (!framedBySelection(motion.byteOf(entry.group, row))) continue;
+      all[set]--;
+      all[0]++;
+    }
+  }
+  const whole = tiltingSet(all, held.turns);
+  // Every row moves with one set: so do those with an area
+  if (whole !== 0) return [whole, whole];
+  const areas = all;
+  for (const { entry, data } of groups) {
+    for (let at = 0; data && at < data.length; at += FLOATS_PER_ROW) {
+      const kind = data[at + 7];
+      // A row without an instance (framed from its feature) is counted as one with an area
+      if (kind % 2 < 1) continue;
+      const byte = motion.byteOf(entry.group, data[at + 4]);
+      if (framedBySelection(byte)) areas[kind >= 4 ? 0 : motionSetOf(byte)]--;
+    }
+  }
+  return [whole, tiltingSet(areas, held.turns)];
+}

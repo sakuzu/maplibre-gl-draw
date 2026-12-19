@@ -55,7 +55,10 @@ import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-com
 import { updateGlobeSubdivision } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import type { HighlightSets } from '../highlight-sets.js';
-import { type ExtentView, RowExtents } from '../motion-extents/extent-pass.js';
+import type { GatherPlan } from '../motion-extents/extent-gather.js';
+import { RowExtents } from '../motion-extents/extent-pass.js';
+import type { ExtentView } from '../motion-extents/extent-targets.js';
+import { type GatherInput, GatherSource } from '../motion-extents/gather-source.js';
 import { beginRenderFrame } from '../shaders/frame.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { HeldTarget } from '../sketch/sketches.js';
@@ -73,12 +76,14 @@ import {
 } from '../terrain/state.js';
 import { boxedByFeature } from '../ui/bulk-frames.js';
 import type { ManySelection } from '../ui/bulk-selection.js';
+import type { SelectionDocument } from '../ui/helper.js';
 import type { SelectionScope } from '../ui/selection-scope.js';
 import { SetBoxes } from '../ui/set-boxes.js';
 import { DisplayListCache } from './display-list.js';
 import { DrapePlanner, isOpacityOnlyLayersChange } from './drape-planner.js';
 import {
   type FrameRenderDeps,
+  readDrawnGroups,
   readManySelection,
   renderForeground,
   renderSegment,
@@ -236,6 +241,8 @@ export interface CustomLayerInterface extends BaseCustomLayerInterface {
    * rows), for the tests
    */
   getRowExtents(): RowExtents | null;
+  /** What the gathering pass of the extents gathers (null while `getRowExtents` is), for the tests */
+  getGathers(): GatherSource | null;
   /**
    * The reading of the selection its selection UI is drawn from, when many features are selected
    * and the layers are drawn from their rows (null otherwise: the features selected are read then)
@@ -287,6 +294,8 @@ interface EngineState {
   tableRetained: TableLayerRenderer | null;
   /** The extents of the rows moved by the sketches (null while `tableRetained` is) */
   rowExtents: RowExtents | null;
+  /** What the gathering pass of the extents gathers (null while `rowExtents` is) */
+  gathers: GatherSource | null;
   /** Whether the extents were brought up to date in the prerender of the frame about to be drawn */
   extentsPrepared: boolean;
   /**
@@ -347,6 +356,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     renderers: null,
     tableRetained: null,
     rowExtents: null,
+    gathers: null,
     extentsPrepared: false,
     builtPixelRatio: null,
     unsubscribeStore: null,
@@ -653,6 +663,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
           highlights: rowsOfSets()?.lit,
         });
         engine.rowExtents = new RowExtents(gl, renderScope.gpu);
+        engine.gathers = new GatherSource(gl, renderScope.gpu);
       }
     }
 
@@ -692,6 +703,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     // Release the drawing of the rows too (before disposing the renderers)
     engine.rowExtents?.dispose();
     engine.rowExtents = null;
+    engine.gathers?.dispose();
+    engine.gathers = null;
     engine.extentsPrepared = false;
     engine.tableRetained?.dispose();
     engine.tableRetained = null;
@@ -818,7 +831,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     // The work of the tables and what this client hides and selects, before the frame is built
     engine.tableRetained?.beginFrame();
     // The extents of the rows moved, when prerender did not bring them up to date
-    if (!engine.extentsPrepared) runExtents();
+    if (!engine.extentsPrepared) runExtents(1);
     engine.extentsPrepared = false;
 
     return buildFrameState({
@@ -853,18 +866,60 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     };
   }
 
-  /** Runs the edge pass of the extents of the rows moved when what it reads changed (6.6) */
-  function runExtents(): void {
-    const { tableRetained, rowExtents } = engine;
-    if (!tableRetained || !rowExtents) return;
-    rowExtents.run(tableRetained.motion, extentView());
+  /**
+   * What the gathering pass of the extents gathers now (null for nothing)
+   *
+   * @param make - Whether the instances it reads are made where they are to be (for a run)
+   * @param before - The frames ago the layers were drawn last (1 from the start of a frame)
+   */
+  function gatherPlan(make: boolean, before: number): GatherPlan | null {
+    const { tableRetained, renderers, gathers } = engine;
+    if (!tableRetained || !renderers || !gathers) return null;
+    const deps = {
+      tableRetained,
+      customRenderers,
+      featureCompanions,
+      selectionScope: renderScope.selection,
+    };
+    const input: GatherInput = {
+      motion: tableRetained.motion.extents,
+      store: store as DocumentAccess as SelectionDocument,
+      drawn,
+      many: () => manySelectedRows(renderers, store, true, drawn) !== undefined,
+      groups: (reader) => readDrawnGroups(deps, reader, before),
+      frames: renderers.bulkFramesRenderer,
+      setBoxes,
+      boxes: {
+        featureOf: (id) => drawn.over(store.getFeature(id)),
+        boxedByFeature: (type) => boxedByFeature(framing, type),
+        extensions,
+      },
+    };
+    return gathers.plan(input, make);
   }
 
-  /** Whether the edge pass of the extents is to run for what it reads now */
+  /**
+   * Runs the passes of the extents of the rows moved when what they read changed: the edge pass
+   * (6.6), then the gathering pass (6.8), which runs alone when only the selection, the sets or
+   * the sets framed in a color changed
+   *
+   * @param before - The frames ago the layers were drawn last (1 from the start of a frame)
+   */
+  function runExtents(before = 0): void {
+    const { tableRetained, rowExtents } = engine;
+    if (!tableRetained || !rowExtents) return;
+    const view = extentView();
+    rowExtents.run(tableRetained.motion, view);
+    rowExtents.gather.run(gatherPlan(true, before), view);
+  }
+
+  /** Whether a pass of the extents is to run for what it reads now */
   function extentsStale(): boolean {
     const { tableRetained, rowExtents } = engine;
     if (!tableRetained || !rowExtents) return false;
-    return rowExtents.stale(tableRetained.motion, extentView());
+    const view = extentView();
+    if (rowExtents.stale(tableRetained.motion, view)) return true;
+    return rowExtents.gather.stale(gatherPlan(false, 0), view);
   }
 
   // ---------------------------------------------------------------------------
@@ -1050,6 +1105,10 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
 
     getRowExtents(): RowExtents | null {
       return engine.rowExtents;
+    },
+
+    getGathers(): GatherSource | null {
+      return engine.gathers;
     },
 
     getManySelection(): ManySelection | null {

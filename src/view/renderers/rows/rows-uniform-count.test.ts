@@ -14,12 +14,13 @@
  * of the parts after of the stacks that turn (`motion-extents/after-motion.ts`: 42 more, one motion
  * a set), in both projections (it has no other variant), and so is the program of the edge pass of the extents of
  * the rows (`motion-extents/extent-pass.ts`), which moves the positions by the same motions (it
- * takes no prelude). The active uniforms of each are
- * counted as vectors, an element of a scalar or a vector type one vector, of a matrix one vector
+ * takes no prelude), and the program of the gathering pass of the extents
+ * (`motion-extents/extent-gather.ts`), which moves the boxes of the rows by both banks of motions
+ * (it takes no prelude either). The active uniforms of each are counted as vectors, an element of a scalar or a vector type one vector, of a matrix one vector
  * a column, of a sampler one: the count is of the whole program, the uniforms of the fragment
  * stage too, so it is no less than what the vertex stage takes.
  *
- * - Every variant of both programs counts fewer than 256 vectors, and no more than the browser
+ * - Every variant of every program counts fewer than 256 vectors, and no more than the browser
  *   gives
  * - The uniforms of the motions are active (the count holds them)
  * - The GLSL of the motions of the rows, made of the part every bank of motions uses and of the bank
@@ -36,6 +37,10 @@ import { dirname, join } from 'node:path';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { browserTimeout } from '../../../test-utils.js';
+import {
+  EXTENT_GATHER_FRAGMENT_SOURCE,
+  EXTENT_GATHER_VERTEX_SOURCE,
+} from '../../motion-extents/extent-gather.js';
 import {
   EXTENT_PASS_FRAGMENT_SOURCE,
   EXTENT_PASS_VERTEX_SOURCE,
@@ -220,6 +225,8 @@ describe('the uniforms of the program of the rows', () => {
   let frameCounts: UniformCount[] = [];
   /** The count of the program of the edge pass of the extents */
   let edgeCounts: UniformCount[] = [];
+  /** The count of the program of the gathering pass of the extents */
+  let gatherCounts: UniformCount[] = [];
 
   beforeAll(async () => {
     try {
@@ -255,6 +262,13 @@ describe('the uniforms of the program of the rows', () => {
         name: 'edge pass',
         vertex: EXTENT_PASS_VERTEX_SOURCE,
         fragment: EXTENT_PASS_FRAGMENT_SOURCE,
+      },
+    ]);
+    gatherCounts = await countOnPage(page, [
+      {
+        name: 'gathering pass',
+        vertex: EXTENT_GATHER_VERTEX_SOURCE,
+        fragment: EXTENT_GATHER_FRAGMENT_SOURCE,
       },
     ]);
   }, browserTimeout(60_000));
@@ -311,9 +325,21 @@ describe('the uniforms of the program of the rows', () => {
       // The sets read, and six vectors a motion
       expect(count.motionVectors, count.name).toBe(1 + 6 * MOTION_SLOTS);
     }
+  });
+
+  it('counts fewer vectors for the program of the gathering pass than every WebGL2 gives', () => {
+    expect(gatherCounts.map((c) => [c.name, c.log])).toEqual([['gathering pass', '']]);
+    for (const count of gatherCounts) {
+      expect(count.vectors, count.name).toBeLessThan(WEBGL2_VERTEX_UNIFORM_VECTORS);
+      expect(count.vectors, count.name).toBeLessThanOrEqual(count.max);
+      // As the program of the frames
+      expect(count.motionVectors, count.name).toBe(3 + 6 * MOTION_SLOTS);
+      expect(count.afterVectors, count.name).toBe(6 * MOTION_SETS);
+    }
     // The record of 10.1: the counts are kept in the report of the work
     if (process.env.RECORD_UNIFORMS) {
-      for (const { name, vectors, motionVectors } of [...counts, ...frameCounts, ...edgeCounts]) {
+      const all = [...counts, ...frameCounts, ...edgeCounts, ...gatherCounts];
+      for (const { name, vectors, motionVectors } of all) {
         process.stdout.write(`${name}: ${vectors} vectors, ${motionVectors} of the motions\n`);
       }
     }

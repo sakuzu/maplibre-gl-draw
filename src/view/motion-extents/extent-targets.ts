@@ -121,6 +121,18 @@ export const EXTENT_TARGET_WIDTH = 4 * EXTENT_ROWS_PER_LINE;
  */
 export const EXTENT_MOST_LINES = 16_384;
 
+/**
+ * The view a run of a pass of the extents is decided from: the center of the camera K, the zoom and the
+ * device pixels per CSS pixel
+ *
+ * @internal
+ */
+export interface ExtentView {
+  readonly center: readonly [number, number];
+  readonly zoom: number;
+  readonly pixelRatio: number;
+}
+
 /** The bytes of a texel of a target of the extents (`DEPTH_COMPONENT32F`) */
 const EXTENT_TEXEL_BYTES = 4;
 

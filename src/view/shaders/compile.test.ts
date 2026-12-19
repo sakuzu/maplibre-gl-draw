@@ -30,7 +30,8 @@ import { type Browser, chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { browserTimeout } from '../../test-utils.js';
 import { GpuLedger } from '../gpu-ledger.js';
-import { RowExtentPass } from '../motion-extents/extent-pass.js';
+import { ExtentGather } from '../motion-extents/extent-gather.js';
+import { RowExtentPass, RowExtents } from '../motion-extents/extent-pass.js';
 import { ExtentCompactor } from '../motion-extents/extent-readback.js';
 import { AnchoredOutlineRenderer } from '../renderers/anchored-outline.js';
 import { SDFLineRenderer } from '../renderers/line/sdf-line.js';
@@ -209,6 +210,10 @@ function recordPrograms(shaderData: ShaderData): RecordedProgram[] {
   withLabel('RowExtentPass', () => {
     expect(new RowExtentPass(gl, new GpuLedger()).ensure()).toBe(true);
   });
+  withLabel('ExtentGather', () => {
+    const ledger = new GpuLedger();
+    expect(new ExtentGather(gl, ledger, new RowExtents(gl, ledger)).ensure()).toBe(true);
+  });
 
   return programs;
 }
@@ -358,18 +363,18 @@ describe('shader programs on a real WebGL2', () => {
         () => file,
       ),
     );
-    // 14 renderers and passes with one program each and the drape of a quad with two (image and
+    // 15 renderers and passes with one program each and the drape of a quad with two (image and
     // paper); the image and the paper share one call site
-    expect(sites).toHaveLength(15);
+    expect(sites).toHaveLength(16);
     const programs = recordPrograms(preludes[0]);
-    expect(programs).toHaveLength(16);
+    expect(programs).toHaveLength(17);
   });
 
   it(
     'compiles and links every program with the Mercator and the globe prelude',
     async () => {
       const programs = preludes.flatMap((prelude) => recordPrograms(prelude));
-      expect(programs.length).toBe(32);
+      expect(programs.length).toBe(34);
       const failures = (await compileOnPage(page, programs)).filter((result) => !result.ok);
       expect(failures).toEqual([]);
     },
