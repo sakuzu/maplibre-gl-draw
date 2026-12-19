@@ -468,6 +468,65 @@ describe('what the gathering pass holds', () => {
     expect(gathers.selection?.few?.moved).toHaveLength(1_000);
   });
 
+  it('makes the instance of a row turned without a set again for a write its turned box hides', () => {
+    const instance = instanceOf();
+    // Turned by 45 degrees, the corners at the ends of the diagonals alone set the sides of its box
+    const shape = (x: number) => ({
+      type: 'Polygon' as const,
+      coordinates: [
+        [
+          [0.3, -0.5],
+          [x, 0],
+          [0.3, 0.5],
+          [-0.3, 0.5],
+          [-0.3, -0.5],
+          [0.3, -0.5],
+        ] as Array<[number, number]>,
+      ],
+    });
+    const created = instance.draw.features.createMany([
+      { type: 'Polygon', geometry: shape(0.5) },
+    ] as never);
+    const ids = (created ?? []).map((f) => f.id);
+    settle(instance);
+    select(instance, ids);
+    instance.draw.sketches.add({
+      id: 'turned',
+      edit: { kind: 'transform', target: ids, operation: turn(45) },
+    });
+    settle(instance);
+    const { instances: made } = extentsOf(instance).gathers;
+    /** The east side of the box of the instance, from the origin of its group */
+    const east = () => [...(made.of('selection')?.parts.values() ?? [])][0]?.built.data[2] ?? 0;
+    const before = east();
+    const { built } = made;
+    expect(built).toBeGreaterThan(0);
+    instance.draw.features.update(ids[0] as string, { geometry: shape(0.35) });
+    settle(instance);
+    expect(made.built).toBeGreaterThan(built);
+    // The box of the document moved by the sketch: 0.15 degrees narrower, turned by 45 degrees
+    expect(before - east()).toBeCloseTo(0.15 * Math.SQRT1_2, 2);
+  });
+
+  it('keeps nothing read of the sets removed, the sketch still shown', () => {
+    const instance = instanceOf();
+    const ids = points(instance, 300);
+    const { highlights } = instance.draw;
+    highlights.set({ id: 'stays', target: ids.slice(0, 10), color: '#00ff00' });
+    move(instance, ids, by(0.1));
+    settle(instance);
+    const { gathers } = extentsOf(instance);
+    expect(gathers.keptHolders).toBe(1);
+    for (const id of ['a', 'b', 'c']) {
+      highlights.set({ id, target: ids.slice(0, 200), color: '#ff0000' });
+      settle(instance);
+      expect(gathers.keptHolders).toBe(2);
+      highlights.remove(id);
+      settle(instance);
+      expect(gathers.keptHolders).toBe(1);
+    }
+  });
+
   it('reads no byte of the rows of many selected for the set they lean with, as some turn', () => {
     const instance = instanceOf();
     const squares = (

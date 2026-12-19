@@ -201,7 +201,8 @@ export interface GatherAggregate {
   readonly line: number;
   /**
    * The set each of its boxes leans with (`tiltingSet`): the box of all of its rows, and for the
-   * selection the box of those with an area (0 for a level box)
+   * selection the box of those with an area (0 for a level box). Of a selection of many features,
+   * both lean with the set of the selection whole
    */
   readonly tilts: readonly [number, number];
   readonly rows: readonly GatherRows[];
@@ -262,7 +263,8 @@ interface GatherLocations {
 
 /**
  * The gathering pass: its program and its vertex array (which names no buffer after a run), made
- * when it first runs and held until the GPU side of the instance goes, the target of the aggregates, and when it runs
+ * when it first runs and held until the GPU side of the instance goes, the target of the aggregates,
+ * and when it runs
  *
  * `run` is called once a frame after the edge pass, with what there is to gather (null while no
  * sketch moves a row framed: the target is released then).
