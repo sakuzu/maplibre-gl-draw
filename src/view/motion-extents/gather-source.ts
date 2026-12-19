@@ -7,7 +7,8 @@
  * boxes of the rows no sketch moves, which the CPU gives what draws the aggregates
  *
  * - The selection of many features: the instances its frames are drawn from, of every row of the
- *   groups that hold a row selected; the pass reads which are selected from the state of the rows
+ *   groups that hold a row selected; the pass reads which are selected from the state of the rows.
+ *   Those this client alone hides are among them (`boxedBySelection`), as in the box at rest
  * - The selection of a few features: instances of the rows of it a sketch moves, made here, and the
  *   box of the others (`readFewSelected`)
  * - A set framed in a color, whether its rows are framed or not: instances of its rows a sketch
@@ -29,8 +30,9 @@ import type { GpuLedger } from '../gpu-ledger.js';
 import type { HighlightSet } from '../highlight-sets.js';
 import type { DrawnGroups } from '../layer/frame-render.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
-import { framedBySelection, motionSetOf } from '../layer/table-row-state.js';
+import { boxedBySelection, framedBySelection, motionSetOf } from '../layer/table-row-state.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
+import { ROW_STATE_HIDDEN } from '../renderers/row-state.js';
 import type { DrawnShapes, PlacedRows } from '../sketch/drawn-shapes.js';
 import type { BulkFramesRenderer } from '../ui/bulk-frames.js';
 import { buildFrameInstancesOf, FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
@@ -275,14 +277,13 @@ export class GatherSource {
     const tilts = this.read('tilts', [held.turns, motion.gatherStates, ...waits, ...made], () =>
       manyTilts(reading, read),
     );
-    const atOnce = this.read('atOnce', [motion.gatherStates, ...made], () => {
-      const out: Array<[RowGroup, number[]]> = [];
-      for (const { entry, without } of read) {
-        const rows = without.filter((row) => framedBySelection(motion.byteOf(entry.group, row)));
-        if (rows.length > 0) out.push([entry.group, rows]);
-      }
-      return out;
-    });
+    const atOnce = this.read('atOnce', [motion.gatherStates, ...made], () =>
+      rowsWith(
+        motion,
+        read.map(({ entry, without }) => [entry.group, without]),
+        boxedBySelection,
+      ),
+    );
     return {
       selection: { tilts, few: null, gathered: rows.length > 0, without: atOnce },
       rows,
@@ -345,7 +346,13 @@ export class GatherSource {
       return out;
     });
     if (refs.length === 0) return null;
-    return this.rowsOf(reading, holder, [refs, ...keyOfGroups(reading)], () => refs);
+    const list = this.rowsOf(reading, holder, [refs, ...keyOfGroups(reading)], () => refs);
+    const { motion } = reading;
+    // The pass leaves the hidden rows with an instance out: those without one are left out here
+    const atOnce = this.read(`${holder}:without`, [motion.gatherStates, list.without], () =>
+      rowsWith(motion, list.without, (byte) => (byte & ROW_STATE_HIDDEN) === 0),
+    );
+    return { ...list, without: atOnce };
   }
 
   /** The rows of a holder of instances, its instances made for `key` from the rows of `refs` */
@@ -434,17 +441,30 @@ function drawnRowsOf(
   return { rows, made, gathered: rows.length > 0 && rows.length === parts.size, without };
 }
 
+/** The rows of groups whose byte is as asked (a group with none left out) */
+function rowsWith(
+  motion: ExtentMotions,
+  rows: RowsByGroup,
+  holds: (byte: number) => boolean,
+): RowsByGroup {
+  return rows
+    .map(
+      ([group, list]) => [group, list.filter((row) => holds(motion.byteOf(group, row)))] as const,
+    )
+    .filter(([, list]) => list.length > 0);
+}
+
 /** Whether a count of rows by their sets holds one */
 function holdsAny(counts: ArrayLike<number>): boolean {
   for (let set = 0; set <= MOTION_SETS; set++) if (counts[set] > 0) return true;
   return false;
 }
 
-/** Whether a row selected and drawn is moved by a sketch without a set */
+/** Whether a row the box of a selection of many holds is moved by a sketch without a set */
 function selectsOneOf({ without, placed, drawn, motion }: Reading): boolean {
   for (const [group, rows] of without) {
     for (const row of rows) {
-      if (!framedBySelection(motion.byteOf(group, row))) continue;
+      if (!boxedBySelection(motion.byteOf(group, row))) continue;
       if (drawn.drawsElsewhereRow(placed.refOf(group, row))) return true;
     }
   }
@@ -474,7 +494,7 @@ function manyTilts(
     // A row written that waits for its chunk stands where it was written: its set moves it no more
     for (const [row, set] of entry.waiting ?? []) {
       if (set === 0 || entry.waiting?.crossed.has(row)) continue;
-      if (!framedBySelection(motion.byteOf(entry.group, row))) continue;
+      if (!boxedBySelection(motion.byteOf(entry.group, row))) continue;
       all[set]--;
       all[0]++;
     }
@@ -489,7 +509,7 @@ function manyTilts(
       // A row without an instance (framed from its feature) is counted as one with an area
       if (kind % 2 < 1) continue;
       const byte = motion.byteOf(entry.group, data[at + 4]);
-      if (framedBySelection(byte)) areas[kind >= 4 ? 0 : motionSetOf(byte)]--;
+      if (boxedBySelection(byte)) areas[kind >= 4 ? 0 : motionSetOf(byte)]--;
     }
   }
   return [whole, tiltingSet(areas, held.turns)];

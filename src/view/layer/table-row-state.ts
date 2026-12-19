@@ -26,6 +26,7 @@ import { MOTION_SETS } from '../renderers/row-motion.js';
 import {
   createRowStateTexture,
   ROW_STATE_HIDDEN,
+  ROW_STATE_HIDDEN_HERE,
   ROW_STATE_HIGHLIGHT_MASK,
   ROW_STATE_HIGHLIGHT_SHIFT,
   ROW_STATE_KEEPS_SHAPE,
@@ -84,9 +85,11 @@ export interface TableRowStateHost {
 
 /**
  * The bits of the byte of a row that the drawing reads as it is, drawn by kind too: the number of
- * the set framed in a color, the set of motion and whether the row keeps its shape (6.9)
+ * the set framed in a color, the set of motion, whether the row keeps its shape (6.9) and whether
+ * this client alone hides it (a row hidden is left out whatever hides it)
  */
-const READ_AS_IT_IS = ROW_STATE_HIGHLIGHT_MASK | ROW_STATE_MOTION_MASK | ROW_STATE_KEEPS_SHAPE;
+const READ_AS_IT_IS =
+  ROW_STATE_HIGHLIGHT_MASK | ROW_STATE_MOTION_MASK | ROW_STATE_KEEPS_SHAPE | ROW_STATE_HIDDEN_HERE;
 
 /**
  * The bits of the byte of a row the edge pass of the extents reads: whether the row is drawn, its
@@ -96,13 +99,16 @@ const READ_BY_EXTENTS = ROW_STATE_HIDDEN | ROW_STATE_MOTION_MASK | ROW_STATE_KEE
 
 /**
  * The bits of the byte of a row the gathering pass of the extents reads: those the edge pass reads
- * and whether the row is selected (the number of the set framed in a color is not read: the rows
- * of each set are listed, `SetBoxes.moving`)
+ * and whether the box of the selection holds the row (the number of the set framed in a color is not
+ * read: the rows of each set are listed, `SetBoxes.moving`)
  */
-const READ_BY_GATHER = READ_BY_EXTENTS | ROW_STATE_SELECTED;
+const READ_BY_GATHER = READ_BY_EXTENTS | ROW_STATE_SELECTED | ROW_STATE_HIDDEN_HERE;
 
-/** The rows selected and drawn of a group with none, by their sets of motion */
-const NONE_SELECTED: ArrayLike<number> = Object.freeze(new Array(MOTION_SETS + 1).fill(0));
+/** The place of the rows framed in the counts of a group, after those of its sets of motion */
+const FRAMED = MOTION_SETS + 1;
+
+/** The counts of a group with no row the box of the selection holds */
+const NONE_SELECTED: ArrayLike<number> = Object.freeze(new Array(FRAMED + 1).fill(0));
 
 /**
  * Whether a byte marks its row as selected and drawn: a frame is drawn around the row
@@ -111,6 +117,17 @@ const NONE_SELECTED: ArrayLike<number> = Object.freeze(new Array(MOTION_SETS + 1
  */
 export function framedBySelection(byte: number): boolean {
   return (byte & (ROW_STATE_SELECTED | ROW_STATE_HIDDEN)) === ROW_STATE_SELECTED;
+}
+
+/**
+ * Whether the box of a selection of many features holds the row of a byte: a row selected and drawn,
+ * or selected and hidden by this client alone (a layer or a group selected holds its rows hidden
+ * here; at rest, `SelectedRows` reads the same rows)
+ *
+ * @internal
+ */
+export function boxedBySelection(byte: number): boolean {
+  return framedBySelection(byte) || (byte & ROW_STATE_HIDDEN_HERE) !== 0;
 }
 
 /**
@@ -151,8 +168,9 @@ export class TableRowState {
   /** The generation of the sets of motion the bytes of each group were made with (6.6) */
   private readonly setsMadeAt = new WeakMap<GroupCache, number>();
   /**
-   * The rows the bytes of each group mark as selected and drawn, by the set of motion they name (0
-   * for none), counted as they are written
+   * The rows of each group the box of the selection holds as the bytes mark them
+   * (`boxedBySelection`), by the set of motion they name (0 for none), and those of them a frame is
+   * drawn around (`FRAMED`), counted as the bytes are written
    */
   private readonly selectedCounts = new WeakMap<Uint16Array, Int32Array>();
 
@@ -206,12 +224,12 @@ export class TableRowState {
    */
   mayFrame(groupCache: GroupCache): boolean {
     const bytes = groupCache.bytes;
-    return this.selectedCounts.get(bytes)?.some((n) => n > 0) || this.host.lit.holds(bytes);
+    return (this.selectedCounts.get(bytes)?.[FRAMED] ?? 0) > 0 || this.host.lit.holds(bytes);
   }
 
   /**
-   * The rows of a group its bytes mark as selected and drawn, by the set of motion they name (the
-   * index 0: none): counted as the bytes are written, so that no row is read
+   * The rows of a group the box of the selection holds (`boxedBySelection`), by the set of motion
+   * their bytes name (the index 0: none): counted as the bytes are written, so that no row is read
    */
   selectedBySet(groupCache: GroupCache): ArrayLike<number> {
     return this.selectedCounts.get(groupCache.bytes) ?? NONE_SELECTED;
@@ -307,16 +325,17 @@ export class TableRowState {
   /** Counts a byte of a row whose bits the gathering pass reads changed (`selectedBySet`) */
   private selectedChanged(groupCache: GroupCache, before: number, byte: number): void {
     this.gatherChanges++;
-    const was = framedBySelection(before);
-    const is = framedBySelection(byte);
+    const was = boxedBySelection(before);
+    const is = boxedBySelection(byte);
     if (!was && !is) return;
     let counts = this.selectedCounts.get(groupCache.bytes);
     if (!counts) {
-      counts = new Int32Array(MOTION_SETS + 1);
+      counts = new Int32Array(FRAMED + 1);
       this.selectedCounts.set(groupCache.bytes, counts);
     }
     if (was) counts[motionSetOf(before)]--;
     if (is) counts[motionSetOf(byte)]++;
+    counts[FRAMED] += Number(framedBySelection(byte)) - Number(framedBySelection(before));
   }
 
   /**

@@ -22,6 +22,8 @@
  * - The boxes of the sets, with frames and without, of features all moved or some of them
  * - On both sides of the antimeridian, over two copies of the world: one box on each
  * - Features drawn one at a time (a custom type), in the view and out of it
+ * - A layer selected with features hidden on this client: the box of many holds them, at rest and while
+ *   they move, the box of a few does not, and neither does that of a set
  *
  * With `DRAW_PICTURES_OUT` set to a folder, the pictures are written there, as
  * `motion-boxes/<name>`; with `RECORD_EXTENTS` set, the pixels compared are printed.
@@ -82,6 +84,10 @@ interface Scene {
   readonly features: readonly Feature[];
   readonly camera: Camera;
   readonly ids: readonly string[];
+  /** The layers selected, in place of the features of `ids` */
+  readonly layers?: readonly string[];
+  /** The features hidden on this client */
+  readonly hidden?: readonly string[];
   /** The sketches added one after the other, every one but the last being written */
   readonly moves: readonly Move[];
   readonly sets?: ReadonlyArray<{
@@ -182,7 +188,21 @@ async function openPage(camera: Camera, terrain = false, globe = false): Promise
 /** The picture of a scene with its features moved by the sketches, or by the writes */
 async function take(page: Page, scene: Scene, how: 'sketch' | 'written'): Promise<Taken> {
   const read = await page.evaluate(
-    async ({ document, camera, ids, moves, sets, part, first, how, frameStyle, handle, most }) => {
+    async ({
+      document,
+      camera,
+      ids,
+      layers,
+      hidden,
+      moves,
+      sets,
+      part,
+      first,
+      how,
+      frameStyle,
+      handle,
+      most,
+    }) => {
       const { draw, map } = window as unknown as E2EWindow;
       const { counts } = window as unknown as { counts: { boxes: number; handles: number } };
       for (const sketch of draw.sketches.list()) {
@@ -191,6 +211,7 @@ async function take(page: Page, scene: Scene, how: 'sketch' | 'written'): Promis
       for (const { id } of draw.highlights.list()) draw.highlights.remove(id);
       draw.setMode('select');
       draw.selection.clear();
+      draw.hidden.clear();
       map.jumpTo(camera);
       const { width, color, margin } = frameStyle;
       const line = { width, color, opacity: 1, lineStyle: 'solid' } as const;
@@ -239,7 +260,9 @@ async function take(page: Page, scene: Scene, how: 'sketch' | 'written'): Promis
       for (const { id, target, frames } of sets) {
         draw.highlights.set({ id, target: [...target], color, frames });
       }
-      draw.selection.set('feature', [...ids]);
+      draw.hidden.addMany([...hidden]);
+      if (layers.length > 0) draw.selection.set('layer', [...layers]);
+      else draw.selection.set('feature', [...ids]);
       await settled();
       const put = (i: number, operation: TransformOperation, isBeingWritten: boolean) => {
         const { target } = moves[i] as { target: readonly string[] };
@@ -288,6 +311,8 @@ async function take(page: Page, scene: Scene, how: 'sketch' | 'written'): Promis
       document: documentOf(scene.features),
       camera: scene.camera,
       ids: scene.ids,
+      layers: scene.layers ?? [],
+      hidden: scene.hidden ?? [],
       moves: scene.moves,
       sets: scene.sets ?? [],
       part: scene.part ?? [],
@@ -400,6 +425,23 @@ const TURNED: TransformOperation = {
   center: at(10, 5),
   counterclockwiseDegrees: 25,
 };
+
+/** The west, the bottom, the east and the top pixel of a mask */
+function boundsOf({ width, on }: Mask): [number, number, number, number] {
+  const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  on.forEach((set, i) => {
+    if (!set) return;
+    const [x, y] = [i % width, Math.floor(i / width)];
+    box[0] = Math.min(box[0], x);
+    box[1] = Math.min(box[1], y);
+    box[2] = Math.max(box[2], x);
+    box[3] = Math.max(box[3], y);
+  });
+  return box;
+}
+
+/** Whether two numbers of pixels are the same to 2 */
+const near = (a: number, b: number): boolean => Math.abs(a - b) <= 2;
 
 /** The quad of a box of the document moved by operations, its sides straight between its corners */
 function quadOf(positions: readonly number[][], after: readonly TransformOperation[]): Quad {
@@ -612,6 +654,50 @@ describe('the box, the frames and the handles of a selection moved on the flat m
     }
   });
 
+  for (const [label, others] of [
+    ['few', []],
+    ['many', crowd()],
+  ] as const) {
+    it(`are those of the same features at rest and moved, some of them hidden: ${label} selected`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      // Hidden on this client, away from the others: a diamond east of them and one drawn one at a
+      // time west of them. The box of a layer of many holds them, that of a few does not
+      const shown = [...grid(), ...others];
+      const away = [
+        featureOf('east', 'grid', diamond(at(230, 40), 8 * PX), AREA, ZOOM),
+        { ...featureOf('west', 'notes', diamond(at(-240, -30), 8 * PX), {}, ZOOM), type: 'note' },
+      ];
+      const features = [...shown, ...away];
+      const ids = idsOf(features);
+      const base = { features, camera: { center: MIDDLE, zoom: ZOOM } as Camera, ids };
+      const scene = { ...base, layers: ['grid', 'notes'], hidden: idsOf(away), moves: [] };
+      const before = await take(page, scene, 'sketch');
+      const held = { target: ids, operation: MOVED };
+      const during = await take(page, { ...scene, moves: [held] }, 'sketch');
+      const after = await take(page, { ...scene, moves: [held] }, 'written');
+      // The box, and the line of the rotate handle
+      expect([before.boxes, during.boxes, after.boxes]).toEqual([0, 2, 0]);
+      const sides = boundsOf(frameMask(before.picture));
+      const many = others.length > 0;
+      // The half of the canvas is 320 px: the sides of the box with its margin and half its line
+      expect(near(sides[0], 320 - (many ? 248 : 152) - 4), `west ${sides[0]}`).toBe(true);
+      expect(near(sides[2], 320 + (many ? 238 : 152) + 4), `east ${sides[2]}`).toBe(true);
+      const moved = boundsOf(frameMask(during.picture));
+      expect([moved[0] - sides[0], moved[2] - sides[2]].every((by) => near(by, 37))).toBe(true);
+      await expectSame(`${label}-hidden`, during.picture, after.picture, {
+        frames: 1_000,
+        handles: 0,
+      });
+      // Turned, the box leans around those it holds
+      const turning = { ...scene, moves: [{ target: ids, operation: TURNED }] };
+      const shapes = (many ? features : shown).map((f) => drawnPositions(f, []));
+      const quads = shown.map((f) => quadOf(drawnPositions(f, []), [TURNED]));
+      quads.push(quadOf(shapes.flat(), [TURNED]));
+      await compareQuads(`${label}-hidden-turned`, turning, quads);
+    });
+  }
+
   it('lean with the features drawn one at a time, scaled, then turned', {
     timeout: browserTimeout(180_000),
   }, async () => {
@@ -696,6 +782,33 @@ describe('the boxes of the sets framed in a color moved on the flat map', () => 
       }
     });
   }
+
+  it('hold no feature hidden on this client, at rest or moved', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const away = [
+      featureOf('east', 'grid', diamond(at(230, 40), 8 * PX), AREA, ZOOM),
+      { ...featureOf('west', 'notes', diamond(at(-240, -30), 8 * PX), {}, ZOOM), type: 'note' },
+    ];
+    const features = [...grid(), ...away];
+    const target = idsOf(features);
+    // A small set is read from its features, a large one from its rows
+    for (const [label, rows] of [
+      ['small', ['d0', 'd55', 'd99']],
+      ['large', idsOf(grid())],
+    ] as const) {
+      const sets = [{ id: 'a', target: [...rows, 'east', 'west'], frames: false }];
+      const moves = [{ target, operation: MOVED }];
+      const scene = { features, camera, ids: [], hidden: ['east', 'west'], moves, sets };
+      const written = await take(page, scene, 'written');
+      const sketched = await take(page, scene, 'sketch');
+      expect([written.boxes, sketched.boxes]).toEqual([0, 1]);
+      await expectSame(`set-hidden-${label}`, sketched.picture, written.picture, {
+        frames: 500,
+        handles: 0,
+      });
+    }
+  });
 
   it('lean when every feature of the set turns with one set of motion', {
     timeout: browserTimeout(180_000),

@@ -22,7 +22,10 @@
  *   of a selection of many features are drawn for the rows with it, `ui/bulk-frames.ts`)
  * - bit 5: the row keeps its shape when it is scaled (a circle, an image, a type that declares
  *   it): it moves by the second motion of its set, by `sizeFactor` along the east and the north
- * - bits 6 and 7: not used
+ * - bit 6: the row is selected and not drawn because this client hides it, by itself or by its
+ *   group (bits 0 and 4 are set too): no frame is drawn around it, and the box of a selection of
+ *   many features holds it
+ * - bit 7: not used
  * - bits 8 to 15: the number of the set of features framed in a color the row is in (0 for none,
  *   1 to 255; the drawing of the rows draws it as it draws any row, and the frames of the sets are
  *   drawn for the rows with a number, `ui/bulk-frames.ts`)
@@ -51,6 +54,8 @@ export const ROW_STATE_MOTION_MASK = 7 << ROW_STATE_MOTION_SHIFT;
 export const ROW_STATE_SELECTED = 1 << 4;
 /** The bit of a row that keeps its shape when it is scaled */
 export const ROW_STATE_KEEPS_SHAPE = 1 << 5;
+/** The bit of a row selected that is not drawn because this client alone hides it */
+export const ROW_STATE_HIDDEN_HERE = 1 << 6;
 /** The first bit of the number of the set framed in a color a row is in */
 export const ROW_STATE_HIGHLIGHT_SHIFT = 8;
 /** The bits of the number of the set framed in a color a row is in */
@@ -82,6 +87,18 @@ bool rowStateHidden(uint state) {
 export const ROW_STATE_SELECTED_GLSL = `
 bool rowStateSelected(uint state) {
     return (state & ${ROW_STATE_SELECTED}u) != 0u;
+}
+`;
+
+/**
+ * The GLSL that reads whether the box of a selection holds a row from its value: a row selected
+ * that is drawn, or that this client alone hides: `rowStateBoxed(state)` (after
+ * {@link ROW_STATE_GLSL})
+ */
+export const ROW_STATE_BOXED_GLSL = `
+bool rowStateBoxed(uint state) {
+    uint bits = state & ${ROW_STATE_HIDDEN | ROW_STATE_SELECTED | ROW_STATE_HIDDEN_HERE}u;
+    return bits == ${ROW_STATE_SELECTED}u || (state & ${ROW_STATE_HIDDEN_HERE}u) != 0u;
 }
 `;
 

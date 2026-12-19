@@ -13,6 +13,9 @@
  * (and for each of the two aggregates of the selection), put on the texel of the side in the line of
  * the aggregate, its depth the extent, and the depth test keeps the greatest.
  *
+ * The rows of the selection are those its box holds at rest: the ones drawn, and, of many features,
+ * the ones of a layer or of a group selected that this client alone hides.
+ *
  * The extent of a row is read from the target of the extents of its group where the edge pass wrote
  * it. A row without extents takes the box of its instance, its corners and its center moved by the
  * part of the stack of its set before the last scaling ends (a row no set moves, and one written that
@@ -37,9 +40,9 @@ import { GlStateBorrow } from '../layer/gl-state.js';
 import { MOTION_SETS, ROW_MOTION_GLSL } from '../renderers/row-motion.js';
 import {
   ROW_HIDDEN_POSITION_GLSL,
+  ROW_STATE_BOXED_GLSL,
   ROW_STATE_GLSL,
   ROW_STATE_MOTION_GLSL,
-  ROW_STATE_SELECTED_GLSL,
   ROW_STATE_TEXTURE_UNIT,
   type RowStateTexture,
   RowStateUniforms,
@@ -75,7 +78,7 @@ const PASS_UNITS: readonly number[] = [0, ROW_STATE_TEXTURE_UNIT, EXTENT_FRAMES_
 export const EXTENT_GATHER_VERTEX_SOURCE = `#version 300 es
 precision highp float;
 precision highp int;
-${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${FRAME_MOTION_ROW_GLSL}${EXTENT_MAP_GLSL}${EXTENT_READ_GLSL}${EXTENT_AFTER_GLSL}
+${ROW_STATE_GLSL}${ROW_STATE_BOXED_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${FRAME_MOTION_ROW_GLSL}${EXTENT_MAP_GLSL}${EXTENT_READ_GLSL}${EXTENT_AFTER_GLSL}
 // The instance of the frame of a row: its box from an origin of its group, then the row, the half
 // extent of its marker and its kind (bit 0: one position; bit 1: the second origin; bit 2: written,
 // its set not read)
@@ -116,9 +119,10 @@ void main() {
     int row = int(a_meta.x);
     bool second = mod(a_meta.w, 4.0) > 1.5;
     uint state = frameMotionState(readRowState(row), a_meta.w);
-    if (rowStateHidden(state)) return;
-    // The state marks the rows of the selection; those of a set framed in a color are listed
-    if (u_gather_line < 0 && !rowStateSelected(state)) return;
+    // The state marks the rows the box of the selection holds, those this client alone hides among
+    // them (no chunk draws them: by the box of their instance); those of a set framed in a color are
+    // listed, and the hidden ones are in no box
+    if (u_gather_line < 0 ? !rowStateBoxed(state) : rowStateHidden(state)) return;
     // Only a row with an area is in the second aggregate of the selection
     if (aggregate == 1 && mod(a_meta.w, 2.0) > 0.5) return;
     if (!frameMotionDrawn(state, second)) return;

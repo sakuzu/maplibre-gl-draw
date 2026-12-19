@@ -34,6 +34,7 @@ import type { SelectionType } from '../../store/types.js';
 import type { HighlightSet, HighlightSets } from '../highlight-sets.js';
 import {
   ROW_STATE_HIDDEN,
+  ROW_STATE_HIDDEN_HERE,
   ROW_STATE_HIGHLIGHT_MASK,
   ROW_STATE_HIGHLIGHT_SHIFT,
   ROW_STATE_KEEPS_SHAPE,
@@ -247,7 +248,8 @@ export function rowByte(
   gone: boolean,
 ): number {
   let byte = 0;
-  let hidden = reader.notDrawn(group, row) || gone;
+  const left = reader.notDrawn(group, row) || gone;
+  let hidden = left;
   let selected = client.selectedLayers.has(layerId);
   const needsId =
     client.hiddenFeatures.size > 0 ||
@@ -273,6 +275,8 @@ export function rowByte(
   }
   if (hidden) byte |= ROW_STATE_HIDDEN;
   if (selected) byte |= ROW_STATE_SELECTED;
+  // Hidden by this client alone: the box of the selection holds it
+  if (selected && hidden && !left) byte |= ROW_STATE_HIDDEN_HERE;
   // The set of motion of the row and whether it keeps its shape, read from the sketches (never
   // from an ID) only while a sketch holds a set: a reader of the rows as placed only
   const placed = reader as Partial<PlacedRows>;
