@@ -81,8 +81,10 @@ export interface VertexPlacement {
  *   a terrain or a globe. The features a small sketch of an extension turns (one that names 64
  *   features or fewer with 512 positions or fewer, or one added while the five places the engine
  *   keeps for the sketches of extensions are taken) are framed by the level box around their shapes
- *   as they are drawn, which does not lean, and so is the box of them all. What is read of the boxes
- *   without drawing them (the hits of the handles, the box a drag starts from,
+ *   as they are drawn, which does not lean, and so is the box of them all; so is a feature that
+ *   another sketch draws in another shape (`update`, `placeVertices`) while a move turns it. Images
+ *   and the features of custom types are no part of this: they are framed as told above. What is
+ *   read of the boxes without drawing them (the hits of the handles, the box a drag starts from,
  *   {@link HighlightsCollection.getBox}) comes back from the GPU: while the features move, it is the
  *   newest box read back, which can be some frames behind the one drawn, and from the time a sketch
  *   is added until its first box comes back, it is the box from before the sketch. After that, under
