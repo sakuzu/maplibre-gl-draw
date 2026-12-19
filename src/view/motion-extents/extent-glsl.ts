@@ -14,8 +14,14 @@
  * A row whose texels were not written (they are 0: a value written is never 0), and a row written
  * as the far mark (1, above every value mapped), is a row without extents, told by
  * `extentRowRead`; its box is then made elsewhere (from the box of its instance).
+ *
+ * The box of a row of a set whose stack of operations turns is that of its positions moved by the
+ * part of the stack up to its last scaling: its corners and its center are moved by the part after
+ * (`extentAfter`, with the values of `after-motion.ts`).
  */
 
+import { rowMotionBankGlsl } from '../renderers/row-motion.js';
+import { AFTER_MOTION_BANK } from './after-motion.js';
 import {
   EXTENT_FAR_DEGREES,
   EXTENT_FAR_DEPTH,
@@ -109,5 +115,29 @@ vec2 extentCorner(vec4 box, int corner) {
 // The center of a box
 vec2 extentCenter(vec4 box) {
     return 0.5 * (box.xy + box.zw);
+}
+`;
+
+const AFTER_BANK_GLSL = rowMotionBankGlsl(AFTER_MOTION_BANK);
+
+/**
+ * The part after the last scaling of the stacks that turn (after `ROW_MOTION_GLSL`):
+ * `extentAfter(motionSet, at)` moves a position moved by the part before, an offset from the
+ * reference point, by the part after of its set, and gives it as it is for a set that does not turn
+ * and for no set
+ *
+ * @internal
+ */
+export const EXTENT_AFTER_GLSL = `
+// The sets whose stack turns (bit s for set s), and the motions of their parts after
+uniform int u_motion_turns;
+${AFTER_BANK_GLSL.uniforms}
+${AFTER_BANK_GLSL.move}
+bool extentTurns(int motionSet) {
+    return motionSet != 0 && ((u_motion_turns >> motionSet) & 1) != 0;
+}
+
+vec2 extentAfter(int motionSet, vec2 at) {
+    return extentTurns(motionSet) ? ${AFTER_MOTION_BANK.move}(${AFTER_MOTION_BANK.slotOf('motionSet', 'false')}, at) : at;
 }
 `;

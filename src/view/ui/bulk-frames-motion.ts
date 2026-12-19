@@ -6,24 +6,25 @@
  *
  * The frames are drawn from the rows as placed (`PlacedRows`): a row of a set of motion with the
  * box the document holds, any other row with the box it is drawn with. The vertex shader of the
- * frames reads the set of the row in the byte of its state and moves the corners of its box by the
- * motion of the set, with the formulas the rows are moved by (`renderers/row-motion.ts`), then
- * widens the quad they make by the margin along its sides, in the pixels of the latitude of its
- * center (as `applyMarginToBoundingBox` widens a quad on the map plane): a frame of a row moved
- * leans as the row turns. A set whose operations do not turn (moves and scalings alone,
- * `operationsTurn`, read when the operations of the set change) frames its rows by the level box
- * around their corners moved, widened as a box not moved is: the box written after them is level,
- * where the corners moved lean a little after a long move. A row of one position has its point
- * moved. A row of no set is framed as before, to the bit. A row moved whose extents the edge pass
- * wrote (a row of a set whose stack does not turn, drawn by a chunk on the fast path) is framed by
- * the level box of the positions it is drawn at instead, read from the target of its group
- * (`motion-extents/extent-frames.ts`); a row whose texels are 0 keeps the box of its instance.
+ * frames reads the set of the row in the byte of its state. The stack of the operations of a set is
+ * split after its last scaling (`stackParts`). The box of a row is the level box of its positions
+ * moved by the part before: read from the target of the extents of its group when the edge pass wrote
+ * it (`motion-extents/extent-frames.ts`; so is that of a row of no set in a chunk the pass drew), and
+ * otherwise (its texels are 0) the level box around the corners of the box of its instance, moved
+ * with the formulas the rows are moved by (`renderers/row-motion.ts`). The corners of that box are
+ * then moved by the part after when the stack turns (a rotation after the last scaling,
+ * `motion-extents/after-motion.ts`): the frame leans as the row turns. The quad is widened by the
+ * margin along its sides, in the pixels of the latitude of its center (as `applyMarginToBoundingBox`
+ * widens a quad on the map plane). A stack that does not turn is whole in the part before, so that
+ * its rows are framed by a level box, widened as a box not moved is: the box written after it is
+ * level, where the corners moved lean a little after a long move. A row of one position has its point
+ * moved by both parts. A row of no set the pass did not write is framed as before, to the bit.
  *
  * The motions are written once per draw of the frames, when the operation of a set or the center
- * of the camera changed, and the offset of the origin of a group from the reference point of each
- * motion before each draw of a group. A group holds a second origin for the rows far across the
- * antimeridian: those rows, when moved, are drawn in a second draw of the group with the offset of
- * that origin.
+ * the frames are worked out from changed, and the offset of the origin of a group from the reference
+ * point of each motion before each draw of a group. A group holds a second origin for the rows far
+ * across the antimeridian: those rows, when moved, are drawn in a second draw of the group with the
+ * offset of that origin.
  *
  * The instances of a group are made again only when the shapes of its rows as placed were written
  * (`FrameKeys`), so that a change of the operation of a set alone makes no instance. A row moved by
@@ -63,9 +64,10 @@ import {
 } from '../../store/built-in/drawn-rows.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
 import type { WaitingOf, WaitingRows } from '../layer/table-written-rows.js';
+import { AfterMotionValues } from '../motion-extents/after-motion.js';
 import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
 import { ROW_STATE_MOTION_MASK } from '../renderers/row-state.js';
-import { movedFeatures, operationsTurn } from '../sketch/drawn-inverse.js';
+import { movedFeatures, stackParts } from '../sketch/drawn-inverse.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 
 /** No operation under that of a set */
@@ -520,19 +522,19 @@ export class FrameKeys {
  * - `frameMotionDrawn(state, second)`: whether the frame of a row is drawn in the draw of the
  *   group (`u_motion_pass` 0: every frame but those of the rows moved from the second origin; 1:
  *   only those)
- * - `frameMotionAt(state, at)`: the point of a row of one position, moved by the motion of its set
- *   (from the center of the camera then, `g_shift` set to 0)
- * - `frameMotionCorners(state, bounds, row)`: the corners of the frame of a row with an extent,
- *   with the margin, into `g_corners`: for a row moved, the level box of the extents the edge pass
- *   wrote for it (`frameExtentBox`, `motion-extents/extent-frames.ts`, included before), else the
- *   quad of its corners moved, or the level box around them for a set that does not turn (bit s of
- *   `u_motion_turns` clear for set s)
+ * - `frameMotionAt(state, at)`: the point of a row of one position, moved by the parts before and
+ *   after of the stack of its set (from the center of the camera then, `g_shift` set to 0)
+ * - `frameMotionCorners(state, bounds, row, written)`: the corners of the frame of a row with an
+ *   extent, with the margin, into `g_corners`: those of the level box of the extents the edge pass
+ *   wrote for it (`frameExtentBox`, `motion-extents/extent-frames.ts`, included before; not read for
+ *   a row framed where it was written, `written`), else of the level box around the corners of its
+ *   box moved by the part before of the stack of its set; then moved by the part after
+ *   (`extentAfter`) for a set that turns
  *
  * @internal
  */
 export const FRAME_MOTION_GLSL = `
 uniform int u_motion_pass;
-uniform int u_motion_turns;
 
 uint frameMotionState(uint state, float kind) {
     return kind > 3.5 ? state & ~${ROW_STATE_MOTION_MASK}u : state;
@@ -546,50 +548,41 @@ bool frameMotionDrawn(uint state, bool second) {
 
 vec2 frameMotionAt(uint state, vec2 at) {
     vec2 moved = rowMotionOffset(state, at);
-    if (g_origin_shift_on < 0.5) g_shift = vec2(0.0);
-    return moved;
+    if (g_origin_shift_on > 0.5) return moved;
+    g_shift = vec2(0.0);
+    return extentAfter(rowStateMotion(state), moved) + u_extent_shift.xy;
 }
 
-void frameMotionCorners(uint state, vec4 bounds, int row) {
+void frameMotionCorners(uint state, vec4 bounds, int row, bool written) {
+    int motionSet = rowStateMotion(state);
     vec2 c0 = rowMotionOffset(state, bounds.xw);
-    if (g_origin_shift_on > 0.5) {
-        // Not moved: the box widened by the margin on the map plane, in the pixels of the latitude
-        // of its center
-        float latitude = g_origin_lat + (bounds.y + bounds.w) * 0.5;
-        vec2 margin = vec2(u_deg_per_px, u_deg_per_px * cos(radians(latitude))) * u_margin;
-        g_corners[0] = vec2(bounds.x - margin.x, bounds.w + margin.y);
-        g_corners[1] = vec2(bounds.z + margin.x, bounds.w + margin.y);
-        g_corners[2] = vec2(bounds.z + margin.x, bounds.y - margin.y);
-        g_corners[3] = vec2(bounds.x - margin.x, bounds.y - margin.y);
-        return;
+    vec4 box;
+    // The extents the edge pass wrote: the level box of the positions the row is drawn at, or of
+    // those moved by the part before for a set that turns
+    if (written || !frameExtentBox(motionSet, row, box)) {
+        if (g_origin_shift_on > 0.5) {
+            // Not moved: the box widened by the margin on the map plane, in the pixels of the
+            // latitude of its center
+            float latitude = g_origin_lat + (bounds.y + bounds.w) * 0.5;
+            vec2 margin = vec2(u_deg_per_px, u_deg_per_px * cos(radians(latitude))) * u_margin;
+            g_corners[0] = vec2(bounds.x - margin.x, bounds.w + margin.y);
+            g_corners[1] = vec2(bounds.z + margin.x, bounds.w + margin.y);
+            g_corners[2] = vec2(bounds.z + margin.x, bounds.y - margin.y);
+            g_corners[3] = vec2(bounds.x - margin.x, bounds.y - margin.y);
+            return;
+        }
+        // None: the level box around the corners of the box of the instance moved by the part before
+        vec2 c1 = rowMotionOffset(state, bounds.zw);
+        vec2 c2 = rowMotionOffset(state, bounds.zy);
+        vec2 c3 = rowMotionOffset(state, bounds.xy);
+        box = vec4(min(min(c0, c1), min(c2, c3)), max(max(c0, c1), max(c2, c3)));
     }
-    // Moved: the corners from the center of the camera, the quad widened along its sides by the
-    // margin, in the pixels of the latitude of its center
-    vec2 c1;
-    vec2 c2;
-    vec2 c3;
-    vec4 drawn;
-    if (frameExtentBox(state, row, drawn)) {
-        // The extents the edge pass wrote: the level box of the positions the row is drawn at
-        c0 = drawn.xw;
-        c1 = drawn.zw;
-        c2 = drawn.zy;
-        c3 = drawn.xy;
-    } else {
-        c1 = rowMotionOffset(state, bounds.zw);
-        c2 = rowMotionOffset(state, bounds.zy);
-        c3 = rowMotionOffset(state, bounds.xy);
-    }
-    if (((u_motion_turns >> rowStateMotion(state)) & 1) == 0) {
-        // A set that does not turn: the level box around the corners moved (its sides then lie
-        // along the axes below, and the margin widens it as a box not moved)
-        vec2 low = min(min(c0, c1), min(c2, c3));
-        vec2 high = max(max(c0, c1), max(c2, c3));
-        c0 = vec2(low.x, high.y);
-        c1 = high;
-        c2 = vec2(high.x, low.y);
-        c3 = low;
-    }
+    // The corners from the center of the camera, moved by the part after for a set that turns, and
+    // the quad widened along its sides by the margin, in the pixels of the latitude of its center
+    c0 = extentAfter(motionSet, box.xw) + u_extent_shift.xy;
+    vec2 c1 = extentAfter(motionSet, box.zw) + u_extent_shift.xy;
+    vec2 c2 = extentAfter(motionSet, box.zy) + u_extent_shift.xy;
+    vec2 c3 = extentAfter(motionSet, box.xy) + u_extent_shift.xy;
     g_shift = vec2(0.0);
     g_origin_lat = u_center_lnglat.y;
     float latitude = g_origin_lat + (c0.y + c1.y + c2.y + c3.y) * 0.25;
@@ -624,16 +617,26 @@ interface MotionLocations {
   readonly to: WebGLUniformLocation | null;
   readonly pass: WebGLUniformLocation | null;
   readonly turns: WebGLUniformLocation | null;
+  readonly afterRows: WebGLUniformLocation | null;
+  readonly afterOffsets: WebGLUniformLocation | null;
+  readonly afterFrom: WebGLUniformLocation | null;
+  readonly afterTo: WebGLUniformLocation | null;
 }
 
 /**
  * The motions of the sets as the program of the frames reads them: written from the operations of
- * the sets of the rows as placed, for the center of the camera of the draw
+ * the sets of the rows as placed, for the center the frames are worked out from
+ * (`FrameExtents.begin`). The stack of a set (its operation over those stacked under it) is split
+ * (`stackParts`): the part before moves the corners of the box of a row without extents, and the
+ * part after, for a stack that turns, the corners of the box of every row of the set. A set that
+ * turns and has nothing before has motions that move nothing in their place, so that its corners
+ * come out from the center too
  *
  * @internal
  */
 export class FrameMotion {
   private readonly values = new MotionUniformValues();
+  private readonly after = new AfterMotionValues();
   /** The operation the values of each set were written for */
   private readonly operations: Array<TransformOperation | null> = new Array(MOTION_SETS + 1).fill(
     null,
@@ -648,12 +651,11 @@ export class FrameMotion {
   );
   private center: readonly [number, number] | null = null;
   private locations: MotionLocations | null = null;
-  /** The revision of the values last written to the program (NaN: none) */
+  /** The revisions of the values last written to the program (NaN: none) */
   private written = Number.NaN;
+  private afterWritten = Number.NaN;
   /** The sets the program reads the motion of in the draws of this frame (bit s for set s) */
   private sets = 0;
-  /** The sets whose operations turn (bit s for set s), read when the operations of a set change */
-  private turns = 0;
 
   /** Looks up the uniforms of a program made */
   locate(gl: WebGL2RenderingContext, program: WebGLProgram): void {
@@ -666,19 +668,37 @@ export class FrameMotion {
       to: at('u_motion_to'),
       pass: at('u_motion_pass'),
       turns: at('u_motion_turns'),
+      afterRows: at('u_after_rows'),
+      afterOffsets: at('u_after_offsets'),
+      afterFrom: at('u_after_from'),
+      afterTo: at('u_after_to'),
     };
-    this.written = Number.NaN;
+    this.written = this.afterWritten = Number.NaN;
   }
 
   /** Forgets the program (it went) */
   release(): void {
     this.locations = null;
-    this.written = Number.NaN;
+    this.written = this.afterWritten = Number.NaN;
+  }
+
+  /** Writes the two parts of the stack of a set (none for no operation) for a center */
+  private writeParts(
+    set: number,
+    stack: readonly TransformOperation[],
+    center: readonly [number, number],
+    fallback: readonly [number, number],
+  ): void {
+    const { before, after } = stackParts(stack);
+    const turns = this.after.writeSet(set, after, center, fallback);
+    const last = before.at(-1) ?? null;
+    const moves = this.values.writeSet(set, last, center, fallback, before.slice(0, -1));
+    if (turns && !moves) this.values.writeStill(set, center);
   }
 
   /**
-   * Writes the motions of the sets of the rows of a reader for the center of the camera of the
-   * draws to come (the program in use): every set that moves its rows is read, and a set the
+   * Writes the motions of the sets of the rows of a reader for the center the frames of the draws to
+   * come are worked out from (the program in use): every set that moves its rows is read, and a set the
    * drawing keeps for its rows waiting keeps the motion it had when its sketch goes (the rows are
    * drawn with it until they land)
    */
@@ -698,11 +718,7 @@ export class FrameMotion {
         under !== this.unders[set] ||
         (operation && moved)
       ) {
-        if (operation !== this.operations[set] || under !== this.unders[set]) {
-          const turns = operation !== null && operationsTurn([...under, operation]);
-          this.turns = turns ? this.turns | (1 << set) : this.turns & ~(1 << set);
-        }
-        this.values.writeSet(set, operation, center, fallback, under);
+        this.writeParts(set, operation ? [...under, operation] : NO_UNDER, center, fallback);
         this.operations[set] = operation;
         this.fallbacks[set] = fallback;
         this.unders[set] = under;
@@ -713,7 +729,14 @@ export class FrameMotion {
     if (!loc) return;
     if (loc.sets) gl.uniform1i(loc.sets, this.sets);
     if (loc.pass) gl.uniform1i(loc.pass, 0);
-    if (loc.turns) gl.uniform1i(loc.turns, this.turns);
+    if (loc.turns) gl.uniform1i(loc.turns, this.after.turns);
+    if (this.after.turns !== 0 && this.afterWritten !== this.after.revision) {
+      if (loc.afterRows) gl.uniform4fv(loc.afterRows, this.after.rows);
+      if (loc.afterOffsets) gl.uniform4fv(loc.afterOffsets, this.after.offsets);
+      if (loc.afterFrom) gl.uniform4fv(loc.afterFrom, this.after.from);
+      if (loc.afterTo) gl.uniform4fv(loc.afterTo, this.after.to);
+      this.afterWritten = this.after.revision;
+    }
     if (this.sets === 0 || this.written === this.values.revision) return;
     if (loc.rows) gl.uniform4fv(loc.rows, this.values.rows);
     if (loc.from) gl.uniform4fv(loc.from, this.values.from);

@@ -901,6 +901,17 @@ export class MotionUniformValues implements MotionBankValues {
   }
 
   /**
+   * Writes motions that move nothing for a set: its positions come out as their offsets from the
+   * center, where they are
+   */
+  writeStill(set: number, center: readonly [number, number]): void {
+    const still = stillMotionFrame(center);
+    this.writeFrame(motionSlotOf(set, false), still);
+    this.writeFrame(motionSlotOf(set, true), still);
+    this.moving |= 1 << set;
+  }
+
+  /**
    * Writes the values of a motion into a slot that do not depend on the chunk drawn
    *
    * @param length The factor of the lengths along a row moved by it (`lengthFactorOf`)
@@ -991,7 +1002,7 @@ function step32(
  * @internal
  */
 export function moveOffsetFloat32(
-  values: MotionUniformValues,
+  values: MotionBankValues,
   slot: number,
   offset: readonly [number, number],
 ): [number, number] {

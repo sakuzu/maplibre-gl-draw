@@ -3,7 +3,7 @@
 
 /**
  * The edge pass of the rows: the westmost, eastmost, southmost and northmost values of the
- * positions the rows moved by a set are drawn at, written into the target of the extents of their
+ * positions the rows moved by the sketches are drawn at, written into the target of the extents of their
  * row group (`extent-targets.ts`)
  *
  * The pass draws the instances of a chunk of rows as points, `4 × k` vertices an instance: the
@@ -13,24 +13,36 @@
  * for its start; a fill stands for its four positions, only in a chunk that holds a row with fills
  * and no outline (`RowsChunk.fillsWithoutOutline`): the positions of the other fills are those of
  * their outlines. A vertex that stands for no position, and one of a row not written, is put out
- * of the target before any position is moved. A position is moved as the program of the rows moves
- * it (`ROW_MOTION_GLSL`, with the Circles placed about their centers moved), by the motions of the
- * sets written with the reference point A as their center, so that it comes out as its offset from
- * A; a row of no set is taken where its chunk holds it. The offset of the side is mapped into a
- * depth (`EXTENT_MAP_GLSL`, the west and the south negated) and the point is put at the texel of
- * the side of its row, with the depth test keeping the greatest. The target is cleared to 0 before
- * the pass, and every row is written again: a texel left at 0 is a row without extents.
+ * of the target before any position is moved. The offset of the side from A is mapped into a depth
+ * (`EXTENT_MAP_GLSL`, the west and the south negated) and the point is put at the texel of the side
+ * of its row, with the depth test keeping the greatest. The target is cleared to 0 before the pass,
+ * and every row is written again: a texel left at 0 is a row without extents.
  *
- * The rows written are those of the sets the drawing moves with the program of the rows (the fast
- * path) whose stack does not turn: the rows moved by the CPU (the rows of the sets the drawing
- * does not read for them, packed as drawn) and those of a set whose stack turns are not written.
- * Nor is a far chunk (`leftOut`): one whose origin is more than 180 degrees from A along the
- * longitude (`chunkFar`), the chunk holding its positions as float32 offsets from its origin, too
- * coarse for its rows near A; and one whose range is more than 180 degrees wide (`chunkWide`),
- * whichever copy A is on.
+ * The stack of operations of a set is split after its last scaling (`stackParts`, 6.3), and the
+ * extents of its rows are those of their positions moved by the part before (the whole stack unless
+ * it turns). What is written of a row:
+ *
+ * - A row of a set the program of the rows moves (the fast path): its positions moved as that
+ *   program moves them (`ROW_MOTION_GLSL`, with the Circles placed about their centers moved), by
+ *   the part before written with the reference point A as its center, so that they come out as
+ *   offsets from A
+ * - A row of a set packed as it is drawn (moved by the CPU: the rows the drawing does not read the
+ *   set for, every row of a set on the terrain and the globe): its positions as its chunk holds
+ *   them, when the stack does not turn; the chunk holds them moved by the whole stack, which is
+ *   not the part before of a stack that turns, whose rows so packed are not written
+ * - No row of a set with nothing before (a rotation alone): its extents are the box the document
+ *   holds
+ * - A row of no set: its positions as its chunk holds them, moved by the CPU by a sketch without a
+ *   set or not moved
+ *
+ * A chunk is drawn when it holds a row of a set the pass writes, or a row of a sketch without a set
+ * (`ExtentMotions.forEachChunk`), and is not a far chunk (`leftOut`): one whose origin is more than
+ * 180 degrees from A along the longitude (`chunkFar`), the chunk holding its positions as float32
+ * offsets from its origin, too coarse for its rows near A; or one whose range is more than 180
+ * degrees wide (`chunkWide`), whichever copy A is on.
  *
  * The pass runs in a frame where something it reads changed since it ran (`RowExtents.run`): the
- * motion of a set, the rows of a set or the rows not drawn (the bytes of the state of the rows), a
+ * part before of the stack of a set the fast path moves, the rows of a set or the rows not drawn (the bytes of the state of the rows), a
  * chunk of rows moved made, written in place or released, a group that comes to be framed or no
  * longer is, the reference point that is to move to the center of the camera (`anchorMoves`), or a
  * chunk of rows moved built again for a new origin (the values written are taken from it) unless
@@ -73,7 +85,6 @@ import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { UNIT_COORDS, UNIT_ROW_STYLES, UNIT_STYLES } from '../renderers/rows/rows-uniforms.js';
 import { texelPlaceGlsl, widthShift } from '../renderers/rows/rows-writes.js';
 import { createProgram } from '../shaders/helpers.js';
-import { stackParts } from '../sketch/drawn-inverse.js';
 import { EXTENT_MAP_GLSL } from './extent-glsl.js';
 import type { ExtentMotions } from './extent-motions.js';
 import { ExtentCompactor, readExtentsNow } from './extent-readback.js';
@@ -102,6 +113,9 @@ const SIDES = 4;
 /** The positions an instance stands for: 4 in a chunk whose fills stand for theirs, else 2 */
 const FILL_POSITIONS = 4;
 const LINE_POSITIONS = 2;
+
+/** The shift of the sets whose stack turns in `u_extent_parts` (bit `8 + s` for set s) */
+const TURNS_SHIFT = 8;
 
 /**
  * The vertex shader of the edge pass
@@ -132,6 +146,9 @@ uniform vec2 u_extent_origin;
 uniform float u_extent_lines;
 // 1 when the fills of the chunk stand for their positions (a row with fills and no outline)
 uniform float u_extent_fills;
+// Bit s: nothing moves the rows of set s before its stack turns (none is written); bit
+// ${TURNS_SHIFT} + s: the stack of set s turns (its rows moved by the CPU are not written)
+uniform int u_extent_parts;
 
 vec2 rowsTexel(float index) {
     int i = int(index + 0.5);
@@ -167,19 +184,23 @@ void main() {
     if (coord < 0.0 || rowStateHidden(rowMotionState(row))) return;
     int motionSet = rowStateMotion(g_motion_state);
     if (motionSet != 0) {
-        // A row of a set not written (moved by the CPU, or of a stack that turns) is left out
-        if (((u_motion_sets >> motionSet) & 1) == 0) return;
-        int local = row - u_row_base;
-        vec4 rowStyle = texelFetch(
-            u_row_styles,
-            ${texelPlaceGlsl('local', 'u_row_style_mask', 'u_row_style_shift')},
-            0
-        );
-        int style = int(rowStyle.x + 0.5);
-        if (rowStyle.w > 0.5) rowMotionCircle(rowsTexel(rowStyle.w - 1.0));
-        rowMotionReads(kind != ${ROWS_KIND.point} && rowsStyle(style, kind == ${ROWS_KIND.segment} ? 1 : 2).w > 0.5);
-        // The drawing packs a row like it as it is drawn (moved by the CPU)
-        if (rowStateMotion(g_motion_state) == 0) return;
+        if (((u_extent_parts >> motionSet) & 1) != 0) return;
+        bool moved = ((u_motion_sets >> motionSet) & 1) != 0;
+        if (moved) {
+            int local = row - u_row_base;
+            vec4 rowStyle = texelFetch(
+                u_row_styles,
+                ${texelPlaceGlsl('local', 'u_row_style_mask', 'u_row_style_shift')},
+                0
+            );
+            int style = int(rowStyle.x + 0.5);
+            if (rowStyle.w > 0.5) rowMotionCircle(rowsTexel(rowStyle.w - 1.0));
+            rowMotionReads(kind != ${ROWS_KIND.point} && rowsStyle(style, kind == ${ROWS_KIND.segment} ? 1 : 2).w > 0.5);
+            // The drawing packs a row like it as it is drawn (moved by the CPU)
+            moved = rowStateMotion(g_motion_state) != 0;
+        }
+        // Moved by the CPU through the whole of a stack that turns: not by its part before alone
+        if (!moved && ((u_extent_parts >> (${TURNS_SHIFT} + motionSet)) & 1) != 0) return;
     }
     vec2 d = rowMotionOffset(g_motion_state, rowsTexel(coord)) + u_extent_origin * g_origin_shift_on;
     float value = side == 0 ? -d.x : (side == 1 ? d.x : (side == 2 ? -d.y : d.y));
@@ -219,6 +240,7 @@ interface PassLocations {
   readonly origin: WebGLUniformLocation | null;
   readonly lines: WebGLUniformLocation | null;
   readonly fills: WebGLUniformLocation | null;
+  readonly parts: WebGLUniformLocation | null;
   readonly motionSets: WebGLUniformLocation | null;
   readonly motionRows: WebGLUniformLocation | null;
   readonly motionOffsets: WebGLUniformLocation | null;
@@ -226,9 +248,13 @@ interface PassLocations {
   readonly motionTo: WebGLUniformLocation | null;
 }
 
-/** The motion uniforms of a run: the sets written, packed as `u_motion_sets`, and their values */
+/**
+ * The motion uniforms of a run: the sets the program moves, packed as `u_motion_sets`, the parts of
+ * the stacks of the sets (`u_extent_parts`), and the values of the parts before
+ */
 interface PassMotion {
   readonly packed: number;
+  readonly parts: number;
   readonly values: MotionUniformValues;
 }
 
@@ -286,6 +312,7 @@ export class RowExtentPass {
       origin: at('u_extent_origin'),
       lines: at('u_extent_lines'),
       fills: at('u_extent_fills'),
+      parts: at('u_extent_parts'),
       motionSets: at('u_motion_sets'),
       motionRows: at('u_motion_rows'),
       motionOffsets: at('u_motion_offsets'),
@@ -311,6 +338,7 @@ export class RowExtentPass {
     if (l.styles) gl.uniform1i(l.styles, UNIT_STYLES);
     if (l.rowState) gl.uniform1i(l.rowState, ROW_STATE_TEXTURE_UNIT);
     if (l.motionSets) gl.uniform1i(l.motionSets, motion.packed);
+    if (l.parts) gl.uniform1i(l.parts, motion.parts);
     if (l.motionRows) gl.uniform4fv(l.motionRows, motion.values.rows);
     if (l.motionFrom) gl.uniform4fv(l.motionFrom, motion.values.from);
     if (l.motionTo) gl.uniform4fv(l.motionTo, motion.values.to);
@@ -416,8 +444,13 @@ interface ExtentTable {
 
 /** What a run read: when it changes, the pass runs again */
 interface RunKey {
+  /** The sets the program of the rows moves with a part before, packed as `u_motion_sets` */
   readonly packed: number;
-  /** The operation, the operations under it and the fallback of each set (1 to 7) */
+  /** The parts of the stacks of the sets (`u_extent_parts`) */
+  readonly parts: number;
+  /** The sets of which a row may be written (bit s for set s) */
+  readonly sets: number;
+  /** The fallback and the operations of the part before of each set of `packed` (1 to 7) */
   readonly motions: ReadonlyArray<readonly unknown[] | null>;
   readonly states: number;
   /** The chunks the pass draws (those of rows moved, of the groups framed), in the order drawn */
@@ -474,7 +507,7 @@ function leftOut(entry: ExtentChunk, anchor: readonly [number, number] | null): 
  * last run (`anchor`): A moves only in a run
  */
 function sameKey(a: RunKey, b: RunKey): boolean {
-  if (a.packed !== b.packed || a.states !== b.states) return false;
+  if (a.packed !== b.packed || a.parts !== b.parts || a.states !== b.states) return false;
   if (a.chunks.length !== b.chunks.length) return false;
   for (let i = 0; i < a.chunks.length; i++) {
     if (a.chunks[i]?.held !== b.chunks[i]?.held || a.contents[i] !== b.contents[i]) return false;
@@ -546,23 +579,30 @@ export class RowExtents {
    */
   private keyOf(motion: ExtentMotions, anchor: readonly [number, number] | null): RunKey | null {
     const reads = motion.reads();
-    if (reads.sets === 0) return null;
     const motions: Array<readonly unknown[] | null> = new Array(MOTION_SETS + 1).fill(null);
+    let moved = 0;
+    let parts = 0;
     let sets = 0;
     for (let set = 1; set <= MOTION_SETS; set++) {
-      if ((reads.sets & (1 << set)) === 0) continue;
-      const of = motion.motionOf(set);
+      const of = motion.partsOf(set);
       if (!of) continue;
-      // Stage 1 writes the rows of a stack that does not turn only
-      if (stackParts([...of.under, of.operation]).turns) continue;
-      sets |= 1 << set;
-      motions[set] = [of.operation, of.fallback[0], of.fallback[1], ...of.under];
+      const bit = 1 << set;
+      if (of.turns) parts |= bit << TURNS_SHIFT;
+      if (of.before.length === 0) {
+        parts |= bit;
+      } else if ((reads.sets & bit) !== 0) {
+        moved |= bit;
+        sets |= bit;
+        motions[set] = [of.fallback[0], of.fallback[1], ...of.before];
+      } else if (!of.turns) {
+        sets |= bit;
+      }
     }
-    if (sets === 0) return null;
+    if (sets === 0 && !motion.withoutSet) return null;
     const packed =
-      sets |
-      ((reads.dashed & sets) << MOTION_DASHED_SHIFT) |
-      ((reads.shapes & sets) << MOTION_SHAPES_SHIFT);
+      moved |
+      ((reads.dashed & moved) << MOTION_DASHED_SHIFT) |
+      ((reads.shapes & moved) << MOTION_SHAPES_SHIFT);
     // A chunk of rows moved made, made again for a change or for a new origin, written in place or
     // released runs the pass again, and so does a group that comes to be framed (its target is made
     // then); a chunk of rows no sketch moves does not
@@ -579,7 +619,8 @@ export class RowExtents {
       if (leftOut(entry, anchor)) origins.push(FAR_ORIGIN, FAR_ORIGIN);
       else origins.push(chunk.data.origin[0], chunk.data.origin[1]);
     });
-    return { packed, motions, states: motion.states, chunks, contents, versions, origins };
+    const { states } = motion;
+    return { packed, parts, sets, motions, states, chunks, contents, versions, origins };
   }
 
   /**
@@ -632,23 +673,17 @@ export class RowExtents {
     this.anchor = anchor;
     this.passRuns.edge++;
     const values = this.values;
-    let moving = 0;
+    this.written = key.sets;
+    let { packed } = key;
     for (let set = 1; set <= MOTION_SETS; set++) {
-      const of = (key.packed & (1 << set)) !== 0 ? motion.motionOf(set) : null;
-      const written = of
-        ? values.writeSet(set, of.operation, anchor, of.fallback, of.under)
-        : values.writeSet(set, null, anchor, anchor);
-      if (written) moving |= 1 << set;
+      const of = (packed & (1 << set)) !== 0 ? motion.partsOf(set) : null;
+      const last = of?.before.at(-1) ?? null;
+      // A set whose part before moves no position: its rows are where their chunks hold them
+      if (!values.writeSet(set, last, anchor, of?.fallback ?? anchor, of?.before.slice(0, -1))) {
+        packed &= ~(1 << set);
+      }
     }
-    const sets = key.packed & moving;
-    this.written = sets & 0xff;
-    const passMotion: PassMotion = {
-      packed:
-        sets |
-        (((key.packed >> MOTION_DASHED_SHIFT) & sets) << MOTION_DASHED_SHIFT) |
-        (((key.packed >> MOTION_SHAPES_SHIFT) & sets) << MOTION_SHAPES_SHIFT),
-      values,
-    };
+    const passMotion: PassMotion = { packed, parts: key.parts, values };
     this.draw(key.chunks, passMotion, anchor);
     return true;
   }

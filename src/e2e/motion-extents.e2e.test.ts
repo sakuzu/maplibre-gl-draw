@@ -27,10 +27,11 @@
  * frames). The picture of their frames lies within a pixel of the picture of the frames once the
  * scaling is written (`features.scale`), compared as `frame-pictures.e2e.test.ts` compares them
  * (`framePixelsApart`, copied here); the boxes of the corners of the diamonds moved lie more than
- * 2 pixels outside the boxes written there. And the frame of a row of the set whose texels are 0:
- * a level dashed line among the diamonds, whose dashes slide by more than half a dash, so that the
- * drawing moves it by the CPU and the pass does not write it, is made from its instance box, and
- * lies within a pixel of its frame once the scaling is written. With `DRAW_PICTURES_OUT` set to a
+ * 2 pixels outside the boxes written there. And the frame of a row of the set the CPU moves: a level
+ * dashed line among the diamonds, whose dashes slide by more than half a dash, so that the drawing
+ * packs it as it is drawn, has its extents from the positions its chunk holds, within a pixel of
+ * its box moved by the write, and its frame lies within a pixel of its frame once the scaling is
+ * written. With `DRAW_PICTURES_OUT` set to a
  * folder, the pictures are written there (`compare-pictures.ts`), as `extents/<name>`.
  *
  * And the rows moved across the antimeridian, at zoom 18, more than 1,024 features selected: small
@@ -891,13 +892,13 @@ describe('the frames of the rows drawn around their extents', () => {
     }
   });
 
-  it('of a row of a set written whose texels are 0 are made from its instance box', {
+  it('of a dashed row of the set the CPU moves are drawn around the positions of its chunk', {
     timeout: browserTimeout(180_000),
   }, async () => {
     const operation: TransformOperation = { kind: 'scale', ...FRAME_SCALING };
     const [center] = movedBy([diamondCenter(4.5, 4.5)], operation) as [number, number][];
-    // The dashed line scaled slides its dashes by far more than half a dash: the drawing moves it
-    // by the CPU, and the edge pass does not write it, while it writes the diamonds of the set
+    // The dashed line scaled slides its dashes by far more than half a dash: the drawing packs it
+    // as it is drawn, and the edge pass writes it where its chunk holds it
     const written = await takeFrames(center, 'written', true);
     const sketched = await takeFrames(center, 'sketch', true);
     const extents = (await page.evaluate(() => {
@@ -911,10 +912,14 @@ describe('the frames of the rows drawn around their extents', () => {
     expect(sketched.many).toBe(true);
     expect(extents?.passRuns.edge ?? 0).toBeGreaterThan(0);
     expect(extents?.rows[DIAMOND_IDS[44] as string] ?? null).not.toBeNull();
-    expect(DASHED_ID in (extents?.rows ?? {})).toBe(true);
-    expect(extents?.rows[DASHED_ID]).toBeNull();
-    // Its frame, made from the box of its corners and its middle moved, is the frame of the line
-    // written: level, so that the box of its positions moved is the same
+    const box = extents?.rows[DASHED_ID];
+    const expected = boxOf(movedBy(dashedLine(), operation));
+    expect(box).toBeTruthy();
+    const pixelLat = FRAME_PIXEL * Math.cos((center[1] * Math.PI) / 180);
+    expected.forEach((side, k) => {
+      const pixels = Math.abs((box as Box)[k] - side) / (k % 2 === 0 ? FRAME_PIXEL : pixelLat);
+      expect(pixels, `side ${k}`).toBeLessThanOrEqual(1);
+    });
     const compared = framePixelsApart(sketched.picture, written.picture);
     expect(compared.drawn).toBeGreaterThan(2_000);
     expect(compared.apart).toBe(0);

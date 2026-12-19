@@ -3,8 +3,14 @@
 
 /**
  * What the edge pass of the extents (`extent-pass.ts`) reads of the motion of the sets in the
- * drawing of the layers (`layer/table-motion.ts`): the motion of each set, the rows the program of
- * the rows moves by it, and the chunks the pass draws
+ * drawing of the layers (`layer/table-motion.ts`): the two parts of the stack of operations of each
+ * set (`stackParts`), the rows the program of the rows moves by it, and the chunks the pass draws
+ *
+ * The chunks are those that hold a row of a set the pass writes, or a row of a sketch that moves
+ * rows without a set (its rows are packed as they are drawn, and their bytes name no set: the
+ * chunks are looked up from the rows the sketch names). The rows listed are kept until the rows as
+ * placed change (`PlacedRows.revision`), so that the work is that of the rows of those sketches,
+ * when one of them changes.
  *
  * @internal
  */
@@ -16,7 +22,8 @@ import { MOTION_SETS } from '../renderers/row-motion.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { NO_ROWS_MOTION, type RowsMotion } from '../renderers/rows/rows-uniforms.js';
-import type { SetMotion } from '../sketch/drawn-shapes.js';
+import { type StackParts, stackParts } from '../sketch/drawn-inverse.js';
+import type { PlacedRows, SetMotion } from '../sketch/drawn-shapes.js';
 
 /**
  * The motion of a set the edge pass of the extents moves its rows by: its operation over the moves
@@ -43,6 +50,34 @@ export type ExtentChunkVisitor = (
   held: { readonly content: number; readonly bounds: BBox },
 ) => void;
 
+/**
+ * The stack of operations of a set split after its last scaling, and the point its motion falls
+ * back to
+ *
+ * @internal
+ */
+export interface ExtentSetParts extends StackParts {
+  readonly fallback: readonly [number, number];
+}
+
+/** The rows of the sketches without a set, by their groups, for a revision of the rows as placed */
+interface RowsWithoutSet {
+  readonly revision: number;
+  readonly rows: ReadonlyMap<RowGroup, Int32Array>;
+}
+
+/** Whether one of the rows of a list (in order) is within `[from, to)` */
+function holdsRow(rows: Int32Array, from: number, to: number): boolean {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((rows[middle] as number) < from) low = middle + 1;
+    else high = middle;
+  }
+  return low < rows.length && (rows[low] as number) < to;
+}
+
 /** The groups of rows of a layer drawn */
 interface ExtentLayer {
   readonly groups: ReadonlyMap<unknown, GroupCache>;
@@ -55,6 +90,8 @@ interface ExtentLayer {
  * @internal
  */
 export interface ExtentMotionSource {
+  /** The rows as they are placed (null for the rows as drawn, which no sketch moves) */
+  readonly placed: Pick<PlacedRows, 'revision' | 'rowsWithoutSet' | 'placeOf'> | null;
   /** What is kept of the layers drawn */
   layers(): ReadonlyMap<string, ExtentLayer>;
   /** Whether a row of a group may be framed (selected, or of a set framed in a color) */
@@ -81,26 +118,31 @@ export interface ExtentMotionSource {
  * @internal
  */
 export class ExtentMotions {
+  /** The rows of the sketches without a set as they were last listed */
+  private listed: RowsWithoutSet | null = null;
+
   constructor(private readonly source: ExtentMotionSource) {}
 
   /**
-   * The motion of a set the edge pass of the extents moves its rows by (6.6): as the drawing moves
-   * them now; null for a set without one
+   * The stack of operations of a set as the drawing moves its rows by it now, split after its last
+   * scaling (6.3); null for a set without one
    */
-  motionOf(set: number): ExtentSetMotion | null {
-    return this.source.motionOf(set);
+  partsOf(set: number): ExtentSetParts | null {
+    const motion = this.source.motionOf(set);
+    if (!motion) return null;
+    return { ...stackParts([...motion.under, motion.operation]), fallback: motion.fallback };
   }
 
   /**
-   * The sets whose rows the drawing moves (bit s for set s) as the edge pass of the extents reads
-   * them, those of them it moves for a row that keeps its shape and for a dashed or dotted row: the
-   * sets with a motion now, with what the drawing reads as the last frame decided it
+   * The sets whose rows the drawing moves with the program of the rows (bit s for set s), those of
+   * them it moves for a row that keeps its shape and for a dashed or dotted row: the sets with a
+   * motion now, with what the drawing reads as the last frame decided it
    */
   reads(): Pick<RowsMotion, 'sets' | 'shapes' | 'dashed'> {
     if (!this.source.moves()) return NO_ROWS_MOTION;
     const unread = this.source.unread();
     let sets = 0;
-    for (let set = 1; set <= MOTION_SETS; set++) if (this.motionOf(set)) sets |= 1 << set;
+    for (let set = 1; set <= MOTION_SETS; set++) if (this.source.motionOf(set)) sets |= 1 << set;
     sets &= ~unread.all;
     return { sets, shapes: sets & ~unread.shapes, dashed: sets & ~unread.dashed };
   }
@@ -110,29 +152,65 @@ export class ExtentMotions {
     return this.source.states();
   }
 
+  /** Whether a sketch moves rows without a set */
+  get withoutSet(): boolean {
+    return this.rowsWithoutSet().size > 0;
+  }
+
+  /** The rows of the sketches that move rows without a set, by their groups, each list in order */
+  private rowsWithoutSet(): ReadonlyMap<RowGroup, Int32Array> {
+    const { placed } = this.source;
+    const revision = placed?.revision ?? 0;
+    if (this.listed?.revision === revision) return this.listed.rows;
+    const lists = new Map<RowGroup, number[]>();
+    for (const refs of placed?.rowsWithoutSet() ?? []) {
+      for (const ref of refs) {
+        const place = placed?.placeOf(ref);
+        if (!place) continue;
+        const held = lists.get(place.group);
+        if (held) held.push(place.row);
+        else lists.set(place.group, [place.row]);
+      }
+    }
+    const rows = new Map<RowGroup, Int32Array>();
+    for (const [group, list] of lists) rows.set(group, Int32Array.from(list).sort());
+    this.listed = { revision, rows };
+    return rows;
+  }
+
   /**
    * Calls `fn` with the chunks the edge pass of the extents draws (6.6): the chunks of rows drawn in
-   * one draw, written to the GPU, that hold a row of one of `sets`, in view or not. The chunks of
-   * the cut before, drawn while those of the new cut are built, are left out (they may hold an older
-   * shape of their rows)
+   * one draw, written to the GPU, that hold a row of one of `sets` or of a sketch without a set, in
+   * view or not: those of the side of the frames drawn now, and those of the other side (of the
+   * frames the drape paints, or of the others) that hold their rows as they are written. The chunks
+   * of the cut before, drawn while those of the new cut are built, are left out (they may hold an
+   * older shape of their rows)
    */
   forEachChunk(sets: number, fn: ExtentChunkVisitor): void {
-    if (sets === 0) return;
+    const without = this.rowsWithoutSet();
+    if (sets === 0 && without.size === 0) return;
     const source = this.source;
     for (const [layerId, cache] of source.layers()) {
       for (const groups of [cache.groups.values(), cache.extras.values()]) {
         for (const groupCache of groups) {
-          const texture = groupCache.texture;
-          if (!texture || groupCache.drawing !== 'one-draw') continue;
+          const { group, texture, other } = groupCache;
+          if (!texture) continue;
+          const rows = without.get(group);
           let framed: boolean | undefined;
-          for (const chunk of groupCache.chunks ?? []) {
-            if (chunk.type !== 'rows') continue;
-            const gpu = chunk.batches;
-            if (!gpu?.uploaded || gpu.disposed || (source.maskOf(groupCache, chunk) & sets) === 0) {
-              continue;
+          for (const chunks of [groupCache.chunks, other?.chunks]) {
+            for (const chunk of chunks ?? []) {
+              if (chunk.type !== 'rows' || (chunks === other?.chunks && chunk.stale)) continue;
+              const gpu = chunk.batches;
+              if (!gpu?.uploaded || gpu.disposed) continue;
+              if (
+                (source.maskOf(groupCache, chunk) & sets) === 0 &&
+                !(rows && holdsRow(rows, chunk.range.from, chunk.range.to))
+              ) {
+                continue;
+              }
+              framed ??= source.mayFrame(groupCache);
+              fn(layerId, group, framed, gpu, texture, chunk);
             }
-            framed ??= source.mayFrame(groupCache);
-            fn(layerId, groupCache.group, framed, gpu, texture, chunk);
           }
         }
       }

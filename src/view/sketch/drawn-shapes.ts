@@ -77,6 +77,7 @@ import type { DocumentPlaces, LayerRun } from '../../store/document-access.js';
 import type { BoundingBox, Feature, StoreChange, TransformOperation } from '../../store/types.js';
 import { createDrawnStyles, type StyleOverlays } from './drawn-styles.js';
 import { createFrameReading, type FrameBoxesReader } from './frame-boxes.js';
+import { rowsWithoutSet } from './rows-without-set.js';
 import { SetLocks } from './set-locks.js';
 import { type CircleSpread, type RowsSpread, spreadOfRows } from './set-spread.js';
 import {
@@ -153,6 +154,8 @@ export interface PlacedRows extends DrawnRows {
   drawnOtherwise(ref: number): boolean;
   /** The set of motion of the row of a reference (as `motionOf`), with no place looked up */
   motionOfRow(ref: number): number;
+  /** The rows of each sketch that moves rows without a set of motion (`rows-without-set.ts`) */
+  rowsWithoutSet(): readonly Int32Array[];
   /** The operation of the sketch that holds a set (null for none) */
   setMotionOf(set: number): SetMotion | null;
   /**
@@ -495,9 +498,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   });
   const subscribeMoves = (listener: SketchMovesListener): (() => void) => {
     moveListeners.add(listener);
-    return () => {
-      moveListeners.delete(listener);
-    };
+    return () => moveListeners.delete(listener);
   };
   /** Changes with every change of what the sketches place: not with the operation of a set alone */
   const placedRevision = (): number => sketches.revision - moves + lockChanges;
@@ -1169,6 +1170,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         return isRowLocked(ref) ? null : transform;
       },
       drawnOtherwise,
+      rowsWithoutSet: () => rowsWithoutSet(sketches),
       documentBoxOf(group, row, out) {
         if (!reader.boxOf(group, row, out)) return false;
         if (reader.typeOf(group, row) !== 'Circle') return true;
@@ -1206,9 +1208,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       onMoves: subscribeMoves,
       onStatesWritten(listener) {
         stateListeners.add(listener);
-        return () => {
-          stateListeners.delete(listener);
-        };
+        return () => stateListeners.delete(listener);
       },
       onRowsWritten(listener) {
         const stopWrites = reader.onRowsWritten(listener);

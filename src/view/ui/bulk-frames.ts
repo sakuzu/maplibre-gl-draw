@@ -341,8 +341,8 @@ export class BulkFramesRenderer {
       if (!frames || frames.count === 0 || !frames.vao) continue;
       if (!begun) {
         if (!this.begin(view, segmentLength)) return made;
-        this.motion.begin(this.gl, rows.reader, view.offsetUniforms?.centerLngLat ?? [0, 0]);
-        this.extents.begin(this.gl, view.extents, view.offsetUniforms?.centerLngLat ?? null);
+        const center = view.offsetUniforms?.centerLngLat ?? null;
+        this.motion.begin(this.gl, rows.reader, this.extents.begin(this.gl, view.extents, center));
         begun = true;
       }
       const gl = this.gl;
@@ -871,7 +871,7 @@ void main() {
     }
 
     // A row with an extent: its box (moved with its row) widened by the margin
-    frameMotionCorners(state, a_bounds, int(a_meta.x));
+    frameMotionCorners(state, a_bounds, int(a_meta.x), a_meta.w > 3.5);
     // On the terrain and on the globe the sides are cut into segments no longer than those of
     // the surface
     if (u_segment_length > 0.0 && u_segments > 1) {

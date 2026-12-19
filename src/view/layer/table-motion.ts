@@ -288,6 +288,7 @@ export class TableMotion {
       moves: (groupCache, row) => (this.placed?.motionOf(groupCache.group, row) ?? 0) !== 0,
     });
     this.extents = new ExtentMotions({
+      placed,
       layers: () => host.layers,
       mayFrame: (groupCache) => host.rowState().mayFrame(groupCache),
       states: () => host.rowState().extentChanges,

@@ -10,8 +10,9 @@
  * vectors a motion). The program of the rows is built with the preludes maplibre hands to a
  * custom layer (Mercator and globe, taken from a map running in the page), in both variants (with
  * and without the dashes), and linked on the WebGL2 of headless Chromium; so is the program of the
- * frames of the rows (`ui/bulk-frames.ts`), which moves the frames by the same motions, in both
- * projections (it has no other variant), and so is the program of the edge pass of the extents of
+ * frames of the rows (`ui/bulk-frames.ts`), which moves the frames by the same motions and by those
+ * of the parts after of the stacks that turn (`motion-extents/after-motion.ts`: 42 more, one motion
+ * a set), in both projections (it has no other variant), and so is the program of the edge pass of the extents of
  * the rows (`motion-extents/extent-pass.ts`), which moves the positions by the same motions (it
  * takes no prelude). The active uniforms of each are
  * counted as vectors, an element of a scalar or a vector type one vector, of a matrix one vector
@@ -41,7 +42,7 @@ import {
 } from '../../motion-extents/extent-pass.js';
 import type { ShaderData } from '../../shaders/helpers.js';
 import { BULK_FRAMES_FRAGMENT_SOURCE, buildBulkFramesVertexSource } from '../../ui/bulk-frames.js';
-import { MOTION_SLOTS, ROW_MOTION_GLSL, rowMotionBankGlsl } from '../row-motion.js';
+import { MOTION_SETS, MOTION_SLOTS, ROW_MOTION_GLSL, rowMotionBankGlsl } from '../row-motion.js';
 import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
 
 /** The uniform vectors every WebGL2 gives a vertex shader */
@@ -66,6 +67,8 @@ interface UniformCount {
   vectors: number;
   /** The vectors of the active uniforms of the motions */
   motionVectors: number;
+  /** The vectors of the active uniforms of the motions of the parts after (`after-motion.ts`) */
+  afterVectors: number;
   /** MAX_VERTEX_UNIFORM_VECTORS of the browser */
   max: number;
 }
@@ -175,6 +178,7 @@ async function countOnPage(
       const linked = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
       let vectors = 0;
       let motionVectors = 0;
+      let afterVectors = 0;
       if (linked) {
         const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
         for (let i = 0; i < count; i++) {
@@ -183,12 +187,13 @@ async function countOnPage(
           const taken = info.size * (columns.get(info.type) ?? 1);
           vectors += taken;
           if (info.name.startsWith('u_motion_')) motionVectors += taken;
+          if (info.name.startsWith('u_after_')) afterVectors += taken;
         }
       }
       const log = linked
         ? ''
         : `${gl.getShaderInfoLog(vs)} ${gl.getShaderInfoLog(fs)} ${gl.getProgramInfoLog(program)}`;
-      return { name, linked, log, vectors, motionVectors, max };
+      return { name, linked, log, vectors, motionVectors, afterVectors, max };
     });
   }, programs);
 }
@@ -293,6 +298,8 @@ describe('the uniforms of the program of the rows', () => {
       expect(count.vectors, count.name).toBeLessThanOrEqual(count.max);
       // The sets read, the pass of the second origin, the sets that turn, and six vectors a motion
       expect(count.motionVectors, count.name).toBe(3 + 6 * MOTION_SLOTS);
+      // The parts after the last scaling of the sets that turn: one motion a set
+      expect(count.afterVectors, count.name).toBe(6 * MOTION_SETS);
     }
   });
 
