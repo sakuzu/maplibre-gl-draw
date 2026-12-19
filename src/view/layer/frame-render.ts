@@ -30,7 +30,12 @@ import {
   setTerrainShadeLight,
   setTerrainSurfacesFlattened,
 } from '../terrain/state.js';
-import { type BulkFrameRows, boxedByFeature } from '../ui/bulk-frames.js';
+import {
+  type BulkFrameRows,
+  type BulkFramesView,
+  boxedByFeature,
+  segmentLengthOf,
+} from '../ui/bulk-frames.js';
 import type { ManySelection } from '../ui/bulk-selection.js';
 import type { SelectionDocument } from '../ui/helper.js';
 import { selectionDragOf } from '../ui/selection-drag.js';
@@ -50,7 +55,14 @@ import type { SetBox, SetBoxes } from '../ui/set-boxes.js';
 import type { SetColors } from '../ui/set-colors.js';
 import { featureInRanges } from '../viewport.js';
 import type { DrapePlanner } from './drape-planner.js';
-import type { CopyPass, FrameState } from './frame-state.js';
+import {
+  type AggregateFeatures,
+  type FrameAggregates,
+  fewMoving,
+  manyMoving,
+  setsMoving,
+} from './frame-aggregates.js';
+import { type CopyPass, type FrameState, readsDrawnShape } from './frame-state.js';
 import {
   applyDrapeGlState,
   applySegmentDepthState,
@@ -98,6 +110,8 @@ export interface FrameRenderDeps {
   setBoxes?: SetBoxes;
   /** The extents of the rows moved the frames of the rows read (none when omitted) */
   rowExtents?: FrameExtentSource | null;
+  /** The aggregates of the rows moved as the GPU gathered them (the boxes of the CPU when omitted) */
+  aggregates?: FrameAggregates | null;
 }
 
 /** Makes the renderers draw on one copy of the world */
@@ -312,6 +326,23 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   deps.rowExtents?.noteMovedSpan(
     movedSpanOf(many?.selection.bbox ?? f.frameBoxes.wholeOf(f.selectedFeatures), boxes),
   );
+  // While a sketch moves rows of them, the boxes are drawn from the target of the aggregates, as the
+  // GPU moves the rows, and so are the frames of the rows of a few features
+  const reads = aggregateFeaturesOf(deps);
+  const segment = deps.aggregates?.gather.held
+    ? segmentLengthOf({
+        terrain: terrainContext,
+        projectionData: f.defaultProjectionData,
+        zoom: f.zoom,
+      })
+    : 0;
+  const few = many
+    ? null
+    : fewMoving(deps.aggregates, f.selectedFeatures, f.frameBoxes, reads, segment);
+  const whole =
+    many &&
+    manyMoving(deps.aggregates, many.framed, many.frames, many.selection.bbox, reads, segment);
+  const setsMoved = setsMoving(deps.aggregates, boxes, reads, segment);
   const boxStyle = boxes.length > 0 ? highlightBoxStyle(r.selectionUIRenderer.config) : null;
   let oneAtATime = sets?.oneAtATime.length ?? 0;
   const selectionLocked = !selectionDragOf(
@@ -338,18 +369,19 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // antimeridian is drawn on the copy the feature is drawn on)
   for (const copy of f.copies) {
     applyCopy(deps, copy);
+    const view: BulkFramesView = {
+      shaderData: f.shaderData,
+      projectionData: copy.projectionData,
+      offsetUniforms: copy.offsetUniforms,
+      zoom: f.zoom,
+      config: r.selectionUIRenderer.config,
+      terrain: terrainContext,
+      // The frames of the points the terrain hides fade with them on a frame the drape paints
+      ghosts: f.drapeUsable,
+      extents: deps.rowExtents,
+    };
     // Drawn before the selection, which is drawn over them
     if (sets) {
-      const view = {
-        shaderData: f.shaderData,
-        projectionData: copy.projectionData,
-        offsetUniforms: copy.offsetUniforms,
-        zoom: f.zoom,
-        config: r.selectionUIRenderer.config,
-        terrain: terrainContext,
-        ghosts: f.drapeUsable,
-        extents: deps.rowExtents,
-      };
       if (sets.gpu) {
         const { rows, groups, lit } = sets.gpu;
         r.bulkFramesRenderer.drawSets(view, rows, groups, lit, sets.colors, sets.style);
@@ -376,30 +408,16 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
       renderer.setTransform(createCoordinateTransform(map, deps.anchorProjector));
       renderer.setProjectionData(copy.projectionData);
       for (const { set, box, corners } of boxes) {
-        renderer.drawSetBox(box, set.rgb, boxStyle, f.zoom, corners);
+        renderer.drawSetBox(box, set.rgb, boxStyle, f.zoom, corners, setsMoved.get(set));
       }
     }
     if (many) {
-      r.bulkFramesRenderer.drawGroups(
-        {
-          shaderData: f.shaderData,
-          projectionData: copy.projectionData,
-          offsetUniforms: copy.offsetUniforms,
-          zoom: f.zoom,
-          config: r.selectionUIRenderer.config,
-          terrain: terrainContext,
-          // The frames of the points the terrain hides fade with them on a frame the drape paints
-          ghosts: f.drapeUsable,
-          extents: deps.rowExtents,
-        },
-        many.rows,
-        many.groups,
-        many.selection.groups,
-      );
+      r.bulkFramesRenderer.drawGroups(view, many.rows, many.groups, many.selection.groups);
       f.restoreBlendState();
       // On one copy of the world, the frame of every feature selected; on each of two, the frame
       // of the features selected in its range, with the features framed from their features
-      // drawn on it, as for a few selected
+      // drawn on it, as for a few selected. While a sketch moves rows of them, the frame of every
+      // feature selected on each
       const ranges = f.copies.length > 1 && copy.view ? [copy.view.bounds] : undefined;
       const { reader } = many.rows;
       const framed = ranges
@@ -407,17 +425,24 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
         : many.framed;
       renderManySelectionUI(
         framed,
-        ranges ? selectedInView(deps, many, ranges[0]) : many.selection,
+        ranges && !whole ? selectedInView(deps, many, ranges[0]) : many.selection,
         f.zoom,
         copy.projectionData,
         selectionUIDeps,
         store.getDragState(),
         selectionLocked,
         many.frames,
+        whole,
       );
     } else {
+      if (few?.instances) {
+        const { made, groups } = few.instances;
+        r.bulkFramesRenderer.drawListed(view, groups.rows, groups.groups, made);
+        f.restoreBlendState();
+      }
       renderSelectionUI(
-        copy.selectedFeatures,
+        // While a sketch moves rows of them, the frame of all of them is drawn on each copy
+        few ? f.selectedFeatures : copy.selectedFeatures,
         f.zoom,
         copy.projectionData,
         selectionUIDeps,
@@ -425,6 +450,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
         store.getVertexSelection(),
         selectionLocked,
         f.frameBoxes,
+        few,
       );
     }
     // The handles of the extensions that belong to no feature, while they can be grabbed
@@ -503,6 +529,17 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // The entry point of the quads lasts only for this frame (it is always removed so that it is
   // not read from outside the rendering)
   if (f.quadDrapeFrame) setQuadDrapeFrame(terrainContext, null);
+}
+
+/** How the features of an aggregate framed one at a time are read in a frame */
+function aggregateFeaturesOf(deps: FrameRenderDeps): AggregateFeatures {
+  const { store, drawn, selectionScope } = deps;
+  const { extensions } = selectionScope;
+  return {
+    featureOf: (id) => drawn.over(store.getFeature(id)),
+    frameBoxes: (features) => drawn.frameBoxes(features, extensions),
+    framesFromFeature: (type) => readsDrawnShape(type, extensions),
+  };
 }
 
 /**

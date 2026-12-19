@@ -81,6 +81,7 @@ import type { SelectionScope } from '../ui/selection-scope.js';
 import { SetBoxes } from '../ui/set-boxes.js';
 import { DisplayListCache } from './display-list.js';
 import { DrapePlanner, isOpacityOnlyLayersChange } from './drape-planner.js';
+import type { FrameAggregates } from './frame-aggregates.js';
 import {
   type FrameRenderDeps,
   readDrawnGroups,
@@ -873,15 +874,21 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
    * @param before - The frames ago the layers were drawn last (1 from the start of a frame)
    */
   function gatherPlan(make: boolean, before: number): GatherPlan | null {
-    const { tableRetained, renderers, gathers } = engine;
-    if (!tableRetained || !renderers || !gathers) return null;
+    const input = gatherInput(before);
+    return (input && engine.gathers?.plan(input, make)) ?? null;
+  }
+
+  /** What the aggregates are read from now (null without the drawing of the rows) */
+  function gatherInput(before: number): GatherInput | null {
+    const { tableRetained, renderers } = engine;
+    if (!tableRetained || !renderers) return null;
     const deps = {
       tableRetained,
       customRenderers,
       featureCompanions,
       selectionScope: renderScope.selection,
     };
-    const input: GatherInput = {
+    return {
       motion: tableRetained.motion.extents,
       store: store as DocumentAccess as SelectionDocument,
       drawn,
@@ -895,7 +902,21 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
         extensions,
       },
     };
-    return gathers.plan(input, make);
+  }
+
+  /** The aggregates as they were gathered for the frame (null without the passes) */
+  function frameAggregates(): FrameAggregates | null {
+    const { tableRetained, rowExtents, gathers } = engine;
+    if (!tableRetained || !rowExtents || !gathers) return null;
+    return {
+      gathers,
+      gather: rowExtents.gather,
+      motions: tableRetained.motion.extents,
+      few: () => {
+        const input = gatherInput(0);
+        return input && gathers.fewNow(input);
+      },
+    };
   }
 
   /**
@@ -961,6 +982,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       highlights,
       setBoxes: setBoxes ?? undefined,
       rowExtents: engine.rowExtents,
+      aggregates: frameAggregates(),
     };
     renderSegment(renderDeps, frame, index);
     frame.lastIndex = index;

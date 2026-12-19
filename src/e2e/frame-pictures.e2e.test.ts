@@ -3,25 +3,25 @@
 
 /**
  * The pictures of the frames of a selection a sketch turns, drawn by the program of the frames
- * from the set of motion of the sketch (the fast path, more than 1,024 features selected) and
- * drawn from the corners of the box of each feature moved on the CPU (1,024 features or fewer)
+ * from the set of motion of the sketch, around the extents the GPU writes of the rows moved: from
+ * the instances of the groups of the rows (more than 1,024 features selected), and from those
+ * listed for the features selected (1,024 features or fewer)
  *
- * The scene is a grid of 1,000 small squares on the flat map that the sketch of an extension
- * turns by 20 degrees about the middle of the grid, and points far out of the view that are
- * selected with them so that the box of all of them and its handles lie out of the view. The
- * squares are selected with 2 of the far points (1,002 features, the frames drawn on the CPU) and
- * with 25 of them (1,025 features, the frames drawn by the program of the frames). The frames of
- * the squares lie within a pixel of each other in the two pictures: every pixel of the color of
- * the frames in either has one at most 1 pixel away in the other. Both lean: the picture of 1,025
- * drawn when five extensions took the sets 3 to 7 first and the turn takes none (the frames are
- * then the level boxes around the corners moved) differs from them.
+ * The scene is a grid of 1,000 small squares on the flat map that the sketch of an extension turns
+ * by 20 degrees about the middle of the grid, and points far out of the view that are selected with
+ * them so that the box of all of them and its handles lie out of the view. The squares are selected
+ * with 2 of the far points (1,002 features, their instances listed) and with 25 of them (1,025
+ * features, the instances of their groups). The frames of the squares lie within a pixel of each
+ * other in the two pictures: every pixel of the color of the frames in either has one at most 1
+ * pixel away in the other. Both lean: the picture of 1,025 drawn when five extensions took the sets
+ * 3 to 7 first and the turn takes none (the frames are then the level boxes around the corners
+ * moved) differs from them.
  *
- * A scaling along the east alone about a center far to the west does not turn the features, but
- * the axes of the center lean against the meridians where the squares lie: their corners moved
- * make a quad whose top and bottom slant by about 2 pixels at the zoom of the second scene. The
- * frames of a selection scaled so are the level boxes around the corners moved, drawn by the
- * program of the frames and on the CPU alike, and lie within a pixel of the frames of the squares
- * once the scaling is written (`features.scale`), whose boxes are level.
+ * A scaling along the east alone about a center far to the west does not turn the features, but the
+ * axes of the center lean against the meridians where the squares lie: their corners moved make a
+ * quad whose top and bottom slant by about 2 pixels at the zoom of the second scene. The frames of
+ * a selection scaled so are level boxes, of 1,002 features and of 1,025, and lie within a pixel of
+ * the frames of the squares once the scaling is written (`features.scale`), whose boxes are level.
  *
  * With `DRAW_PICTURES_OUT` set to a folder, the pictures are written there
  * (`compare-pictures.ts`), as `frames/<name>`.

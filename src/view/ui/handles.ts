@@ -18,6 +18,7 @@ import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import { getCircleRadius, getRadiusHandleAngle } from '../../shared/utils/property.js';
 import { hasVertexRef, isSameVertexRef } from '../../shared/utils/vertex-ref.js';
 import type { Coordinate, Feature, VertexRef } from '../../store/types.js';
+import { boxSizesOf, type MovingBox, ROTATE_HANDLE } from '../motion-extents/aggregate-box.js';
 import type {
   PointInstanceDataFull,
   PointInstanceRenderer,
@@ -466,11 +467,14 @@ export class SelectionHandlesRenderer {
    * @param zoom Zoom level
    * @param getAdditionalHandles Callback that computes the additional handles (it receives
    *   the bbox after the margin is applied)
+   * @param moving The box as the GPU moves it, while a sketch moves rows selected: the four corner
+   *   handles are put on its corners by the shader
    */
   drawResizeHandles(
     bbox: BoundingBoxCoords,
     zoom: number,
     getAdditionalHandles?: (marginedBbox: BoundingBoxCoords) => HandleInfo[],
+    moving?: MovingBox | null,
   ): void {
     // Compute the bbox with the margin applied
     let marginedBbox = bbox;
@@ -490,17 +494,26 @@ export class SelectionHandlesRenderer {
     // projection) uses the same elevation, so the drawn position and the grabbable position
     // match structurally. Putting them all at a single height to match the selection box
     // would shift only the rendering and make them ungrabbable
-    for (const handle of handles) {
-      this.pointRenderer.draw(handle.position, this.config.resizeHandle.point, zoom);
-    }
+    const style = this.config.resizeHandle.point;
+    const sizes = boxSizesOf(zoom, this.config.boundingBox.margin);
+    handles.forEach((handle, i) => {
+      // The four corners come first, in the order of the corners of the box
+      if (moving && i < 4 && this.pointRenderer.drawHandle(moving.box, i, sizes, style, zoom)) {
+        return;
+      }
+      this.pointRenderer.draw(handle.position, style, zoom);
+    });
   }
 
   /**
    * Draws the rotate handle
    * Draws it at a position offset upward from the midpoint of the top edge of the bbox
    * after the margin is applied
+   *
+   * @param moving The box as the GPU moves it, while a sketch moves rows selected: the handle and
+   *   its connector line are put on its top edge by the shader
    */
-  drawRotateHandle(bbox: BoundingBoxCoords, zoom: number): void {
+  drawRotateHandle(bbox: BoundingBoxCoords, zoom: number, moving?: MovingBox | null): void {
     // Compute the bbox with the margin applied
     let marginedBbox = bbox;
     if (this.transform) {
@@ -511,13 +524,30 @@ export class SelectionHandlesRenderer {
       };
     }
 
-    const handle = computeRotateHandle(marginedBbox, this.config.rotateHandle.distance, zoom);
+    const { connector, distance, point } = this.config.rotateHandle;
+    if (moving) {
+      const { box, segmentLength } = moving;
+      const sizes = boxSizesOf(zoom, this.config.boundingBox.margin, distance);
+      // As long on the map plane as a degree of longitude is at the latitude of the box
+      const latitude = Math.min(85, Math.abs(bbox.center[1]));
+      const longest = sizes.handleDegrees / 360 / Math.cos((latitude * Math.PI) / 180);
+      const stem = { path: 'stem', sizes, segmentLength, longest } as const;
+      const projection = this.projectionData ?? undefined;
+      if (
+        this.strokeRenderer.drawBox(box, stem, connector, zoom, projection) &&
+        this.pointRenderer.drawHandle(box, ROTATE_HANDLE, sizes, point, zoom)
+      ) {
+        return;
+      }
+    }
+
+    const handle = computeRotateHandle(marginedBbox, distance, zoom);
 
     // Draw the connector line (from the midpoint of the top edge after the margin is applied)
     const topCenter = mercatorMidpoint(marginedBbox.topLeft, marginedBbox.topRight);
     this.strokeRenderer.draw(
       [topCenter, handle.position],
-      this.config.rotateHandle.connector,
+      connector,
       // The connector line follows the ground as well (same elevation source as the box
       // and the handles)
       { widthUnit: 'pixels', closed: false, followTerrain: true },
@@ -527,7 +557,7 @@ export class SelectionHandlesRenderer {
 
     // Draw the handle (put on the ground elevation of each point so that it matches the
     // grabbable position)
-    this.pointRenderer.draw(handle.position, this.config.rotateHandle.point, zoom);
+    this.pointRenderer.draw(handle.position, point, zoom);
   }
 
   /**
@@ -772,14 +802,17 @@ export class SelectionHandlesRenderer {
       getAdditionalResizeHandles?: (marginedBbox: BoundingBoxCoords) => HandleInfo[];
       /** The display set thinned by screen density (when omitted, all handles) */
       visibleSet?: VisibleHandleSet | null;
+      /** The box as the GPU moves it, while a sketch moves the row of the feature */
+      moving?: MovingBox | null;
     },
     zoom: number,
   ): void {
+    const { moving } = options;
     if (options.showResize) {
-      this.drawResizeHandles(bbox, zoom, options.getAdditionalResizeHandles);
+      this.drawResizeHandles(bbox, zoom, options.getAdditionalResizeHandles, moving);
     }
     if (options.showRotate) {
-      this.drawRotateHandle(bbox, zoom);
+      this.drawRotateHandle(bbox, zoom, moving);
     }
     if (options.showVertex) {
       this.drawVertexHandles(feature, zoom, {
@@ -842,11 +875,13 @@ export class SelectionHandlesRenderer {
       showRadiusHandle: boolean;
       showCenterMarker: boolean;
       showRadiusLine: boolean;
+      /** The box as the GPU moves it, while a sketch moves the row of the circle */
+      moving?: MovingBox | null;
     },
     zoom: number,
   ): void {
     if (options.showResize) {
-      this.drawResizeHandles(bbox, zoom);
+      this.drawResizeHandles(bbox, zoom, undefined, options.moving);
     }
     // Draw the radius line first (so that it goes under the handles)
     if (options.showRadiusLine) {

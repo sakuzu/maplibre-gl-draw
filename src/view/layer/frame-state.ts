@@ -453,7 +453,9 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   const extensions = r.selectionUIRenderer.extensions;
   const frameBoxes = input.drawn.frameBoxes(held, extensions);
   const selectedFeatures = held.map((feature) =>
-    held.length > 1 && frameBoxes.movedAlone(feature.id) && !readsDrawnShape(feature, extensions)
+    held.length > 1 &&
+    frameBoxes.movedAlone(feature.id) &&
+    !readsDrawnShape(feature.type, extensions)
       ? feature
       : input.drawn.over(feature),
   );
@@ -710,14 +712,16 @@ function buildQuadDrapeFrame(
 }
 
 /**
- * Whether the frame of a feature of several selected reads its shape as drawn, and not its box
- * alone: a point of a type that gives the outline or the extent of its frame (read from the
+ * Whether the frame of a feature of a type, of several selected, reads its shape as drawn, and not
+ * its box alone: a point of a type that gives the outline or the extent of its frame (read from the
  * feature, turned and sized as it is drawn)
+ *
+ * @internal
  */
-function readsDrawnShape(feature: Feature, extensions: SelectionExtensionRegistry): boolean {
+export function readsDrawnShape(type: string, extensions: SelectionExtensionRegistry): boolean {
   return (
-    extensions.getPointFrameOutlineProvider(feature.type) !== undefined ||
-    extensions.getPointFrameExtentProvider(feature.type) !== undefined
+    extensions.getPointFrameOutlineProvider(type) !== undefined ||
+    extensions.getPointFrameExtentProvider(type) !== undefined
   );
 }
 

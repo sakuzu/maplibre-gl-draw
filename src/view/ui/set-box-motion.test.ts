@@ -8,12 +8,17 @@
  * the rows that do not move. A set whose rows all move by one set of motion is drawn as the quad
  * of the corners of its box moved; `HighlightsCollection.getBox` gives the box around it. A change
  * of the operation alone reads no box of a set again.
+ *
+ * While rows of a set move, its box is drawn on the GPU from the extents of its rows, so it is read
+ * here as the CPU reads it (`getBox`), with the motion the drawing is given to lean it by (the part
+ * after of the stack of its set); what is drawn is compared end to end (`motion-boxes.e2e.test.ts`).
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SketchEdit } from '../../index.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import { movedPositions } from '../sketch/drawn-inverse.js';
 import { movedCorners } from './bulk-frames-motion.js';
 import { SelectionUIRenderer } from './selection-ui/renderer.js';
 
@@ -73,15 +78,29 @@ function expectBox(actual: readonly number[] | null | undefined, expected: reado
   for (let i = 0; i < 4; i++) expect(actual?.[i]).toBeCloseTo(expected[i], 9);
 }
 
-/** The boxes of the sets drawn by the frame `render` draws */
-function boxesDrawn(render: () => void) {
+/**
+ * The boxes of the only set framed in a color that the next frame draws: the box the CPU reads
+ * (`getBox`), and for a box that leans, the corners of the box of its rows in the document (`held`)
+ * moved by the motion the drawing is given to lean it by (null for a level box)
+ */
+function boxesDrawn(instance: Instance, held: Box) {
   const spy = vi.spyOn(SelectionUIRenderer.prototype, 'drawSetBox');
   spy.mockClear();
-  render();
-  const drawn = spy.mock.calls.map(([box, , , , corners]) => ({
-    box,
-    corners: corners ? Array.from(corners) : null,
-  }));
+  instance.map.render();
+  const drawn = spy.mock.calls.map(([, , , , , moving]) => {
+    const { tilt, after } = moving?.box ?? { tilt: 0, after: [] };
+    const [west, south, east, north] = held;
+    let corners: Float64Array = Float64Array.of(
+      ...[west, north, east, north],
+      ...[east, south, west, south],
+    );
+    for (const operation of after) corners = movedPositions(operation, corners, false);
+    return {
+      box: instance.draw.highlights.getBox('a'),
+      corners: tilt === 0 ? null : Array.from(corners),
+      moving: moving != null,
+    };
+  });
   spy.mockRestore();
   return drawn;
 }
@@ -118,13 +137,14 @@ describe('the box of a set while a drag of the select mode moves some of its fea
       for (const k of [1, 2, 3]) {
         const to: [number, number] = [at[0] + k * 0.4, at[1] + k * 0.1];
         drag.move(to);
-        const drawn = boxesDrawn(() => instance.map.render());
         const held = boxOfPoints(moving.map((id) => heldAt(instance, id)));
+        const drawn = boxesDrawn(instance, held);
         const corners = cornersOf(movedCorners(operationOfSet(instance, 1), ...held));
         const others = boxOfPoints(staying.map((id) => heldAt(instance, id)));
         const expected = boxOfPoints([...corners, [others[0], others[1]], [others[2], others[3]]]);
         expectBox(draw.highlights.getBox('a'), expected);
         expect(drawn).toHaveLength(1);
+        expect(drawn[0].moving).toBe(true);
         expectBox(drawn[0].box, expected);
         // Rows that move and rows that do not: a box, not a quad
         expect(drawn[0].corners).toBeNull();
@@ -160,7 +180,7 @@ describe('the box of a set whose features all move by one set of motion', () => 
     for (const degrees of [10, 30]) {
       engine.sketches.put({ id: sketch, edit: turnOf(members, degrees) });
       expect(engine.sketches.motionSets.holderOf(1)).toBe(sketch);
-      const drawn = boxesDrawn(() => instance.map.render());
+      const drawn = boxesDrawn(instance, held);
       const corners = movedCorners(operationOfSet(instance, 1), ...held);
       const quad = cornersOf(corners);
       expect(drawn).toHaveLength(1);
@@ -175,7 +195,8 @@ describe('the box of a set whose features all move by one set of motion', () => 
     }
     engine.sketches.remove(sketch);
     settle(instance);
-    const drawn = boxesDrawn(() => instance.map.render());
+    const drawn = boxesDrawn(instance, held);
+    expect(drawn[0].moving).toBe(false);
     expect(drawn[0].corners).toBeNull();
     expectBox(draw.highlights.getBox('a'), held);
   });

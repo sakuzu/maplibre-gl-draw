@@ -25,8 +25,8 @@ import {
   AGGREGATE_BOX_GLSL,
   AGGREGATE_BOX_PATH_GLSL,
   type AggregateBox,
-  type AggregateBoxSizes,
   AggregateBoxUniforms,
+  type BoxPath,
 } from '../motion-extents/aggregate-box.js';
 import type { OffsetUniforms, ShaderData } from '../shaders/helpers.js';
 import {
@@ -61,24 +61,6 @@ const UI_DENSIFY_MAX_POINTS = 4096;
 
 /** The most segments a side of the box of an aggregate is cut into (as many points as a path) */
 const MAX_BOX_SEGMENTS = UI_DENSIFY_MAX_POINTS / 4;
-
-/**
- * The path drawn of the box of an aggregate, and the surface it lies on
- *
- * @internal
- */
-export interface BoxPath {
-  /** The box, or the line from the middle of its top side to the rotate handle */
-  readonly path: 'box' | 'stem';
-  readonly sizes: AggregateBoxSizes;
-  /** The longest segment of a side, in Mercator units (0 on a flat map) */
-  readonly segmentLength: number;
-  /**
-   * The length of its longest side as the CPU estimates it, in Mercator units: the segments drawn
-   * hold a side twice as long, a longer one is cut into longer segments
-   */
-  readonly longest: number;
-}
 
 // The style types are defined in shared/ so that the configuration in shared/config can use them
 export type { Color, LineStyle, StrokeStyle } from '../../shared/types/style.js';

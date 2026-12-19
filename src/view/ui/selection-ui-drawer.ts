@@ -25,6 +25,7 @@ import type {
   VertexRef,
   VertexSelection,
 } from '../../store/types.js';
+import type { MovingBox, MovingSelection } from '../motion-extents/aggregate-box.js';
 import type { PointInstanceRenderer } from '../renderers/point/point-instance.js';
 import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import type { AuxiliaryHandleContext } from './auxiliary-handles.js';
@@ -84,6 +85,12 @@ export function renderSelectionUI(
    * document holds them in, moved (those of the features given when omitted)
    */
   frames?: FrameBoxes,
+  /**
+   * What the GPU draws of them while a sketch moves their rows: the box of all of them and its
+   * handles are drawn from the target of the aggregates, and the frames of those framed from their
+   * rows are drawn elsewhere (`BulkFramesRenderer.drawListed`)
+   */
+  moving: MovingSelection | null = null,
 ): void {
   const { selectionUIRenderer, selectionHandlesRenderer, pointInstanceRenderer, map, scope } = deps;
 
@@ -105,7 +112,7 @@ export function renderSelectionUI(
   selectionHandlesRenderer.setTransform(coordinateTransform);
   selectionHandlesRenderer.setProjectionData(projectionData);
 
-  selectionUIRenderer.draw(selectedFeatures, zoom, frames);
+  selectionUIRenderer.draw(selectedFeatures, zoom, frames, moving);
 
   // When it is locked, only the selection box is shown and the manipulation handles
   // (resize/rotate/vertex) are not drawn. This shows visually that it can be selected but
@@ -145,6 +152,7 @@ export function renderSelectionUI(
       deps.givesGeometry?.(selectedFeatures[0].id) === true,
       frames,
       turned,
+      moving?.whole ?? null,
     );
     // The handles of the extensions, shown as the other handles are (hidden while another
     // operation runs)
@@ -167,6 +175,7 @@ export function renderSelectionUI(
       scope,
       frames,
       turned,
+      moving?.whole ?? null,
     );
   }
 }
@@ -183,6 +192,8 @@ export function renderSelectionUI(
  * @param isLocked Whether the selection cannot be edited: no handle is drawn then
  * @param frames The boxes of the frames of the features framed from their features (moved while a
  *   `transform` sketch moves them; those of the features given when omitted)
+ * @param moving The box of all of them as the GPU moves it, while a sketch moves rows selected: the
+ *   frame of all of them and its handles are drawn from the target of the aggregates
  */
 export function renderManySelectionUI(
   framed: readonly Feature[],
@@ -193,6 +204,7 @@ export function renderManySelectionUI(
   dragState: DragState | null,
   isLocked: boolean,
   frames?: FrameBoxes,
+  moving: MovingBox | null = null,
 ): void {
   const { selectionUIRenderer, selectionHandlesRenderer, pointInstanceRenderer, map } = deps;
   if (!selectionUIRenderer || !selectionHandlesRenderer || !many.bbox) return;
@@ -202,12 +214,12 @@ export function renderManySelectionUI(
   selectionUIRenderer.setProjectionData(projectionData);
   selectionHandlesRenderer.setTransform(coordinateTransform);
   selectionHandlesRenderer.setProjectionData(projectionData);
-  selectionUIRenderer.drawMany(framed, many.bbox, zoom, frames);
+  selectionUIRenderer.drawMany(framed, many.bbox, zoom, frames, moving);
   if (isLocked || !many.hasArea) return;
   const operation = dragState?.operation ?? null;
   // The box of all of them leans only while a sketch of a set turns them, until it is written
   const turned = !isLevelBox(many.bbox);
-  drawMultiSelectionHandles(many.bbox, zoom, selectionHandlesRenderer, operation, turned);
+  drawMultiSelectionHandles(many.bbox, zoom, selectionHandlesRenderer, operation, turned, moving);
 }
 
 /**
@@ -405,6 +417,7 @@ function renderSingleSelectionHandles(
   noVertices: boolean,
   frames: FrameBoxes | undefined,
   turned: boolean,
+  moving: MovingBox | null,
 ): void {
   // Zero area (a single-coordinate feature) has no resize or rotate handles.
   // But a vertex-editable type (such as a MultiPoint with a single point) still gets its
@@ -440,7 +453,15 @@ function renderSingleSelectionHandles(
 
   // The special handle rendering for Circle
   if (feature.type === 'Circle') {
-    renderCircleHandles(feature, singleBbox, zoom, selectionHandlesRenderer, operation, turned);
+    renderCircleHandles(
+      feature,
+      singleBbox,
+      zoom,
+      selectionHandlesRenderer,
+      operation,
+      turned,
+      moving,
+    );
   } else {
     renderNonCircleHandles(
       feature,
@@ -454,6 +475,7 @@ function renderSingleSelectionHandles(
       scope,
       noVertices,
       turned,
+      moving,
     );
   }
 }
@@ -468,6 +490,7 @@ function renderCircleHandles(
   selectionHandlesRenderer: SelectionHandlesRenderer,
   operation: DragState['operation'] | null,
   turned: boolean,
+  moving: MovingBox | null,
 ): void {
   let showResize = !turned;
   let showRadiusHandle = true;
@@ -498,6 +521,7 @@ function renderCircleHandles(
       showRadiusHandle,
       showCenterMarker,
       showRadiusLine,
+      moving,
     },
     zoom,
   );
@@ -523,6 +547,7 @@ function renderNonCircleHandles(
   scope: SelectionScope,
   noVertices: boolean,
   turned: boolean,
+  moving: MovingBox | null,
 ): void {
   // The rules for showing handles in a single selection
   // (LineString, Polygon, the Multi kinds, Image, Freehand, custom features)
@@ -590,6 +615,7 @@ function renderNonCircleHandles(
       selectedVertices: selectedVertexRefs,
       getAdditionalResizeHandles,
       visibleSet,
+      moving,
     },
     zoom,
   );
@@ -608,6 +634,7 @@ function renderMultiSelectionHandles(
   scope: SelectionScope,
   frames: FrameBoxes | undefined,
   turned: boolean,
+  moving: MovingBox | null,
 ): void {
   const hasNonPoint = selectedFeatures.some((f) => {
     const bbox = frames ? frames.boxOf(f) : computeBoundingBox(f, scope.extensions);
@@ -616,7 +643,7 @@ function renderMultiSelectionHandles(
   if (!hasNonPoint) {
     return;
   }
-  drawMultiSelectionHandles(bbox, zoom, selectionHandlesRenderer, operation, turned);
+  drawMultiSelectionHandles(bbox, zoom, selectionHandlesRenderer, operation, turned, moving);
 }
 
 /**
@@ -630,6 +657,7 @@ function drawMultiSelectionHandles(
   selectionHandlesRenderer: SelectionHandlesRenderer,
   operation: DragState['operation'] | null,
   turned: boolean,
+  moving: MovingBox | null,
 ): void {
   let showResize = !turned;
   let showRotate = true;
@@ -647,9 +675,9 @@ function drawMultiSelectionHandles(
   }
 
   if (showResize) {
-    selectionHandlesRenderer.drawResizeHandles(bbox, zoom);
+    selectionHandlesRenderer.drawResizeHandles(bbox, zoom, undefined, moving);
   }
   if (showRotate) {
-    selectionHandlesRenderer.drawRotateHandle(bbox, zoom);
+    selectionHandlesRenderer.drawRotateHandle(bbox, zoom, moving);
   }
 }

@@ -24,6 +24,12 @@ import {
 } from '../../../shared/math/index.js';
 import type { StrokeStyle } from '../../../shared/types/style.js';
 import type { Coordinate, Feature } from '../../../store/types.js';
+import {
+  boxSizesOf,
+  longestSideOf,
+  type MovingBox,
+  type MovingSelection,
+} from '../../motion-extents/aggregate-box.js';
 import type { AnchoredOutlineRenderer } from '../../renderers/anchored-outline.js';
 import type { StrokeRenderer } from '../../renderers/stroke.js';
 import type { FrameBoxes } from '../../sketch/frame-boxes.js';
@@ -115,9 +121,15 @@ export class SelectionUIRenderer {
 
   /**
    * Draw the UI of the selected features, from the boxes of their frames in this frame (those of
-   * the features given when omitted)
+   * the features given when omitted); while a sketch moves rows of them (`moving`), the box of all
+   * of them from the target of the aggregates, and no frame of those framed from their rows
    */
-  draw(features: Feature[], zoom: number, frames: FrameBoxes = this.#ownBoxes()): void {
+  draw(
+    features: Feature[],
+    zoom: number,
+    frames: FrameBoxes = this.#ownBoxes(),
+    moving: MovingSelection | null = null,
+  ): void {
     if (features.length === 0) return;
 
     // A single selection
@@ -125,16 +137,20 @@ export class SelectionUIRenderer {
       const feature = features[0];
       const bbox = frames.boxOf(feature);
       if (bbox && hasZeroArea(bbox)) {
+        if (moving?.framed.has(feature.id)) return;
         this.#drawPointBoundingBox(feature, bbox.center, zoom);
       } else {
-        this.#drawBoundingBoxWithMargin(frames.wholeOf(features), zoom);
+        this.#drawBoundingBoxWithMargin(frames.wholeOf(features), zoom, moving?.whole);
       }
       return;
     }
 
     // A multi-selection: the individual bboxes + the combined bbox
-    for (const feature of features) this.#drawMemberBoundingBox(feature, zoom, frames);
-    this.#drawBoundingBoxWithMargin(frames.wholeOf(features), zoom);
+    for (const feature of features) {
+      if (moving?.framed.has(feature.id)) continue;
+      this.#drawMemberBoundingBox(feature, zoom, frames);
+    }
+    this.#drawBoundingBoxWithMargin(frames.wholeOf(features), zoom, moving?.whole);
   }
 
   /**
@@ -143,16 +159,18 @@ export class SelectionUIRenderer {
    * the frame of every feature selected, from the box of all of them (`bbox`, as
    * computeCombinedBoundingBox gives it, its corners moved while a sketch moves them; no such
    * frame when it is null). The features given are framed from the boxes of their frames in this
-   * frame (those of the features when omitted), as for several.
+   * frame (those of the features when omitted), as for several. While a sketch moves rows of them
+   * (`moving`), the frame of all of them is drawn from the target of the aggregates.
    */
   drawMany(
     features: readonly Feature[],
     bbox: BoundingBoxCoords | null,
     zoom: number,
     frames: FrameBoxes = this.#ownBoxes(),
+    moving: MovingBox | null = null,
   ): void {
     for (const feature of features) this.#drawMemberBoundingBox(feature, zoom, frames);
-    if (bbox) this.#strokeBoundingBox(this.#applyMargin(bbox, zoom), zoom);
+    this.#drawBoundingBoxWithMargin(bbox, zoom, moving);
   }
 
   /**
@@ -188,7 +206,8 @@ export class SelectionUIRenderer {
    * Draw the box of a set framed in a color: a box `[west, south, east, north]` with the margin
    * given (CSS px), in the color given, with the width and the dashes given, and no handle; or, with
    * `corners` (top left, top right, bottom right, bottom left, one pair after the other), the quad
-   * of those corners in its place
+   * of those corners in its place. While a sketch moves rows of the set (`moving`), the box is
+   * drawn from the target of the aggregates
    */
   drawSetBox(
     box: readonly [number, number, number, number],
@@ -196,6 +215,7 @@ export class SelectionUIRenderer {
     style: { readonly width: number; readonly margin: number; readonly dash: readonly number[] },
     zoom: number,
     corners?: ArrayLike<number> | null,
+    moving?: MovingBox | null,
   ): void {
     const [west, south, east, north] = box;
     const at = corners ?? [west, north, east, north, east, south, west, south];
@@ -213,6 +233,7 @@ export class SelectionUIRenderer {
       lineStyle: 'dashed',
       dashArray: [...style.dash],
     };
+    if (moving && this.#strokeMoving(moving, bbox, zoom, style.margin, stroke)) return;
     this.#strokeBoundingBox(this.#applyMargin(bbox, zoom, style.margin), zoom, stroke);
   }
 
@@ -242,11 +263,42 @@ export class SelectionUIRenderer {
    * The combined frame is the box the resize and rotate handles are placed on
    * (computeCombinedBoundingBox, where a point counts by its coordinate, with the same margin as
    * the handles), so its corners are the corner handles on every map. It is drawn on the map like
-   * any frame with an area, so the far side of the globe clips it as it clips the features.
+   * any frame with an area, so the far side of the globe clips it as it clips the features. While a
+   * sketch moves rows selected, it is the box of the aggregate (`moving`), as its handles are.
    */
-  #drawBoundingBoxWithMargin(bbox: BoundingBoxCoords | null, zoom: number): void {
+  #drawBoundingBoxWithMargin(
+    bbox: BoundingBoxCoords | null,
+    zoom: number,
+    moving?: MovingBox | null,
+  ): void {
     if (!bbox) return;
+    const { margin, stroke } = this.#config.boundingBox;
+    if (moving && this.#strokeMoving(moving, bbox, zoom, margin, stroke)) return;
     this.#strokeBoundingBox(this.#applyMargin(bbox, zoom), zoom);
+  }
+
+  /**
+   * Stroke the box of an aggregate read from the target of the aggregates (`StrokeRenderer.drawBox`),
+   * widened by a margin (CSS px)
+   *
+   * @param estimate The box as the CPU estimates it
+   * @returns Whether it is drawn (the estimate is drawn when it is not)
+   */
+  #strokeMoving(
+    { box, segmentLength }: MovingBox,
+    estimate: BoundingBoxCoords,
+    zoom: number,
+    margin: number,
+    stroke: StrokeStyle,
+  ): boolean {
+    const sizes = boxSizesOf(zoom, margin);
+    return this.#strokeRenderer.drawBox(
+      box,
+      { path: 'box', sizes, segmentLength, longest: longestSideOf(estimate, sizes) },
+      stroke,
+      zoom,
+      this.#projectionData ?? undefined,
+    );
   }
 
   /**

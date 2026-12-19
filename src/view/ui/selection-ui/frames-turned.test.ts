@@ -16,17 +16,26 @@
  * outline leans as much as it did while the drag turned it. The drag reads its angle from the
  * pointer on the plane of the map and turns the features on the ellipsoid, so the rotate handle
  * stays near the pointer, within the reach of its hit, rather than under it.
+ *
+ * While the drag moves the features, the box of all of them and the frames of their rows are drawn
+ * on the GPU: the box is read here as the CPU reads it for the hits, with the motion the drawing is
+ * given to lean it by (the part after of the stack), and the frames from the instances of the rows
+ * the program of the frames draws, moved by that motion. What is drawn is compared end to end
+ * (`frame-pictures.e2e.test.ts`, `motion-boxes.e2e.test.ts`).
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Feature } from '../../../index.js';
+import { selectedFeaturesAsDrawn, selectionFrameBoxes } from '../../../modes/select/hit-helpers.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../../shared/config/selection.js';
 import { applyMarginToBoundingBox, createCoordinateTransform } from '../../../shared/math/index.js';
 import type { TransformOperation } from '../../../shared/types/model.js';
 import { createCountedInstance, createSyntheticDrag } from '../../../test-utils.js';
 import { movedPositions } from '../../sketch/drawn-inverse.js';
-import { computeRotateHandle, SelectionHandlesRenderer } from '../handles.js';
-import { computeCombinedBoundingBox } from './bounding-box.js';
+import { BulkFramesRenderer } from '../bulk-frames.js';
+import { FLOATS_PER_ROW } from '../bulk-frames-instances.js';
+import { computeRotateHandle } from '../handles.js';
+import { computeBoundingBox, computeCombinedBoundingBox } from './bounding-box.js';
 import { SelectionUIRenderer } from './renderer.js';
 import type { BoundingBoxCoords } from './types.js';
 
@@ -112,36 +121,67 @@ function level(box: BoundingBoxCoords): boolean {
 interface Drawn {
   /** The box of the frame of each feature of a few selected, by ID */
   frames: Map<string, BoundingBoxCoords>;
-  /** The box of all of them, which the rotate handle is put on (null when it is not drawn) */
+  /** The box of all of them as the CPU reads it, which the rotate handle is put on */
   whole: BoundingBoxCoords | null;
+  /** The motion the drawing leans the box of all of them by (empty for a level one) */
+  after: readonly TransformOperation[];
+}
+
+/** A quad moved by operations, its corners and its center */
+function movedBox(box: BoundingBoxCoords, after: readonly TransformOperation[]): BoundingBoxCoords {
+  let at = cornersOf(box);
+  for (const operation of after) at = moved(operation, at);
+  const [topLeft, topRight, bottomRight, bottomLeft, center] = at as [
+    Point,
+    Point,
+    Point,
+    Point,
+    Point,
+  ];
+  return { topLeft, topRight, bottomRight, bottomLeft, center };
 }
 
 /** Draws a frame and reads the frames of the selection it draws */
 function drawnOf(instance: Instance): Drawn {
   const draw = vi.spyOn(SelectionUIRenderer.prototype, 'draw');
   const many = vi.spyOn(SelectionUIRenderer.prototype, 'drawMany');
-  const rotate = vi.spyOn(SelectionHandlesRenderer.prototype, 'drawRotateHandle');
+  const listed = vi.spyOn(BulkFramesRenderer.prototype, 'drawListed');
   draw.mockClear();
   many.mockClear();
-  rotate.mockClear();
+  listed.mockClear();
   instance.map.render();
+  const { customLayer, context } = instance.engine;
+  const moving = draw.mock.calls.at(-1)?.[3];
+  const { tilt = 0, after = [] } = (moving?.whole ?? many.mock.calls.at(-1)?.[4])?.box ?? {};
   const frames = new Map<string, BoundingBoxCoords>();
-  draw.mock.calls.forEach(([features, , given], call) => {
-    // Without the boxes of the frames, the frames are those of the features given
-    const renderer = draw.mock.contexts[call] as SelectionUIRenderer;
+  for (const [features, , given, gpu] of draw.mock.calls) {
     for (const feature of features) {
-      const box =
-        typeof given?.boxOf === 'function'
-          ? given.boxOf(feature)
-          : renderer.computeFeatureBoundingBox(feature);
+      const box = gpu?.framed.has(feature.id) ? null : given?.boxOf(feature);
       if (box) frames.set(feature.id, box);
     }
-  });
-  const whole = rotate.mock.calls.at(-1)?.[0] ?? many.mock.calls.at(-1)?.[1] ?? null;
+  }
+  // Those the program of the frames draws: the rows of the instances, the boxes of the document
+  // under the motion of the set they all turn with
+  for (const [, { reader }, , made] of listed.mock.calls) {
+    for (const [group, { built }] of made.parts) {
+      for (let i = 0; i < built.count; i++) {
+        const row = built.data[i * FLOATS_PER_ROW + 4] as number;
+        const id = reader.idOf(reader.refOf(group, row)) as string;
+        const box = computeBoundingBox(context.store.getFeature(id) as Feature);
+        if (box) frames.set(id, movedBox(box, after));
+      }
+    }
+  }
   draw.mockRestore();
   many.mockRestore();
-  rotate.mockRestore();
-  return { frames, whole };
+  listed.mockRestore();
+  const features = selectedFeaturesAsDrawn(context);
+  const whole =
+    customLayer.getManySelection()?.bbox ??
+    selectionFrameBoxes(context, features).wholeOf(features);
+  // A box is leant by the motion of one set, or by none
+  expect(after.length > 0).toBe(tilt !== 0);
+  return { frames, whole, after };
 }
 
 /** The point of the screen of a position, in CSS px */
@@ -268,6 +308,7 @@ describe('a rotating drag of a few features', () => {
       // The box of all of them is the box of the document with its corners and center moved
       expectCorners(drawn.whole, moved(operation, cornersOf(box)));
       expect(drawn.whole && leans(drawn.whole)).toBe(true);
+      expect(drawn.after).toEqual([operation]);
       // The features are drawn moved by the same operation
       for (const feature of held) {
         const ringHeld = (feature.geometry as GeoJSON.Polygon).coordinates[0] as Point[];
@@ -377,8 +418,9 @@ describe('the frames of a few and of many features turned', () => {
         const drawn = drawnOf(instance);
         expectCorners(drawn.whole, moved(operation, cornersOf(box)));
         expect(drawn.whole && leans(drawn.whole)).toBe(true);
+        expect(drawn.after).toEqual([operation]);
         if (count <= 1_024) {
-          // The frame of each is drawn here; past 1,024 the program of the frames draws them
+          // The frame of each, from the instances listed for them; past 1,024 those of their groups
           expect(drawn.frames.size).toBe(count);
           for (const frame of drawn.frames.values()) expect(leans(frame)).toBe(true);
         } else {

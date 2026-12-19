@@ -286,7 +286,7 @@ export class ExtentGather {
 
   /** The target of the aggregates as the last run wrote it (null: none held) */
   get held() {
-    return this.last ? this.target.held : null;
+    return this.last && !this.broken ? this.target.held : null;
   }
 
   /** What the pass reads for a plan: compared value by value */
@@ -477,7 +477,16 @@ export interface MadeInstances {
   readonly key: readonly unknown[];
   readonly buffer: WebGLBuffer | null;
   readonly parts: ReadonlyMap<RowGroup, { readonly built: BuiltInstances; readonly at: number }>;
+  /** The rows of the holder framed from their features, with no instance */
+  readonly without: RowsByGroup;
 }
+
+/**
+ * Rows, by the groups they are in
+ *
+ * @internal
+ */
+export type RowsByGroup = ReadonlyArray<readonly [RowGroup, readonly number[]]>;
 
 /**
  * The instances made for the pass alone, one buffer a holder (a set framed in a color, or the
@@ -500,6 +509,11 @@ export class GatherInstances {
   heldFor(holder: string, key: readonly unknown[]): MadeInstances | null {
     const held = this.holders.get(holder);
     return held && sameValues(held.key, key) ? held : null;
+  }
+
+  /** The instances made last for a holder (undefined: none) */
+  of(holder: string): MadeInstances | undefined {
+    return this.holders.get(holder);
   }
 
   /** The instances of rows of a group made last for a holder (undefined: none) */
@@ -539,7 +553,10 @@ export class GatherInstances {
       }
     }
     this.built += count;
-    const held = { key, buffer, parts };
+    const without = made
+      .filter(({ built }) => built.without.length > 0)
+      .map(({ group, built }) => [group, built.without] as const);
+    const held = { key, buffer, parts, without };
     this.holders.set(holder, held);
     return held;
   }

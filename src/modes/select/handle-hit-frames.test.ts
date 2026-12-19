@@ -15,6 +15,10 @@
  * handles are neither drawn nor hit, for a few features and for many: a resize reads a level box,
  * and stretched along the sides of a box turned by 90 degrees it would scale nothing. Its rotate
  * handle is.
+ *
+ * While the sketch moves the features, the handles are drawn on the GPU from the extents of their
+ * rows: where they are is read here from the box the CPU reads for the hits, by the placing of the
+ * handles on a box; what is drawn is compared end to end (`motion-boxes.e2e.test.ts`).
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +31,7 @@ import {
   type BoundingBoxCoords,
   computeCombinedBoundingBox,
 } from '../../view/ui/selection-ui/index.js';
+import { selectedFeaturesAsDrawn, selectionFrameBoxes } from './hit-helpers.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 type Point = [number, number];
@@ -62,14 +67,22 @@ function placeOf(instance: Instance, point: Point): Point {
   return [p.lng, p.lat];
 }
 
-/** Draws a frame and reads the box the rotate handle is drawn on (null for none) */
+/**
+ * Draws a frame and reads the box of all the features selected, which the handles are put on and
+ * are hit on (null when the frame draws no rotate handle)
+ */
 function handleBoxOf(instance: Instance): BoundingBoxCoords | null {
   const rotate = vi.spyOn(SelectionHandlesRenderer.prototype, 'drawRotateHandle');
   rotate.mockClear();
   instance.map.render();
-  const box = rotate.mock.calls.at(-1)?.[0] ?? null;
+  const drawn = rotate.mock.calls.length > 0;
   rotate.mockRestore();
-  return box;
+  if (!drawn) return null;
+  const { customLayer, context } = instance.engine;
+  const many = customLayer.getManySelection();
+  if (many) return many.bbox;
+  const features = selectedFeaturesAsDrawn(context);
+  return selectionFrameBoxes(context, features).wholeOf(features);
 }
 
 /** Where the rotate handle on a box is drawn, on the screen */

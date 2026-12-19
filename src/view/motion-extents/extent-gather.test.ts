@@ -182,7 +182,7 @@ describe('the gathering pass runs', () => {
   it('alone when the selection changes over a sketch that stands still, few selected or many', () => {
     const instance = instanceOf();
     const ids = points(instance, 2_000);
-    // Another client holds its move still: nothing else asks for a frame
+    // The sketch stands still: nothing else asks for a frame
     move(instance, ids, by(0.1));
     settle(instance);
     expect(heldBytes(instance)).toEqual({ extents: 0, aggregates: 0 });

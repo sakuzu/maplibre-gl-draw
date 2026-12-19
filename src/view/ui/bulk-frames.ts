@@ -102,7 +102,9 @@ import {
   type BulkFrameRows,
   buildFrameInstances,
   FLOATS_PER_ROW,
+  type ListedInstances,
   patchFrameInstances,
+  setInstancePointers,
 } from './bulk-frames-instances.js';
 import {
   FRAME_MOTION_GLSL,
@@ -128,8 +130,6 @@ export {
   type PointHalf,
 } from './bulk-frames-instances.js';
 
-/** The bytes of the instance of a row (`FLOATS_PER_ROW`) */
-const STRIDE = FLOATS_PER_ROW * 4;
 /** The vertices of a side of a frame (two triangles) */
 const VERTICES_PER_SIDE = 6;
 
@@ -175,7 +175,12 @@ export interface GroupFrames extends FramesMade, FramesBefore {
   readonly count: number;
   /** The longest side of the box of a row framed, in Mercator units */
   readonly longest: number;
+  /** The rows of the group framed from their features, with no instance */
+  readonly without?: readonly number[];
 }
+
+/** The instances of a group as a draw of the frames takes them */
+type FramesDrawn = Pick<GroupFrames, 'vao' | 'origin' | 'second' | 'count' | 'longest'>;
 
 /** The uniforms of the program of the frames (besides those of the projection and the rows) */
 type UniformName =
@@ -261,6 +266,12 @@ export class BulkFramesRenderer {
   private readonly extents = new FrameExtents();
   /** The keys the instances of the groups are made from */
   private readonly keys = new FrameKeys();
+  /**
+   * The vertex array the instances listed are read through, their places set before each draw, made
+   * when they are first drawn (`drawListed`). Held with the program from then on until the renderer
+   * goes: they hold no buffer, and a program is not built again at every drag of a few features
+   */
+  private listed: WebGLVertexArrayObject | null = null;
 
   constructor(gl: WebGL2RenderingContext, ledger?: GpuLedger, pixelRatio?: PixelRatioInput) {
     this.gl = gl;
@@ -272,7 +283,7 @@ export class BulkFramesRenderer {
 
   /** The GL objects it holds (the buffers, the vertex arrays, the program and the colors) */
   get heldObjects(): number {
-    let objects = (this.program ? 1 : 0) + (this.palette.held ? 1 : 0);
+    let objects = (this.program ? 1 : 0) + (this.palette.held ? 1 : 0) + (this.listed ? 1 : 0);
     for (const frames of this.frames.values()) {
       if (frames.buffer) objects++;
       if (frames.vao) objects++;
@@ -293,7 +304,47 @@ export class BulkFramesRenderer {
     groups: Iterable<DrawnRowGroup>,
     selected: ReadonlySet<RowGroup>,
   ): number {
-    return this.drawEach(view, rows, groups, selected);
+    return this.drawEach(view, rows, groups, this.groupsOf(rows, selected));
+  }
+
+  /**
+   * Draws the frames of the rows selected of instances made for the gathering pass of the extents
+   * (those of a selection of a few features a sketch moves), as `drawGroups` draws those of a group
+   *
+   * @returns The draws made
+   */
+  drawListed(
+    view: BulkFramesView,
+    rows: BulkFrameRows,
+    groups: Iterable<DrawnRowGroup>,
+    made: ListedInstances,
+  ): number {
+    const gl = this.gl;
+    if (!made.buffer) return 0;
+    if (!this.listed) {
+      this.listed = gl.createVertexArray();
+      this.ledger.record(this.listed, FRAMES_PART, 'vertex-array');
+    }
+    const vao = this.listed;
+    return this.drawEach(view, rows, groups, ({ group }) => {
+      const part = made.parts.get(group);
+      if (!part || !vao) return null;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, made.buffer);
+      setInstancePointers(gl, part.at);
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return { ...part.built, vao };
+    });
+  }
+
+  /** The instances of each group that is in `selected`, made when they are to be */
+  private groupsOf(rows: BulkFrameRows, selected: ReadonlySet<RowGroup>) {
+    return (entry: DrawnRowGroup): GroupFrames | null => {
+      if (!selected.has(entry.group)) return null;
+      this.drawn.add(entry.group);
+      return this.framesOf(entry, rows);
+    };
   }
 
   /**
@@ -318,26 +369,25 @@ export class BulkFramesRenderer {
     const config = { ...view.config, boundingBox: { margin: style.margin, stroke } };
     this.setColors = colors;
     try {
-      return this.drawEach({ ...view, config }, rows, groups, lit);
+      return this.drawEach({ ...view, config }, rows, groups, this.groupsOf(rows, lit));
     } finally {
       this.setColors = null;
     }
   }
 
-  /** Draws the frames of the groups given that are in `selected`, one draw per group */
+  /** Draws the frames of the instances read of each group given, one draw per group */
   private drawEach(
     view: BulkFramesView,
     rows: BulkFrameRows,
     groups: Iterable<DrawnRowGroup>,
-    selected: ReadonlySet<RowGroup>,
+    read: (entry: DrawnRowGroup) => FramesDrawn | null,
   ): number {
     let made = 0;
     let begun = false;
     const segmentLength = segmentLengthOf(view);
     for (const entry of groups) {
-      if (!entry.texture || !selected.has(entry.group)) continue;
-      const frames = this.framesOf(entry, rows);
-      this.drawn.add(entry.group);
+      if (!entry.texture) continue;
+      const frames = read(entry);
       if (!frames || frames.count === 0 || !frames.vao) continue;
       if (!begun) {
         if (!this.begin(view, segmentLength)) return made;
@@ -396,21 +446,29 @@ export class BulkFramesRenderer {
     this.drawn.clear();
   }
 
-  /** Releases every GL object it holds (a frame with no selection of many features) */
+  /**
+   * Releases every GL object it holds (a frame with no selection of many features), but for the
+   * program and the vertex array of the frames of a few features once those were drawn
+   */
   releaseAll(): void {
     for (const frames of this.frames.values()) this.release(frames);
     this.frames.clear();
     this.drawn.clear();
+    this.keys.release();
+    this.palette.release();
+    if (!this.listed) this.releaseProgram();
+  }
+
+  /** Releases the program and what was looked up of it */
+  private releaseProgram(): void {
     if (this.program) {
       this.ledger.release(this.program);
       this.gl.deleteProgram(this.program);
       this.program = null;
     }
-    this.palette.release();
     this.variantName = '';
     this.motion.release();
     this.extents.release();
-    this.keys.release();
     this.rowState = null;
     this.ghosts = null;
     this.locations = {};
@@ -419,6 +477,12 @@ export class BulkFramesRenderer {
   /** Releases everything (the renderers go) */
   dispose(): void {
     this.releaseAll();
+    this.releaseProgram();
+    if (this.listed) {
+      this.ledger.release(this.listed);
+      this.gl.deleteVertexArray(this.listed);
+      this.listed = null;
+    }
     this.selection.clear();
   }
 
@@ -550,12 +614,7 @@ export class BulkFramesRenderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.bufferData(gl.ARRAY_BUFFER, built.data, gl.STATIC_DRAW);
       this.ledger.record(buffer, FRAMES_PART, 'buffer', built.data.byteLength);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 4, gl.FLOAT, false, STRIDE, 0);
-      gl.vertexAttribDivisor(0, 1);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE, 16);
-      gl.vertexAttribDivisor(1, 1);
+      setInstancePointers(gl, 0);
       gl.bindVertexArray(null);
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
     }
@@ -572,6 +631,7 @@ export class BulkFramesRenderer {
       second: built.second,
       count: built.count,
       longest: built.longest,
+      without: built.without,
     };
     this.frames.set(entry.group, frames);
     return frames;
@@ -616,7 +676,7 @@ export function patchedFrames(
     let end = i + 1;
     while (end < at.length && at[end] === at[end - 1] + 1) end++;
     const run = data.subarray(at[i] * FLOATS_PER_ROW, (at[end - 1] + 1) * FLOATS_PER_ROW);
-    gl.bufferSubData(gl.ARRAY_BUFFER, at[i] * STRIDE, run);
+    gl.bufferSubData(gl.ARRAY_BUFFER, at[i] * FLOATS_PER_ROW * 4, run);
     i = end;
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, null);

@@ -105,10 +105,12 @@ interface Framing {
   longest: number;
   readsStyles: boolean;
   readsValues: boolean;
+  /** The rows framed from their features (`BuiltInstances.without`) */
+  readonly without: number[];
 }
 
 function newFraming(): Framing {
-  return { extents: new Map(), longest: 0, readsStyles: false, readsValues: false };
+  return { extents: new Map(), longest: 0, readsStyles: false, readsValues: false, without: [] };
 }
 
 /**
@@ -128,7 +130,10 @@ function frameBoxOf(
   const reader = rows.reader;
   if (!reader.hasGeometry(group, row)) return null;
   const type = reader.typeOf(group, row);
-  if (framedByFeature(rows, type, () => drawnAtOnce(row))) return null;
+  if (framedByFeature(rows, type, () => drawnAtOnce(row))) {
+    framing.without.push(row);
+    return null;
+  }
   if (type === 'Circle') framing.readsValues = true;
   if (!moved?.(row, box) && !drawnRowBox(reader, group, row, box)) return null;
   // The selection UI gives a feature of no position with a box of nothing no frame
@@ -193,6 +198,8 @@ export interface BuiltInstances {
   readonly longest: number;
   readonly readsStyles: boolean;
   readonly readsValues: boolean;
+  /** The rows with a geometry that have no instance: those framed from their features */
+  readonly without: readonly number[];
 }
 
 /**
@@ -263,7 +270,7 @@ function buildInstances(
     writeInstance(rows, group, row, type, box, from, kind, values, count * FLOATS_PER_ROW, framing);
     count++;
   }
-  const { longest, readsStyles, readsValues } = framing;
+  const { longest, readsStyles, readsValues, without } = framing;
   return {
     data: count === n ? values : values.slice(0, count * FLOATS_PER_ROW),
     origin: origin ?? [0, 0],
@@ -272,6 +279,7 @@ function buildInstances(
     longest,
     readsStyles,
     readsValues,
+    without,
   };
 }
 
@@ -282,6 +290,7 @@ export interface MadeInstances {
   readonly second: readonly [number, number];
   readonly count: number;
   readonly longest: number;
+  readonly without?: readonly number[];
 }
 
 /** What writing the instances of rows again in place wrote */
@@ -322,7 +331,10 @@ export function patchFrameInstances(
   for (const row of written) {
     const place = instanceOf(data, made.count, row);
     const type = frameBoxOf(rows, group, row, drawnAtOnce, moved, box, framing);
-    if (type === null && place < 0) continue;
+    if (type === null && place < 0) {
+      if (framing.without.at(-1) === row && made.without?.includes(row) === false) return null;
+      continue;
+    }
     if (type === null || place < 0) return null;
     let from = origin;
     let kind = 0;
@@ -356,4 +368,28 @@ function instanceOf(data: Float32Array, count: number, row: number): number {
 function mercatorY(lat: number): number {
   const latRad = (lat * Math.PI) / 180;
   return (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2;
+}
+
+/**
+ * Instances of rows of some groups, in one buffer (`MadeInstances` of the gathering pass)
+ *
+ * @internal
+ */
+export interface ListedInstances {
+  readonly buffer: WebGLBuffer | null;
+  /** The instances of each group, and where they start in the buffer (bytes) */
+  readonly parts: ReadonlyMap<RowGroup, { readonly built: BuiltInstances; readonly at: number }>;
+}
+
+/**
+ * Points the attributes of the vertex array bound at instances of the buffer bound, from `at` (bytes)
+ *
+ * @internal
+ */
+export function setInstancePointers(gl: WebGL2RenderingContext, at: number): void {
+  for (const location of [0, 1]) {
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, 4, gl.FLOAT, false, FLOATS_PER_ROW * 4, at + location * 16);
+    gl.vertexAttribDivisor(location, 1);
+  }
 }

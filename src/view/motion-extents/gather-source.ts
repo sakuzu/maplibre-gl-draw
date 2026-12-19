@@ -14,7 +14,8 @@
  *   moves, made here, and the box of the others (`SetBoxes.moving`)
  *
  * A row drawn from its feature (an image, a custom type, a row drawn at once) has no instance: its
- * box comes from its feature (`DrawnShapes.frameBoxes`), where the aggregate is drawn.
+ * box comes from its feature (`DrawnShapes.frameBoxes`), where the aggregate is drawn
+ * (`layer/frame-aggregates.ts`, which is told those rows here).
  *
  * There is nothing to gather (and nothing is made, or held) unless a sketch moves a row of one of
  * them. What is read of the rows is kept until something it was read from changed, so a move of a
@@ -44,6 +45,7 @@ import {
   type GatherPlan,
   type GatherRows,
   type MadeInstances,
+  type RowsByGroup,
   sameValues,
 } from './extent-gather.js';
 import { type ExtentMotions, tiltingSet } from './extent-motions.js';
@@ -79,6 +81,10 @@ export interface GatherInput {
 export interface GatheredSelection {
   readonly tilts: readonly [number, number];
   readonly few: FewSelected | null;
+  /** Whether the line of the selection holds its rows with an instance (else it is not read) */
+  readonly gathered: boolean;
+  /** The rows of it framed from their features, which the line does not hold (none for a few) */
+  readonly without: RowsByGroup;
 }
 
 /**
@@ -93,10 +99,27 @@ export interface GatheredSet {
   readonly line: number;
   readonly tilt: number;
   readonly others: readonly number[] | null;
+  /** Whether its line holds its rows moved with an instance (else it is not read) */
+  readonly gathered: boolean;
+  /** Its rows moved framed from their features, which the line does not hold */
+  readonly without: RowsByGroup;
+}
+
+/**
+ * The instances of the rows of a selection of a few features a sketch moves, and the groups drawn
+ *
+ * @internal
+ */
+export interface FewInstances {
+  readonly made: MadeInstances;
+  readonly groups: DrawnGroups;
 }
 
 /** The rows of an aggregate, and what tells their instances from others (`GatherAggregate`) */
 type Gathered = Pick<GatherAggregate, 'rows' | 'made'>;
+
+/** The rows of a set gathered, whether all of them with an instance are, and those without one */
+type GatheredList = Gathered & Pick<GatheredSet, 'gathered' | 'without'>;
 
 /** The selection gathered: its rows, and what it is drawn with besides the target */
 type GatheredRows = Gathered & { readonly selection: GatheredSelection };
@@ -174,8 +197,9 @@ export class GatherSource {
         holders.add(holderOf(set));
         const tilt = tiltingSet(bySet, reading.held.turns);
         const line = aggregateLineOfSet(set.number);
-        aggregates.push({ line, tilts: [tilt, tilt], ...gathered });
-        sets.push({ set, line, tilt, others });
+        const { rows, made, gathered: whole, without } = gathered;
+        aggregates.push({ line, tilts: [tilt, tilt], rows, made });
+        sets.push({ set, line, tilt, others, gathered: whole, without });
       }
     }
     if (make) {
@@ -190,6 +214,18 @@ export class GatherSource {
     return reading && aggregates.length > 0
       ? { reader: reading.placed, motion: input.motion, aggregates }
       : null;
+  }
+
+  /**
+   * The instances of a selection of a few features as its rows are drawn now, at the end of a frame
+   * (made again when a chunk of them came since the pass ran; null when no sketch moves a row of
+   * it): what the frames of those rows are drawn from. The pass takes them in at its next run
+   */
+  fewNow(input: GatherInput): FewInstances | null {
+    const reading = input.many() ? null : readingOf(input, true);
+    if (!reading || !this.fewOf(reading, new Set())) return null;
+    const made = this.instances.of(SELECTION);
+    return made?.buffer ? { made, groups: reading.drawnGroups } : null;
   }
 
   /** A value read for a key, kept until it is read for another one */
@@ -225,7 +261,7 @@ export class GatherSource {
     for (const [entry] of groups) {
       const { group, texture } = entry;
       const instances = make ? frames.framesOf(entry, drawnGroups.rows) : frames.heldOf(group);
-      read.push({ entry, data: instances?.data });
+      read.push({ entry, data: instances?.data, without: instances?.without ?? [] });
       // Let go of since they were gathered: they are made again when the pass runs
       const stands = instances ?? this.manyMade.get(group) ?? {};
       if (make) this.manyMade.set(group, stands);
@@ -239,7 +275,19 @@ export class GatherSource {
     const tilts = this.read('tilts', [held.turns, motion.gatherStates, ...waits, ...made], () =>
       manyTilts(reading, read),
     );
-    return { selection: { tilts, few: null }, rows, made };
+    const atOnce = this.read('atOnce', [motion.gatherStates, ...made], () => {
+      const out: Array<[RowGroup, number[]]> = [];
+      for (const { entry, without } of read) {
+        const rows = without.filter((row) => framedBySelection(motion.byteOf(entry.group, row)));
+        if (rows.length > 0) out.push([entry.group, rows]);
+      }
+      return out;
+    });
+    return {
+      selection: { tilts, few: null, gathered: rows.length > 0, without: atOnce },
+      rows,
+      made,
+    };
   }
 
   /** The selection of a few features (null when no sketch moves a row of it drawn) */
@@ -271,14 +319,15 @@ export class GatherSource {
     );
     if (few.moved.length === 0) return null;
     holders.add(SELECTION);
-    const gathered = this.rowsOf(reading, SELECTION, [few], () => few.moved);
+    const list = this.rowsOf(reading, SELECTION, [few], () => few.moved);
+    const { rows, made, gathered } = list;
     const { turns } = held;
     const tilts = [tiltingSet(few.bySet, turns), tiltingSet(few.areasBySet, turns)] as const;
-    return { selection: { tilts, few }, ...gathered };
+    return { selection: { tilts, few, gathered, without: [] }, rows, made };
   }
 
   /** The rows of a set framed in a color a sketch moves (null for none) */
-  private setOf(reading: Reading, moving: MovingSet): Gathered | null {
+  private setOf(reading: Reading, moving: MovingSet): GatheredList | null {
     const { placed, without, drawn } = reading;
     const { set, changes, bySet } = moving;
     // The rows without a set are listed again at every write of the document, none of them too
@@ -305,10 +354,10 @@ export class GatherSource {
     holder: string,
     key: readonly unknown[],
     refs: () => readonly number[],
-  ): Gathered {
+  ): GatheredList {
     const { make, entries } = reading;
     let kept = this.instances.heldFor(holder, key);
-    if (!kept && !make) return { rows: [], made: [{}] };
+    if (!kept && !make) return { rows: [], made: [{}], gathered: false, without: [] };
     kept ??= this.instances.put(holder, key, this.build(reading, holder, refs()));
     return drawnRowsOf(kept, entries);
   }
@@ -370,8 +419,8 @@ function keyOfGroups({ drawnGroups }: Reading): unknown[] {
 function drawnRowsOf(
   instances: MadeInstances,
   entries: ReadonlyMap<RowGroup, DrawnRowGroup>,
-): Gathered {
-  const { parts, buffer } = instances;
+): GatheredList {
+  const { parts, buffer, without } = instances;
   const rows: GatherRows[] = [];
   const made: unknown[] = [instances];
   for (const [group, { built, at }] of parts) {
@@ -381,7 +430,8 @@ function drawnRowsOf(
     const { origin, second, count } = built;
     rows.push({ group, state, buffer, at, count, origin, second });
   }
-  return { rows, made };
+  // A group whose state has no texture yet leaves its rows out: the line does not hold them all
+  return { rows, made, gathered: rows.length > 0 && rows.length === parts.size, without };
 }
 
 /** Whether a count of rows by their sets holds one */
@@ -405,6 +455,7 @@ function selectsOneOf({ without, placed, drawn, motion }: Reading): boolean {
 interface GroupInstances {
   readonly entry: DrawnRowGroup;
   readonly data: Float32Array | undefined;
+  readonly without: readonly number[];
 }
 
 /**

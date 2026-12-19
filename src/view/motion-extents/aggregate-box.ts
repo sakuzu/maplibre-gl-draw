@@ -20,8 +20,11 @@
  * @internal
  */
 
+import { pixelsToDegreesLng } from '../../shared/math/index.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { MOTION_SETS, ROW_MOTION_SHARED_GLSL } from '../renderers/row-motion.js';
+import { mercatorX, mercatorY } from '../terrain/tessellation.js';
+import type { BoundingBoxCoords } from '../ui/selection-ui/types.js';
 import { AfterMotionValues } from './after-motion.js';
 import { EXTENT_AFTER_GLSL, EXTENT_MAP_GLSL, EXTENT_MARGIN_GLSL } from './extent-glsl.js';
 import { EXTENT_SIDE } from './extent-targets.js';
@@ -34,6 +37,9 @@ const AGGREGATE_BOX_TEXTURE_UNIT = 3;
 
 /** The number of the rotate handle of a box (0 to 3: its corners, from the top left, clockwise) */
 export const ROTATE_HANDLE = 4;
+
+/** A level box, as `[west, south, east, north]` in degrees */
+export type SidesBox = readonly [number, number, number, number];
 
 /**
  * The box of an aggregate a sketch moves, as it is drawn in a frame
@@ -55,7 +61,31 @@ export interface AggregateBox {
    * The box of what the target does not hold (`[west, south, east, north]` in degrees; null for
    * none), before the part after when the box leans
    */
-  readonly beside: readonly [number, number, number, number] | null;
+  readonly beside: SidesBox | null;
+}
+
+/**
+ * The box of an aggregate as the renderers of the selection UI are given it, next to the box the
+ * CPU estimates
+ *
+ * @internal
+ */
+export interface MovingBox {
+  readonly box: AggregateBox;
+  /** The longest segment of a side on the surface, in Mercator units (0 on a flat map) */
+  readonly segmentLength: number;
+}
+
+/**
+ * What is drawn on the GPU of a selection of a few features while a sketch moves rows of it
+ *
+ * @internal
+ */
+export interface MovingSelection {
+  /** The box of all of them, which the handles sit on */
+  readonly whole: MovingBox;
+  /** The features whose frames are drawn from their rows (`BulkFramesRenderer.drawListed`) */
+  readonly framed: ReadonlySet<string>;
 }
 
 /**
@@ -230,6 +260,54 @@ export interface AggregateBoxSizes {
   readonly margin: number;
   /** How far the rotate handle stands off the top side (degrees of latitude) */
   readonly handleDegrees: number;
+}
+
+/**
+ * The path drawn of the box of an aggregate, and the surface it lies on
+ *
+ * @internal
+ */
+export interface BoxPath {
+  /** The box, or the line from the middle of its top side to the rotate handle */
+  readonly path: 'box' | 'stem';
+  readonly sizes: AggregateBoxSizes;
+  /** The longest segment of a side, in Mercator units (0 on a flat map) */
+  readonly segmentLength: number;
+  /**
+   * The length of its longest side as the CPU estimates it, in Mercator units: the segments drawn
+   * hold a side twice as long, a longer one is cut into longer segments
+   */
+  readonly longest: number;
+}
+
+/**
+ * The sizes a box is drawn with
+ *
+ * @param margin The margin of the box (CSS px)
+ * @param handleDistance How far the rotate handle stands off its top side (CSS px at the equator of
+ *   a world 256 px wide at zoom 0, as `computeRotateHandle` takes it)
+ * @internal
+ */
+export function boxSizesOf(zoom: number, margin: number, handleDistance = 0): AggregateBoxSizes {
+  return {
+    degreesPerPx: pixelsToDegreesLng(1, 0, zoom),
+    margin,
+    handleDegrees: handleDistance / ((256 * 2 ** zoom) / 360),
+  };
+}
+
+/** The length of the longest side of a box the CPU estimates, with its margin, in Mercator units */
+export function longestSideOf(box: BoundingBoxCoords, sizes: AggregateBoxSizes): number {
+  const corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft].map(
+    ([lng, lat]) => [mercatorX(lng), mercatorY(lat)] as const,
+  );
+  const [a, b, c, d] = corners;
+  const side = (p: readonly [number, number], q: readonly [number, number]) =>
+    Math.hypot(q[0] - p[0], q[1] - p[1]);
+  return (
+    Math.max(side(a, b), side(b, c), side(c, d), side(d, a)) +
+    (2 * sizes.margin * sizes.degreesPerPx) / 360
+  );
 }
 
 /** The locations of the uniforms of a box */
