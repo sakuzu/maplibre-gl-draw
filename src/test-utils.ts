@@ -29,6 +29,7 @@ import {
   FEATURE_FIELDS,
   featuresOfValues,
   geometryColumnOf,
+  geometryOfColumn,
   newRowFields,
   PROPERTY_FIELD,
   updatedRowFields,
@@ -1560,6 +1561,21 @@ function positionsOf(geometry: Geometry): Float64Array {
   return Float64Array.from(out);
 }
 
+/** The rows of a run one stack of operations moves, as `CountedReadback` reads them */
+interface MovedRows {
+  operations: readonly TransformOperation[];
+  rows: {
+    /** The place of the row among those read */
+    i: number;
+    set: number;
+    positions: Float64Array;
+    /** Whether the row keeps its shape */
+    uniform: boolean;
+    /** The radius of a circle in meters; null for the others */
+    radius: number | null;
+  }[];
+}
+
 /**
  * The readback of the extents of the rows moved for the instances drawn on a GL that draws nothing
  * (`createCountedInstance`): what the GPU would hold, worked out in float64 from the positions the
@@ -1640,11 +1656,10 @@ export class CountedReadback implements ExtentReadback {
           if (selection ? boxedBySelection(byte) : (byte & ROW_STATE_HIDDEN) === 0) read.push(i);
         }
         const rowsRead = read.map((i) => data[i * FLOATS_PER_ROW + 4]);
-        const features = this.featuresOf(placed as PlacedRows, group, rowsRead);
+        const boxes = this.rowsOf(frame, placed as PlacedRows, group, rowsRead);
         read.forEach((i, k) => {
-          const feature = features[k];
-          if (!feature) return;
-          const row = this.rowOf(frame, placed as PlacedRows, group, rowsRead[k], feature);
+          const row = boxes[k];
+          if (!row) return;
           widen(line, tilts[0], row);
           // Bit 0 of the kind: a row of one position, without an area
           const point = (data[i * FLOATS_PER_ROW + 7] & 1) !== 0;
@@ -1656,71 +1671,90 @@ export class CountedReadback implements ExtentReadback {
   }
 
   /**
-   * The features of rows of a group as the Store holds them (undefined for a row it does not), with
-   * the fields their boxes are made from, read in one reading: a run may hold every row of a layer
+   * The boxes of rows of a group as the edge pass writes them, and the set that moves each (0 for
+   * none; undefined for a row the Store does not hold): of its positions, moved by the part before of
+   * the stack of the set, or by the sketch without a set that moves it. What is read of the rows is
+   * what their boxes are made from, in one reading: a run may hold every row of a layer
    */
-  private featuresOf(
-    placed: PlacedRows,
-    group: RowGroup,
-    rows: readonly number[],
-  ): (Feature | undefined)[] {
-    const { tables } = this.store;
-    const refs = rows.map((row) => placed.refOf(group, row));
-    const ids = refs.map((ref) => tables.getRowId(ref));
-    const there = refs.flatMap((_, i) => (ids[i] === undefined ? [] : [i]));
-    const fields: FeatureRowField[] = [...FEATURE_FIELDS, `${PROPERTY_FIELD}${RADIUS_KEY}`];
-    const read = featuresOfValues(
-      tables.readValues(
-        Int32Array.from(there, (i) => refs[i]),
-        fields,
-      ),
-      there.map((i) => ids[i] as string),
-      (parent) => placeOfParent(this.store, parent),
-    );
-    const out: (Feature | undefined)[] = refs.map(() => undefined);
-    there.forEach((i, k) => {
-      out[i] = read[k];
-    });
-    return out;
-  }
-
-  /**
-   * The box of a row as the edge pass writes it, and the set that moves it (0 for none): of its
-   * positions, moved by the part before of the stack of the set, or by the sketch without a set that
-   * moves it
-   */
-  private rowOf(
+  private rowsOf(
     frame: GatheredFrame,
     placed: PlacedRows,
     group: RowGroup,
-    row: number,
-    held: Feature,
-  ): { box: WidenedBox; set: number } {
-    let feature = held;
-    const set = placed.motionOf(group, row);
-    let operations: readonly TransformOperation[] = [];
-    if (set !== 0) {
-      operations = frame.parts[set]?.before ?? [];
-    } else {
-      const edit = placed.movingSketchOf(group, row)?.edit;
-      if (edit?.kind === 'transform') operations = [edit.operation];
-      else feature = this.engineOf().context.drawn.over(feature) ?? feature;
-    }
-    const uniform = placed.keepsShapeOf(group, row);
-    const positions = this.movedThrough(operations, positionsOf(feature.geometry), uniform);
-    const box = noBox();
-    const radius = feature.properties[RADIUS_KEY];
-    if (feature.type === 'Circle' && typeof radius === 'number') {
+    rows: readonly number[],
+  ): ({ box: WidenedBox; set: number } | undefined)[] {
+    const { tables } = this.store;
+    const radiusField: FeatureRowField = `${PROPERTY_FIELD}${RADIUS_KEY}`;
+    const refs = rows.map((row) => placed.refOf(group, row));
+    const there = refs.flatMap((ref, i) => (tables.getRowId(ref) === undefined ? [] : [i]));
+    const { geometry, fields } = tables.readValues(
+      Int32Array.from(there, (i) => refs[i]),
+      ['type', 'geometry', radiusField],
+    );
+    const out: ({ box: WidenedBox; set: number } | undefined)[] = refs.map(() => undefined);
+    // The rows each stack of operations moves, moved at once: by the set, or by the one operation of
+    // the sketch without a set
+    const moves = new Map<number | TransformOperation, MovedRows>();
+    there.forEach((i, k) => {
+      const row = rows[i];
+      const set = placed.motionOf(group, row);
+      let key: number | TransformOperation = set;
+      let operations: readonly TransformOperation[] = frame.parts[set]?.before ?? [];
+      let shape = geometry ? geometryOfColumn(geometry, k) : null;
+      let radius = fields.get(radiusField)?.[k];
+      if (set === 0) {
+        const { drawn } = this.engineOf().context;
+        const edit = placed.movingSketchOf(group, row)?.edit;
+        operations = [];
+        if (edit?.kind === 'transform') {
+          key = edit.operation;
+          operations = [edit.operation];
+        } else if (drawn.drawsElsewhereRow(refs[i])) {
+          const held = readRowFeature(this.store, tables.getRowId(refs[i]) as string);
+          const over = held && drawn.over(held);
+          shape = over?.geometry ?? shape;
+          radius = over?.properties[RADIUS_KEY] ?? radius;
+        }
+      }
+      if (!shape) return;
+      const moved = moves.get(key) ?? { operations, rows: [] };
+      moves.set(key, moved);
+      const circle = fields.get('type')?.[k] === 'Circle' && typeof radius === 'number';
+      moved.rows.push({
+        i,
+        set,
+        positions: positionsOf(shape),
+        uniform: placed.keepsShapeOf(group, row),
+        radius: circle ? (radius as number) : null,
+      });
+    });
+    for (const { operations, rows } of moves.values()) {
+      const starts = new Int32Array(rows.length + 1);
+      rows.forEach(({ positions }, r) => {
+        starts[r + 1] = starts[r] + positions.length / 2;
+      });
+      const held = new Float64Array(starts[rows.length] * 2);
+      rows.forEach(({ positions }, r) => {
+        held.set(positions, starts[r] * 2);
+      });
+      const uniform = Uint8Array.from(rows, (row) => (row.uniform ? 1 : 0));
+      const moved = this.movedThrough(operations, held, starts, uniform);
       const factor = operations.reduce(
         (product, each) => product * (each.kind === 'scale' ? each.sizeFactor : 1),
         1,
       );
-      const around = circleBoundingBox([positions[0], positions[1]], radius * factor);
-      if (around) widenBy(box, around);
-    } else {
-      widenBy(box, positions);
+      rows.forEach(({ i, set, radius }, r) => {
+        const positions = moved.subarray(starts[r] * 2, starts[r + 1] * 2);
+        const box = noBox();
+        if (radius === null) {
+          widenBy(box, positions);
+        } else {
+          const around = circleBoundingBox([positions[0], positions[1]], radius * factor);
+          if (around) widenBy(box, around);
+        }
+        out[i] = { box, set };
+      });
     }
-    return { box, set };
+    return out;
   }
 
   /** The corners and the center of a box, moved by the part after of the stack of its set */
@@ -1728,20 +1762,20 @@ export class CountedReadback implements ExtentReadback {
     const [west, south, east, north] = box;
     const five = [west, north, east, north, east, south, west, south];
     five.push((west + east) / 2, (south + north) / 2);
-    return this.movedThrough(after, Float64Array.from(five), false);
+    return this.movedThrough(after, Float64Array.from(five), Int32Array.of(0, 5), null);
   }
 
-  /** The positions of one row moved by operations, one after the other */
+  /** The positions of rows moved by operations, one after the other */
   private movedThrough(
     operations: readonly TransformOperation[],
     positions: Float64Array,
-    uniform: boolean,
+    starts: Int32Array,
+    uniform: Uint8Array | null,
   ): Float64Array {
     let moved = positions;
     for (const operation of operations) {
       this.positionsMoved += positions.length / 2;
-      const starts = Int32Array.of(0, positions.length / 2);
-      moved = movedFeatures(operation, moved, starts, uniform ? Uint8Array.of(1) : null);
+      moved = movedFeatures(operation, moved, starts, uniform);
     }
     return moved;
   }
