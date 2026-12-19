@@ -64,6 +64,7 @@ import {
   movedBy,
   type Position,
   pixelsApart,
+  pixelsWithout,
   type Quad,
 } from './motion-scenes.js';
 import { MAP_SETUPS, TERRAIN_EXAGGERATION } from './picture-scenes.js';
@@ -438,6 +439,12 @@ const scaledMiddle = (): Position => movedBy([MIDDLE], [SCALING])[0] as Position
 /** The features of the grid about its middle, which the camera of a scene looks at */
 const SEEN = ['d44', 'd45', 'd54', 'd55'];
 
+/**
+ * How far the frame of a row without extents may lie from that of its shape while it is scaled and
+ * turned in the scene of the rows written (pixels)
+ */
+const WAITING_REACH = 10;
+
 describe('the frames of the rows moved on the flat map', () => {
   let page: Page;
 
@@ -645,15 +652,42 @@ describe('the frames of the rows moved on the flat map', () => {
     for (const [i, { base64, ...size }] of pictures.entries()) {
       await keep(`landing-${i}`, { ...size, pixels: Buffer.from(base64, 'base64') });
     }
-    // The frame of the row is its box turned until it lands, and the level box of the write after
+    // The frame of the row is its box turned until it lands, and the level box of the write after:
+    // the pixels of the first picture that are not near one of the last, and the other way around
+    // (nothing else changes between the two)
     const [before, after] = [masks[0], masks.at(-1)] as [Mask, Mask];
-    const apart = masks.map((mask) => [
-      pixelsApart(mask, before).apart,
-      pixelsApart(mask, after).apart,
+    const turned = pixelsWithout(before, after);
+    const level = pixelsWithout(after, before);
+    // The other rows have no extents while the cut is built and in the frame it lands: their frames
+    // are those of the boxes of their instances, up to some pixels wider, so the frame of the row is
+    // looked for by itself, its own with as much room while it waits
+    const seen = masks.map((mask) => ({
+      turned: pixelsWithout(turned, mask, WAITING_REACH).on.includes(1) ? 'no' : 'yes',
+      level: pixelsWithout(level, mask).on.includes(1) ? 'no' : 'yes',
+      others: pixelsWithout(pixelsWithout(mask, after), turned, WAITING_REACH).on.includes(1)
+        ? 'instances'
+        : 'extents',
+    }));
+    if (process.env.RECORD_EXTENTS) {
+      for (const [i, each] of seen.entries()) {
+        process.stdout.write(`landing ${i}: ${JSON.stringify(each)}\n`);
+      }
+    }
+    const count = (mask: Mask): number => mask.on.reduce((sum, each) => sum + each, 0);
+    expect(count(turned)).toBeGreaterThan(100);
+    expect(count(level)).toBeGreaterThan(100);
+    const waits = { turned: 'yes', level: 'no' };
+    const lies = { turned: 'no', level: 'yes' };
+    const landing = seen.findIndex(({ turned }) => turned === 'no');
+    expect(seen.map(({ turned, level }) => ({ turned, level }))).toEqual(
+      seen.map((_, i) => (i < landing ? waits : lies)),
+    );
+    // It landed in a render, after the pass: the others had no extents yet, and had them in the next
+    expect(seen.slice(landing - 1, landing + 2).map(({ others }) => others)).toEqual([
+      'instances',
+      'instances',
+      'extents',
     ]);
-    if (process.env.RECORD_EXTENTS) process.stdout.write(`landing: ${apart.join(' ')}\n`);
-    expect(pixelsApart(before, after).apart).toBeGreaterThan(100);
-    expect(apart.map((each) => Math.min(...each))).toEqual(masks.map(() => 0));
   });
 
   it('of a polygon as large as a continent made ten times narrower lie where the write puts them', {

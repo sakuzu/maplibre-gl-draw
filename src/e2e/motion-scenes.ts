@@ -189,38 +189,32 @@ export function frameMask({ width, height, pixels }: Picture): Mask {
   return { width, height, on };
 }
 
+/** The pixels set in a mask with none at most `reach` pixels away in another */
+export function pixelsWithout(a: Mask, b: Mask, reach = 1): Mask {
+  const { width, height } = a;
+  const on = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!a.on[y * width + x]) continue;
+      let found = false;
+      for (let ny = Math.max(0, y - reach); ny <= Math.min(height - 1, y + reach) && !found; ny++) {
+        for (let nx = Math.max(0, x - reach); nx <= Math.min(width - 1, x + reach); nx++) {
+          if (b.on[ny * width + nx]) found = true;
+        }
+      }
+      on[y * width + x] = found ? 0 : 1;
+    }
+  }
+  return { width, height, on };
+}
+
 /**
  * The pixels set in either mask with none at most `reach` pixels away in the other, and those set
  */
 export function pixelsApart(a: Mask, b: Mask, reach = 1): { apart: number; drawn: number } {
-  const { width, height } = a;
-  let apart = 0;
-  let drawn = 0;
-  for (const [p, q] of [
-    [a.on, b.on],
-    [b.on, a.on],
-  ] as const) {
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        if (!p[y * width + x]) continue;
-        drawn++;
-        let found = false;
-        for (
-          let ny = Math.max(0, y - reach);
-          ny <= Math.min(height - 1, y + reach) && !found;
-          ny++
-        ) {
-          for (
-            let nx = Math.max(0, x - reach);
-            nx <= Math.min(width - 1, x + reach) && !found;
-            nx++
-          ) {
-            found = q[ny * width + nx] === 1;
-          }
-        }
-        if (!found) apart++;
-      }
-    }
-  }
-  return { apart, drawn };
+  const count = ({ on }: Mask): number => on.reduce((sum, each) => sum + each, 0);
+  return {
+    apart: count(pixelsWithout(a, b, reach)) + count(pixelsWithout(b, a, reach)),
+    drawn: count(a) + count(b),
+  };
 }
