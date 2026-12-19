@@ -499,6 +499,18 @@
       "hits": 1
     },
     {
+      "where": "src/view/motion-extents/extent-readback.test.ts",
+      "term": "\\bsync(ed|ing|s)?\\b",
+      "reason": "the fences of WebGL2 (fenceSync, clientWaitSync, deleteSync and the like), not a sync of the document",
+      "hits": 4
+    },
+    {
+      "where": "src/view/motion-extents/extent-readback.ts",
+      "term": "\\bsync(ed|ing|s)?\\b",
+      "reason": "the fences of WebGL2 (fenceSync, clientWaitSync, deleteSync and the like), not a sync of the document",
+      "hits": 5
+    },
+    {
       "where": "src/view/renderers/point/point-shape.test.ts",
       "term": "\\bhistory",
       "reason": "the record of the calls a test fake keeps",
