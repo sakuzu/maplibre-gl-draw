@@ -162,7 +162,7 @@ for (const [kind, edit] of [
     function patched(others: Point[][] = []) {
       const scene = selectedScene(others);
       const { instance, ids } = scene;
-      instance.draw.sketches.add({ id: 'peer', edit: edit(ids[0]) } as never);
+      instance.draw.sketches.add({ id: 'remote', edit: edit(ids[0]) } as never);
       settle(instance);
       return scene;
     }
