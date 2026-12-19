@@ -397,8 +397,8 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
       checkGroups('RowPageBuilder.finishReady');
       return pagesOf(tables(() => builder.buildReady()));
     },
-    heldIds(): string[] {
-      return builder.heldIds();
+    listHeldRowIds(): string[] {
+      return builder.listHeldRowIds();
     },
     finish(): RowPage[] {
       checkGroups('RowPageBuilder.finish');

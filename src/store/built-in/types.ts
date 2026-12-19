@@ -1065,7 +1065,7 @@ export interface RowPageBuilder {
    */
   finishReady(): RowPage[];
   /** The ids of the rows added that no page given holds yet, in no set order */
-  heldIds(): string[];
+  listHeldRowIds(): string[];
   /**
    * Puts the rows not given in a page yet ({@link RowPageBuilder.finishReady}) in the order of
    * their keys and cuts them into pages.

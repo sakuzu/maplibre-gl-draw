@@ -5,7 +5,7 @@
  * The pages of a builder given as its rows are decided (`RowPageBuilder.finishReady`)
  *
  * - After each part of rows, the rows of the pages given and the ids still held
- *   (`RowPageBuilder.heldIds`) are the rows added, each once; `finish` gives the rest and holds
+ *   (`RowPageBuilder.listHeldRowIds`) are the rows added, each once; `finish` gives the rest and holds
  *   none. An id given is refused when it is added again, and a group the options do not give is
  *   named by `finishReady` as by `finish`
  * - Rows added in parts of the order of their keys, the pages of each part given to the Store as
@@ -102,7 +102,7 @@ describe('the pages of a builder given as its rows are decided', () => {
       added += part.length;
       const pages = builder.finishReady();
       if (pages.length > 0) gaveSome++;
-      const held = builder.heldIds();
+      const held = builder.listHeldRowIds();
       expect(rowsIn(pages) + held.length + given.size).toBe(added);
       for (const id of idsOf(pages)) given.add(id);
       expect(given.size + held.length).toBe(added);
@@ -113,7 +113,7 @@ describe('the pages of a builder given as its rows are decided', () => {
     const last = builder.finish();
     for (const id of idsOf(last)) given.add(id);
     expect(given.size).toBe(20_000);
-    expect(builder.heldIds()).toEqual([]);
+    expect(builder.listHeldRowIds()).toEqual([]);
     expect(builder.length).toBe(20_000);
   });
 
