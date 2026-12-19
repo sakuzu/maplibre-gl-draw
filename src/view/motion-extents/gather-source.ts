@@ -281,7 +281,9 @@ export class GatherSource {
   private setOf(reading: Reading, moving: MovingSet): Gathered | null {
     const { placed, without, drawn } = reading;
     const { set, changes, bySet } = moving;
-    const key = [changes, placed.setsGeneration, without, ...Array.from(bySet)];
+    // The rows without a set are listed again at every write of the document, none of them too
+    const listed = without.size > 0 ? without : null;
+    const key = [changes, placed.setsGeneration, listed, ...Array.from(bySet)];
     const holder = holderOf(set);
     const refs = this.read(holder, key, (): readonly number[] => {
       const out = [...moving.moved()];

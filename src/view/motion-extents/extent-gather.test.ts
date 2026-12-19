@@ -332,6 +332,24 @@ describe('what the gathering pass holds', () => {
     expect(extents - heldBytes(instance).extents).toBe(200 * FLOATS_PER_ROW * 4);
   });
 
+  it('makes the instances of a set no more for a write of features that are not of it', () => {
+    const instance = instanceOf();
+    const ids = points(instance, 400);
+    instance.draw.highlights.set({ id: 'a', target: ids.slice(0, 100), color: '#ff0000' });
+    move(instance, ids.slice(0, 200), by(0.1));
+    settle(instance);
+    const { instances: made } = extentsOf(instance).gathers;
+    const { built } = made;
+    expect(built).toBeGreaterThanOrEqual(100);
+    const write = (id: string, at: [number, number]): void => {
+      instance.draw.features.update(id, { geometry: { type: 'Point', coordinates: at } });
+      settle(instance);
+    };
+    // Few enough writes to be made in place: the row group stays the same
+    for (const x of [0.5, 0.6, 0.7]) write(ids[300] as string, [x, 0.5]);
+    expect(made.built).toBe(built);
+  });
+
   it('makes the instances again for a sketch without a set that moves, not for one with a set', () => {
     const instance = instanceOf();
     const ids = points(instance, 200);

@@ -941,6 +941,9 @@ export class TableLayerRenderer {
    * Calls `fn` with every row group (and every part of the delta) of the layers whose rows were
    * drawn in the last frame, with the texture of the state of its rows as it is written (null
    * before it is made). Nothing is changed
+   *
+   * @param before - The frames ago they were drawn (1 at the start of a frame, before its layers
+   *   are drawn)
    */
   forEachDrawnGroup(fn: (group: DrawnRowGroup) => void, before = 0): void {
     for (const [layerId, cache] of this.layers) {
