@@ -57,7 +57,7 @@
 import type { BBox } from '../../geometry/types.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GpuLedger } from '../gpu-ledger.js';
-import { GlStateBorrow } from '../layer/gl-state.js';
+import { GlStateBorrow, releaseAttributes } from '../layer/gl-state.js';
 import {
   MOTION_DASHED_SHIFT,
   MOTION_SETS,
@@ -228,6 +228,9 @@ precision highp float;
 
 void main() {}`;
 
+/** The attributes of the pass: those of an instance of the chunks of rows */
+const ATTRIBUTES: readonly number[] = [1, 2, 3];
+
 /** The uniforms of the program of the edge pass */
 interface PassLocations {
   readonly coords: WebGLUniformLocation | null;
@@ -262,7 +265,8 @@ interface PassMotion {
 
 /**
  * The program of the edge pass and its vertex array, made the first time a chunk is drawn and held
- * until the GPU side of the instance goes, recorded in the ledger under `motionExtents`
+ * until the GPU side of the instance goes, recorded in the ledger under `motionExtents`. The vertex
+ * array names no buffer after a run (`end`)
  *
  * @internal
  */
@@ -295,7 +299,7 @@ export class RowExtentPass {
     const vao = gl.createVertexArray();
     this.ledger.record(vao, MOTION_EXTENTS_PART, 'vertex-array');
     gl.bindVertexArray(vao);
-    for (const location of [1, 2, 3]) {
+    for (const location of ATTRIBUTES) {
       gl.enableVertexAttribArray(location);
       gl.vertexAttribDivisor(location, 1);
     }
@@ -397,6 +401,11 @@ export class RowExtentPass {
     const positions = chunk.fillsWithoutOutline ? FILL_POSITIONS : LINE_POSITIONS;
     gl.drawArraysInstanced(gl.POINTS, 0, SIDES * positions, data.instanceCount);
     return true;
+  }
+
+  /** Lets go of the buffers of the chunks drawn, at the end of a run */
+  end(): void {
+    releaseAttributes(this.gl, this.vao, ATTRIBUTES);
   }
 
   /** Deletes the program and the vertex array */
@@ -748,6 +757,7 @@ export class RowExtents {
       }
     } finally {
       if (borrow) {
+        if (ready) this.pass.end();
         gl.bindBuffer(gl.ARRAY_BUFFER, arrayBuffer);
         (borrow as GlStateBorrow).restore();
       }

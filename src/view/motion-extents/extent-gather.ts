@@ -36,7 +36,7 @@
 
 import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GpuLedger } from '../gpu-ledger.js';
-import { GlStateBorrow } from '../layer/gl-state.js';
+import { GlStateBorrow, releaseAttributes } from '../layer/gl-state.js';
 import { MOTION_SETS, ROW_MOTION_GLSL } from '../renderers/row-motion.js';
 import {
   ROW_HIDDEN_POSITION_GLSL,
@@ -66,6 +66,9 @@ import {
 
 /** The bytes of an instance */
 const STRIDE = FLOATS_PER_ROW * 4;
+
+/** The attributes of the pass: the two halves of an instance */
+const ATTRIBUTES: readonly number[] = [0, 1];
 
 /** The texture units the pass binds a texture to */
 const PASS_UNITS: readonly number[] = [0, ROW_STATE_TEXTURE_UNIT, EXTENT_FRAMES_TEXTURE_UNIT];
@@ -258,8 +261,8 @@ interface GatherLocations {
 }
 
 /**
- * The gathering pass: its program and its vertex array, made when it first runs and held until the
- * GPU side of the instance goes, the target of the aggregates, and when it runs
+ * The gathering pass: its program and its vertex array (which names no buffer after a run), made
+ * when it first runs and held until the GPU side of the instance goes, the target of the aggregates, and when it runs
  *
  * `run` is called once a frame after the edge pass, with what there is to gather (null while no
  * sketch moves a row framed: the target is released then).
@@ -364,6 +367,7 @@ export class ExtentGather {
       if (l.tilts) gl.uniform2i(l.tilts, tilts[0], tilts[1]);
       for (const each of rows) this.drawRows(each, anchor, selection ? 8 : 4);
     }
+    releaseAttributes(gl, this.vao, ATTRIBUTES);
   }
 
   /** Draws the instances of rows of one group (twice when it has a second origin) */
@@ -406,7 +410,7 @@ export class ExtentGather {
     const vao = gl.createVertexArray();
     this.ledger.record(vao, MOTION_EXTENTS_PART, 'vertex-array');
     gl.bindVertexArray(vao);
-    for (const location of [0, 1]) {
+    for (const location of ATTRIBUTES) {
       gl.enableVertexAttribArray(location);
       gl.vertexAttribDivisor(location, 1);
     }

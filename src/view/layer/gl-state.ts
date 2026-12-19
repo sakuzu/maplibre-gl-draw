@@ -199,6 +199,24 @@ function nth<T>(value: unknown, i: number): T {
 }
 
 /**
+ * Points attributes of a vertex array kept between draws at no buffer, once it was drawn: a buffer
+ * an attribute names stays on the GPU after it is deleted, until the vertex array goes or the
+ * attribute is pointed elsewhere. Leaves no vertex array and no `ARRAY_BUFFER` bound
+ *
+ * @internal
+ */
+export function releaseAttributes(
+  gl: WebGL2RenderingContext,
+  vao: WebGLVertexArrayObject | null,
+  locations: readonly number[],
+): void {
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  for (const location of locations) gl.vertexAttribPointer(location, 4, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
+}
+
+/**
  * The GL state a pass that draws into a target of its own takes, and gives back as it was
  *
  * Taken: the read and the draw framebuffers, the viewport, the depth test, its mask, its function,

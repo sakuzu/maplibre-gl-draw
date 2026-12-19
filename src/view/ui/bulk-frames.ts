@@ -70,6 +70,7 @@ import { resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
 import type { RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.js';
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import { GpuLedger } from '../gpu-ledger.js';
+import { releaseAttributes } from '../layer/gl-state.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
 import {
   EXTENT_FRAME_GLSL,
@@ -251,7 +252,8 @@ export class BulkFramesRenderer {
   /**
    * The vertex array the instances listed are read through, their places set before each draw, made
    * when they are first drawn (`drawListed`). Held with the program from then on until the renderer
-   * goes: they hold no buffer, and a program is not built again at every drag of a few features
+   * goes: it names no buffer after a draw, and a program is not built again at every drag of a few
+   * features
    */
   private listed: WebGLVertexArrayObject | null = null;
   /** Whether the frames of the rows of one position are drawn */
@@ -324,6 +326,7 @@ export class BulkFramesRenderer {
       return { ...part.built, vao };
     });
     this.points = true;
+    releaseAttributes(gl, vao, [0, 1]);
     return draws;
   }
 
