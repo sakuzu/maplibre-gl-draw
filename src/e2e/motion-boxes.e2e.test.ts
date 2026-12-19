@@ -612,6 +612,25 @@ describe('the box, the frames and the handles of a selection moved on the flat m
     }
   });
 
+  it('lean with the features drawn one at a time, scaled, then turned', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const notes = [-190, 190].map(
+      (east, i): Feature => ({
+        ...featureOf(`n${i}`, 'notes', diamond(at(east, 10), 8 * PX), {}, ZOOM),
+        type: 'note',
+      }),
+    );
+    const features = [...grid(), ...notes];
+    const ids = idsOf(features);
+    const moves = [SCALED, TURNED].map((operation) => ({ target: ids, operation }));
+    // The frame of each: the box of its positions scaled, turned; the last, that of all of them
+    const shapes = features.map((f) => drawnPositions(f, [SCALED]));
+    const quads = [...shapes, shapes.flat()].map((shape) => quadOf(shape, [TURNED]));
+    const camera: Camera = { center: MIDDLE, zoom: ZOOM };
+    await compareQuads('notes-scaled-turned', { features, camera, ids, moves }, quads);
+  });
+
   it('are those of a selection over the world carried toward a pole', {
     timeout: browserTimeout(180_000),
   }, async () => {
