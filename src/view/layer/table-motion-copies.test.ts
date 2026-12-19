@@ -6,6 +6,10 @@
  * in view, on the GL that counts its calls: each copy is drawn about the center of its own camera,
  * so the motion of a set is written again for each copy within a frame, and with one copy in view
  * it is written only when it changes, and given to the program once a frame, as before
+ *
+ * The program of the frames of the rows works about another center: C, the copy of the point the
+ * extents were written about (A) nearest the center of the camera of the copy drawn, to which it
+ * adds C less that center. Its motions are those of C, on each copy
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
@@ -13,7 +17,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDrawOnEngine } from '../../api/impl/create-draw.js';
 import { createEngine } from '../../api/impl/engine.js';
 import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
-import type { Draw } from '../../index.js';
+import type { Draw, TransformOperation } from '../../index.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { createStore } from '../../store/index.js';
 import { createCountingGL, createDrawingMapStub } from '../../test-utils.js';
@@ -29,16 +33,30 @@ interface MovedDraw {
   readonly rows: Float32Array;
 }
 
+/** The values of the motions of the sets a program is given */
+type MotionValues = Readonly<Record<'rows' | 'from' | 'to', Float32Array>>;
+
+/**
+ * A draw of the frames of rows a set moves: the center of the camera, C less that center with the
+ * turns from C to A (`u_extent_shift`), and the motions its program had
+ */
+interface FramedDraw extends MotionValues {
+  readonly center: readonly [number, number];
+  readonly shift: readonly number[];
+}
+
 /**
  * The counting GL seen through a wrapper that keeps, for each program, the center of the camera
  * (`u_center_lnglat`), the sets read (`u_motion_sets`) and the motion values (`u_motion_rows`) last
  * written to it; it records the draws of a program that reads a set, and the program of each write
  * of the motion values. The programs that draw the boxes of the extents (the frames of the rows, the
  * boxes and the handles) are left out: they read the part of a motion after its last scaling too
- * (`u_after_*`), and work about a point of their own
+ * (`u_after_*`), and work about a point of their own; the draws of the frames of the rows among
+ * them, which read `u_extent_shift`, are recorded apart
  */
 function motionGL() {
   const draws: MovedDraw[] = [];
+  const framed: FramedDraw[] = [];
   /** The program of each write of the motion values */
   const uploads: unknown[] = [];
   const names = new WeakMap<object, string>();
@@ -46,7 +64,14 @@ function motionGL() {
   const boxes = new Set<unknown>();
   const programs = new Map<
     unknown,
-    { center?: [number, number]; sets: number; rows?: Float32Array }
+    {
+      center?: [number, number];
+      sets: number;
+      rows?: Float32Array;
+      from?: Float32Array;
+      to?: Float32Array;
+      shift?: number[];
+    }
   >();
   let current: unknown = null;
   const stateOf = (program: unknown) => {
@@ -86,18 +111,34 @@ function motionGL() {
         }
         return call('uniform1i')(location, value);
       },
+      uniform3f: (location, ...values) => {
+        if (names.get(location as object) === 'u_extent_shift') {
+          stateOf(current).shift = values as number[];
+        }
+        return call('uniform3f')(location, ...values);
+      },
       uniform4fv: (location, value) => {
-        if (names.get(location as object) === 'u_motion_rows') {
-          stateOf(current).rows = Float32Array.from(value as ArrayLike<number>);
+        const name = names.get(location as object);
+        const values = () => Float32Array.from(value as ArrayLike<number>);
+        if (name === 'u_motion_rows') {
+          stateOf(current).rows = values();
           uploads.push(current);
         }
+        if (name === 'u_motion_from') stateOf(current).from = values();
+        if (name === 'u_motion_to') stateOf(current).to = values();
         return call('uniform4fv')(location, value);
       },
     };
     for (const name of ['drawArraysInstanced', 'drawElementsInstanced']) {
       tracked[name] = (...args) => {
         const state = programs.get(current);
-        if (boxes.has(current)) return call(name)(...args);
+        if (boxes.has(current)) {
+          const { sets = 0, center, shift, rows, from, to } = state ?? {};
+          if ((sets & 0xff) !== 0 && center && shift && rows && from && to) {
+            framed.push({ center, shift, rows, from, to });
+          }
+          return call(name)(...args);
+        }
         if (state && (state.sets & 0xff) !== 0 && state.center && state.rows) {
           draws.push({ program: current, center: state.center, rows: state.rows });
         }
@@ -109,7 +150,7 @@ function motionGL() {
     }) as unknown as WebGL2RenderingContext;
     return wrapped;
   };
-  return { wrap, draws, uploads };
+  return { wrap, draws, framed, uploads };
 }
 
 const instances: Draw[] = [];
@@ -121,9 +162,14 @@ afterEach(() => {
 /**
  * An instance on a map stub that draws on the counting GL seen through `motionGL`, its camera at
  * `center` and zoom 18, its view from `west` to `east`: 20 points just east of the antimeridian,
- * selected and moved east by the sketch of the select mode
+ * selected and moved by the sketch of the select mode (east when no operation is given)
  */
-function movedPoints(center: [number, number], west: number, east: number) {
+function movedPoints(
+  center: [number, number],
+  west: number,
+  east: number,
+  operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [2e-6, 0] },
+) {
   const tracked = motionGL();
   const gl = createCountingGL();
   const map = createDrawingMapStub(tracked.wrap(gl.gl));
@@ -139,18 +185,21 @@ function movedPoints(center: [number, number], west: number, east: number) {
   const draw = createDrawOnEngine(engine, options);
   engine.enterDefaultMode();
   instances.push(draw);
-  Object.assign(map.map as object, {
-    getCenter: () => ({ lng: center[0], lat: center[1] }),
-    getZoom: () => 18,
-    getBounds: () => ({
-      getWest: () => west,
-      getEast: () => east,
-      getSouth: () => -0.002,
-      getNorth: () => 0.002,
-      getSouthWest: () => ({ lng: west, lat: -0.002 }),
-      getNorthEast: () => ({ lng: east, lat: 0.002 }),
-    }),
-  });
+  const look = (center: [number, number], west: number, east: number): void => {
+    Object.assign(map.map as object, {
+      getCenter: () => ({ lng: center[0], lat: center[1] }),
+      getZoom: () => 18,
+      getBounds: () => ({
+        getWest: () => west,
+        getEast: () => east,
+        getSouth: () => -0.002,
+        getNorth: () => 0.002,
+        getSouthWest: () => ({ lng: west, lat: -0.002 }),
+        getNorthEast: () => ({ lng: east, lat: 0.002 }),
+      }),
+    });
+  };
+  look(center, west, east);
   const ids = (
     draw.features.createMany(
       Array.from({ length: 20 }, (_, i) => ({
@@ -166,14 +215,10 @@ function movedPoints(center: [number, number], west: number, east: number) {
   settle(map, draw);
   engine.sketches.put({
     id: MOVE,
-    edit: {
-      kind: 'transform',
-      target: ids,
-      operation: { kind: 'translate', from: [0, 0], to: [2e-6, 0] },
-    },
+    edit: { kind: 'transform', target: ids, operation },
   });
   settle(map, draw);
-  return { engine, map, draw, ...tracked };
+  return { engine, map, draw, look, ...tracked };
 }
 
 /** Draws frames until the drawing has no work left */
@@ -185,14 +230,21 @@ function settle(map: ReturnType<typeof createDrawingMapStub>, draw: Draw): void 
   throw new Error('the drawing still has work after 60 frames');
 }
 
-/** The motion values of set 1 as the drawing moves it now, written for a center of the camera */
-function rowsFor(instance: ReturnType<typeof movedPoints>, center: readonly [number, number]) {
+/** The motion values of set 1 as the drawing moves it now, written for a center */
+function valuesFor(
+  instance: ReturnType<typeof movedPoints>,
+  center: readonly [number, number],
+): MotionUniformValues {
   const of = instance.engine.customLayer.getTableRenderer()?.motion.extentMotionOf(1);
   if (!of) throw new Error('set 1 has no motion');
   const values = new MotionUniformValues();
   values.writeSet(1, of.operation, center, of.fallback, of.under);
-  return values.rows;
+  return values;
 }
+
+/** The motion values of the rows for a center of the camera */
+const rowsFor = (instance: ReturnType<typeof movedPoints>, center: readonly [number, number]) =>
+  valuesFor(instance, center).rows;
 
 /**
  * The draws of rows moved in the next frame, and the writes of the motion values in it to the
@@ -257,5 +309,40 @@ describe('the motion of a set with two copies of the world in view', () => {
     expect(new Set(draws.map((each) => each.center[0])).size).toBe(1);
     for (const each of draws) expect(each.rows).toEqual(rowsFor(instance, each.center));
     expect(uploads).toBe(1);
+  });
+
+  it('is written for the frames of the rows about the copy of A nearest the camera of each', () => {
+    // Scaled about a point some way off, so that the motions of two centers are told apart
+    const operation: TransformOperation = {
+      kind: 'scale',
+      center: [-179.9, 0.02],
+      eastFactor: 1.001,
+      northFactor: 0.999,
+      sizeFactor: 1,
+    };
+    const instance = movedPoints([-179.99995, 0], -180.002, -179.998, operation);
+    const anchor = instance.engine.customLayer.getRowExtents()?.anchor;
+    if (!anchor) throw new Error('no extents are written');
+    // The camera moves on a little: A stays, and is the center of no camera
+    instance.look([-179.9998, 0.0005], -180.00185, -179.99785);
+    const drawn = instance.framed.length;
+    instance.map.render();
+    expect(instance.engine.customLayer.getRowExtents()?.anchor).toEqual(anchor);
+    const framed = instance.framed.slice(drawn);
+    expect(new Set(framed.map((each) => each.center[0])).size).toBe(2);
+    for (const { center, shift, rows, from, to } of framed) {
+      const turn = 360 * Math.round((center[0] - anchor[0]) / 360);
+      const about = [anchor[0] + turn, anchor[1]] as const;
+      expect(Math.abs(about[0] - center[0])).toBeGreaterThan(1e-5);
+      const name = `the frames drawn about ${center[0]}`;
+      const values = valuesFor(instance, about);
+      expect(rows, name).toEqual(values.rows);
+      expect(from, name).toEqual(values.from);
+      expect(to, name).toEqual(values.to);
+      // What the program adds to come to the center of the camera, and the turns back to A
+      expect(shift[0], name).toBeCloseTo(about[0] - center[0], 10);
+      expect(shift[1], name).toBeCloseTo(about[1] - center[1], 10);
+      expect(shift[2], name).toBeCloseTo(-turn, 10);
+    }
   });
 });
