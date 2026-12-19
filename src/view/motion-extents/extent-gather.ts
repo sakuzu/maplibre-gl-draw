@@ -483,6 +483,8 @@ export interface MadeInstances {
   readonly parts: ReadonlyMap<RowGroup, { readonly built: BuiltInstances; readonly at: number }>;
   /** The rows of the holder framed from their features, with no instance */
   readonly without: RowsByGroup;
+  /** The groups its rows were in (null when a row was in none drawn: any group may hold it since) */
+  readonly from: readonly RowGroup[] | null;
 }
 
 /**
@@ -526,7 +528,12 @@ export class GatherInstances {
   }
 
   /** Puts the instances made of a holder in place of those it had */
-  put(holder: string, key: readonly unknown[], made: readonly GatherPart[]): MadeInstances {
+  put(
+    holder: string,
+    key: readonly unknown[],
+    made: readonly GatherPart[],
+    from: readonly RowGroup[] | null,
+  ): MadeInstances {
     const { gl, ledger } = this;
     const count = made.reduce((sum, { built }) => sum + built.count, 0);
     let buffer = this.holders.get(holder)?.buffer ?? null;
@@ -560,7 +567,7 @@ export class GatherInstances {
     const without = made
       .filter(({ built }) => built.without.length > 0)
       .map(({ group, built }) => [group, built.without] as const);
-    const held = { key, buffer, parts, without };
+    const held = { key, buffer, parts, without, from };
     this.holders.set(holder, held);
     return held;
   }

@@ -29,6 +29,7 @@ import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import type { HighlightSet } from '../highlight-sets.js';
 import type { DrawnGroups } from '../layer/frame-render.js';
+import { drawnRowBox } from '../layer/table-partition.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
 import { boxedBySelection, framedBySelection, motionSetOf } from '../layer/table-row-state.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
@@ -230,6 +231,17 @@ export class GatherSource {
     return made?.buffer ? { made, groups: reading.drawnGroups } : null;
   }
 
+  /**
+   * A list as it was read, or the one kept of the same values: what is made from it is made again
+   * when its values change only
+   */
+  private steady<T>(what: string, list: readonly T[]): readonly T[] {
+    const kept = this.kept.get(what)?.key;
+    if (kept && sameValues(kept, list)) return kept as readonly T[];
+    this.kept.set(what, { key: list, value: null });
+    return list;
+  }
+
   /** A value read for a key, kept until it is read for another one */
   private read<T>(what: string, key: readonly unknown[], read: () => T): T {
     const kept = this.kept.get(what);
@@ -320,7 +332,11 @@ export class GatherSource {
     );
     if (few.moved.length === 0) return null;
     holders.add(SELECTION);
-    const list = this.rowsOf(reading, SELECTION, [few], () => few.moved);
+    // Read again for any write and any sketch: the instances are made again for those of its rows
+    const signs = this.read('signs', [few], () =>
+      this.steady('steady', signsOf(reading, few.moved)),
+    );
+    const list = this.rowsOf(reading, SELECTION, [signs], few.moved);
     const { rows, made, gathered } = list;
     const { turns } = held;
     const tilts = [tiltingSet(few.bySet, turns), tiltingSet(few.areasBySet, turns)] as const;
@@ -331,22 +347,25 @@ export class GatherSource {
   private setOf(reading: Reading, moving: MovingSet): GatheredList | null {
     const { placed, without, drawn } = reading;
     const { set, changes, bySet } = moving;
-    // The rows without a set are listed again at every write of the document, none of them too
-    const listed = without.size > 0 ? without : null;
-    const key = [changes, placed.setsGeneration, listed, ...Array.from(bySet)];
     const holder = holderOf(set);
-    const refs = this.read(holder, key, (): readonly number[] => {
-      const out = [...moving.moved()];
+    // The rows without a set are listed again at every write of the document and every move of such
+    // a sketch, whatever its rows: those of the set are taken out of them first
+    const listed = this.read(`${holder}:listed`, [changes, without], () => {
+      const out: number[] = [];
       for (const [group, rows] of without) {
         for (const row of rows) {
           const ref = placed.refOf(group, row);
           if (moving.has(ref) && drawn.drawsElsewhereRow(ref)) out.push(ref);
         }
       }
-      return out;
+      return this.steady(`${holder}:others`, out);
     });
+    const key = [changes, placed.setsGeneration, listed, ...Array.from(bySet)];
+    const refs = this.read(holder, key, () =>
+      this.steady(`${holder}:refs`, [...moving.moved(), ...listed]),
+    );
     if (refs.length === 0) return null;
-    const list = this.rowsOf(reading, holder, [refs, ...keyOfGroups(reading)], () => refs);
+    const list = this.rowsOf(reading, holder, [changes, listed, refs], refs);
     const { motion } = reading;
     // The pass leaves the hidden rows with an instance out: those without one are left out here
     const atOnce = this.read(`${holder}:without`, [motion.gatherStates, list.without], () =>
@@ -355,27 +374,45 @@ export class GatherSource {
     return { ...list, without: atOnce };
   }
 
-  /** The rows of a holder of instances, its instances made for `key` from the rows of `refs` */
+  /**
+   * The rows of a holder of instances: its instances, made again when what `signs` holds of its rows
+   * changed (lists by their identity, `steady`), or a group its rows are in
+   */
   private rowsOf(
     reading: Reading,
     holder: string,
-    key: readonly unknown[],
-    refs: () => readonly number[],
+    signs: readonly unknown[],
+    refs: readonly number[],
   ): GatheredList {
     const { make, entries } = reading;
-    let kept = this.instances.heldFor(holder, key);
+    const { instances } = this;
+    const from = instances.of(holder)?.from ?? null;
+    let kept = instances.heldFor(holder, [...signs, ...keyOfGroups(reading, from)]);
     if (!kept && !make) return { rows: [], made: [{}], gathered: false, without: [] };
-    kept ??= this.instances.put(holder, key, this.build(reading, holder, refs()));
+    if (!kept) {
+      const { parts, whole } = this.build(reading, holder, refs);
+      const groups = whole ? parts.map(({ group }) => group) : null;
+      const key = [...signs, ...keyOfGroups(reading, groups)];
+      kept = instances.put(holder, key, parts, groups);
+    }
     return drawnRowsOf(kept, entries);
   }
 
-  /** Makes the instances of rows, by the groups they are in */
-  private build(reading: Reading, holder: string, refs: readonly number[]): readonly GatherPart[] {
+  /** Makes the instances of rows, by the groups they are in, and whether each is in a group drawn */
+  private build(
+    reading: Reading,
+    holder: string,
+    refs: readonly number[],
+  ): { parts: readonly GatherPart[]; whole: boolean } {
     const { placed, entries, drawnGroups } = reading;
     const lists = new Map<RowGroup, number[]>();
+    let whole = true;
     for (const ref of refs) {
       const place = placed.placeOf(ref);
-      if (!place || !entries.has(place.group)) continue;
+      if (!place || !entries.has(place.group)) {
+        whole = false;
+        continue;
+      }
       const list = lists.get(place.group);
       if (list) list.push(place.row);
       else lists.set(place.group, [place.row]);
@@ -388,7 +425,7 @@ export class GatherSource {
       const built = buildFrameInstancesOf(group, drawnGroups.rows, list, drawnAtOnce, waiting);
       parts.push({ group, built });
     }
-    return parts;
+    return { parts, whole };
   }
 
   /** Releases everything it holds on the GPU */
@@ -415,11 +452,41 @@ function readingOf(input: GatherInput, make: boolean): Reading | null {
   return { ...input, placed, drawnGroups, entries, held, without, make };
 }
 
-/** What the instances made of listed rows are made from besides the rows: the groups drawn */
-function keyOfGroups({ drawnGroups }: Reading): unknown[] {
-  const key: unknown[] = [drawnGroups.classification];
-  for (const { group, waiting } of drawnGroups.groups) key.push(group, waiting?.changes ?? 0);
+/**
+ * What the instances made of listed rows are made from besides the rows: the groups drawn, or those
+ * of `from` alone (a group no longer drawn has no generation)
+ */
+function keyOfGroups(
+  { drawnGroups, entries }: Reading,
+  from: readonly RowGroup[] | null = null,
+): unknown[] {
+  const key: unknown[] = [from ? drawnGroups.framing : drawnGroups.classification];
+  for (const group of from ?? entries.keys()) {
+    const entry = entries.get(group);
+    key.push(group, entry?.generation, entry?.waiting?.changes ?? 0);
+  }
   return key;
+}
+
+/**
+ * What the instance of each of the rows listed is made from, one after the other: its place, its
+ * type, its style, the sketch without a set that moves it, and its box as placed (the rows written
+ * that wait for their chunks are told by their group, `keyOfGroups`)
+ */
+function signsOf({ placed }: Reading, refs: readonly number[]): readonly unknown[] {
+  const signs: unknown[] = [];
+  const box = new Float64Array(4);
+  for (const ref of refs) {
+    const place = placed.placeOf(ref);
+    if (!place) continue;
+    const { group, row } = place;
+    const style = placed.styleNumberOf(group, row);
+    signs.push(group, row, placed.typeOf(group, row), style, placed.styleEpochOf(style));
+    signs.push(placed.movingSketchOf(group, row));
+    if (drawnRowBox(placed, group, row, box)) signs.push(box[0], box[1], box[2], box[3]);
+    else signs.push(null);
+  }
+  return signs;
 }
 
 /** The rows of the instances of a holder the pass draws */

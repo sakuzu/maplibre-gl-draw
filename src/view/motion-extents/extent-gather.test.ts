@@ -384,6 +384,88 @@ describe('what the gathering pass holds', () => {
     expect(made.built).toBe(built);
   });
 
+  /** Moves 3 features with a sketch too small to hold a set of motion */
+  const moveFew = (instance: Instance, target: readonly string[], x: number): void => {
+    instance.draw.sketches.add({
+      id: 'few',
+      edit: { kind: 'transform', target: [...target], operation: by(x) },
+    });
+    settle(instance);
+  };
+
+  it('makes the instances of a set no more for a sketch without a set of other features', () => {
+    const instance = instanceOf();
+    const ids = points(instance, 2_500);
+    instance.draw.highlights.set({ id: 'a', target: ids.slice(0, 2_000), color: '#ff0000' });
+    settle(instance);
+    move(instance, ids.slice(0, 2_000), by(0.1));
+    settle(instance);
+    const { instances: made } = extentsOf(instance).gathers;
+    expect(made.built).toBe(2_000);
+    const others = ids.slice(2_400, 2_403);
+    for (const x of [0.1, 0.2, 0.3, 0.4]) moveFew(instance, others, x);
+    expect(made.built).toBe(2_000);
+    instance.engine.sketches.remove('few');
+    settle(instance);
+    expect(made.built).toBe(2_000);
+    // A row of the set written is taken in
+    instance.draw.features.update(ids[0] as string, {
+      geometry: { type: 'Point', coordinates: [0.05, 0.05] },
+    });
+    settle(instance);
+    expect(made.built).toBeGreaterThanOrEqual(4_000);
+    // Other features moved by a sketch that holds a set of its own
+    const { built } = made;
+    instance.engine.sketches.put({
+      id: `${DRAW_PROPERTY_PREFIX}other`,
+      edit: { kind: 'transform', target: ids.slice(2_000, 2_300), operation: by(0.1) },
+    });
+    settle(instance);
+    expect(made.built).toBe(built);
+  });
+
+  it('makes the instances of a set again at each move of a sketch without a set of its rows', () => {
+    const instance = instanceOf();
+    const ids = points(instance, 200);
+    instance.draw.highlights.set({ id: 'a', target: ids.slice(0, 100), color: '#ff0000' });
+    settle(instance);
+    const { instances: made } = extentsOf(instance).gathers;
+    let built = 0;
+    for (const x of [0.1, 0.2, 0.3]) {
+      moveFew(instance, ids.slice(0, 10), x);
+      expect(made.built).toBeGreaterThanOrEqual(built + 10);
+      built = made.built;
+    }
+  });
+
+  it('makes the instances of a few selected no more for sketches and writes of others', () => {
+    const instance = instanceOf();
+    const ids = points(instance, 2_500);
+    const selected = ids.slice(0, 1_000);
+    select(instance, selected);
+    settle(instance);
+    move(instance, selected, by(0.1));
+    settle(instance);
+    const { gathers } = extentsOf(instance);
+    const { instances: made } = gathers;
+    expect(made.built).toBe(1_000);
+    for (const x of [0.1, 0.2]) moveFew(instance, ids.slice(2_400, 2_403), x);
+    const write = (id: string, at: [number, number]): void => {
+      instance.draw.features.update(id, { geometry: { type: 'Point', coordinates: at } });
+      settle(instance);
+    };
+    for (const x of [0.5, 0.6]) write(ids[2_300] as string, [x, 0.5]);
+    expect(made.built).toBe(1_000);
+    // What the instances of its own rows are made from is taken in: a position, then a style
+    write(ids[0] as string, [0.05, 0.05]);
+    expect(made.built).toBeGreaterThanOrEqual(2_000);
+    const { built } = made;
+    instance.draw.features.update(ids[1] as string, { style: { pointRadius: 30 } });
+    settle(instance);
+    expect(made.built).toBeGreaterThanOrEqual(built + 1_000);
+    expect(gathers.selection?.few?.moved).toHaveLength(1_000);
+  });
+
   it('makes the instances again for a sketch without a set that moves, not for one with a set', () => {
     const instance = instanceOf();
     const ids = points(instance, 200);
