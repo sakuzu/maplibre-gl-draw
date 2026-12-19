@@ -33,7 +33,7 @@ const TARGET_BYTES = AGGREGATE_TARGET_WIDTH * AGGREGATE_TARGET_LINES * 4;
 /** The GL of the tests: what it holds, and what the test decides */
 interface FakeGL {
   gl: WebGL2RenderingContext;
-  /** What `clientWaitSync` gives */
+  /** What asking for the fence gives */
   status: number;
   /** The values `getBufferSubData` writes, texel by texel */
   values: Float32Array;
@@ -41,7 +41,7 @@ interface FakeGL {
   readonly calls: string[];
   /** The buffer bound to read pixels into */
   packBuffer: unknown;
-  /** Whether `fenceSync` makes a fence */
+  /** Whether the GL makes a fence */
   fences: boolean;
 }
 

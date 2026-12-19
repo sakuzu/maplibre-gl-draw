@@ -263,7 +263,13 @@ async function watch(ids: readonly string[], operation: TransformOperation): Pro
     { ids, operation, most: MOST_FRAMES },
   );
   if (process.env.RECORD_EXTENTS) {
-    console.info('motion-readback', watched.frames, watched.after, watched.passRuns, Date.now() - started);
+    console.info(
+      'motion-readback',
+      watched.frames,
+      watched.after,
+      watched.passRuns,
+      Date.now() - started,
+    );
   }
   return watched as Watched;
 }
