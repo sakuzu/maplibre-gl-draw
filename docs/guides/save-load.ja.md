@@ -90,6 +90,70 @@ const rows = draw.document.toGeoJSON().features.map((f) =>
 引く関数で、たとえば `(id) => store.getFile(id)` です。渡さないと、
 画像は画素を持たずに書き出されます。
 
+### 大きな文書
+
+`toJSON()` と `toGeoJSON()` は文書全体を一度に作ります。地物が 10 万
+あると、それらとテキストを作る間、ページが止まります。
+`draw.document.stringify(format)` は、同じテキストを部分ごとに書き、
+部分と部分の間でページが描画と入力を受けられるように間を空けます。
+部分をつないだものは、`JSON.stringify(draw.document.toJSON())`
+(`native`) か `JSON.stringify(draw.document.toGeoJSON())` (`geojson`)
+のテキストです。
+
+```ts
+const parts: string[] = [];
+for await (const part of draw.document.stringify('geojson')) {
+  parts.push(part);
+}
+const blob = new Blob(parts, { type: 'application/geo+json' });
+```
+
+- 1 つの部分には `featuresPerPart` 個の地物が入ります。省くと 1,000
+  です (`stringify('native', { featuresPerPart: 500 })`)。部分の大きさは
+  時間ではなく地物の数で決まるので、頂点の多い地物や画像が多いときは、
+  小さな数を渡してください
+- 形式が `native` と `geojson` のどちらでもないときと、
+  `featuresPerPart` が 1 以上の整数でないときは、`stringify` を呼んだ
+  時にコード `invalidInput` の `DrawError` を投げます
+- 途中で止めるときは、イテレーターの `return()` を呼びます (`for await` から
+  `break` で抜けると呼ばれます)
+- 部分の間の空け方は、まとめての編集と同じです。そのため、表に出て
+  いないタブでは、ブラウザーがタイマーを遅らせるので、書き出しに時間が
+  かかります
+
+書き出す間に、文書が変わることがあります。`stringify` が始まるのは、
+呼んだ時ではなく、最初の部分を求めた時です。その間に変えたものは
+テキストに入ります。`stringify` は、始めた時にある地物を、その時の順に、
+その地物の部分を書く時の値で書きます。それより前に消された地物は
+書かず、後から作られた地物も書きません。`native` では、レイヤーと
+重ね順とグループは、始めた時の値で書きます。始めた後に作られた
+レイヤーかグループに移った地物と、グループが別のレイヤーに移った地物は、
+書くと読み込みがファイル全体を断るので、`stringify` はそこで止まります。
+イテレーターはコード `invalidState` の `DrawError` で失敗します。それまでに
+書いた部分は使わないでください。`geojson` の `bbox` は、地物を最初に
+読んだ時の値です。
+
+ファイルが文書の 1 つの時点を持つ必要があるときは、書き込みの途中の
+ものを待ち、書き出す間は文書を読み取り専用にします。
+
+<!-- docs-check:
+declare function save(parts: string[]): void;
+-->
+
+```ts
+await draw.waitForWrites();
+draw.setReadOnly(true);
+try {
+  const parts: string[] = [];
+  for await (const part of draw.document.stringify('native')) {
+    parts.push(part);
+  }
+  save(parts);
+} finally {
+  draw.setReadOnly(false);
+}
+```
+
 ## 読み込み
 
 `draw.document.load(source, options?)` は、`File` か `Blob`、JSON の
@@ -105,7 +169,7 @@ input?.addEventListener('change', async () => {
   try {
     const result = await draw.document.load(file);
     if (!result) return; // 読み取り専用
-    console.log(result.format, result.featureIds.length, result.replaced);
+    console.log(result.format, result.featureIds.count(), result.replaced);
     for (const { index, reason } of result.skipped ?? []) {
       console.warn(`feature ${index} left out: ${reason}`);
     }
@@ -121,13 +185,14 @@ input?.addEventListener('change', async () => {
 - `mode` で、文書を置き換える (`replace`。ライブラリーの文書の既定) か
   追加する (`merge`。GeoJSON の既定) かを選びます。ライブラリーの文書は
   置き換えしかできません。`replace` を指定した GeoJSON は、地物と
-  グループを置き換え、レイヤーは残します
-- データは文書を変える前に検証するので、失敗した読み込みでは、描いた
-  ものはそのまま残ります
-- ソースを読み終えた後 (画像ならデコードした後) の書き込みは、形式に
-  かかわらず、出どころ `load` の 1 つのトランザクションになります。
-  `document.changed` は 1 回で、変更を記録するリスナーにとっては 1 つの
-  手順です
+  グループを置き換え、レイヤーとその重ね順、メタデータ、ファイルは
+  残します ([置き換え](#置き換え))
+- データは文書を変える前に全体を読んで検証するので、失敗した読み込み
+  では、描いたものはそのまま残ります
+- 検証を終えた読み込みは、形式にかかわらず、出どころ `load` の 1 つの
+  まとめての編集として書きます。1 つの操作で、地物が多ければ部分に
+  分けて書くので、ページは応答を続けます
+  ([読み込みが書く間](#読み込みが書く間))
 - ライブラリーの文書は、どこかの形が不正なとき、存在しないものを参照
   しているとき、ライブラリーが読めない major の版のときは、全体を
   受け付けず、コード `invalidInput` で失敗します。前の major の版の
@@ -148,13 +213,13 @@ input?.addEventListener('change', async () => {
 - GeoJSON の地物は、`options.layerId` を指定すればそのレイヤーに、
   無ければ `maplibre-gl-draw:layerId` のレイヤーがあればそのレイヤーに、
   それも無ければアクティブなレイヤーに入ります
-- `options.layer` (`LayerInput`) を指定すると、同じトランザクションで
+- `options.layer` (`LayerInput`) を指定すると、読み込みの最初の部分で
   レイヤーを作り、すべての地物をそこに入れます。その ID は
   `LoadResult.layerId` に載ります。`layerId` と一緒には指定できません
   (`invalidInput`)
 - `options.group` (`featureIds` の無い `GroupInput`) を指定すると、
-  読んだ地物をすべて、同じトランザクションで作る 1 つのグループに
-  入れます。グループは地物が入った場所に置きます。このとき地物はすべて
+  読んだ地物をすべて 1 つの新しいグループに入れます。グループは
+  読み込みの最初の部分で空のまま作り、地物はその中に書きます。このとき地物はすべて
   1 つのレイヤー (`layer` か `layerId` のレイヤー、無ければアクティブな
   レイヤー) に入り、GeoJSON の地物が指すグループには入りません。その ID
   は `LoadResult.groupId` に載ります。何も読まなければグループは作り
@@ -163,18 +228,116 @@ input?.addEventListener('change', async () => {
 - Multi の形状は Multi の地物のまま保ちます。`flattenMulti: true`
   を指定すると単一の地物に分けます。`GeometryCollection` は、
   形状の型ごとに多くても 1 つの Multi の地物にまとめます
+- 位置の値は経度と緯度の 2 つです。3 つ目の値 (高さ) を持つ GeoJSON の
+  位置は、その値を落として読みます。そのような位置を持つライブラリーの
+  文書は `invalidInput` で受け付けません。高さを失ってはいけない
+  アプリケーションは、ファイルを `load` に渡す前に高さを探し、利用者に
+  聞いてください
+- 読んだ位置を持つ地物の位置の値は 2 つなので、位置の値が 3 つ以上の
+  レイヤーに位置を持つ地物が入る読み込みは、何も書く前に `invalidInput`
+  で受け付けません。形状の無い地物は位置を持たないので、そのような
+  レイヤーにも入ります。GeoJSON と画像では、そのレイヤーは上のとおりに
+  決めます。指定したレイヤー、地物が名指すレイヤー、またはアクティブな
+  レイヤーで、`loadMany` の前の項目が残すレイヤーや書き直すレイヤーも
+  含みます。ライブラリーの文書では、地物が名指す、残した
+  `default-layer` です。レイヤーは、`load` を呼んだ時ではなく、読み込みが
+  書き始める時の姿で読みます。ほかの読み込みの後で待つ読み込みは、
+  その間の変更を見ます
 
-何かを読んだ読み込みは、同じ結果を載せて `document.loaded` を出し、
-追加した地物ごとに `feature.created` を出します。読み込み 1 回ごとに
-反応するには、`document.changed` か `document.loaded` を受けてください
-([イベント](../reference/events.md))。
+何かを読んだ読み込みは、追加した地物ごとに、その地物を書いた部分で
+`feature.created` を出し、最後の部分を書いた後に、同じ結果を載せて
+`document.loaded` を出します。読み込み 1 回ごとに反応するには、
+`document.loaded` を受けてください ([イベント](../reference/events.md))。
+
+### 読み込みが書く間
+
+地物の多い読み込みは、部分に分けて書き、部分と部分の間でページが描画と
+入力を受けられるように間を空けます。どの部分も、読み込みの
+`operationId` を持つ `document.changed` になり、最後の部分だけが
+`hasMoreParts` を持ちません。部分は次の順に書きます。
+
+1. 最初の部分。`mode: 'replace'` なら、文書を空にし、置き換えで残す
+   ものを書き直します。続いて、ライブラリーの文書のレイヤーと重ね順と
+   メタデータ、`options.layer` のレイヤー、`options.group` のグループを
+   書きます
+2. ソースごとに、ソースの順に、ファイル、グループ、地物を書きます
+
+読み込みと、インスタンスのほかのまとめての編集は、呼んだ順に 1 つずつ
+書きます。読み込みは、ソースを読んで検証する間もこの列で待ち、後から
+呼んだまとめての編集は、読み込みを書き終えるまで待ちます。
+`draw.waitForWrites()` は、検証の途中の読み込みも待ちます。
+`draw.transact` の中で呼んだ読み込みは、そのトランザクションには
+入りません。先にソースを読むので、別の操作として書きます。
+
+読み込みは、渡されたオブジェクト (ライブラリーの文書や GeoJSON) を、
+間を空けながら検証の間に読みます。Promise が決まるまで、そのオブジェクトを
+変えないでください。それより前に変えた値は、読まれるかどうか決まりません。
+
+部分と部分の間には、ほかの書き込みが入ることがあります。利用者の編集、
+拡張の書き込み、インスタンスの外から Store に書いた変更などです。
+読み込みは、部分ごとに、その時の文書に対して書きます。
+
+- 地物の部分を書く前にその地物のレイヤーが消されていたら、その地物は
+  書きません。理由 `layer deleted before write` を付けて `skipped` に
+  載せ、読み込みは続けます
+- ほかの操作が文書を丸ごと替えたとき (置き換えの読み込みや、ほかから
+  文書を受け取った Store)、書き始めた読み込みはそこで終わります。書いて
+  いない地物は、理由 `document replaced before write` を付けて `skipped`
+  に載せます
+- 文書が読み取り専用になって止まった読み込みは、書いた部分を残し、
+  `stopped: true` を返します
+
+これらの場合でも Promise は失敗しません。すべての地物が届く必要がある
+ときは、読み込みの後に `skipped` を見てください。`skipped` には、形状の
+ために除いた地物も、別の理由で載ります。
+
+結果の `featureIds` は `IdSet` です。`count()`、`has()`、`iterate()`、
+`toArray()` で読みます。`toArray()` は 10,000 を超える ID で
+`tooManyItems` を投げるので、大きな読み込みの ID は `iterate()` で
+読んでください。
+
+<!-- docs-check:
+declare const file: File;
+-->
+
+```ts
+const result = await draw.document.load(file);
+for (const id of result?.featureIds.iterate() ?? []) {
+  console.log(id);
+}
+```
+
+### 置き換え
+
+置き換えは、最初の部分で文書を空にします。その変更は `reset: true` を
+持ちます。置き換えで残すものは、同じ部分で、同じ ID と値で書き直す
+ので、リスナーには、更新ではなく、削除されてから作られたものとして
+届きます。
+
+- ライブラリーの文書では、文書はファイルのとおりになります。
+  メタデータもファイルのとおりで、ファイルに無いメタデータの key は
+  読み込みの後に残りません。`default-layer` は、ファイルに無ければ
+  残します。ファイルの地物は残した `default-layer` を名指せます。
+  そのレイヤーの位置の値が 3 つ以上のときは、それを名指す位置を持つ
+  地物があると、読み込みを `invalidInput` で受け付けません
+- GeoJSON と画像は、地物とグループを置き換えます。レイヤー、その
+  重ね順、メタデータ、ファイルは残し、同じ ID で削除されてから作られた
+  ものとして届きます
+
+置き換えの部分を書く間、まだ書き直されていない選んだ地物は、選ばれた
+ままです。`draw.selection.get().ids` はその ID を数え、`has` で持つと
+答えますが、その ID の `draw.features.get` は `undefined` を返し、
+その ID を `selection.set` や `add` に渡すと `notFound` を投げます。
+置き換えが終わると、選択は書き直された地物を残し、それ以外を外します。
+編集中の地物と非表示の地物も同じです。
 
 ### 複数のソースをまとめて読む
 
 `draw.document.loadMany(items)` は、すべてのソースを先に読み、それから
-全部を 1 つのトランザクションで書きます。そのため、複数のファイルの
-取り込みが 1 回の `document.changed` になり、取り消すのも送るのも 1 回で
-済みます。項目は順に、`load` と同じように書きます。
+全部を 1 つのまとめての編集で書きます。そのため、複数のファイルの
+取り込みが、1 つの `operationId` を持つ 1 つの操作になります。部分に
+分かれても、取り消すのも送るのも 1 つの操作として扱えます。項目は
+順に、`load` と同じように書きます。
 
 ```ts
 declare const files: File[];
@@ -190,8 +353,8 @@ console.log(results?.length); // 読み取り専用のあいだは null
 
 項目のオプションに `layer` と `group` を指定すれば、ファイルごとに
 レイヤーを 1 つ、フォルダーにグループを 1 つ作る取り込みも 1 つの
-トランザクションのままです。新しいレイヤーと地物とグループは、1 回の
-`document.changed` と、Store の 1 回の通知で届きます。
+操作のままです。どの項目の新しいレイヤーとグループも最初の部分で届き、
+地物はその後に届きます。
 
 ```ts
 declare const folder: { name: string; files: File[] };
@@ -208,7 +371,7 @@ for (const result of results ?? []) console.log(result.layerId, result.groupId);
 項目の `layerId` には、前の項目が `layer` で作るレイヤーも指定できます。
 1 回の取り込みの複数のファイルで新しいレイヤーを 1 つ共有し、ある
 ファイルの地物をそのレイヤーのグループにまとめることも、同じ
-トランザクションのままできます。
+操作のままできます。
 
 ```ts
 declare const files: File[];
@@ -323,9 +486,54 @@ console.log(app.features.count(), parsed.features.length);
 
 この関数は、空でない文字列を返します。その文字列は文書が続く間
 一意で、名付けたものを消した後も使い回してはいけません。
-`features.create` の `id` のように、コードが渡した ID はそのまま
-使います。`parseGeoJSON` と `parseNative` にも同じ関数を渡すと、文書の
-ID がすべて 1 か所から来ます。
+`features.create` の `id` のように、コードが渡した ID は、`acceptsId`
+が受けるならそのまま使います。`parseGeoJSON` と `parseNative` にも
+同じ関数を渡すと、文書の ID がすべて 1 か所から来ます。
+
+オプション `acceptsId` は、その対になるものです。ライブラリーが作って
+いない ID を残してよいかを決めます。何かを書く前に問われるのは、
+`features.create`、`layers.create`、`groups.create` とそれぞれの
+`createMany` に渡した `id`、モードが確定する形の ID、読み込みの
+`layer.id` と `group.id`、読み込みが持ってくる ID (ライブラリーの形の
+文書の地物、グループ、レイヤー、ファイルのすべてと、GeoJSON の地物の
+すべて) です。`true` を返したときだけ受けます。受けない ID を渡した
+作成は、`DrawError` (コード `invalidInput`) を投げ、何も書きません。
+読み込みは、その地物、グループ、レイヤー、ファイルに `generateId` で
+新しい ID を振り、それを指す参照 (地物のレイヤーとグループ、グループの
+レイヤー、レイヤーの並び、グループの中の地物、重ね順、画像のファイル)
+も新しい ID に替えます。プロパティーの値に書かれた ID はそのままです。
+この関数が投げたときは、作成はその誤りを投げ、読み込みは
+`invalidState` で断ります (投げた誤りを cause に持ちます)。どちらも
+何も書きません。
+
+```ts
+import { createDraw } from '@sakuzu/maplibre-gl-draw';
+
+/** このアプリケーションが作った ID。独自のデータベースが持つ物の代わり */
+const mine = new Set<string>();
+const generateId = () => {
+  const id = crypto.randomUUID();
+  mine.add(id);
+  return id;
+};
+const owned = createDraw(map, { generateId, acceptsId: (id) => mine.has(id) });
+console.log(owned.features.count());
+```
+
+アプリケーションがこの文書のために作った ID だけを受ける関数を渡して
+ください。ほかの文書の ID のように、よそから来た ID も、自分の ID と
+同じ形をしていることがあります。また、自分の `generateId` が後で
+作りうる ID を今受けてはいけません。受けると、`generateId` が文書にすでにある ID を返すことが
+あり、一意である約束が崩れます。`default-layer` の ID、重ね順の
+レイヤーでない項目、ライブラリーが作る ID、`features.restore`、Store に
+直に書いた変更は問いません。`acceptsId` が何を返しても、ライブラリーの
+形の文書で置き換えるときは、今の文書の、位置の値が 3 つ以上のレイヤーと
+同じ ID を持つファイルのレイヤーに新しい ID を振ります。`default-layer`
+も同じで、ファイルのレイヤーが今の `default-layer` に代わります。
+`layers.create` は、このインスタンスが持っていて変更が消したレイヤーの
+ID を、問わずに受けます。そのレイヤーを作り直してから、
+`features.restore` でその地物を戻せるようにするためです。このオプション
+は、インスタンスを作るときにしか指定できません。
 
 ## 地図にドロップされたファイル
 
@@ -503,7 +711,10 @@ core は変更の履歴を持ちません。リスナーが文書を追いかけ
 - どの更新にも変更前の `previous` のオブジェクトが付き、削除には削除した
   オブジェクトが付きます
 - 1 つのトランザクションが 1 つの変更になるので、幾何演算、グループ化、
-  複数の地物のドラッグは 1 つの手順として届きます
+  複数の地物のドラッグは 1 つの手順として届きます。読み込みとほかの
+  まとめての編集は、同じ `operationId` を持つ部分に分かれて届きます
+- `reset: true` の変更は、文書の全部を取り去った変更です。取り去った
+  ものは削除として、その中で書き直したものは作成として届きます
 - `source` は変更の出どころを示します。編集と API の呼び出しなら
   `'local'`、どの形式の読み込みでも `'load'`、自前のストアなら
   `'remote'` で、`transact` に渡した任意の値も入ります

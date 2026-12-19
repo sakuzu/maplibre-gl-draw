@@ -2565,7 +2565,7 @@ const PARITY_EVENT_READS: { [K in keyof DrawEvents]-?: (p: DrawEvents[K]) => unk
   'group.deleted': (p) => ({ group: readGroup(p.group), source: p.source }),
   'metadata.updated': (p) => ({ metadata: p.metadata, previous: p.previous, source: p.source }),
   'document.changed': (p) => readChange(p),
-  'document.loaded': (p) => ({ result: p.result, source: p.source }),
+  'document.loaded': (p) => ({ result: readLoadResult(p.result), source: p.source }),
   'selection.changed': (p) => ({
     selection: readSelection(p.selection),
     previous: readSelection(p.previous),
@@ -2788,6 +2788,19 @@ const sizeOf = (items: readonly { id: string }[]) => ({
 });
 
 /**
+ * A result of `document.load` with its IDs read as an array (`IdSet.toArray`); any other value
+ * as it is
+ */
+function readLoadResult(value: unknown): unknown {
+  if (value === null || typeof value !== 'object' || !('featureIds' in value)) return value;
+  const { featureIds } = value as { featureIds: unknown };
+  if (featureIds === null || typeof featureIds !== 'object' || !('toArray' in featureIds)) {
+    return value;
+  }
+  return { ...value, featureIds: (featureIds as IdSet).toArray() };
+}
+
+/**
  * The reader: the one place that reads the public API for the table
  *
  * `target` is the instance (`ParityInstance.draw`), a Store (for the views `store.*`), or the
@@ -2828,7 +2841,7 @@ export function readParity(target: unknown, view: ParityView, ...args: unknown[]
         hidden: draw.hidden.list().toArray(),
       }));
     case 'value':
-      return a;
+      return Array.isArray(a) ? a.map(readLoadResult) : readLoadResult(a);
     case 'events':
       return log
         .filter(([name]) => name !== 'document.changed')

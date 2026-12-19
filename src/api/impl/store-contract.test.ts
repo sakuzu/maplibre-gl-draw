@@ -122,12 +122,14 @@ describe('a Store of the application', () => {
     draw.setInteractionLocked(false);
     draw.setReadOnly(true);
     draw.setReadOnly(false);
-    await draw.document.load({
+    const loading = draw.document.load({
       type: 'FeatureCollection',
       features: [
         { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [1, 2] } },
       ],
     });
+    await vi.runAllTimersAsync();
+    await loading;
     draw.features.delete(point.id);
     draw.document.toJSON();
 
@@ -243,13 +245,15 @@ describe('a load into a Store of the application', () => {
     const before = draw.document.toJSON();
     const changes: StoreChange[] = [];
     const unsubscribe = host.store.subscribe((change) => changes.push(change));
-    const results = await draw.document.loadMany([
+    const loading = draw.document.loadMany([
       { source: collection('a'), options: { layer: { name: 'roads.geojson' } } },
       {
         source: collection('b', 'c'),
         options: { layer: { name: 'shops.geojson' }, group: { name: 'town' } },
       },
     ]);
+    await vi.runAllTimersAsync();
+    const results = await loading;
     expect(changes).toHaveLength(1);
     const [roads, shops] = results ?? [];
     expect(draw.features.get('a')?.layerId).toBe(roads?.layerId);

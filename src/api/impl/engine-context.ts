@@ -67,6 +67,7 @@ import { memberRowsOf } from '../../view/sketch/selected-members.js';
 import { Sketches } from '../../view/sketch/sketches.js';
 import { createSelectionScope, type SelectionScope } from '../../view/ui/selection-scope.js';
 import type { FeatureTypesCollection } from '../extensions.js';
+import { type AcceptedIds, createAcceptedIds } from './accepted-ids.js';
 import { createDocumentAccess } from './document-access.js';
 import { registeredTypeOf } from './extensions.js';
 
@@ -105,6 +106,11 @@ export interface EngineOptions {
   initDefaultLayer?: boolean;
   /** Makes the ID of every feature, group, layer and file the engine creates (ULIDs by default) */
   generateId?: () => string;
+  /**
+   * Whether an ID given by the caller can name a new feature, group, layer or file (every ID is
+   * taken by default)
+   */
+  acceptsId?: (id: string) => boolean;
   /** Tells the entries of the stacking order that are outside the document */
   isExternalEntry?: (entryId: string) => boolean;
   /** The pixel ratio to draw with, instead of the one of the map */
@@ -192,6 +198,7 @@ export interface Context {
       | 'store'
       | 'initDefaultLayer'
       | 'generateId'
+      | 'acceptsId'
       | 'topology'
       | 'snap'
       | 'trace'
@@ -246,6 +253,8 @@ export interface Context {
   /** The snapping candidates of the custom feature types of this instance */
   snapTargets: SnapTargetsRegistry;
   generateFeatureId: () => string;
+  /** The IDs given to a creation that can be used (the `acceptsId` option) */
+  acceptedIds: AcceptedIds;
   getCurrentLayerId: () => string;
   setActiveLayerId: (id: string) => void;
   getActiveLayerId: () => string;
@@ -536,6 +545,7 @@ export function createContext(
     selectionScope,
     snapTargets,
     generateFeatureId,
+    acceptedIds: createAcceptedIds(options.acceptsId),
     getCurrentLayerId: getActiveLayerId,
     setActiveLayerId,
     getActiveLayerId,

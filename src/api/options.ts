@@ -401,7 +401,7 @@ export interface AutoNameOptions {
 
 /**
  * The options that can change while the instance runs, with `draw.options.update`: every
- * option but `defaultMode`, `store`, `initDefaultLayer` and `generateId`.
+ * option but `defaultMode`, `store`, `initDefaultLayer`, `generateId` and `acceptsId`.
  */
 export interface RuntimeOptions {
   /** Replaces the words the library shows */
@@ -471,10 +471,26 @@ export interface DrawOptions extends RuntimeOptions {
    * a selection, the results of a geometry operation, an image and every feature of a GeoJSON
    * load. It must return a non-empty string that is unique for the lifetime of the document
    * and never reused, also after the thing it named was deleted. An ID given by the caller,
-   * such as `id` of `features.create`, is used as it is. When it is left out, the IDs are
-   * ULIDs.
+   * such as `id` of `features.create`, is used as it is when `acceptsId` takes it. When it is
+   * left out, the IDs are ULIDs.
    */
   generateId?: () => string;
+  /**
+   * Whether an ID given by the caller can name a new feature, group, layer or file; only at
+   * creation. It is the counterpart of `generateId`, for an application whose IDs have a form
+   * of its own (the keys of its database, say): it decides whether an ID that comes from
+   * elsewhere, such as one in a file the user opens, can be kept. It is asked for every ID the
+   * library did not make, such as `id` of `features.create` and the IDs a document of the
+   * library brings to a load, before anything is written; a change written to the Store
+   * directly is not asked. A creation whose ID it does not take
+   * throws `DrawError` with the code `invalidInput` and writes nothing, and a load gives such
+   * a feature, group, layer or file a new ID from `generateId`, the references to it naming
+   * the new one. Every ID is taken when it is left out.
+   *
+   * @param id - The ID given
+   * @returns True when the ID can be used
+   */
+  acceptsId?: (id: string) => boolean;
 }
 
 /**

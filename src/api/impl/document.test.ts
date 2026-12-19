@@ -7,19 +7,21 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { InstanceDocument } from '../../store/document-access.js';
-import { createResourceDeps, createTestDocument } from '../../test-utils.js';
+import { createResourceDeps, createTestEdits } from '../../test-utils.js';
 import type { DocumentResource } from '../document.js';
 import { DrawError } from '../errors.js';
 import type { MetadataResource } from '../metadata.js';
+import type { BulkEdits } from './bulk-edits.js';
 import { createDocument } from './document.js';
 import { createMetadata } from './metadata.js';
 
 let store: InstanceDocument;
 let metadata: MetadataResource;
 let doc: DocumentResource;
+let edits: BulkEdits;
 
 beforeEach(() => {
-  store = createTestDocument();
+  ({ store, edits } = createTestEdits());
   store.createLayer({
     id: 'l1',
     name: 'l1',
@@ -42,7 +44,7 @@ beforeEach(() => {
   });
   const deps = createResourceDeps(store);
   metadata = createMetadata(deps);
-  doc = createDocument(deps);
+  doc = createDocument(deps, { edits });
 });
 
 describe('draw.metadata', () => {
@@ -183,9 +185,9 @@ describe('draw.document', () => {
       ],
     };
     const into = await doc.load(named, { layerId: 'l2' });
-    expect(store.getFeature(into?.featureIds[0] ?? '')?.layerId).toBe('l2');
+    expect(store.getFeature(into?.featureIds.toArray()[0] ?? '')?.layerId).toBe('l2');
     const own = await doc.load(named);
-    expect(store.getFeature(own?.featureIds[0] ?? '')?.layerId).toBe('l1');
+    expect(store.getFeature(own?.featureIds.toArray()[0] ?? '')?.layerId).toBe('l1');
   });
 
   it('replaces the features and groups with GeoJSON in one transaction, keeping the layers', async () => {
@@ -225,7 +227,8 @@ describe('draw.document', () => {
       ],
     };
     const result = await doc.load(file, { mode: 'replace' });
-    expect(result).toMatchObject({ format: 'geojson', featureIds: ['a'], replaced: true });
+    expect(result).toMatchObject({ format: 'geojson', replaced: true });
+    expect(result?.featureIds.toArray()).toEqual(['a']);
     expect(notifications).toEqual(['load']);
     expect(store.listFeatures().map((f) => [f.id, f.groupId])).toEqual([['a', undefined]]);
     expect(store.getFeature('a')?.geometry).toEqual({ type: 'Point', coordinates: [5, 6] });
@@ -314,9 +317,11 @@ describe('document.loadMany', () => {
     ]);
     expect(notifications).toEqual(['load']);
     const [first, second] = results ?? [];
-    expect(first).toMatchObject({ featureIds: ['p'], layerId: expect.any(String) });
+    expect(first).toMatchObject({ layerId: expect.any(String) });
+    expect(first?.featureIds.toArray()).toEqual(['p']);
     expect(first?.groupId).toBeUndefined();
-    expect(second).toMatchObject({ featureIds: ['q', 'r'], layerId: expect.any(String) });
+    expect(second).toMatchObject({ layerId: expect.any(String) });
+    expect(second?.featureIds.toArray()).toEqual(['q', 'r']);
     const firstLayer = store.getLayer(first?.layerId ?? '');
     const secondLayer = store.getLayer(second?.layerId ?? '');
     expect(firstLayer).toMatchObject({ name: 'first' });
@@ -511,11 +516,16 @@ describe('document.loadMany store contents', () => {
     const generated = new Map<string, string>();
     const loaded = [first, ...(results ?? [])];
     // The features in the order they were made (the layer lists them in stacking order)
-    const featureIds = loaded.flatMap((result) => result?.featureIds ?? []);
+    const featureIds = loaded.flatMap((result) => result?.featureIds.toArray() ?? []);
     expect(featureIds.length).toBe(store.countFeatures());
     const contents = JSON.stringify(
       {
-        results: loaded,
+        // The fields a result had before it carried the counts of its edit, its IDs as an array
+        results: loaded.map((result) => {
+          if (!result) return result;
+          const { format, featureIds: ids, replaced, skipped, layerId, groupId } = result;
+          return { format, featureIds: ids.toArray(), replaced, skipped, layerId, groupId };
+        }),
         layers: store.listLayers().map((layer) => ({
           ...layer,
           items: store.listItemIds(layer.id, 0, store.countItems(layer.id)),

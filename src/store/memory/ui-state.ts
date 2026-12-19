@@ -104,6 +104,12 @@ export class ClientState {
   // respect it. Not part of the document.
   readonly #locallyHidden = new Set<string>();
 
+  /**
+   * The selection when the box selection under way started, which cancelling it gives back (null
+   * while none is under way): it lets go of what leaves the document as the selection does
+   */
+  #boxPrevious: Selection | null = null;
+
   #notification: ClientNotification | null = null;
   readonly #listeners = new Set<(change: ClientChange) => void>();
   /** The depth of the operations that hold the changes back from the subscribers */
@@ -152,6 +158,43 @@ export class ClientState {
   /** The selection: its IDs are a set that never changes, the same one until the selection does */
   getSelection(): Selection {
     return { type: this.#selection.type, ids: this.#selection.ids };
+  }
+
+  /**
+   * The sets of features the state holds: the selection of features (the rows of their IDs are
+   * found again through them when a change creates them, see `RowIdSet.rowsCreated`)
+   */
+  heldFeatureSets(): IdSet[] {
+    const sets: IdSet[] = [];
+    if (this.#selection.type === 'feature') sets.push(this.#selection.ids);
+    if (this.#boxPrevious?.type === 'feature') sets.push(this.#boxPrevious.ids);
+    return sets;
+  }
+
+  // The box selection
+
+  /** A box selection starts: the selection now is the one cancelling it gives back */
+  beginBoxSelection(): void {
+    this.#boxPrevious = { type: this.#selection.type, ids: this.#selection.ids };
+  }
+
+  /** The box selection ends with the selection it made: nothing is given back */
+  endBoxSelection(): void {
+    this.#boxPrevious = null;
+  }
+
+  /**
+   * The box selection is cancelled: the selection it started from is given back, without what
+   * cannot be seen now (see `pruneInvisible`). Nothing when none is under way
+   */
+  cancelBoxSelection(): void {
+    const previous = this.#boxPrevious;
+    if (!previous) return;
+    this.#boxPrevious = null;
+    this.#write(() => {
+      this.#select(previous.type, previous.ids);
+      this.pruneInvisible();
+    });
   }
 
   /** Replaces the selection (`null`, or no ID, clears it) */
@@ -287,6 +330,7 @@ export class ClientState {
         const ids = document.idSetWithout(type, selected, (other) => other === id);
         this.#select(ids.count() === 0 ? null : type, ids);
       }
+      this.#boxPreviousWithout(document, (other) => other === id);
       if (this.#editingIds.includes(id)) this.endEditing([id]);
       if (this.#locallyHidden.delete(id)) this.#changed({ uiStateChanged: true });
     });
@@ -308,6 +352,7 @@ export class ClientState {
         const kept = document.idSetWithout(type, selected, gone);
         if (kept !== selected) this.#select(kept.count() === 0 ? null : type, kept);
       }
+      this.#boxPreviousWithout(document, gone);
       if (this.#editingIds.length > 0) {
         const ended = this.#editingIds.filter(gone);
         if (ended.length > 0) this.endEditing(ended);
@@ -338,7 +383,12 @@ export class ClientState {
       kept = document.shownFeatureSetOf(ids);
     } else {
       const shown = createShownLookup(document, this.#locallyHidden);
-      kept = document.idSetWithout(type, ids, (id) => !shown(type, id));
+      // What the document does not hold is not looked at, and stays
+      kept = document.idSetWithout(
+        type,
+        ids,
+        (id) => namedBy(document, type, id) && !shown(type, id),
+      );
     }
     if (kept !== ids) {
       this.#write(() => this.#select(kept.count() > 0 ? type : null, kept));
@@ -346,16 +396,22 @@ export class ClientState {
   }
 
   /**
-   * Follows a change of the document, whatever wrote it: the IDs it deleted are forgotten,
-   * what it hid leaves the selection, and the vertex selection follows its vertices (and ends
-   * when its feature is gone or none of them can be followed)
+   * Follows a change of the document, whatever wrote it: the IDs it deleted are forgotten, what it
+   * created or updated that the selection holds leaves it when it cannot be seen (every item
+   * selected is looked at when the change hides a layer or a group or moves a group), and the
+   * vertex selection follows its vertices (and ends when its feature is gone or none of them can be
+   * followed). A change with `reset` reaches it only when it is not a part of an operation written
+   * in parts (the notification takes `reset` and what was deleted off a part): the state is made
+   * to agree with the document (`reconcile`), and the vertex selection ends
    */
   followDocument(changes: StoreChange): void {
     this.#write(() => {
       if (changes.reset === true) {
-        // What the replacement took out is not listed whole: each ID the state holds is asked
-        this.#forgetGone();
-      } else if (
+        this.reconcile();
+        if (this.#selectedVertices) this.setSelectedVertices(null);
+        return;
+      }
+      if (
         changes.features?.deleted?.length ||
         changes.groups?.deleted?.length ||
         changes.layers?.deleted?.length
@@ -367,23 +423,36 @@ export class ClientState {
         for (const layer of changes.layers?.deleted ?? []) deleted.add(layer.id);
         this.forgetAll(deleted);
       }
-      if (mayHide(changes)) this.pruneInvisible();
+      if (containersMayHide(changes)) this.pruneInvisible();
+      else this.#pruneWritten(changes);
       this.#followVertices(changes);
     });
   }
 
-  // Private
+  /**
+   * Makes the state agree with the document once a replacement of the whole document is over: the
+   * IDs held that no longer name anything are let go of, then what cannot be seen leaves the
+   * selection
+   */
+  reconcile(): void {
+    this.#write(() => {
+      this.forgetGoneAll();
+      this.pruneInvisible();
+    });
+  }
 
   /**
    * Forgets the IDs of the selection, of the features being edited and of the hidden items that
    * no longer name anything, each asked of the document: nothing is read while the state holds
-   * none, and an ID written again by the change stays
+   * none, and an ID written again stays. Called for a replacement of the whole document, at once
+   * or at the end of the operation written in parts that replaced it
    */
-  #forgetGone(): void {
+  forgetGoneAll(): void {
     if (
       this.#selection.ids.count() === 0 &&
       this.#editingIds.length === 0 &&
-      this.#locallyHidden.size === 0
+      this.#locallyHidden.size === 0 &&
+      (this.#boxPrevious?.ids.count() ?? 0) === 0
     ) {
       return;
     }
@@ -391,8 +460,49 @@ export class ClientState {
       ...this.#selection.ids.iterate(),
       ...this.#editingIds,
       ...this.#locallyHidden,
+      ...(this.#boxPrevious?.ids.iterate() ?? []),
     ]);
     this.forgetAll(ids);
+  }
+
+  // Private
+
+  /** The selection the box selection under way gives back, without the IDs `leaves` names */
+  #boxPreviousWithout(document: ClientDocument, leaves: (id: string) => boolean): void {
+    const previous = this.#boxPrevious;
+    if (!previous || previous.type === null || previous.ids.count() === 0) return;
+    const kept = document.idSetWithout(previous.type, previous.ids, leaves);
+    if (kept !== previous.ids) this.#boxPrevious = { type: previous.type, ids: kept };
+  }
+
+  /**
+   * Takes out of the selection what a change created or updated that cannot be seen: only the
+   * items of the change the selection holds are looked at
+   */
+  #pruneWritten(changes: StoreChange): void {
+    const document = this.#notification?.document;
+    const { type, ids } = this.#selection;
+    if (!document || type === null || ids.count() === 0) return;
+    const shown = createShownLookup(document, this.#locallyHidden);
+    const unseen = new Set<string>();
+    if (type === 'feature') {
+      for (const feature of changes.features?.created ?? []) {
+        if (ids.has(feature.id) && !shown('feature', feature.id, feature)) unseen.add(feature.id);
+      }
+      for (const { id, feature } of changes.features?.updated ?? []) {
+        if (ids.has(id) && !shown('feature', id, feature)) unseen.add(id);
+      }
+    } else {
+      const items = type === 'group' ? changes.groups : changes.layers;
+      const written = [
+        ...(items?.created ?? []).map((item) => item.id),
+        ...(items?.updated ?? []).map((entry) => entry.id),
+      ];
+      for (const id of written) if (ids.has(id) && !shown(type, id)) unseen.add(id);
+    }
+    if (unseen.size === 0) return;
+    const kept = document.idSetWithout(type, ids, (id) => unseen.has(id));
+    this.#write(() => this.#select(kept.count() > 0 ? type : null, kept));
   }
 
   /** Runs a write of the state as one operation of the Store it is attached to */
@@ -500,12 +610,11 @@ function appendClientChange(target: ClientChange, change: ClientChange): void {
 }
 
 /**
- * Whether a notification can hide something that was visible: a change of the visible flag
- * of a feature, or of its place (a feature moved into a hidden layer or group), a group or a
- * layer whose visible flag turned off, and a group moved to another layer. A change of only the
- * name or the order of a group or a layer hides nothing
+ * Whether a notification can hide what is in a container: a layer or a group whose visible flag
+ * turned off, and a group moved to another layer. A change of only the name or the order of a
+ * group or a layer hides nothing (what a change does to a feature is looked at feature by feature)
  */
-function mayHide(changes: StoreChange): boolean {
+function containersMayHide(changes: StoreChange): boolean {
   for (const { layer, previous } of changes.layers?.updated ?? []) {
     if (previous.visible && !layer.visible) return true;
   }
@@ -513,11 +622,13 @@ function mayHide(changes: StoreChange): boolean {
     if (previous.visible && !group.visible) return true;
     if (group.layerId !== previous.layerId) return true;
   }
-  for (const { feature, previous } of changes.features?.updated ?? []) {
-    if (feature.visible !== previous.visible) return true;
-    if (feature.layerId !== previous.layerId || feature.groupId !== previous.groupId) return true;
-  }
   return false;
+}
+
+/** Whether the document holds an item of a type of the selection */
+function namedBy(document: ClientDocument, type: SelectionType, id: string): boolean {
+  if (type === 'feature') return document.getFeature(id) !== undefined;
+  return (type === 'group' ? document.getGroup(id) : document.getLayer(id)) !== undefined;
 }
 
 /**
@@ -529,7 +640,7 @@ function mayHide(changes: StoreChange): boolean {
 function createShownLookup(
   document: ClientDocument,
   hidden: ReadonlySet<string>,
-): (type: SelectionType, id: string) => boolean {
+): (type: SelectionType, id: string, feature?: Feature) => boolean {
   const layers = new Map<string, boolean>();
   const groups = new Map<string, boolean>();
 
@@ -557,10 +668,10 @@ function createShownLookup(
     return shown;
   };
 
-  return (type, id) => {
+  return (type, id, given) => {
     if (type === 'layer') return layerShown(id);
     if (type === 'group') return groupShown(id);
-    const feature = document.getFeature(id);
+    const feature = given ?? document.getFeature(id);
     if (!feature?.visible || hidden.has(id)) return false;
     if (feature.groupId && !groupShown(feature.groupId)) return false;
     return layerShown(feature.layerId);

@@ -13,7 +13,9 @@
  * the instance gives) here too, in the transaction that tells them, once they are in the change
  * being told: so what the state of this client changes in following them is told in the same
  * change. In a part of an operation, the IDs the parts deleted are kept until the operation
- * ends, and leave the state of this client then, at once.
+ * ends, and leave the state of this client then, at once. An operation a part of which replaced
+ * the whole document (`reset`) lets go, at its end, of every ID that no longer names anything,
+ * whether the instance wrote it or it was written to the Store directly.
  */
 
 import { DrawError } from '../../../shared/errors.js';
@@ -77,7 +79,7 @@ export function createNotify(
   movesBefore: MovesBefore,
   reading: ChangeReading,
 ) {
-  const { setOfRows, rowsLeaveSets } = sets;
+  const { setOfRows, rowsLeaveSets, rowsArriveInSets } = sets;
   const { trimCache } = features;
   const { followMarkers } = markers;
   const { rowsLeaveIterators } = matching;
@@ -297,65 +299,116 @@ export function createNotify(
   let partScope: { readonly operationId: number; more: boolean } | null = null;
 
   /**
-   * The IDs the parts of each operation written in parts deleted: they leave the selection, the
-   * editing and the items this client hides at once, when the last part of the operation is told
+   * The operations written in parts that are under way, by their number, whoever writes them (the
+   * instance, or another, writing to the Store directly): `replaced` says a part replaced the whole
+   * document (`reset`), and `gone` holds the IDs the parts of an operation that did not deleted,
+   * let go of when it ends. An operation ends with its last part, or with a change with `reset` of
+   * another operation (the Store takes one left open as ended then)
    */
-  const goneInParts = new Map<number, Set<string>>();
+  const openOperations = new Map<number, { gone: Set<string> | null; replaced: boolean }>();
 
-  /** Notes the IDs a change of a part deleted, for the end of its operation */
-  const noteGoneInPart = (operationId: number, change: StoreChange): void => {
-    let gone = goneInParts.get(operationId);
+  /** Notes the IDs a part deleted, for the end of its operation */
+  const noteGoneInPart = (open: { gone: Set<string> | null }, change: StoreChange): void => {
     for (const list of [change.features?.deleted, change.groups?.deleted, change.layers?.deleted]) {
       if (!list || list.length === 0) continue;
-      gone ??= new Set();
-      for (const item of list) gone.add(item.id);
+      open.gone ??= new Set();
+      for (const item of list) open.gone.add(item.id);
     }
-    if (gone) goneInParts.set(operationId, gone);
   };
 
-  /** The IDs the parts of an operation deleted leave the state of this client, at once */
-  const forgetGoneInParts = (operationId: number): void => {
-    const gone = goneInParts.get(operationId);
-    goneInParts.delete(operationId);
-    if (gone && gone.size > 0) client.forgetAll(gone);
+  /** Whether a replacement of the whole document written in parts is under way */
+  const replacing = (): boolean => {
+    for (const open of openOperations.values()) if (open.replaced) return true;
+    return false;
+  };
+
+  /**
+   * An operation ends with its last part: a replacement makes the state of this client agree with
+   * the document once no replacement is under way, another lets go of the IDs its parts deleted
+   */
+  const endOperation = (operationId: number): void => {
+    const open = openOperations.get(operationId);
+    openOperations.delete(operationId);
+    if (open?.replaced) {
+      if (!replacing()) client.reconcile();
+    } else if (open?.gone && open.gone.size > 0) {
+      client.forgetAll(open.gone);
+    }
+  };
+
+  /**
+   * A change with `reset` ends the other operations under way. One that did not replace the whole
+   * document lets go of the IDs its parts deleted; a replacement is dropped, the state of this
+   * client made to agree with the document when the operation of the change ends
+   */
+  const endOthers = (operationId: number): void => {
+    for (const [other, open] of [...openOperations]) {
+      if (other === operationId) continue;
+      openOperations.delete(other);
+      if (!open.replaced && open.gone && open.gone.size > 0) client.forgetAll(open.gone);
+    }
+  };
+
+  /**
+   * Follows a change in the state of this client, by the operation and the part the change of the
+   * Store says it is of, whoever wrote it. A change of an operation in one part is followed as it
+   * is (one with `reset` makes the state agree with the document at once). A part of an operation
+   * written in parts is followed without what it deleted, which the end of the operation lets go
+   * of, and without `reset`: a part with `reset` marks its operation as a replacement and ends the
+   * vertex selection, and nothing is let go of for not being in the document until the operation
+   * ends
+   */
+  const followChange = (
+    change: StoreChange,
+    part: { readonly operationId: number; readonly more: boolean },
+  ): void => {
+    const reset = change.reset === true;
+    if (reset) endOthers(part.operationId);
+    let open = openOperations.get(part.operationId);
+    if (!part.more && !open) {
+      client.followDocument(change);
+      return;
+    }
+    open ??= { gone: null, replaced: false };
+    if (reset) {
+      open.replaced = true;
+      open.gone = null;
+      if (client.getVertexSelection()) client.setSelectedVertices(null);
+    } else if (!open.replaced) {
+      noteGoneInPart(open, change);
+    }
+    openOperations.set(part.operationId, open);
+    client.followDocument(withoutDeleted(change));
+    if (!part.more) endOperation(part.operationId);
   };
 
   /**
    * A change as the state of this client follows it in a part of an operation: without what it
-   * deleted, which the end of the operation forgets, and with only the updates of groups and
-   * layers that show or hide them (the others, such as an order that lost a feature, would take
-   * what no longer exists out of the selection now)
+   * deleted and without `reset`, which the end of the operation lets go of. The updates of groups
+   * and layers stay (what is not in the document is not looked at)
    */
   const withoutDeleted = (change: StoreChange): StoreChange => {
     const followed: StoreChange = { ...change };
+    delete followed.reset;
     if (change.features?.deleted) followed.features = { ...change.features, deleted: undefined };
-    if (change.groups) {
-      followed.groups = {
-        ...change.groups,
-        deleted: undefined,
-        updated: change.groups.updated?.filter(
-          ({ group, previous }) => group.visible !== previous.visible,
-        ),
-      };
-    }
-    if (change.layers) {
-      followed.layers = {
-        ...change.layers,
-        deleted: undefined,
-        updated: change.layers.updated?.filter(
-          ({ layer, previous }) => layer.visible !== previous.visible,
-        ),
-      };
-    }
+    if (change.groups?.deleted) followed.groups = { ...change.groups, deleted: undefined };
+    if (change.layers?.deleted) followed.layers = { ...change.layers, deleted: undefined };
     return followed;
   };
 
+  /**
+   * The operation and the part of the change of the Store the writes of the instance belong to,
+   * as the Store told it (null before it is told, or when it told none)
+   */
+  let ownPart: { readonly operationId: number; readonly more: boolean } | null = null;
+
   /** Takes the changes of the document the writes made into the change, and follows them */
   const followDocument = (): void => {
-    const part = partScope;
+    const part = ownPart;
+    ownPart = null;
     if (isEmptyChange(documentPending)) {
-      if (part && !part.more && goneInParts.has(part.operationId)) {
-        busTransact(() => forgetGoneInParts(part.operationId), busSource);
+      if (part && !part.more && openOperations.has(part.operationId)) {
+        busTransact(() => endOperation(part.operationId), busSource);
       }
       return;
     }
@@ -364,15 +417,8 @@ export function createNotify(
     documentFolds = newFolds();
     busTransact(() => {
       appendChange(pending, change, pendingFolds);
-      if (!part) {
-        client.followDocument(change);
-        return;
-      }
-      // A part of an operation: what it deleted leaves the state of this client once the
-      // operation ends, in one write
-      noteGoneInPart(part.operationId, change);
-      client.followDocument(withoutDeleted(change));
-      if (!part.more) forgetGoneInParts(part.operationId);
+      if (part) followChange(change, part);
+      else client.followDocument(change);
     }, busSource);
   };
 
@@ -606,10 +652,13 @@ export function createNotify(
     /** Whether the token of the change goes with its notes, until the change is told */
     let held = false;
     try {
+      const own = storeEntry.wroteRows;
+      // The operation and the part of the writes of the instance, before anything else is read
+      if (own) ownPart = { operationId: change.operationId, more: change.hasMoreParts };
       followMarkers(change);
       rowsLeaveIterators(change);
       rowsLeaveSets(change);
-      const own = storeEntry.wroteRows;
+      rowsArriveInSets(change, client.heldFeatureSets());
       const read = reading.readChange(change);
       const foreign = read.change;
       let places = read.places;
@@ -655,19 +704,22 @@ export function createNotify(
         if (!isEmptyChange(foreign)) appendChange(documentPending, foreign, documentFolds);
         return;
       }
-      // An empty change is told when it ends an operation (see `toldWhenEmpty`)
-      if (isEmptyChange(foreign) && !toldWhenEmpty(rowNotes)) {
+      // An empty change is told when it ends an operation (see `toldWhenEmpty`), and followed
+      // when it ends one under way
+      const ends = !change.hasMoreParts && openOperations.has(change.operationId);
+      if (isEmptyChange(foreign) && !toldWhenEmpty(rowNotes) && !ends) {
         releaseTokensOf(foreign);
         return;
       }
       const { source } = change;
       const placed = places;
+      const part = { operationId: change.operationId, more: change.hasMoreParts };
       afterTold.push(() =>
         client.hold(() =>
           busTransact(() => {
             if (placed) movesBefore.mergeIntoRowPlaces(placed);
             appendChange(pending, foreign, pendingFolds);
-            client.followDocument(foreign);
+            followChange(foreign, part);
           }, source),
         ),
       );
@@ -710,6 +762,15 @@ export function createNotify(
     /** Adds what the writes did while the places of many rows waited to the change being built */
     appendDocument: (change: StoreChange): void =>
       appendChange(documentPending, change, documentFolds),
+    /**
+     * Drops what the writes of the instance made in the change being built: a clear takes out what
+     * they wrote, and its change (with `reset`) tells what was there before the transaction
+     */
+    dropDocument: (): void => {
+      releaseTokensOf(documentPending);
+      documentPending = {};
+      documentFolds = newFolds();
+    },
     /** Notes a feature a write put in another place, in the change being built */
     noteMovedInDocument: (id: string, ref: number): void =>
       noteMoved(notesFor(documentPending), id, ref),
@@ -759,7 +820,7 @@ export function createNotify(
     },
     releaseOpenOperations(): void {
       partsTold.clear();
-      goneInParts.clear();
+      openOperations.clear();
     },
     /** Calls a listener once the Store has told a replacement, after the subscribers of the layer */
     onReset: (listener: () => void): (() => void) =>

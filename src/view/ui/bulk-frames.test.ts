@@ -191,11 +191,17 @@ describe('a few features selected', () => {
 describe('many features selected', () => {
   it('get the frames of their rows in one draw per row group that holds a row selected', () => {
     const instance = instanceOf();
-    const a = idsOf(instance.draw.features.createMany(shapes(5_000) as never));
+    // Fixed IDs: the row groups follow the IDs of the rows, and these cut the 5,000 rows in two (of
+    // 2,616 and 2,384), where other IDs may leave them in one
+    const a = idsOf(
+      instance.draw.features.createMany(
+        shapes(5_000).map((each, i) => ({ ...each, id: `d${i}` })) as never,
+      ),
+    );
     const layerA = instance.draw.features.get(a[0])?.layerId as string;
     const layerB = instance.draw.layers.create({ name: 'b' })?.id as string;
     instance.draw.features.createMany(
-      shapes(3_000).map((each) => ({ ...each, layerId: layerB })) as never,
+      shapes(3_000).map((each, i) => ({ ...each, id: `b${i}`, layerId: layerB })) as never,
     );
     settle(instance);
     const ui = watchSelectionUI();

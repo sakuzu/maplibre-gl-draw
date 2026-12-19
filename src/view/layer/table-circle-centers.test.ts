@@ -258,11 +258,15 @@ describe('the centers of the Circles the chunks of rows hold', () => {
   });
 
   it('hold at most 8 bytes per Circle more than the same rings as polygons, the texture rounded up', () => {
+    // Few enough for one row group whatever the ids: a ring as a polygon is 65 coordinates, and
+    // rows are not cut below 20,000. A Circle is counted as one coordinate, so more rings could be
+    // cut where the Circles are not
+    const count = 300;
     const measure = (circles: boolean) => {
       const uploads = watchUploads();
       const instance = tracked();
-      if (circles) addCircles(instance, COUNT);
-      else addRings(instance, COUNT);
+      if (circles) addCircles(instance, count);
+      else addRings(instance, count);
       settle(instance);
       const bytes = instance.ledger.snapshot().rowBytes;
       const chunks = uploads.map(({ packed, kept }) => ({
@@ -285,7 +289,7 @@ describe('the centers of the Circles the chunks of rows hold', () => {
       lines += textureSizeOf(coords, ROWS_COORD_WIDTH).width * 8;
     }
     expect(more).toBe(grown);
-    expect(more).toBeLessThanOrEqual(8 * COUNT + lines);
+    expect(more).toBeLessThanOrEqual(8 * count + lines);
   });
 
   it('are kept by a write of the style of a Circle, and moved by a write of its center', () => {

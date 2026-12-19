@@ -283,6 +283,60 @@ async function rest(ctx: SceneContext): Promise<void> {
   await ctx.settle();
 }
 
+/**
+ * The scenes that write the document out as text a part at a time (draw.document.stringify).
+ * A part is made in a task of its own, after a wait for that task, so the time from asking for a
+ * part until it comes is not the time of the part: the longest task of the scene is the measure
+ * of a part. The scene notes the number of parts, the bytes, the time of the whole text, and for
+ * GeoJSON the time until its first part comes (its first reading, of the geometries alone, then
+ * the first part, the waits for their tasks included). When the time of the scene runs out, the
+ * text is stopped with `return()`
+ */
+function stringifyScenes(): Scene[] {
+  const formats = [
+    ['stringifyNative', 'native', 'the format of the library'],
+    ['stringifyGeoJSON', 'geojson', 'GeoJSON'],
+  ] as const;
+  return formats.map(([name, format, what]) =>
+    scene({
+      name,
+      label: `Write the document out as text in ${what}, a part at a time (draw.document.stringify)`,
+      async prepare(ctx) {
+        await ctx.openDocument();
+        ctx.draw.selection.clear();
+        await rest(ctx);
+      },
+      async run(ctx) {
+        const text = ctx.draw.document.stringify(format);
+        let bytes = 0;
+        let parts = 0;
+        let firstPartMs: number | null = null;
+        const t0 = performance.now();
+        await ctx.inputAsync(async () => {
+          for (;;) {
+            if (ctx.expired()) {
+              await text.return?.();
+              return;
+            }
+            const next = await text.next();
+            if (next.done) return;
+            firstPartMs ??= performance.now() - t0;
+            parts += 1;
+            bytes += next.value.length;
+          }
+        });
+        ctx.note('totalMs', Math.round(performance.now() - t0));
+        ctx.note('parts', parts);
+        ctx.note('bytes', bytes);
+        if (format === 'geojson' && firstPartMs !== null) {
+          ctx.note('firstPartMs', Math.round(firstPartMs));
+        }
+        await ctx.settle();
+      },
+    }),
+  );
+}
+
 /** What the ledger of the GPU memory of the drawing tells (the numbers the scene notes) */
 interface GpuMemoryRead {
   readonly bytes: number;
@@ -1122,7 +1176,7 @@ export const SCENES: readonly Scene[] = [
     async run(ctx, document) {
       const result = await ctx.inputAsync(() => ctx.draw.document.load(document));
       ctx.markOpened();
-      ctx.note('features', result?.featureIds.length ?? 0);
+      ctx.note('features', result?.featureIds.count() ?? 0);
       await ctx.settle();
     },
   }),
@@ -1390,7 +1444,7 @@ export const SCENES: readonly Scene[] = [
       const result = await ctx.inputAsync(() =>
         ctx.draw.document.load(file, { layerId: LAYER_ID }),
       );
-      ctx.note('features', result?.featureIds.length ?? 0);
+      ctx.note('features', result?.featureIds.count() ?? 0);
       await ctx.settle();
     },
   }),
@@ -1411,6 +1465,7 @@ export const SCENES: readonly Scene[] = [
       await ctx.settle();
     },
   }),
+  ...stringifyScenes(),
   scene({
     name: 'iterate',
     label: 'Read every feature one at a time (draw.features.iterate)',

@@ -54,6 +54,7 @@ import type {
   MoveTarget,
 } from '../model.js';
 import type { RuntimeOptions } from '../options.js';
+import { requireAccepted } from './accepted-ids.js';
 import type { BulkEdits } from './bulk-edits.js';
 import {
   checkPatchFields,
@@ -749,6 +750,7 @@ function prepareFeature(
     id = deps.generateId();
   } else {
     id = requireId(input.id);
+    requireAccepted(store, id, deps.acceptedIds?.accepts);
     if (isTaken(store, id) || pending.has(id)) {
       throw new DrawError('alreadyExists', `The ID ${JSON.stringify(id)} is already taken`, {
         id,

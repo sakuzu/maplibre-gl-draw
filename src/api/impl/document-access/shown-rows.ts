@@ -56,7 +56,7 @@ export function createShownRows(
   places: PlaceReads,
   pending: Pick<PendingWrites, 'flush'>,
 ) {
-  const { rowIds, featureSetOfRows, featureRowsOf, rowsOfFeatureSet } = sets;
+  const { rowIds, featureSetOfRows, featureRowsOf, rowsOfFeatureSet, ownSetKept } = sets;
   const { layerIdsInOrder, rowsOfLayer } = places;
   /** Writes the places taken by a write of many places, before the rows are read */
   const writePendingPlaces = (): void => pending.flush();
@@ -171,7 +171,9 @@ export function createShownRows(
   /**
    * The set of features without those that cannot be seen (their own visible flag, that of their
    * group or their layer, or this client hiding one of them), read from the rows without the
-   * features being made: the set itself when every one is seen
+   * features being made: the set itself when every one is seen. A set of rows this layer made keeps
+   * its rows deleted since it was given, which are not there to be seen or not (see
+   * `RowSets.ownSetKept`)
    */
   const shownFeatureSetOf = (ids: IdSet): IdSet => {
     if (ids.count() === 0) return ids;
@@ -191,6 +193,11 @@ export function createShownRows(
     }
     const ours = ids instanceof RowIdSet && ids.readsFrom(rowIds);
     if (ours && kept === refs.length && refs.length === ids.count()) return ids;
+    if (ours && ids.holdsCopies) {
+      // Its rows there by their places among the rows read (`rowRefs`); an ID whose row is not
+      // there is not looked at, and stays
+      return ownSetKept(ids, (_ref, there, _id, at) => !there || keep[at] === 1);
+    }
     const out = new Int32Array(kept);
     let at = 0;
     for (let i = 0; i < refs.length; i++) if (keep[i] === 1) out[at++] = refs[i];

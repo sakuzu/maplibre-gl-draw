@@ -338,33 +338,42 @@ describe(`${WORK_SCENES.dragFrame}: a write of the document while a sketch with 
 interface PartFrame {
   rowsTouched: number;
   objectsCreated: number;
-  /** The numbers copied into new arrays of 32-bit integers (sets of rows made of references) */
-  refsCopied: number;
+  /**
+   * The numbers copied into new arrays of 32-bit integers: the places of the rows a version merges
+   * (two numbers a row) and the ends of its cuts, or sets of rows made of references
+   */
+  numbersCopied: number;
 }
 
 /**
  * The frames after five parts of 500 rows each of the write of the target of a sketch of the select
- * mode (it holds set 1, marked as being written) that moves a layer of 5,000 points: the parts
- * write the rows of the target the sketch draws, as the write after a release does
+ * mode (it holds set 1, marked as being written) that moves a layer of 20,000 points: the parts
+ * write the rows of the target the sketch draws, as the write after a release does. Without the
+ * sketch, the frames after the same parts. The ids are fixed: the rows are cut into row groups by
+ * their ids, so random ids would make a next version of another size, or none, after a part from
+ * run to run; with these, a next version goes in after every part
  */
-function partFrames(): PartFrame[] {
+function partFrames(sketched: boolean): PartFrame[] {
   const instance = createCountedInstance();
   instances.push(instance);
   const { draw, engine } = instance;
-  const ids = (draw.features.createMany(gridPoints(20_000)) ?? []).map((f) => f.id);
+  const points = gridPoints(20_000).map((point, i) => ({ ...point, id: `f11-${i}` }));
+  const ids = (draw.features.createMany(points) ?? []).map((f) => f.id);
   const layerIds = [draw.layers.list()[0].id];
   settle(instance);
   const id = `${DRAW_PROPERTY_PREFIX}move`;
-  engine.sketches.put({
-    id,
-    edit: {
-      kind: 'transform',
-      target: { layerIds },
-      operation: { kind: 'translate', from: [0, 0], to: [0.1, 0] },
-    },
-  });
-  settle(instance);
-  engine.sketches.markBeingWritten(id);
+  if (sketched) {
+    engine.sketches.put({
+      id,
+      edit: {
+        kind: 'transform',
+        target: { layerIds },
+        operation: { kind: 'translate', from: [0, 0], to: [0.1, 0] },
+      },
+    });
+    settle(instance);
+    engine.sketches.markBeingWritten(id);
+  }
   const from = Int32Array.from.bind(Int32Array);
   let copied = 0;
   const copies = vi.spyOn(Int32Array, 'from').mockImplementation(((...args: unknown[]) => {
@@ -385,7 +394,7 @@ function partFrames(): PartFrame[] {
     frames.push({
       rowsTouched: work.rowsTouched,
       objectsCreated: work.objectsCreated,
-      refsCopied: copied,
+      numbersCopied: copied,
     });
   }
   copies.mockRestore();
@@ -394,21 +403,30 @@ function partFrames(): PartFrame[] {
 
 describe(`${WORK_SCENES.releasePart}: the frames after the parts of the write of a sketch with a set`, () => {
   it('do no more work after a later part than after the second', () => {
-    // From the second part on, each part is followed by the same work of the next version of the
-    // group it wrote: what the frames read of the sketch must not add the rows written before. The
-    // rows of the set the version put in are not told again (their states are made with the sets
-    // of now), so no row of the Store is read; the references of the version are copied
-    const [, second, ...later] = partFrames();
-    expect(second.refsCopied).toBeGreaterThan(0);
+    // Each part is followed by the same work of the next version of the group it wrote: what the
+    // frames read of the sketch must not add the rows written before. The rows of the set the
+    // version put in are not told again (their states are made with the sets of now), so no row of
+    // the Store is read. The version copies the places of the rows it merges and the ends of its
+    // cuts, the sketch nothing beside them: the numbers are as many without it. They are those of
+    // the group written by the part alone: at least the 500 rows of the part, at most the 5,120
+    // rows of a group, and not those of the groups written before. With the ids fixed, each part
+    // makes one version, so as many objects
+    const frames = partFrames(true);
+    const alone = partFrames(false);
+    for (const [k, frame] of frames.entries()) {
+      expect(frame.numbersCopied, `the numbers copied after part ${k + 1}`).toBe(
+        alone[k].numbersCopied,
+      );
+      expect(frame.numbersCopied, `a version after part ${k + 1}`).toBeGreaterThanOrEqual(2 * 500);
+      expect(frame.numbersCopied, `one group after part ${k + 1}`).toBeLessThan(2 * 5_120 + 100);
+    }
+    const [, second, ...later] = frames;
     for (const [k, frame] of later.entries()) {
-      expect(frame.rowsTouched, `the rows read after part ${k + 2}`).toBeLessThanOrEqual(
+      expect(frame.rowsTouched, `the rows read after part ${k + 3}`).toBeLessThanOrEqual(
         second.rowsTouched,
       );
-      expect(frame.objectsCreated, `the objects made after part ${k + 2}`).toBeLessThanOrEqual(
+      expect(frame.objectsCreated, `the objects made after part ${k + 3}`).toBeLessThanOrEqual(
         second.objectsCreated,
-      );
-      expect(frame.refsCopied, `the references copied after part ${k + 2}`).toBeLessThanOrEqual(
-        second.refsCopied,
       );
     }
   });

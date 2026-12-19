@@ -22,7 +22,7 @@ const stop = draw.on('feature.created', ({ feature, source }) => {
 stop();
 
 // Only the next occurrence
-draw.once('document.loaded', ({ result }) => console.log(result.featureIds));
+draw.once('document.loaded', ({ result }) => console.log(result.featureIds.count()));
 ```
 
 `on` and `once` return the function that unsubscribes. `off(event,
@@ -132,8 +132,15 @@ CSS pixels from the top left of the map.
 ## Transactions
 
 Every write belongs to a transaction. A method of the API is one
-transaction, and so is a method whose name ends in `Many`, a load, a drag
-step and `draw.transact(fn)`. A nested `transact` joins the outermost one.
+transaction, and so is a method such as `createMany`, a drag step and
+`draw.transact(fn)`. A nested `transact` joins the outermost one.
+
+A bulk edit (`features.translate`, `deleteMany`, `updateAll` and the
+others of [`FeaturesCollection`](../api/maplibre-gl-draw/interfaces/FeaturesCollection.md),
+a load and the write of a drag) is one operation, written in parts for
+many features. Each part is a transaction of its own, with the
+`operationId` of the operation and `hasMoreParts` on every part but the
+last. `document.loaded` arrives after the last part of a load.
 
 The events of the document fire when the outermost transaction ends, all
 together, in the order below.
@@ -166,6 +173,9 @@ present only when the transaction changed it.
 | Field | What it holds |
 | --- | --- |
 | `source` | Where the writes came from |
+| `operationId` | The operation, the same for every part of a bulk edit |
+| `hasMoreParts` | `true` when more changes of the same operation follow |
+| `stopped` | `true` on the last part of a bulk edit that stopped early |
 | `features` | The features created, updated and deleted |
 | `layers` | The layers created, updated and deleted, and the stacking order |
 | `groups` | `created`, `updated` and `deleted` |
@@ -176,11 +186,19 @@ present only when the transaction changed it.
 | `selection` | The new selection and the one before |
 | `editing` | The IDs of the features whose editing started and ended |
 | `mode` | The new mode and the one before |
-| `reset` | `true` when a Store replaced the whole document at once |
+| `reset` | `true` when the whole document was cleared (see below) |
 
 A listener that rebuilds a view on any change (a feature list, a legend)
 listens to `document.changed`, so that a load of 1,000 features costs one
-rebuild instead of 1,000.
+rebuild per part instead of 1,000. A listener that waits for the whole of
+a bulk edit waits for the change without `hasMoreParts`.
+
+A change has `reset` when a load with `mode: 'replace'` clears the
+document in its first part, or when a Store takes in a document from
+elsewhere. In such a change, everything the clear took out is told as
+deleted, and what was written again in the same change, with the same
+IDs, as created: a feature, layer or group kept by a replacement arrives
+deleted and created, never updated.
 
 A change of the selection, of the editing or of the mode alone does not
 fire `document.changed`: it has its own event. When the same transaction
@@ -212,6 +230,13 @@ The events of one transaction are emitted in this order.
 10. `hidden.changed`, `readOnly.changed`, then `interactionLock.changed`
 11. `document.changed`
 
+In a change with `reset`, everything the change took out is told before
+anything it wrote: first `feature.deleted`, `layer.deleted` and
+`group.deleted`, then the other events in the order above. A listener
+that applies the events in the order they arrive, and keeps features
+under their layer or group, deletes first and then creates, so it keeps
+what the replacement kept.
+
 ## Sources
 
 The events of features, layers, groups and metadata carry `source`, and
@@ -230,12 +255,13 @@ came from.
 
 The library itself writes `local`, `load` and `silent` (the selection a
 drawing mode clears as it is entered). A load of any format is one
-transaction with `load`: with `mode: 'replace'`, deleting what was there
-before is part of it, so it fires one `document.changed`.
-`document.loadMany` writes all its sources in one such transaction.
+operation with `load`, written in parts: with `mode: 'replace'`, its first
+part clears the document and carries `reset`. `document.loadMany` writes
+all its sources as one such operation.
 
-The library keeps no history of changes. `source` and the transaction
-boundary are what a listener that records changes goes by (see
+The library keeps no history of changes. `source`, the transaction
+boundary and the `operationId` of the parts are what a listener that
+records changes goes by (see
 [Saving and loading](../guides/save-load.md)).
 
 ## Drags

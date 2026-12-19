@@ -790,35 +790,6 @@ export interface LoadOptions {
 }
 
 /**
- * What `load()` imported: the detected format, the IDs of the new features and what it
- * skipped
- */
-export interface LoadResult {
-  /** The detected data format */
-  format: 'native' | 'geojson' | 'image';
-  /** The IDs of the imported features */
-  featureIds: string[];
-  /** Whether the existing data was replaced */
-  replaced: boolean;
-  /**
-   * Features that the import left out, with the reason. Only GeoJSON input
-   * skips features; the native format is validated as a whole and rejected
-   * on the first problem.
-   */
-  skipped?: SkippedFeature[];
-}
-
-/**
- * A feature of a GeoJSON input that `load()` left out, and why
- */
-export interface SkippedFeature {
-  /** Index of the feature in the input */
-  index: number;
-  /** Why it was skipped (English, for logs and diagnostics) */
-  reason: string;
-}
-
-/**
  * Options of `export()`: the file name, and which features or layers to export
  */
 export interface ExportOptions {
@@ -838,8 +809,6 @@ export interface BoxSelection {
   startPoint: Coordinate;
   /** The current drag position (geographic coordinates) */
   endPoint: Coordinate;
-  /** The selection state when the drag started (in order to restore it on cancel) */
-  previousSelection: string[];
 }
 
 /**

@@ -478,7 +478,9 @@ and the document stays as it was.
   boolean `visible` and `locked`. Feature IDs and group IDs are unique
   across both, because `layer.items` mixes them
 - The `layerId` of a feature is a layer of the data (or `default-layer`,
-  when the document has it). A `groupId` is a group of the data
+  when the document has it; when the positions of that layer have three
+  values or more, a feature with positions that names it makes the load
+  rejected with `invalidInput`). A `groupId` is a group of the data
 - Every entry of `files` has an `id` equal to its key and an image that
   passes [Embedded images](#embedded-images)
 - `style` is an object. Its keys are checked one by one as in
@@ -489,8 +491,12 @@ The stacking order is replaced as a whole with `layerOrder`, so no entry of
 the previous document is left on it. `default-layer`, when the document has
 it, is kept and goes to the back when `layerOrder` does not list it.
 
-The load is one transaction with the source `load`. The result has
-`format: 'native'` and `replaced: true`.
+The load is one operation with the source `load`, written in parts. Its
+first part clears the document (a change with `reset: true`) and writes
+the layers, `layerOrder` and `metadata` of the file; the files, the groups
+and the features follow. The metadata is that of the file: a key the file
+does not have is not kept. The result has `format: 'native'` and
+`replaced: true`.
 
 ## GeoJSON
 
@@ -621,7 +627,16 @@ checked and converted before anything is written.
   layer the `layer` option creates; otherwise `maplibre-gl-draw:layerId`
   when it names a layer of the document, or else the active layer. With
   the `group` option, every feature goes into one layer: the given or
-  created one, else the active layer
+  created one, else the active layer. When a document of the library
+  earlier in `loadMany` removed the active layer, the first layer it
+  creates stands for it (the `default-layer` it keeps, or else the first
+  of its `layers`), and becomes the active layer, as when the items are
+  loaded one by one. When a layer so decided for a feature with
+  positions has positions of three values or more, the load is rejected
+  with `invalidInput` before anything is written. The layer is decided
+  as the document will be when the item is written, a layer an earlier
+  item keeps or writes again included. A feature without a geometry may
+  go into such a layer
 - `groupId`, `visible`, `locked` and `style` are restored from their
   prefixed keys. A `groupId` naming a group the document does not have, or
   a group of another layer, is dropped, and so is every `groupId` with
@@ -648,10 +663,12 @@ checked and converted before anything is written.
   that cannot be imported rejects the whole load: a bad one means the file
   was altered, and one the browser cannot encode would be lost
 
-The load is one transaction with the source `load`. With
-`mode: 'replace'` the same transaction deletes every feature and group of
-the document and keeps the layers, so an ID of the file may be one of the
-features it replaces. The result has `format: 'geojson'`, the IDs of the
+The load is one operation with the source `load`, written in parts. With
+`mode: 'replace'` its first part clears the document (a change with
+`reset: true`) and writes the layers, their order, the metadata and the
+files again with the same IDs and values, so every feature and group of
+the document is gone and an ID of the file may be one of the features it
+replaces. The result has `format: 'geojson'`, the IDs of the
 new features, `skipped` with the features left out, and `replaced: true`
 only with `mode: 'replace'`.
 
@@ -744,13 +761,16 @@ native format and in `maplibre-gl-draw:imageData` of GeoJSON.
 `draw.document.load(file, { coordinate, zoom, layerId })` with an image
 file adds one Image feature at `coordinate` and selects it. `coordinate` is
 required; `zoom` becomes `createdZoom` (1 when omitted) and `layerId`
-defaults to the active layer. `image.requested` gives you all three (see
+defaults to the active layer. When that layer has positions of three
+values or more, the load is rejected with `invalidInput` before anything
+is written. `image.requested` gives you all three (see
 [Events](./events.md)). The image is converted to WebP and scaled down when
 it is larger than 4096 px. When the browser cannot encode WebP, an image with
 no transparent pixel is converted to JPEG, and one with a transparent pixel
 is kept in the format the browser returns (such as PNG). With
 `mode: 'replace'`, the features and groups that were there before are
-deleted afterwards.
+gone: the load clears the document first and writes the layers, their
+order, the metadata and the files again with the same IDs.
 
-The load is one transaction with the source `load`. The result has
+The load is one operation with the source `load`. The result has
 `format: 'image'` and `replaced: false`, or `true` with `mode: 'replace'`.

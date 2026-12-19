@@ -63,6 +63,7 @@ import {
   type ListenerOptions,
   subscribeOptionsOf,
 } from './change-options.js';
+import { type ClearedBits, rowsNotClearedOfOpen } from './cleared-rows.js';
 import { createKeptRows, type KeptRows, markDeletion, settleKept } from './kept-rows.js';
 import type {
   DeletedRowsToken,
@@ -229,6 +230,11 @@ export interface Changes {
    * forgotten once the operation has ended and its last change has been told
    */
   readonly cleared: Map<number, Int32Array[]>;
+  /**
+   * The rows of `cleared` of an operation, as bits from the least reference, to find a row:
+   * made the first time they are looked in, and grown with the lists added to the operation since
+   */
+  readonly clearedBits: Map<number, ClearedBits>;
   /** How the values before are read (given by the writes of the Store) */
   readBefore: ReadBefore | null;
   /** The number of values of a position of a layer */
@@ -261,6 +267,7 @@ export function createChanges(
     tables,
     forgetting: [],
     cleared: new Map(),
+    clearedBits: new Map(),
     readBefore: null,
     valuesPerPosition,
     told: new Set(),
@@ -487,12 +494,17 @@ export function onChangeTold(tables: unknown, listener: () => void): () => void 
 function forgetDeleted(changes: Changes): void {
   const lists = changes.forgetting;
   changes.forgetting = [];
+  const ended: Int32Array[] = [];
   for (const [operationId, rows] of changes.cleared) {
     // An operation is under way while its last part has not been written
     if (changes.openOperations.has(operationId)) continue;
     changes.cleared.delete(operationId);
-    for (const list of rows) lists.push(list);
+    changes.clearedBits.delete(operationId);
+    for (const list of rows) ended.push(list);
   }
+  // The rows an operation that ended took out that an operation under way took out again (a
+  // replacement that ends one left open): kept until that one ends, as its clear promises
+  for (const list of ended) lists.push(rowsNotClearedOfOpen(changes, list));
   for (const rows of lists) {
     changes.tables.forgetIds(rows);
     countWork(changes.counts, 'rowsTouched', rows.length);

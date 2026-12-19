@@ -310,11 +310,13 @@ describe('document.loadMany', () => {
       properties: {},
       geometry: { type: 'Point' as const, coordinates },
     });
-    await draw.document.loadMany([
+    const loading = draw.document.loadMany([
       { source: saved },
       { source: point([1, 2]) },
       { source: JSON.stringify(point([3, 4])) },
     ]);
+    await vi.runAllTimersAsync();
+    await loading;
     expect(changes).toHaveLength(1);
     expect(changes[0].source).toBe('load');
     expect(draw.features.count()).toBe(2);

@@ -13,13 +13,25 @@ import type { InstanceDocument } from '../../../store/document-access.js';
 import type { Feature } from '../../../store/types.js';
 import { createTestDocument } from '../../../test-utils.js';
 import { convertFeatureToGeoJSON } from './geojson-export.js';
-import type { GeoJSONLoadResult } from './geojson-import.js';
 import { prepareGeoJSON } from './geojson-import.js';
+import type { LoadTally, LoadWrites } from './types.js';
 
-/** Reads the collection, then writes it in one transaction, as `document.load` does */
-async function loadGeoJSON(...args: Parameters<typeof prepareGeoJSON>): Promise<GeoJSONLoadResult> {
+/** Reads the collection, then writes all its items in one transaction, as a load writes them */
+async function loadGeoJSON(...args: Parameters<typeof prepareGeoJSON>): Promise<LoadTally> {
   const prepared = await prepareGeoJSON(...args);
-  return args[1].store.transact(() => prepared.write(), 'load') as GeoJSONLoadResult;
+  // The tests give the layer over a built-in Store
+  const store = args[1].store as InstanceDocument;
+  const writes: LoadWrites = { note: (applied) => applied, refused: false };
+  store.transact(() => {
+    prepared.head(store, writes);
+    prepared.writeFiles(store, writes, 0, prepared.fileCount);
+    prepared.writeGroups(store, writes, 0, prepared.groupCount);
+    prepared.writeFeatures(store, writes, 0, prepared.featureCount);
+    prepared.end(store, false);
+  }, 'load');
+  const failure = prepared.failure();
+  if (failure) throw failure.error;
+  return prepared.tally;
 }
 
 function feature(geometry: unknown, properties: Record<string, unknown> = {}): unknown {

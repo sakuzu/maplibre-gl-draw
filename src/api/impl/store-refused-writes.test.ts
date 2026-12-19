@@ -301,46 +301,61 @@ describe('a write the Store refuses', () => {
     expect(new Set(changes.map((change) => change.operationId)).size).toBe(1);
   });
 
-  it.each([
-    {
-      what: 'a file created (createFile)',
-      write: 'createFile' as const,
-      // No layer: the file is the first thing the load writes
-      document: (draw: Draw) => ({
-        ...draw.document.toJSON(),
-        layers: [],
-        files: { f1: { id: 'f1', mimeType: 'image/png', dataURL: PNG } },
-      }),
-    },
-    {
-      what: 'a file deleted (deleteFile)',
-      write: 'deleteFile' as const,
-      document: (draw: Draw) => draw.document.toJSON(),
-      before: (base: Store) => base.createFile({ id: 'f0', mimeType: 'image/png', dataURL: PNG }),
-    },
-  ])(
-    '$what by a load: returns what read-only returns, tells nothing and keeps nothing',
-    async ({ write, document, before }) => {
-      const { draw, base, rules, told } = instance();
-      before?.(base);
-      const files = base.listFiles();
-      const data = document(draw);
-      const { created: _created, modified: _modified, ...json } = draw.document.toJSON();
-      told.length = 0;
-      rules.set(write, () => true);
-      await expect(draw.document.load(data)).resolves.toBeNull();
-      expect(told).toEqual([]);
-      expect(base.listFiles()).toEqual(files);
-      expect(draw.document.toJSON()).toEqual({
-        ...json,
-        created: expect.any(String),
-        modified: expect.any(String),
-      });
-      rules.clear();
-      draw.setReadOnly(true);
-      await expect(draw.document.load(data)).resolves.toBeNull();
-    },
-  );
+  it('a file created (createFile) by a replacement: the load stops after the clear it wrote', async () => {
+    const { draw, base, rules, told } = instance();
+    const data = {
+      ...draw.document.toJSON(),
+      layers: [],
+      files: { f1: { id: 'f1', mimeType: 'image/png', dataURL: PNG } },
+    };
+    told.length = 0;
+    rules.set('createFile', () => true);
+    const loading = draw.document.load(data);
+    await vi.runAllTimersAsync();
+    // The document was cleared before the write refused: what was written stays
+    expect(await loading).toMatchObject({ format: 'native', replaced: true, stopped: true });
+    expect(told).toContain('document.changed');
+    expect(base.listFiles()).toEqual([]);
+    expectSameAsStore(draw, base);
+    rules.clear();
+    draw.setReadOnly(true);
+    await expect(draw.document.load(data)).resolves.toBeNull();
+  });
+
+  it('a file created (createFile) by a merge, before any other write: returns what read-only returns, tells nothing and keeps nothing', async () => {
+    const { draw, base, rules, told } = instance();
+    const data = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {
+            'maplibre-gl-draw:featureType': 'Image',
+            'maplibre-gl-draw:imageData': PNG,
+            'maplibre-gl-draw:imageMimeType': 'image/png',
+          },
+          geometry: { type: 'Point', coordinates: [1, 1] },
+        },
+      ],
+    };
+    const files = base.listFiles();
+    const { created: _created, modified: _modified, ...json } = draw.document.toJSON();
+    told.length = 0;
+    rules.set('createFile', () => true);
+    const loading = draw.document.load(data as never);
+    await vi.runAllTimersAsync();
+    expect(await loading).toBeNull();
+    expect(told).toEqual([]);
+    expect(base.listFiles()).toEqual(files);
+    expect(draw.document.toJSON()).toEqual({
+      ...json,
+      created: expect.any(String),
+      modified: expect.any(String),
+    });
+    rules.clear();
+    draw.setReadOnly(true);
+    await expect(draw.document.load(data as never)).resolves.toBeNull();
+  });
 
   it('is not read back once the features made are let go of', () => {
     const { draw, base, rules } = written();

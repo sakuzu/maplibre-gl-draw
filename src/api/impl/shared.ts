@@ -12,6 +12,7 @@ import { isFeatureLocked, isGroupLocked } from '../../store/lock.js';
 import type { BoundingBox, Feature, Group, Layer, SelectionType } from '../../store/types.js';
 import { DrawError } from '../errors.js';
 import type { RuntimeOptions } from '../options.js';
+import type { AcceptedIds } from './accepted-ids.js';
 
 /**
  * The dependencies of the resources. A bare Store and plain functions are enough, so that a
@@ -39,6 +40,8 @@ export interface ResourceDeps {
    * measured when it is left out
    */
   spatialIndex?: { findInBounds(bounds: BoundingBox): string[] };
+  /** The IDs given to a creation that can be used; every ID when it is left out */
+  acceptedIds?: AcceptedIds;
 }
 
 // ============================================================================

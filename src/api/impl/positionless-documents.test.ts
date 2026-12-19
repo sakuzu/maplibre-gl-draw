@@ -259,7 +259,7 @@ describe('the marker of a GeoJSON feature without a geometry', () => {
     );
     expect(result?.skipped ?? []).toEqual([]);
     const typeByName = new Map(
-      [...(result?.featureIds ?? [])].map((id) => {
+      (result?.featureIds.toArray() ?? []).map((id) => {
         const feature = featureOf(instance, id);
         return [feature.properties.name, feature.type];
       }),

@@ -337,8 +337,10 @@ optional category per kind of change:
 `'import'` or any other string an extension chooses. `silent` marks a bulk
 change that should not be recorded (clearing the selection when a drawing
 mode starts); `load` labels a load of any format, or of several sources
-with `loadMany`, recorded as one unit (it is one transaction written after
-every source is read, the replacement of `mode: 'replace'` included);
+with `loadMany`, recorded as one unit (it is one bulk edit, written in
+parts that share one `operationId` after every source is read; the
+replacement of `mode: 'replace'` is the `clear` of its first part, which
+marks that change `reset`);
 `batch` labels
 a bulk change of a host or an extension recorded as one unit; `remote`
 marks a change a replaced Store applied from outside the instance. The
@@ -635,8 +637,12 @@ with `on` of its context, and the names carry no prefix
   layers and groups, the reorders, the metadata, the selection, the vertex
   selection and the mode), then emits `document.changed` once with the
   whole change of the transaction. A load of N features emits N
-  `feature.created` and one `document.changed`, so a subscriber that
-  rebuilds a view on any change listens to `document.changed`.
+  `feature.created` and one `document.changed` per part, so a subscriber
+  that rebuilds a view on any change listens to `document.changed`. A
+  change marked `reset` tells everything its `clear` took out as deleted,
+  first, and what was written again in it as created, also when the
+  instance cleared the document in its own transaction (the instance
+  keeps the features before its `clear` for that).
 - The signals of the engine. The parts of the engine announce what the
   Store does not record on an internal emitter (`EngineSignals` in
   `src/shared/utils/event-emitter.ts`): `snap.change` from SnapService,

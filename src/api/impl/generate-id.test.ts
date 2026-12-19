@@ -106,8 +106,10 @@ describe('generateId', () => {
 
     // Paste an image, and load GeoJSON with an embedded image
     const image = new File([new Uint8Array([1])], 'photo.png', { type: 'image/png' });
-    await draw.document.load(image, { coordinate: [0, 0] });
-    await draw.document.load({
+    const pasted = draw.document.load(image, { coordinate: [0, 0] });
+    await vi.runAllTimersAsync();
+    await pasted;
+    const loaded = draw.document.load({
       type: 'FeatureCollection',
       features: [
         {
@@ -121,6 +123,8 @@ describe('generateId', () => {
         },
       ],
     });
+    await vi.runAllTimersAsync();
+    await loaded;
 
     const ids = documentIds();
     expect(group && minted.includes(group.id)).toBe(true);

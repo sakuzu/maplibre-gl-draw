@@ -92,6 +92,72 @@ writes them in the order given, with the same rules as `toGeoJSON()`;
 image by its ID, for example `(id) => store.getFile(id)`; without it, an
 image is written without its pixels.
 
+### A large document
+
+`toJSON()` and `toGeoJSON()` make the whole document at once: with
+100,000 features, the page stops while they and the text are made.
+`draw.document.stringify(format)` writes the same text a part at a time
+instead, with a pause between two parts for the page to draw and to take
+input. The parts joined are the text of
+`JSON.stringify(draw.document.toJSON())` (`native`) or of
+`JSON.stringify(draw.document.toGeoJSON())` (`geojson`):
+
+```ts
+const parts: string[] = [];
+for await (const part of draw.document.stringify('geojson')) {
+  parts.push(part);
+}
+const blob = new Blob(parts, { type: 'application/geo+json' });
+```
+
+- A part holds `featuresPerPart` features, 1,000 when it is left out
+  (`stringify('native', { featuresPerPart: 500 })`). The size of a part
+  is counted in features, not in time: for features of many vertices or
+  many images, give a smaller number
+- A format other than `native` and `geojson`, or a `featuresPerPart`
+  that is not a whole number of 1 or more, throws a `DrawError` with the
+  code `invalidInput` when `stringify` is called
+- Stop early with `return()` on the iterator (a `break` out of
+  `for await` does it)
+- The pause between two parts is the one of the bulk edits, so in a tab
+  that is not shown, where the browser slows its timers down, writing out
+  takes longer
+
+The document may change while it is written out. `stringify` starts when
+the first part is asked for, not when it is called: a change made between
+the two is in the text. It writes the features there are when it starts,
+in their order then, each as it is when its part is written: a feature
+deleted before then is left out, and one created afterwards is not
+written. With `native`, the layers, their
+order and the groups are written as they were when it started. A feature
+that has moved since into a layer or a group created after it started, or
+whose group has moved to another layer, would make the whole file
+refused by a load, so `stringify` stops there: the iterator rejects with
+a `DrawError` with the code `invalidState`. Do not keep the parts written
+before it. With `geojson`, the `bbox` is that of the features as they
+were first read.
+
+When the file must hold one state of the document, wait for the writes
+under way and keep the document read-only while it is written:
+
+<!-- docs-check:
+declare function save(parts: string[]): void;
+-->
+
+```ts
+await draw.waitForWrites();
+draw.setReadOnly(true);
+try {
+  const parts: string[] = [];
+  for await (const part of draw.document.stringify('native')) {
+    parts.push(part);
+  }
+  save(parts);
+} finally {
+  draw.setReadOnly(false);
+}
+```
+
 ## Loading
 
 `draw.document.load(source, options?)` takes a `File` or a `Blob`, a JSON
@@ -107,7 +173,7 @@ input?.addEventListener('change', async () => {
   try {
     const result = await draw.document.load(file);
     if (!result) return; // read-only
-    console.log(result.format, result.featureIds.length, result.replaced);
+    console.log(result.format, result.featureIds.count(), result.replaced);
     for (const { index, reason } of result.skipped ?? []) {
       console.warn(`feature ${index} left out: ${reason}`);
     }
@@ -124,12 +190,14 @@ input?.addEventListener('change', async () => {
   for a document of the library) and adding to it (`merge`, the default
   for GeoJSON). A document of the library can only replace; GeoJSON with
   `replace` takes the place of the features and groups and keeps the
-  layers
-- The data is checked before the document changes, so a load that rejects
-  leaves the drawing as it was
-- Once the source is read (and an image decoded), every write of the load
-  is one transaction with the source `load`, whatever the format: one
-  `document.changed`, one step for a listener that records changes
+  layers, their order, the metadata and the files
+  ([Replacing](#replacing))
+- The data is read and checked whole before the document changes, so a
+  load that rejects leaves the drawing as it was
+- Once the source is checked, the load is written as one bulk edit with
+  the source `load`, whatever the format: one operation, in parts for
+  many features, so that the page keeps responding
+  ([While a load writes](#while-a-load-writes))
 - A document of the library is rejected as a whole, with the code
   `invalidInput`, when something in it is malformed, refers to something
   missing, or has a major version the library cannot read. A document of
@@ -150,12 +218,13 @@ input?.addEventListener('change', async () => {
 - GeoJSON features go into the layer of `options.layerId` when it is
   given, otherwise into the layer named by their `maplibre-gl-draw:layerId`
   when it exists, otherwise into the active layer
-- `options.layer` (a `LayerInput`) creates a layer in the same
-  transaction and puts every feature into it; `LoadResult.layerId` is its
+- `options.layer` (a `LayerInput`) creates a layer in the first part of
+  the load and puts every feature into it; `LoadResult.layerId` is its
   ID. It cannot be given together with `layerId` (`invalidInput`)
 - `options.group` (a `GroupInput` without `featureIds`) puts every
-  feature read into one new group, created in the same transaction where
-  the features land. The features then all go into one layer (that of
+  feature read into one new group, created empty in the first part of the
+  load, and the features are written into it. The features then all go
+  into one layer (that of
   `layer` or `layerId`, else the active one) and leave any group a
   GeoJSON feature names. `LoadResult.groupId` is its ID; nothing read, no
   group. A document of the library, which brings its own layers and
@@ -163,18 +232,120 @@ input?.addEventListener('change', async () => {
 - Multi geometries are kept as Multi features; `flattenMulti: true` splits
   them into single features. A `GeometryCollection` is folded into at most
   one Multi feature per geometry type
+- Positions have two values, longitude and latitude. A GeoJSON position
+  with a third value (an elevation) is loaded without it, and a document
+  of the library with such a position is rejected with `invalidInput`. An
+  application that must not lose the elevation looks for it before it
+  passes the file to `load`, and asks the user
+- The features with positions read have two values, so a load whose
+  features with positions would go into a layer whose positions have
+  three values or more is rejected with `invalidInput` before anything
+  is written. A feature without a geometry has no position and may go
+  into such a layer. For GeoJSON and an image that layer is decided as
+  above: the layer given, the one a feature names, or the active one, a
+  layer an earlier item of `loadMany` keeps or writes again included.
+  For a document of the library it is a kept `default-layer` a feature
+  names. The layers are read as they are when the load starts to write,
+  not when `load` is called, so a load that waits behind another sees
+  the changes made in between
 
 Each load that reads something emits `document.loaded` with the same
-result, and each feature it adds emits `feature.created`. To react once
-per load, listen to `document.changed` or `document.loaded`
-([Events](../reference/events.md)).
+result, once its last part is written, and each feature it adds emits
+`feature.created` with the part that writes it. To react once per load,
+listen to `document.loaded` ([Events](../reference/events.md)).
+
+### While a load writes
+
+A load of many features is written in parts, with a pause between two
+parts for the page to draw and to take input. Every part is a
+`document.changed` with the `operationId` of the load; the last one has
+no `hasMoreParts`. The parts are written in this order:
+
+1. The first part. With `mode: 'replace'`, the document is cleared and
+   what the replacement keeps is written again. Then come the layers and
+   the order of a document of the library, its metadata, and the layer of
+   `options.layer` and the group of `options.group`
+2. The files, the groups and the features of each source, in the order
+   of the sources
+
+Loads and the other bulk edits of the instance are written one at a time,
+in the order they were called. A load waits in that queue while it reads
+and checks its source, and a bulk edit called after it waits until the
+load is written. `draw.waitForWrites()` waits for a load that is
+still being checked too. A load called inside `draw.transact` is not part
+of that transaction: it is read first, so it is written as an operation
+of its own.
+
+The load reads the object it is given (a document of the library or
+GeoJSON) while it checks it, with pauses. Leave the object as it is until
+the promise settles; a change made before then may or may not be read.
+
+Other writes may come between two parts: an edit of the user, a write of
+an extension, a change written to the Store from outside the instance.
+The load writes each part against the document as it is then.
+
+- A feature whose layer was deleted before its part was written is not
+  written. It is listed in `skipped` with the reason
+  `layer deleted before write`, and the load goes on
+- When another operation replaces the whole document (a replacing load,
+  or a Store that takes in a document from elsewhere), a load that has
+  begun to write stops there. The features it had not written are listed
+  in `skipped` with the reason `document replaced before write`
+- A load that the document turning read-only stops keeps the parts
+  written, with `stopped: true`
+
+The promise does not reject for these, so read `skipped` after a load
+when every feature has to arrive. `skipped` holds the features left out
+for their geometry too, with other reasons.
+
+`featureIds` of the result is an `IdSet`: read it with `count()`, `has()`,
+`iterate()` or `toArray()`. `toArray()` throws `tooManyItems` above 10,000
+IDs, so read the IDs of a large load with `iterate()`:
+
+<!-- docs-check:
+declare const file: File;
+-->
+
+```ts
+const result = await draw.document.load(file);
+for (const id of result?.featureIds.iterate() ?? []) {
+  console.log(id);
+}
+```
+
+### Replacing
+
+A replacement clears the document in its first part: that change has
+`reset: true`. What the replacement keeps is written again in the same
+part with the same IDs and values, so a listener sees it deleted and then
+created, never updated.
+
+- A document of the library becomes the document of the file. Its
+  metadata is that of the file: a key of the metadata the file does not
+  have is gone after the load. `default-layer` is kept when the file does
+  not have it. A feature of the file may name the kept `default-layer`.
+  When the positions of that layer have three values or more, a feature
+  with positions that names it makes the load rejected with
+  `invalidInput`
+- GeoJSON and an image replace the features and the groups. The layers,
+  their order, the metadata and the files are kept: they arrive deleted
+  and created again with the same IDs
+
+While the parts of a replacement are written, a selected feature that is
+not written again yet stays selected. `draw.selection.get().ids` counts
+it and `has` it, but `draw.features.get` returns `undefined` for it, and
+`selection.set` or `add` with its ID throws `notFound`. When the
+replacement ends, the selection keeps the features written again and
+drops the others. The same holds for the features being edited and the
+hidden ones.
 
 ### Several sources at once
 
 `draw.document.loadMany(items)` reads every source first and then writes
-all of them in one transaction, so that an import of several files is one
-`document.changed`: one step to undo and one change to send. The items
-are written in order, each as `load` would write it.
+all of them as one bulk edit, so that an import of several files is one
+operation, with one `operationId`: its parts are one step to undo and
+one edit to send. The items are written in order, each as `load` would
+write it.
 
 ```ts
 declare const files: File[];
@@ -190,8 +361,8 @@ and nothing is written. `document.loaded` arrives once per item.
 
 With `layer` and `group` in the options of the items, an import of a
 folder, one layer per file and one group for the folder, is still one
-transaction: the new layers, the features and the groups arrive in one
-`document.changed` and one notification of the Store.
+operation: the new layers and groups of every item arrive in its first
+part, and the features after them.
 
 ```ts
 declare const folder: { name: string; files: File[] };
@@ -207,7 +378,7 @@ for (const result of results ?? []) console.log(result.layerId, result.groupId);
 
 An item may name with `layerId` the layer an earlier item creates with
 `layer`, so the files of one import can share a new layer, and a file
-can put its features in a group of that layer, in the same transaction:
+can put its features in a group of that layer, in the same operation:
 
 ```ts
 declare const files: File[];
@@ -326,8 +497,56 @@ console.log(app.features.count(), parsed.features.length);
 The generator must return a non-empty string that is unique for the
 lifetime of the document and never reused, also after the thing it named
 was deleted. An ID the code gives, such as `id` of `features.create`, is
-used as it is. Give the same generator to `parseGeoJSON` and
-`parseNative`, so that every ID of the document comes from one place.
+used as it is when `acceptsId` takes it. Give the same generator to
+`parseGeoJSON` and `parseNative`, so that every ID of the document comes
+from one place.
+
+The option `acceptsId` is its counterpart: it decides whether an ID the
+library did not make can be kept. It is asked before anything is written,
+for the `id` given to `features.create`, `layers.create`,
+`groups.create` and their `createMany`, for the ID of the shape a mode
+commits, for `layer.id` and `group.id` of a load, and for the IDs a load
+brings: every feature, group, layer and file of a document of the library,
+and every GeoJSON feature. Only `true` takes the ID. A creation whose ID it
+does not take throws `DrawError` with the code `invalidInput` and writes
+nothing. A load gives such a feature, group, layer or file a new ID from
+`generateId` instead, and the references to it (the layer and the group of
+a feature, the layer of a group, the items of a layer, the members of a
+group, the stacking order and the file of an Image) name the new ID; an
+ID written in the values of the properties is left as it is. When it
+throws, a creation throws that error, and a load rejects with
+`invalidState`, the error as its cause. Neither writes anything.
+
+```ts
+import { createDraw } from '@sakuzu/maplibre-gl-draw';
+
+/** The IDs this application made, as a database of its own would keep them */
+const mine = new Set<string>();
+const generateId = () => {
+  const id = crypto.randomUUID();
+  mine.add(id);
+  return id;
+};
+const owned = createDraw(map, { generateId, acceptsId: (id) => mine.has(id) });
+console.log(owned.features.count());
+```
+
+Give a function that takes only the IDs the application made for this
+document. An ID that comes from elsewhere, such as one of another
+document, can have the same form as yours. An ID your `generateId` may
+make later must not be taken now either: when it is, the generator can
+return an ID the document already has, and its promise to be unique is
+broken. The ID of the `default-layer`, the entries of the
+stacking order that are not layers, the IDs the library makes,
+`features.restore` and the writes to the Store directly are not asked.
+Whatever `acceptsId` says, a document of the library that replaces the
+document gives one of its layers a new ID when the document has a layer
+with that ID whose positions have three values or more, the
+`default-layer` included, which the layer of the file then replaces.
+`layers.create` takes the ID of a layer of the instance that a change
+deleted without asking, so that the layer can be created again before
+`features.restore` brings its features back. The option is given only
+when the instance is created.
 
 ## Files dropped on the map
 
@@ -507,7 +726,10 @@ document, or to put an earlier state of it back, is in every
 - every update carries the `previous` object, and deletions carry the
   deleted object
 - one transaction is one change, so a geometry operation, a group or a
-  drag of several features comes as one step
+  drag of several features comes as one step. A load and the other bulk
+  edits come in parts that share an `operationId`
+- a change with `reset: true` took out the whole document: what it took
+  out comes as deleted, and what was written again in it as created
 - `source` tells where it came from: `'local'` for edits and calls of the
   API, `'load'` for a load of any format, `'remote'` for a store of your
   own, and any value you pass to `transact`

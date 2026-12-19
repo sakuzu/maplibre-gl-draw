@@ -332,7 +332,7 @@ window.benchReady = (async (): Promise<BenchInfo> => {
   const info: BenchInfo = {
     loadMs,
     firstIdleMs,
-    featureCount: result.featureIds.length,
+    featureCount: result.featureIds.count(),
   };
   setStatus(
     `n=${featureTotal} order=${order} retained=${retained ? 1 : 0} ` +

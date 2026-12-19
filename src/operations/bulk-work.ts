@@ -145,11 +145,37 @@ export interface BulkRowWork extends BulkWorkHooks {
 }
 
 /**
- * What one bulk edit does to the features of its target
+ * A work that writes items it makes itself, in their order, with no target: the work of a load,
+ * which creates what is not there yet (`BulkEdits.startItems`). What an item is (the head of the
+ * operation, a file, a group, features) is the work's to decide. It is not applied first to a
+ * feature a write of this client touches (`appliesFirst` is read as false): no item is in the
+ * document before it is written.
+ *
+ * `end` is called in the last part also when the edit ended before it wrote every item (a change
+ * with `reset` of another operation ended it once it had started): the work tells that by the
+ * items it wrote, fewer than `itemCount`.
  *
  * @internal
  */
-export type BulkWork = BulkFeatureWork | BulkBatchWork | BulkRowWork;
+export interface BulkItemWork extends BulkWorkHooks {
+  /** The number of the items, from 0 */
+  readonly itemCount: number;
+  /**
+   * Writes items through the layer, in the transaction open (a part of the edit), from the item
+   * `from` on, `count` of them at most
+   *
+   * @returns The items it wrote, one at least: fewer than `count` ends the part there (after a
+   *   heavy item), and the next part starts at the item after them
+   */
+  writeItems(from: number, count: number): number;
+}
+
+/**
+ * What one bulk edit does to the features of its target, or the items it makes
+ *
+ * @internal
+ */
+export type BulkWork = BulkFeatureWork | BulkBatchWork | BulkRowWork | BulkItemWork;
 
 /**
  * What the work of an edit is made from, once the target is read and the number of the

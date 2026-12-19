@@ -168,7 +168,10 @@ describe(WORK_SCENES.interleavedLayers, () => {
     let interleaved = { chunks: 0, vertices: 0, groups: 0 };
     for (const grouped of [false, true]) {
       const instance = instanceOf();
-      const ids = idsOf(instance.draw.features.createMany(shapes(size, grouped) as never));
+      // The same IDs in the order of the rows of both layers: the row groups follow the IDs, so both
+      // layers have as many of them in every run
+      const features = shapes(size, grouped).map((feature, i) => ({ ...feature, id: `f${i}` }));
+      const ids = idsOf(instance.draw.features.createMany(features as never));
       settle(instance);
       draws.push(frameWork(instance).draws);
       if (!grouped) {

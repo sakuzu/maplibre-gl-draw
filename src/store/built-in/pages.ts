@@ -294,6 +294,21 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
   );
   /** The first id of a group that is not given which a row named */
   let missingGroup: string | undefined;
+  /** Refuses the pages while a row names a group that is not given */
+  const checkGroups = (where: string): void => {
+    if (missingGroup === undefined) return;
+    throw new DrawError(
+      'notFound',
+      `${where}: a row names the group ${JSON.stringify(missingGroup)}, which the options do not give`,
+    );
+  };
+  /** The pages built, with what the Store checks of them when it takes them in */
+  const pagesOf = (pages: readonly object[]): RowPage[] => {
+    for (const page of pages) {
+      Object.assign(page, { groupIds, valuesPerPosition, thirdValue: third });
+    }
+    return pages as unknown as RowPage[];
+  };
 
   return {
     get length() {
@@ -378,17 +393,16 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
       };
       tables(() => builder.add(input));
     },
+    finishReady(): RowPage[] {
+      checkGroups('RowPageBuilder.finishReady');
+      return pagesOf(tables(() => builder.buildReady()));
+    },
+    listHeldRowIds(): string[] {
+      return builder.listHeldRowIds();
+    },
     finish(): RowPage[] {
-      if (missingGroup !== undefined) {
-        throw new DrawError(
-          'notFound',
-          `RowPageBuilder.finish: a row names the group ${JSON.stringify(missingGroup)}, which the options do not give`,
-        );
-      }
-      const pages = tables(() => builder.build());
-      for (const page of pages)
-        Object.assign(page, { groupIds, valuesPerPosition, thirdValue: third });
-      return pages as unknown as RowPage[];
+      checkGroups('RowPageBuilder.finish');
+      return pagesOf(tables(() => builder.build()));
     },
   };
 }

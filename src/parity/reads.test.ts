@@ -9,7 +9,7 @@
  * compared.
  */
 
-import { describe } from 'vitest';
+import { describe, vi } from 'vitest';
 import {
   createParityInstance,
   fillParityDocument,
@@ -158,7 +158,7 @@ describe('the lists over 10,000 items', () => {
   table.scene('groups.list of 10,001 groups', async () => {
     const t = createParityInstance({ initDefaultLayer: false });
     const ids = Array.from({ length: 10_001 }, (_, i) => i);
-    await t.draw.document.load({
+    const loading = t.draw.document.load({
       version: '3.0.0',
       layerOrder: ['l'],
       layers: [
@@ -193,6 +193,8 @@ describe('the lists over 10,000 items', () => {
         locked: false,
       })),
     });
+    await vi.runAllTimersAsync();
+    await loading;
     return { value: readParity(t.draw, 'groups.listSize') };
   });
 });

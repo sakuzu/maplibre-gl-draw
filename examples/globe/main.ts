@@ -68,7 +68,7 @@ const loaded = (async () => {
     layerId: areas.id,
   });
   if (placed === null) throw new Error('The drawing is read-only');
-  draw.features.update(placed.featureIds[0], {
+  draw.features.update(placed.featureIds.toArray()[0], {
     properties: { name: 'Storm' },
     style: { imageOpacity: 0.95 },
   });

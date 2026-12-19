@@ -83,8 +83,7 @@ export function handleSelectDoubleClick(
   if (top?.kind !== 'store') return;
   event.originalEvent.preventDefault();
 
-  const candidates = store.featureSetOf([top.feature.id]);
-  const filtered = context.plugins?.filterSelectionCandidates(candidates) ?? candidates;
+  const filtered = filteredCandidates(context, store.featureSetOf([top.feature.id]));
   if (filtered.count() > 0) {
     store.setSelection('feature', filtered);
   }
@@ -237,7 +236,7 @@ function handleFeatureClick(
     ? toggleSelection(store, selection, feature.id)
     : store.featureSetOf([feature.id]);
 
-  const filtered = context.plugins?.filterSelectionCandidates(candidateIds) ?? candidateIds;
+  const filtered = filteredCandidates(context, candidateIds);
   if (filtered.count() === 0) {
     store.setSelection(null, []);
   } else {
@@ -246,8 +245,22 @@ function handleFeatureClick(
 }
 
 /**
+ * The candidates of a selection made on the map, as the plugins narrow them: a set other than the
+ * one given names the IDs kept of the candidates, which are taken out of them as they are, so that
+ * a set of rows the layer made keeps the rows a replacement written in parts takes out and writes
+ * back
+ */
+export function filteredCandidates(context: EngineModeContext, candidates: IdSet): IdSet {
+  const filtered = context.plugins?.filterSelectionCandidates(candidates) ?? candidates;
+  if (filtered === candidates) return candidates;
+  return context.store.featureSetWithout(candidates, (id) => !filtered.has(id));
+}
+
+/**
  * Toggling the selection with Shift+click: the features selected with the feature added at the
- * end, or without it when it is selected, read from the set without an array of its IDs
+ * end, or without it when it is selected, read from the set without an array of its IDs. A set of
+ * rows the layer made is changed as it is, so that it keeps its rows a replacement written in
+ * parts takes out and writes back
  */
 function toggleSelection(
   store: EngineModeContext['store'],
@@ -256,6 +269,13 @@ function toggleSelection(
 ): IdSet {
   const current = selection.type === 'feature' ? selection.ids : null;
   const selected = current?.has(featureId) === true;
+  if (current && store.rowMembershipOf(current) !== null) {
+    if (selected) return store.featureSetWithout(current, (id) => id === featureId);
+    return store.featureSetWithRows(
+      current,
+      store.rowsOfFeatureSet(store.featureSetOf([featureId])),
+    );
+  }
   return store.featureSetOf(
     (function* () {
       if (current) {

@@ -57,7 +57,7 @@ const placed = await draw.document.load(new Blob([SVG], { type: 'image/svg+xml' 
   zoom: 15.5,
 });
 if (placed === null) throw new Error('The drawing is read-only');
-const [image] = placed.featureIds;
+const [image] = placed.featureIds.toArray();
 
 // 4. The look of an image is its opacity, from 0 to 1; the panel's slider writes the same key
 draw.features.update(image, {

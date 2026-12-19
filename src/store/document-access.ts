@@ -19,6 +19,7 @@ import type { IdSet } from '../api/model.js';
 import type {
   FeatureRowField,
   FeatureTables,
+  LayerRowOptions,
   RowValues,
   StoreTransactOptions,
 } from './built-in/types.js';
@@ -124,8 +125,11 @@ export interface DocumentWrites {
   applyEditFirst?(id: string): void;
   /** Deletes a feature */
   deleteFeature(id: string): boolean;
-  /** Creates a layer */
-  createLayer(layer: Layer): boolean;
+  /**
+   * Creates a layer; `options` gives the number of values of its positions and what the third
+   * value is (2 values when left out), as the `createLayer` of the Store takes them
+   */
+  createLayer(layer: Layer, options?: LayerRowOptions): boolean;
   /** Updates a layer */
   updateLayer(id: string, updates: Partial<Layer>): boolean;
   /** Deletes a layer with its content */
@@ -144,6 +148,12 @@ export interface DocumentWrites {
   deleteFile(id: string): boolean;
   /** Sets the metadata, merging */
   setMetadata(metadata: Partial<Metadata>): boolean;
+  /**
+   * Clears the whole document, as the `clear` of the Store does (the rows, the groups, the
+   * layers, the stacking order, the files and the metadata): the change of its transaction has
+   * `reset`. The features the layer keeps made are let go of
+   */
+  clear(): boolean;
   /**
    * Subscribes to the changes of the document and of the local state
    *
@@ -178,6 +188,12 @@ export interface ClientStateAccess {
    * back as it is. The set keeps the IDs it was given whatever is deleted afterwards
    */
   featureSetOf(ids: Iterable<string> | IdSet): IdSet;
+  /**
+   * The features of IDs as a set of their rows now, each found by its ID: as `featureSetOf`, but
+   * the row of an ID that a set of rows this layer made copied (its row deleted since) is found by
+   * that ID, whatever reference its row has now
+   */
+  featureSetFoundByIds(ids: Iterable<string> | IdSet): IdSet;
   /**
    * The features of rows as a set of them, in the order given, each once. The set keeps the
    * references given when none repeats: they are not to be written afterwards. `bits`, one bit per
@@ -236,6 +252,12 @@ export interface ClientStateAccess {
    * as a set made of it. Throws for a set this layer did not make
    */
   featureSetWithRows(ids: IdSet | null, added: Int32Array): IdSet;
+  /**
+   * A set of features without the IDs `leaves` says leave it, in its order (the set itself when
+   * none does): a set this layer made keeps the IDs whose rows are not there as they are, another
+   * is read from its rows
+   */
+  featureSetWithout(ids: IdSet, leaves: (id: string) => boolean): IdSet;
   /** The IDs of the features being edited */
   getEditingIds(): readonly string[];
   /** Marks features as being edited */
@@ -246,6 +268,15 @@ export interface ClientStateAccess {
   getVertexSelection(): VertexSelection | null;
   /** Sets or clears the selected vertices */
   setSelectedVertices(selection: VertexSelection | null): void;
+  /** A box selection starts: the selection now is the one a cancel gives back */
+  beginBoxSelection(): void;
+  /** The box selection ends with the selection it made */
+  endBoxSelection(): void;
+  /**
+   * The box selection is cancelled: the selection it started from is given back (what left the
+   * document meanwhile let go of), without what cannot be seen now
+   */
+  cancelBoxSelection(): void;
   /** The current mode */
   getMode(): Mode;
   /** Records the current mode */

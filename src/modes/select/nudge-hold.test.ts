@@ -266,7 +266,6 @@ describe('a press of an arrow key moves the features by its steps alone', () => 
     engine.context.store.setBoxSelection({
       startPoint: [5, 5],
       endPoint: [6, 6],
-      previousSelection: [],
     });
     const state = key('keydown', 'ArrowRight');
     expect(state.prevented).toBe(true);

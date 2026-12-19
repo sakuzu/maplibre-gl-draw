@@ -1347,6 +1347,141 @@
       "unit": "the work 10.2 of the library: rows without a geometry and sourceKey"
     },
     {
+      "path": "src/api/impl/store-index-work.test.ts",
+      "change": "the previous selection of a box selection held by the state of the client as a type of selection and its set, no longer an array of IDs (only where the test makes a box selection with previousSelection)",
+      "unit": "the import and export work, stage 1: a replacement written in parts keeps the selection"
+    },
+    {
+      "path": "src/api/impl/work-scenes.test.ts",
+      "change": "the previous selection of a box selection held by the state of the client as a type of selection and its set, no longer an array of IDs (only where the test makes a box selection with previousSelection)",
+      "unit": "the import and export work, stage 1: a replacement written in parts keeps the selection"
+    },
+    {
+      "path": "src/view/ui/bulk-frames-work.test.ts",
+      "change": "the previous selection of a box selection held by the state of the client as a type of selection and its set, no longer an array of IDs (only where the test makes a box selection with previousSelection)",
+      "unit": "the import and export work, stage 1: a replacement written in parts keeps the selection"
+    },
+    {
+      "path": "src/api/impl/document.test.ts",
+      "change": "waiting for the last part of a load instead of one notice, and reading featureIds of LoadResult as an IdSet",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/store/load-scaling.test.ts",
+      "change": "a load written as one bulk operation in parts, and featureIds of LoadResult read as an IdSet",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/events.test.ts",
+      "change": "reading featureIds of LoadResult as an IdSet (only those lines)",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/feature-made-again.test.ts",
+      "change": "a GeoJSON replacement delivering a feature with the same ID as deleted and created, not updated",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/positionless-copies.test.ts",
+      "change": "reading featureIds of LoadResult as an IdSet",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/positionless-documents.test.ts",
+      "change": "reading featureIds of LoadResult as an IdSet",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/import-export/geojson-import.test.ts",
+      "change": "the internal writing interface of a prepared load written as items (keeps, head, files, groups, features, end)",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/import-export/embedded-image-errors.test.ts",
+      "change": "only how createDocument, prepareNative and prepareGeoJSON are called",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/import-export/geojson-export.test.ts",
+      "change": "only how createDocument, prepareNative and prepareGeoJSON are called",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/import-export/native-upgrade.test.ts",
+      "change": "only how createDocument, prepareNative and prepareGeoJSON are called",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/spatial-index-derivation.test.ts",
+      "change": "only how createDocument, prepareNative and prepareGeoJSON are called",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/store-refused-writes.test.ts",
+      "change": "a replacement taking the rows out with clear instead of deleteFile, so a refusal before the clear gives null and one after gives stopped (lines 304 to 343 only)",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/test-utils.ts",
+      "change": "readParity and the reads of document.loaded reading featureIds with toArray()",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/parity/records/events.jsonl",
+      "change": "recorded again with PARITY_RECORD=1 only for the rows src/parity/marks.json marks 51, 52 and 56",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/parity/records/selection.jsonl",
+      "change": "recorded again with PARITY_RECORD=1 only for the rows src/parity/marks.json marks 51, 52 and 56",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/options.test.ts",
+      "change": "acceptsId added to the list of the keys of the options (only that list)",
+      "unit": "the import and export work, stage 3: acceptsId"
+    },
+    {
+      "path": "bench/edit-document.test.ts",
+      "change": "the stringify scenes (native and geojson) added to the list of the scenes",
+      "unit": "the import and export work, stage 4: stringify"
+    },
+    {
+      "path": "src/api/impl/create-draw.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/document-rows.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed; and the replacement with the same IDs expecting its features as deleted and created, not updated, as a replacement takes the rows out and writes them again",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/generate-id.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/store-contract.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/parity/reads.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed (the scene of groups.list of 10,001 groups)",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/events.test.ts",
+      "change": "awaiting a load only after running the timers its parts are written in (a load is written in parts in later tasks), with no expectation changed",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
+      "path": "src/api/impl/extensions.test.ts",
+      "change": "the result of document.loaded built as the declared LoadResult, with featureIds an IdSet",
+      "unit": "the import and export work, stage 2: a load written as one bulk operation in parts"
+    },
+    {
       "path": "src/modes/select/mode.test.ts",
       "change": "the arrow keys of the select mode drawn by a sketch and written once, when the key is let go of (a key-up added after each key-down; the moves expected do not change)",
       "unit": "the moves of many features drawn on the GPU: the arrow keys written once a hold"

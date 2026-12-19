@@ -5,11 +5,13 @@
  * The chunks of the rows a document gives, and what they hold on the GPU, on the GL that counts
  * its calls:
  *
- * - A document of polygons, lines and points mixed in one layer gives the same chunks whether it
- *   is loaded straight into a new instance or after a document with the same layer and no
- *   features was loaded and drawn: the same chunks, rows, instances, coordinates, styles, order of
- *   the draws and textures, with or without frames drawn while it loads, and with or without the
- *   budget of the frames running out
+ * - A document of polygons, lines and points mixed in one layer gives the same chunks, once the
+ *   drawing has no work left, whether it is loaded straight into a new instance or after a
+ *   document with the same layer and no features was loaded and drawn: the same chunks, rows,
+ *   instances, coordinates, styles, order of the draws and textures of the chunks, with or
+ *   without frames drawn while it loads, and with or without the budget of the frames running
+ *   out. The textures made while it loads are not compared: the chunks drawn on the way depend
+ *   on how the rows arrive and on the clock
  * - The bytes the rows hold on the GPU, read from the ledger of the instance once the drawing has
  *   no work left, for a layer of 20,000 features and for 200 layers of one feature each, stay
  *   within bounds of the bytes held before the textures of the chunks were sized as they are now,
@@ -300,13 +302,9 @@ interface Mirror {
   patches: number;
 }
 
-/**
- * Keeps a copy of what every chunk uploads, and of the writes in place uploaded after, and a list
- * of the float textures the renderer makes ([width, height, bytes per texel])
- */
-function watchUploads(): { mirrors: WeakMap<RowsChunk, Mirror>; textures: number[][] } {
+/** Keeps a copy of what every chunk uploads, and of the writes in place uploaded after */
+function watchUploads(): WeakMap<RowsChunk, Mirror> {
   const mirrors = new WeakMap<RowsChunk, Mirror>();
-  const textures: number[][] = [];
   const proto = RowsRenderer.prototype as unknown as Record<
     string,
     (...args: unknown[]) => unknown
@@ -346,15 +344,7 @@ function watchUploads(): { mirrors: WeakMap<RowsChunk, Mirror>; textures: number
     }
     return patches.apply(this, args);
   });
-  const make = proto.createFloatTexture;
-  vi.spyOn(proto, 'createFloatTexture').mockImplementation(function (
-    this: unknown,
-    ...args: unknown[]
-  ) {
-    textures.push([args[1] as number, args[2] as number, args[3] as number]);
-    return make.apply(this, args);
-  });
-  return { mirrors, textures };
+  return mirrors;
 }
 
 /** Everything compared of the chunks of the layer of an instance */
@@ -544,29 +534,21 @@ async function bothPaths(
   clockStep: number | null,
   afterEmpty: (document: DrawDocument) => DrawDocument = (document) => document,
 ) {
-  const { mirrors, textures } = watchUploads();
+  const mirrors = watchUploads();
   if (clockStep !== null) slowClock(clockStep);
   const straight = instanceOver(boxOf(n));
   settle(straight);
-  textures.length = 0;
   await load(straight, mixedDocument(n), frames);
   settle(straight);
-  const straightTextures = textures.splice(0);
   const after = instanceOver(boxOf(n));
   settle(after);
   await load(after, emptyLayerDocument(), false);
   settle(after);
-  textures.length = 0;
   await load(after, afterEmpty(mixedDocument(n)), frames);
   settle(after);
-  const afterTextures = textures.splice(0);
-  const described = (instance: Instance, made: number[][]): Record<string, unknown> => ({
-    ...describeChunks(instance, mirrors),
-    textures: made,
-  });
   return {
-    straight: described(straight, straightTextures),
-    after: described(after, afterTextures),
+    straight: describeChunks(straight, mirrors),
+    after: describeChunks(after, mirrors),
   };
 }
 
@@ -576,7 +558,11 @@ describe('the chunks of a document of mixed kinds, loaded straight and after an 
       for (const clockStep of [null, 2]) {
         const clock =
           clockStep === null ? 'the clock as it is' : 'the budget of the frames run out';
-        it(`are the same for ${n} features, ${frames ? 'with' : 'without'} frames while it loads, with ${clock}`, async () => {
+        // The slow clock runs the loads of 20,000 features in many short frames
+        const timeout = n === 20_000 && clockStep !== null ? 60_000 : undefined;
+        it(`are the same for ${n} features, ${frames ? 'with' : 'without'} frames while it loads, with ${clock}`, {
+          timeout,
+        }, async () => {
           const { straight, after } = await bothPaths(n, frames, clockStep);
           // The comparison compares something: chunks drawn, with their instances
           expect(straight.chunkCount as number).toBeGreaterThan(0);
@@ -584,7 +570,6 @@ describe('the chunks of a document of mixed kinds, loaded straight and after an 
             straight.chunkCount as number,
           );
           expect(straight.instanceTotal as number).toBeGreaterThan(n);
-          expect((straight.textures as unknown[]).length).toBeGreaterThan(0);
           expect(differences(straight, after)).toEqual([]);
         });
       }

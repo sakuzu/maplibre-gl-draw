@@ -31,6 +31,7 @@
 import type { WorkCounts } from '../../shared/work-counts.js';
 import { workCountsOf } from '../../shared/work-counts.js';
 import type {
+  LayerRowOptions,
   Store as RowStore,
   RowValues,
   StoreTransactOptions,
@@ -238,7 +239,8 @@ export function createDocumentAccess(
     // The function the edits written in parts set, called before a write reads the feature
     applyEditFirst: (id: string) => writes.beforeWrite(id),
     deleteFeature: (id: string) => write(() => writes.deleteFeatureNow(id)),
-    createLayer: (value: Layer) => write(() => writes.createLayerRow(value)),
+    createLayer: (value: Layer, options?: LayerRowOptions) =>
+      write(() => writes.createLayerRow(value, options)),
     updateLayer: (id: string, updates: Partial<Layer>) =>
       write(() => writes.updateLayerRow(id, updates)),
     deleteLayer: (id: string) => write(() => writes.deleteLayerRow(id)),
@@ -250,6 +252,7 @@ export function createDocumentAccess(
     createFile: (file: FileData) => write(() => writes.createFileNow(file)),
     deleteFile: (id: string) => write(() => writes.deleteFileNow(id)),
     setMetadata: (metadata: Partial<Metadata>) => write(() => writes.setMetadataNow(metadata)),
+    clear: () => write(() => writes.clearNow()),
     subscribe: (listener) => notify.subscribe(listener),
     transact: <T>(fn: () => T, source?: UpdateSource, options?: StoreTransactOptions): T =>
       notify.transact(fn, source ?? notify.writeSource(), options),
@@ -322,6 +325,7 @@ export function createDocumentAccess(
     setSelection: (type: SelectionType | null, ids: readonly string[] | IdSet) =>
       client.setSelection(type, ids),
     featureSetOf: (ids: Iterable<string> | IdSet) => sets.featureSetOf(ids),
+    featureSetFoundByIds: (ids: Iterable<string> | IdSet) => sets.featureSetFoundByIds(ids),
     // References that repeat are the same references once: the bits given are still theirs
     featureSetOfRows: (refs: Int32Array, bits?: RowRefBits) =>
       sets.featureSetOfRows(uniqueRefs(refs), bits),
@@ -334,12 +338,17 @@ export function createDocumentAccess(
     featureSetWithoutRows: (ids: IdSet, leftOut: IdSet) => sets.featureSetWithoutRows(ids, leftOut),
     featureSetWithRows: (ids: IdSet | null, added: Int32Array) =>
       sets.featureSetWithRows(ids, added),
+    featureSetWithout: (ids: IdSet, leaves: (id: string) => boolean) =>
+      sets.featureSetWithout(ids, leaves),
     getEditingIds: () => client.getEditingIds(),
     startEditing: (ids: string[]) => client.startEditing(ids),
     endEditing: (ids: string[]) => client.endEditing(ids),
     getVertexSelection: () => client.getVertexSelection(),
     setSelectedVertices: (selection: VertexSelection | null) =>
       client.setSelectedVertices(selection),
+    beginBoxSelection: () => client.beginBoxSelection(),
+    endBoxSelection: () => client.endBoxSelection(),
+    cancelBoxSelection: () => client.cancelBoxSelection(),
     getMode: () => client.getMode(),
     setMode: (mode: string) => client.setMode(mode),
     isReadOnly: () => client.isReadOnly(),

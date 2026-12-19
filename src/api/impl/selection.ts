@@ -100,13 +100,26 @@ export function createSelection(
     }
   };
 
-  /** The items of a type that can be seen, as a set (the features as their rows) */
+  /**
+   * The items of a type that can be seen, as a set (the features as their rows, each found by its
+   * ID: a set given holds the IDs, whatever reference their rows have now)
+   */
   const shownOf = (type: SelectionType, ids: IdsGiven): IdSet | readonly string[] => {
     if (type === 'feature') {
-      return store.shownFeatureSetOf(store.featureSetOf(ids.set ?? ids.iterate()));
+      return store.shownFeatureSetOf(store.featureSetFoundByIds(ids.set ?? ids.iterate()));
     }
     return [...ids.iterate()].filter((id) => isShown(store, type, id));
   };
+
+  /**
+   * The features selected, as the set of rows the layer made: it holds the rows deleted since it
+   * was given whose IDs may come back (a replacement written in parts writes them back), which a
+   * set made again of its IDs would lose. Null for a selection of another type or none
+   */
+  const heldFeatures = (selection: { type: SelectionType | null; ids: IdSet }): IdSet | null =>
+    selection.type === 'feature' && store.rowMembershipOf(selection.ids) !== null
+      ? selection.ids
+      : null;
 
   return {
     get: () => client.getSelection(),
@@ -156,6 +169,14 @@ export function createSelection(
       const added: string[] = [];
       for (const id of iterateOf(shown)) if (!current.ids.has(id)) added.push(id);
       if (added.length === 0) return false;
+      const held = heldFeatures(current);
+      if (held) {
+        client.setSelection(
+          'feature',
+          store.featureSetWithRows(held, store.rowsOfFeatureSet(store.featureSetOf(added))),
+        );
+        return true;
+      }
       const all = (function* () {
         yield* current.ids.iterate();
         yield* added;
@@ -170,6 +191,13 @@ export function createSelection(
       const removed = new Set<string>();
       for (const id of given.iterate()) if (current.ids.has(id)) removed.add(id);
       if (removed.size === 0) return false;
+      const held = heldFeatures(current);
+      if (held) {
+        // Taken out of the set held, by their IDs: those whose rows are not there stay as they are
+        const left = store.featureSetWithout(held, (id) => removed.has(id));
+        client.setSelection(left.count() > 0 ? 'feature' : null, left);
+        return true;
+      }
       const kept = (function* () {
         for (const id of current.ids.iterate()) if (!removed.has(id)) yield id;
       })();

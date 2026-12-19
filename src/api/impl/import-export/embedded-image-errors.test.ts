@@ -11,8 +11,9 @@ import { processImageDataUrl, UnsupportedImageTypeError } from '../../../shared/
 import type { AutoNameGenerator } from '../../../shared/utils/name-generator.js';
 import type { InstanceDocument } from '../../../store/document-access.js';
 import type { Data } from '../../../store/types.js';
-import { createResourceDeps, createTestDocument } from '../../../test-utils.js';
+import { createResourceDeps, createTestEdits } from '../../../test-utils.js';
 import { DrawError } from '../../errors.js';
+import type { BulkEdits } from '../bulk-edits.js';
 import { createDocument } from '../document.js';
 import { prepareGeoJSON } from './geojson-import.js';
 import { prepareNative } from './native-format.js';
@@ -82,9 +83,10 @@ const native = {
 } as unknown as Data;
 
 let store: InstanceDocument;
+let edits: BulkEdits;
 
 beforeEach(() => {
-  store = createTestDocument();
+  ({ store, edits } = createTestEdits());
   store.createLayer({
     id: 'default-layer',
     name: 'Layer 1',
@@ -130,7 +132,7 @@ describe('an embedded image the browser cannot encode', () => {
   });
 
   it('is unsupportedFormat on every path of document.load, as for an image file', async () => {
-    const doc = createDocument(createResourceDeps(store));
+    const doc = createDocument(createResourceDeps(store), { edits });
     for (const source of [geojson, native]) {
       const failure = doc.load(source);
       await expect(failure).rejects.toBeInstanceOf(DrawError);

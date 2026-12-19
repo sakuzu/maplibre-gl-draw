@@ -21,30 +21,25 @@ import {
   setDrawProperty,
 } from '../../../shared/properties.js';
 import type { AutoNameGenerator } from '../../../shared/utils/name-generator.js';
-import type { DocumentAccess } from '../../../store/document-access.js';
-import type {
-  Coordinate,
-  Feature,
-  FeatureStyle,
-  FileData,
-  LoadResult,
-  SkippedFeature,
-} from '../../../store/types.js';
+import type { DocumentAccess, InstanceDocument } from '../../../store/document-access.js';
+import type { Coordinate, Feature, FeatureStyle, FileData } from '../../../store/types.js';
 import { DrawError, type DrawErrorCode } from '../../errors.js';
+import { atOnce, type CheckSlices, describeValuesProblem } from './check-slices.js';
 import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
 import { COORDINATE_DEPTH, describeCoordinateProblem } from './geometry-validation.js';
 import { foldLegacyImageStyle } from './legacy-image-style.js';
+import { keptLayerOf } from './native-format.js';
 import { setOwnProperty } from './own-property.js';
 import { isCssColor, sanitizeFeatureStyle } from './style-validation.js';
-import type { ConvertedFeatureResult, GeoJSONImportOptions, PreparedLoad } from './types.js';
-
-/** The result of a GeoJSON import */
-export interface GeoJSONLoadResult extends LoadResult {
-  format: 'geojson';
-  /** The features of the source that were not imported, in source order */
-  skipped: SkippedFeature[];
-}
+import {
+  type ConvertedFeatureResult,
+  type GeoJSONImportOptions,
+  type KeptState,
+  LAYER_DELETED,
+  type LoadTally,
+  type PreparedLoad,
+} from './types.js';
 
 /**
  * Metadata shared by the Features restored from GeoJSON.
@@ -447,10 +442,10 @@ export interface GeoJSONConvertOptions {
   /** Whether Multi* geometries are expanded into features with a single geometry */
   flattenMulti?: boolean;
   /**
-   * Whether a feature keeps the ID the input gives it (a load resolves the collisions when it
-   * writes); when false, every feature gets a new ID
+   * Whether a feature keeps the ID the input gives it, asked for each ID given (a load resolves
+   * the collisions when it writes); a feature whose ID is not kept gets a new ID
    */
-  keepIds: boolean;
+  keepsId: (id: string) => boolean;
 }
 
 /**
@@ -500,7 +495,7 @@ export function convertGeoJSONToFeature(
         ? String(rawId)
         : undefined;
   const takeId = (): string =>
-    options.keepIds && sourceId !== undefined ? sourceId : generateId();
+    sourceId !== undefined && options.keepsId(sourceId) ? sourceId : generateId();
   const rawLayerId = properties?.[`${DRAW_PROPERTY_PREFIX}layerId`];
   const featureLayerId = typeof rawLayerId === 'string' && rawLayerId !== '' ? rawLayerId : layerId;
   const rawGroupId = properties?.[`${DRAW_PROPERTY_PREFIX}groupId`];
@@ -719,14 +714,48 @@ export function convertGeoJSONFeatures(
   const results: IndexedConversion[] = [];
   const skipped: ConversionSkip[] = [];
   features.forEach((geoFeature: unknown, index) => {
-    const converted = convertGeoJSONToFeature(geoFeature, layerId, generateId, options);
-    if ('reason' in converted) {
-      skipped.push({ index, reason: 'invalidInput', detail: converted.reason });
-    } else {
-      for (const result of converted.results) results.push({ ...result, index });
-    }
+    convertInto(results, skipped, geoFeature, index, layerId, generateId, options);
   });
   return { results, skipped };
+}
+
+/**
+ * Converts the features of a GeoJSON FeatureCollection as `convertGeoJSONFeatures` does, in the
+ * slices of the check of a load
+ *
+ * @throws `DrawError` with the code `invalidState` once the instance is destroyed
+ */
+export async function convertGeoJSONFeaturesSliced(
+  features: readonly unknown[],
+  layerId: string,
+  generateId: () => string,
+  options: GeoJSONConvertOptions,
+  slices: CheckSlices,
+): Promise<{ results: IndexedConversion[]; skipped: ConversionSkip[] }> {
+  const results: IndexedConversion[] = [];
+  const skipped: ConversionSkip[] = [];
+  await slices.each(features, (geoFeature, index) => {
+    convertInto(results, skipped, geoFeature, index, layerId, generateId, options);
+  });
+  return { results, skipped };
+}
+
+/** Converts one feature of the input into the results, or into the features skipped */
+function convertInto(
+  results: IndexedConversion[],
+  skipped: ConversionSkip[],
+  geoFeature: unknown,
+  index: number,
+  layerId: string,
+  generateId: () => string,
+  options: GeoJSONConvertOptions,
+): void {
+  const converted = convertGeoJSONToFeature(geoFeature, layerId, generateId, options);
+  if ('reason' in converted) {
+    skipped.push({ index, reason: 'invalidInput', detail: converted.reason });
+  } else {
+    for (const result of converted.results) results.push({ ...result, index });
+  }
 }
 
 /**
@@ -739,6 +768,7 @@ export function convertGeoJSONFeatures(
  */
 export async function decodeEmbeddedImages(
   results: readonly IndexedConversion[],
+  slices: CheckSlices = atOnce(),
 ): Promise<Array<{ result: IndexedConversion; problem: EmbeddedFileProblem }>> {
   const problems: Array<{ result: IndexedConversion; problem: EmbeddedFileProblem }> = [];
   for (const result of results) {
@@ -749,6 +779,8 @@ export async function decodeEmbeddedImages(
     } else {
       result.fileData = { ...result.fileData, ...content };
     }
+    // An image is a slice of its own
+    await slices.yield();
   }
   return problems;
 }
@@ -757,11 +789,29 @@ export async function decodeEmbeddedImages(
 const MAX_ID_ATTEMPTS = 1000;
 
 /**
- * Reads a GeoJSON FeatureCollection for a load that adds to the existing data (or replaces
- * the features and groups): the features are converted and checked and the embedded images
- * decoded here, and the writes are left to the transaction of the caller. The IDs and the
- * references to layers and groups are resolved when the features are written, against the
- * document as it is then (another load of the same transaction may have changed it).
+ * What a GeoJSON or an image replacing the document keeps of it: its layers with the values of
+ * their positions, its stacking order, its metadata and its files
+ *
+ * @internal
+ */
+export function keepsOfDocument(document: InstanceDocument): KeptState {
+  return {
+    layers: document.listLayers().map((layer) => keptLayerOf(document, layer)),
+    layerOrder: [...document.getLayerOrder()],
+    metadata: document.getMetadata(),
+    files: document.listFiles(),
+  };
+}
+
+/**
+ * Reads a GeoJSON FeatureCollection for a load: the features are converted and checked, in the
+ * slices given, and the embedded images decoded, so that what is left is to write the items of
+ * the load (see `PreparedLoad`): the embedded images are its files, and its features are written
+ * a batch at a time. The IDs and the references to groups are resolved when a batch is written,
+ * against the document as it is then; the layers are resolved once, when the head is written.
+ *
+ * @param deps - The layer over the Store, what names the features and makes their IDs, the
+ *   current layer, and the slices the check is cut into (none when left out)
  */
 export async function prepareGeoJSON(
   data: GeoJSON.FeatureCollection<GeoJSON.Geometry>,
@@ -770,121 +820,196 @@ export async function prepareGeoJSON(
     autoNameGenerator: AutoNameGenerator;
     generateFeatureId: () => string;
     getCurrentLayerId: () => string;
+    slices?: CheckSlices;
+    /**
+     * Whether a feature keeps the ID the input gives it (`acceptsId`, what it throws a
+     * DrawError); every ID is kept when it is left out
+     */
+    acceptsId?: (id: string) => boolean;
   },
   options?: GeoJSONImportOptions,
-): Promise<PreparedLoad & { write(): LoadResult }> {
-  const { store, autoNameGenerator, generateFeatureId, getCurrentLayerId } = deps;
-  const layerId = getCurrentLayerId();
+): Promise<PreparedLoad> {
+  const { autoNameGenerator, generateFeatureId, getCurrentLayerId } = deps;
+  const slices = deps.slices ?? atOnce();
 
-  // 1. Validate and convert everything, and decode the embedded images, before writing.
-  //    store.transact does not roll back, so nothing may throw once the writing has started. A
-  //    feature that cannot be imported is skipped with its reason instead of rejecting the
-  //    whole load. The features keep the IDs of the file; the collisions are resolved when
-  //    they are written.
-  const converted = convertGeoJSONFeatures(data.features, layerId, generateFeatureId, {
-    flattenMulti: options?.flattenMulti,
-    keepIds: true,
-  });
+  // 1. Validate and convert everything, and decode the embedded images, before writing. A
+  //    feature that cannot be imported is skipped with its reason instead of rejecting the whole
+  //    load. The features keep the IDs of the file that acceptsId takes, the others getting new
+  //    ones; the collisions are resolved when they are written.
+  // A feature that names no layer is given none here: the layer it goes into is decided once,
+  // when the head is written, as the layer current then (no layer has the empty ID)
+  const converted = await convertGeoJSONFeaturesSliced(
+    data.features,
+    '',
+    generateFeatureId,
+    { flattenMulti: options?.flattenMulti, keepsId: deps.acceptsId ?? (() => true) },
+    slices,
+  );
   const { results } = converted;
-  const skipped: SkippedFeature[] = converted.skipped.map(({ index, detail }) => ({
-    index,
-    reason: detail,
-  }));
+  const tally: LoadTally = {
+    changedCount: 0,
+    featureIds: [],
+    skipped: converted.skipped.map(({ index, detail }) => ({ index, reason: detail })),
+  };
+  // A value the Store does not hold refuses the whole load, as the Store would refuse a part
+  await slices.each(results, ({ feature }) => {
+    const problem = describeValuesProblem(
+      feature.properties,
+      feature.style as Record<string, unknown>,
+    );
+    if (problem) {
+      throw new DrawError(
+        'invalidInput',
+        `Invalid GeoJSON: feature "${feature.id}" has ${problem}`,
+      );
+    }
+  });
 
   // Unlike a malformed geometry, a bad image rejects the whole load: the image fields are
   // written only by this library's export, so a bad one means the file was altered, and the
   // load is refused rather than trusted in part. An image the browser cannot encode is refused
   // as unsupportedFormat, the same as when an image file is loaded.
-  const [failure] = await decodeEmbeddedImages(results);
-  if (failure) {
-    const { result, problem } = failure;
+  const [problem] = await decodeEmbeddedImages(results, slices);
+  if (problem) {
+    const { result } = problem;
     throw new DrawError(
-      problem.code,
-      `Invalid GeoJSON: the image data of feature "${result.feature.id}" ${problem.detail}`,
-      problem.cause === undefined ? undefined : { cause: problem.cause },
+      problem.problem.code,
+      `Invalid GeoJSON: the image data of feature "${result.feature.id}" ${problem.problem.detail}`,
+      problem.problem.cause === undefined ? undefined : { cause: problem.problem.cause },
     );
   }
+  const files = results.flatMap((result) => (result.fileData ? [result.fileData] : []));
+  // The layers the features name, resolved once when the head is written
+  const named = new Set<string>();
+  for (const { feature } of results) named.add(feature.layerId);
+  // The layers the features with positions name: a feature without a geometry has no position,
+  // so it may go into a layer of any number of values
+  const namedWithPositions = new Set<string>();
+  for (const { feature } of results) {
+    if (feature.geometry !== null) namedWithPositions.add(feature.layerId);
+  }
 
-  const replace = options?.replace === true;
-  // 2. The writes, in the transaction of the caller, the deletion of a replace included: the
-  //    whole import is one notification, one step for a subscriber that records changes
-  const write = (): LoadResult => {
-    const currentLayerId = getCurrentLayerId();
-    if (replace) {
-      for (const feature of store.listFeatures()) store.deleteFeature(feature.id);
-      for (const group of store.listGroups()) store.deleteGroup(group.id);
+  const forcedLayerId = options?.layerId;
+  const groupId = options?.groupId;
+  /** The layer every feature goes into, or undefined when they go into the layers they name */
+  let target: string | undefined;
+  /** The layer each layer a feature names stands for: itself, or the current layer */
+  const destinations = new Map<string, string>();
+  /** The IDs this load gave its features */
+  const takenIds = new Set<string>();
+  let failure: { readonly error: unknown } | undefined;
+
+  const isTaken = (document: InstanceDocument, id: string): boolean =>
+    takenIds.has(id) ||
+    options?.reservedIds?.has(id) === true ||
+    document.hasFeature(id) ||
+    document.getGroup(id) !== undefined;
+  /** An ID of a feature not taken, or undefined when none was found */
+  const resolveId = (document: InstanceDocument, id: string): string | undefined => {
+    let resolved = id;
+    for (let attempt = 0; isTaken(document, resolved); attempt++) {
+      if (attempt >= MAX_ID_ATTEMPTS) return undefined;
+      resolved = generateFeatureId();
     }
-    // Feature and group IDs share the entries of layer.order, so an id taken by either (or by
-    // an earlier feature of this import) is replaced with a new one. This is what makes a
-    // GeoJSON exported from a store loadable into the same store again.
-    // With replace, the features and groups of the document are gone by the time the new ones
-    // are written, so only the IDs of this import can collide
-    const takenIds = new Set<string>();
-    const isTaken = (id: string): boolean =>
-      takenIds.has(id) ||
-      options?.reservedIds?.has(id) === true ||
-      (!replace && (store.getFeature(id) !== undefined || store.getGroup(id) !== undefined));
-    const resolveId = (id: string): string => {
-      let resolved = id;
-      for (let attempt = 0; isTaken(resolved); attempt++) {
-        if (attempt >= MAX_ID_ATTEMPTS) {
-          throw new DrawError(
-            'invalidInput',
-            'Failed to generate a unique feature id for the GeoJSON import',
-          );
-        }
-        resolved = generateFeatureId();
-      }
-      takenIds.add(resolved);
-      return resolved;
-    };
-
-    const forcedLayerId = options?.layerId;
-    const oneGroup = options?.oneGroup === true;
-    for (const { feature } of results) {
-      feature.id = resolveId(feature.id);
-      // References are resolved against this store: a layer given to the load wins over the one
-      // the feature names, a layer the store does not have falls back to the current layer, and a
-      // group it does not have (or a group of another layer, or any group when the groups are
-      // replaced) is dropped: a feature pointing at a missing group would belong to no layer
-      // order and never be drawn.
-      if (forcedLayerId !== undefined && store.getLayer(forcedLayerId)) {
-        feature.layerId = forcedLayerId;
-      } else if (forcedLayerId !== undefined || oneGroup || !store.getLayer(feature.layerId)) {
-        feature.layerId = currentLayerId;
-      }
-      // The features of a load that makes a group of them leave the group they name
-      if (oneGroup) delete feature.groupId;
-      if (feature.groupId !== undefined) {
-        const group = replace ? undefined : store.getGroup(feature.groupId);
-        if (!group || group.layerId !== feature.layerId) delete feature.groupId;
-      }
-    }
-
-    const featureIds: string[] = [];
-    for (const result of results) {
-      // When there is image data, add the file first
-      if (result.fileData) {
-        store.createFile(result.fileData);
-      }
-      // When name is not set, generate an automatic name
-      if (result.feature.properties.name === undefined) {
-        const autoName = autoNameGenerator.generateName(result.feature.type);
-        if (autoName !== undefined) {
-          result.feature.properties.name = autoName;
-        }
-      }
-      store.createFeature(result.feature);
-      featureIds.push(result.feature.id);
-    }
-
-    const loaded: GeoJSONLoadResult = {
-      format: 'geojson',
-      featureIds,
-      replaced: replace,
-      skipped,
-    };
-    return loaded;
+    takenIds.add(resolved);
+    return resolved;
   };
-  return { write };
+
+  return {
+    format: 'geojson',
+    replace: options?.replace === true,
+    tally,
+    keeps: keepsOfDocument,
+    head(document, _writes, currentLayerId) {
+      const current = currentLayerId ?? getCurrentLayerId();
+      // A layer given to the load wins over the one a feature names; one an earlier item of the
+      // operation removed falls back to the current layer, as do all the features of a group
+      if (forcedLayerId !== undefined && document.getLayer(forcedLayerId)) {
+        target = forcedLayerId;
+      } else if (forcedLayerId !== undefined || groupId !== undefined) {
+        target = current;
+      }
+      for (const id of named) {
+        destinations.set(id, id !== '' && document.getLayer(id) ? id : current);
+      }
+    },
+    targetLayerId: () => target,
+    targetsAt(isThere, current) {
+      if (namedWithPositions.size === 0) return [];
+      if (forcedLayerId !== undefined && isThere(forcedLayerId)) return [forcedLayerId];
+      if (forcedLayerId !== undefined || groupId !== undefined) return [current];
+      return [...namedWithPositions].map((id) => (id !== '' && isThere(id) ? id : current));
+    },
+    fileCount: files.length,
+    writeFiles(document, writes, from, count) {
+      for (let i = from; i < from + count; i++) writes.note(document.createFile(files[i]));
+      return count;
+    },
+    groupCount: 0,
+    writeGroups: () => 0,
+    featureCount: results.length,
+    writeFeatures(document, writes, from, count) {
+      const batch: Feature[] = [];
+      const groupThere = new Map<string, string | undefined>();
+      const layerOf = (id: string): string | undefined => {
+        if (!groupThere.has(id)) groupThere.set(id, document.getGroup(id)?.layerId);
+        return groupThere.get(id);
+      };
+      const layerThere = new Map<string, boolean>();
+      for (let i = from; i < from + count; i++) {
+        const { feature, index } = results[i];
+        const layerId = target ?? (destinations.get(feature.layerId) as string);
+        let there = layerThere.get(layerId);
+        if (there === undefined) {
+          there = document.getLayer(layerId) !== undefined;
+          layerThere.set(layerId, there);
+        }
+        if (!there) {
+          tally.skipped.push({ index, reason: LAYER_DELETED });
+          continue;
+        }
+        const id = resolveId(document, feature.id);
+        if (id === undefined) {
+          failure = {
+            error: new DrawError(
+              'invalidInput',
+              'Failed to generate a unique feature id for the GeoJSON import',
+            ),
+          };
+          // The batch where it failed writes nothing; the parts written before it stay
+          return i - from;
+        }
+        feature.id = id;
+        feature.layerId = layerId;
+        // The features of a load that makes a group of them go into it, leaving the group they
+        // name; a group the document does not have, or a group of another layer, is dropped: a
+        // feature pointing at a missing group would belong to no layer order and never be drawn
+        const groupOf = groupId ?? feature.groupId;
+        if (groupOf !== undefined && layerOf(groupOf) === layerId) feature.groupId = groupOf;
+        else delete feature.groupId;
+        // When name is not set, generate an automatic name
+        if (feature.properties.name === undefined) {
+          const autoName = autoNameGenerator.generateName(feature.type);
+          if (autoName !== undefined) feature.properties.name = autoName;
+        }
+        batch.push(feature as Feature);
+      }
+      writeBatch(document, writes, batch);
+      return count;
+    },
+    indexOf: (i) => results[i].index,
+    failure: () => failure,
+    end() {},
+  };
+
+  /** Writes the features of a batch, in their order, and adds them to the tally */
+  function writeBatch(
+    document: InstanceDocument,
+    writes: { note(applied: boolean): boolean },
+    batch: Feature[],
+  ): void {
+    if (batch.length === 0 || !writes.note(document.createFeatures(batch))) return;
+    for (const feature of batch) tally.featureIds.push(feature.id);
+    tally.changedCount += batch.length;
+  }
 }

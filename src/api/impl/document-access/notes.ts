@@ -165,7 +165,11 @@ export function mergeNotes(target: Notes, from: Notes): void {
     target.stopped = from.stopped;
   }
   if (from.features) target.features = true;
-  for (const id of from.deleted) noteDeleted(target, id);
+  // What a replacement took out stays deleted, whatever the change being built wrote with its ID
+  for (const id of from.deleted) {
+    if (from.reset) noteTakenOut(target, id);
+    else noteDeleted(target, id);
+  }
   // What a replacement of the whole document writes is created, besides what it took out
   if (from.reset) target.reset = true;
   for (const [id, ref] of from.created) noteCreated(target, id, ref);

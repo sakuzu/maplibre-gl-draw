@@ -51,6 +51,7 @@ import type { ExtensionsCollections } from '../extensions.js';
 import type { Feature, FeatureInput, Layer } from '../model.js';
 import type { SelectionStyleOptions } from '../options.js';
 import type { SnapResult } from '../state.js';
+import type { AcceptedIds } from './accepted-ids.js';
 import { mergeOptions } from './options.js';
 import { toDatasetRow } from './rows.js';
 
@@ -432,6 +433,8 @@ export interface ModeServices extends ContextServices {
   getWritableLayerId(): string;
   /** Generates the ID of a new feature */
   generateId(): string;
+  /** The IDs given to a creation that can be used (the `acceptsId` option); every ID without it */
+  readonly acceptedIds?: AcceptedIds;
   /** Tells the plugins that a drawing mode created a feature (`interaction.onDrawCommit`) */
   notifyDrawCommit(feature: Feature): void;
   /** Whether new features follow the zoom with their widths */
@@ -518,6 +521,8 @@ export function createModeContext(
   const base = createExtensionContext(services, screen, subscriptions, () => disposed);
   /** The ID the shape being drawn will have once it is committed */
   let pendingId: string | null = null;
+  /** Whether the mode gave `pendingId` (it is asked as any given ID is), or the library made it */
+  let pendingIdGiven = false;
   /** The cursor the mode set while it was entered, which `cursor.reset` goes back to */
   let modeCursor = '';
   let entering = false;
@@ -526,6 +531,7 @@ export function createModeContext(
 
   const clearPreview = (): void => {
     pendingId = null;
+    pendingIdGiven = false;
     if (store.getTentative() !== null) store.setTentative(null);
   };
 
@@ -568,13 +574,20 @@ export function createModeContext(
         properties[DRAW_PROPERTY_KEYS.createdZoom] = map.getZoom();
       }
       const id = input.id ?? pendingId ?? undefined;
+      // An ID the mode gave is asked to acceptsId; the one the library made for the preview is
+      // not, also when the mode gives it back as the ID of the shape
+      const ownId =
+        pendingId !== null && !pendingIdGiven && (input.id === undefined || input.id === pendingId);
       const feature = store.transact(() => {
-        const created = services.getDraw().features.create({
-          ...input,
-          ...(id !== undefined && { id }),
-          layerId,
-          properties: properties as FeatureInput['properties'],
-        });
+        const create = () =>
+          services.getDraw().features.create({
+            ...input,
+            ...(id !== undefined && { id }),
+            layerId,
+            properties: properties as FeatureInput['properties'],
+          });
+        const { acceptedIds } = services;
+        const created = ownId && acceptedIds ? acceptedIds.withOwnIds(create) : create();
         clearPreview();
         return created;
       });
@@ -583,7 +596,10 @@ export function createModeContext(
     },
     preview: {
       set(feature, options) {
-        if (feature.id !== undefined) pendingId = feature.id;
+        if (feature.id !== undefined) {
+          pendingId = feature.id;
+          pendingIdGiven = true;
+        }
         pendingId ??= services.generateId();
         const layerId = feature.layerId ?? services.getWritableLayerId();
         const state = toTentative(feature, layerId, pendingId);

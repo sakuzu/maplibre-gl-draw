@@ -219,7 +219,7 @@ describe('the GeoJSON of a row without a geometry', () => {
     other.draw.layers.create({ id: 'b', name: 'b' });
     const result = await other.draw.document.load(collection, { layerId: 'b' });
     expect(result?.skipped ?? []).toEqual([]);
-    const ids = [...(result?.featureIds ?? [])];
+    const ids = result?.featureIds.toArray() ?? [];
     expect(ids).toHaveLength(5);
     const byName = copiesByName(other, ids);
     const [n, c, g] = ['N', 'C', 'G'].map((name) => byName.get(name) as string);
@@ -243,7 +243,7 @@ describe('the GeoJSON of a row without a geometry', () => {
       },
       { layerId: 'b' },
     );
-    const [id] = [...(result?.featureIds ?? [])];
+    const [id] = result?.featureIds.toArray() ?? [];
     expect(featureOf(instance, id)).toMatchObject({
       type: 'Point',
       geometry: STAND_IN,

@@ -73,7 +73,10 @@ export function createDrawOnEngine(
     getStyleOptions: drawOptions.getStyle,
     getZoom: () => map.getZoom(),
     spatialIndex: context.spatialIndex,
+    acceptedIds: context.acceptedIds,
   };
+  // The layers a change deletes, which layers.create takes again without asking acceptsId
+  const stopNotingLayers = store.subscribe((change) => context.acceptedIds.noteChange(change));
   // The edits of any number of features, written in parts, one at a time (made by the engine)
   const { edits } = engine;
   // The bulk edits of the features read the computation set and the fields of the features, and
@@ -125,11 +128,11 @@ export function createDrawOnEngine(
     drag: createDragResource(sketchDeps),
     metadata: createMetadata(deps),
     options: { get: drawOptions.get, update: drawOptions.update },
-    document: createDocument(
-      deps,
-      (result, source) => events.emit('document.loaded', { result, source }),
-      (listener, subscribeOptions) => events.subscribe(listener, subscribeOptions),
-    ),
+    document: createDocument(deps, {
+      edits,
+      onLoaded: (result, source) => events.emit('document.loaded', { result, source }),
+      subscribe: (listener, subscribeOptions) => events.subscribe(listener, subscribeOptions),
+    }),
     extensions: engine.extensions.collections,
 
     getMap: () => map,
@@ -203,10 +206,12 @@ export function createDrawOnEngine(
     destroy() {
       if (destroyed) return;
       try {
-        // The edit being written ends its operation first, then every edit rejects
-        edits.destroy();
-        // The operations a caller of the Store left open are taken as ended
+        // The operations under way are dropped first, so that the state of this client lets go of
+        // nothing while the instance is destroyed (those a caller of the Store left open are
+        // taken as ended); then the edit being written ends its operation, and every edit rejects
         store.releaseOpenOperations();
+        stopNotingLayers();
+        edits.destroy();
         engine.destroy();
       } finally {
         destroyed = true;

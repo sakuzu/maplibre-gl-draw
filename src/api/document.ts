@@ -8,6 +8,7 @@
 import type { FeatureCollection, Geometry } from 'geojson';
 import type { DocumentChange } from './events.js';
 import type { UpdateSource } from './extension/store.js';
+import type { FeaturesCollection } from './features.js';
 import type { DrawDocument, LoadOptions, LoadResult, LoadSource } from './model.js';
 
 /**
@@ -20,13 +21,17 @@ export interface DocumentResource {
    * `options.mode` decides whether the document is replaced or the features are added; it is
    * `replace` for a document of the library and `merge` for GeoJSON when it is left out.
    *
-   * The source is read (and an image decoded) first; then every write is one transaction with
-   * the source `load`, whatever the format: one `document.changed` and one notification of the
-   * Store, one step for a subscriber that records changes. A load that fails writes nothing.
-   * The layer of `options.layer` and the group of `options.group` are created in that
-   * transaction too.
+   * The source is read (and an image decoded) first, and checked whole: a load that fails
+   * writes nothing; a `File` or a `Blob` is read whole first, as any other source. Then it is
+   * written as one bulk edit with the source `load`, whatever the
+   * format: one operation, in parts for many features, each part a `document.changed` with the
+   * `operationId` of the load and the last one without `hasMoreParts` (see
+   * {@link FeaturesCollection}). A replacement (`mode: 'replace'`) marks its first change
+   * `reset`. The layer of `options.layer` and the group of `options.group` are created in its
+   * first part. A load that the document turning read-only stops keeps the parts written
+   * (`stopped`).
    *
-   * @returns What was read, or `null` when the document is read-only
+   * @returns What was read and written, or `null` when the document is read-only
    * @throws `DrawError` (the promise rejects; every failure is a `DrawError`) with the code
    *   `unsupportedFormat` when the source cannot be read (text that is not JSON, data that is
    *   neither a document of the library nor GeoJSON, an image file that cannot be decoded), or
@@ -38,9 +43,9 @@ export interface DocumentResource {
    */
   load(source: LoadSource, options?: LoadOptions): Promise<LoadResult | null>;
   /**
-   * Reads several sources and writes all of them in one transaction with the source `load`:
-   * one `document.changed` and one notification of the Store, so that an import of several
-   * files is one step to undo and one change to send. Every source is read first, in order; the
+   * Reads several sources and writes all of them as one bulk edit with the source `load`, as
+   * `load` writes one: one operation, so that an import of several files is one edit. Every
+   * source is read first, in order; the
    * writes then follow in the same order, each as `load` would write it, against the document
    * the earlier items left (a document of the library replaces what the earlier items wrote).
    * `document.loaded` arrives once per item, after the writes.
@@ -49,7 +54,7 @@ export interface DocumentResource {
    * items can fill one new layer and a group of it. A layer named by `layerId` that an earlier
    * item removed is replaced with the active layer. With `layer` and `group` in the options of
    * the items, an import of one layer per file and one group per folder is still one
-   * transaction.
+   * operation.
    *
    * @param items - The sources, each with the options `load` takes
    * @returns What was read from each item, in the order of the items, or `null` when the
@@ -81,13 +86,43 @@ export interface DocumentResource {
     listener: (change: DocumentChange) => void,
     options?: DocumentSubscribeOptions,
   ): () => void;
-  /** The whole document in the format of the library. */
+  /**
+   * The whole document in the format of the library, made at once: for a large document, it is
+   * written out a part at a time with {@link DocumentResource.stringify} instead.
+   */
   toJSON(): DrawDocument;
   /**
-   * The whole document as GeoJSON. The values of the library are kept in `properties` under
-   * the prefixed keys.
+   * The whole document as GeoJSON, made at once. The values of the library are kept in
+   * `properties` under the prefixed keys. For a large document, see
+   * {@link DocumentResource.stringify}.
    */
   toGeoJSON(): FeatureCollection<Geometry | null>;
+  /**
+   * Writes the whole document out as text, given as an iterator of strings, a part at a time,
+   * for a document of any size: the
+   * parts joined are the text of `JSON.stringify(draw.document.toJSON())` (`native`) or of
+   * `JSON.stringify(draw.document.toGeoJSON())` (`geojson`), and the map is drawn between two
+   * parts, so that 100,000 features are never made at once.
+   *
+   * It writes the features there are when it starts, in their order then, each with the
+   * values it has when it is reached, as {@link FeaturesCollection.iterate} reads them: a
+   * feature deleted before it is reached is left out, and one created afterwards is not
+   * written. A file that must hold one state of the document is written after
+   * `draw.waitForWrites()`, with the document read-only while it is written.
+   *
+   * @param format - `native` for the format of the library, `geojson` for GeoJSON
+   * @param options - `featuresPerPart` is the number of features written in one part (1,000
+   *   when it is left out)
+   * @returns An iterator of the parts of the text
+   * @throws `DrawError` with the code `invalidInput` when the format or the options have the
+   *   wrong value
+   */
+  stringify(
+    format: 'native' | 'geojson',
+    options?: {
+      featuresPerPart?: number;
+    },
+  ): AsyncIterableIterator<string>;
 }
 
 /** What the changes of a subscriber of `draw.document.subscribe` carry besides the IDs. */

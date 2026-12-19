@@ -124,6 +124,8 @@ first part and is stopped at the next.
 | `duplicateLayerFeatures` | `draw.features.duplicate` of the layer |
 | `import` | `draw.document.load` of a GeoJSON `File` into the layer |
 | `export` | `draw.document.toJSON` and `JSON.stringify` of the document |
+| `stringifyNative` | `draw.document.stringify` of the document, `native` |
+| `stringifyGeoJSON` | `draw.document.stringify` of the document, `geojson` |
 | `gpuMemory` | Reads what the drawing holds on the GPU, per part, once open |
 
 With `terrain=1` the map has hills from 0 m to 3,000 m over the whole
@@ -172,6 +174,21 @@ in the middle of the map. Each scene gives:
   the number of parts and the longest one
 - what the scene noted (the features selected, loaded or left, the bytes
   written)
+
+`stringifyNative` and `stringifyGeoJSON` do not give parts: each part of
+the text is made in a task of its own after a wait for that task, so the
+time from asking for a part until it comes holds the wait and the frames
+drawn meanwhile. Read the time of a part from the longest task. They
+note:
+
+- `parts`: the number of parts of the text
+- `bytes`: the length of the text
+- `totalMs`: the time from the call until the last part came, the waits
+  included
+- `firstPartMs` (`stringifyGeoJSON` only): the time until the first part
+  came, the waits included. It holds the first reading, which converts the
+  geometries alone a part at a time for the `bbox` and the order, and
+  then the first part
 
 The result of the last run of each scene is shown on the page and kept in
 `window.editResults`, by the name of the scene. `window.editReady` settles

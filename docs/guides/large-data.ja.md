@@ -720,6 +720,33 @@ async function whenPictureComplete(): Promise<void> {
 中も `clicked` と `hovered` が出ます。`draw.hidden` も効きません。
 表示を切り替えるには、`setVisible` を使うか、取り除いてください。
 
+## 描いた地物を多く書き出す
+
+文書の地物は文書と一緒に保存します。地物が多いと、ファイル全体を一度に
+作る間、ページが止まります。`document.toJSON()` と `document.toGeoJSON()`
+は、すべての地物とテキストを一度に作るためです。
+`draw.document.stringify` は、同じテキストを部分ごとに、1 つの部分に
+1,000 の地物ずつ書き、部分と部分の間を空けます。
+
+```ts
+const parts: string[] = [];
+for await (const part of draw.document.stringify('native')) {
+  parts.push(part);
+}
+const file = new File(parts, 'drawing.json', { type: 'application/json' });
+```
+
+書き出しが始まるのは、呼んだ時ではなく、最初の部分を求めた時です。
+書くのはその時にある地物で、それぞれ、その地物の部分を書く時の値で
+書きます。その間に文書が変わって、読み戻せないファイルになるときは
+(`native` で、始めた後に作られたレイヤーかグループに地物が移ったときと、
+グループが別のレイヤーに移ったとき)、イテレーターはコード `invalidState`
+の `DrawError` で失敗します。その時はファイルを書き直してください。文書の
+1 つの時点のファイルが要るときは、先に `await draw.waitForWrites()` を
+呼び、最後の部分まで `draw.setReadOnly(true)` で文書を読み取り専用に
+します。詳しくは [保存と読み込み](save-load.ja.md#大きな文書) を見て
+ください。
+
 ## 制限
 
 - データセットは編集できません。編集するには、行を
