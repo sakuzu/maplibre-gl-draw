@@ -43,7 +43,7 @@ import {
   type GatherPart,
   type GatherPlan,
   type GatherRows,
-  type OwnedInstances,
+  type MadeInstances,
   sameValues,
 } from './extent-gather.js';
 import { type ExtentMotions, tiltingSet } from './extent-motions.js';
@@ -120,11 +120,11 @@ interface Reading extends GatherInput {
   readonly make: boolean;
 }
 
-/** The owner of the instances of a selection of a few features */
+/** The holder of the instances of a selection of a few features */
 const SELECTION = 'selection';
 
-/** The owner of the instances of a set framed in a color */
-const ownerOf = (set: HighlightSet): string => `set:${set.id}`;
+/** The holder of the instances of a set framed in a color */
+const holderOf = (set: HighlightSet): string => `set:${set.id}`;
 
 /**
  * Reads what there is to gather, and keeps the instances made for it
@@ -157,10 +157,10 @@ export class GatherSource {
     const aggregates: GatherAggregate[] = [];
     let selection: GatheredSelection | null = null;
     const sets: GatheredSet[] = [];
-    const owners = new Set<string>();
+    const holders = new Set<string>();
     const reading = readingOf(input, make);
     if (reading) {
-      const gathered = input.many() ? this.manyOf(reading) : this.fewOf(reading, owners);
+      const gathered = input.many() ? this.manyOf(reading) : this.fewOf(reading, holders);
       if (gathered) {
         selection = gathered.selection;
         const { tilts } = gathered.selection;
@@ -171,7 +171,7 @@ export class GatherSource {
         const gathered = this.setOf(reading, moving);
         if (!gathered) continue;
         const { set, bySet, others } = moving;
-        owners.add(ownerOf(set));
+        holders.add(holderOf(set));
         const tilt = tiltingSet(bySet, reading.held.turns);
         const line = aggregateLineOfSet(set.number);
         aggregates.push({ line, tilts: [tilt, tilt], ...gathered });
@@ -181,7 +181,7 @@ export class GatherSource {
     if (make) {
       this.selection = selection;
       this.sets = sets;
-      this.instances.keepOnly(owners);
+      this.instances.keepOnly(holders);
       if (aggregates.length === 0) {
         this.kept.clear();
         this.manyMade.clear();
@@ -243,7 +243,7 @@ export class GatherSource {
   }
 
   /** The selection of a few features (null when no sketch moves a row of it drawn) */
-  private fewOf(reading: Reading, owners: Set<string>): GatheredRows | null {
+  private fewOf(reading: Reading, holders: Set<string>): GatheredRows | null {
     const { store, drawn, placed, motion, boxes, entries, held } = reading;
     const { type, ids } = store.getSelection();
     if (type === null) return null;
@@ -270,7 +270,7 @@ export class GatherSource {
       ),
     );
     if (few.moved.length === 0) return null;
-    owners.add(SELECTION);
+    holders.add(SELECTION);
     const gathered = this.rowsOf(reading, SELECTION, [few], () => few.moved);
     const { turns } = held;
     const tilts = [tiltingSet(few.bySet, turns), tiltingSet(few.areasBySet, turns)] as const;
@@ -282,8 +282,8 @@ export class GatherSource {
     const { placed, without, drawn } = reading;
     const { set, changes, bySet } = moving;
     const key = [changes, placed.setsGeneration, without, ...Array.from(bySet)];
-    const owner = ownerOf(set);
-    const refs = this.read(owner, key, (): readonly number[] => {
+    const holder = holderOf(set);
+    const refs = this.read(holder, key, (): readonly number[] => {
       const out = [...moving.moved()];
       for (const [group, rows] of without) {
         for (const row of rows) {
@@ -294,25 +294,25 @@ export class GatherSource {
       return out;
     });
     if (refs.length === 0) return null;
-    return this.rowsOf(reading, owner, [refs, ...keyOfGroups(reading)], () => refs);
+    return this.rowsOf(reading, holder, [refs, ...keyOfGroups(reading)], () => refs);
   }
 
-  /** The rows of an owner of instances, its instances made for `key` from the rows of `refs` */
+  /** The rows of a holder of instances, its instances made for `key` from the rows of `refs` */
   private rowsOf(
     reading: Reading,
-    owner: string,
+    holder: string,
     key: readonly unknown[],
     refs: () => readonly number[],
   ): Gathered {
     const { make, entries } = reading;
-    let owned = this.instances.heldFor(owner, key);
-    if (!owned && !make) return { rows: [], made: [{}] };
-    owned ??= this.instances.put(owner, key, this.build(reading, owner, refs()));
-    return drawnRowsOf(owned, entries);
+    let kept = this.instances.heldFor(holder, key);
+    if (!kept && !make) return { rows: [], made: [{}] };
+    kept ??= this.instances.put(holder, key, this.build(reading, holder, refs()));
+    return drawnRowsOf(kept, entries);
   }
 
   /** Makes the instances of rows, by the groups they are in */
-  private build(reading: Reading, owner: string, refs: readonly number[]): readonly GatherPart[] {
+  private build(reading: Reading, holder: string, refs: readonly number[]): readonly GatherPart[] {
     const { placed, entries, drawnGroups } = reading;
     const lists = new Map<RowGroup, number[]>();
     for (const ref of refs) {
@@ -325,7 +325,7 @@ export class GatherSource {
     const parts: GatherPart[] = [];
     for (const [group, list] of lists) {
       const entry = entries.get(group) as DrawnRowGroup;
-      const waiting = waitedRows(entry.waiting, this.instances.before(owner, group));
+      const waiting = waitedRows(entry.waiting, this.instances.before(holder, group));
       const drawnAtOnce = (row: number) => entry.drawnAtOnce(row);
       const built = buildFrameInstancesOf(group, drawnGroups.rows, list, drawnAtOnce, waiting);
       parts.push({ group, built });
@@ -364,14 +364,14 @@ function keyOfGroups({ drawnGroups }: Reading): unknown[] {
   return key;
 }
 
-/** The rows of the instances of an owner the pass draws */
+/** The rows of the instances of a holder the pass draws */
 function drawnRowsOf(
-  owned: OwnedInstances,
+  instances: MadeInstances,
   entries: ReadonlyMap<RowGroup, DrawnRowGroup>,
 ): Gathered {
-  const { parts, buffer } = owned;
+  const { parts, buffer } = instances;
   const rows: GatherRows[] = [];
-  const made: unknown[] = [owned];
+  const made: unknown[] = [instances];
   for (const [group, { built, at }] of parts) {
     const state = entries.get(group)?.texture;
     made.push(state);

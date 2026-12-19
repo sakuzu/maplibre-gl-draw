@@ -459,25 +459,25 @@ export interface GatherPart {
 }
 
 /**
- * The instances made for one owner, in one buffer
+ * The instances made for one holder, in one buffer
  *
  * @internal
  */
-export interface OwnedInstances {
+export interface MadeInstances {
   readonly key: readonly unknown[];
   readonly buffer: WebGLBuffer | null;
   readonly parts: ReadonlyMap<RowGroup, { readonly built: BuiltInstances; readonly at: number }>;
 }
 
 /**
- * The instances made for the pass alone, one buffer an owner (a set framed in a color, or the
+ * The instances made for the pass alone, one buffer a holder (a set framed in a color, or the
  * selection of a few features): those of the rows a sketch moves, recorded in the ledger under
  * `motionExtents`, made again when the key of what they come from changes
  *
  * @internal
  */
 export class GatherInstances {
-  private readonly owners = new Map<string, OwnedInstances>();
+  private readonly holders = new Map<string, MadeInstances>();
   /** The instances made (one a row), counted for the tests */
   built = 0;
 
@@ -486,22 +486,22 @@ export class GatherInstances {
     private readonly ledger: GpuLedger,
   ) {}
 
-  /** The instances of an owner, when they were made for a key (null: to be made) */
-  heldFor(owner: string, key: readonly unknown[]): OwnedInstances | null {
-    const held = this.owners.get(owner);
+  /** The instances of a holder, when they were made for a key (null: to be made) */
+  heldFor(holder: string, key: readonly unknown[]): MadeInstances | null {
+    const held = this.holders.get(holder);
     return held && sameValues(held.key, key) ? held : null;
   }
 
-  /** The instances of rows of a group made last for an owner (undefined: none) */
-  before(owner: string, group: RowGroup): BuiltInstances | undefined {
-    return this.owners.get(owner)?.parts.get(group)?.built;
+  /** The instances of rows of a group made last for a holder (undefined: none) */
+  before(holder: string, group: RowGroup): BuiltInstances | undefined {
+    return this.holders.get(holder)?.parts.get(group)?.built;
   }
 
-  /** Puts the instances made of an owner in place of those it had */
-  put(owner: string, key: readonly unknown[], made: readonly GatherPart[]): OwnedInstances {
+  /** Puts the instances made of a holder in place of those it had */
+  put(holder: string, key: readonly unknown[], made: readonly GatherPart[]): MadeInstances {
     const { gl, ledger } = this;
     const count = made.reduce((sum, { built }) => sum + built.count, 0);
-    let buffer = this.owners.get(owner)?.buffer ?? null;
+    let buffer = this.holders.get(holder)?.buffer ?? null;
     if (count === 0 && buffer) {
       this.drop(buffer);
       buffer = null;
@@ -530,16 +530,16 @@ export class GatherInstances {
     }
     this.built += count;
     const held = { key, buffer, parts };
-    this.owners.set(owner, held);
+    this.holders.set(holder, held);
     return held;
   }
 
-  /** Releases the instances of the owners that are not among `owners` */
-  keepOnly(owners: ReadonlySet<string>): void {
-    for (const [owner, { buffer }] of this.owners) {
-      if (owners.has(owner)) continue;
+  /** Releases the instances of the holders that are not among `holders` */
+  keepOnly(holders: ReadonlySet<string>): void {
+    for (const [holder, { buffer }] of this.holders) {
+      if (holders.has(holder)) continue;
       if (buffer) this.drop(buffer);
-      this.owners.delete(owner);
+      this.holders.delete(holder);
     }
   }
 

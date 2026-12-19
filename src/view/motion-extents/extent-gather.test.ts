@@ -272,7 +272,7 @@ describe('the gathering pass runs', () => {
     settle(instance);
     move(instance, ids, by(0.01));
     const passes = passesDuring(instance, () => settle(instance));
-    // Two owners of instances, each in two draws, at each run
+    // Two holders of instances, each in two draws, at each run
     expect(passes.gather).toBeGreaterThan(0);
     expect(passes.draws).toBe(passes.gather * 4);
   });
