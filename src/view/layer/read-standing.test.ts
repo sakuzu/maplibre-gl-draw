@@ -5,13 +5,16 @@
  * Change 202: the boxes the CPU reads (`read-aggregates.ts`) while a sketch stands still and what is
  * beside the rows it moves changes, over the readback of the tests (`CountedReadback` of
  * `test-utils.ts`): a set framed in a color put again, the same features selected again, a feature no
- * sketch moves written. The box read stays that of the features as they are drawn
+ * sketch moves written. The box read stays that of the features as they are drawn. And a set put
+ * again with as many other features while a sketch moves them: its box and the rows gathered for it
+ * are those of the features it holds now
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { selectedFeaturesAsDrawn, selectionFrameBoxes } from '../../modes/select/hit-helpers.js';
 import { DRAW_PROPERTY_PREFIX, drawPropertyKey } from '../../shared/properties.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';
+import { FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
 import type { BoundingBoxCoords } from '../ui/selection-ui/index.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -71,10 +74,15 @@ const imageAt = (x: number, y: number) => ({
   },
 });
 
-/** Moves features east by a sketch of the select mode, which holds a set of motion */
-function moveEast(instance: Instance, target: readonly string[], degrees: number): void {
+/** Moves features east by a sketch: of the select mode, which holds a set of motion, unless told */
+function moveEast(
+  instance: Instance,
+  target: readonly string[],
+  degrees: number,
+  id = `${DRAW_PROPERTY_PREFIX}move`,
+): void {
   instance.engine.sketches.put({
-    id: `${DRAW_PROPERTY_PREFIX}move`,
+    id,
     edit: {
       kind: 'transform',
       target: [...target],
@@ -182,4 +190,60 @@ describe('the boxes read while a sketch stands still', () => {
     expect(instance.engine.customLayer.getRowExtents()?.passRuns).toEqual(runs);
     expect(instance.readback.worked).toBe(worked);
   });
+});
+
+/** The IDs of the rows the last run of the gathering pass gathered for the first aggregate */
+function gatheredIds(instance: Instance): string[] {
+  const placed = instance.engine.customLayer.getTableRenderer()?.motion.extents.placed;
+  const rows = instance.readback.latest()?.frame.aggregates[0]?.rows ?? [];
+  return rows.flatMap(({ group, data, count }) =>
+    Array.from({ length: count }, (_, i) => {
+      const ref = placed?.refOf(group, data[i * FLOATS_PER_ROW + 4]);
+      return (ref === undefined ? undefined : placed?.idOf(ref)) ?? '';
+    }),
+  );
+}
+
+describe('a set framed in a color put again with as many other features while a sketch moves them', () => {
+  for (const [label, sketch] of [
+    ['with a set of motion', undefined],
+    ['without one', 'remote'],
+  ] as const) {
+    it(`holds the features it was put with last, under a sketch ${label}`, () => {
+      const instance = instanceOf();
+      const ids = create(
+        instance,
+        Array.from({ length: 6 }, (_, k) => squareAt(k, k)),
+      );
+      const put = (...which: number[]) =>
+        instance.draw.highlights.set({
+          id: 'set',
+          target: which.map((k) => ids[k]),
+          color: '#ff0000',
+        });
+      put(0, 1);
+      settle(instance);
+      moveEast(instance, ids, 0.5, sketch);
+      settle(instance);
+      for (const which of [
+        [4, 5],
+        [0, 5],
+        [2, 3],
+      ]) {
+        put(...which);
+        for (const degrees of [0.5, 0.6]) {
+          moveEast(instance, ids, degrees, sketch);
+          settle(instance);
+          const [first, last] = which;
+          expectNear(instance.draw.highlights.getBox('set'), [
+            first + degrees,
+            first,
+            last + 0.2 + degrees,
+            last + 0.2,
+          ]);
+          expect(gatheredIds(instance).sort()).toEqual(which.map((k) => ids[k]).sort());
+        }
+      }
+    });
+  }
 });

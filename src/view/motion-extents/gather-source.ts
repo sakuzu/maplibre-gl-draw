@@ -424,9 +424,11 @@ export class GatherSource {
     const { placed, without, drawn } = reading;
     const { set, changes, bySet } = moving;
     const holder = holderOf(set);
+    // A set put again is another one of the same ID, whose changes are counted from 0 again: each
+    // key holds the set with them.
     // The rows without a set are listed again at every write of the document and every move of such
     // a sketch, whatever its rows: those of the set are taken out of them first
-    const listed = this.read(holder, 'listed', [changes, without], () => {
+    const listed = this.read(holder, 'listed', [set, changes, without], () => {
       const out: number[] = [];
       for (const [group, rows] of without) {
         for (const row of rows) {
@@ -436,12 +438,12 @@ export class GatherSource {
       }
       return this.steady(holder, 'others', out);
     });
-    const key = [changes, placed.setsGeneration, listed, ...Array.from(bySet)];
+    const key = [set, changes, placed.setsGeneration, listed, ...Array.from(bySet)];
     const refs = this.read(holder, 'refs', key, () =>
       this.steady(holder, 'steady', [...moving.moved(), ...listed]),
     );
     if (refs.length === 0) return null;
-    const list = this.rowsOf(reading, holder, [changes, listed, refs], refs);
+    const list = this.rowsOf(reading, holder, [set, changes, listed, refs], refs);
     const { motion } = reading;
     // The pass leaves the hidden rows with an instance out: those without one are left out here
     const atOnce = this.read(holder, 'without', [motion.gatherStates, list.without], () =>
