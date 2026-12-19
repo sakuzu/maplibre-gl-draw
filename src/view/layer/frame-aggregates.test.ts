@@ -13,7 +13,7 @@
  * - Nothing of it is given to the drawing for a sketch that moves no row of the selection nor of the
  *   sets, nor when the pass gathered nothing: the frame is drawn as at rest, from the CPU
  * - The features framed one at a time stand beside the target by their boxes; past 1,024 of them, the
- *   box the CPU estimates of all of the aggregate does
+ *   box the CPU estimates of all of the aggregate does. Those framed in the frame are not read again
  * - Over the terrain, the points of a few features selected are framed from their features, at the
  *   elevation their markers stand at; the areas from their rows
  * - A second drag of a few features makes no program nor vertex array again
@@ -23,9 +23,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';
+import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import { BulkFramesRenderer } from '../ui/bulk-frames.js';
 import { FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
 import { SelectionUIRenderer } from '../ui/selection-ui/renderer.js';
+import { manyMoving } from './frame-aggregates.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -309,6 +311,50 @@ describe('the features framed one at a time in a selection of many', () => {
       }
     });
   }
+
+  it('are read again for those not framed in the frame alone', () => {
+    const instance = instanceOf();
+    instance.draw.extensions.featureTypes.add({
+      type: 'note',
+      geometry: 'Polygon',
+      renderer: { onAdd: () => {}, draw: () => {}, onRemove: () => {} },
+    });
+    const points = create(instance, gridPoints(1_100));
+    const made = create(instance, notes(80));
+    instance.draw.selection.set('feature', [...points, ...made]);
+    settle(instance);
+    move(instance, [...points, ...made], by(0.5));
+    settle(instance);
+    const { customLayer, context } = instance.engine;
+    const gathers = customLayer.getGathers();
+    const extents = customLayer.getRowExtents();
+    const motions = customLayer.getTableRenderer()?.motion.extents;
+    if (!gathers || !extents || !motions) throw new Error('the instance draws no rows');
+    const featureOf = vi.fn((id: string) => context.store.getFeature(id));
+    const boxes = { boxOf: () => null } as unknown as FrameBoxes;
+    const boxed: string[] = [];
+    const framed = made.slice(0, 70).flatMap((id) => context.store.getFeature(id) ?? []);
+    const moving = manyMoving(
+      { gathers, gather: extents.gather, motions, few: () => null },
+      framed,
+      boxes,
+      null,
+      {
+        featureOf,
+        frameBoxes: (features) => {
+          boxed.push(...features.map((feature) => feature.id));
+          return boxes;
+        },
+        framesFromFeature: () => false,
+      },
+      0,
+    );
+    expect(moving).not.toBeNull();
+    // The 70 framed are told by their IDs, and the other 10 read for their boxes
+    expect(framed).toHaveLength(70);
+    expect(featureOf.mock.calls.map(([id]) => id).sort()).toEqual(made.slice(70).sort());
+    expect(boxed.sort()).toEqual(made.slice(70).sort());
+  });
 });
 
 describe('the frames of a few features moved', () => {

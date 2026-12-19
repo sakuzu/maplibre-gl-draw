@@ -31,12 +31,12 @@ import type { HighlightSet } from '../highlight-sets.js';
 import type { DrawnGroups } from '../layer/frame-render.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
-import { boxedBySelection, framedBySelection, motionSetOf } from '../layer/table-row-state.js';
+import { boxedBySelection, framedBySelection } from '../layer/table-row-state.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
 import { ROW_STATE_HIDDEN } from '../renderers/row-state.js';
 import type { DrawnShapes, PlacedRows } from '../sketch/drawn-shapes.js';
 import type { BulkFramesRenderer } from '../ui/bulk-frames.js';
-import { buildFrameInstancesOf, FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
+import { buildFrameInstancesOf } from '../ui/bulk-frames-instances.js';
 import { waitedRows } from '../ui/bulk-frames-motion.js';
 import { type FewSelected, type ManySelectionRows, readFewSelected } from '../ui/bulk-selection.js';
 import type { SelectionDocument } from '../ui/helper.js';
@@ -75,7 +75,8 @@ export interface GatherInput {
 
 /**
  * The aggregates of the selection as they were gathered last: the set each of its two boxes leans
- * with (the box of all of it, and that of the features with an area), and, for a selection of a few
+ * with (the box of all of it, and that of the features with an area, which leans with the first for
+ * a selection of many features), and, for a selection of a few
  * features, the boxes of the rows no sketch moves and whether one has an area (null for a selection
  * of many features, whose rows are all gathered; `ManySelection.hasArea`)
  *
@@ -271,11 +272,11 @@ export class GatherSource {
     if (!moved) return null;
     const rows: GatherRows[] = [];
     const made: unknown[] = [];
-    const read: GroupInstances[] = [];
+    const read: GroupRows[] = [];
     for (const [entry] of groups) {
       const { group, texture } = entry;
       const instances = make ? frames.framesOf(entry, drawnGroups.rows) : frames.heldOf(group);
-      read.push({ entry, data: instances?.data, without: instances?.without ?? [] });
+      read.push({ entry, without: instances?.without ?? [] });
       // Let go of since they were gathered: they are made again when the pass runs
       const stands = instances ?? this.manyMade.get(group) ?? {};
       if (make) this.manyMade.set(group, stands);
@@ -538,21 +539,20 @@ function selectsOneOf({ without, placed, drawn, motion }: Reading): boolean {
   return false;
 }
 
-/** The instances of the frames of a group of rows, as the tilts are counted from them */
-interface GroupInstances {
+/** A group of rows with a row selected, and the rows of it without an instance */
+interface GroupRows {
   readonly entry: DrawnRowGroup;
-  readonly data: Float32Array | undefined;
   readonly without: readonly number[];
 }
 
 /**
  * The sets the two aggregates of a selection of many features lean with: from the rows selected by
- * their sets, counted as the bytes of the rows are written. The rows with an area are counted from
- * the instances, only when a set turns and the selection whole does not lean with one
+ * their sets, counted as the bytes of the rows are written. The box of the features with an area is
+ * not drawn apart: it leans with the selection whole, and the rows with an area are not counted
  */
 function manyTilts(
   { held, motion }: Reading,
-  groups: readonly GroupInstances[],
+  groups: readonly GroupRows[],
 ): readonly [number, number] {
   if (held.turns === 0) return [0, 0];
   const all = new Int32Array(MOTION_SETS + 1);
@@ -567,17 +567,5 @@ function manyTilts(
     }
   }
   const whole = tiltingSet(all, held.turns);
-  // Every row moves with one set: so do those with an area
-  if (whole !== 0) return [whole, whole];
-  const areas = all;
-  for (const { entry, data } of groups) {
-    for (let at = 0; data && at < data.length; at += FLOATS_PER_ROW) {
-      const kind = data[at + 7];
-      // A row without an instance (framed from its feature) is counted as one with an area
-      if (kind % 2 < 1) continue;
-      const byte = motion.byteOf(entry.group, data[at + 4]);
-      if (boxedBySelection(byte)) areas[kind >= 4 ? 0 : motionSetOf(byte)]--;
-    }
-  }
-  return [whole, tiltingSet(areas, held.turns)];
+  return [whole, whole];
 }

@@ -1219,7 +1219,8 @@ describe('the extents of the aggregates of the rows moved', () => {
       const turn = turnAbout(scaledMiddle());
       const sketches = [SCALING, turn].map((operation) => ({ target: idsOf(grid), operation }));
       const points = gridPoints(0, 10);
-      // With points that do not move the box is level, and that of the areas leans
+      // With points that do not move the box is level; that of the areas leans with a few selected,
+      // and with many it is level as that of all of them
       const features = [...grid, ...points, ...others];
       const level = await gathered({ features, camera: about, ids: idsOf(features), sketches });
       const selection = level.aggregates.selection;
@@ -1227,12 +1228,13 @@ describe('the extents of the aggregates of the rows moved', () => {
       const quads = scaled.map((box) => boxOf(movedBy(cornersOf(box), [turn])));
       const still = [...points, ...others].map((f) => drawnBox(f, []));
       expect(selection?.tilts[0]).toBe(0);
-      expect(selection?.tilts[1]).toBeGreaterThan(0);
+      if (others.length === 0) expect(selection?.tilts[1]).toBeGreaterThan(0);
+      else expect(selection?.tilts[1]).toBe(0);
       near(
         unionOf([selection?.all ?? null, selection?.few?.still ?? null]),
         unionOf([...quads, ...still]),
       );
-      near(selection?.areas, unionOf(scaled), ZOOM, 'areas');
+      near(selection?.areas, unionOf(others.length === 0 ? scaled : quads), ZOOM, 'areas');
       if (others.length > 0) return;
       near(selection?.few?.still, unionOf(still));
       expect(selection?.few?.stillAreas).toBeNull();

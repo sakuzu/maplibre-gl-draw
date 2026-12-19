@@ -11,7 +11,7 @@
  * a few features selected in a large layer
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import {
@@ -25,6 +25,7 @@ import {
 } from '../../test-utils.js';
 import { BulkFramesRenderer } from '../ui/bulk-frames.js';
 import { FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
+import { ExtentMotions } from './extent-motions.js';
 import { AGGREGATE_TARGET_LINES, AGGREGATE_TARGET_WIDTH } from './extent-targets.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -38,6 +39,7 @@ const TARGET_BYTES = AGGREGATE_TARGET_LINES * AGGREGATE_TARGET_WIDTH * 4;
 const instances: Instance[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const instance of instances.splice(0)) instance.draw.destroy();
 });
 
@@ -464,6 +466,41 @@ describe('what the gathering pass holds', () => {
     settle(instance);
     expect(made.built).toBeGreaterThanOrEqual(built + 1_000);
     expect(gathers.selection?.few?.moved).toHaveLength(1_000);
+  });
+
+  it('reads no byte of the rows of many selected for the set they lean with, as some turn', () => {
+    const instance = instanceOf();
+    const squares = (
+      instance.draw.features.createMany(
+        Array.from({ length: 200 }, (_, i) => {
+          const [x, y] = [-0.5 + (i % 20) * 0.05, -0.5 + Math.floor(i / 20) * 0.05];
+          const ring = [
+            [x, y],
+            [x + 0.02, y],
+            [x + 0.02, y + 0.02],
+            [x, y],
+          ];
+          return { type: 'Polygon', geometry: { type: 'Polygon', coordinates: [ring] } };
+        }) as never,
+      ) ?? []
+    ).map((f) => f.id);
+    const ids = [...squares, ...points(instance, 1_500)];
+    select(instance, ids);
+    settle(instance);
+    const read = vi.spyOn(ExtentMotions.prototype, 'byteOf');
+    // The points stay: the selection whole leans with no set, though each square turns
+    for (const angle of [10, 20]) {
+      move(instance, squares, turn(angle));
+      expect(frameOf(instance).gather).toBe(1);
+      expect(read).not.toHaveBeenCalled();
+      expect(extentsOf(instance).gathers.selection?.tilts).toEqual([0, 0]);
+    }
+    // Every row turns: both aggregates lean
+    move(instance, ids, turn(20));
+    settle(instance);
+    const tilts = extentsOf(instance).gathers.selection?.tilts ?? [0, 0];
+    expect(tilts[0]).toBeGreaterThan(0);
+    expect(tilts[1]).toBe(tilts[0]);
   });
 
   it('makes the instances again for a sketch without a set that moves, not for one with a set', () => {

@@ -133,18 +133,24 @@ function boxOfLine(
   };
 }
 
-/** The features of rows, by their groups (null for more than {@link MOST_BESIDE}) */
+/**
+ * The features of rows, by their groups (null for more than {@link MOST_BESIDE} rows), but for those
+ * of the IDs of `read`, which are not read again
+ */
 function featuresOf(
   reader: DrawnRows,
   rows: RowsByGroup,
   features: AggregateFeatures,
+  read?: ReadonlySet<string>,
 ): Feature[] | null {
   const out: Feature[] = [];
+  let count = 0;
   for (const [group, list] of rows) {
-    if (out.length + list.length > MOST_BESIDE) return null;
+    count += list.length;
+    if (count > MOST_BESIDE) return null;
     for (const row of list) {
       const id = reader.idOf(reader.refOf(group, row));
-      const feature = id === undefined ? undefined : features.featureOf(id);
+      const feature = id === undefined || read?.has(id) ? undefined : features.featureOf(id);
       if (feature) out.push(feature);
     }
   }
@@ -241,14 +247,15 @@ export function manyMoving(
   if (!aggregates || !reader || !selection || selection.few || !selection.gathered) return null;
   if (!aggregates.gather.held) return null;
   const beside: number[] = [];
-  const others = featuresOf(reader, selection.without, reads);
-  if (others === null || framed.length > MOST_BESIDE) {
+  // Those not drawn in the frame (off the screen) are in the box too
+  const unseen =
+    framed.length > MOST_BESIDE
+      ? null
+      : featuresOf(reader, selection.without, reads, new Set(framed.map(({ id }) => id)));
+  if (unseen === null) {
     addCorners(estimate, beside);
   } else {
     for (const feature of framed) addCorners(frames.boxOf(feature), beside);
-    // Those not drawn in the frame (off the screen) are in the box too
-    const ids = new Set(framed.map((feature) => feature.id));
-    const unseen = others.filter((feature) => !ids.has(feature.id));
     const boxes = unseen.length > 0 ? reads.frameBoxes(unseen) : null;
     for (const feature of unseen) addCorners(boxes?.boxOf(feature) ?? null, beside);
   }
