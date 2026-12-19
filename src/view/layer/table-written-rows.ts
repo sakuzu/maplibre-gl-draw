@@ -50,7 +50,7 @@ export interface TableWrittenRowsHost {
   /** What is kept of the layers drawn */
   readonly layers: ReadonlyMap<string, LayerCache>;
   /** The state of the rows of the groups drawn */
-  rowState(): Pick<TableRowState, 'writeByte' | 'upload' | 'dropBatches'>;
+  rowState(): Pick<TableRowState, 'writeByte' | 'uploadLanded' | 'dropBatches'>;
   /** Whether a chunk of a group meets a box, where it is or moved by the sets of its rows */
   meets(groupCache: GroupCache, chunk: TableChunk, bounds: BBox): boolean;
   /** The sets the rows waiting name changed (bit s for set s): they are kept from other sketches */
@@ -171,7 +171,8 @@ export class TableWrittenRows {
   adopted(groupCache: GroupCache | null): void {
     const rows = groupCache ? this.waiting.get(groupCache) : undefined;
     if (!groupCache || !rows) return;
-    if (this.release(groupCache, rows, null)) this.host.rowState().upload(groupCache);
+    const landed = this.release(groupCache, rows, null);
+    if (landed.length > 0) this.host.rowState().uploadLanded(groupCache, landed);
   }
 
   /**
@@ -196,16 +197,16 @@ export class TableWrittenRows {
    * Writes the bytes of the rows of a group no longer drawn as before, and of those whose chunk is
    * out of `bounds` (the batches their chunk kept dropped)
    *
-   * @returns Whether a byte was written
+   * @returns The rows whose byte was written
    */
-  private release(groupCache: GroupCache, rows: Waiting, bounds: BBox | null): boolean {
+  private release(groupCache: GroupCache, rows: Waiting, bounds: BBox | null): readonly number[] {
     const rowState = this.host.rowState();
-    let written = false;
+    const written: number[] = [];
     for (const [row, set] of rows) {
       if (drawsAsBefore(groupCache, row) && !this.dropOutOfView(groupCache, row, bounds)) continue;
       rows.delete(row);
       this.counted(set, -1);
-      if (rowState.writeByte(groupCache, row)) written = true;
+      if (rowState.writeByte(groupCache, row)) written.push(row);
     }
     if (rows.size === 0) this.waiting.delete(groupCache);
     return written;

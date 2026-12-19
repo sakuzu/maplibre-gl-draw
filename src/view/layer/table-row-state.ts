@@ -30,6 +30,7 @@ import {
   ROW_STATE_HIGHLIGHT_MASK,
   ROW_STATE_HIGHLIGHT_SHIFT,
   ROW_STATE_KEEPS_SHAPE,
+  ROW_STATE_LANDED,
   ROW_STATE_MOTION_MASK,
   ROW_STATE_MOTION_SHIFT,
   ROW_STATE_SELECTED,
@@ -174,6 +175,9 @@ export class TableRowState {
    */
   private readonly selectedCounts = new WeakMap<Uint16Array, Int32Array>();
 
+  /** The rows whose mark of the main pass the textures hold (`uploadLanded`) */
+  private readonly landed = new Map<GroupCache, readonly number[]>();
+
   constructor(private readonly host: TableRowStateHost) {}
 
   /**
@@ -285,10 +289,18 @@ export class TableRowState {
     this.host.invalidate(chunk, false);
   }
 
-  /** Writes the texture of the state of the rows of a group drawn now (in the main pass) */
-  upload(groupCache: GroupCache): void {
+  /**
+   * Writes the texture of the state of the rows of a group drawn now, in the main pass, `rows` of
+   * it written since the passes of the extents ran: marked in the texture alone (`ROW_STATE_LANDED`)
+   * where the rows of the group may be framed, until the textures are written again before the passes
+   */
+  uploadLanded(groupCache: GroupCache, rows: readonly number[]): void {
     const layerId = this.layerOf(groupCache);
-    if (layerId !== undefined) this.uploadState(this.host.gl, layerId, groupCache);
+    if (layerId === undefined) return;
+    if (this.mayFrame(groupCache)) {
+      this.landed.set(groupCache, [...(this.landed.get(groupCache) ?? []), ...rows]);
+    }
+    this.uploadState(this.host.gl, layerId, groupCache);
   }
 
   /** The layer of a group cache */
@@ -380,6 +392,8 @@ export class TableRowState {
    */
   uploadStates(): void {
     const gl = this.host.gl;
+    for (const groupCache of this.landed.keys()) groupCache.dirty = true;
+    this.landed.clear();
     for (const [layerId, cache] of this.host.layers) {
       for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
         this.uploadState(gl, layerId, groupCache);
@@ -421,7 +435,11 @@ export class TableRowState {
     }
     const texture = groupCache.texture;
     if (!texture || !groupCache.dirty) return;
-    uploadRowState(gl, texture, groupCache.bytes);
+    const { bytes } = groupCache;
+    const landed = this.landed.get(groupCache) ?? [];
+    for (const row of landed) bytes[row] |= ROW_STATE_LANDED;
+    uploadRowState(gl, texture, bytes);
+    for (const row of landed) bytes[row] &= ~ROW_STATE_LANDED;
     groupCache.dirty = false;
     this.host.stats.statesUploaded++;
   }

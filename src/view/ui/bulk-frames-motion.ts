@@ -549,7 +549,7 @@ bool frameMotionDrawn(uint state, bool second) {
  * - `frameMotionCorners(state, bounds, row, written)`: the corners of the frame of a row with an
  *   extent, with the margin, into `g_corners`: those of the level box of the extents the edge pass
  *   wrote for it (`frameExtentBox`, `motion-extents/extent-frames.ts`, included before; not read for
- *   a row framed where it was written, `written`), else of the level box around the corners of its
+ *   a row framed where it was written, or written since the pass ran, `written`), else of the level box around the corners of its
  *   box moved by the part before of the stack of its set; then moved by the part after
  *   (`extentAfter`) for a set that turns
  *

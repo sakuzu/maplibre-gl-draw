@@ -60,6 +60,7 @@ import {
   drawnPositions,
   featureOf,
   frameMask,
+  type Mask,
   movedBy,
   type Position,
   pixelsApart,
@@ -561,6 +562,98 @@ describe('the frames of the rows moved on the flat map', () => {
     record('without-set-turned', compared, extents);
     expect(compared.drawn).toBeGreaterThan(2_000);
     expect(compared.apart).toBe(0);
+  });
+
+  it('lie where the row is in each frame while a row written lands with the chunks cut again', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // The layer is cut again into two chunks (an image between them is drawn one at a time), built
+    // a frame apart. A row written between them is written into the first and waits with its set for
+    // the cut, which lands in the render of the next frame: after the edge pass wrote its extents,
+    // moved by the set it has no more
+    const operations = [SCALING, turnAbout(scaledMiddle())];
+    const image: Feature = {
+      ...featureOf('image', 'grid', { type: 'Point', coordinates: [135, 30] }, {}, ZOOM),
+      type: 'Image',
+      properties: {
+        'maplibre-gl-draw:createdZoom': ZOOM,
+        'maplibre-gl-draw:imageWidth': 10,
+        'maplibre-gl-draw:imageHeight': 10,
+      },
+    };
+    const grid = [...gridFeatures().slice(0, 50), image, ...gridFeatures().slice(50)];
+    const scene = gridScene(grid, operations);
+    await take(page, scene, 'sketch');
+    const pictures = await page.evaluate(
+      async ({ id, geometry, operations, target }) => {
+        const { draw, map } = window as unknown as E2EWindow;
+        const out: Array<{ width: number; height: number; base64: string }> = [];
+        const frame = (): Promise<void> =>
+          new Promise((resolve) => {
+            map.once('render', () => resolve());
+            map.triggerRepaint();
+          });
+        draw.sketches.add({
+          id: 'move-1',
+          edit: { kind: 'transform', target, operation: operations.at(-1) },
+          isBeingWritten: true,
+        } as SketchInput);
+        for (let i = 0; i < 3; i++) await frame();
+        map.on('render', () => {
+          const gl = map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
+          const w = gl.drawingBufferWidth;
+          const h = gl.drawingBufferHeight;
+          const pixels = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          let text = '';
+          for (let i = 0; i < pixels.length; i += 0x8000) {
+            text += String.fromCharCode(...pixels.subarray(i, i + 0x8000));
+          }
+          out.push({ width: w, height: h, base64: btoa(text) });
+        });
+        await frame();
+        // The time of the builds is up at once in the next two frames: the first chunk is built in
+        // the second one
+        const now = performance.now;
+        let late = 0;
+        performance.now = () => {
+          late += 100;
+          return now.call(performance) + late;
+        };
+        draw.layers.update('grid', { styleRule: { kind: 'single', color: '#2050ff' } });
+        await frame();
+        await frame();
+        performance.now = now;
+        // Written at once where the sketches draw it
+        draw.features.update(id, { geometry });
+        for (let i = 0; i < 6; i++) await frame();
+        return out;
+      },
+      {
+        id: SEEN[0] as string,
+        geometry: {
+          type: 'Polygon' as const,
+          coordinates: [drawnPositions(gridFeatures()[44] as Feature, operations) as Position[]],
+        },
+        operations,
+        target: scene.target,
+      },
+    );
+    const masks = pictures.map(({ base64, ...size }) =>
+      frameMask({ ...size, pixels: Buffer.from(base64, 'base64') }),
+    );
+    for (const [i, { base64, ...size }] of pictures.entries()) {
+      await keep(`landing-${i}`, { ...size, pixels: Buffer.from(base64, 'base64') });
+    }
+    // The frame of the row is its box turned until it lands, and the level box of the write after
+    const [before, after] = [masks[0], masks.at(-1)] as [Mask, Mask];
+    const apart = masks.map((mask) => [
+      pixelsApart(mask, before).apart,
+      pixelsApart(mask, after).apart,
+    ]);
+    if (process.env.RECORD_EXTENTS) process.stdout.write(`landing: ${apart.join(' ')}\n`);
+    expect(pixelsApart(before, after).apart).toBeGreaterThan(100);
+    expect(apart.map((each) => Math.min(...each))).toEqual(masks.map(() => 0));
   });
 
   it('of a polygon as large as a continent made ten times narrower lie where the write puts them', {

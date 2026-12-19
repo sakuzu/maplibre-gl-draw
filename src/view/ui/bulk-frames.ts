@@ -82,6 +82,7 @@ import {
   ROW_HIDDEN_POSITION_GLSL,
   ROW_STATE_GLSL,
   ROW_STATE_HIGHLIGHT_GLSL,
+  ROW_STATE_LANDED_GLSL,
   ROW_STATE_MOTION_GLSL,
   ROW_STATE_SELECTED_GLSL,
   RowStateUniforms,
@@ -736,7 +737,7 @@ export function buildBulkFramesVertexSource(prelude: string, define: string): st
   return `#version 300 es
 ${prelude}
 ${define}
-${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${SET_COLORS_GLSL}${TERRAIN_OCCLUSION_GLSL}${EXTENT_FRAME_GLSL}
+${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${ROW_STATE_GLSL}${ROW_STATE_SELECTED_GLSL}${ROW_STATE_HIGHLIGHT_GLSL}${ROW_STATE_LANDED_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${SET_COLORS_GLSL}${TERRAIN_OCCLUSION_GLSL}${EXTENT_FRAME_GLSL}
 
 // The box of the row from the origin of its group: west, south, east, north
 layout(location = 0) in vec4 a_bounds;
@@ -931,7 +932,7 @@ void main() {
     }
 
     // A row with an extent: its box (moved with its row) widened by the margin
-    frameMotionCorners(state, a_bounds, int(a_meta.x), a_meta.w > 3.5);
+    frameMotionCorners(state, a_bounds, int(a_meta.x), a_meta.w > 3.5 || rowStateLanded(state));
     // On the terrain and on the globe the sides are cut into segments no longer than those of
     // the surface
     if (u_segment_length > 0.0 && u_segments > 1) {

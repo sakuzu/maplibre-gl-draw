@@ -111,7 +111,7 @@ export interface TableMotionHost {
     TableRowState,
     | 'cacheOfGroup'
     | 'writeByte'
-    | 'upload'
+    | 'uploadLanded'
     | 'dropBatches'
     | 'mayFrame'
     | 'extentChanges'

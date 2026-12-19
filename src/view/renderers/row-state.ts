@@ -25,7 +25,9 @@
  * - bit 6: the row is selected and not drawn because this client hides it, by itself or by its
  *   group (bits 0 and 4 are set too): no frame is drawn around it, and the box of a selection of
  *   many features holds it
- * - bit 7: not used
+ * - bit 7: the byte of the row changed in the main pass of this frame, after the passes of the
+ *   extents read it: the frames leave the extents written for the row alone. In the texture only,
+ *   until the state is written before the next passes (`TableRowState.uploadLanded`)
  * - bits 8 to 15: the number of the set of features framed in a color the row is in (0 for none,
  *   1 to 255; the drawing of the rows draws it as it draws any row, and the frames of the sets are
  *   drawn for the rows with a number, `ui/bulk-frames.ts`)
@@ -56,6 +58,8 @@ export const ROW_STATE_SELECTED = 1 << 4;
 export const ROW_STATE_KEEPS_SHAPE = 1 << 5;
 /** The bit of a row selected that is not drawn because this client alone hides it */
 export const ROW_STATE_HIDDEN_HERE = 1 << 6;
+/** The bit of a row whose byte changed after the passes of the extents read it, in this frame */
+export const ROW_STATE_LANDED = 1 << 7;
 /** The first bit of the number of the set framed in a color a row is in */
 export const ROW_STATE_HIGHLIGHT_SHIFT = 8;
 /** The bits of the number of the set framed in a color a row is in */
@@ -124,6 +128,16 @@ bool rowStateKeepsShape(uint state) {
 export const ROW_STATE_HIGHLIGHT_GLSL = `
 uint rowStateHighlight(uint state) {
     return (state >> ${ROW_STATE_HIGHLIGHT_SHIFT}u) & 255u;
+}
+`;
+
+/**
+ * The GLSL that reads whether the byte of a row changed after the passes of the extents read it, in
+ * the frame drawn: `rowStateLanded(state)` (after {@link ROW_STATE_GLSL})
+ */
+export const ROW_STATE_LANDED_GLSL = `
+bool rowStateLanded(uint state) {
+    return (state & ${ROW_STATE_LANDED}u) != 0u;
 }
 `;
 
