@@ -37,18 +37,22 @@ export function selectedFeaturesAsDrawn(
 }
 
 /**
- * The boxes the frames of a few features selected and their rotate and resize handles are drawn
- * from in this frame (`DrawnShapes.frameBoxes`): the box of a feature a `transform` sketch moves is
- * the box the document holds it in, moved, while the sketch is drawn and until it is written, so
- * that a handle is tested where it is drawn, whatever grabs it
+ * The boxes the frames of the features selected (a few) and their rotate and resize handles are
+ * drawn from, so that a handle is tested where it is drawn, whatever grabs it: while a `transform`
+ * sketch moves them and until it is written, the box of all of them is the newest one read back from
+ * the GPU (`CustomLayerInterface.getSelectionFrames`), or, without the drawing of the rows, worked
+ * out from the features (`DrawnShapes.frameBoxes`)
  *
  * @internal
  */
 export function selectionFrameBoxes(
-  context: Pick<EngineModeContext, 'drawn' | 'selectionScope'>,
+  context: Pick<EngineModeContext, 'drawn' | 'selectionScope' | 'getSelectionFrames'>,
   features: readonly Feature[],
 ): FrameBoxes {
-  return context.drawn.frameBoxes(features, context.selectionScope.extensions);
+  return (
+    context.getSelectionFrames?.(features) ??
+    context.drawn.frameBoxes(features, context.selectionScope.extensions)
+  );
 }
 
 /**

@@ -172,6 +172,14 @@ export interface EngineModeContext {
    */
   getManySelection?(): import('../view/ui/bulk-selection.js').ManySelection | null;
   /**
+   * The boxes of the frames of a few features selected as they are drawn now, read for all of them
+   * at once while a sketch moves them. Null when the layers are not drawn from their rows, or not
+   * yet (or when it is omitted): the boxes are worked out from the features then
+   */
+  getSelectionFrames?(
+    features: readonly import('../store/types.js').Feature[],
+  ): import('../view/sketch/frame-boxes.js').FrameBoxes | null;
+  /**
    * Provider of the companion rendering and the companion hits (the ones of this draw instance)
    *
    * Used to return a consumed companion hit to the provider.

@@ -7,8 +7,8 @@
  * readback of the tests (`CountedReadback` of `test-utils.ts`, which the instances of these tests are
  * given): the box of all of the selection, of its features with an area and of a set framed in a
  * color, against their shapes moved in float64; joined with the rows no sketch moves and with the
- * features framed one at a time; turned by the rotation of now; when there is none to read; and that
- * nothing is worked out until it is read
+ * features framed one at a time; turned by the rotation of now; what is read in its place when there
+ * is none; and that the values of a run of the gathering pass are worked out once
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -16,6 +16,7 @@ import { DRAW_PROPERTY_PREFIX, drawPropertyKey } from '../../shared/properties.j
 import type { Feature, TransformOperation } from '../../shared/types/model.js';
 import { createCountedInstance, gridPoints, readRowFeature } from '../../test-utils.js';
 import { movedPositions } from '../sketch/drawn-inverse.js';
+import type { AggregateAsked, ReadBox } from './read-aggregates.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 type Box = readonly [number, number, number, number];
@@ -118,6 +119,13 @@ const grow: TransformOperation = {
   sizeFactor: 1.3,
 };
 
+/** The box read of an aggregate: there is one to read */
+function readOf(instance: Instance, asked: AggregateAsked): ReadBox {
+  const read = instance.engine.customLayer.getReadBox(asked);
+  if (typeof read === 'string') throw new Error(`no box is read: ${read}`);
+  return read;
+}
+
 /** The ID of the sketch of the select mode that moves the features (it holds a set of motion) */
 const MOVE = `${DRAW_PROPERTY_PREFIX}move`;
 
@@ -139,17 +147,17 @@ describe('the box of an aggregate read back while a sketch moves rows of it', ()
     instance.draw.selection.set('feature', all);
     settle(instance);
     const { customLayer, highlights } = instance.engine;
-    expect(customLayer.getReadBox('selection')).toBeNull();
+    expect(customLayer.getReadBox('selection')).toBe('held');
     move(instance, all, shift);
-    // Before a frame gathers them there is nothing to read
-    expect(customLayer.getReadBox('selection')).toBeNull();
+    // Before a frame gathers them, the box is the one from before the sketch
+    expect(customLayer.getReadBox('selection')).toBe('held');
     instance.map.render();
-    const read = customLayer.getReadBox('selection');
-    expectNear(read?.box, boxOf(moved([...DIAMONDS.flat(), POINT], shift)));
-    expect(read?.corners).toBeNull();
-    expectNear(customLayer.getReadBox('areas')?.box, boxOf(moved(DIAMONDS.flat(), shift)));
+    const read = readOf(instance, 'selection');
+    expectNear(read.box, boxOf(moved([...DIAMONDS.flat(), POINT], shift)));
+    expect(read.corners).toBeNull();
+    expectNear(readOf(instance, 'areas').box, boxOf(moved(DIAMONDS.flat(), shift)));
     const [set] = highlights.list();
-    expectNear(customLayer.getReadBox(set)?.box, boxOf(moved([...DIAMONDS[1], POINT], shift)));
+    expectNear(readOf(instance, set).box, boxOf(moved([...DIAMONDS[1], POINT], shift)));
   });
 
   it('is joined with the rows no sketch moves, and is level then', () => {
@@ -159,13 +167,12 @@ describe('the box of an aggregate read back while a sketch moves rows of it', ()
     settle(instance);
     move(instance, [areas[0]], turn(30));
     instance.map.render();
-    const { customLayer } = instance.engine;
     // The frame of the diamond turned is its box turned: the level box around it is joined
     const frame = moved(cornersOf(boxOf(DIAMONDS[0])), turn(30));
-    const read = customLayer.getReadBox('selection');
-    expectNear(read?.box, boxOf([...frame, ...DIAMONDS[1], POINT]));
-    expect(read?.corners).toBeNull();
-    expectNear(customLayer.getReadBox('areas')?.box, boxOf([...frame, ...DIAMONDS[1]]));
+    const read = readOf(instance, 'selection');
+    expectNear(read.box, boxOf([...frame, ...DIAMONDS[1], POINT]));
+    expect(read.corners).toBeNull();
+    expectNear(readOf(instance, 'areas').box, boxOf([...frame, ...DIAMONDS[1]]));
   });
 
   it('leans by the rotation of now, before a frame is drawn with it', () => {
@@ -175,13 +182,12 @@ describe('the box of an aggregate read back while a sketch moves rows of it', ()
     settle(instance);
     move(instance, all, turn(20));
     instance.map.render();
-    const { customLayer } = instance.engine;
     const whole = cornersOf(boxOf([...DIAMONDS.flat(), POINT]));
-    expectNear(customLayer.getReadBox('selection')?.corners, moved(whole, turn(20)).flat());
+    expectNear(readOf(instance, 'selection').corners, moved(whole, turn(20)).flat());
     move(instance, all, turn(50));
-    const read = customLayer.getReadBox('selection');
-    expectNear(read?.corners, moved(whole, turn(50)).flat());
-    expectNear(read?.box, boxOf(moved(whole, turn(50))));
+    const read = readOf(instance, 'selection');
+    expectNear(read.corners, moved(whole, turn(50)).flat());
+    expectNear(read.box, boxOf(moved(whole, turn(50))));
     expect(instance.readback.worked).toBe(1);
   });
 
@@ -192,18 +198,17 @@ describe('the box of an aggregate read back while a sketch moves rows of it', ()
     settle(instance);
     move(instance, all, turn(20));
     instance.map.render();
-    const { customLayer } = instance.engine;
-    const turned = customLayer.getReadBox('selection')?.corners;
+    const turned = readOf(instance, 'selection').corners;
     // A scaling after the rotation: the part before is another one, and no frame gathered it yet
     move(instance, all, grow);
-    expectNear(customLayer.getReadBox('selection')?.corners, Array.from(turned ?? []));
+    expectNear(readOf(instance, 'selection').corners, Array.from(turned ?? []));
     instance.map.render();
-    const read = customLayer.getReadBox('selection');
-    expectNear(read?.box, boxOf(moved([...DIAMONDS.flat(), POINT], grow)));
-    expect(read?.corners).toBeNull();
+    const read = readOf(instance, 'selection');
+    expectNear(read.box, boxOf(moved([...DIAMONDS.flat(), POINT], grow)));
+    expect(read.corners).toBeNull();
   });
 
-  it('is of the selection and of the sketch there are: else there is none to read', () => {
+  it('is of the selection and of the sketch there are: else the box held is read', () => {
     const instance = instanceOf();
     const { areas, point, all } = shapes(instance);
     instance.draw.selection.set('feature', all);
@@ -211,21 +216,21 @@ describe('the box of an aggregate read back while a sketch moves rows of it', ()
     move(instance, all, shift);
     instance.map.render();
     const { customLayer } = instance.engine;
-    expect(customLayer.getReadBox('selection')).not.toBeNull();
+    expect(customLayer.getReadBox('selection')).not.toBeTypeOf('string');
     // Another selection: the values are of the one before
     instance.draw.selection.set('feature', [point]);
-    expect(customLayer.getReadBox('selection')).toBeNull();
+    expect(customLayer.getReadBox('selection')).toBe('held');
     instance.map.render();
-    expectNear(customLayer.getReadBox('selection')?.box, boxOf(moved([POINT, POINT], shift)));
-    expect(customLayer.getReadBox('areas')).toBeNull();
+    expectNear(readOf(instance, 'selection').box, boxOf(moved([POINT, POINT], shift)));
+    expect(customLayer.getReadBox('areas')).toBe('whole');
     // The rows are marked selected in a frame after its gathering pass: the next frame gathers them
     instance.draw.selection.set('feature', areas);
     instance.map.render();
     instance.map.render();
-    expect(customLayer.getReadBox('areas')).not.toBeNull();
+    expect(customLayer.getReadBox('areas')).not.toBeTypeOf('string');
     // The sketch gone: not read, before the next frame lets go of it too
     instance.engine.sketches.remove(MOVE);
-    expect(customLayer.getReadBox('areas')).toBeNull();
+    expect(customLayer.getReadBox('areas')).toBe('held');
     instance.map.render();
     expect(customLayer.getReadback()?.latest()).toBeNull();
   });
@@ -246,15 +251,15 @@ describe('the box of an aggregate read back while a sketch moves rows of it', ()
     settle(instance);
     move(instance, [areas[0], image], shift);
     instance.map.render();
-    const { customLayer, context } = instance.engine;
+    const { context } = instance.engine;
     const feature = context.drawn.over(readRowFeature(instance.store, image)) as Feature;
     const extensions = context.selectionScope.extensions;
     const frame = context.drawn.frameBoxes([feature], extensions).boxOf(feature);
     const of = frame ? [frame.topLeft, frame.topRight, frame.bottomRight, frame.bottomLeft] : [];
     expect(of).toHaveLength(4);
     const wanted = boxOf([...moved(DIAMONDS[0], shift), ...of]);
-    expectNear(customLayer.getReadBox('selection')?.box, wanted);
-    expectNear(customLayer.getReadBox('areas')?.box, wanted);
+    expectNear(readOf(instance, 'selection').box, wanted);
+    expectNear(readOf(instance, 'areas').box, wanted);
   });
 
   it('is read of many features selected', () => {
@@ -265,32 +270,31 @@ describe('the box of an aggregate read back while a sketch moves rows of it', ()
     settle(instance);
     move(instance, [...areas, ...many], turn(10));
     instance.map.render();
-    const { customLayer } = instance.engine;
     const at = gridPoints(1_100).map(({ geometry }) => geometry.coordinates);
     const whole = cornersOf(boxOf([...DIAMONDS.flat(), ...at]));
-    expectNear(customLayer.getReadBox('selection')?.corners, moved(whole, turn(10)).flat());
+    expectNear(readOf(instance, 'selection').corners, moved(whole, turn(10)).flat());
     const second = cornersOf(boxOf(DIAMONDS.flat()));
-    expectNear(customLayer.getReadBox('areas')?.corners, moved(second, turn(10)).flat());
+    expectNear(readOf(instance, 'areas').corners, moved(second, turn(10)).flat());
   });
 });
 
 describe('the readback of the tests', () => {
-  it('works nothing out until it is read, and once for a run of the gathering pass', () => {
+  it('works the values out once for a run of the gathering pass, however often they are read', () => {
     const instance = instanceOf();
     const { all } = shapes(instance);
     instance.draw.selection.set('feature', all);
     settle(instance);
     const { readback } = instance;
+    // Nothing moves: nothing is read
+    expect([readback.worked, readback.positionsMoved]).toEqual([0, 0]);
     for (let i = 1; i <= 5; i++) {
       move(instance, all, { kind: 'translate', from: [0, 0], to: [i * 0.1, 0] });
       instance.map.render();
+      readback.latest();
+      readback.latest();
+      expect(readback.worked).toBe(i);
+      // The five positions of each diamond and that of the point
+      expect(readback.positionsMoved).toBe(i * 11);
     }
-    expect(readback.worked).toBe(0);
-    expect(readback.positionsMoved).toBe(0);
-    readback.latest();
-    readback.latest();
-    expect(readback.worked).toBe(1);
-    // The five positions of each diamond and that of the point
-    expect(readback.positionsMoved).toBe(11);
   });
 });

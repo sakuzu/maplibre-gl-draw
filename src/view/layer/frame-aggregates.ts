@@ -10,10 +10,12 @@
  * hold is told here as a box (`AggregateBox.beside`): the rows no sketch moves of a few features and
  * of a set, and the features framed one at a time, by the boxes their frames are drawn from
  * (`FrameBoxes`). Past {@link MOST_BESIDE} of those of many features or of a set, their boxes are not
- * made in each frame: the box the CPU estimates of the whole aggregate stands for them.
+ * made in each frame: the corners of the box of all of the aggregate where the document holds it,
+ * moved, stand for them ({@link estimatedPoints}).
  *
- * Everything is null while the pass gathered nothing (no sketch moves a row of the aggregate, the
- * GPU lets no target be made): the caller draws from the CPU then, as at rest.
+ * Everything is null while the pass gathered nothing (no sketch moves a row of the aggregate, none of
+ * its rows has an instance, the GPU lets no target be made): the caller draws the box the CPU reads
+ * then (`read-aggregates.ts`).
  *
  * @internal
  */
@@ -34,6 +36,8 @@ import { AGGREGATE_LINE } from '../motion-extents/extent-targets.js';
 import type { FewInstances, GatherSource } from '../motion-extents/gather-source.js';
 import { undonePositions } from '../sketch/drawn-inverse.js';
 import type { FrameBoxes } from '../sketch/frame-boxes.js';
+import { movedCorners } from '../ui/bulk-frames-motion.js';
+import type { SetSides } from '../ui/bulk-selection.js';
 import { type BoundingBoxCoords, hasZeroArea } from '../ui/selection-ui/index.js';
 import type { SetBox } from '../ui/set-boxes.js';
 
@@ -113,6 +117,42 @@ export function addCorners(box: BoundingBoxCoords | null, points: number[]): voi
 }
 
 /**
+ * Adds the corners of a level box to points, longitude and latitude one after the other
+ *
+ * @internal
+ */
+export function addSides(sides: ArrayLike<number> | null, points: number[]): void {
+  if (!sides) return;
+  const [west, south, east, north] = [sides[0], sides[1], sides[2], sides[3]];
+  points.push(west, north, east, north, east, south, west, south);
+}
+
+/**
+ * The corners of the boxes of rows where the document holds them, moved by the operations of the set
+ * that moves each, longitude and latitude one after the other: an estimate of where the rows are
+ * drawn, the sides between the corners not followed. Those of the set an aggregate leans with
+ * (`tilt`; 0 for none) are moved by the part before of its stack alone, as its line is. Without
+ * motions, they are those of the boxes
+ *
+ * @internal
+ */
+export function estimatedPoints(
+  held: readonly SetSides[],
+  tilt: number,
+  motions: Pick<ExtentMotions, 'partsOf'> | null,
+): number[] {
+  const points: number[] = [];
+  for (const { set, keeps, sides } of held) {
+    const parts = set === 0 ? null : motions?.partsOf(set);
+    const operations = parts ? [...parts.before, ...(set === tilt ? [] : parts.after)] : [];
+    const last = operations.pop();
+    if (last) points.push(...movedCorners(last, ...sides, operations, keeps).subarray(0, 8));
+    else addSides(sides, points);
+  }
+  return points;
+}
+
+/**
  * Points written back through the part after of the stack of a set (as they are for none): what that
  * part moves to them
  *
@@ -133,12 +173,15 @@ export function undoneBy(
  * The box of an aggregate as it is drawn: its line of the target with the set it leans with, and
  * the quads the target does not hold (their corners, in degrees), written back through the part
  * after of that set when it leans, which moves the box whole
+ *
+ * @param estimated The points that stand for features not read, moved as the line is
  */
 function boxOfLine(
   { gather, motions }: FrameAggregates,
   line: number,
   tilt: number,
   beside: readonly number[],
+  estimated: readonly number[] = [],
 ): AggregateBox | null {
   const { held, anchor } = gather;
   const parts = tilt === 0 ? null : motions.partsOf(tilt);
@@ -151,7 +194,7 @@ function boxOfLine(
     tilt,
     after,
     fallback: parts?.fallback ?? [0, 0],
-    beside: sidesOf(undoneBy(after, beside)),
+    beside: sidesOf([...undoneBy(after, beside), ...estimated]),
   };
 }
 
@@ -216,7 +259,7 @@ export function fewMoving(
   // One feature with an area has the box of all of it for its frame; the frame of a point read from
   // its feature is not drawn from its row
   const [first] = features;
-  const alone = features.length === 1 ? frames.boxOf(first) : null;
+  const alone = features.length === 1 ? frames.heldOf(first) : null;
   if (
     (features.length === 1 && !(alone && hasZeroArea(alone))) ||
     features.some((feature) => reads.framesFromFeature(feature.type))
@@ -255,14 +298,14 @@ function idsOf(
  * moved, or nothing gathered)
  *
  * @param framed The features framed from their features in the frame, and the boxes of their frames
- * @param estimate The box of all of them as the CPU estimates it
+ * @param held The boxes of its rows where the document holds them, by what moves them
  * @internal
  */
 export function manyMoving(
   aggregates: FrameAggregates | null | undefined,
   framed: readonly Feature[],
   frames: FrameBoxes,
-  estimate: BoundingBoxCoords | null,
+  held: readonly SetSides[],
   reads: AggregateFeatures,
   segmentLength: number,
 ): MovingBox | null {
@@ -276,14 +319,14 @@ export function manyMoving(
     framed.length > MOST_BESIDE
       ? null
       : featuresOf(reader, selection.without, reads, new Set(framed.map(({ id }) => id)));
-  if (unseen === null) {
-    addCorners(estimate, beside);
-  } else {
+  const tilt = selection.tilts[0];
+  const estimated = unseen === null ? estimatedPoints(held, tilt, aggregates.motions) : [];
+  if (unseen !== null) {
     for (const feature of framed) addCorners(frames.boxOf(feature), beside);
     const boxes = unseen.length > 0 ? reads.frameBoxes(unseen) : null;
     for (const feature of unseen) addCorners(boxes?.boxOf(feature) ?? null, beside);
   }
-  const box = boxOfLine(aggregates, AGGREGATE_LINE.selection, selection.tilts[0], beside);
+  const box = boxOfLine(aggregates, AGGREGATE_LINE.selection, tilt, beside, estimated);
   return box && { box, segmentLength };
 }
 
@@ -291,12 +334,12 @@ export function manyMoving(
  * The boxes of the sets framed in a color with rows a sketch moves, of those drawn in the frame
  * (empty for nothing gathered)
  *
- * @param estimates The boxes of the sets as the CPU estimates them
+ * @param drawn The sets a box is drawn around, with the boxes of their rows as they were read
  * @internal
  */
 export function setsMoving(
   aggregates: FrameAggregates | null | undefined,
-  estimates: readonly SetBox[],
+  drawn: readonly SetBox[],
   reads: AggregateFeatures,
   segmentLength: number,
 ): ReadonlyMap<HighlightSet, MovingBox> {
@@ -304,19 +347,18 @@ export function setsMoving(
   const reader = aggregates?.motions.placed;
   if (!aggregates?.gather.held || !reader) return out;
   for (const { set, line, tilt, others, gathered, without } of aggregates.gathers.sets) {
-    const estimate = estimates.find((each) => each.set === set);
-    if (!gathered || !estimate) continue;
+    const setBox = drawn.find((each) => each.set === set);
+    if (!gathered || !setBox) continue;
     const beside: number[] = [];
     if (others) beside.push(others[0], others[1], others[2], others[3]);
     const features = featuresOf(reader, without, reads);
-    if (features === null) {
-      const [west, south, east, north] = estimate.box;
-      beside.push(...(estimate.corners ?? [west, south, east, north]));
-    } else if (features.length > 0) {
+    const estimated =
+      features === null ? estimatedPoints(setBox.held, tilt, aggregates.motions) : [];
+    if (features && features.length > 0) {
       const boxes = reads.frameBoxes(features);
       for (const feature of features) addCorners(boxes.boxOf(feature), beside);
     }
-    const box = boxOfLine(aggregates, line, tilt, beside);
+    const box = boxOfLine(aggregates, line, tilt, beside, estimated);
     if (box) out.set(set, { box, segmentLength });
   }
   return out;

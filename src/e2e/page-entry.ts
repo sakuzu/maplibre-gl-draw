@@ -186,7 +186,8 @@ function readBack(engine: Engine) {
   const copy = (box: readonly number[] | null) => box && [...box];
   const boxOf = (asked: Parameters<typeof customLayer.getReadBox>[0]) => {
     const made = customLayer.getReadBox(asked);
-    return made && { box: [...made.box], corners: made.corners && [...made.corners] };
+    if (typeof made === 'string') return null;
+    return { box: [...made.box], corners: made.corners && [...made.corners] };
   };
   return {
     anchor: [anchor[0], anchor[1]],

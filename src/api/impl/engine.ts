@@ -521,6 +521,7 @@ export function createEngine(
     hitTestService,
     hitTestTopmost,
     getManySelection: () => customLayer.getManySelection(),
+    getSelectionFrames: (features) => customLayer.getSelectionFrames(features),
     featureCompanions,
     selectionScope: context.selectionScope,
     eventEmitter,

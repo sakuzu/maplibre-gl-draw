@@ -108,6 +108,11 @@ export interface FrameBoxes {
    * it than its box reads the feature the document holds
    */
   movedAlone(id: string): boolean;
+  /**
+   * The box of a feature as the document holds it (of the feature given, for one it does not hold):
+   * no operation is read for it
+   */
+  heldOf(feature: Feature): BoundingBoxCoords | null;
   /** The box the frame of a feature is drawn from: its box moved, else the box of the feature given */
   boxOf(feature: Feature): BoundingBoxCoords | null;
   /**
@@ -201,6 +206,7 @@ interface Moved {
 const NONE: FrameBoxes = Object.freeze({
   movedOf: () => null,
   movedAlone: () => false,
+  heldOf: () => null,
   boxOf: () => null,
   wholeOf: () => null,
   wholeTurns: () => false,
@@ -375,8 +381,12 @@ function boxFromFields(
   return fields.rotation !== undefined || (!turns && fields.size !== undefined);
 }
 
-/** The box of the corners of some boxes (null for none) */
-function cornersBox(boxes: Iterable<BoundingBoxCoords | null>): BoundingBoxCoords | null {
+/**
+ * The box of the corners of some boxes (null for none)
+ *
+ * @internal
+ */
+export function cornersBox(boxes: Iterable<BoundingBoxCoords | null>): BoundingBoxCoords | null {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -645,6 +655,7 @@ export function createFrameReading(deps: FrameBoxesDeps): FrameBoxesReader {
     return {
       movedOf: (id) => moved.get(id)?.box ?? null,
       movedAlone: (id) => moved.get(id)?.alone === true,
+      heldOf: (feature) => boxOf(featureOf(feature.id) ?? feature),
       boxOf: (feature) => moved.get(feature.id)?.box ?? boxOf(feature),
       wholeOf: (list) => {
         if (list.length === 0) return null;

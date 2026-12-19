@@ -28,9 +28,9 @@
  *
  * While a sketch holds a set of motion, the rows it moves are read where the document holds them
  * (the rows as placed), kept apart by their set of motion (`set-box-motion.ts`), whatever the size
- * of the set framed in a color: the box drawn is the box of the other rows widened by the corners
- * of the box of each set of motion moved by its operation, so that a change of the operation alone
- * reads no row. A row that takes a set of motion or leaves one is told as its state written
+ * of the set framed in a color, so that a change of the operation alone reads no row. The box given
+ * here is that of the rows there; the box they are drawn in comes from the GPU
+ * (`layer/read-aggregates.ts`). A row that takes a set of motion or leaves one is told as its state written
  * (`PlacedRows.onStatesWritten`), and read alone as a row written is. During the write of the
  * sketch (the write after a release), a row a part writes leaves its set of motion: it widens the
  * box of the other rows, and the box of the set of motion is kept as it was, not narrowed, so that
@@ -50,7 +50,7 @@ import type { HighlightSet, HighlightSets } from '../highlight-sets.js';
 import type { RowHighlights, SetRowsRead } from '../layer/row-highlights.js';
 import type { DrawnShapes, PlacedRows } from '../sketch/drawn-shapes.js';
 import { placedOf } from './bulk-frames-motion.js';
-import { newRowBoxRead, readRowBox } from './bulk-selection.js';
+import { newRowBoxRead, readRowBox, type SetSides } from './bulk-selection.js';
 import { computeBoundingBox, type SelectionExtensionRegistry } from './selection-ui/index.js';
 import { SetBoxMotion } from './set-box-motion.js';
 
@@ -80,7 +80,9 @@ export interface SetBoxesDeps {
 }
 
 /**
- * The box of a set as it is drawn now
+ * The box of a set with its rows of the sets of motion where the document holds them: the box it is
+ * drawn in, but while a sketch with a set of motion moves rows of it (`setBoxNow`,
+ * `layer/read-aggregates.ts`)
  *
  * @internal
  */
@@ -90,11 +92,8 @@ export interface SetBox {
   readonly box: Box;
   /** The features of the set drawn, counted in the box */
   readonly count: number;
-  /**
-   * The corners of the quad drawn in place of the box, when every feature of the set moves with
-   * one set of motion (top left, top right, bottom right, bottom left; null for the box itself)
-   */
-  readonly corners: Float64Array | null;
+  /** The boxes of its rows by what moves them */
+  readonly held: readonly SetSides[];
 }
 
 /**
@@ -243,22 +242,20 @@ export class SetBoxes {
     this.#detach.push(deps.drawn.subscribe(stale), deps.drawn.subscribeMoves(stale));
   }
 
-  /** The box of the set of an ID as it is drawn now (null for no set of it, or none drawn) */
-  boxOf(id: string): Box | null {
+  /** The box of the set of an ID (null for no set of it, or none drawn) */
+  boxOf(id: string): SetBox | null {
     this.#takeIn();
     for (const entry of this.#entries.values()) {
       if (entry.set.id !== id) continue;
       this.#readIfStale(entry);
-      // A copy: the box kept is the one drawn
-      const { box } = this.#shown(entry);
-      return box ? [...box] : null;
+      return boxHeldOf(entry);
     }
     return null;
   }
 
   /**
-   * The boxes drawn now, in the order of the sets: of each set with two features drawn or more,
-   * or one of a set without frames
+   * The boxes of the sets a box is drawn around now, in the order of the sets: of each set with
+   * two features drawn or more, or one of a set without frames
    */
   drawn(): SetBox[] {
     this.#takeIn();
@@ -266,9 +263,8 @@ export class SetBoxes {
     for (const entry of this.#entries.values()) {
       this.#readIfStale(entry);
       const { count, set } = entry;
-      const { box, corners } = this.#shown(entry);
-      if (box && (count >= 2 || (!set.frames && count >= 1)))
-        out.push({ set, box, count, corners });
+      const held = count >= 2 || (!set.frames && count >= 1) ? boxHeldOf(entry) : null;
+      if (held) out.push(held);
     }
     return out;
   }
@@ -298,13 +294,6 @@ export class SetBoxes {
       });
     }
     return out;
-  }
-
-  /** The box of a set as it is drawn: with the rows of the sets of motion moved */
-  #shown(entry: Entry): { box: Box | null; corners: Float64Array | null } {
-    if (entry.motion.count === 0) return { box: entry.box, corners: null };
-    const placed = this.#followed && placedOf(this.#followed);
-    return entry.motion.shown(entry.box, (set) => placed?.setMotionOf(set) ?? null);
   }
 
   /** Stops following the document (the instance goes) */
@@ -735,6 +724,16 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false;
   for (const value of a) if (!b.has(value)) return false;
   return true;
+}
+
+/** The box of a set as it is kept: of its other rows and of those of the sets of motion (null: none) */
+function boxHeldOf({ set, box, count, motion }: Entry): SetBox | null {
+  const held = motion.held;
+  if (box) held.push({ set: 0, keeps: false, sides: box });
+  const extent = newExtent();
+  for (const { sides } of held) widen(extent, sides[0], sides[1], sides[2], sides[3]);
+  const whole = boxOfExtent(extent, held.length);
+  return whole && { set, box: whole, count, held };
 }
 
 /** A set as first kept: to be read */

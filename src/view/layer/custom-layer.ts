@@ -51,6 +51,7 @@ import { resolveContentPixelRatio, resolvePixelRatio } from '../../shared/utils/
 import type { DrawnRows } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess, DocumentTables } from '../../store/document-access.js';
 import type { SpatialIndex } from '../../store/spatial/spatial-index.js';
+import type { Feature } from '../../store/types.js';
 import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-companion.js';
 import { updateGlobeSubdivision } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
@@ -66,6 +67,7 @@ import type { ExtentView } from '../motion-extents/extent-targets.js';
 import { type GatherInput, GatherSource } from '../motion-extents/gather-source.js';
 import { beginRenderFrame } from '../shaders/frame.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
+import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import type { HeldTarget } from '../sketch/sketches.js';
 import { createAnchorProjector } from '../terrain/anchor.js';
 import {
@@ -105,9 +107,13 @@ import {
 } from './frame-state.js';
 import {
   type AggregateAsked,
-  levelSidesOf,
+  fewFrames,
+  manySelectionNow,
+  type NoReadBox,
+  type ReadAggregates,
   type ReadBox,
   readAggregateBox,
+  setBoxNow,
 } from './read-aggregates.js';
 import { createRenderScope } from './render-scope.js';
 import { disposeRenderers, initRenderers, type Renderers } from './renderers.js';
@@ -264,15 +270,20 @@ export interface CustomLayerInterface extends BaseCustomLayerInterface {
   /** How the CPU gets the extents of the aggregates (null while `getRowExtents` is), for the tests */
   getReadback(): ExtentReadback | null;
   /**
-   * The box of an aggregate while a sketch moves rows of it, from the extents read back last (null
-   * when none is to be read, `readAggregateBox`: the box the document holds is read then)
+   * The box of an aggregate while a sketch moves rows of it, from the extents read back last, or
+   * what is read in its place (`readAggregateBox`), for the tests
    */
-  getReadBox(asked: AggregateAsked): ReadBox | null;
+  getReadBox(asked: AggregateAsked): ReadBox | NoReadBox;
   /**
    * The reading of the selection its selection UI is drawn from, when many features are selected
    * and the layers are drawn from their rows (null otherwise: the features selected are read then)
    */
   getManySelection(): ManySelection | null;
+  /**
+   * The boxes of the frames of the features selected (a few) as they are drawn now (null while the
+   * layers are not drawn from their rows, or before their first frame)
+   */
+  getSelectionFrames(features: readonly Feature[]): FrameBoxes | null;
   /**
    * The box of a set of features framed in a color as it is drawn now, `[west, south, east,
    * north]` (null for no set of the ID, or none of its features drawn)
@@ -953,6 +964,21 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     };
   }
 
+  /** What the boxes of the aggregates are read from now (null without the drawing of the rows) */
+  function readAggregates(): ReadAggregates | null {
+    const { tableRetained, gathers, readback } = engine;
+    if (!tableRetained) return null;
+    const selectionScope = renderScope.selection;
+    return {
+      read: readback?.latest() ?? null,
+      gathers,
+      motions: tableRetained.motion.extents,
+      drawn,
+      selection: store.getSelection(),
+      features: aggregateFeaturesOf({ store, drawn, selectionScope }),
+    };
+  }
+
   /**
    * Runs the passes of the extents of the rows moved when what they read changed: the edge pass
    * (6.6), then the gathering pass (6.8), which runs alone when only the selection, the sets or
@@ -1022,6 +1048,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       setBoxes: setBoxes ?? undefined,
       rowExtents: engine.rowExtents,
       aggregates: frameAggregates(),
+      readAggregates: readAggregates(),
     };
     renderSegment(renderDeps, frame, index);
     frame.lastIndex = index;
@@ -1178,21 +1205,19 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       return engine.readback;
     },
 
-    getReadBox(asked: AggregateAsked): ReadBox | null {
-      const { tableRetained, readback } = engine;
-      if (!tableRetained) return null;
-      const selectionScope = renderScope.selection;
-      const aggregates = {
-        read: readback?.latest() ?? null,
-        motions: tableRetained.motion.extents,
-        selection: store.getSelection(),
-        features: aggregateFeaturesOf({ store, drawn, selectionScope }),
-      };
-      return readAggregateBox(aggregates, asked, () => {
-        if (typeof asked !== 'string') return setBoxes?.boxOf(asked.id) ?? null;
-        const many = customLayer.getManySelection();
-        return levelSidesOf((asked === 'areas' ? many?.areaBbox : many?.bbox) ?? null);
+    getReadBox(asked: AggregateAsked): ReadBox | NoReadBox {
+      const from = readAggregates();
+      return from ? readAggregateBox(from, asked, () => []) : 'held';
+    },
+
+    getSelectionFrames(features: readonly Feature[]): FrameBoxes | null {
+      // No row drawn yet (no frame was): nothing of them is on the GPU to be read
+      let drew = false;
+      engine.tableRetained?.forEachDrawnGroup(() => {
+        drew = true;
       });
+      const from = drew ? readAggregates() : null;
+      return from && fewFrames(from, features, drawn.frameBoxes(features, extensions));
     },
 
     getManySelection(): ManySelection | null {
@@ -1209,11 +1234,13 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
         featureCompanions,
         selectionScope: renderScope.selection,
       };
-      return readManySelection(deps, reader)?.selection ?? null;
+      const [read, from] = [readManySelection(deps, reader), readAggregates()];
+      return read && from && manySelectionNow(from, read.selection);
     },
 
     getHighlightBox(id: string): [number, number, number, number] | null {
-      return setBoxes?.boxOf(id) ?? null;
+      const held = setBoxes?.boxOf(id);
+      return held ? [...setBoxNow(readAggregates(), held).box] : null;
     },
 
     getSetBoxes(): SetBoxes | null {

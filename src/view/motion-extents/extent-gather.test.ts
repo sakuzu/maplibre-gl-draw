@@ -546,6 +546,8 @@ describe('what the gathering pass holds', () => {
     const ids = [...squares, ...points(instance, 1_500)];
     select(instance, ids);
     settle(instance);
+    // The readback of the tests reads the bytes in place of the GPU
+    vi.spyOn(instance.readback, 'latest').mockReturnValue(null);
     const read = vi.spyOn(ExtentMotions.prototype, 'byteOf');
     // The points stay: the selection whole leans with no set, though each square turns
     for (const angle of [10, 20]) {

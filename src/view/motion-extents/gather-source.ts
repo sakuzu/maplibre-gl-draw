@@ -75,6 +75,22 @@ export interface GatherInput {
   readonly boxes: Pick<ManySelectionRows, 'featureOf' | 'boxedByFeature' | 'extensions'>;
 }
 
+/**
+ * What moved the rows of an aggregate as it was gathered: while none of it does, no sketch moves a
+ * row of it any more, which is told without its rows being read
+ *
+ * @internal
+ */
+export interface Movers {
+  /** The sets of motion rows of it were in, held by a sketch (bit s for set s) */
+  readonly sets: number;
+  /**
+   * Rows of it sketches without a set moved, by their references: every one, or one of them alone
+   * for a selection of many features
+   */
+  readonly loose: readonly number[];
+}
+
 /** What is selected, as the Store gives it: the same list while the selection stands */
 type SelectionOf = Pick<ReturnType<SelectionDocument['getSelection']>, 'type' | 'ids'>;
 
@@ -92,6 +108,9 @@ export interface GatheredSelection extends SelectionOf {
   readonly few: FewSelected | null;
   /** Whether the line of the selection holds its rows with an instance (else it is not read) */
   readonly gathered: boolean;
+  /** Whether none of the rows to gather has an instance: its box is that of its features */
+  readonly none: boolean;
+  readonly movers: Movers;
   /** The rows of it framed from their features, which the line does not hold */
   readonly without: RowsByGroup;
 }
@@ -110,6 +129,9 @@ export interface GatheredSet {
   readonly others: readonly number[] | null;
   /** Whether its line holds its rows moved with an instance (else it is not read) */
   readonly gathered: boolean;
+  /** Whether none of its rows moved has an instance: its box is that of its features */
+  readonly none: boolean;
+  readonly movers: Movers;
   /** Its rows moved framed from their features, which the line does not hold */
   readonly without: RowsByGroup;
 }
@@ -132,6 +154,9 @@ interface Gathered extends Pick<GatherAggregate, 'rows' | 'made'> {
 
 /** The rows of a set gathered, whether all of them with an instance are, and those without one */
 type GatheredList = Gathered & Pick<GatheredSet, 'gathered' | 'without'>;
+
+/** The rows of a set gathered, with what moves them */
+type GatheredSetRows = GatheredList & Pick<GatheredSet, 'movers'>;
 
 /** The selection gathered: its rows, and what it is drawn with besides the target */
 type GatheredRows = Gathered & { readonly selection: GatheredSelection };
@@ -218,9 +243,9 @@ export class GatherSource {
         holders.add(holderOf(set));
         const tilt = tiltingSet(bySet, reading.held.turns);
         const line = aggregateLineOfSet(set.number);
-        const { rows, made, none, gathered: whole, without } = gathered;
+        const { rows, made, none, gathered: whole, without, movers } = gathered;
         if (!none) aggregates.push({ line, tilts: [tilt, tilt], rows, made });
-        sets.push({ set, line, tilt, others, gathered: whole, without });
+        sets.push({ set, line, tilt, others, gathered: whole, none, without, movers });
       }
     }
     if (make) {
@@ -286,20 +311,21 @@ export class GatherSource {
   private manyOf(reading: Reading): GatheredRows | null {
     const { store, drawnGroups, held, without, frames, make, motion } = reading;
     const groups: Array<[DrawnRowGroup, ArrayLike<number>]> = [];
-    let moved = false;
+    let sets = 0;
     for (const entry of drawnGroups.groups) {
       const { selected } = entry;
       if (!selected || !entry.texture || !holdsAny(selected)) continue;
       groups.push([entry, selected]);
       for (let set = 1; set <= MOTION_SETS; set++) {
-        moved ||= selected[set] > 0 && ((held.sets >> set) & 1) !== 0;
+        if (selected[set] > 0) sets |= held.sets & (1 << set);
       }
     }
     if (groups.length === 0) return null;
-    moved ||=
-      without.size > 0 &&
-      this.read(SELECTION, 'moved', [without, motion.gatherStates], () => selectsOneOf(reading));
-    if (!moved) return null;
+    const loose =
+      without.size > 0
+        ? this.read(SELECTION, 'loose', [without, motion.gatherStates], () => selectedOf(reading))
+        : [];
+    if (sets === 0 && loose.length === 0) return null;
     const rows: GatherRows[] = [];
     const made: unknown[] = [];
     const read: GroupRows[] = [];
@@ -335,7 +361,10 @@ export class GatherSource {
     const none = countOf(groups.map(([, selected]) => selected)) <= rowsOf(atOnce);
     const gathered = rows.length > 0 && !none;
     return {
-      selection: { type, ids, tilts, few: null, gathered, without: atOnce },
+      selection: {
+        ...{ type, ids, tilts, few: null, gathered, none },
+        ...{ without: atOnce, movers: { sets, loose } },
+      },
       rows,
       made,
       none,
@@ -382,11 +411,16 @@ export class GatherSource {
     const without = this.read(SELECTION, 'without', [motion.gatherStates, list.without], () =>
       rowsWith(motion, list.without, framedBySelection),
     );
-    return { selection: { type, ids, tilts, few, gathered, without }, rows, made, none };
+    const loose = this.read(SELECTION, 'loose', [few, placed.setsGeneration], () =>
+      few.moved.filter((ref) => placed.motionOfRow(ref) === 0),
+    );
+    const movers = { sets: setsOf(few.bySet), loose };
+    const selection = { type, ids, tilts, few, gathered, none, without, movers };
+    return { selection, rows, made, none };
   }
 
   /** The rows of a set framed in a color a sketch moves (null for none) */
-  private setOf(reading: Reading, moving: MovingSet): GatheredList | null {
+  private setOf(reading: Reading, moving: MovingSet): GatheredSetRows | null {
     const { placed, without, drawn } = reading;
     const { set, changes, bySet } = moving;
     const holder = holderOf(set);
@@ -413,7 +447,7 @@ export class GatherSource {
     const atOnce = this.read(holder, 'without', [motion.gatherStates, list.without], () =>
       rowsWith(motion, list.without, (byte) => (byte & ROW_STATE_HIDDEN) === 0),
     );
-    return { ...list, without: atOnce };
+    return { ...list, without: atOnce, movers: { sets: setsOf(bySet), loose: listed } };
   }
 
   /**
@@ -551,7 +585,7 @@ function drawnRowsOf(
   }
   // A group whose state has no texture yet leaves its rows out: the line does not hold them all
   const gathered = rows.length > 0 && rows.length === parts.size;
-  return { rows, made, none: rows.length === 0, gathered, without };
+  return { rows, made, none: parts.size === 0, gathered, without };
 }
 
 /** The rows of groups whose byte is as asked (a group with none left out) */
@@ -585,15 +619,26 @@ function holdsAny(counts: ArrayLike<number>): boolean {
   return false;
 }
 
-/** Whether a row the box of a selection of many holds is moved by a sketch without a set */
-function selectsOneOf({ without, placed, drawn, motion }: Reading): boolean {
+/** The sets of motion (bit s for set s) some counts of rows by their sets hold rows of */
+function setsOf(counts: ArrayLike<number>): number {
+  let sets = 0;
+  for (let set = 1; set <= MOTION_SETS; set++) if (counts[set] > 0) sets |= 1 << set;
+  return sets;
+}
+
+/**
+ * A row the box of a selection of many holds that a sketch without a set moves, by its reference:
+ * the first found (none when there is none)
+ */
+function selectedOf({ without, placed, drawn, motion }: Reading): readonly number[] {
   for (const [group, rows] of without) {
     for (const row of rows) {
       if (!boxedBySelection(motion.byteOf(group, row))) continue;
-      if (drawn.drawsElsewhereRow(placed.refOf(group, row))) return true;
+      const ref = placed.refOf(group, row);
+      if (drawn.drawsElsewhereRow(ref)) return [ref];
     }
   }
-  return false;
+  return [];
 }
 
 /** A group of rows with a row selected, and the rows of it without an instance */

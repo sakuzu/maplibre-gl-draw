@@ -217,8 +217,9 @@ export function renderManySelectionUI(
   selectionUIRenderer.drawMany(framed, many.bbox, zoom, frames, moving);
   if (isLocked || !many.hasArea) return;
   const operation = dragState?.operation ?? null;
-  // The box of all of them leans only while a sketch of a set turns them, until it is written
-  const turned = !isLevelBox(many.bbox);
+  // The box of all of them leans only while a sketch of a set turns them, until it is written: as it
+  // is drawn, which the CPU reads some frames later
+  const turned = moving ? moving.box.after.length > 0 : !isLevelBox(many.bbox);
   drawMultiSelectionHandles(many.bbox, zoom, selectionHandlesRenderer, operation, turned, moving);
 }
 

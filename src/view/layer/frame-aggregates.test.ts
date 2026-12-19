@@ -251,8 +251,8 @@ describe('the frame is drawn from the CPU', () => {
       const without = drawnBy(instance);
       expect(given(without)).toBe(0);
       expect(without.listed).toEqual([]);
-      // The box the CPU moves stands in the frame: that of the document moved by 0.2 degrees
-      expect(without.sets[0]?.box[0]).toBeCloseTo((rest.sets[0]?.box[0] as number) + 0.2, 6);
+      // Nothing is read back then: the box from before the sketch stands in the frame
+      expect(without.sets[0]?.box).toEqual(rest.sets[0]?.box);
       held.mockRestore();
       move(instance, ids, by(0.3));
       expect(given(drawnBy(instance))).toBe(2);
@@ -338,7 +338,7 @@ describe('the features framed one at a time in a selection of many', () => {
       { gathers, gather: extents.gather, motions, few: () => null },
       framed,
       boxes,
-      null,
+      [],
       {
         featureOf,
         frameBoxes: (features) => {

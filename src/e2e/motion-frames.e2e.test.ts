@@ -54,18 +54,29 @@ import {
   AREA,
   type Box,
   boxOf,
+  capes,
   cornersOf,
+  country,
   diamond,
   documentOf,
   drawnPositions,
+  edgesApart,
   featureOf,
+  fillingZoom,
   frameMask,
+  islands,
   type Mask,
   movedBy,
+  nineParts,
   type Position,
+  partsOf,
+  pentagon,
   pixelsApart,
   pixelsWithout,
   type Quad,
+  randomOf,
+  roundRing,
+  squareRing,
 } from './motion-scenes.js';
 import { MAP_SETUPS, TERRAIN_EXAGGERATION } from './picture-scenes.js';
 
@@ -988,7 +999,7 @@ interface GatherScene {
   readonly ids: readonly string[];
   /** The sketches added one after the other, every one but the last being written */
   readonly sketches: ReadonlyArray<{
-    readonly target: readonly string[];
+    readonly target: { readonly layerIds: readonly string[] } | readonly string[];
     readonly operation: TransformOperation;
   }>;
   /** The features written with the operation of the last sketch while it is shown, being written */
@@ -1059,7 +1070,7 @@ describe('the extents of the aggregates of the rows moved', () => {
         sketches.forEach(({ target, operation }, i) => {
           draw.sketches.add({
             id: `move-${i}`,
-            edit: { kind: 'transform', target: [...target], operation },
+            edit: { kind: 'transform', target, operation },
             isBeingWritten: i < sketches.length - 1 || written.length > 0,
           } as SketchInput);
         });
@@ -1468,6 +1479,486 @@ describe('the extents of the aggregates of the rows moved', () => {
         near(selection?.areas, areas, zoom, `areas carried by ${to}`);
         near(selection?.all, unionOf(features.map((f) => drawnBox(f, [move]))), zoom);
       }
+    });
+  }
+
+  /** The target that holds the features of the scenes below */
+  const GRID_LAYER = { layerIds: ['grid'] };
+
+  /** A translation from a position to another */
+  const moveFrom = (from: Position, to: Position): TransformOperation => ({
+    kind: 'translate',
+    from,
+    to,
+  });
+
+  /** A resize about a center, by one factor or by one along the east and one along the north */
+  const resize = (center: Position, east: number, north = east, size = east) =>
+    ({
+      kind: 'scale',
+      center,
+      eastFactor: east,
+      northFactor: north,
+      sizeFactor: size,
+    }) as const satisfies TransformOperation;
+
+  /** A move from the middle of the box of some parts, some degrees north */
+  const north = (parts: readonly Position[][], degrees: number): TransformOperation => {
+    const [x0, y0, x1, y1] = boxOf(parts.flat());
+    const from: Position = [(x0 + x1) / 2, (y0 + y1) / 2];
+    return moveFrom(from, [from[0], from[1] + degrees]);
+  };
+
+  /** A corner of the box of some positions, by the numbers of its sides */
+  const cornerOf = (positions: readonly Position[], x: 0 | 2, y: 1 | 3): Position => {
+    const box = boxOf(positions);
+    return [box[x], box[y]];
+  };
+
+  /** The camera that shows a box about where it fills half of the 1,000 pixels it is measured in */
+  const cameraOf = ([west, south, east, north]: Box, zoom: number): Camera => ({
+    center: [(west + east) / 2, Math.max(-75, Math.min(75, (south + north) / 2))],
+    zoom: Math.max(0, zoom - 1),
+  });
+
+  /** Expects a box gathered within a pixel of the box written, at a zoom, edge by edge */
+  function written(box: Box | null | undefined, expected: Box, zoom: number, label: string): void {
+    expect(box, label).toBeTruthy();
+    const apart = edgesApart(box as Box, expected, zoom);
+    if (process.env.RECORD_EXTENTS) process.stdout.write(`${label}: ${apart.toFixed(4)} pixels\n`);
+    expect(apart, `${label} ${box} for ${expected}`).toBeLessThan(1);
+  }
+
+  /**
+   * Draws features moved by one sketch, all of them selected, and expects the box of them all, the
+   * box of the areas and the extents of each area within a pixel of the boxes written, at a zoom or
+   * where the box of them all fills 1,000 pixels
+   */
+  async function expectWritten(
+    features: readonly Feature[],
+    operation: TransformOperation,
+    at?: number,
+  ): Promise<void> {
+    const boxes = features.map((f) => drawnBox(f, [operation]));
+    const all = unionOf(boxes) as Box;
+    const zoom = at ?? fillingZoom(all);
+    const { aggregates, rows } = await gathered({
+      features,
+      camera: cameraOf(all, zoom),
+      ids: idsOf(features),
+      sketches: [{ target: GRID_LAYER, operation }],
+    });
+    written(aggregates.selection?.all, all, zoom, 'all');
+    // A line along a parallel has an area once a move bends it, as the write gives it one
+    const areas = boxes.filter(([west, south, east, north]) => west < east && south < north);
+    written(aggregates.selection?.areas, unionOf(areas) as Box, zoom, 'areas');
+    let worst = 0;
+    features.forEach((f, i) => {
+      if (f.type === 'Point') return;
+      const row = rows[f.id];
+      expect(row, `${f.id} has extents`).toBeTruthy();
+      worst = Math.max(worst, edgesApart(row as Box, boxes[i] as Box, zoom));
+    });
+    if (process.env.RECORD_EXTENTS) {
+      process.stdout.write(`${areas.length} rows: ${worst.toFixed(4)} pixels\n`);
+    }
+    expect(worst, 'the extents of the rows').toBeLessThan(1);
+  }
+
+  /** An area of the grid layer of one part or more */
+  const areaOf = (id: string, parts: readonly (readonly Position[])[]): Feature =>
+    featureOf(id, 'grid', partsOf(parts), AREA, 2);
+
+  /** 1,025 points of the grid layer about a center, so that many features are selected */
+  const crowdAt = ([x, y]: Position, reachX: number, reachY = reachX): Feature[] =>
+    Array.from({ length: 1_025 }, (_, i) => {
+      const at: Position = [
+        x + (((i % 33) - 16) / 16) * reachX,
+        y + ((Math.floor(i / 33) - 16) / 16) * reachY,
+      ];
+      return featureOf(`c${i}`, 'grid', { type: 'Point', coordinates: at }, { pointRadius: 1 }, 2);
+    });
+
+  const FAR_RESIZE = resize([0, 35], 1.5);
+  const NEAR_RESIZE = resize([139.5, 35.5], 2);
+  const russia = country([30, 42, 170, 78], 3_000, 3);
+  const blob = country([-40, 0, 75, 50], 3_000, 1);
+  const steep = country([30, 42, 170, 78], 3_000, 1);
+  const canada = country([-140, 42, -55, 75], 3_000, 1);
+  const mainland = country([-140, 42, -55, 75], 3_000, 2);
+  const arctic = [mainland, ...islands([-120, 68, -65, 82], 600, 3, 0.8)];
+  const archipelago = islands([95, -11, 141, 6], 1_000, 11, 0.5);
+  const usa = country([-125, 25, -66, 49], 3_000, 3);
+  const japan = country([129, 31, 146, 45], 3_000, 3);
+
+  /** One area moved: its parts, the operation, and the zoom it is measured at (that it fills) */
+  const ALONE: ReadonlyArray<
+    readonly [string, readonly Position[][], TransformOperation, number?]
+  > = [
+    ...[-1e-9, -0.001].flatMap(
+      (d) =>
+        [
+          [`top level but for ${d} degree, resized`, [pentagon([13, 43], 1.5, d)], FAR_RESIZE, 5],
+          [
+            `top level but for ${d} degree, small, resized`,
+            [pentagon([140.5, 36.2], 0.05, d)],
+            NEAR_RESIZE,
+            11,
+          ],
+        ] as const,
+    ),
+    ['ring moved from 78 to 82', [roundRing([0, 78], 2, 64)], moveFrom([0, 78], [0, 82]), 5],
+    ['square moved from 35 to 50', [squareRing([10, 35], 2, 16)], moveFrom([10, 35], [10, 50]), 7],
+    ['square moved from 60 to 70', [squareRing([10, 60], 1, 16)], moveFrom([10, 60], [10, 70]), 7],
+    ['round, resized by 1.5 far away', [roundRing([13, 43], 1.5, 4_096)], FAR_RESIZE],
+    ['round, resized by 2', [roundRing([140.5, 36.2], 0.15, 4_096)], NEAR_RESIZE],
+    [
+      'round, scaled along the east',
+      [roundRing([10, 50], 3, 4_096)],
+      resize([-20, 50], 1.3, 1, 1.2),
+    ],
+    ['round, moved from 78 to 82', [roundRing([0, 78], 2, 4_096)], moveFrom([0, 78], [0, 82])],
+    [
+      'country over 140 degrees moved a little',
+      [country([30, 42, 170, 78], 3_000, 1)],
+      moveFrom([100, 60], [100.01, 60]),
+    ],
+    [
+      'country up to 83.5 north moved a little',
+      [country([-73, 60, -12, 83.5], 3_000, 2)],
+      moveFrom([-40, 72], [-39.99, 72]),
+    ],
+    [
+      'country with three capes moved a little',
+      [capes([20, 65], 15, 4_000, 5)],
+      moveFrom([20, 65], [20.01, 65.01]),
+    ],
+    ['Russia resized about its south-east', [russia], resize(cornerOf(russia, 2, 1), 1.5)],
+    ['Russia resized about its south-west', [russia], resize(cornerOf(russia, 0, 1), 1.5)],
+    [
+      'Africa moved 39 degrees north',
+      [country([-18, -35, 52, 37], 3_000, 3)],
+      moveFrom([17, 1], [0.8, 40.1]),
+    ],
+    [
+      'China moved 24 degrees north',
+      [country([73, 18, 135, 54], 3_000, 3)],
+      moveFrom([104, 36], [102.8, 60]),
+    ],
+    ['115 by 50 degrees resized by 1.8', [blob], resize(cornerOf(blob, 2, 1), 1.8)],
+    ['nine parts moved 21 degrees south', nineParts(1, 0.5), moveFrom([0, 0], [-15, -21])],
+    ['nine parts moved 24 degrees north', nineParts(6, 0.5), moveFrom([0, 0], [10, 24])],
+    ['Canada with 600 islands halved', arctic, resize(cornerOf(mainland, 2, 1), 0.5)],
+    ['1,000 islands moved 40 degrees north', archipelago, north(archipelago, 40)],
+    ['the USA moved 25 degrees north', [usa], north([usa], 25)],
+    ['17 by 14 degrees moved 40 degrees north', [japan], north([japan], 40)],
+    ['Russia carried over a pole by 2.5', [steep], resize(cornerOf(steep, 0, 1), 2.5)],
+    ['Canada carried over a pole by 3', [canada], resize(cornerOf(canada, 0, 1), 3)],
+    ['Russia carried over a pole by 3', [steep], resize(cornerOf(steep, 2, 1), 3)],
+  ];
+  for (const [name, parts, operation, zoom] of ALONE) {
+    it(`of one area alone are the box written: ${name}`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      await expectWritten([areaOf('alone', parts)], operation, zoom);
+    });
+  }
+
+  it('of an area held past the antimeridian keep its longitudes', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    await expectWritten(
+      [areaOf('past', [squareRing([180, 10.5], 0.5, 1)])],
+      moveFrom([-100, 40], [-99.99, 40]),
+    );
+  });
+
+  /** Nine squares of 2 degrees, their corners `reach` degrees of longitude from 0 at most */
+  function nineSquares(reach: number): Feature[] {
+    const random = randomOf(1);
+    return Array.from({ length: 9 }, (_, i) => {
+      const x = -reach + random() * (reach * 2 - 2);
+      const y = -60 + random() * 118;
+      return areaOf(`far${i}`, [squareRing([x + 1, y + 1], 1, 1)]);
+    });
+  }
+
+  // The edge pass writes no extents of a row with a position more than 180 degrees of longitude from
+  // A, nor of a chunk wider than that: the box held of such a row, its corners and its center moved,
+  // stands in for them
+  for (const [name, features, operation] of [
+    [
+      'nine parts of one area, moved south',
+      [areaOf('parts', nineParts(1))],
+      moveFrom([0, 0], [-15, -21]),
+    ],
+    [
+      'an area in parts split at the antimeridian, from -180 to 180',
+      [
+        areaOf(
+          'split',
+          [
+            [-125, 25, -66, 49],
+            [-168, 54, -140, 71],
+            [172, 51, 180, 53],
+            [-180, 51, -170, 53],
+          ].map((box) => [...cornersOf(box as Box)]),
+        ),
+      ],
+      moveFrom([-100, 40], [-99.99, 40]),
+    ],
+    [
+      'nine squares and many points',
+      [...nineSquares(170), ...crowdAt([0, 0], 10)],
+      moveFrom([0, 0], [0, 30]),
+    ],
+  ] as const) {
+    it(`of shapes wider than half of the world hold their boxes moved: ${name}`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      const all = unionOf(features.map((f) => drawnBox(f, [operation]))) as Box;
+      const zoom = fillingZoom(all);
+      const { aggregates, rows } = await gathered({
+        features,
+        camera: cameraOf(all, zoom),
+        ids: idsOf(features),
+        sketches: [{ target: GRID_LAYER, operation }],
+      });
+      const areas = features.filter((f) => f.type !== 'Point');
+      expect(areas.filter((f) => rows[f.id] === null).length).toBeGreaterThan(0);
+      const held = features.map((f) =>
+        f.type === 'Point' || rows[f.id] ? drawnBox(f, [operation]) : estimatedBox(f, [operation]),
+      );
+      written(aggregates.selection?.all, unionOf(held) as Box, zoom, 'all');
+    });
+  }
+
+  /** A diamond, a triangle and a ring along the sides, and points in the middle */
+  function alongTheSides([x, y]: Position, half: number): Feature[] {
+    const tx = x + 3 * half;
+    const ring = roundRing([0, 0], half, 64).map(
+      ([east, up]): Position => [x + 1.5 * half + east, y + 2.5 * half + up],
+    );
+    return [
+      featureOf('diamond', 'grid', diamond([x, y], half), AREA, 2),
+      areaOf('triangle', [
+        [
+          [tx - half, y - half],
+          [tx + half, y - half],
+          [tx, y + half],
+        ],
+      ]),
+      areaOf('ring', [ring]),
+      ...crowdAt([x, y], half * 0.2),
+    ];
+  }
+
+  /** The side of the scene of the move at zoom 1.5, in degrees: 28 pixels */
+  const UNIT = (28 * 360) / (512 * 2 ** 1.5);
+  const STRETCHED = resize([-20, 50], 1.3, 1, 1.2);
+
+  /** Many features moved: the shapes, the operation, and the zoom measured at (that they fill) */
+  const MANY: ReadonlyArray<readonly [string, readonly Feature[], TransformOperation, number?]> = [
+    [
+      'shapes along the sides moved at zoom 1.5',
+      alongTheSides([-3 * UNIT, 20], 2 * UNIT),
+      moveFrom([-3 * UNIT, 20 - 0.8 * UNIT], [-1.5 * UNIT, 20 + 0.2 * UNIT]),
+      1.5,
+    ],
+    [
+      'shapes of 3 degrees along the sides resized by 1.5',
+      alongTheSides([13, 43], 1.5),
+      FAR_RESIZE,
+      5,
+    ],
+    [
+      'shapes of 0.3 degree along the sides resized by 2',
+      alongTheSides([140.5, 36.2], 0.15),
+      NEAR_RESIZE,
+      8,
+    ],
+    [
+      'shapes of 6 degrees along the sides scaled along the east',
+      alongTheSides([10, 50], 3),
+      STRETCHED,
+      4,
+    ],
+    ...(
+      [
+        ['3 degrees resized about its corner', [13, 43], 1.5, resize([11.2, 41.5], 1.5), 7.5],
+        ['3 degrees resized about a center far away', [13, 43], 1.5, FAR_RESIZE, 5],
+        [
+          '0.3 degree resized about its corner',
+          [140.5, 36.2],
+          0.15,
+          resize([140.32, 36.05], 2),
+          10.5,
+        ],
+      ] as const
+    ).map(([name, [x, y], half, operation, zoom]) => {
+      // Two squares near the top, the east one 1e-6 degree higher, and a point at each end
+      const side = half * 0.1;
+      const squares = [
+        [x - half * 0.8, y + half - side],
+        [x + half * 0.7, y + half - side + 1e-6],
+      ].map(([w, s], i) =>
+        areaOf(`tie${i}`, [
+          squareRing([(w as number) + side / 2, (s as number) + side / 2], side / 2, 1),
+        ]),
+      );
+      const ends = [x - half * 1.2, x + half * 1.2].map((at, i) =>
+        featureOf(
+          `end${i}`,
+          'grid',
+          { type: 'Point', coordinates: [at, y] },
+          { pointRadius: 1 },
+          2,
+        ),
+      );
+      const features = [...squares, ...ends, ...crowdAt([x, y], half * 0.2)];
+      return [`two top rows 1e-6 degree apart, ${name}`, features, operation, zoom] as const;
+    }),
+    [
+      'a line along a parallel at the top moved 15 degrees north',
+      [
+        featureOf(
+          'line',
+          'grid',
+          {
+            type: 'LineString',
+            coordinates: Array.from({ length: 17 }, (_, i) => [8 + (4 * i) / 16, 37]),
+          },
+          { strokeColor: '#2050ff', strokeWidth: 1 },
+          2,
+        ),
+        areaOf('middle', [squareRing([10, 35], 0.1, 1)]),
+        ...[8, 12].map((x) =>
+          featureOf(
+            `low${x}`,
+            'grid',
+            { type: 'Point', coordinates: [x, 33] },
+            { pointRadius: 1 },
+            2,
+          ),
+        ),
+        ...crowdAt([10, 35], 0.2),
+      ],
+      moveFrom([10, 35], [10, 50]),
+      7,
+    ],
+    [
+      'a diamond the only area resized by 1.5',
+      [featureOf('only', 'grid', diamond([13, 43], 1.5), AREA, 2), ...crowdAt([13, 43], 0.3)],
+      FAR_RESIZE,
+      5,
+    ],
+    [
+      'an area of the size of Russia and points in it resized by 1.5',
+      [areaOf('russia', [russia]), ...crowdAt([100, 60], 10, 5)],
+      resize(cornerOf(russia, 2, 1), 1.5),
+    ],
+    ...([[10, 24] as Position, [0, 30] as Position] as const).map(
+      (to) =>
+        [
+          `nine squares over half of the world moved to ${to}`,
+          [...nineSquares(85), ...crowdAt([0, 0], 10)],
+          moveFrom([0, 0], to),
+        ] as const,
+    ),
+  ];
+  for (const [name, features, operation, zoom] of MANY) {
+    it(`of many features are the box written: ${name}`, {
+      timeout: browserTimeout(180_000),
+    }, async () => {
+      await expectWritten(features, operation, zoom);
+    });
+  }
+
+  it('of many features turned over a scaling are the box the scaling writes', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const features = alongTheSides([10, 50], 3);
+    const turn: TransformOperation = {
+      kind: 'rotate',
+      center: [13, 50],
+      counterclockwiseDegrees: 10,
+    };
+    const scaled = unionOf(features.map((f) => drawnBox(f, [STRETCHED]))) as Box;
+    const { aggregates } = await gathered({
+      features,
+      camera: cameraOf(scaled, 4),
+      ids: idsOf(features),
+      sketches: [
+        { target: GRID_LAYER, operation: STRETCHED },
+        { target: GRID_LAYER, operation: turn },
+      ],
+    });
+    expect(aggregates.selection?.tilts[0]).toBeGreaterThan(0);
+    written(aggregates.selection?.all, scaled, 4, 'all up to the scaling');
+  });
+
+  it('of 200 countries scaled together are the boxes written', {
+    timeout: browserTimeout(300_000),
+  }, async () => {
+    const random = randomOf(1);
+    const areas = Array.from({ length: 200 }, (_, k) => {
+      const w = 10 + random() * 40;
+      const h = 5 + random() * 20;
+      const x = -85 + random() * (170 - w);
+      const y = -60 + random() * (120 - h);
+      return areaOf(`area${k}`, [country([x, y, x + w, y + h], 1_000, k + 1)]);
+    });
+    await expectWritten(areas, resize([0, 0], 1.17));
+  });
+
+  /** 60 countries over half of the world, with islands or not, and 2,000 squares about the middle */
+  function worldOf(seed: number, withIslands: boolean): Feature[] {
+    const random = randomOf(seed);
+    const large = Array.from({ length: 60 }, (_, k) => {
+      const w = 8 + random() * 30;
+      const h = 5 + random() * 20;
+      const x = -85 + random() * (170 - w);
+      const y = -55 + random() * (110 - h);
+      const box: Box = [x, y, x + w, y + h];
+      const around: Box = [x, y + h * 0.6, x + w, y + h * 1.1];
+      const beside = withIslands ? islands(around, 100, k + 7, Math.min(w, h) / 60) : [];
+      return areaOf(`large${k}`, [country(box, 1_000, k + 1), ...beside]);
+    });
+    const small = Array.from({ length: 2_000 }, (_, k) => {
+      const x = -60 + random() * 120;
+      const y = -30 + random() * 60;
+      return areaOf(`small${k}`, [squareRing([x + 0.05, y + 0.05], 0.05, 1)]);
+    });
+    return [...large, ...small];
+  }
+
+  for (const [label, seed, withIslands, moves] of [
+    [
+      '60 countries',
+      3,
+      false,
+      [
+        [0, 5],
+        [0, 10],
+        [0, -5],
+        [20, 0],
+      ],
+    ],
+    [
+      '60 countries with 100 islands each',
+      5,
+      true,
+      [
+        [20, 0],
+        [12, 2.4],
+      ],
+    ],
+  ] as const) {
+    it(`of many features with ${label} over half of the world are the boxes written`, {
+      timeout: browserTimeout(300_000),
+    }, async () => {
+      const features = worldOf(seed, withIslands);
+      for (const to of moves) await expectWritten(features, moveFrom([0, 0], [...to]));
     });
   }
 });

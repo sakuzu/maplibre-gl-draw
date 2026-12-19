@@ -15,15 +15,12 @@
  * them, and the row groups that hold them.
  *
  * Read from the rows as placed (`PlacedRows`), the rows of a set of motion are read with the boxes
- * the document holds, apart from the other rows: the boxes are those of the other rows widened by
- * the corners of the box of the rows of each set moved by the operation of the set
- * (`movedCorners`), moved again whenever an operation changes, without the rows read again. Under
- * operations that do not turn (moves and scalings alone), the box of the rows of a set that do not
- * keep their shape is widened instead by the vertices of their hull that can be extreme, moved
- * (`bulk-selection-hull.ts`): the hull of the corners of their boxes, built as the rows are read,
- * with the positions of the large rows at its vertices read, and a row as large as a country moved
- * by its simplified outline beside it. The rows of a locked feature take no set, so the box of a
- * selection with locked features is the box of the rows moved and that of the rows that stay.
+ * the document holds, apart from the other rows (`ManySelection.held`): a frame in which only the
+ * operations of the sketches change reads no row. Where these rows are drawn is not worked out
+ * here: while a set moves one of them, the frame is drawn from the extents of the shapes as drawn,
+ * which the GPU gathers, and the pointer is answered from those read back
+ * (`layer/read-aggregates.ts`). The rows of a locked feature take no set, so they are among the
+ * rows that stay.
  *
  * The select mode answers the pointer from the same reading, so that what can be grabbed is what is
  * drawn. It is read again only when the selection changes, when the rows of the Store change, when the
@@ -69,16 +66,13 @@
 
 import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
-import type { Feature, Group, Layer, Selection, TransformOperation } from '../../store/types.js';
+import type { Feature, Group, Layer, Selection } from '../../store/types.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
-import type { FrameShape } from '../sketch/convex-hull.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
-import { shapeOfRow } from '../sketch/simplified-outline.js';
 import { placedOf } from './bulk-frames-motion.js';
 import { NO_BOX, newExtent, ReadBoxes, type SetExtents, widen } from './bulk-selection-held.js';
-import { HullRows, type SetHulls } from './bulk-selection-hull.js';
-import { boxOfExtent, type MovingRows, movedSelection } from './bulk-selection-moved.js';
+import { boxOfExtent, heldSelection } from './bulk-selection-moved.js';
 import { getSelectedFeatureIdSet, type SelectionDocument } from './helper.js';
 import type { BoundingBoxCoords, SelectionExtensionRegistry } from './selection-ui/index.js';
 import { computeBoundingBox, hasZeroArea } from './selection-ui/index.js';
@@ -113,28 +107,35 @@ export interface ManySelection {
   /** The row groups (and the parts of the deltas) that hold a row selected */
   readonly groups: ReadonlySet<RowGroup>;
   /**
-   * The simplified outlines the sketches move, each to the one it is simplified again to (none
-   * before a move): those the box is moved from (of the corners of the small rows of a set, of each
-   * large row, of a large only area) and those of the features framed one at a time beside it
-   * (`ManySelectionRows.besides`), fitted together for each sketch to one tolerance within the
-   * positions it moves at most (`MOST_OUTLINE_POSITIONS`), for `FrameBoxesReader.frameBoxes`
+   * The boxes of its rows by what moves them, read from the rows as placed (none without them): the
+   * two boxes above hold the rows of a set of motion where the document holds them
    */
-  readonly fitted?: ReadonlyMap<FrameShape, FrameShape>;
+  readonly held?: HeldSides;
 }
 
-/** Whether two lists of the outlines beside the box, by sketch, hold the same outlines */
-function sameBesides(
-  a: ReadonlyMap<TransformOperation, readonly FrameShape[]> | undefined,
-  b: ReadonlyMap<TransformOperation, readonly FrameShape[]> | undefined,
-): boolean {
-  if ((a?.size ?? 0) !== (b?.size ?? 0)) return false;
-  if (!a || !b) return true;
-  for (const [operation, shapes] of a) {
-    const other = b.get(operation);
-    if (other?.length !== shapes.length) return false;
-    for (let i = 0; i < shapes.length; i++) if (other[i] !== shapes[i]) return false;
-  }
-  return true;
+/**
+ * The box of rows one set of motion moves where the document holds them, or of the rows of no set
+ * where they are drawn
+ *
+ * @internal
+ */
+export interface SetSides {
+  /** The set (0: none) */
+  readonly set: number;
+  /** Whether they keep their shape (a scaling moves them by `sizeFactor`) */
+  readonly keeps: boolean;
+  /** `[west, south, east, north]` in degrees */
+  readonly sides: readonly [number, number, number, number];
+}
+
+/**
+ * The boxes of the rows of a selection by what moves them, and of those of them with an area
+ *
+ * @internal
+ */
+export interface HeldSides {
+  readonly all: readonly SetSides[];
+  readonly areas: readonly SetSides[];
 }
 
 /**
@@ -164,11 +165,6 @@ export interface ManySelectionRows {
   readonly framing?: string;
   /** The registrations of the selection UI (the boxes of the custom types) */
   readonly extensions: SelectionExtensionRegistry;
-  /**
-   * The simplified outlines of the features framed one at a time, by the top operation of the
-   * sketch that moves them (`FrameBoxesReader.frameOutlines`): fitted with those of the box
-   */
-  readonly besides?: ReadonlyMap<TransformOperation, readonly FrameShape[]>;
 }
 
 /** What a reading was made from, to tell whether it is still the reading of the frame */
@@ -217,13 +213,8 @@ export class SelectedRows {
   #read: SelectionRead | null = null;
   /** Whether a row is selected, for the selection of features or groups of its IDs */
   #member: { ids: unknown; reader: DrawnRows; has: RowMember } | null = null;
-  /** The reading moved by the operations of the sets it was moved for last */
-  #moved: {
-    operations: Array<TransformOperation | null>;
-    unders: Array<readonly TransformOperation[] | undefined>;
-    besides: ReadonlyMap<TransformOperation, readonly FrameShape[]> | undefined;
-    value: ManySelection;
-  } | null = null;
+  /** The reading held with its boxes as the rows it follows are (null until it is asked again) */
+  #held: ManySelection | null = null;
   /**
    * The rows told written by the rows as placed since the reading held followed them (their
    * references, up to `toldKept`: more read the selection again)
@@ -289,7 +280,7 @@ export class SelectedRows {
         (group, gone) => this.#tellGroup(group, gone, rows.reader),
       );
       this.#read = kept;
-      this.#moved = null;
+      this.#held = null;
     }
     if (kept?.key.held && !this.#follow(kept, store, selection, rows)) kept = null;
     if (!kept) {
@@ -300,29 +291,12 @@ export class SelectedRows {
       kept = readSelectedRows(store, selection, rows);
       this.readings++;
       this.#read = kept;
-      this.#moved = null;
+      this.#held = null;
     }
-    const { moving, follows } = kept;
-    const placed = placedOf(rows.reader);
-    if (!moving || !follows || !placed) return kept.value;
-    const operations: Array<TransformOperation | null> = [];
-    const unders: Array<readonly TransformOperation[] | undefined> = [];
-    for (let set = 0; set <= MOTION_SETS; set++) {
-      const motion = set !== 0 && follows.boxes.of(set) ? placed.setMotionOf(set) : null;
-      operations.push(motion?.operation ?? null);
-      unders.push(motion?.under);
-    }
-    const moved = this.#moved;
-    if (
-      moved?.operations.every((operation, set) => operation === operations[set]) &&
-      moved.unders.every((under, set) => under === unders[set]) &&
-      sameBesides(moved.besides, rows.besides)
-    ) {
-      return moved.value;
-    }
-    const value = movedSelection(kept, moving, follows.boxes, operations, unders, rows.besides);
-    this.#moved = { operations, unders, besides: rows.besides, value };
-    return value;
+    const { follows } = kept;
+    if (!follows) return kept.value;
+    this.#held ??= heldSelection(kept.value, kept.areaCount, follows.boxes);
+    return this.#held;
   }
 
   /**
@@ -343,9 +317,9 @@ export class SelectedRows {
     selection: Selection,
     rows: ManySelectionRows,
   ): boolean {
-    const { follows, moving } = kept;
+    const { follows } = kept;
     const placed = placedOf(rows.reader);
-    if (!follows || !moving || !placed) return true;
+    if (!follows || !placed) return true;
     const { composed } = placed.shifts;
     if (follows.composed < composed.from) return false;
     for (let i = follows.composed - composed.from; i < composed.entries.length; i++) {
@@ -398,7 +372,7 @@ export class SelectedRows {
       )
         continue;
       // The boxes of the areas made of the only area, or of a row that has one no longer (or now)
-      if (ref === moving.firstAreaRef && moving.areaCount <= 1) return false;
+      if (ref === kept.firstAreaRef && kept.areaCount <= 1) return false;
       if ((area ?? false) !== boxes.areaOf(ref)) return false;
       boxes.remove(ref);
       if (area === null) continue;
@@ -406,7 +380,7 @@ export class SelectedRows {
       if (now === 0 && cls !== 0) follows.movable++;
     }
     told.refs.length = 0;
-    this.#moved = null;
+    this.#held = null;
     return true;
   }
 
@@ -444,7 +418,7 @@ export class SelectedRows {
       // The rows told written by other rows as placed: the reading follows those no more
       this.#told.stop();
       this.#read = null;
-      this.#moved = null;
+      this.#held = null;
     }
     this.#told = null;
     if (!placed) return;
@@ -500,7 +474,7 @@ export class SelectedRows {
   release(): void {
     this.#member = null;
     this.#read = null;
-    this.#moved = null;
+    this.#held = null;
     this.#told?.stop();
     this.#told = null;
   }
@@ -539,7 +513,6 @@ function readSelectedRows(
   const placed = placedOf(reader);
   /** The boxes of the rows of each set of motion, as the document holds them */
   const sets: Array<SetExtents | null> = new Array(MOTION_SETS + 1).fill(null);
-  let firstAreaSet = 0;
   let firstAreaRef = -1;
   const documentRows = { ...rows, featureOf: rows.documentFeatureOf ?? rows.featureOf };
   const layers = new Map<string, Layer | undefined>();
@@ -579,10 +552,6 @@ function readSelectedRows(
    * rows of a lock alone stay where they are whatever the sketches do)
    */
   const boxes = placed ? new ReadBoxes() : null;
-  /** The rows of each set of motion, but those that keep their shape, of which its hull is built */
-  const hullRows: Array<HullRows | null> = new Array(MOTION_SETS + 1).fill(null);
-  /** Whether the box of the first feature with an area is that of its positions */
-  let firstAreaPositions = false;
   /** Whether a row selected has no place yet, or a layer selected has no rows */
   let unplaced = false;
   let movable = 0;
@@ -613,27 +582,13 @@ function readSelectedRows(
       // Whether a row of a set keeps its shape: a scaling moves it by `sizeFactor`
       const keeps = motion !== 0 && placed !== null && placed.keepsShapeOf(group, row);
       boxes.add(ref, motion, box[0], box[1], box[2], box[3], area, keeps);
-      // Whether its box is that of its positions (else the corners of its box are taken)
-      const positions = bbox === null && type !== 'Circle';
-      if (motion !== 0 && !keeps) {
-        // The rows of the set, of which its hull is built
-        const taken = hullRows[motion] ?? new HullRows();
-        hullRows[motion] = taken;
-        taken.add(ref, box[0], box[1], box[2], box[3], positions, area);
-      }
       if (motion === 0 && !(anySet && rowLocked(group, row, layerId))) movable++;
-      if (area && areaCount === 0) {
-        firstAreaRef = ref;
-        firstAreaPositions = positions && !keeps;
-      }
+      if (area && areaCount === 0) firstAreaRef = ref;
     } else boxes?.addEmpty(reader.refOf(group, row));
     if (bbox) {
       widen(into.all, box[0], box[1], box[2], box[3]);
       if (area) widen(into.areas, box[0], box[1], box[2], box[3]);
-      if (area && areaCount++ === 0) {
-        firstArea = bbox;
-        firstAreaSet = motion;
-      }
+      if (area && areaCount++ === 0) firstArea = bbox;
       return;
     }
     if (!read.row) return;
@@ -641,7 +596,6 @@ function readSelectedRows(
     if (box[0] === box[2] && box[1] === box[3]) return;
     widen(into.areas, box[0], box[1], box[2], box[3]);
     if (areaCount++ > 0) return;
-    firstAreaSet = motion;
     firstArea = boxOfExtent({ minX: box[0], minY: box[1], maxX: box[2], maxY: box[3] });
     // The box of a Circle is around its position
     if (type === 'Circle' && reader.boxOf(group, row, box)) {
@@ -699,23 +653,6 @@ function readSelectedRows(
   // no change of the document (`PlacedRows.documentChanges`), so such a reading is read again
   // whenever the rows change, as one without the rows as placed
   const holds = placed !== null && (sets.some((set) => set !== null) || !unplaced);
-  // The hull of the positions of a row, or their simplified outline for a large row, where the
-  // document holds it (as the rows as placed give a row of a set): the rows at the vertices of the
-  // hull of a set, the large rows, and the only area
-  const known = new Map<number, FrameShape | null>();
-  const documentHull = (ref: number): FrameShape | null => {
-    if (known.has(ref)) return known.get(ref) ?? null;
-    const place = reader.placeOf(ref);
-    const geometry = place ? reader.geometryOf(place.group, place.row) : undefined;
-    const shape = geometry ? shapeOfRow(geometry) : null;
-    known.set(ref, shape);
-    return shape;
-  };
-  const areaHull =
-    holds && areaCount === 1 && firstAreaSet !== 0 && firstAreaPositions
-      ? documentHull(firstAreaRef)
-      : null;
-  const moving = holds ? { firstAreaSet, firstAreaRef, areaCount, areaHull } : null;
   const held = holds
     ? {
         sets: sets.map((set, k) => (set ? placed.setKeyOf(k) : null)),
@@ -731,13 +668,6 @@ function readSelectedRows(
           movable,
         }
       : null;
-  // The hull of the rows of each set, built from the boxes read, with the positions of the rows
-  // at its vertices and of the large rows read
-  const hulls = hullRows.map((taken, set) => {
-    const of = boxes?.of(set);
-    if (!taken || !holds || !of) return null;
-    return taken.hulls(documentHull, of.extents().shaped, of.slots);
-  });
   // The boxes as the document holds them (as drawn when no row is of a set)
   for (const set of sets) {
     if (!set) continue;
@@ -745,9 +675,9 @@ function readSelectedRows(
     widen(areas, set.areas.minX, set.areas.minY, set.areas.maxX, set.areas.maxY);
   }
   return {
-    moving,
     follows,
-    hulls,
+    areaCount,
+    firstAreaRef,
     tables: groupsOfLayers(reader, layersRead),
     key: {
       type: selection.type,
@@ -781,15 +711,11 @@ interface SelectionRead {
   readonly tables: LayerGroups;
   /** The reading, with the rows of the sets of motion where the document holds them */
   readonly value: ManySelection;
-  /** The boxes of the rows that stay and of the rows of each set (null for no row of a set) */
-  readonly moving: MovingRows | null;
   /** What the reading follows of the sketches while it is held (null for no row of a set) */
   readonly follows: HeldRows | null;
-  /**
-   * The hull of the rows of each set of motion, of all of its rows and of those with an area, but
-   * those that keep their shape (null for a set of none)
-   */
-  readonly hulls: ReadonlyArray<SetHulls | null>;
+  /** The number of the rows read with an area, and the reference of the first (-1 for none) */
+  readonly areaCount: number;
+  readonly firstAreaRef: number;
 }
 
 /**

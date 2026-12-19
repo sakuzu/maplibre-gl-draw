@@ -1526,6 +1526,9 @@ export function createDrawingMapStub(gl: WebGL2RenderingContext) {
 // The readback of the tests
 // ============================================================================
 
+/** The property of the radius of a circle */
+const RADIUS_KEY = drawPropertyKey('radiusMeters');
+
 /** A box being widened, `[west, south, east, north]` in degrees */
 type WidenedBox = [number, number, number, number];
 
@@ -1605,9 +1608,18 @@ export class CountedReadback implements ExtentReadback {
     this.release();
   }
 
-  /** Works out the box of each line of a run */
+  /** Works out the values of a run, with none of it in the numbers of the Store (`countsOf`) */
   private work(frame: GatheredFrame): ReadExtents {
     this.worked++;
+    const counts = countsOf(this.store);
+    const before = { ...counts };
+    const read = this.boxesOf(frame);
+    Object.assign(counts, before);
+    return read;
+  }
+
+  /** Works out the box of each line of a run */
+  private boxesOf(frame: GatheredFrame): ReadExtents {
     const lines = new Map<number, WidenedBox>();
     const motion = this.engineOf().customLayer.getTableRenderer()?.motion.extents;
     const placed = motion?.placed;
@@ -1622,20 +1634,54 @@ export class CountedReadback implements ExtentReadback {
     for (const { line, tilts, rows } of placed ? frame.aggregates : []) {
       const selection = line === AGGREGATE_LINE.selection;
       for (const { group, data, count } of rows) {
+        const read: number[] = [];
         for (let i = 0; i < count; i++) {
-          const at = i * FLOATS_PER_ROW;
-          const row = data[at + 4];
-          const byte = motion?.byteOf(group, row) ?? 0;
-          if (selection ? !boxedBySelection(byte) : (byte & ROW_STATE_HIDDEN) !== 0) continue;
-          const read = this.rowOf(frame, placed as PlacedRows, group, row);
-          if (!read) continue;
-          widen(line, tilts[0], read);
-          // Bit 0 of the kind: a row of one position, without an area
-          if (selection && (data[at + 7] & 1) === 0) widen(AGGREGATE_LINE.areas, tilts[1], read);
+          const byte = motion?.byteOf(group, data[i * FLOATS_PER_ROW + 4]) ?? 0;
+          if (selection ? boxedBySelection(byte) : (byte & ROW_STATE_HIDDEN) === 0) read.push(i);
         }
+        const rowsRead = read.map((i) => data[i * FLOATS_PER_ROW + 4]);
+        const features = this.featuresOf(placed as PlacedRows, group, rowsRead);
+        read.forEach((i, k) => {
+          const feature = features[k];
+          if (!feature) return;
+          const row = this.rowOf(frame, placed as PlacedRows, group, rowsRead[k], feature);
+          widen(line, tilts[0], row);
+          // Bit 0 of the kind: a row of one position, without an area
+          const point = (data[i * FLOATS_PER_ROW + 7] & 1) !== 0;
+          if (selection && !point) widen(AGGREGATE_LINE.areas, tilts[1], row);
+        });
       }
     }
     return { frame, boxAt: (line) => lines.get(line) ?? null };
+  }
+
+  /**
+   * The features of rows of a group as the Store holds them (undefined for a row it does not), with
+   * the fields their boxes are made from, read in one reading: a run may hold every row of a layer
+   */
+  private featuresOf(
+    placed: PlacedRows,
+    group: RowGroup,
+    rows: readonly number[],
+  ): (Feature | undefined)[] {
+    const { tables } = this.store;
+    const refs = rows.map((row) => placed.refOf(group, row));
+    const ids = refs.map((ref) => tables.getRowId(ref));
+    const there = refs.flatMap((_, i) => (ids[i] === undefined ? [] : [i]));
+    const fields: FeatureRowField[] = [...FEATURE_FIELDS, `${PROPERTY_FIELD}${RADIUS_KEY}`];
+    const read = featuresOfValues(
+      tables.readValues(
+        Int32Array.from(there, (i) => refs[i]),
+        fields,
+      ),
+      there.map((i) => ids[i] as string),
+      (parent) => placeOfParent(this.store, parent),
+    );
+    const out: (Feature | undefined)[] = refs.map(() => undefined);
+    there.forEach((i, k) => {
+      out[i] = read[k];
+    });
+    return out;
   }
 
   /**
@@ -1648,10 +1694,9 @@ export class CountedReadback implements ExtentReadback {
     placed: PlacedRows,
     group: RowGroup,
     row: number,
-  ): { box: WidenedBox; set: number } | null {
-    const id = this.store.tables.getRowId(placed.refOf(group, row));
-    let feature = id === undefined ? undefined : readRowFeature(this.store, id);
-    if (!feature) return null;
+    held: Feature,
+  ): { box: WidenedBox; set: number } {
+    let feature = held;
     const set = placed.motionOf(group, row);
     let operations: readonly TransformOperation[] = [];
     if (set !== 0) {
@@ -1664,7 +1709,7 @@ export class CountedReadback implements ExtentReadback {
     const uniform = placed.keepsShapeOf(group, row);
     const positions = this.movedThrough(operations, positionsOf(feature.geometry), uniform);
     const box = noBox();
-    const radius = feature.properties[drawPropertyKey('radiusMeters')];
+    const radius = feature.properties[RADIUS_KEY];
     if (feature.type === 'Circle' && typeof radius === 'number') {
       const factor = operations.reduce(
         (product, each) => product * (each.kind === 'scale' ? each.sizeFactor : 1),

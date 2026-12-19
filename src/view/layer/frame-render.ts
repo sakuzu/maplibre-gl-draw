@@ -19,6 +19,7 @@ import type { DocumentAccess } from '../../store/document-access.js';
 import type { BoundingBox, Feature } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';
 import { type HighlightSets, highlightBoxStyle, highlightFrameStyle } from '../highlight-sets.js';
+import type { SidesBox } from '../motion-extents/aggregate-box.js';
 import type { FrameExtentSource } from '../motion-extents/extent-frames.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { FrameBoxes } from '../sketch/frame-boxes.js';
@@ -51,7 +52,7 @@ import {
   renderManySelectionUI,
   renderSelectionUI,
 } from '../ui/selection-ui-drawer.js';
-import type { SetBox, SetBoxes } from '../ui/set-boxes.js';
+import type { SetBoxes } from '../ui/set-boxes.js';
 import type { SetColors } from '../ui/set-colors.js';
 import { featureInRanges } from '../viewport.js';
 import type { DrapePlanner } from './drape-planner.js';
@@ -71,6 +72,7 @@ import {
   restoreSegmentGlState,
   resumeDrapeGlState,
 } from './gl-state.js';
+import { fewFrames, manySelectionNow, type ReadAggregates, setBoxNow } from './read-aggregates.js';
 import { renderLayers } from './render.js';
 import type { Renderers } from './renderers.js';
 import { drawnRowBox } from './table-partition.js';
@@ -103,7 +105,7 @@ export interface FrameRenderDeps {
    * a geometry (the selection draws no vertex handle of it then), and the boxes of the frames
    * of the features a `transform` sketch moves (the box of the document moved by the same move)
    */
-  drawn: Pick<DrawnShapes, 'over' | 'givesGeometry' | 'frameBoxes' | 'frameOutlines'>;
+  drawn: Pick<DrawnShapes, 'over' | 'givesGeometry' | 'frameBoxes'>;
   /** The sets of features framed in a color (none when omitted) */
   highlights?: HighlightSets;
   /** The boxes of those sets (none when omitted) */
@@ -112,6 +114,8 @@ export interface FrameRenderDeps {
   rowExtents?: FrameExtentSource | null;
   /** The aggregates of the rows moved as the GPU gathered them (the boxes of the CPU when omitted) */
   aggregates?: FrameAggregates | null;
+  /** What the boxes of those aggregates are read from on the CPU (none when omitted) */
+  readAggregates?: ReadAggregates | null;
 }
 
 /** Makes the renderers draw on one copy of the world */
@@ -320,12 +324,6 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   const sets = setFramesOf(deps, f, many);
   // The boxes of the sets, read once a frame and drawn on each copy over the frames
   const boxes = deps.setBoxes?.drawn() ?? [];
-  // The extents of the rows moved are written about the copy of the world nearest the box of the
-  // selection (of many features, from its rows; of a few, the box their frames are drawn around,
-  // which the selection UI reads in this frame too), else nearest these boxes
-  deps.rowExtents?.noteMovedSpan(
-    movedSpanOf(many?.selection.bbox ?? f.frameBoxes.wholeOf(f.selectedFeatures), boxes),
-  );
   // While a sketch moves rows of them, the boxes are drawn from the target of the aggregates, as the
   // GPU moves the rows, and so are the frames of the rows of a few features
   const reads = aggregateFeaturesOf(deps);
@@ -348,8 +346,26 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
       );
   const whole =
     many &&
-    manyMoving(deps.aggregates, many.framed, many.frames, many.selection.bbox, reads, segment);
+    manyMoving(
+      deps.aggregates,
+      many.framed,
+      many.frames,
+      many.selection.held?.all ?? [],
+      reads,
+      segment,
+    );
   const setsMoved = setsMoving(deps.aggregates, boxes, reads, segment);
+  // The boxes as the CPU reads them: those drawn where the GPU draws none, and what tells the copy of
+  // the world nearest the rows moved, which their extents are written about (the box of the
+  // selection, else those of the sets)
+  const readFrom = deps.readAggregates ?? null;
+  const manyNow = many && readFrom ? manySelectionNow(readFrom, many.selection) : many?.selection;
+  const frames =
+    few && readFrom ? fewFrames(readFrom, f.selectedFeatures, f.frameBoxes, few) : f.frameBoxes;
+  const setsNow = boxes.map((each) => ({ set: each.set, ...setBoxNow(readFrom, each) }));
+  deps.rowExtents?.noteMovedSpan(
+    movedSpanOf(manyNow ? manyNow.bbox : frames.wholeOf(f.selectedFeatures), setsNow),
+  );
   const boxStyle = boxes.length > 0 ? highlightBoxStyle(r.selectionUIRenderer.config) : null;
   let oneAtATime = sets?.oneAtATime.length ?? 0;
   const selectionLocked = !selectionDragOf(
@@ -414,7 +430,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
       const renderer = r.selectionUIRenderer;
       renderer.setTransform(createCoordinateTransform(map, deps.anchorProjector));
       renderer.setProjectionData(copy.projectionData);
-      for (const { set, box, corners } of boxes) {
+      for (const { set, box, corners } of setsNow) {
         renderer.drawSetBox(box, set.rgb, boxStyle, f.zoom, corners, setsMoved.get(set));
       }
     }
@@ -432,7 +448,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
         : many.framed;
       renderManySelectionUI(
         framed,
-        ranges && !whole ? selectedInView(deps, many, ranges[0]) : many.selection,
+        ranges && !whole ? selectedInView(deps, many, ranges[0]) : (manyNow ?? many.selection),
         f.zoom,
         copy.projectionData,
         selectionUIDeps,
@@ -456,7 +472,7 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
         store.getDragState(),
         store.getVertexSelection(),
         selectionLocked,
-        f.frameBoxes,
+        frames,
         few,
       );
     }
@@ -558,12 +574,12 @@ export function aggregateFeaturesOf(
 
 /**
  * The west and the east of the newest box around the rows moved a frame holds: the box of the
- * selection as estimated (of many features, moved by the sets; of a few, their frames moved by the
- * sketches), or else the boxes of the sets framed in a color (null for none)
+ * selection as it is read back (the one from before the sketch until values come), or else the boxes
+ * of the sets framed in a color (null for none)
  */
 function movedSpanOf(
   selection: BoundingBoxCoords | null,
-  boxes: readonly SetBox[],
+  boxes: readonly { readonly box: SidesBox }[],
 ): [number, number] | null {
   if (selection) {
     const { topLeft, topRight, bottomRight, bottomLeft } = selection;
@@ -623,13 +639,6 @@ export function readManySelection(
   const { rows, groups, classification, framing } = drawnGroups;
   const { store, selectionScope } = deps;
   const extensions = selectionScope.extensions;
-  // The outlines of the rows selected drawn one at a time, fitted with those of the box for each
-  // sketch (the images of the drape have none)
-  const one: Feature[] = [];
-  deps.tableRetained?.forEachDrawnAtOnce((feature, _group, _row, selected) => {
-    if (selected) one.push(feature);
-  });
-  const besides = deps.drawn.frameOutlines(one, extensions);
   // The selection of a group or a layer is read with the reads by position of the layer
   const selection = deps.renderers.bulkFramesRenderer.selection.read(store as SelectionDocument, {
     reader,
@@ -639,7 +648,6 @@ export function readManySelection(
     classification,
     framing,
     extensions,
-    besides,
   });
   return { selection, rows, groups };
 }
@@ -829,12 +837,7 @@ function manySelectionOf(
   for (const feature of [...f.pendingQuads.map((quad) => quad.feature), ...f.drapeFallbackQuads]) {
     if (selectedIn(chosen, feature)) framed.push(feature);
   }
-  // The outlines of the features of a sketch as fitted with those of the box of the selection
-  const frames = deps.drawn.frameBoxes(
-    framed,
-    deps.selectionScope.extensions,
-    read.selection.fitted,
-  );
+  const frames = deps.drawn.frameBoxes(framed, deps.selectionScope.extensions);
   return { ...read, framed, frames };
 }
 
