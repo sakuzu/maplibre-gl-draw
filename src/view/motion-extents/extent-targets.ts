@@ -30,10 +30,16 @@
  * A target of the extents of the rows of a row group holds the side s of the row r at the texel
  * (s × 128 + r mod 128, ⌊r / 128⌋): the lines of the texture of the state of the rows, with the
  * four sides side by side (`EXTENT_SIDE`).
+ *
+ * The target of the aggregates holds the side s of an aggregate at the texel (s, its line): the
+ * line 0 is the whole selection, the line 1 the features selected that have an area, and the line
+ * k + 1 the set framed in a color of the number k. It is written by the gathering pass
+ * (`extent-gather.ts`).
  */
 
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { type GpuLedger, giveStorage, textureBytes } from '../gpu-ledger.js';
+import { setDepthTestEnabled } from '../layer/depth-state.js';
 import { ROW_STATE_WIDTH } from '../renderers/row-state.js';
 
 /**
@@ -43,6 +49,46 @@ import { ROW_STATE_WIDTH } from '../renderers/row-state.js';
  * @internal
  */
 export const MOTION_EXTENTS_PART = 'motionExtents';
+
+/**
+ * The part of the ledger the target of the extents of the aggregates is recorded in (its size is
+ * fixed: it is always held while a sketch moves rows framed)
+ *
+ * @internal
+ */
+export const MOTION_AGGREGATES_PART = 'motionAggregates';
+
+/**
+ * The width of the target of the aggregates: its four sides
+ *
+ * @internal
+ */
+export const AGGREGATE_TARGET_WIDTH = 4;
+
+/**
+ * The lines of the target of the aggregates: two of the selection, and one for each number of a
+ * set framed in a color (1 to 255)
+ *
+ * @internal
+ */
+export const AGGREGATE_TARGET_LINES = 2 + 255;
+
+/**
+ * The lines of the aggregates of the selection: every feature selected, and those of them that have
+ * an area
+ *
+ * @internal
+ */
+export const AGGREGATE_LINE = { selection: 0, areas: 1 } as const;
+
+/**
+ * The line of the aggregate of the set framed in a color of a number (1 to 255)
+ *
+ * @internal
+ */
+export function aggregateLineOfSet(number: number): number {
+  return number + 1;
+}
 
 /**
  * The rows of a line of a target of the extents of the rows, for each side: the rows of a line of
@@ -251,27 +297,35 @@ export interface ExtentPassCounts {
 }
 
 /**
- * A target of the extents of the rows of a row group: a depth texture of `DEPTH_COMPONENT32F`, as
- * the depth attachment of its framebuffer
+ * A depth texture of `DEPTH_COMPONENT32F` extents are written into, as the depth attachment of its
+ * framebuffer
  *
  * @internal
  */
-export interface RowExtentTarget {
+export interface ExtentDepthTarget {
   readonly texture: WebGLTexture;
   readonly framebuffer: WebGLFramebuffer;
   readonly width: number;
   readonly height: number;
+}
+
+/**
+ * A target of the extents of the rows of a row group
+ *
+ * @internal
+ */
+export interface RowExtentTarget extends ExtentDepthTarget {
   /** The rows of the group it was made for */
   readonly rows: number;
 }
 
 /**
- * The lines a GPU lets a target of the extents of the rows have: the most lines, within the size
- * of a texture, of a viewport and of a render buffer (a target is drawn into); 0 when the width of
- * a target does not fit. A limit given as one number (as the counting GL of the tests gives every
- * parameter) is taken for both sides
+ * The lines a GPU lets a target of a width have: the most lines, within the size of a texture, of a
+ * viewport and of a render buffer (a target is drawn into); 0 when the width does not fit. A limit
+ * given as one number (as the counting GL of the tests gives every parameter) is taken for both
+ * sides
  */
-function linesAllowed(gl: WebGL2RenderingContext): number {
+function linesAllowed(gl: WebGL2RenderingContext, width: number): number {
   const side = (value: unknown, i: number): number => {
     const read =
       value !== null && typeof value === 'object' && 'length' in value
@@ -282,9 +336,123 @@ function linesAllowed(gl: WebGL2RenderingContext): number {
   const texture = side(gl.getParameter(gl.MAX_TEXTURE_SIZE), 0);
   const buffer = side(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), 0);
   const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as unknown;
-  const wide = Math.min(texture, buffer, side(viewport, 0));
-  if (wide < EXTENT_TARGET_WIDTH) return 0;
+  if (Math.min(texture, buffer, side(viewport, 0)) < width) return 0;
   return Math.min(EXTENT_MOST_LINES, texture, buffer, side(viewport, 1));
+}
+
+/**
+ * Makes a depth target, recorded in the ledger under a part (null when GL makes none). Its texture
+ * is bound to the active unit and its framebuffer left bound: it is made under the GL state taken by
+ * a pass (`GlStateBorrow`)
+ */
+function makeTarget(
+  gl: WebGL2RenderingContext,
+  ledger: GpuLedger,
+  part: string,
+  width: number,
+  height: number,
+): ExtentDepthTarget | null {
+  const texture = gl.createTexture();
+  if (!texture) return null;
+  ledger.record(texture, part, 'texture');
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  giveStorage(gl, ledger, texture, () =>
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT32F, width, height),
+  );
+  ledger.record(texture, part, 'texture', textureBytes(width, height, EXTENT_TEXEL_BYTES));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  const framebuffer = gl.createFramebuffer();
+  if (!framebuffer) {
+    ledger.release(texture);
+    gl.deleteTexture(texture);
+    return null;
+  }
+  ledger.record(framebuffer, part, 'framebuffer');
+  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
+  return { texture, framebuffer, width, height };
+}
+
+/** Deletes a depth target and takes it out of the ledger */
+function dropTarget(
+  gl: WebGL2RenderingContext,
+  ledger: GpuLedger,
+  target: ExtentDepthTarget,
+): void {
+  ledger.release(target.framebuffer);
+  gl.deleteFramebuffer(target.framebuffer);
+  ledger.release(target.texture);
+  gl.deleteTexture(target.texture);
+}
+
+/**
+ * Sets the GL state extents are written in (the state taken first, `GlStateBorrow`): the depth alone,
+ * the greater value kept, over the whole depth range (in a render, maplibre narrows the range for
+ * each of its layers), and a clear to 0
+ *
+ * @internal
+ */
+export function writeExtentsState(gl: WebGL2RenderingContext): void {
+  gl.colorMask(false, false, false, false);
+  gl.disable(gl.BLEND);
+  gl.disable(gl.SCISSOR_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.disable(gl.STENCIL_TEST);
+  setDepthTestEnabled(gl, true);
+  gl.depthFunc(gl.GREATER);
+  gl.depthMask(true);
+  gl.clearDepth(0);
+  gl.depthRange(0, 1);
+}
+
+/**
+ * The target of the extents of the aggregates, recorded in the ledger under `motionAggregates` while
+ * it is held: made when a sketch comes to move rows framed, and released when none does any more
+ *
+ * @internal
+ */
+export class AggregateTarget {
+  private target: ExtentDepthTarget | null = null;
+  /** Whether the GPU let none be made (not asked again until it is released) */
+  private refused = false;
+
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    private readonly ledger: GpuLedger,
+  ) {}
+
+  /** The target held (null: none) */
+  get held(): ExtentDepthTarget | null {
+    return this.target;
+  }
+
+  /** The target, made when it is not held (null when the GPU lets none be made; see `makeTarget`) */
+  ensure(): ExtentDepthTarget | null {
+    if (this.target || this.refused) return this.target;
+    const { gl, ledger } = this;
+    if (linesAllowed(gl, AGGREGATE_TARGET_WIDTH) >= AGGREGATE_TARGET_LINES) {
+      this.target = makeTarget(
+        gl,
+        ledger,
+        MOTION_AGGREGATES_PART,
+        AGGREGATE_TARGET_WIDTH,
+        AGGREGATE_TARGET_LINES,
+      );
+    }
+    this.refused = this.target === null;
+    return this.target;
+  }
+
+  /** Releases the target */
+  release(): void {
+    if (this.target) dropTarget(this.gl, this.ledger, this.target);
+    this.target = null;
+    this.refused = false;
+  }
 }
 
 /**
@@ -316,10 +484,14 @@ export class RowExtentTargets {
   targetOf(group: RowGroup, rows: number): RowExtentTarget | null {
     const held = this.held.get(group);
     if (held !== undefined && (held === null || held.rows === rows)) return held;
-    if (held) this.drop(held);
+    if (held) dropTarget(this.gl, this.ledger, held);
     const lines = Math.max(1, Math.ceil(rows / EXTENT_ROWS_PER_LINE));
-    if (this.allowed < 0) this.allowed = linesAllowed(this.gl);
-    const target = lines <= this.allowed ? this.make(lines, rows) : null;
+    if (this.allowed < 0) this.allowed = linesAllowed(this.gl, EXTENT_TARGET_WIDTH);
+    const made =
+      lines <= this.allowed
+        ? makeTarget(this.gl, this.ledger, MOTION_EXTENTS_PART, EXTENT_TARGET_WIDTH, lines)
+        : null;
+    const target = made && { ...made, rows };
     this.held.set(group, target);
     return target;
   }
@@ -343,55 +515,16 @@ export class RowExtentTargets {
   keepOnly(groups: ReadonlySet<RowGroup>): void {
     for (const [group, target] of this.held) {
       if (groups.has(group)) continue;
-      if (target) this.drop(target);
+      if (target) dropTarget(this.gl, this.ledger, target);
       this.held.delete(group);
     }
   }
 
   /** Releases every target */
   release(): void {
-    for (const target of this.held.values()) if (target) this.drop(target);
-    this.held.clear();
-  }
-
-  /** Makes a target of `lines` lines, recorded in the ledger (null when GL makes none) */
-  private make(lines: number, rows: number): RowExtentTarget | null {
-    const { gl, ledger } = this;
-    const texture = gl.createTexture();
-    if (!texture) return null;
-    ledger.record(texture, MOTION_EXTENTS_PART, 'texture');
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    giveStorage(gl, ledger, texture, () =>
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT32F, EXTENT_TARGET_WIDTH, lines),
-    );
-    ledger.record(
-      texture,
-      MOTION_EXTENTS_PART,
-      'texture',
-      textureBytes(EXTENT_TARGET_WIDTH, lines, EXTENT_TEXEL_BYTES),
-    );
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    const framebuffer = gl.createFramebuffer();
-    if (!framebuffer) {
-      ledger.release(texture);
-      gl.deleteTexture(texture);
-      return null;
+    for (const target of this.held.values()) {
+      if (target) dropTarget(this.gl, this.ledger, target);
     }
-    ledger.record(framebuffer, MOTION_EXTENTS_PART, 'framebuffer');
-    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
-    return { texture, framebuffer, width: EXTENT_TARGET_WIDTH, height: lines, rows };
-  }
-
-  /** Deletes a target and takes it out of the ledger */
-  private drop(target: RowExtentTarget): void {
-    this.ledger.release(target.framebuffer);
-    this.gl.deleteFramebuffer(target.framebuffer);
-    this.ledger.release(target.texture);
-    this.gl.deleteTexture(target.texture);
+    this.held.clear();
   }
 }

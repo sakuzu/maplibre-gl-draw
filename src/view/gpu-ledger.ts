@@ -25,8 +25,9 @@
  *
  * The bytes held outside the rows (what does not grow with the features) are held under a limit
  * (`limitBytes`), in two shares. The parts that are always held (the atlas of the elevations, the
- * shapes of the points drawn one by one, the quads and the grids of the images: without them the
- * features do not follow the ground, or are not drawn) each hold at most a ceiling of bytes of
+ * shapes of the points drawn one by one, the quads and the grids of the images, the extents of the
+ * boxes drawn while features move: without them the features do not follow the ground, or are not
+ * drawn) each hold at most a ceiling of bytes of
  * their own, what their build allocates at most. The sum of the ceilings is the floor of the
  * limit. What the limit leaves over the floor is the share of the parts that give way (the
  * textures of the images, the work of the drape): they ask first (`fits`), against what they hold
@@ -92,6 +93,14 @@ const IMAGE_QUADS_CEILING_BYTES =
   2 * (4 * 2 * 4) + IMAGE_GRID_MAX_VERTICES * 2 * 4 * 2 + QUAD_GRID_MAX_CELLS * 6 * 2;
 
 /**
+ * The most bytes the extents of the aggregates (the selection, and the sets framed in a color)
+ * hold while a sketch moves rows framed: a target of 4 sides x 257 aggregates (two of the
+ * selection and the 255 sets) of 4 bytes, the target of the same size it is packed into, and the
+ * buffer it is read back through
+ */
+const MOTION_AGGREGATES_CEILING_BYTES = 3 * 4 * 257 * 4;
+
+/**
  * The parts held outside the rows that are always held, with the most bytes each holds (its
  * ceiling): without them the features do not follow the ground, or are not drawn. A part does
  * not allocate past its ceiling, and the sum of the ceilings (the floor) is kept out of the share
@@ -103,6 +112,7 @@ export const HELD_PART_CEILINGS: ReadonlyMap<string, number> = new Map([
   ['demAtlas', DEM_ATLAS_CEILING_BYTES],
   ['pointShapes', POINT_SHAPES_CEILING_BYTES],
   ['imageQuads', IMAGE_QUADS_CEILING_BYTES],
+  ['motionAggregates', MOTION_AGGREGATES_CEILING_BYTES],
 ]);
 
 /**

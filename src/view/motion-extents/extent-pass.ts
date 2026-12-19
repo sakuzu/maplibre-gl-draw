@@ -57,7 +57,6 @@
 import type { BBox } from '../../geometry/types.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GpuLedger } from '../gpu-ledger.js';
-import { setDepthTestEnabled } from '../layer/depth-state.js';
 import { GlStateBorrow } from '../layer/gl-state.js';
 import {
   MOTION_DASHED_SHIFT,
@@ -98,6 +97,7 @@ import {
   MOTION_EXTENTS_PART,
   nearestCopyLongitude,
   RowExtentTargets,
+  writeExtentsState,
 } from './extent-targets.js';
 
 /** The texture units the pass binds a texture to */
@@ -758,18 +758,7 @@ export class RowExtents {
   private begin(passMotion: PassMotion): boolean {
     const gl = this.gl;
     if (!this.pass.ensure()) return false;
-    gl.colorMask(false, false, false, false);
-    gl.disable(gl.BLEND);
-    gl.disable(gl.SCISSOR_TEST);
-    gl.disable(gl.CULL_FACE);
-    gl.disable(gl.STENCIL_TEST);
-    setDepthTestEnabled(gl, true);
-    gl.depthFunc(gl.GREATER);
-    gl.depthMask(true);
-    gl.clearDepth(0);
-    // The depth written is the value mapped (6.5) only over the whole range: in a render, maplibre
-    // narrows the range for each of its layers
-    gl.depthRange(0, 1);
+    writeExtentsState(gl);
     gl.activeTexture(gl.TEXTURE0 + UNIT_COORDS);
     this.pass.begin(passMotion);
     return true;

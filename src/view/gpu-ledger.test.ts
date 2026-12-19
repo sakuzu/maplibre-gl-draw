@@ -113,8 +113,10 @@ describe('GpuLedger', () => {
       pointShapes: 2_000_000,
       // The four corners and their texture coordinates, and a grid of 128 x 128 cells
       imageQuads: 64 + 129 * 129 * 8 * 2 + 128 * 128 * 6 * 2,
+      // The target of 4 sides x 257 aggregates, the target it is packed into and its buffer
+      motionAggregates: 12_336,
     });
-    expect(GPU_FLOOR_BYTES).toBe(19_240_176);
+    expect(GPU_FLOOR_BYTES).toBe(19_252_512);
     const ledger = new GpuLedger();
     expect(ledger.floorBytes).toBe(GPU_FLOOR_BYTES);
     expect(ledger.ceilingOf('pointShapes')).toBe(2_000_000);
