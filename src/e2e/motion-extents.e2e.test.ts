@@ -1509,10 +1509,12 @@ describe('the extents of the rows moved across the antimeridian', () => {
     expect(Math.abs(origin - center[0])).toBeLessThan(0.01);
     expect(extents.passRuns.edge).toBe(before.passRuns.edge);
     expect(origins).toEqual(originsBefore);
-    // No diamond has extents, before or after; the pass drew nothing
+    // No diamond has extents, before or after; the pass drew nothing for the new origin. (While the
+    // rows arrive, a row group of the points alone may stand for some frames, whose chunk is not
+    // wide: it is drawn then)
     expect(withExtents(before)).toEqual([]);
     expect(withExtents(extents)).toEqual([]);
-    expect(extents.passDraws.edge).toBe(0);
+    expect(extents.passDraws.edge).toBe(before.passDraws.edge);
   });
 
   for (const west of [false, true]) {
