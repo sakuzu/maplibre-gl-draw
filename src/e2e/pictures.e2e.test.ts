@@ -966,13 +966,23 @@ async function pagePointOf(page: Page, lngLat: [number, number]): Promise<[numbe
 }
 
 /**
- * The drag scenes whose frames are compared apart from the features: the frames of many features
- * off the flat map are moved by the program of the frames during the drag and land a fraction of
- * a pixel from those of the features written. The drag is made again with the frames drawn with
- * nothing: the features are compared on its pictures, the frames by where their pixels lie
- * (`frameShifts`)
+ * The scenes of a drag and of a resize whose frames are compared apart from the features: off the
+ * flat map the frames are drawn by the program of the frames, from the extents on the GPU, while
+ * the features move, and land a fraction of a pixel from those of the features written, which the
+ * CPU draws. The gesture is made again with the frames drawn with nothing: the features are
+ * compared on its pictures, the frames by where their pixels lie (`expectFramesApart`)
  */
-const FRAMES_APART = new Set(['drag/globe/many', 'drag/drape/many']);
+const FRAMES_APART = new Set([
+  'drag/terrain/area',
+  'drag/terrain/many',
+  'drag/drape/area',
+  'drag/drape/many',
+  'drag/globe/area',
+  'drag/globe/many',
+  'transform/terrain/resize',
+  'transform/drape/resize',
+  'transform/globe/resize',
+]);
 
 /** The side of the squares of the drawing buffer the frames are compared in (px) */
 const FRAME_TILE = 32;
@@ -981,29 +991,16 @@ const FRAME_TILE = 32;
 const FRAME_TILE_WEIGHT = 20 * 1_020;
 
 /**
- * Draws the frame and the handles of the selection with nothing, and gives the style of the
- * selection to put back
+ * Draws the frames of the selection with an opacity: 0 to take the pictures of the features alone
+ * (the handles are drawn with nothing on every page of a drag, `openDragPage`). 1 puts the frames
+ * back as they were: the options give back the values given alone, and not that of a default
  */
-async function hideFrames(page: Page): Promise<unknown> {
-  return page.evaluate(() => {
+async function setFrameOpacity(page: Page, opacity: number): Promise<void> {
+  await page.evaluate((value) => {
     const { draw } = window as unknown as E2EWindow;
-    const style = draw.options.get().selectionStyle;
-    const color = '#ff2d55';
-    const none = { size: 10, fillColor: color, fillOpacity: 0, strokeColor: color } as const;
-    draw.options.update({
-      selectionStyle: {
-        ...style,
-        boundingBox: { stroke: { width: 2, color, opacity: 0, lineStyle: 'solid' }, margin: 10 },
-        resizeHandle: { point: { ...none, shape: 'square', strokeWidth: 0, strokeOpacity: 0 } },
-        rotateHandle: {
-          point: { ...none, shape: 'circle', strokeWidth: 0, strokeOpacity: 0 },
-          distance: 10,
-          connector: { width: 2, color, opacity: 0, lineStyle: 'solid' },
-        },
-      },
-    });
-    return style;
-  });
+    const stroke = { width: 2, color: '#ff2d55', opacity: value, lineStyle: 'solid' } as const;
+    draw.options.update({ selectionStyle: { boundingBox: { stroke, margin: 10 } } });
+  }, opacity);
 }
 
 /** The sums of the weights of the pixels, and of the weights times x and y, by square */
@@ -1081,6 +1078,51 @@ function drawnShifts(a: Picture, b: Picture): { x: number; y: number; squares: n
   );
 }
 
+/** The pictures of a gesture: the last one while the pointer is pressed, and the one written */
+interface GesturePictures {
+  readonly dragged: Picture;
+  readonly written: Picture;
+}
+
+/**
+ * Compares the pictures of a gesture of `FRAMES_APART` (`framed`): makes the gesture again with the
+ * frames drawn with nothing (`again`, from the document of the scene), and expects the features
+ * alone to lie where they are written, and the frames within a pixel of where they are once written
+ */
+async function expectFramesApart(
+  page: Page,
+  scene: { readonly name: string; readonly document: DrawDocument },
+  framed: GesturePictures,
+  again: () => Promise<GesturePictures>,
+): Promise<void> {
+  await setFrameOpacity(page, 0);
+  try {
+    await take(page, { document: scene.document, calls: [] });
+    const plain = await again();
+    if (OUT) {
+      await writePicture(OUT, `${scene.name}/plain-dragged`, plain.dragged);
+      await writePicture(OUT, `${scene.name}/plain-written`, plain.written);
+    }
+    if (scene.name === 'drag/drape/many') {
+      // The draped features differ by a fraction of a pixel between the drag and the write
+      // already before the sets of motion (c1d8eab9): 26 pixels where the small points
+      // overlap, up to 13 levels, the centroids of the squares at most 0.002 px apart
+      const features = drawnShifts(plain.dragged, plain.written);
+      expect(features.squares).toBeGreaterThan(10);
+      expect(features.x, JSON.stringify(features)).toBeLessThan(1);
+      expect(features.y, JSON.stringify(features)).toBeLessThan(1);
+    } else {
+      expect(unmatchedWithinOnePixel(plain.dragged, plain.written)).toBe(0);
+    }
+    const shifts = frameShifts(framed.dragged, plain.dragged, framed.written, plain.written);
+    expect(shifts.squares).toBeGreaterThan(10);
+    expect(shifts.x, JSON.stringify(shifts)).toBeLessThan(1);
+    expect(shifts.y, JSON.stringify(shifts)).toBeLessThan(1);
+  } finally {
+    await setFrameOpacity(page, 1);
+  }
+}
+
 for (const map of DRAG_MAPS) {
   describe(`the pictures of a drag of a feature on the ${map} map`, () => {
     let page: Page;
@@ -1146,41 +1188,10 @@ for (const map of DRAG_MAPS) {
         expect(after.geometry).not.toEqual(scene.document.features[0].geometry);
         // It moved while it was dragged, and stays where it was drawn once written
         expect(difference(dragged, still).pixels).toBeGreaterThan(0);
-        if (!FRAMES_APART.has(scene.name)) {
+        if (FRAMES_APART.has(scene.name)) {
+          await expectFramesApart(page, scene, { dragged, written }, dragOnce);
+        } else {
           expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
-          return;
-        }
-        // The same drag with the frames drawn with nothing: the features alone, and the frames
-        // within a pixel of where they are once written
-        const style = await hideFrames(page);
-        try {
-          await take(page, { document: scene.document, calls: [] });
-          const plain = await dragOnce();
-          if (OUT) {
-            await writePicture(OUT, `${scene.name}/plain-dragged`, plain.dragged);
-            await writePicture(OUT, `${scene.name}/plain-written`, plain.written);
-          }
-          if (scene.name === 'drag/drape/many') {
-            // The draped features differ by a fraction of a pixel between the drag and the write
-            // already before the sets of motion (c1d8eab9): 26 pixels where the small points
-            // overlap, up to 13 levels, the centroids of the squares at most 0.002 px apart
-            const features = drawnShifts(plain.dragged, plain.written);
-            expect(features.squares).toBeGreaterThan(10);
-            expect(features.x, JSON.stringify(features)).toBeLessThan(1);
-            expect(features.y, JSON.stringify(features)).toBeLessThan(1);
-          } else {
-            expect(unmatchedWithinOnePixel(plain.dragged, plain.written)).toBe(0);
-          }
-          const shifts = frameShifts(dragged, plain.dragged, written, plain.written);
-          expect(shifts.squares).toBeGreaterThan(10);
-          expect(shifts.x, JSON.stringify(shifts)).toBeLessThan(1);
-          expect(shifts.y, JSON.stringify(shifts)).toBeLessThan(1);
-        } finally {
-          await page.evaluate((before) => {
-            (window as unknown as E2EWindow).draw.options.update({
-              selectionStyle: before as never,
-            });
-          }, style);
         }
       });
     }
@@ -1501,57 +1512,48 @@ for (const map of DRAG_MAPS) {
         // corners turned, and once written the boxes of the features turned, which differ: the
         // frames of a rotation are drawn with nothing, and compared by the tests of the frames
         // (frame-pictures.e2e.test.ts). Those of a resize are level boxes, as the boxes written,
-        // and are compared
-        await page.evaluate(
-          (opacity) => {
-            const { draw } = window as unknown as E2EWindow;
-            draw.options.update({
-              selectionStyle: {
-                ...draw.options.get().selectionStyle,
-                boundingBox: {
-                  stroke: { width: 2, color: '#ff2d55', opacity, lineStyle: 'solid' },
-                  margin: 10,
-                },
-              },
-            });
-          },
-          scene.kind === 'rotate' ? 0 : 1,
-        );
+        // and are compared (off the flat map apart from the features, `FRAMES_APART`)
+        await setFrameOpacity(page, scene.kind === 'rotate' ? 0 : 1);
         await take(page, { document: scene.document, calls: [] });
-        await page.evaluate((selected) => {
-          const w = window as unknown as E2EWindow & { e2eChanges?: number };
-          w.draw.selection.set('feature', selected);
-          if (w.e2eChanges === undefined) {
-            w.draw.on('document.changed', () => {
-              w.e2eChanges = (w.e2eChanges ?? 0) + 1;
-            });
+        /** Selects, drags the handle and lets go: the pictures and the changes during and after */
+        const dragOnce = async () => {
+          await page.evaluate((selected) => {
+            const w = window as unknown as E2EWindow & { e2eChanges?: number };
+            w.draw.selection.set('feature', selected);
+            if (w.e2eChanges === undefined) {
+              w.draw.on('document.changed', () => {
+                w.e2eChanges = (w.e2eChanges ?? 0) + 1;
+              });
+            }
+            w.e2eChanges = 0;
+          }, scene.selected as string[]);
+          const still = await captureSettled(page);
+          const [x0, y0] = await handleOf(page, scene);
+          const [dx, dy] = scene.kind === 'rotate' ? [90, 50] : [40, -30];
+          await page.mouse.move(x0, y0);
+          await page.mouse.down();
+          for (let i = 1; i <= 8; i++) {
+            await page.mouse.move(x0 + (dx * i) / 8, y0 + (dy * i) / 8);
           }
-          w.e2eChanges = 0;
-        }, scene.selected as string[]);
-        const still = await captureSettled(page);
-        const [x0, y0] = await handleOf(page, scene);
-        const [dx, dy] = scene.kind === 'rotate' ? [90, 50] : [40, -30];
-        await page.mouse.move(x0, y0);
-        await page.mouse.down();
-        for (let i = 1; i <= 8; i++) {
-          await page.mouse.move(x0 + (dx * i) / 8, y0 + (dy * i) / 8);
-        }
-        const dragged = await capture(page);
-        const during = await page.evaluate(
-          () => (window as unknown as { e2eChanges: number }).e2eChanges,
-        );
-        await page.mouse.up();
-        await page.evaluate(() => (window as unknown as E2EWindow).draw.waitForWrites());
-        const written = await capture(page);
-        const after = await page.evaluate(() => {
-          const { draw } = window as unknown as E2EWindow;
-          return {
-            changes: (window as unknown as { e2eChanges: number }).e2eChanges,
-            sign: draw.features.get('sign')?.properties,
-            circle: draw.features.get('cir')?.properties,
-            image: draw.features.get('img')?.properties,
-          };
-        });
+          const dragged = await capture(page);
+          const during = await page.evaluate(
+            () => (window as unknown as { e2eChanges: number }).e2eChanges,
+          );
+          await page.mouse.up();
+          await page.evaluate(() => (window as unknown as E2EWindow).draw.waitForWrites());
+          const written = await capture(page);
+          const after = await page.evaluate(() => {
+            const { draw } = window as unknown as E2EWindow;
+            return {
+              changes: (window as unknown as { e2eChanges: number }).e2eChanges,
+              sign: draw.features.get('sign')?.properties,
+              circle: draw.features.get('cir')?.properties,
+              image: draw.features.get('img')?.properties,
+            };
+          });
+          return { still, dragged, written, during, after };
+        };
+        const { still, dragged, written, during, after } = await dragOnce();
         if (OUT) {
           await writePicture(OUT, `${scene.name}/dragged`, dragged);
           await writePicture(OUT, `${scene.name}/written`, written);
@@ -1574,7 +1576,11 @@ for (const map of DRAG_MAPS) {
         }
         // It moved while it was dragged, and stays where it was drawn once written
         expect(difference(dragged, still).pixels).toBeGreaterThan(0);
-        expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+        if (FRAMES_APART.has(scene.name)) {
+          await expectFramesApart(page, scene, { dragged, written }, dragOnce);
+        } else {
+          expect(unmatchedWithinOnePixel(dragged, written)).toBe(0);
+        }
       });
     }
 
