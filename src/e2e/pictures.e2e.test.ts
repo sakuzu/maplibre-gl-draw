@@ -1064,6 +1064,51 @@ function frameShifts(
   );
 }
 
+/** How far a pixel of the frames of one picture may lie from those of the other (px) */
+const FRAME_REACH = 3;
+
+/**
+ * The pixels of the frames of either picture with no pixel of the frames of the other within
+ * `FRAME_REACH` pixels: a frame, or a side of one, that one picture alone holds (`frameShifts`
+ * compares only the squares both hold). A pixel counts when the frames change it by a quarter of a
+ * full pixel, and one changed at all stands for it in the other picture
+ */
+function framesAlone(framedA: Picture, plainA: Picture, framedB: Picture, plainB: Picture): number {
+  const { width, height } = framedA;
+  const changeOf = (framed: Picture, plain: Picture) =>
+    Uint16Array.from({ length: width * height }, (_, at) => {
+      let change = 0;
+      for (let c = 0; c < 4; c++) {
+        change += Math.abs(framed.pixels[at * 4 + c] - plain.pixels[at * 4 + c]);
+      }
+      return change;
+    });
+  const a = changeOf(framedA, plainA);
+  const b = changeOf(framedB, plainB);
+  const near = (of: Uint16Array, x: number, y: number): boolean => {
+    for (let ny = Math.max(0, y - FRAME_REACH); ny <= Math.min(height - 1, y + FRAME_REACH); ny++) {
+      for (
+        let nx = Math.max(0, x - FRAME_REACH);
+        nx <= Math.min(width - 1, x + FRAME_REACH);
+        nx++
+      ) {
+        if (of[ny * width + nx] > 0) return true;
+      }
+    }
+    return false;
+  };
+  let alone = 0;
+  for (const [p, q] of [
+    [a, b],
+    [b, a],
+  ]) {
+    for (let at = 0; at < p.length; at++) {
+      if (p[at] >= 255 && !near(q, at % width, Math.floor(at / width))) alone++;
+    }
+  }
+  return alone;
+}
+
 /**
  * How far what is drawn in one picture lies from what is drawn in another, square by square, as
  * `frameShifts` compares the frames: the pixels weighted by how dark they are against white (the
@@ -1114,6 +1159,7 @@ async function expectFramesApart(
     } else {
       expect(unmatchedWithinOnePixel(plain.dragged, plain.written)).toBe(0);
     }
+    expect(framesAlone(framed.dragged, plain.dragged, framed.written, plain.written)).toBe(0);
     const shifts = frameShifts(framed.dragged, plain.dragged, framed.written, plain.written);
     expect(shifts.squares).toBeGreaterThan(10);
     expect(shifts.x, JSON.stringify(shifts)).toBeLessThan(1);
