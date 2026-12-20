@@ -158,14 +158,15 @@ export const EXTENT_LIMIT_DEGREES = 720;
 /**
  * The far mark: the value the four sides of a row are written as when a position of it is more
  * than `EXTENT_FAR_DEGREES` from A along the longitude (above every value mapped, f(720) being
- * about 0.991)
+ * about 0.991), unless the view holds far positions (`farPositionsHeld`)
  *
  * @internal
  */
 export const EXTENT_FAR_DEPTH = 1;
 
 /**
- * How far from A along the longitude a position is written as the far mark, in degrees
+ * How far from A along the longitude a position is written as the far mark, in degrees, unless the
+ * view holds far positions (`farPositionsHeld`)
  *
  * @internal
  */

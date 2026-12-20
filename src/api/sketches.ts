@@ -75,8 +75,10 @@ export interface VertexPlacement {
  *   frames are the same for 1,025 features selected or more as for a few. Some features are framed
  *   from the corners of the box the document holds them in instead, moved by the same move, which
  *   can give a frame, and a box of them all, some pixels wider or narrower than the shapes: those
- *   not on the screen yet; from about zoom 4 up, those wider than 180 degrees of longitude or
- *   farther than that from the others (as features on both sides of the antimeridian are); and,
+ *   not on the screen yet; zoomed in past the zooms that show the world (past zoom 4.9 at one
+ *   device pixel per CSS pixel, 3.9 at two, 3.3 at three), those wider than 180 degrees of
+ *   longitude or farther than that from the others (as features on both sides of the antimeridian
+ *   are), and those of a layer drawn together with features that far from them, moved or not; and,
  *   while a rotation follows a scaling that is not written yet, dashed lines, circles, and the
  *   features on a terrain or a globe. The features a small sketch of an extension turns (one that
  *   names 64 features or fewer with 512 positions or fewer, or one added while the five places the

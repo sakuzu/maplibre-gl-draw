@@ -36,11 +36,11 @@
  *   set or not moved
  *
  * A chunk is drawn when it holds a row of a set the pass writes, or a row of a sketch without a set
- * (`ExtentMotions.forEachChunk`), and is not a far chunk (`leftOut`): one whose origin is more than
- * 180 degrees from A along the longitude (`chunkFar`), the chunk holding its positions as float32
- * offsets from its origin, too coarse for its rows near A; or one whose range is more than 180
- * degrees wide (`chunkWide`), whichever copy A is on. At a zoom that shows the world the far chunks
- * are drawn, and no position is written as the far mark (`farPositionsHeld`).
+ * (`ExtentMotions.forEachChunk`). Zoomed in past the zooms that show the world (`farPositionsHeld`),
+ * a far chunk (`farChunk`) is left out: one whose origin is more than 180 degrees from A along the
+ * longitude (`chunkFar`), the chunk holding its positions as float32 offsets from its origin, too
+ * coarse for its rows near A; or one whose range is more than 180 degrees wide (`chunkWide`),
+ * whichever copy A is on. A position that far from A is written as the far mark there.
  *
  * The pass runs in a frame where something it reads changed since it ran (`RowExtents.run`): the
  * part before of the stack of a set the fast path moves, the rows of a set or the rows not drawn (the bytes of the state of the rows), a

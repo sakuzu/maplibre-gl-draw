@@ -1251,12 +1251,13 @@ shape. These are:
 
 - The rows whose chunk no frame has drawn yet (off the screen), and those of a
   chunk in the frame it is built in
-- Zoomed in past zoom 4.9 (3.9 at two device pixels per CSS pixel), the rows
-  with a position more than 180 degrees of longitude from A, and those of a
-  chunk wider than that: their extents would be held too coarsely for a pixel
-  there. A is put on the copy of the world nearest the rows moved, so these are
-  rows written on both sides of the antimeridian, and features as wide as half
-  of the world seen from near. At the zooms that show the world they have their
+- Zoomed in past zoom 4.9 (3.9 at two device pixels per CSS pixel, 3.3 at
+  three), the rows with a position more than 180 degrees of longitude from A,
+  and those of a chunk wider than that: their extents would be held too
+  coarsely for a pixel there. A is put on the copy of the world nearest the
+  rows moved, so these are rows written on both sides of the antimeridian,
+  features as wide as half of the world seen from near, and any row whose chunk
+  holds rows that far apart, moved or not. At the zooms that show the world they have their
   extents as any other (`farPositionsHeld`)
 - Under a rotation stacked over a scaling, the rows the CPU moves (dashed
   lines, Circles drawn again, and every row on a terrain or a globe): their
