@@ -918,7 +918,10 @@ export function fakeDocument(
         settle([id, ...others]);
         return add(made('Polygon', 'difference'));
       }),
-      split: vi.fn(() => [add(made('Polygon', 'part1')), add(made('Polygon', 'part2'))]),
+      split: vi.fn((id: string, lineId: string) => {
+        settle([id, lineId]);
+        return [add(made('Polygon', 'part1')), add(made('Polygon', 'part2'))];
+      }),
       buffer: vi.fn((ids: readonly string[]) => {
         settle(ids);
         return [add(made('Polygon', 'buffer'))];

@@ -7,7 +7,10 @@
 // selection of core holds the features the edit deleted until it ends. So an edit asks here what is
 // still selected and still there. That is not enough when the bulk edit has yet to delete a feature:
 // core writes what waits for the features it is given before it edits them, and then refuses them
-// all because one is gone. The edit is then run again without it, or left out when none is left.
+// all because one is gone. The edit is then run again without it.
+//
+// The edits are not wrapped in draw.transact: core would write what waits into that transaction, as
+// an operation of its own, and not as a part of the bulk edit it belongs to.
 
 import type { IdSet } from '@sakuzu/maplibre-gl-draw';
 import type { InspectorDraw } from './types.js';
@@ -32,7 +35,7 @@ function isNotFound(error: unknown): boolean {
  * Runs an edit on those of the features that are in the document, again without the ones core
  * finds deleted
  *
- * @param edit - The edit, given the IDs left in their order; none when all of them are deleted
+ * @param edit - The edit, one call of core outside of a transaction, given the IDs left in their order; none when all of them are deleted
  */
 export function editExisting<T>(
   draw: Pick<InspectorDraw, 'features'>,
@@ -44,8 +47,9 @@ export function editExisting<T>(
     try {
       return edit(left);
     } catch (error) {
+      if (!isNotFound(error)) throw error;
       const now = existingIds(draw, ids);
-      if (!isNotFound(error) || now.length >= left.length) throw error;
+      if (now.length >= left.length) throw error;
       left = now;
     }
   }

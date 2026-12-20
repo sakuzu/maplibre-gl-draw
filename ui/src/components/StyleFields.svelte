@@ -29,7 +29,7 @@
   // StyleFields: the fields of the style of features, and the sections the application added that
   // apply to them. The fields are those the features share, with the values they are drawn with; a
   // change is written into the style of every feature selected, and the reset removes the keys the
-  // features set themselves. Up to LIVE_LIMIT features are written in one transaction, and a color
+  // features set themselves. Up to LIVE_LIMIT features are written in one operation, and a color
   // at each step while it is dragged. More of them are written in parts (style-edits.ts), a color
   // when it is let go, and the fields show the values on their way. The fields have no title of
   // their own: they come first, under the Style tab or the head that already names them, in a

@@ -399,7 +399,8 @@ describe('the operations', () => {
       distanceMeters: 250,
       segments: 16,
     });
-    expect(fake.mocks.transact).toHaveBeenCalled();
+    // Core writes a bulk edit under way into a transaction of the caller, as a change of its own
+    expect(fake.mocks.transact).not.toHaveBeenCalled();
   });
 
   it('leave out a feature deleted since it was selected', () => {
@@ -427,18 +428,31 @@ describe('the operations', () => {
     const cut = drawOf();
     expect(runOperation(cut.draw, 'difference', abc)).toEqual(['difference']);
     expect(cut.features.difference).toHaveBeenLastCalledWith('a', ['c']);
+    const halved = fakeDocument({ features: [square('a'), line('l')] });
+    halved.doom('l');
+    const pair = createIdSet(['a', 'l']);
+    expect(runOperation(halved.asDraw as unknown as InspectorDraw, 'split', pair)).toBeNull();
     const around = drawOf();
     expect(runBuffer(around.draw, abc, 250)).toEqual(['buffer']);
     expect(around.features.buffer).toHaveBeenLastCalledWith(['a', 'c'], { distanceMeters: 250 });
     // After another error it is not
     const failing = drawOf();
     failing.features.union.mockImplementation(() => {
-      // Also when a feature went meanwhile
-      failing.features.getMany.mockReturnValueOnce([]);
       throw new Error('refused');
     });
     expect(() => runOperation(failing.draw, 'union', abc)).toThrow('refused');
     expect(failing.features.union).toHaveBeenCalledOnce();
+    expect(failing.features.getMany).toHaveBeenCalledOnce();
+  });
+
+  it('run nothing on fewer than two features', () => {
+    for (const op of ['union', 'intersection', 'difference'] as const) {
+      const fake = fakeDocument({ features: [square('a'), square('b')] });
+      fake.doom('b');
+      const draw = fake.asDraw as unknown as InspectorDraw;
+      expect(runOperation(draw, op, createIdSet(['a', 'b', 'gone']))).toBeNull();
+      expect(fake.mocks.features[op]).toHaveBeenCalledOnce();
+    }
   });
 
   it('subtract nothing from the others when the first one selected is deleted', () => {

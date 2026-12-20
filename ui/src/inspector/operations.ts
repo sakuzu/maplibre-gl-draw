@@ -101,7 +101,8 @@ function selectResults(draw: InspectorDraw, features: readonly Feature[] | null)
  * Runs union, intersection, difference or split on features, and selects what it made
  *
  * @param selected - The features, in the order of the selection (difference subtracts the others
- *   from the first, and is not run without it); one deleted since is left out
+ *   from the first, and is not run without it); one deleted since is left out, and nothing is run
+ *   on fewer than two
  * @returns The IDs of the features made (empty when the line did not cut the area), or null when
  *   core refused the operation (read-only, a lock), its result is empty or it was not run
  * @throws `DrawError` of core when the features do not suit the operation
@@ -112,31 +113,30 @@ export function runOperation(
   selected: IdSet,
 ): string[] | null {
   const [firstSelected] = selected.iterate();
-  const run = (ids: string[]) => {
+  const run = (ids: string[]): readonly Feature[] | null => {
+    if (ids.length < 2) return null;
     switch (op) {
-      case 'union': {
-        const made = draw.features.union(ids);
-        return selectResults(draw, made ? [made] : null);
-      }
-      case 'intersection': {
-        const made = draw.features.intersection(ids);
-        return selectResults(draw, made ? [made] : null);
-      }
+      case 'union':
+        return oneMade(draw.features.union(ids));
+      case 'intersection':
+        return oneMade(draw.features.intersection(ids));
       case 'difference': {
         const [first, ...rest] = ids;
         // Without the first one there is nothing to subtract the others from
-        if (first !== firstSelected) return null;
-        const made = draw.features.difference(first, rest);
-        return selectResults(draw, made ? [made] : null);
+        return first === firstSelected ? oneMade(draw.features.difference(first, rest)) : null;
       }
       case 'split': {
         const pair = splitPair(draw.features.getMany(ids).filter((f) => f !== undefined));
-        if (!pair) return null;
-        return selectResults(draw, draw.features.split(pair.area.id, pair.line.id));
+        return pair && draw.features.split(pair.area.id, pair.line.id);
       }
     }
   };
-  return editExisting(draw, selected, (ids) => draw.transact(() => run(ids)));
+  return selectResults(draw, editExisting(draw, selected, run));
+}
+
+/** The feature an operation made, as the features of one that makes several */
+function oneMade(feature: Feature | null): Feature[] | null {
+  return feature && [feature];
 }
 
 /**
@@ -155,7 +155,6 @@ export function runBuffer(
   segments?: number,
 ): string[] | null {
   const options = segments === undefined ? { distanceMeters } : { distanceMeters, segments };
-  return editExisting(draw, selected, (ids) =>
-    draw.transact(() => selectResults(draw, draw.features.buffer(ids, options))),
-  );
+  const made = editExisting(draw, selected, (ids) => draw.features.buffer(ids, options));
+  return selectResults(draw, made);
 }

@@ -117,7 +117,7 @@ describe('createInspector', () => {
     expect(fake.mocks.features.updateMany).toHaveBeenCalledWith([
       { id: 'a', patch: { style: { fillColor: '#E5484D' } } },
     ]);
-    expect(fake.mocks.transact).toHaveBeenCalled();
+    expect(fake.mocks.transact).not.toHaveBeenCalled();
     expect(fake.asDraw.features.get('a')?.style.fillColor).toBe('#E5484D');
   });
 
