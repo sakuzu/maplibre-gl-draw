@@ -12,6 +12,7 @@
     ownStyleKeys,
     resetPatch,
     type StyleKey,
+    sharedStyleKeys,
     styleFields,
     stylePatch,
   } from '../inspector/style.js';
@@ -92,9 +93,11 @@
     return displayValue(k, selected.now()?.summary.style[k]) === displayValue(k, value);
   }
 
+  // Every field, and not only those known to be set: a value still on its way to the features is
+  // removed too
   function reset() {
     const now = selected.now();
-    if (now) write(now.ids, resetPatch(ownStyleKeys(now.summary, edits.values())));
+    if (now) write(now.ids, resetPatch(sharedStyleKeys(now.summary.types)));
   }
 </script>
 

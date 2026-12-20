@@ -17,7 +17,7 @@
 // The features an operation makes become the selection.
 
 import type { Feature, FeatureType, FeatureTypeCount, IdSet } from '@sakuzu/maplibre-gl-draw';
-import { existingIds } from './selected.js';
+import { editExisting } from './selected.js';
 import type { InspectorDraw, Units } from './types.js';
 
 /** An operation on the features selected */
@@ -101,9 +101,9 @@ function selectResults(draw: InspectorDraw, features: readonly Feature[] | null)
  * Runs union, intersection, difference or split on features, and selects what it made
  *
  * @param selected - The features, in the order of the selection (difference subtracts the others
- *   from the first); one deleted since is left out
+ *   from the first, and is not run without it); one deleted since is left out
  * @returns The IDs of the features made (empty when the line did not cut the area), or null when
- *   core refused the operation (read-only, a lock) or its result is empty
+ *   core refused the operation (read-only, a lock), its result is empty or it was not run
  * @throws `DrawError` of core when the features do not suit the operation
  */
 export function runOperation(
@@ -111,8 +111,8 @@ export function runOperation(
   op: Exclude<OperationId, 'buffer'>,
   selected: IdSet,
 ): string[] | null {
-  const ids = existingIds(draw, selected);
-  return draw.transact(() => {
+  const [firstSelected] = selected.iterate();
+  const run = (ids: string[]) => {
     switch (op) {
       case 'union': {
         const made = draw.features.union(ids);
@@ -124,6 +124,8 @@ export function runOperation(
       }
       case 'difference': {
         const [first, ...rest] = ids;
+        // Without the first one there is nothing to subtract the others from
+        if (first !== firstSelected) return null;
         const made = draw.features.difference(first, rest);
         return selectResults(draw, made ? [made] : null);
       }
@@ -133,7 +135,8 @@ export function runOperation(
         return selectResults(draw, draw.features.split(pair.area.id, pair.line.id));
       }
     }
-  });
+  };
+  return editExisting(draw, selected, (ids) => draw.transact(() => run(ids)));
 }
 
 /**
@@ -151,7 +154,8 @@ export function runBuffer(
   distanceMeters: number,
   segments?: number,
 ): string[] | null {
-  const ids = existingIds(draw, selected);
   const options = segments === undefined ? { distanceMeters } : { distanceMeters, segments };
-  return draw.transact(() => selectResults(draw, draw.features.buffer(ids, options)));
+  return editExisting(draw, selected, (ids) =>
+    draw.transact(() => selectResults(draw, draw.features.buffer(ids, options))),
+  );
 }

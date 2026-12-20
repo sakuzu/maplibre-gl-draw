@@ -14,8 +14,8 @@
     InspectorSection,
     ReadValue,
   } from '@sakuzu/kata/svelte';
-  import type { Layer, StyleRule } from '@sakuzu/maplibre-gl-draw';
-  import { isStillSelected } from '../inspector/selected.js';
+  import type { Layer, LayerPatch, StyleRule } from '@sakuzu/maplibre-gl-draw';
+  import { editSelected } from '../inspector/selected.js';
   import type { InspectorDraw } from '../inspector/types.js';
   import type { Messages } from '../messages.js';
 
@@ -77,18 +77,21 @@
   };
   const rule = $derived(layer.styleRule);
 
+  function update(patch: LayerPatch) {
+    const { id } = layer;
+    editSelected(draw, 'layer', id, () => draw.layers.update(id, patch));
+  }
+
   function onchange(key: string, value: unknown) {
-    if (!isStillSelected(draw, 'layer', layer.id)) return;
     if (key === 'opacity' && typeof value === 'number') {
-      draw.layers.update(layer.id, { opacity: Math.min(1, Math.max(0, value / 100)) });
+      update({ opacity: Math.min(1, Math.max(0, value / 100)) });
     } else if (key === 'visible' || key === 'locked') {
-      draw.layers.update(layer.id, { [key]: value === true });
+      update({ [key]: value === true });
     }
   }
 
   function rename(name: string) {
-    if (name !== '' && isStillSelected(draw, 'layer', layer.id))
-      draw.layers.update(layer.id, { name });
+    if (name !== '') update({ name });
   }
 </script>
 

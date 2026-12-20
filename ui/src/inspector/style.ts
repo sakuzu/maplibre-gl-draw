@@ -23,7 +23,7 @@ import type {
   PointShape,
 } from '@sakuzu/maplibre-gl-draw';
 import type { Messages } from '../messages.js';
-import { existingIds } from './selected.js';
+import { editExisting } from './selected.js';
 import type { InspectorDraw, InspectorField } from './types.js';
 
 /** A key of the style that the inspector edits */
@@ -254,7 +254,9 @@ export function applyStyle(
   ids: IdSet,
   style: FeatureStyle,
 ): Feature[] | null {
-  const patches = existingIds(draw, ids).map((id) => ({ id, patch: { style } }));
-  if (patches.length === 0) return null;
-  return draw.transact(() => draw.features.updateMany(patches));
+  return editExisting(draw, ids, (left) => {
+    if (left.length === 0) return null;
+    const patches = left.map((id) => ({ id, patch: { style } }));
+    return draw.transact(() => draw.features.updateMany(patches));
+  });
 }

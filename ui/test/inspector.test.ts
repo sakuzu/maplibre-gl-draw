@@ -360,7 +360,7 @@ describe('createInspector', () => {
     // Deleted, and kept in the selection until the operation ends
     fake.selectItems('feature', ['a']);
     flushSync();
-    features.get.mockReturnValue(undefined);
+    features.get.mockReturnValueOnce(undefined);
     click(button(inspector.element, 'Lock'));
     expect(features.update).not.toHaveBeenCalled();
     expect(hidden.add).not.toHaveBeenCalled();
@@ -376,6 +376,47 @@ describe('createInspector', () => {
     }
     expect(groups.update).not.toHaveBeenCalled();
     expect(layers.update).not.toHaveBeenCalled();
+  });
+
+  it('leaves alone a feature that core deletes before it changes it', () => {
+    const fake = fakeDocument({ features: [park], selection: { type: 'feature', ids: ['a'] } });
+    const inspector = mountAlone(fake);
+    const errors: unknown[] = [];
+    const onerror = (event: ErrorEvent) => {
+      errors.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener('error', onerror);
+    // Another error is not hidden
+    fake.mocks.features.update.mockImplementationOnce(() => {
+      throw new Error('refused');
+    });
+    click(button(inspector.element, 'Lock'));
+    fake.doom('a');
+    click(button(inspector.element, 'Lock'));
+    window.removeEventListener('error', onerror);
+    expect(fake.mocks.features.update).toHaveBeenCalledTimes(2);
+    expect(errors).toEqual([new Error('refused')]);
+  });
+
+  it('takes off a value it does not know of, when it takes the style off', () => {
+    const own = makeFeature({ ...park, id: 'b', style: { strokeWidth: 4 } });
+    const fake = fakeDocument({
+      features: [park, own],
+      selection: { type: 'feature', ids: ['a', 'b'] },
+    });
+    const inspector = mountAlone(fake);
+    click(button(inspector.element, 'Reset the style'));
+    const [patches] = fake.mocks.features.updateMany.mock.lastCall ?? [];
+    expect(Object.keys(patches[0].patch.style)).toEqual([
+      'fillColor',
+      'fillOpacity',
+      'strokeColor',
+      'strokeWidth',
+      'strokeOpacity',
+      'lineStyle',
+    ]);
+    expect(Object.values(patches[0].patch.style).every((v) => v === undefined)).toBe(true);
   });
 
   it('groups the features of one layer only', () => {
