@@ -179,6 +179,8 @@ describe('a feature deleted and created again with its ID in one transaction', (
     ['cud', false],
     ['cdc', true],
     ['cudcu', true],
+    ['cdcd', false],
+    ['cudcud', false],
   ])('is no update of a feature the transaction made first (%s)', (order, there) => {
     const { draw, told, changes } = instance();
     draw.features.delete('a');

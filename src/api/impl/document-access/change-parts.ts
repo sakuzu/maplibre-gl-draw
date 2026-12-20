@@ -113,7 +113,7 @@ export function appendChange(target: StoreChange, change: StoreChange, folds: Fo
  * however many times: one there at the end is updated once, from what it was before the change to
  * what it is now, with the updates of it the change made; one that is not is deleted once, as it
  * was before its first deletion. Of a feature the change created first, the last creation is told,
- * with the updates after it; one that is not there at the end is left as it is
+ * with the updates after it, and its deletion when it is not there at the end
  */
 export function foldMadeAgain(features: NonNullable<StoreChange['features']>): void {
   const { created, deleted } = features;
@@ -136,15 +136,16 @@ export function foldMadeAgain(features: NonNullable<StoreChange['features']>): v
   if (remade.size === 0) return;
   for (const feature of deleted) remade.get(feature.id)?.deleted.push(feature);
   for (const update of features.updated ?? []) remade.get(update.id)?.updates.push(update);
-  for (const [id, of] of remade) if (createdFirst(of)) remade.delete(id);
+  // Created and deleted once: told so as it is
+  for (const [id, of] of remade) if (of.created.length === 1 && createdFirst(of)) remade.delete(id);
   if (remade.size === 0) return;
   const ids = new Set(remade.keys());
   const kept = (features.updated ?? []).filter((update) => !ids.has(update.id));
   const left: Feature[] = [];
-  /** The last creation of each feature that was not there before the change, and is now */
+  /** The last creation of each feature that was not there before the change */
   const last: Feature[] = [];
   for (const [id, of] of remade) {
-    if (of.created.length > of.deleted.length) {
+    if (of.created.length > of.deleted.length || createdFirst(of)) {
       let value = of.created[of.created.length - 1];
       last.push(value);
       for (const update of of.updates) {
@@ -152,6 +153,7 @@ export function foldMadeAgain(features: NonNullable<StoreChange['features']>): v
         kept.push(update);
         value = update.feature;
       }
+      if (of.created.length === of.deleted.length) left.push(value);
       continue;
     }
     const before = of.deleted[0];

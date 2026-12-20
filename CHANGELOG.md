@@ -128,8 +128,8 @@ features, groups, files and layers without writing it.
 - A feature deleted, created again with its ID and deleted once more in
   one `draw.transact` is told as deleted. Only `feature.updated` came, as
   if it was still there. One deleted and created twice is updated once.
-  One created, deleted and created again there is told as created; it was
-  told as deleted last.
+  One created, deleted and created again there is told as created, once;
+  it was told as deleted last.
 - Another instance of the same `Store` reads the values written to a
   feature while it was in another layer, when one `draw.transact` moves it
   there and back. It kept the values of before.
@@ -161,8 +161,9 @@ features, groups, files and layers without writing it.
   their group is deleted meanwhile, the copies made after go in no group;
   the edit rejected with an `Error` without a code.
 - `feature.updated` of a `restore` gives in `previous` the values of before
-  when no subscriber asks for the values before of its source. A feature
-  not read since it was made came with the new values there.
+  when no subscriber asks for the values before of its source, and
+  `feature.deleted` the layer of before. A feature not read since it was
+  made came with the new ones there.
 - A subscriber that asks for the values before is told a change of
   geometries one of whose features an earlier listener moved to another
   layer. It was told nothing, and an error was logged.

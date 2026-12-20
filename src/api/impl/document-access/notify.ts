@@ -869,7 +869,9 @@ export function createNotify(
      * Whether what the features were before a write is read before it: they are told one by one,
      * and the change of the Store does not carry the values before
      */
-    readsFeaturesBefore: (): boolean => askedNow === null && watch?.updatedFeatures() === true,
+    readsFeaturesBefore: (deletes: boolean): boolean =>
+      askedNow === null &&
+      (watch?.updatedFeatures() === true || (deletes && watch?.deletedFeatures() === true)),
     /** Sets who reads the changes in the words of the features */
     setWatch: (given: ChangeWatch | null): void => {
       watch = given;

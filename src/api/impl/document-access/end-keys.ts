@@ -105,16 +105,17 @@ export function createEndKeys(store: RowStore, order: OrderReads) {
    */
   const keyOfPlace = (container: string, place: CreatedPlace): string => {
     if ('key' in place) return place.key;
-    if ('keyOf' in place) {
-      const key = itemKeyOf(place.keyOf);
-      return key ?? tailKeyOf(container);
-    }
-    const itemId = place.inFrontOf;
+    if ('keyOf' in place) return itemKeyOf(place.keyOf) ?? tailKeyOf(container);
+    return keysInFrontOf(container, place.inFrontOf, 1)[0];
+  };
+
+  /** The keys of new items just in front of an item of a container, from the back to the front */
+  const keysInFrontOf = (container: string, itemId: string, count: number): string[] => {
     const key = containerOfItem(itemId) === container ? itemKeyOf(itemId) : undefined;
-    if (key === undefined) return tailKeyOf(container);
+    if (key === undefined) return keysBetween(endKeysOf(container).front, undefined, count);
     const at = positionOf(container, { id: itemId, key });
     const above = at < 0 ? undefined : placedOf(container, at + 1, at + 2)[0]?.key;
-    return keysBetween(key, above, 1)[0];
+    return keysBetween(key, above, count);
   };
 
   /** Forgets the keys of the ends of a layer and of its groups (and of the groups gone) */
@@ -138,6 +139,7 @@ export function createEndKeys(store: RowStore, order: OrderReads) {
     deletedAwayFromEnds,
     tailKeyOf,
     keyOfPlace,
+    keysInFrontOf,
     forgetLayer,
     /** Whether the keys of the ends of a container are kept */
     has: (container: string): boolean => endKeys.has(container),

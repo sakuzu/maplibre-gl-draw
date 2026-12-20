@@ -519,7 +519,8 @@ export interface ItemPosition {
 
 /**
  * Where a feature is created in its container (its group, or its layer when it is in no group):
- * just in front of an item of that container (a feature, or a group of the layer), at the key
+ * just in front of an item of that container (a feature, or a group of the layer; several in front
+ * of one item in the order they are given, from the back to the front), at the key
  * of the order an item has in its own container (the copies of the features of a group, made in
  * a new group in the order of their originals), or at a key of the order given (a document read,
  * whose order of items decides the keys)

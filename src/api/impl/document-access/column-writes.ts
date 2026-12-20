@@ -193,9 +193,10 @@ export function createColumnWrites(
     }
     const placesAlone =
       !write.geometry &&
+      !write.deleted &&
       [...write.fields.keys()].every((field) => field === 'parent' || field === 'orderKey');
     // Where the rows were is kept apart (see `markColumnPlace`)
-    if (!placesAlone && notify.readsFeaturesBefore()) {
+    if (!placesAlone && notify.readsFeaturesBefore(write.deleted !== undefined)) {
       const unread = write.rows.filter((ref) => {
         const id = tables.getRowId(ref) as string;
         return tables.getRowRef(id) === ref && !cache.known(id) && !storeEntry.isColumnRow(ref);

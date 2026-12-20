@@ -69,7 +69,8 @@ export function createDocumentWrites(
   const { bumpLayer, bumpGroup, layerOf, groupOf, getLayer, getGroup } = handed;
   const { layerOfGroup, layerOfRow, rowsOfLayer } = places;
   const { itemIdsOf, memberIdsOf, countMembers, rowKeyOf, keyInFrontOf } = order;
-  const { frontTaken, keyTaken, placesWritten, isEndKey, tailKeyOf, keyOfPlace } = endKeys;
+  const { frontTaken, keyTaken, placesWritten, isEndKey, tailKeyOf, keyOfPlace, keysInFrontOf } =
+    endKeys;
   const { notePlacesWritten } = movesBefore;
   const { writePendingPlaces, mergeDocument, deletedNow, placesBeforeWrite } = buffer;
   /** Calls the function set before a write of this client writes the row of a feature */
@@ -298,6 +299,22 @@ export function createDocumentWrites(
     };
     for (const feature of features)
       storeEntry.refuseInDeletion(feature.layerId, layerOfGroup(feature.groupId));
+    /** The items several features go in front of, with how many do, then the keys left for them */
+    const shared = new Map<string, { count: number; keys: string[] | null }>();
+    for (const place of places ?? []) {
+      if (!('inFrontOf' in place)) continue;
+      const entry = shared.get(place.inFrontOf);
+      if (entry) entry.count += 1;
+      else shared.set(place.inFrontOf, { count: 1, keys: null });
+    }
+    const keyAt = (container: string, place: CreatedPlace): string => {
+      const entry = 'inFrontOf' in place ? shared.get(place.inFrontOf) : undefined;
+      if (!entry || entry.count === 1 || !('inFrontOf' in place)) {
+        return keyOfPlace(container, place);
+      }
+      entry.keys ??= keysInFrontOf(container, place.inFrontOf, entry.count);
+      return entry.keys.shift() as string;
+    };
     try {
       for (const [at, feature] of features.entries()) {
         if (pendingRows?.has(feature.id) || getFeature(feature.id)) {
@@ -314,7 +331,7 @@ export function createDocumentWrites(
         const container = stored.groupId ?? stored.layerId;
         const place = places?.[at];
         const before = stored.groupId !== undefined ? getGroup(container) : getLayer(container);
-        const key = place ? keyOfPlace(container, place) : tailKeyOf(container);
+        const key = place ? keyAt(container, place) : tailKeyOf(container);
         pendingRows ??= new Map();
         pendingRows.set(stored.id, { container, key });
         batch.push({ stored, geometry: feature.geometry, container, key, before });

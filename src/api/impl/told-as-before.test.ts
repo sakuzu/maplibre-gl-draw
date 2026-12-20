@@ -424,6 +424,24 @@ describe('a restore whose values before no subscriber asks for', () => {
   });
 });
 
+describe('a restore that places a feature and deletes it, whose values before no subscriber asks for', () => {
+  it('tells the feature deleted in the layer it was in', async () => {
+    const values = valuesOf(first);
+    first.features.create(point('a'));
+    first.features.moveMany(['a'], { layerId: 'other' });
+    const before = shown(first.features.get('a') as Feature);
+    first.features.delete('a');
+    await first.features.restore([values[2]]);
+    // Nothing reads the feature between the two
+    const deleted: unknown[] = [];
+    for (const draw of [first, second]) {
+      draw.on('feature.deleted', ({ feature }) => deleted.push(shown(feature)));
+    }
+    await first.features.restore([values[1], values[3]], { source: 'back' });
+    expect(deleted).toEqual([before, before]);
+  });
+});
+
 describe('a feature created, deleted and created again by one change', () => {
   it('is told as created, as it was made last, with the updates after it', () => {
     const mirrors = [follow(first), follow(second)];
@@ -638,7 +656,7 @@ describe('the copies of a group', () => {
   });
 
   it('are in no group, in front of the first group, once their group is deleted', async () => {
-    const ids = Array.from({ length: 40 }, (_, i) => `p${i}`);
+    const ids = Array.from({ length: 600 }, (_, i) => `p${i}`);
     first.features.createMany(ids.map((id) => point(id, { layerId: 'other' })));
     first.groups.create({ id: 'g', featureIds: ids });
     let made: ReturnType<Draw['features']['duplicate']> | undefined;
@@ -651,7 +669,7 @@ describe('the copies of a group', () => {
     first.groups.move('g', { layerId: front });
     first.features.create(point('top'));
     const createdIds = (await made)?.createdIds?.toArray() ?? [];
-    expect(createdIds).toHaveLength(40);
+    expect(createdIds).toHaveLength(600);
     const later = createdIds.slice(1).map((id) => first.features.get(id) as Feature);
     for (const copy of later) {
       expect([copy.layerId, copy.groupId]).toEqual([front, undefined]);
@@ -660,6 +678,7 @@ describe('the copies of a group', () => {
       start: 0,
       end: first.layers.countItems(front),
     });
-    expect([items[0], items.at(-1)]).toEqual(['g', 'top']);
+    // In the order of their originals, those of a later batch in front
+    expect(items).toEqual(['g', ...later.map(({ id }) => id), 'top']);
   });
 });
