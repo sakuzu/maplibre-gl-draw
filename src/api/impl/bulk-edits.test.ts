@@ -25,6 +25,8 @@ import { toEngineOptions } from './options.js';
 
 /** The time an edit of the tests takes per feature (ms, on the clock of the tests) */
 const ROW_TIME = 10;
+/** Where the points of some tests are */
+const at = { type: 'Point' as const, coordinates: [1, 1] };
 /** The features one part writes at that time */
 const PART_ROWS = BULK_PART_BUDGET_MS / ROW_TIME;
 
@@ -1006,6 +1008,115 @@ describe('read-only and destroy', () => {
     expect(ids.map(logOf)).toEqual(ids.map(() => 'A;'));
   });
 
+  it.each([
+    ['turns read-only on', () => draw.setReadOnly(true)],
+    ['destroys the instance', () => draw.destroy()],
+  ])('tells the last part once when a listener of it %s', async (_, act) => {
+    const ids = points(12);
+    const told = storeChanges();
+    const run = settled(edits.start(ids, undefined, tag('A')));
+    const stop = draw.on('document.changed', (change) => {
+      if (change.hasMoreParts) return;
+      stop();
+      act();
+    });
+    await allTasks();
+    const counts = run.value as EditCounts;
+    expect(counts).toMatchObject({ changedCount: 12, stopped: false });
+    expect(partsOf(told, counts.operationId).at(-1)).toEqual([false, false]);
+    expect(told.filter((change) => !change.hasMoreParts)).toHaveLength(1);
+  });
+
+  it('tells the last part of an edit that stops once when a listener of it destroys the instance', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const run = settled(edits.start(ids, undefined, tag('A')));
+    await nextTask();
+    const stop = store.subscribe(() => {
+      stop();
+      draw.destroy();
+    });
+    draw.setReadOnly(true);
+    await allTasks();
+    expect((run.value as EditCounts).stopped).toBe(true);
+    expect(told.map((change) => [change.hasMoreParts, change.stopped])).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+  });
+
+  it('tells the last part of an edit that could not stop while a change is told, at the destroy', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const run = settled(edits.start(ids, undefined, tag('A')));
+    await nextTask();
+    const stop = store.subscribe(() => {
+      stop();
+      draw.setReadOnly(true);
+    });
+    draw.features.create({ type: 'Point', geometry: { type: 'Point', coordinates: [1, 1] } });
+    draw.destroy();
+    await allTasks();
+    expect(codeOf(run.error)).toBe('invalidState');
+    expect(told.map((change) => [change.hasMoreParts, change.stopped])).toEqual([
+      [true, false],
+      [false, false],
+      [false, true],
+    ]);
+  });
+
+  it('ends each operation once the draw.transact that turns read-only on has closed', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const first = settled(edits.start(ids, undefined, tag('A')));
+    const second = settled(edits.start(ids, undefined, tag('B')));
+    draw.features.update(ids[11], { properties: { x: 1 } });
+    draw.transact(() => {
+      draw.features.update(ids[10], { properties: { x: 1 } });
+      draw.setReadOnly(true);
+    });
+    await allTasks();
+    for (const { value } of [first, second]) {
+      const counts = value as EditCounts;
+      expect(counts.stopped).toBe(true);
+      expect(partsOf(told, counts.operationId)).toEqual([
+        [true, false],
+        [false, true],
+      ]);
+    }
+  });
+
+  it('leaves no operation open when an edit refuses inside the draw.transact it was started in', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const error = new Error('refused');
+    const prepare = () => {
+      throw error;
+    };
+    let run: ReturnType<typeof settled<EditCounts | null>> | undefined;
+    draw.transact(() => {
+      run = settled(edits.start(ids, undefined, { ...tag('A'), prepare }));
+      draw.features.update(ids[0], { properties: { x: 1 } });
+    });
+    await allTasks();
+    expect(run?.error).toBe(error);
+    expect(told.map((change) => change.hasMoreParts)).toEqual([false]);
+  });
+
+  it('keeps what a listener writes to a feature of a write that has the edits applied first', async () => {
+    const ids = points(12);
+    const run = settled(edits.start(ids, undefined, tag('A')));
+    const [a, b] = ids.slice(-2);
+    draw.once('document.changed', () => {
+      const { properties } = draw.features.get(b) as { properties: object };
+      draw.features.update(b, { properties: { ...properties, listener: 1 } });
+    });
+    draw.features.updateMany([a, b].map((id) => ({ id, patch: { properties: { w: 1 } } })));
+    await allTasks();
+    expect((run.value as EditCounts).changedCount).toBe(12);
+    expect(draw.features.get(b)?.properties).toMatchObject({ listener: 1, w: 1 });
+  });
+
   it('tells the last part alone of an edit whose function throws when it is applied first', async () => {
     const ids = points(12);
     const told = storeChanges();
@@ -1148,6 +1259,76 @@ describe('a bulk edit started in draw.transact', () => {
     expect(run?.value).toBeNull();
     expect(ids.map(logOf)).toEqual(['', '']);
     expect(told.map((change) => change.hasMoreParts)).toEqual([false]);
+  });
+
+  it('tells one last part when fn throws and a listener of its change turns read-only on', async () => {
+    const ids = points(2);
+    const told = storeChanges();
+    const heard: boolean[] = [];
+    draw.on('document.changed', ({ hasMoreParts }) => heard.push(hasMoreParts));
+    draw.once('document.changed', () => draw.setReadOnly(true));
+    let run: ReturnType<typeof settled<EditCounts | null>> | undefined;
+    expect(() =>
+      draw.transact(() => {
+        draw.features.update(ids[0], { properties: { first: true } });
+        run = settled(edits.start(ids, undefined, tag('A')));
+        throw new Error('stop');
+      }),
+    ).toThrow('stop');
+    await allTasks();
+    expect(run?.value).toBeNull();
+    expect(told.map((change) => [change.hasMoreParts, change.stopped])).toEqual([[false, false]]);
+    expect(heard).toEqual([false]);
+  });
+
+  it.each([
+    ['a value it has', () => draw.features.update('p', { properties: { n: 1 } })],
+    [
+      'a feature made and deleted',
+      () => {
+        draw.features.create({ id: 'q', type: 'Point', geometry: at });
+        draw.features.delete('q');
+      },
+    ],
+  ])(
+    'tells the transaction as a first part when the Store told nothing of it: %s',
+    async (_, write) => {
+      draw.features.create({ id: 'p', type: 'Point', geometry: at, properties: { n: 1 } });
+      const heard: Array<[number, boolean]> = [];
+      draw.on('document.changed', ({ operationId, hasMoreParts }) =>
+        heard.push([operationId, hasMoreParts]),
+      );
+      let run: ReturnType<typeof settled<EditCounts | null>> | undefined;
+      draw.transact(() => {
+        write();
+        run = settled(edits.start(['p'], undefined, tag('A')));
+      });
+      await allTasks();
+      const operationId = run?.value?.operationId;
+      expect(heard).toEqual([
+        [operationId, true],
+        [operationId, false],
+      ]);
+    },
+  );
+
+  it('tells one last part when the work throws and a listener of the part turns read-only on', async () => {
+    const ids = points(3);
+    const told = storeChanges();
+    const work = tag('A');
+    let written = 0;
+    const run = settled(
+      edits.start(ids, undefined, {
+        writeFeature(id: string): boolean {
+          if (written++ === 1) throw new Error('boom');
+          return work.writeFeature(id);
+        },
+      }),
+    );
+    draw.once('document.changed', () => draw.setReadOnly(true));
+    await allTasks();
+    expect((run.error as Error).message).toBe('boom');
+    expect(told.map((change) => [change.hasMoreParts, change.stopped])).toEqual([[false, false]]);
   });
 
   it('does not start the edit when fn destroys the instance: it rejects, and no part follows', async () => {

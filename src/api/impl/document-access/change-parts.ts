@@ -109,52 +109,79 @@ export function appendChange(target: StoreChange, change: StoreChange, folds: Fo
 }
 
 /**
- * Folds the features a change deleted and created again with their IDs into updates (see
- * `feature.updated`): one each, from what it was before the change to what it is now. The
- * updates of such a feature before its deletion and after its creation fold into it. A feature
- * created by the change before it was deleted is left as it is
+ * Folds the features a change deleted and created again with their IDs (see `feature.updated`),
+ * however many times: one there at the end is updated once, from what it was before the change to
+ * what it is now, with the updates of it the change made; one that is not is deleted once, as it
+ * was before its first deletion. A feature the change created first is left as it is
  */
 export function foldMadeAgain(features: NonNullable<StoreChange['features']>): void {
   const { created, deleted } = features;
   if (!created?.length || !deleted?.length) return;
-  const gone = new Map<string, Feature>();
-  for (const feature of deleted) if (!gone.has(feature.id)) gone.set(feature.id, feature);
-  const madeBefore = new Set(created);
-  const again = created.filter((feature) => {
-    const before = gone.get(feature.id);
-    return before !== undefined && !madeBefore.has(before);
-  });
-  if (again.length === 0) return;
-  const ids = new Set(again.map((feature) => feature.id));
+  /** What the change did to a feature it both deleted and created, in the order it did it */
+  interface Remade {
+    readonly created: Feature[];
+    readonly updates: Update[];
+    readonly deleted: Feature[];
+  }
   type Update = NonNullable<typeof features.updated>[number];
-  const updates = new Map<string, Update[]>();
-  const kept: Update[] = [];
-  for (const update of features.updated ?? []) {
-    if (!ids.has(update.id)) {
-      kept.push(update);
+  const remade = new Map<string, Remade>();
+  const goneIds = new Set(deleted.map((feature) => feature.id));
+  for (const feature of created) {
+    if (!goneIds.has(feature.id)) continue;
+    const of = remade.get(feature.id);
+    if (of) of.created.push(feature);
+    else remade.set(feature.id, { created: [feature], updates: [], deleted: [] });
+  }
+  if (remade.size === 0) return;
+  for (const feature of deleted) remade.get(feature.id)?.deleted.push(feature);
+  for (const update of features.updated ?? []) remade.get(update.id)?.updates.push(update);
+  for (const [id, of] of remade) if (createdFirst(of)) remade.delete(id);
+  if (remade.size === 0) return;
+  const ids = new Set(remade.keys());
+  const kept = (features.updated ?? []).filter((update) => !ids.has(update.id));
+  const left: Feature[] = [];
+  for (const [id, of] of remade) {
+    const before = of.deleted[0];
+    // The updates up to the first value deleted came before its deletion, those after the last
+    // one after the last creation
+    const first = of.updates.findIndex((update) => update.feature === before);
+    const previous = first >= 0 ? of.updates[0].previous : before;
+    if (of.deleted.length > of.created.length) {
+      kept.push(...of.updates.slice(0, first + 1));
+      left.push(before);
       continue;
     }
-    const list = updates.get(update.id) ?? [];
-    list.push(update);
-    updates.set(update.id, list);
-  }
-  for (const feature of again) {
-    const before = gone.get(feature.id) as Feature;
-    const list = updates.get(feature.id) ?? [];
-    // The updates up to the value deleted came before the deletion, the others after the creation
-    const last = list.findIndex((update) => update.feature === before);
-    const after = list.slice(last + 1);
-    kept.push({
-      id: feature.id,
-      feature: after.length > 0 ? after[after.length - 1].feature : feature,
-      previous: last >= 0 ? list[0].previous : before,
-    });
+    const values = new Set(of.deleted);
+    const made = of.created[of.created.length - 1];
+    let now = made;
+    for (const { feature } of of.updates) now = values.has(feature) ? made : feature;
+    kept.push({ id, feature: now, previous });
   }
   features.created = created.filter((feature) => !ids.has(feature.id));
-  features.deleted = deleted.filter((feature) => !ids.has(feature.id));
+  features.deleted = [...deleted.filter((feature) => !ids.has(feature.id)), ...left];
   features.updated = kept;
+  if (features.updated.length === 0) delete features.updated;
   if (features.created.length === 0) delete features.created;
   if (features.deleted.length === 0) delete features.deleted;
+}
+
+/**
+ * Whether the change created a feature before it deleted it: it created it more often than it
+ * deleted it, or as often, and the first value deleted is the one created, or one an update
+ * made of it
+ */
+function createdFirst(of: {
+  readonly created: readonly Feature[];
+  readonly updates: readonly { readonly feature: Feature; readonly previous: Feature }[];
+  readonly deleted: readonly Feature[];
+}): boolean {
+  if (of.created.length !== of.deleted.length) return of.created.length > of.deleted.length;
+  let value = of.created[0];
+  for (const { feature, previous } of of.updates) {
+    if (value === of.deleted[0]) break;
+    if (previous === value) value = feature;
+  }
+  return value === of.deleted[0];
 }
 
 /** Whether a change tells a change of the document (not of the state of this client alone) */

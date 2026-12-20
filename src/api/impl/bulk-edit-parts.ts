@@ -94,6 +94,11 @@ export interface Edit {
    */
   opened: boolean;
   /**
+   * Whether its last part is written: it ends once the part is told, and nothing a listener of
+   * that part does (read-only turned on, the instance destroyed) stops it or tells another one
+   */
+  closed: boolean;
+  /**
    * Whether it was started while a write of this client had the edits applied first to a feature
    * (by a listener, or the function of an edit), until the next turn of the queue: that write may
    * have read its values already, so the edit is not applied first in its transaction, and comes

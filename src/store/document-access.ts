@@ -114,9 +114,10 @@ export interface DocumentWrites {
   updateFeature(id: string, updates: Partial<Feature>): boolean;
   /**
    * Applies the edits under way first to features, the one being written in parts and those that
-   * wait for their turn, in the order they were started, before a write of this client reads the feature to write it, or to make the values it writes (the features a geometry
-   * operation reads to make its result, say), so that the write starts from the values the edits
-   * give them. A caller that only reads does not call it.
+   * wait for their turn, in the order they were started, before a write of this client reads the
+   * features to write them, or to make the values it writes (the features a geometry operation
+   * reads to make its result, say), so that the write starts from the values the edits give them.
+   * A caller that only reads does not call it.
    * It does nothing when the edits have reached the feature already, or none is under way.
    * Outside a transaction, what each edit writes is a transaction of its own, a part of the
    * operation of that edit; inside one, it is written in that transaction. A write that opens a
@@ -718,6 +719,19 @@ export interface DocumentTables {
   getTables(): FeatureTables;
 }
 
+/** A group that is gone, with its values, the layer it was in and its key there */
+export interface GroupPlace {
+  readonly group: Group;
+  readonly layerId: string;
+  readonly key: string;
+}
+
+/**
+ * Called with a group a write of this client deleted: where it was when it went because its last
+ * feature left it, null for one deleted itself
+ */
+export type GroupDeletedWatch = (id: string, emptied: GroupPlace | null) => void;
+
 /** What the operations written in parts read of the layer, and the call before a write */
 export interface DocumentOperations {
   /**
@@ -764,6 +778,17 @@ export interface DocumentOperations {
   setLayersBeingDeleted(ids: ReadonlySet<string> | null): void;
   /** Runs `fn` as the writes of the deletion of the layers marked, which the mark does not refuse */
   asLayerDeletion<T>(fn: () => T): T;
+  /**
+   * Calls a function with each group a write of this client deletes, until the function returned
+   * is called. An edit that has features left to put in a group that went as its last feature left
+   * it puts the group back with them
+   */
+  watchGroupsDeleted(watch: GroupDeletedWatch): () => void;
+  /**
+   * Deletes a group when no feature is in it, as one its last feature left: `watchGroupsDeleted`
+   * tells where it was
+   */
+  deleteGroupWhenEmpty(id: string): boolean;
   /** Whether a layer is marked as being deleted (see `setLayersBeingDeleted`) */
   isLayerBeingDeleted(id: string): boolean;
   /**

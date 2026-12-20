@@ -114,6 +114,27 @@ features, groups, files and layers without writing it.
   edit that stops. The promise rejects with the error, as before.
 - `destroy` ends the operation of an edit started in `draw.transact` that
   waits behind another. A subscriber was left waiting for its last change.
+- Every bulk edit ends with one last change. It had two when a listener of
+  the last one turned read-only on or destroyed the instance, and none
+  when read-only was turned on in `draw.transact`, or when the edit
+  refused inside the `draw.transact` it was started in.
+- A group that `restore` writes back keeps its features when the first one
+  back is deleted at once. The group was deleted with it, and the others
+  came back outside any group.
+- In `draw.transact`, a write to a feature that a `restore` under way has
+  yet to reach reads the values written back, its group among them. It
+  read the values of before: `moveMany` left the feature in its group, and
+  the group stayed empty when its last feature was deleted.
+- A feature deleted, created again with its ID and deleted once more in
+  one `draw.transact` is told as deleted. Only `feature.updated` came, as
+  if it was still there. One deleted and created twice is updated once.
+- Another instance of the same `Store` reads the values written to a
+  feature while it was in another layer, when one `draw.transact` moves it
+  there and back. It kept the values of before.
+- `duplicate` leaves no copy on top of its original when the computation
+  of the offset throws.
+- What a listener writes when it is told a change made with
+  `draw.transact(fn, { ignoreLocks: true })` keeps to the locks.
 - With the terrain on, the box of the selection, the line to its rotate
   handle and the boxes of the sets of `draw.highlights` keep their width
   on a slope. They were drawn thinner there, down to about half.

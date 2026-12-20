@@ -38,6 +38,7 @@ export interface DuplicateDeps {
     | 'listGroupFeatureIds'
     | 'createFeaturesAt'
     | 'createGroupInFrontOf'
+    | 'deleteFeature'
   >;
   /** Generates the ID of a copy, or of a group of copies */
   readonly generateId: () => string;
@@ -123,9 +124,14 @@ export function createDuplicateWork(deps: DuplicateDeps): BulkBatchWork {
       if (copies.length === 0) return;
       if (!layer.createFeaturesAt(copies, places)) return;
       const copyIds = copies.map((copy) => copy.id);
+      move?.writeFeatures(copyIds, new Uint8Array(copyIds.length));
+      if (typeof move?.outcome?.() === 'object') {
+        // The offset could not be computed: no copy is left on top of its original
+        for (const id of copyIds) layer.deleteFeature(id);
+        return;
+      }
       for (const id of copyIds) created.push(id);
       for (const i of at) changed[i] = 1;
-      move?.writeFeatures(copyIds, new Uint8Array(copyIds.length));
     },
     outcome: () => move?.outcome?.(),
     createdIds: () => created,

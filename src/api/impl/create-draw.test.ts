@@ -239,6 +239,24 @@ describe('transact', () => {
     expect(draw.layers.get(layer.id)).toBeDefined();
   });
 
+  it('refuses what a listener writes to a locked feature when it is told a change made with ignoreLocks', () => {
+    const feature = draw.features.create({
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [0, 0] },
+      locked: true,
+    });
+    if (!feature) throw new Error('not created');
+    const written: unknown[] = [];
+    draw.once('document.changed', () => {
+      written.push(draw.features.update(feature.id, { properties: { listener: 1 } }));
+    });
+    draw.transact(() => draw.features.update(feature.id, { properties: { a: 1 } }), {
+      ignoreLocks: true,
+    });
+    expect(written).toEqual([null]);
+    expect(draw.features.get(feature.id)?.properties).toEqual({ a: 1 });
+  });
+
   it('keeps refusing the writes under read-only with ignoreLocks', () => {
     const feature = draw.features.create({
       type: 'Point',

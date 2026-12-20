@@ -39,6 +39,7 @@ import type {
 import type {
   CreatedPlace,
   FeatureMatch,
+  GroupDeletedWatch,
   InstanceDocument,
   LayerRun,
   MoveDestination,
@@ -195,7 +196,19 @@ export function createDocumentAccess(
     notify,
     writes,
   );
-  const columns = createColumnWrites(store, tables, storeEntry, places, endKeys, notify, writes);
+  const columns = createColumnWrites(
+    store,
+    tables,
+    storeEntry,
+    features,
+    handed,
+    places,
+    endKeys,
+    movesBefore,
+    notify,
+    buffer,
+    writes,
+  );
   const drawing = createDrawingState((change) => notify.merge(change));
 
   store.subscribe((change) => notify.onRowChange(change), {
@@ -249,6 +262,7 @@ export function createDocumentAccess(
     updateGroup: (id: string, updates: Partial<Group>) =>
       write(() => writes.updateGroupRow(id, updates)),
     deleteGroup: (id: string) => write(() => writes.deleteGroupRow(id)),
+    deleteGroupWhenEmpty: (id: string) => write(() => writes.deleteWhenEmpty(id)),
     createFile: (file: FileData) => write(() => writes.createFileNow(file)),
     deleteFile: (id: string) => write(() => writes.deleteFileNow(id)),
     setMetadata: (metadata: Partial<Metadata>) => write(() => writes.setMetadataNow(metadata)),
@@ -269,6 +283,7 @@ export function createDocumentAccess(
     releaseOpenOperations: () => notify.releaseOpenOperations(),
     setLayersBeingDeleted: (ids: ReadonlySet<string> | null) =>
       storeEntry.setLayersBeingDeleted(ids),
+    watchGroupsDeleted: (watch: GroupDeletedWatch) => writes.watchGroupsDeleted(watch),
     asLayerDeletion: <T>(fn: () => T): T => storeEntry.asLayerDeletion(fn),
     isLayerBeingDeleted: (id: string) => storeEntry.isLayerBeingDeleted(id),
     markWholeGeometry: (rows?: Int32Array) => storeEntry.markWholeGeometry(rows),

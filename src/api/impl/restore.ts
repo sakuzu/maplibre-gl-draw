@@ -49,13 +49,14 @@ import type {
   GeometryColumn,
   RowValues,
 } from '../../store/built-in/types.js';
-import type { InstanceDocument } from '../../store/document-access.js';
+import type { GroupPlace, InstanceDocument } from '../../store/document-access.js';
 import { DrawError } from '../errors.js';
 import type { EditCounts, RestoreOptions } from '../features.js';
 import type { BulkEdits } from './bulk-edits.js';
 import {
   GEOMETRY_VERTICES,
   GEOMETRY_WHOLE,
+  type GroupChanges,
   geometryOfRow,
   type RestoreMarks,
   restoreMarksOf,
@@ -311,30 +312,71 @@ export function startRestore(
   countWork(deps.counts, 'objectsCreated', 2);
   const list = given.map(({ value }) => value);
   keeper.hold(list);
+  const emptied = emptiedGroupsOf(given);
+  const unwatch = layer.watchGroupsDeleted((id, place) => {
+    if (place) emptied.set(id, place);
+    else emptied.delete(id);
+  });
+  const ended = (): void => {
+    unwatch();
+    keeper.unhold(list);
+  };
   let started: Promise<EditCounts | null>;
   try {
     started = edits.start(
       [],
       options,
-      (_start, read) => restoreWork(deps, given, read.ignoreLocks, except),
+      (_start, read) => restoreWork(deps, given, read.ignoreLocks, except, emptied),
       {
         targetRows: target.subarray(0, count),
       },
     );
   } catch (error) {
-    keeper.unhold(list);
+    ended();
     throw error;
   }
-  return started.then(
-    (result) => {
-      keeper.unhold(list);
-      return result;
-    },
-    (error: unknown) => {
-      keeper.unhold(list);
-      throw error;
-    },
-  );
+  return started.finally(ended);
+}
+
+/**
+ * The groups a `restore` puts back with the rows left to go into them, by their IDs: those a write
+ * of this client takes the last feature out of until it ends, and, for one that goes on with the
+ * rest of the values after another stopped, those the values put back already
+ */
+function emptiedGroupsOf(given: readonly Given[]): Map<string, GroupPlace> {
+  const out = new Map<string, GroupPlace>();
+  // From the last value to the first, as `writeGroups` wrote them
+  for (let v = given.length - 1; v >= 0; v--) {
+    const { shared, marks } = given[v];
+    if (!marks.groupsWritten) continue;
+    for (const place of shared.groups.deleted) {
+      if (!out.has(place.group.id)) out.set(place.group.id, place);
+    }
+    for (const { id, layerId, key } of shared.groups.moved) moveEmptied(out, id, layerId, key);
+    for (const { id, patch } of shared.groups.updated) updateEmptied(out, id, patch);
+  }
+  return out;
+}
+
+/** Writes back the place of a group to be put back later: it goes back there */
+function moveEmptied(
+  emptied: Map<string, GroupPlace>,
+  id: string,
+  layerId: string,
+  key: string,
+): void {
+  const gone = emptied.get(id);
+  if (gone) emptied.set(id, { group: { ...gone.group, layerId }, layerId, key });
+}
+
+/** Writes back values of a group to be put back later: it goes back with them */
+function updateEmptied(
+  emptied: Map<string, GroupPlace>,
+  id: string,
+  patch: GroupChanges['updated'][number]['patch'],
+): void {
+  const gone = emptied.get(id);
+  if (gone) emptied.set(id, { ...gone, group: { ...gone.group, ...patch } });
 }
 
 /**
@@ -346,11 +388,24 @@ function restoreWork(
   given: readonly Given[],
   ignoreLocks: boolean,
   except: ReadonlySet<FeatureRowField>,
+  emptied: Map<string, GroupPlace>,
 ): BulkRowWork {
   const { layer } = deps;
   const tables = layer.getTables();
   let groupsWritten = false;
   let skipped = 0;
+
+  /**
+   * Puts the group of a row to be written back when it is gone as a write of this client took its
+   * last feature out of it meanwhile. One deleted itself stays so: its row goes into the layer
+   */
+  const bringGroupBack = (id: string, broughtBack: Set<string>): void => {
+    const gone = emptied.get(id);
+    if (!gone || layer.getGroup(id)) return;
+    const target = layer.getLayer(gone.layerId);
+    if (!target || layerLocked(layer, target)) return;
+    if (layer.placeGroup(gone.group, gone.layerId, gone.key)) broughtBack.add(id);
+  };
 
   /** Writes back the groups deleted, moved and changed, from the last value to the first */
   const writeGroups = (): void => {
@@ -370,14 +425,18 @@ function restoreWork(
       for (const { id, layerId, key } of groups.moved) {
         const group = layer.getGroup(id);
         const target = layer.getLayer(layerId);
-        if (!group || !target || groupLocked(layer, group) || layerLocked(layer, target)) continue;
-        layer.placeGroup(group, layerId, key);
+        const there = group ?? emptied.get(id)?.group;
+        if (!there || !target || groupLocked(layer, there) || layerLocked(layer, target)) continue;
+        if (group) layer.placeGroup(group, layerId, key);
+        else moveEmptied(emptied, id, layerId, key);
       }
       for (const { id, patch } of groups.updated) {
         const group = layer.getGroup(id);
-        if (!group) continue;
-        if (groupLocked(layer, group) && !onlyLockOrVisibility(patch)) continue;
-        layer.updateGroup(id, patch);
+        const there = group ?? emptied.get(id)?.group;
+        if (!there) continue;
+        if (groupLocked(layer, there) && !onlyLockOrVisibility(patch)) continue;
+        if (group) layer.updateGroup(id, patch);
+        else updateEmptied(emptied, id, patch);
       }
     }
   };
@@ -420,7 +479,14 @@ function restoreWork(
     },
     writeRows(rows, changed) {
       writeGroups();
-      writeBatch(rows, changed);
+      const broughtBack = new Set<string>();
+      writeBatch(rows, changed, broughtBack);
+      for (const id of broughtBack) {
+        emptied.delete(id);
+        // When no row of the batch went into it after all (deleted in it, but back in another
+        // place), it goes again as emptied: a later row, or another `restore`, may put it back
+        layer.deleteGroupWhenEmpty(id);
+      }
     },
     end(stopped) {
       // A `restore` that stops leaves the rest, the groups included, to the next one
@@ -434,7 +500,7 @@ function restoreWork(
   };
 
   /** Writes the rows of a batch */
-  function writeBatch(rows: Int32Array, changed: Uint8Array): void {
+  function writeBatch(rows: Int32Array, changed: Uint8Array, broughtBack: Set<string>): void {
     const valueCount = given.length;
     // The values that hold each row, from the last to the first: entries `k * valueCount` on
     const holders = new Int32Array(rows.length * valueCount);
@@ -486,6 +552,7 @@ function restoreWork(
       );
       list.forEach((k, j) => {
         const parent = parents[j];
+        bringGroupBack(parent, broughtBack);
         const there = layer.getLayer(parent)
           ? parent
           : layer.getGroup(parent)
@@ -513,6 +580,7 @@ function restoreWork(
       const slot = slots[k * valueCount + h];
       const part = given[holders[k * valueCount + h]].shared.rowsOf(slot);
       const parent = part.before?.fields.get('parent')?.[slot - part.start] as string;
+      bringGroupBack(parent, broughtBack);
       const target = layerOfParent(layer, parent, part);
       targetOf[k] = target === undefined ? layerOf[k] : indexOf(layers, target);
     }
@@ -826,12 +894,17 @@ function restoreWork(
       takeWritten(kept, layer.writeRowValues(layerId, values, { ignoreLocks }));
     }
 
-    /** Marks the rows written, as the layer gave them back */
+    /**
+     * Marks the rows written, as the layer gave them back: it left the others for a lock (that of
+     * a group put back with the batch among them)
+     */
     function takeWritten(list: readonly number[], written: Int32Array): void {
-      if (written.length === 0) return;
       const done = new Set(written);
       for (const k of list) {
-        if (!done.has(rows[k])) continue;
+        if (!done.has(rows[k])) {
+          changed[k] = 2;
+          continue;
+        }
         changed[k] = 1;
         markWritten(k);
       }

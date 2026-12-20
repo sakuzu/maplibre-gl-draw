@@ -195,6 +195,14 @@ export class StoreEntry {
     return !this.#openedOutermost && this.#wroteRows;
   }
 
+  /**
+   * Whether the transaction of the layer open is the outermost one of the Store: one that folded
+   * into a transaction opened from elsewhere is not
+   */
+  get outermostOpen(): boolean {
+    return this.#depth > 0 && this.#openedOutermost;
+  }
+
   /** Marks the transaction open as one that writes whole geometries (see `markWholeGeometry`) */
   markWholeGeometry(rows?: Int32Array): void {
     if (this.#depth === 0) return;

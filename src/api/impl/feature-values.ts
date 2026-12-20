@@ -32,6 +32,7 @@ import {
 } from '../../shared/utils/vertex-changes.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureTables, GeometryColumn, RowValues } from '../../store/built-in/types.js';
+import type { GroupPlace } from '../../store/document-access.js';
 import type { Group } from '../../store/types.js';
 import type { FeatureValues } from '../model.js';
 
@@ -99,11 +100,7 @@ export interface GroupChanges {
   /** The groups it created */
   readonly created: readonly string[];
   /** The groups it deleted, with their values and where they were */
-  readonly deleted: ReadonlyArray<{
-    readonly group: Group;
-    readonly layerId: string;
-    readonly key: string;
-  }>;
+  readonly deleted: readonly GroupPlace[];
   /** The groups it moved, with where they were */
   readonly moved: ReadonlyArray<{
     readonly id: string;
@@ -284,7 +281,11 @@ export class SharedValues {
 class HeldValues {
   readonly #shared: SharedValues;
   /** What `features.restore` wrote of them */
-  readonly #marks: RestoreMarks = { written: null, groupsWritten: false, usedUp: false };
+  readonly #marks: RestoreMarks = {
+    written: null,
+    groupsWritten: false,
+    usedUp: false,
+  };
 
   constructor(shared: SharedValues) {
     this.#shared = shared;

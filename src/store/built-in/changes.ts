@@ -662,17 +662,23 @@ function deletedIn(folds: readonly LayerFold[]): boolean {
 
 /**
  * Takes a row out of the folds of the other layers, for a row that is in this one now: what the
- * transaction did to it there (`created`, `updated` or `deleted`), or null for nothing
+ * transaction did to it there (`created`, `updated` or `deleted`), or null for nothing. The
+ * fields written there go with it into the fold of this layer, unless it was created there
  */
 function takeFrom(
   folds: readonly LayerFold[],
+  into: LayerFold,
   row: number,
   kinds: readonly ('created' | 'updated' | 'deleted')[],
 ): 'created' | 'updated' | 'deleted' | null {
   for (const fold of folds) {
     const sets = fold.parts && kinds.includes('created') ? setsOf(fold) : fold.sets;
     if (!sets) continue;
-    for (const kind of kinds) if (sets[kind].delete(row)) return kind;
+    for (const kind of kinds) {
+      if (!sets[kind].delete(row)) continue;
+      if (kind !== 'created') for (const field of fold.fields) into.fields.add(field);
+      return kind;
+    }
   }
   return null;
 }
@@ -723,15 +729,15 @@ function foldTable(
     if (!sets.created.delete(row)) sets.deleted.add(row);
   }
   for (const row of created) {
-    if (sets.deleted.delete(row) || broughtBack?.has(row)) sets.updated.add(row);
-    else if (others.length > 0 && takeFrom(others, row, ['deleted']) !== null)
-      sets.updated.add(row);
+    // A deleted row brought back here may have gone to another layer with its group before
+    const there = others.length > 0 && takeFrom(others, fold, row, ['deleted', 'updated']) !== null;
+    if (sets.deleted.delete(row) || there || broughtBack?.has(row)) sets.updated.add(row);
     else sets.created.add(row);
   }
   for (const row of updated) {
     if (sets.created.has(row) || sets.updated.has(row)) continue;
     // A row moved here: created by the transaction in the layer it left, it is created here
-    const there = others.length > 0 ? takeFrom(others, row, ['created', 'updated']) : null;
+    const there = others.length > 0 ? takeFrom(others, fold, row, ['created', 'updated']) : null;
     if (there === 'created') sets.created.add(row);
     else sets.updated.add(row);
   }

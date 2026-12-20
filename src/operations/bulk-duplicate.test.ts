@@ -232,9 +232,15 @@ describe('features.duplicate', () => {
         throw error;
       },
     });
+    const told: [boolean, boolean][] = [];
+    draw.on('document.changed', ({ hasMoreParts, stopped }) => told.push([hasMoreParts, stopped]));
     const run = settled(draw.features.duplicate(['a'], { offset: { from: [0, 0], to: [1, 0] } }));
     await vi.runAllTimersAsync();
     expect(run.error).toBe(error);
+    expect(told.at(-1)).toEqual([false, true]);
+    expect(told.filter(([hasMoreParts]) => !hasMoreParts)).toHaveLength(1);
+    // No copy is left on top of its original
+    expect(draw.features.count()).toBe(1);
   });
 
   it('copies the groups of a layer whole', async () => {

@@ -19,7 +19,7 @@ import type {
   Store as RowStore,
   StoreGroup,
 } from '../../../store/built-in/types.js';
-import type { CreatedPlace } from '../../../store/document-access.js';
+import type { CreatedPlace, GroupDeletedWatch } from '../../../store/document-access.js';
 import type { ClientState } from '../../../store/memory/ui-state.js';
 import type {
   DocumentFeature,
@@ -162,6 +162,9 @@ export function createDocumentWrites(
    * `DocumentOperations.setBeforeFeatureWrite`)
    */
   let beforeFeatureWrite: ((ids: readonly string[]) => void) | null = null;
+
+  /** What is called with each group deleted (see `DocumentOperations.watchGroupsDeleted`) */
+  const groupWatches = new Set<GroupDeletedWatch>();
 
   /**
    * Runs one write of the document unless read-only; true once it applied, false when the Store
@@ -395,9 +398,7 @@ export function createDocumentWrites(
     });
     if (leftGroup === undefined) return;
     // While the places of many rows are written, the groups left empty go once they are written
-    if (!buffer.noteLeftGroup(leftGroup) && countMembers(leftGroup) === 0) {
-      deleteGroupRow(leftGroup);
-    }
+    if (!buffer.noteLeftGroup(leftGroup)) deleteWhenEmpty(leftGroup);
   };
 
   /** Deletes the row of a feature, and the group its going leaves empty */
@@ -428,17 +429,26 @@ export function createDocumentWrites(
       bumpGroup(feature.groupId);
       groupOrderChanged(feature.groupId, groupBefore);
       // A group whose last feature goes is deleted with it
-      if (countMembers(feature.groupId) === 0) deleteGroupRow(feature.groupId);
+      deleteWhenEmpty(feature.groupId);
     }
   };
 
-  /** Deletes a group: its features take its place in its layer, and lose their group */
-  const deleteGroupRow = (id: string): void => {
+  /** Deletes a group a feature left when it was its last one */
+  const deleteWhenEmpty = (groupId: string): void => {
+    if (store.getGroup(groupId) && countMembers(groupId) === 0) deleteGroupRow(groupId, true);
+  };
+
+  /**
+   * Deletes a group: its features take its place in its layer, and lose their group
+   *
+   * @param emptied - Whether it goes because its last feature left it
+   */
+  const deleteGroupRow = (id: string, emptied = false): void => {
     const base = store.getGroup(id);
     if (!base) throw new Error(`Group with id "${id}" not found`);
     storeEntry.refuseInDeletion(base.layerId);
     const group = getGroup(id) as Group;
-    const layerId = base.layerId;
+    const { layerId, orderKey: key } = base;
     const layerBefore = getLayer(layerId);
     const memberIds = memberIdsOf(id);
     const members = memberIds.map((memberId) => getFeature(memberId) as Feature);
@@ -470,6 +480,7 @@ export function createDocumentWrites(
     placesWritten();
     bumpLayer(layerId);
     handed.forgetGroup(id);
+    for (const watch of groupWatches) watch(id, emptied ? { group, layerId, key } : null);
     layerOrderChanged(layerId, layerBefore);
     mergeDocument({ groups: { deleted: [group] } });
   };
@@ -641,9 +652,7 @@ export function createDocumentWrites(
    */
   const placesTogether = (fn: () => void): void => {
     const left = buffer.together(fn);
-    for (const groupId of new Set(left)) {
-      if (store.getGroup(groupId) && countMembers(groupId) === 0) deleteGroupRow(groupId);
-    }
+    for (const groupId of new Set(left)) deleteWhenEmpty(groupId);
   };
 
   /** Deletes the row of a feature, and lets this client forget it outside a part of an operation */
@@ -738,6 +747,11 @@ export function createDocumentWrites(
     updateFeatureRow,
     deleteFeatureNow,
     deleteGroupRow,
+    deleteWhenEmpty,
+    watchGroupsDeleted(watch: GroupDeletedWatch): () => void {
+      groupWatches.add(watch);
+      return () => groupWatches.delete(watch);
+    },
     createLayerRow,
     updateLayerRow,
     deleteLayerRow,

@@ -591,6 +591,586 @@ describe('the values of the subscribers', () => {
     expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['b', 'c', 'd']);
   });
 
+  it.each([
+    ['of a group deleted', (): unknown => draw.groups.delete('g')],
+    [
+      'moved out of a group that stays',
+      () => draw.features.moveMany(['a', 'b', 'c', 'd'], { layerId: draw.layers.getOrder()[0] }),
+    ],
+    [
+      'deleted in it',
+      () => {
+        for (const id of ['b', 'c', 'd']) draw.features.delete(id);
+        draw.features.moveMany(['a', 'e'], { layerId: draw.layers.getOrder()[0] });
+      },
+    ],
+  ])(
+    'keeps the group of features %s, when the first one back is deleted at once',
+    async (_, undone) => {
+      const ids = ['a', 'b', 'c', 'd'];
+      draw.features.createMany([...ids, 'e'].map((id, i) => point(id, i)));
+      draw.groups.create({ id: 'g', featureIds: [...ids, 'e'] });
+      const mine = record();
+      undone();
+      const back = draw.features.restore(mine.all());
+      draw.features.delete('a');
+      draw.features.delete('e');
+      await back;
+      expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['b', 'c', 'd']);
+    },
+  );
+
+  it('leaves the features out of a group ungrouped meanwhile, also one brought back', async () => {
+    const ids = ['a', 'b', 'c', 'd'];
+    draw.features.createMany(ids.map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const mine = record();
+    draw.groups.delete('g');
+    const back = draw.features.restore(mine.all());
+    draw.features.delete('a');
+    // Brings `b` back, with the group, which is then ungrouped
+    draw.features.update('b', { properties: { name: 'b' } });
+    expect(draw.features.get('b')?.groupId).toBe('g');
+    draw.groups.delete('g');
+    await back;
+    expect(store.getGroup('g')).toBeUndefined();
+    expect(['b', 'c', 'd'].map((id) => draw.features.get(id)?.groupId)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('keeps the group in the values of the deletion that emptied it', async () => {
+    draw.features.create(point('a'));
+    draw.groups.create({ id: 'g', featureIds: ['a'] });
+    const undone = record();
+    draw.groups.delete('g');
+    const values = undone.all();
+    undone.stop();
+    const back = draw.features.restore(values);
+    draw.features.update('a', { properties: { name: 'a' } });
+    const mine = record();
+    draw.features.delete('a');
+    const deletion = mine.all();
+    await back;
+    await draw.features.restore(deletion);
+    expect(draw.features.get('a')?.groupId).toBe('g');
+  });
+
+  it('brings the group back with the rest of the values after it stopped', async () => {
+    const ids = ['a', 'b', 'c', 'd'];
+    draw.features.createMany(ids.map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const mine = record();
+    draw.groups.delete('g');
+    const values = mine.all();
+    mine.stop();
+    const stopped = draw.features.restore(values);
+    draw.features.delete('a');
+    draw.setReadOnly(true);
+    expect((await stopped)?.stopped).toBe(true);
+    draw.setReadOnly(false);
+    await draw.features.restore(values);
+    expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['b', 'c', 'd']);
+  });
+
+  it('leaves no empty group behind for a feature that was deleted in it and goes back elsewhere', async () => {
+    draw.features.createMany(['a', 'b'].map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ['a'] });
+    draw.features.create(point('c', 2));
+    const mine = record();
+    draw.features.moveMany(['b'], { groupId: 'g' });
+    draw.features.delete('b');
+    draw.features.moveMany(['a'], { layerId: draw.layers.getOrder()[0] });
+    expect(store.getGroup('g')).toBeUndefined();
+    const back = draw.features.restore(mine.all());
+    draw.features.delete('a');
+    await back;
+    expect(store.getGroup('g')).toBeUndefined();
+    expect(draw.features.get('b')).toBeDefined();
+    expect(draw.features.get('b')?.groupId).toBeUndefined();
+  });
+
+  it('puts back a group emptied before anything of the values was written', async () => {
+    draw.features.createMany(['a', 'b', 'e'].map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ['a', 'b', 'e'] });
+    const mine = record();
+    draw.features.moveMany(['a', 'b'], { layerId: draw.layers.getOrder()[0] });
+    const back = draw.features.restore(mine.all());
+    draw.features.delete('e');
+    expect(store.getGroup('g')).toBeUndefined();
+    await back;
+    expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['a', 'b']);
+  });
+
+  it('puts back a group emptied after it stopped, with the rest of the values', async () => {
+    const ids = ['a', 'b', 'c'];
+    draw.features.createMany(ids.map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const mine = record();
+    draw.groups.delete('g');
+    const values = mine.all();
+    mine.stop();
+    const stopped = draw.features.restore(values);
+    draw.features.update('a', { properties: { name: 'a' } });
+    draw.setReadOnly(true);
+    await stopped;
+    draw.setReadOnly(false);
+    expect(draw.features.get('a')?.groupId).toBe('g');
+    draw.features.delete('a');
+    await draw.features.restore(values);
+    expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['b', 'c']);
+  });
+
+  it.each(['before anything was written', 'after it stopped'])(
+    'puts a group emptied %s back as it was before its changes',
+    async (when) => {
+      const [first] = draw.layers.getOrder();
+      draw.layers.create({ id: 'second', name: 'second' });
+      draw.features.createMany(['a', 'b'].map((id, i) => point(id, i)));
+      draw.groups.create({ id: 'g', name: 'old', featureIds: ['a', 'b'] });
+      const mine = record();
+      draw.groups.update('g', { name: 'new' });
+      draw.groups.move('g', { layerId: 'second' });
+      const stops = when === 'after it stopped';
+      if (stops) draw.groups.delete('g');
+      else draw.features.moveMany(['b'], { layerId: 'second' });
+      const values = mine.all();
+      mine.stop();
+      let back = draw.features.restore(values);
+      if (stops) {
+        draw.features.update('a', { properties: { name: 'a' } });
+        draw.setReadOnly(true);
+        await back;
+        draw.setReadOnly(false);
+      }
+      draw.features.delete('a');
+      expect(store.getGroup('g')).toBeUndefined();
+      if (stops) back = draw.features.restore(values);
+      await back;
+      expect(store.getGroup('g')).toMatchObject({ name: 'old', layerId: first });
+      expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['b']);
+      expect(draw.features.get('b')?.layerId).toBe(first);
+    },
+  );
+
+  it('puts a group back as the values hold it when it went before they were written', async () => {
+    const [first] = draw.layers.getOrder();
+    draw.layers.create({ id: 'second', name: 'second' });
+    draw.features.createMany([point('b'), point('a')]);
+    draw.groups.create({ id: 'g', name: 'old', featureIds: ['b'] });
+    const mine = record();
+    draw.groups.update('g', { name: 'new' });
+    draw.groups.move('g', { layerId: 'second' });
+    mine.stop();
+    // The values hold no row of the last feature of the group
+    draw.features.moveMany(['a'], { groupId: 'g' });
+    draw.features.moveMany(['b'], { layerId: first });
+    const back = draw.features.restore(mine.all());
+    draw.features.delete('a');
+    expect(store.getGroup('g')).toBeUndefined();
+    await back;
+    expect(store.getGroup('g')).toMatchObject({ name: 'old', layerId: first });
+    expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['b']);
+  });
+
+  it('puts a group back for a restore that waits, after the one before it had no use for it', async () => {
+    const layerId = draw.layers.getOrder()[0];
+    draw.features.createMany(['a', 'b', 'c'].map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ['a', 'c'] });
+    const one = record();
+    draw.features.moveMany(['b'], { groupId: 'g' });
+    draw.features.delete('b');
+    one.stop();
+    const two = record();
+    draw.features.moveMany(['c'], { layerId });
+    two.stop();
+    const first = draw.features.restore(one.all());
+    const second = draw.features.restore(two.all());
+    draw.features.delete('a');
+    await first;
+    expect(store.getGroup('g')).toBeUndefined();
+    await second;
+    expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['c']);
+  });
+
+  it('reads the values written back first in a transaction of the Store', async () => {
+    draw.features.create({ ...point('a'), properties: { n: 0 } });
+    const mine = record();
+    draw.features.update('a', { properties: { n: 1 } });
+    const back = draw.features.restore(mine.all());
+    store.transact(() => {
+      draw.features.update('a', { properties: { k: 1 } });
+      expect(draw.features.get('a')?.properties).toEqual({ n: 0, k: 1 });
+    }, 'local');
+    await back;
+    expect(draw.features.get('a')?.properties).toEqual({ n: 0, k: 1 });
+  });
+
+  it('puts a group back for a later feature, after the first one went elsewhere', async () => {
+    const layerId = draw.layers.getOrder()[0];
+    draw.features.createMany(['a', 'b', 'c'].map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ['a', 'c'] });
+    const mine = record();
+    draw.features.moveMany(['b'], { groupId: 'g' });
+    draw.features.delete('b');
+    draw.features.moveMany(['a', 'c'], { layerId });
+    const back = draw.features.restore(mine.all());
+    draw.features.delete('a');
+    await back;
+    expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['c']);
+    expect(draw.features.get('b')?.groupId).toBeUndefined();
+  });
+
+  it('puts no group back that another instance deleted once it was back', async () => {
+    const other = createDraw(createMapStub().map, { store });
+    const ids = ['a', 'b', 'c'];
+    draw.features.createMany(ids.map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const mine = record();
+    draw.groups.delete('g');
+    const back = draw.features.restore(mine.all());
+    draw.features.delete('a');
+    draw.features.update('b', { properties: { name: 'b' } });
+    expect(draw.features.get('b')?.groupId).toBe('g');
+    other.groups.delete('g');
+    await back;
+    expect(store.getGroup('g')).toBeUndefined();
+    other.destroy();
+  });
+
+  it('puts no group back that was made again and deleted meanwhile', async () => {
+    const ids = ['a', 'b', 'c'];
+    draw.features.createMany([...ids, 'z'].map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const mine = record();
+    draw.groups.delete('g');
+    const back = draw.features.restore(mine.all());
+    draw.features.delete('a');
+    draw.groups.create({ id: 'g', featureIds: ['z'] });
+    draw.groups.delete('g');
+    await back;
+    expect(store.getGroup('g')).toBeUndefined();
+    expect(draw.features.get('b')?.groupId).toBeUndefined();
+  });
+
+  it('tells the layer and the group of the features it deletes with their group', async () => {
+    const layerId = draw.layers.getOrder()[0];
+    const mine = record();
+    draw.transact(() => {
+      draw.features.createMany(['a', 'b'].map((id, i) => point(id, i)));
+      draw.groups.create({ id: 'g', featureIds: ['a', 'b'] });
+    });
+    const values = mine.all();
+    mine.stop();
+    // `a` and `b` are kept made no more
+    draw.features.createMany(Array.from({ length: 1100 }, (_, i) => point(`n${i}`, i / 100)));
+    const told: unknown[] = [];
+    draw.on('feature.deleted', ({ feature }) =>
+      told.push([feature.id, feature.layerId, feature.groupId]),
+    );
+    await draw.features.restore(values);
+    expect(told).toEqual([
+      ['a', layerId, 'g'],
+      ['b', layerId, 'g'],
+    ]);
+  });
+
+  it('puts no group back into a layer locked meanwhile', async () => {
+    const home = draw.layers.getOrder()[0];
+    const other = draw.layers.create({ id: 'other', name: 'other' });
+    if (!other) throw new Error('not created');
+    draw.features.createMany(['a', 'b'].map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ['a', 'b'] });
+    const mine = record();
+    draw.features.moveMany(['a', 'b'], { layerId: 'other' });
+    const back = draw.features.restore(mine.all());
+    draw.features.delete('a');
+    expect(store.getGroup('g')).toBeUndefined();
+    draw.layers.update(home, { locked: true });
+    await back;
+    expect(store.getGroup('g')).toBeUndefined();
+  });
+
+  it('tells the values of one change as the one before, not of an earlier one', async () => {
+    draw.features.create(point('a', 0, { properties: { size: 1 } }));
+    const previous: unknown[] = [];
+    for (const size of [2, 3, 4]) {
+      const mine = record();
+      draw.features.update('a', { properties: { size } });
+      const values = mine.all();
+      mine.stop();
+      draw.once('feature.updated', (event) => previous.push(event.previous.properties));
+      draw.features.get('a');
+      await draw.features.restore(values);
+    }
+    expect(previous).toEqual([{ size: 2 }, { size: 3 }, { size: 4 }]);
+  });
+
+  describe('a write in draw.transact after it', () => {
+    async function ungrouped(act: () => void): Promise<void> {
+      const ids = ['a', 'b'];
+      draw.features.createMany(ids.map((id, i) => point(id, i, { properties: { size: 1 } })));
+      draw.groups.create({ id: 'g', featureIds: ids });
+      const mine = record();
+      draw.groups.delete('g');
+      draw.features.updateMany(ids.map((id) => ({ id, patch: { properties: { size: 2 } } })));
+      const back = draw.features.restore(mine.all());
+      draw.transact(act);
+      await back;
+    }
+
+    it('deletes the group with its last feature', async () => {
+      await ungrouped(() => {
+        draw.features.delete('a');
+        draw.features.delete('b');
+      });
+      expect(store.getGroup('g')).toBeUndefined();
+      expect(draw.features.count()).toBe(0);
+    });
+
+    it('tells a feature deleted once, as it was written back', async () => {
+      const layerId = draw.layers.getOrder()[0];
+      const told: unknown[] = [];
+      await ungrouped(() => {
+        draw.on('feature.deleted', ({ feature }) => {
+          told.push(feature.id, feature.properties, feature.layerId, feature.groupId);
+        });
+        draw.on('document.changed', ({ features }) => told.push([...features.deleted.iterate()]));
+        draw.features.delete('a');
+        draw.features.delete('b');
+      });
+      const size = { size: 1 };
+      expect(told).toEqual(['a', size, layerId, 'g', 'b', size, layerId, 'g', ['a', 'b']]);
+    });
+
+    it('tells a feature deleted and created again as updated once', async () => {
+      const mine = record();
+      draw.features.create(point('a'));
+      const back = draw.features.restore(mine.all());
+      const told: string[] = [];
+      for (const type of ['feature.created', 'feature.updated', 'feature.deleted'] as const)
+        draw.on(type, ({ feature }) => told.push(`${type} ${feature.id}`));
+      draw.transact(() => {
+        expect(() => draw.features.update('a', { locked: false })).toThrow('no feature');
+        draw.features.create(point('a', 5));
+      });
+      await back;
+      expect(told).toEqual(['feature.updated a']);
+    });
+
+    it('moves features out of the group they are back in', async () => {
+      await ungrouped(() => {
+        draw.features.moveMany(['a', 'b'], { layerId: draw.layers.getOrder()[0] });
+      });
+      expect(draw.features.get('a')?.groupId).toBeUndefined();
+      expect(draw.features.get('b')?.groupId).toBeUndefined();
+      expect(store.getGroup('g')).toBeUndefined();
+    });
+
+    it.each([
+      [
+        'another group',
+        () => draw.groups.create({ id: 'h', featureIds: ['a'] }),
+        [
+          [undefined, 'g'],
+          ['g', 'h'],
+        ],
+      ],
+      [
+        'no group',
+        () => draw.groups.delete('g'),
+        [
+          [undefined, 'g'],
+          ['g', undefined],
+        ],
+      ],
+      [
+        'the layer',
+        () => draw.features.moveMany(['a'], { layerId: draw.layers.getOrder()[0] }),
+        [
+          [undefined, 'g'],
+          ['g', undefined],
+        ],
+      ],
+    ])('tells what it writes, then the move to %s', async (_, act, groups) => {
+      const told: unknown[] = [];
+      await ungrouped(() => {
+        draw.features.update('a', { properties: { name: 'a' } });
+        draw.on('feature.updated', ({ feature, previous }) => {
+          if (feature.id === 'a')
+            told.push([previous.properties, previous.groupId, feature.groupId]);
+        });
+        act();
+      });
+      const moves = groups as [unknown, unknown][];
+      expect(told).toEqual([
+        [{ size: 2 }, ...moves[0]],
+        [{ size: 1 }, 'g', 'g'],
+        [{ size: 1, name: 'a' }, ...moves[1]],
+      ]);
+    });
+
+    /** The items of the layer and the features of the group, from the back, as an instance reads them */
+    const orderOf = (of: Draw) => {
+      const range = { start: 0, end: 100 };
+      return [
+        of.layers.listItemIds(of.layers.getOrder()[0], range),
+        of.groups.has('g') ? of.groups.listFeatureIds('g', range) : null,
+      ];
+    };
+
+    it('keeps the order the Store has for the writes that follow', async () => {
+      const other = createDraw(createMapStub().map, { store });
+      const layerId = draw.layers.getOrder()[0];
+      draw.features.createMany(['a', 'b', 'c', 'd'].map((id, i) => point(id, i)));
+      draw.groups.create({ id: 'g', featureIds: ['a', 'b', 'c'] });
+      const mine = record();
+      draw.features.moveMany(['c'], { layerId });
+      const back = draw.features.restore(mine.all());
+      draw.transact(() => {
+        // The keys of the front of both are read before and after
+        draw.features.create(point('e'));
+        draw.features.create({ ...point('f'), groupId: 'g' });
+        draw.features.update('c', { properties: { name: 'c' } });
+        draw.features.create(point('h'));
+        draw.features.create({ ...point('i'), groupId: 'g' });
+        expect(orderOf(draw)).toEqual(orderOf(other));
+      });
+      await back;
+      expect(orderOf(draw)).toEqual(orderOf(other));
+      expect(orderOf(draw)[1]?.at(-1)).toBe('i');
+      expect(orderOf(draw)[0]?.at(-1)).toBe('h');
+      other.destroy();
+    });
+
+    it('creates a feature in front of one it puts back at the front', async () => {
+      const layerId = draw.layers.getOrder()[0];
+      draw.features.createMany(['a', 'b', 'c', 'd'].map((id, i) => point(id, i)));
+      const mine = record();
+      draw.features.moveMany(['c', 'd'], { layerId, index: 0 });
+      const back = draw.features.restore(mine.all());
+      draw.transact(() => {
+        draw.features.create(point('e'));
+        draw.features.update('d', { properties: { name: 'd' } });
+        draw.features.create(point('aa'));
+      });
+      await back;
+      expect(orderOf(draw)[0]?.at(-1)).toBe('aa');
+    });
+
+    it('tells where the features it moves were, and nothing of the places it leaves', async () => {
+      const layerId = draw.layers.getOrder()[0];
+      draw.features.createMany(['a', 'b', 'c'].map((id, i) => point(id, i)));
+      expect(orderOf(draw)[0]).toEqual(['a', 'b', 'c']);
+      const mine = record();
+      draw.features.moveMany(['a'], { layerId, index: 2 });
+      draw.features.update('b', { properties: { size: 2 } });
+      expect(orderOf(draw)[0]).toEqual(['b', 'c', 'a']);
+      const back = draw.features.restore(mine.all());
+      const told: unknown[] = [];
+      draw.on('feature.moved', ({ feature, from, to }) => told.push([feature.id, from, to]));
+      draw.on('document.changed', ({ features }) => {
+        told.push([...features.moved.iterate()], [...features.updated.iterate()]);
+      });
+      draw.transact(() =>
+        draw.features.updateMany([{ id: 'b', patch: { properties: { size: 3 } } }]),
+      );
+      expect(told).toEqual([[], ['b']]);
+      told.length = 0;
+      draw.transact(() =>
+        draw.features.updateMany([{ id: 'a', patch: { properties: { size: 3 } } }]),
+      );
+      expect(told).toEqual([['a', { layerId, index: 2 }, { layerId, index: 0 }], ['a'], ['a']]);
+      await back;
+    });
+
+    it('tells a feature once when the write after it is refused by the lock back', async () => {
+      draw.features.create({ ...point('a'), locked: true });
+      const mine = record();
+      draw.features.update('a', { locked: false });
+      const back = draw.features.restore(mine.all());
+      const told: unknown[] = [];
+      draw.on('feature.updated', ({ feature, previous }) =>
+        told.push([previous.locked, feature.locked]),
+      );
+      draw.transact(() => {
+        expect(draw.features.update('a', { properties: { name: 'a' } })).toBeNull();
+      });
+      await back;
+      expect(told).toEqual([[false, true]]);
+    });
+
+    it('tells a feature not kept made as it was before', async () => {
+      draw.features.create(point('a', 0, { properties: { size: 1 } }));
+      const mine = record();
+      draw.features.update('a', { properties: { size: 2 } });
+      const values = mine.all();
+      mine.stop();
+      draw.features.createMany(Array.from({ length: 1100 }, (_, i) => point(`n${i}`, i / 100)));
+      const previous: unknown[] = [];
+      draw.on('feature.updated', (event) => previous.push(event.previous.properties));
+      const back = draw.features.restore(values);
+      draw.transact(() => draw.features.update('a', { properties: { name: 'n' } }));
+      await back;
+      expect(previous).toEqual([{ size: 2 }, { size: 1 }]);
+    });
+
+    it('reads the values back, and tells each feature as it was before', async () => {
+      let previous: unknown;
+      await ungrouped(() => {
+        draw.once('feature.updated', (event) => {
+          previous = event.previous.properties;
+        });
+        draw.features.update('a', { properties: { name: 'a' } });
+        expect(draw.features.get('a')).toMatchObject({
+          groupId: 'g',
+          properties: { size: 1, name: 'a' },
+        });
+      });
+      expect(previous).toEqual({ size: 2 });
+      expect(draw.features.get('a')).toMatchObject({
+        groupId: 'g',
+        properties: { size: 1, name: 'a' },
+      });
+    });
+  });
+
+  it.each([
+    ['once it ends', () => {}],
+    ['when it stops', () => draw.setReadOnly(true)],
+    ['when the instance is destroyed', () => draw.destroy()],
+  ])('deletes a group whose features back are all deleted meanwhile, %s', async (_, act) => {
+    draw.features.create(point('a'));
+    draw.groups.create({ id: 'g', featureIds: ['a'] });
+    const mine = record();
+    draw.groups.delete('g');
+    const back = draw.features.restore(mine.all()).catch(() => null);
+    draw.features.delete('a');
+    act();
+    await back;
+    expect(store.getGroup('g')).toBeUndefined();
+  });
+
+  it('is over for a write of a listener of its last part, which comes after the next edit', async () => {
+    const ids = ['a', 'b'];
+    draw.features.createMany(ids.map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const mine = record();
+    draw.features.update('a', { properties: { name: 'two' } });
+    const back = draw.features.restore(mine.all());
+    const next = draw.features.updateAll(ids, { properties: { name: 'next' } });
+    const stop = draw.on('document.changed', (change) => {
+      if (change.hasMoreParts) return;
+      stop();
+      draw.features.update('b', { properties: { name: 'last' } });
+    });
+    await back;
+    await next;
+    expect(draw.features.get('b')?.properties).toEqual({ name: 'last' });
+  });
+
   it('brings back a group before an edit started after it deletes a feature of it', async () => {
     const ids = ['a', 'b', 'c', 'd'];
     draw.features.createMany(ids.map((id, i) => point(id, i)));

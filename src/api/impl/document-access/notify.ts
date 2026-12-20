@@ -292,11 +292,11 @@ export function createNotify(
   };
 
   /**
-   * The part of an operation written in parts that the outermost transaction of the instance
-   * writes now (a transaction given the number of its operation), and whether more parts follow
-   * it, as the transactions inside it say
+   * The outermost transaction of the instance under way: the number of the operation it was given,
+   * when it writes a part of one, and whether more parts follow it, as the transactions inside it
+   * say
    */
-  let partScope: { readonly operationId: number; more: boolean } | null = null;
+  let partScope: { readonly operationId: number | undefined; more: boolean } | null = null;
 
   /**
    * The operations written in parts that are under way, by their number, whoever writes them (the
@@ -406,6 +406,13 @@ export function createNotify(
   const followDocument = (): void => {
     const part = ownPart;
     ownPart = null;
+    if (part === null && partScope !== null && !isEmptyChange(documentPending)) {
+      // The Store told no change, as the writes left its rows as they were (features made and
+      // deleted again): the change is a part of the operation all the same
+      const notes = notesFor(documentPending);
+      notes.operationId = partScope.operationId ?? operationNow;
+      notes.hasMoreParts = partScope.more;
+    }
     if (isEmptyChange(documentPending)) {
       if (part && !part.more && openOperations.has(part.operationId)) {
         busTransact(() => endOperation(part.operationId), busSource);
@@ -617,16 +624,18 @@ export function createNotify(
     source: UpdateSource = 'local',
     options?: StoreTransactOptions,
   ): T {
-    if (partScope !== null || storeEntry.depth > 0 || options?.operationId === undefined) {
-      // Inside a part: a transaction that says more parts follow makes the part one of them
+    if (storeEntry.depth > 0) {
+      // Inside another: one that says more parts follow makes the change of the outermost a part
       if (partScope !== null && options?.hasMoreParts === true) partScope.more = true;
       return transactOnce(fn, source, options);
     }
-    partScope = { operationId: options.operationId, more: options.hasMoreParts === true };
+    // One a listener opens while the change of another is told is an outermost one of its own
+    const outer = partScope;
+    partScope = { operationId: options?.operationId, more: options?.hasMoreParts === true };
     try {
       return transactOnce(fn, source, options);
     } finally {
-      partScope = null;
+      partScope = outer;
     }
   }
 
@@ -807,8 +816,11 @@ export function createNotify(
      */
     writesUntold: (): number =>
       busDepth > 0 || toTell.length > 0 ? storeEntry.applied - toldMark : 0,
-    /** Whether the outermost transaction of the instance writes a part of an operation */
-    inPart: (): boolean => partScope !== null,
+    /**
+     * Whether the writes of the instance are a part of an operation whose change comes when the
+     * part ends: not in a transaction of the Store opened from elsewhere, which goes on after it
+     */
+    inPart: (): boolean => partScope?.operationId !== undefined && storeEntry.outermostOpen,
     currentOperationId: (): number | undefined => (storeEntry.depth > 0 ? operationNow : undefined),
     currentSource: (): UpdateSource | undefined =>
       storeEntry.depth > 0 ? storeEntry.source : undefined,

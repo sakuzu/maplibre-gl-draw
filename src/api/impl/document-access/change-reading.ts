@@ -249,6 +249,10 @@ export function createChangeReading(
         features.forget(id);
         if (!feature && change.deletedRowsToken !== undefined) {
           [feature] = makeFeatures(Int32Array.of(ref), [id]);
+          // Its parent names a group that is gone as well: its layer is the one of its row
+          if (feature.layerId !== layerId && !store.getLayer(feature.layerId)) {
+            feature = frozenFeature(feature, { layerId, groupId: feature.layerId });
+          }
         }
         if (feature) deleted.push(feature);
         if (feature?.groupId) {
