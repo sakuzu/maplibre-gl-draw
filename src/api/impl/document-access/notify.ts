@@ -125,6 +125,23 @@ export function createNotify(
   /** Whether the writes of the instance wait for the change of a transaction of the Store */
   let awaitingRows = false;
 
+  /**
+   * Whether the Store has told the change of a transaction the instance opened, which the
+   * instance has yet to tell: a write another instance makes of it meanwhile (a listener of it)
+   * is another change
+   */
+  let ownToTell = false;
+
+  /**
+   * Takes into the change being built what the Store told of a transaction the instance opened and
+   * wrote only as columns in (null for none): read from the change of the Store, as one written to
+   * it directly
+   */
+  let takeColumns: (() => void) | null = null;
+
+  /** Whether the instance opened the outermost transaction of the Store under way, or told */
+  let openedHere = false;
+
   /** The change being told to the listeners of the layer */
   let told: StoreChange | null = null;
 
@@ -404,8 +421,12 @@ export function createNotify(
 
   /** Takes the changes of the document the writes made into the change, and follows them */
   const followDocument = (): void => {
+    const take = takeColumns;
+    takeColumns = null;
+    take?.();
     const part = ownPart;
     ownPart = null;
+    ownToTell = false;
     if (part === null && partScope !== null && !isEmptyChange(documentPending)) {
       // The Store told no change, as the writes left its rows as they were (features made and
       // deleted again): the change is a part of the operation all the same
@@ -429,12 +450,12 @@ export function createNotify(
     }, busSource);
   };
 
-  const flush = (): void => {
-    if (awaitingRows) return;
+  /** Ends the change being built: the change to tell, or null for none */
+  const takePending = (): StoreChange | null => {
     if (isEmptyChange(pending) && !toldWhenEmpty(notesOf(pending))) {
       movesBefore.takeRowPlaces();
       releaseTokensOf(pending);
-      return;
+      return null;
     }
     const change = pending;
     change.source = busSource;
@@ -449,20 +470,45 @@ export function createNotify(
       Object.defineProperty(change, SUMMARY, { value: summaryOf(notes, change) });
       partTold(notes, change.reset === true);
     }
+    return change;
+  };
+
+  /**
+   * Tells a change once those before it have reached every listener. The sets of its IDs are made
+   * now, so that they follow the rows deleted meanwhile, and the positions of its moves are
+   * counted now, before later writes change the order
+   */
+  const tellLater = (change: StoreChange): void => {
+    if (wanted()) {
+      summaryOfChange(change)?.ids();
+      fixMoves(change);
+    }
+    toTell.push(change);
+  };
+
+  /**
+   * Ends the change being built before the transaction of the instance under way does, as a change
+   * of its own: told when that transaction ends
+   */
+  const endChange = (): void => {
+    const change = takePending();
+    if (change) tellLater(change);
+  };
+
+  const flush = (): void => {
+    if (awaitingRows) return;
+    const change = takePending();
     if (delivering) {
-      // Written while a change is told: told once that change has reached every listener. The
-      // sets of its IDs are made now, so that they follow the rows deleted meanwhile, and the
-      // positions of its moves are counted now, before later writes change the order
-      if (wanted()) {
-        summaryOfChange(change)?.ids();
-        fixMoves(change);
-      }
-      toTell.push(change);
+      // Written while a change is told
+      if (change) tellLater(change);
       return;
     }
+    if (!change && toTell.length === 0) return;
     delivering = true;
     try {
-      tell(change);
+      // Those ended before it first (see `endChange`)
+      if (change && toTell.length > 0) tellLater(change);
+      else if (change) tell(change);
       // The changes the listeners wrote, in the order they were written
       for (let next = toTell.shift(); next; next = toTell.shift()) tell(next);
     } finally {
@@ -474,7 +520,7 @@ export function createNotify(
   /** Whether a change is being told to the listeners of the layer */
   let delivering = false;
 
-  /** The changes written while a change is told, to tell after it */
+  /** The changes ended and not told yet: those written while a change is told, to tell after it */
   const toTell: StoreChange[] = [];
 
   /**
@@ -544,13 +590,19 @@ export function createNotify(
     // A new outermost transaction: the one the writes of the instance waited for has ended
     // without a change, and what waited is told now
     if (awaitingRows) releaseAwaiting(storeEntry.lastOuterSource ?? storeEntry.source);
+    // Another instance writes as it is told the change of this one: that change ends before it
+    if (ownToTell) {
+      followDocument();
+      endChange();
+    }
     // A write while a change is told: the positions of its moves are counted before it
     if (told && wanted()) fixMoves(told);
     storeEntry.outerTransactionStarts(change.source);
     operationNow = change.operationId;
     askedNow = watch ? (watch.asksValues(change) ?? null) : null;
     // The values before of the writes of the instance only for the watcher that asks for them
-    if (storeEntry.openedAsOutermost()) return askedNow !== null;
+    openedHere = storeEntry.openedAsOutermost();
+    if (openedHere) return askedNow !== null;
     return true;
   };
 
@@ -711,6 +763,7 @@ export function createNotify(
       }
       if (own) {
         if (!isEmptyChange(foreign)) appendChange(documentPending, foreign, documentFolds);
+        ownToTell = true;
         return;
       }
       // An empty change is told when it ends an operation (see `toldWhenEmpty`), and followed
@@ -723,15 +776,32 @@ export function createNotify(
       const { source } = change;
       const placed = places;
       const part = { operationId: change.operationId, more: change.hasMoreParts };
-      afterTold.push(() =>
+      const take = (): void =>
         client.hold(() =>
           busTransact(() => {
             if (placed) movesBefore.mergeIntoRowPlaces(placed);
             appendChange(pending, foreign, pendingFolds);
             followChange(foreign, part);
           }, source),
-        ),
-      );
+        );
+      if (openedHere) {
+        takeColumns = take;
+        ownToTell = true;
+        return;
+      }
+      afterTold.push(() => {
+        if (busDepth === 0) {
+          take();
+          return;
+        }
+        // Written while another instance is told a change of this one: a change of its own, after
+        // that one (see `asksValuesBefore`)
+        const sourceBefore = busSource;
+        busSource = source;
+        take();
+        endChange();
+        busSource = sourceBefore;
+      });
     } finally {
       if (change.deletedRowsToken !== undefined && !held) {
         store.releaseDeletedRows(change.deletedRowsToken);

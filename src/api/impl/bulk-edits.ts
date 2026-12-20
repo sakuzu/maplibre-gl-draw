@@ -473,6 +473,8 @@ export function createBulkEdits(
         leaveTargets(ref);
         return;
       }
+      // It stopped, or ended, as it was about to write: it holds up none of the edits after it
+      if (stops(queued) || !queue.includes(queued)) continue;
       // Read now, as the edit may have brought the feature back to its group
       if (onlyInTurn && isInGroup(id)) return;
     }

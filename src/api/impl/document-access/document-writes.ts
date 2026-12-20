@@ -141,6 +141,30 @@ export function createDocumentWrites(
     }
   };
 
+  /**
+   * Writes the place of rows of one layer the transaction wrote as columns before: where they were
+   * is noted as such a write notes it, and nothing is told
+   */
+  const writePlacesAsColumns = (
+    places: ReadonlyArray<{ id: string; parent: string; key: string }>,
+  ): void => {
+    writePendingPlaces();
+    const rows = Int32Array.from(places, ({ id }) => tables.getRowRef(id) as number);
+    const now = tables.readValues(rows, ['parent', 'orderKey']).fields;
+    storeEntry.writeRows({
+      rows,
+      fields: new Map<FeatureRowField, unknown[]>([
+        ['parent', places.map(({ parent }) => parent)],
+        ['orderKey', places.map(({ key }) => key)],
+      ]),
+    });
+    storeEntry.markWrote();
+    places.forEach(({ id }, i) => {
+      const container = String(now.get('parent')?.[i]);
+      storeEntry.markColumnPlace(rows[i], id, container, String(now.get('orderKey')?.[i] ?? ''));
+    });
+  };
+
   /** Tells a change of the order of a layer, from what it was */
   const layerOrderChanged = (layerId: string, previous: Layer | undefined): void => {
     bumpLayer(layerId);
@@ -451,14 +475,26 @@ export function createDocumentWrites(
     const { layerId, orderKey: key } = base;
     const layerBefore = getLayer(layerId);
     const memberIds = memberIdsOf(id);
-    const members = memberIds.map((memberId) => getFeature(memberId) as Feature);
     // The features go where the group was
     if (memberIds.length > 0) {
       const keys = keysBetween(base.orderKey, keyInFrontOf(base), memberIds.length);
+      const places = memberIds.map((memberId, i) => ({
+        id: memberId,
+        parent: layerId,
+        key: keys[i],
+      }));
+      // The rows the same transaction wrote as columns are read from the change of the Store: what
+      // this does to them is told there, from where they were before the transaction
+      const asColumns: typeof places = [];
+      const others: typeof places = [];
+      for (const place of places) {
+        const ref = tables.getRowRef(place.id);
+        (ref !== undefined && storeEntry.isColumnRow(ref) ? asColumns : others).push(place);
+      }
+      if (asColumns.length > 0) writePlacesAsColumns(asColumns);
+      const members = others.map((at) => getFeature(at.id) as Feature);
       placesTogether(() => {
-        writePlaces(
-          memberIds.map((memberId, i) => ({ id: memberId, parent: layerId, key: keys[i] })),
-        );
+        writePlaces(others);
         // Each feature leaves its group, told with the places written (see `PlaceScope`)
         for (const member of members) {
           if (!member) continue;

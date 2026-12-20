@@ -7,6 +7,7 @@
  */
 
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
+import { tableReadsOf } from '../../../store/built-in/feature-tables.js';
 import type {
   FeatureRowField,
   FeatureTables,
@@ -32,6 +33,7 @@ export function createPointMarkers(
   places: PlaceReads,
 ) {
   const { rowsOfLayer } = places;
+  const reads = tableReadsOf(tables);
 
   /**
    * The largest radius and outline of a marker the points name (see `largestPointMarker`): read
@@ -41,11 +43,14 @@ export function createPointMarkers(
    */
   let markerExtent: { radius: number; strokeWidth: number } | null = null;
 
-  /** Raises the largest marker by what the styles of rows of one layer name */
+  /**
+   * Raises the largest marker by what the styles of rows name: rows of one layer, with the deleted
+   * ones a change moved with their group or wrote before it deleted them, whose group may be gone
+   */
   const raiseMarker = (refs: Int32Array): void => {
     const extent = markerExtent;
     if (!extent || refs.length === 0) return;
-    const fields = tables.readValues(refs, MARKER_FIELDS).fields;
+    const { fields } = (reads?.readAnyLayer ?? tables.readValues)(refs, MARKER_FIELDS);
     countWork(counts, 'objectsCreated');
     const types = fields.get('type') ?? [];
     const radii = fields.get('style:pointRadius') ?? [];

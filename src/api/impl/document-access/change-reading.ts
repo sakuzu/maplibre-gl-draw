@@ -253,6 +253,8 @@ export function createChangeReading(
           if (feature.layerId !== layerId && !store.getLayer(feature.layerId)) {
             feature = frozenFeature(feature, { layerId, groupId: feature.layerId });
           }
+          // As it was before the change, which may have written it before it deleted it
+          feature = previousOf(ref, id, feature);
         }
         if (feature) deleted.push(feature);
         if (feature?.groupId) {

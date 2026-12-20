@@ -736,6 +736,9 @@ function foldTable(
   }
   for (const row of updated) {
     if (sets.created.has(row) || sets.updated.has(row)) continue;
+    // A row the transaction deleted in another layer, which its group took here: it stays told as
+    // deleted there, once
+    if (others.some((other) => other.sets?.deleted.has(row))) continue;
     // A row moved here: created by the transaction in the layer it left, it is created here
     const there = others.length > 0 ? takeFrom(others, fold, row, ['created', 'updated']) : null;
     if (there === 'created') sets.created.add(row);

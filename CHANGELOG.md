@@ -135,6 +135,25 @@ features, groups, files and layers without writing it.
   of the offset throws.
 - What a listener writes when it is told a change made with
   `draw.transact(fn, { ignoreLocks: true })` keeps to the locks.
+- With several instances of one `Store`, what a listener of one writes when
+  it is told a write of another is a change of its own for the other, with
+  its own operation and source. The two came as one, and the operation of
+  a bulk edit ended that way was never told as ended.
+- A change that writes a feature and then deletes it tells the other
+  instances the feature as it was before the change. They were told the
+  values and the group it had just before its deletion. The `Store` lists
+  a row deleted before its group goes to another layer as deleted only.
+- When `restore` deletes a group the changes created, each feature it takes
+  out of it is told once, as it was before. One that came back was told as
+  created and then as updated out of that group.
+- A write to a feature that a `deleteMany` under way deletes first throws a
+  `DrawError` with the code `notFound`, also behind a `restore` that
+  refuses. It threw an `Error` without a code there.
+- The copies `duplicate` puts in a group of their own are in the layer of
+  that group, when the first group moves to another layer meanwhile.
+- A subscriber that asks for the values before is told a change of
+  geometries one of whose features an earlier listener moved to another
+  layer. It was told nothing, and an error was logged.
 - With the terrain on, the box of the selection, the line to its rotate
   handle and the boxes of the sets of `draw.highlights` keep their width
   on a slope. They were drawn thinner there, down to about half.
