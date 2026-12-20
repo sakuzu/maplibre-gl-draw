@@ -6,7 +6,8 @@
  *
  * A renderer that draws lines with thickness using triangle strips.
  * It uses the same HHAA scheme as SDFLineRenderer.
- * Normals are computed in screen space to achieve a uniform line width.
+ * Normals are computed in screen space to achieve a uniform line width: the vertices before and after
+ * a vertex are projected each at its own elevation, so that a line keeps its width on a slope.
  *
  * Its program has a second form, made when it is first drawn with: the box of an aggregate a sketch
  * moves (all of the selection, a set framed in a color), and the line to its rotate handle, read by
@@ -117,9 +118,10 @@ interface StrokeVertex {
   distance: number;
 }
 
-// The structure of the vertex data: lng, lat, prevLng, prevLat, nextLng, nextLat, side, distance
-const FLOATS_PER_VERTEX = 9;
-const STRIDE = FLOATS_PER_VERTEX * 4; // 36 bytes
+// The structure of the vertex data: lng, lat, prevLng, prevLat, nextLng, nextLat, side, distance, and
+// the elevations of the vertex, of the previous one and of the next one
+const FLOATS_PER_VERTEX = 11;
+const STRIDE = FLOATS_PER_VERTEX * 4; // 44 bytes
 
 /**
  * The cumulative distance of every vertex of a path, in CSS px at `zoom` (for dashes)
@@ -151,9 +153,9 @@ layout(location = 1) in vec2 a_prev;     // The previous vertex (relative coordi
 layout(location = 2) in vec2 a_next;     // The next vertex (relative coordinates: dLng, dLat)
 layout(location = 3) in float a_side;    // +1 (left side) or -1 (right side)
 layout(location = 4) in float a_distance;
-// The elevation (in meters) to place this vertex on. Below the sentinel, the ground
-// elevation is used
-layout(location = 5) in float a_elevation_m;
+// The elevations (in meters) to place this vertex, the previous one and the next one on. Below the
+// sentinel, the ground elevation is used
+layout(location = 5) in vec3 a_elevations_m;
 `;
 
 /** The GLSL of the points of the box of an aggregate, in place of the attributes */
@@ -163,7 +165,7 @@ vec2 a_prev = vec2(0.0);
 vec2 a_next = vec2(0.0);
 float a_side = 1.0;
 float a_distance = 0.0;
-float a_elevation_m = ${NO_ELEVATION.toFixed(1)};
+vec3 a_elevations_m = vec3(${NO_ELEVATION.toFixed(1)});
 `;
 
 /**
@@ -186,7 +188,12 @@ const BOX_VERTEX_MAIN_GLSL = `    v_dist = 0.0;
     a_prev = boxPathPoint(i > 0 ? i - 1 : (closed ? last - 1 : 0));
     a_next = boxPathPoint(i < last ? i + 1 : (closed ? 1 : last));
     a_distance = boxPathDistance(i);
-    if (u_terrain_on > 0.5) a_elevation_m = aggregateBoxElevation(a_pos);
+    if (u_terrain_on > 0.5) {
+        a_elevations_m = vec3(
+            aggregateBoxElevation(a_pos),
+            aggregateBoxElevation(a_prev),
+            aggregateBoxElevation(a_next));
+    }
 `;
 
 /** A form of the program: its projection and the locations of its uniforms */
@@ -259,8 +266,8 @@ export class StrokeRenderer {
   /**
    * Set up the vertex attributes on the VAO
    *
-   * The structure of the vertex data: lng, lat, prevLng, prevLat, nextLng, nextLat, side, distance
-   * (8 floats = 32 bytes)
+   * The structure of the vertex data: lng, lat, prevLng, prevLat, nextLng, nextLat, side, distance,
+   * and three elevations (11 floats = 44 bytes)
    */
   private setupVAO(): void {
     const gl = this.gl;
@@ -279,7 +286,7 @@ export class StrokeRenderer {
     gl.enableVertexAttribArray(4);
     gl.vertexAttribPointer(4, 1, gl.FLOAT, false, STRIDE, 28); // a_distance
     gl.enableVertexAttribArray(5);
-    gl.vertexAttribPointer(5, 1, gl.FLOAT, false, STRIDE, 32); // a_elevation_m
+    gl.vertexAttribPointer(5, 3, gl.FLOAT, false, STRIDE, 32); // a_elevations_m
 
     gl.bindVertexArray(null);
   }
@@ -397,11 +404,12 @@ ${box ? BOX_VERTEX_MAIN_GLSL : ''}    // When an explicit elevation is given, pl
     // than using the DEM. A "single plate enclosing the feature", such as a selection
     // box, twists in space if a different height is picked up for each vertex
     // (view/ui/selection-ui-drawer.ts)
-    if (a_elevation_m > -1.0e5) {
+    bool each = a_elevations_m.x > -1.0e5;
+    if (each) {
         // The per-vertex elevation (the value the CPU obtained from the ground). It is the
         // same value as in hit testing, so the drawn line and the position that can be
         // grabbed match structurally
-        g_anchor_elevation_m = a_elevation_m;
+        g_anchor_elevation_m = a_elevations_m.x;
         g_anchor_elevation_on = 1.0;
     } else if (u_explicit_elevation_m > -1.0e5) {
         g_anchor_elevation_m = u_explicit_elevation_m;
@@ -411,7 +419,11 @@ ${box ? BOX_VERTEX_MAIN_GLSL : ''}    // When an explicit elevation is given, pl
     // Offset mode: project the current, previous and next vertices into clip space
     // (using the relative coordinates already computed on the CPU side)
     vec4 currentClip = projectOffset(a_pos);
+    // Each on its own ground: at the elevation of this vertex, the direction of the line would be
+    // that of a level one, and the line would get thinner on a slope
+    if (each) g_anchor_elevation_m = a_elevations_m.y;
     vec4 prevClip = projectOffset(a_prev);
+    if (each) g_anchor_elevation_m = a_elevations_m.z;
     vec4 nextClip = projectOffset(a_next);
 
     // Convert into screen space
@@ -759,6 +771,8 @@ void main() {
           ]),
         )
       : null;
+    const elevationOf = (lng: number, lat: number): number =>
+      elevations?.get(`${lng},${lat}`) ?? NO_ELEVATION;
 
     const vertices = this.generateVertices(
       lngLatCoords,
@@ -792,9 +806,9 @@ void main() {
       vertexData[base + 5] = nextOffset[1];
       vertexData[base + 6] = vertices[i].side;
       vertexData[base + 7] = vertices[i].distance;
-      vertexData[base + 8] = elevations
-        ? (elevations.get(`${vertices[i].lng},${vertices[i].lat}`) ?? NO_ELEVATION)
-        : NO_ELEVATION;
+      vertexData[base + 8] = elevationOf(vertices[i].lng, vertices[i].lat);
+      vertexData[base + 9] = elevationOf(vertices[i].prevLng, vertices[i].prevLat);
+      vertexData[base + 10] = elevationOf(vertices[i].nextLng, vertices[i].nextLat);
     }
 
     // Transfer the vertex data (the VAO and the vertex buffer are reused)
