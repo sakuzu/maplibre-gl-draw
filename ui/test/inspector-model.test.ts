@@ -445,6 +445,15 @@ describe('the operations', () => {
     expect(failing.features.getMany).toHaveBeenCalledOnce();
   });
 
+  it('select what is left of the features they made', () => {
+    const fake = fakeDocument({ features: [square('a')] });
+    const draw = fake.asDraw as unknown as InspectorDraw;
+    // A listener of the change deleted the first one
+    fake.mocks.features.buffer.mockReturnValue([undefined, square('made')]);
+    expect(runBuffer(draw, createIdSet(['a']), 250)).toEqual(['made']);
+    expect(fake.mocks.selection.set).toHaveBeenLastCalledWith('feature', ['made']);
+  });
+
   it('run nothing on fewer than two features', () => {
     for (const op of ['union', 'intersection', 'difference'] as const) {
       const fake = fakeDocument({ features: [square('a'), square('b')] });

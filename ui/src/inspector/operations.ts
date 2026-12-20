@@ -89,10 +89,16 @@ export function toMeters(value: number, unit: DistanceUnit): number {
   return value * METERS[unit];
 }
 
-/** Selects the features an operation made, when it made any */
-function selectResults(draw: InspectorDraw, features: readonly Feature[] | null): string[] | null {
+/**
+ * Selects the features an operation made, when it made any. Core gives undefined in the place of one
+ * that a listener of the change deleted at once
+ */
+function selectResults(
+  draw: InspectorDraw,
+  features: readonly (Feature | undefined)[] | null,
+): string[] | null {
   if (!features) return null;
-  const ids = features.map((f) => f.id);
+  const ids = features.flatMap((f) => (f ? [f.id] : []));
   if (ids.length > 0) draw.selection.set('feature', ids);
   return ids;
 }

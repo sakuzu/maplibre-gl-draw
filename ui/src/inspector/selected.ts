@@ -35,7 +35,8 @@ function isNotFound(error: unknown): boolean {
  * Runs an edit on those of the features that are in the document, again without the ones core
  * finds deleted
  *
- * @param edit - The edit, one call of core outside of a transaction, given the IDs left in their order; none when all of them are deleted
+ * @param edit - The edit, one call of core outside of a transaction, given the IDs left in their
+ *   order; none when all of them are deleted
  */
 export function editExisting<T>(
   draw: Pick<InspectorDraw, 'features'>,
