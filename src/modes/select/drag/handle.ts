@@ -13,8 +13,8 @@
  * of, the patch is asked once more, for the feature as it is drawn then, and the patch drawn (the
  * one given there, or the one given before when it gives none) is written once, as
  * `features.update` writes it, as the operation of the drag. A drag the handle never gave a patch
- * for writes nothing. The bulk edit being written reaches the feature when the drag starts (the
- * handler of the drag applies it).
+ * for writes nothing. The bulk edits under way reach the feature when the drag starts (the
+ * handler of the drag applies them).
  */
 
 import type { FeaturePatch } from '../../../api/model.js';

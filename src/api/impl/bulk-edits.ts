@@ -33,18 +33,25 @@
  * - The edits of this client are written one at a time, in the order they were started. A write
  *   of a few features of this client does not wait: before it reads a feature to write it, or to
  *   make the values it writes (and, as a net, the layer before it writes the row of a feature),
- *   the edit being written is first applied to that feature alone. Outside a transaction, that is a transaction of its own, a
- *   part of the operation of the edit; inside one (the fn of `draw.transact`, or the transaction
- *   a write opened before it writes the row), it is written in that transaction. A change written
- *   to the Store directly is not held up: a later part reads the values the features have then.
+ *   the edits started before it, the one being written and those that wait, are first applied to
+ *   that feature alone, in their order. Outside a transaction, that is a transaction of its own
+ *   for each, a part of the operation of the edit; inside one (the fn of `draw.transact`, or the
+ *   transaction a write opened before it writes the row), it is written in that transaction. A
+ *   change written to the Store directly is not held up: a later part reads the values the
+ *   features have then. What a listener writes while a part is told is such a write too. An edit
+ *   whose writes depend on more than the feature (`BulkWorkHooks.onlyInTurn`: a `restore`, a
+ *   duplication) is applied first only while it is the one being written: while it waits, the
+ *   write comes before it. The write comes before the edits after it as well, for a feature of
+ *   its target or of a group.
  * - Read-only stops the edits: each writes its last part, with nothing in it and
  *   `stopped: true`. So does a work that met an error it does not throw (a failure, read from
  *   `BulkWorkHooks.outcome` each time the work is called): the part it was met in ends there as
  *   one that more follow, the edit stops at its next turn the same way, and its promise rejects
  *   with the error. Whether an edit stops is held in one place (`Edit.stop`, read through
- *   `stops`). `destroy` writes that part for the edit being written, and then rejects every
- *   edit with `invalidState`; the edits waiting write nothing. In the fn of a
- *   `draw.transact`, that part is written once the transaction has closed, before
+ *   `stops`). `destroy` writes that part for the edit being written, and for those waiting a part
+ *   of which was told (applied first to a feature, or started in a `draw.transact`), and then rejects every edit with `invalidState`; the others
+ *   write nothing. In the fn of a `draw.transact`, those parts are written once the transaction
+ *   has closed, before
  *   `draw.transact` returns (a transaction of the Store has one number); in a transaction opened
  *   on the Store directly, it folds into that transaction and closes nothing, so that the
  *   operation stays open.
@@ -325,15 +332,20 @@ export function createBulkEdits(
   const queue: Queued[] = [];
   /** Whether a task that writes the next part is waiting */
   let waiting = false;
-  /** Whether the edits write a part now (the writes of the layer then do not call back) */
+  /**
+   * Whether the edits write now (the writes of the layer then do not call back): not while the
+   * change of a part is told, as what a listener writes then is a write of this client
+   */
   let writing = false;
+  /** How many writes have the edits under way applied first to a feature now, listeners included */
+  let applyingFirst = 0;
   let destroyed = false;
   let scope: TransactionScope | null = null;
   /**
-   * The edit being written when the instance was destroyed in the fn of `draw.transact`: its last
-   * part is written once the transaction has closed
+   * The edits to end when the instance was destroyed in the fn of `draw.transact`: the last part
+   * of each is written once the transaction has closed
    */
-  let closeAfterTransaction: Edit | null = null;
+  let closeAfterTransaction: Edit[] = [];
   let stopListening: (() => void) | null = null;
 
   const { readTarget, indexTarget, kindsOf } = createTargetReader(layer, counts);
@@ -367,6 +379,17 @@ export function createBulkEdits(
     return first && !isSlot(first) ? first : undefined;
   };
 
+  /** Runs `fn`, which the edits write in: the writes of the layer do not call back then */
+  const asWriting = <T>(fn: () => T): T => {
+    const was = writing;
+    writing = true;
+    try {
+      return fn();
+    } finally {
+      writing = was;
+    }
+  };
+
   /**
    * Gives the work of an edit that asks before its parts (`beforePart`) the features it may write
    * next, outside any transaction of the edit. The writes of the layer do not call back then, as
@@ -375,16 +398,13 @@ export function createBulkEdits(
   const askBefore = (edit: Edit, ids: readonly string[]): void => {
     const { work } = edit;
     if (!('writeFeatures' in work) || !work.beforePart || ids.length === 0) return;
-    const was = writing;
-    writing = true;
-    try {
-      callWork(edit, () => work.beforePart?.(ids));
-    } finally {
-      writing = was;
-    }
+    asWriting(() => callWork(edit, () => work.beforePart?.(ids)));
   };
 
-  /** Runs `fn` with the locks ignored when the edit ignores them */
+  /**
+   * Runs `fn` with the locks ignored when the edit ignores them: around what the edit writes only,
+   * as what a listener writes when it is told keeps to the locks
+   */
   const withLocksOf = <T>(edit: Edit, fn: () => T): T =>
     edit.ignoreLocks ? withLocksIgnored(layer, fn) : fn();
 
@@ -394,69 +414,114 @@ export function createBulkEdits(
 
   /**
    * Called by the layer before a write of this client reads a feature to write it or to make the
-   * values it writes, and before it writes the row of a feature: the edit being written is applied to it first when it has not
-   * reached it yet. Outside a transaction, in a transaction of its own with the number of the
-   * edit, a part that more follow; inside one, in that transaction (a transaction of the Store
-   * has one number)
+   * values it writes, and before it writes the row of a feature: every edit started before that
+   * write and not applied to the feature yet is applied to it first, in the order the edits were
+   * started, those that wait for their turn included. So the write comes after all of them, as it
+   * was made after them
    */
-  const beforeFeatureWrite = (id: string): void => {
+  const beforeFeatureWrite = (ids: readonly string[]): void => {
     if (writing) return;
-    let edit = head();
-    if (!edit || stops(edit)) return;
-    if (edit.work.appliesFirst === false || edit.items) return;
-    const ref = tables.getRowRef(id);
-    if (ref === undefined || !notReached(edit, ref)) return;
-    // An edit that refuses when it is about to write ends as if it had not been started, and the
-    // write goes on with the next one
-    while (!prepareEdit(edit)) {
-      next();
-      const following = head();
-      if (!following || stops(following) || following.inTransaction) return;
-      if (following.work.appliesFirst === false || following.items) return;
-      if (!notReached(following, ref)) return;
-      edit = following;
+    // Those the write comes after, the same for each of its features: not what a listener starts
+    const edits = [...queue];
+    applyingFirst += 1;
+    try {
+      for (const id of ids) {
+        const ref = tables.getRowRef(id);
+        if (ref !== undefined) applyEditsFirst(edits, id, ref);
+      }
+    } finally {
+      applyingFirst -= 1;
     }
-    const current = edit;
+  };
+
+  const isInGroup = (id: string): boolean => layer.getFeaturePlace(id)?.groupId !== undefined;
+
+  /** Applies edits to a feature they have not reached, in their order */
+  const applyEditsFirst = (edits: readonly Queued[], id: string, ref: number): void => {
+    const place = layer.getFeaturePlace(id);
+    // Its layer is being deleted: the write is refused, and so would be what the edits write
+    if (place && layer.isLayerBeingDeleted(place.layerId)) return;
+    for (const queued of edits) {
+      // Started while a write of this client had the edits applied first (by a listener, or the
+      // function of an edit): that write, whose values may be read already, comes before it
+      if (!isSlot(queued) && queued.late && layer.currentOperationId() !== undefined) return;
+      // A load writes features that are not there yet, an edit that stops (read-only included)
+      // writes nothing more, and one before it may have ended some meanwhile (the destroy all)
+      if (isSlot(queued) || queued.items || stops(queued) || !queue.includes(queued)) continue;
+      const left = notReached(queued, ref);
+      // What the edit writes depends on what the edits before it leave, in the groups of its
+      // features as well: it waits for its turn, and the edits after it are not applied before it
+      const { onlyInTurn } = queued.work;
+      if (onlyInTurn && queued !== queue[0] && left) return;
+      if (!left) {
+        if (onlyInTurn && isInGroup(id)) return;
+        continue;
+      }
+      // The edit deletes the feature with its layer: the edits after it have nothing to write to it
+      if (queued.work.appliesFirst === false) return;
+      applyFirst(queued, id, ref);
+      // The edit deleted the feature: it leaves the targets now, as a transaction that creates it
+      // again (with the same row) tells no deletion
+      if (tables.getRowRef(id) !== ref) {
+        leaveTargets(ref);
+        return;
+      }
+      // Read now, as the edit may have brought the feature back to its group
+      if (onlyInTurn && isInGroup(id)) return;
+    }
+  };
+
+  /**
+   * Applies an edit to one feature it has not reached yet. Outside a transaction, in a transaction
+   * of its own with the number of the edit, a part that more follow; inside one, in that
+   * transaction (a transaction of the Store has one number)
+   */
+  const applyFirst = (edit: Edit, id: string, ref: number): void => {
+    // An edit that refuses when it is about to write ends as if it had not been started
+    if (!prepareEdit(edit)) {
+      next();
+      return;
+    }
     // What the work asks before it writes, outside the transaction it is written in when that is
     // one of its own; the edit may stop, or end, meanwhile
-    if (asksBefore(current)) {
-      askBefore(current, [id]);
-      if (queue[0] !== current || stops(current)) return;
+    if (asksBefore(edit)) {
+      askBefore(edit, [id]);
+      if (!queue.includes(edit) || stops(edit)) return;
     }
     edit.early.add(ref);
-    writing = true;
     try {
-      const through = withLocksOf(current, () => {
-        if (layer.currentOperationId() !== undefined) return visit(current, id, ref);
-        return layer.transact(
-          () => {
-            // A part that more follow, the last one of the edit being written later; only in a
-            // transaction of its own, not one of the Store opened elsewhere that it folded into
-            if (layer.currentOperationId() === current.operationId) {
-              layer.transact(nothing, current.source, { hasMoreParts: true });
-            }
-            return visit(current, id, ref);
-          },
-          current.source,
-          { operationId: current.operationId },
-        );
-      });
+      const write = () => asWriting(() => withLocksOf(edit, () => visit(edit, id, ref)));
+      const through =
+        layer.currentOperationId() !== undefined
+          ? write()
+          : layer.transact(
+              () => {
+                // A part that more follow, the last one of the edit being written later; only in a
+                // transaction of its own, not one of the Store opened elsewhere that it folded into
+                if (layer.currentOperationId() === edit.operationId) {
+                  edit.opened = true;
+                  layer.transact(nothing, edit.source, { hasMoreParts: true });
+                }
+                return write();
+              },
+              edit.source,
+              { operationId: edit.operationId },
+            );
       // A feature the work could not write then is written by a later part
-      if (!through) current.early.delete(ref);
+      if (!through) edit.early.delete(ref);
     } catch (error) {
       // A write that threw is not taken as applied (the Store refused it): a later part writes it
-      current.early.delete(ref);
+      edit.early.delete(ref);
       throw error;
-    } finally {
-      writing = false;
     }
   };
 
   /**
    * Prepares the work of an edit about to write for the first time; an edit whose work throws
-   * then ends, rejected with what it threw, and nothing of it is written
+   * then ends, rejected with what it threw, and nothing of it is written. One started in a
+   * `draw.transact`, whose change was told as its first part, ends at its turn with its last part
    *
-   * @returns False when the edit ended
+   * @returns False when the edit ended, or ends at its turn
    */
   const prepareEdit = (edit: Edit): boolean => {
     if (edit.prepared) return true;
@@ -464,6 +529,10 @@ export function createBulkEdits(
     try {
       edit.work.prepare?.();
     } catch (error) {
+      if (edit.opened) {
+        stopAt(edit, { error });
+        return false;
+      }
       leave(edit);
       edit.reject(error);
       return false;
@@ -479,6 +548,14 @@ export function createBulkEdits(
   const endWork = (edit: Edit, stopped: boolean): void => {
     const more = edit.work.end?.(stopped);
     if (typeof more === 'number') edit.counts.changedCount += more;
+  };
+
+  /** Takes a row deleted out of the targets of the edits */
+  const leaveTargets = (ref: number): void => {
+    for (const queued of queue) {
+      if (isSlot(queued) || queued.items) continue;
+      if (findSorted(queued.sorted, ref) >= 0) queued.gone.add(ref);
+    }
   };
 
   /**
@@ -503,11 +580,7 @@ export function createBulkEdits(
     for (const rows of change.rows.layers.values()) {
       const { deleted } = rows;
       for (let i = 0; i < deleted.length; i++) {
-        const ref = deleted[i];
-        for (const queued of queue) {
-          if (isSlot(queued) || queued.items) continue;
-          if (findSorted(queued.sorted, ref) >= 0) queued.gone.add(ref);
-        }
+        leaveTargets(deleted[i]);
       }
     }
   };
@@ -565,38 +638,31 @@ export function createBulkEdits(
     let rows = 0;
     // Whether the part closed the operation of the edit (its last part)
     let closed = false;
-    writing = true;
-    try {
-      withLocksOf(edit, () =>
-        asWritesOf(edit, () =>
-          layer.transact(
-            () => {
-              while (edit.at < edit.size) {
-                const size = batched
-                  ? Math.max(1, Math.min(batchSizeOf(edit, now() - started), limit - rows))
-                  : 1;
-                const batch = writeNext(edit, size);
-                rows += batch.rows;
-                // The part ends where the work stopped before a feature, or the edit stops
-                if (batch.cut || rows >= limit || now() - started >= budget || stops(edit)) break;
-              }
-              // Rows are left, or the edit stops at its next turn: the change of this part is one
-              // that more follow
-              if (edit.at < edit.size || stops(edit)) {
-                layer.transact(nothing, edit.source, { hasMoreParts: true });
-              } else {
-                endWork(edit, false);
-                closed = true;
-              }
-            },
-            edit.source,
-            { operationId: edit.operationId },
-          ),
-        ),
-      );
-    } finally {
-      writing = false;
-    }
+    /** Writes the features of the part, in its transaction */
+    const write = (): void => {
+      while (edit.at < edit.size) {
+        const size = batched
+          ? Math.max(1, Math.min(batchSizeOf(edit, now() - started), limit - rows))
+          : 1;
+        const batch = writeNext(edit, size);
+        rows += batch.rows;
+        // The part ends where the work stopped before a feature, or the edit stops
+        if (batch.cut || rows >= limit || now() - started >= budget || stops(edit)) break;
+      }
+      // Rows are left, or the edit stops at its next turn: the change of this part is one
+      // that more follow
+      if (edit.at < edit.size || stops(edit)) {
+        layer.transact(nothing, edit.source, { hasMoreParts: true });
+      } else {
+        endWork(edit, false);
+        closed = true;
+      }
+    };
+    asWritesOf(edit, () =>
+      layer.transact(() => asWriting(() => withLocksOf(edit, write)), edit.source, {
+        operationId: edit.operationId,
+      }),
+    );
     if (rows > 0) {
       // The rows of the next part, from the time a row took in this one, listeners included
       const perRow = (now() - started) / rows;
@@ -651,13 +717,11 @@ export function createBulkEdits(
       return true;
     }
     try {
-      withLocksOf(edit, () =>
-        asWritesOf(edit, () =>
-          layer.transact(() => endWork(edit, true), edit.source, {
-            operationId: edit.operationId,
-            stopped: true,
-          }),
-        ),
+      asWritesOf(edit, () =>
+        layer.transact(() => withLocksOf(edit, () => endWork(edit, true)), edit.source, {
+          operationId: edit.operationId,
+          stopped: true,
+        }),
       );
     } catch (error) {
       if (error instanceof DrawError && error.code === 'invalidState') return false;
@@ -769,6 +833,8 @@ export function createBulkEdits(
       passed: false,
       at: 0,
       started: false,
+      opened: false,
+      late: applyingFirst > 0,
       early: new Set(),
       gone: new Set(),
       // The work of the listeners is not known before the first part: it writes a batch at most
@@ -785,6 +851,11 @@ export function createBulkEdits(
       markEnded,
     };
     countWork(counts, 'objectsCreated', 4);
+    if (edit.late) {
+      schedule(() => {
+        edit.late = false;
+      });
+    }
     return { edit, promise };
   };
 
@@ -977,7 +1048,9 @@ export function createBulkEdits(
       const result = run(() => {
         // The change of the transaction is the first part of the edit started in `fn`, unless
         // `fn` destroyed the instance (the edit then does not start: destroy rejected it)
-        if (own.edit && !destroyed) layer.transact(nothing, source, { hasMoreParts: true });
+        if (!own.edit || destroyed) return;
+        own.edit.opened = true;
+        layer.transact(nothing, source, { hasMoreParts: true });
       });
       returned = true;
       return result;
@@ -995,14 +1068,14 @@ export function createBulkEdits(
           next();
         }
       }
-      // `fn` destroyed the instance: the edit being written ends its operation now that the
-      // transaction has closed, and then rejects
+      // `fn` destroyed the instance: the edits under way end their operations now that the
+      // transaction has closed, and then reject
       const closing = closeAfterTransaction;
-      if (closing) {
-        closeAfterTransaction = null;
-        writeLastPartOnDestroy(closing);
-        closing.markEnded();
-        closing.reject(destroyedError());
+      closeAfterTransaction = [];
+      for (const each of closing) writeLastPartOnDestroy(each);
+      for (const each of closing) {
+        each.markEnded();
+        each.reject(destroyedError());
       }
     }
   };
@@ -1033,13 +1106,11 @@ export function createBulkEdits(
     next();
   };
 
-  /** Writes the last part of the edit being written when the instance is destroyed */
+  /** Writes the last part of an edit under way when the instance is destroyed */
   const writeLastPartOnDestroy = (edit: Edit): void => {
     try {
-      withLocksOf(edit, () =>
-        asWritesOf(edit, () =>
-          layer.transact(nothing, edit.source, { operationId: edit.operationId, stopped: true }),
-        ),
+      asWritesOf(edit, () =>
+        layer.transact(nothing, edit.source, { operationId: edit.operationId, stopped: true }),
       );
     } catch (error) {
       console.error('Error while the last part of a bulk edit was written:', error);
@@ -1055,17 +1126,19 @@ export function createBulkEdits(
     if (destroyed) return;
     letGoOfSlots('destroyed');
     const edits = queue.splice(0) as Edit[];
-    const first = edits[0];
-    // The edit being written ends its operation for the subscribers of the Store first; in the fn
-    // of draw.transact, once its transaction has closed (it would fold into it, its number and
-    // `stopped` unused). An edit that makes its items and has written nothing has no part to end
-    if (first && !first.inTransaction && (first.started || !first.items)) {
-      if (scope) closeAfterTransaction = first;
-      else writeLastPartOnDestroy(first);
-    }
+    // The edit being written, and those a part of which was told, end their operations for the
+    // subscribers of the Store first; in the fn of draw.transact, once its transaction has closed
+    // (they would fold into it, their numbers and `stopped` unused). An edit that makes its items
+    // and has written nothing has no part to end
+    const open = edits.filter(
+      (edit, i) => edit.opened || (!edit.inTransaction && i === 0 && (edit.started || !edit.items)),
+    );
+    // Before the last parts are told, so that a listener starts no edit that would never end
     destroyed = true;
+    if (scope) closeAfterTransaction = open;
+    else for (const edit of open) writeLastPartOnDestroy(edit);
     for (const edit of edits) {
-      if (edit === closeAfterTransaction) continue;
+      if (closeAfterTransaction.includes(edit)) continue;
       edit.markEnded();
       edit.reject(destroyedError());
     }

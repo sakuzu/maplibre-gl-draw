@@ -275,9 +275,9 @@ function prepareGroup(
   requireRecord(input, 'The input');
   const ids = requireIds(input.featureIds, 'featureIds');
   if (ids.length === 0) throw invalidInput('A group needs at least one feature');
+  // The group writes its members: the edits under way are applied to them first
+  store.applyEditsFirst?.(ids);
   const members = ids.map((featureId) => {
-    // The group writes its members: the edit being written in parts is applied to them first
-    store.applyEditFirst?.(featureId);
     const feature = store.getFeature(featureId);
     if (!feature) throw notFound('feature', featureId);
     if (claimed.has(featureId)) {

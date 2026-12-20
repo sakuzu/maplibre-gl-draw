@@ -555,6 +555,57 @@ describe('the values of the subscribers', () => {
     await one;
     expect(draw.features.get('a')?.properties).toEqual({ name: 'one', other: true });
   });
+
+  it('checks the values once the edits before it have ended, when a write touches a feature meanwhile', async () => {
+    const going = draw.layers.create({ id: 'going' })?.id as string;
+    draw.features.createMany([point('a'), point('b', 1), point('c', 2, { layerId: going })]);
+    const mine = record();
+    draw.features.updateMany(
+      ['a', 'b', 'c'].map((id) => ({ id, patch: { properties: { name: 'two' } } })),
+    );
+    const values = mine.all();
+    mine.stop();
+    const removed = draw.layers.delete(going);
+    const back = draw.features.restore(values);
+    const refused = expect(back).rejects.toMatchObject({ code: 'notFound' });
+    draw.features.update('a', { properties: { other: true } });
+    await removed;
+    await refused;
+    // Nothing of it was written
+    expect(draw.features.get('a')?.properties).toEqual({ name: 'two', other: true });
+    expect(draw.features.get('b')?.properties).toEqual({ name: 'two' });
+  });
+
+  it('brings back a group for its other features, when one of them is deleted meanwhile', async () => {
+    const ids = ['a', 'b', 'c', 'd'];
+    draw.features.createMany(ids.map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const mine = record();
+    draw.groups.delete('g');
+    const values = mine.all();
+    const named = draw.features.updateAll(ids, { properties: { name: 'all' } });
+    const back = draw.features.restore(values);
+    draw.features.delete('a');
+    await named;
+    await back;
+    expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['b', 'c', 'd']);
+  });
+
+  it('brings back a group before an edit started after it deletes a feature of it', async () => {
+    const ids = ['a', 'b', 'c', 'd'];
+    draw.features.createMany(ids.map((id, i) => point(id, i)));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const mine = record();
+    draw.groups.delete('g');
+    const back = draw.features.restore(mine.all());
+    const removed = draw.features.deleteMany(['a']);
+    // Brings `a` back to the group first; its deletion then waits, or the group would be empty
+    draw.features.update('a', { properties: { name: 'one' } });
+    expect(draw.features.has('a')).toBe(true);
+    await back;
+    await removed;
+    expect(draw.groups.listFeatureIds('g', { start: 0, end: 10 })).toEqual(['b', 'c', 'd']);
+  });
 });
 
 describe('the references of the rows', () => {

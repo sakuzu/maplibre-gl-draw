@@ -73,7 +73,7 @@ export function createDocumentWrites(
   const { notePlacesWritten } = movesBefore;
   const { writePendingPlaces, mergeDocument, deletedNow, placesBeforeWrite } = buffer;
   /** Calls the function set before a write of this client writes the row of a feature */
-  const beforeWrite = (id: string): void => beforeFeatureWrite?.(id);
+  const beforeWrite = (ids: readonly string[]): void => beforeFeatureWrite?.(ids);
 
   /** The rows of the features of IDs the change being built deleted, kept while it is written */
   const rowsDeletedNow = (ids: readonly string[]): number[] => {
@@ -161,7 +161,7 @@ export function createDocumentWrites(
    * What is called before a write of this client writes the row of a feature, with its ID (see
    * `DocumentOperations.setBeforeFeatureWrite`)
    */
-  let beforeFeatureWrite: ((id: string) => void) | null = null;
+  let beforeFeatureWrite: ((ids: readonly string[]) => void) | null = null;
 
   /**
    * Runs one write of the document unless read-only; true once it applied, false when the Store
@@ -316,7 +316,7 @@ export function createDocumentWrites(
     updates: Partial<Feature>,
     place?: { parent: string; key: string },
   ): void => {
-    beforeWrite(id);
+    beforeWrite([id]);
     const previous = getFeature(id);
     if (!previous) throw new Error(`Feature with id "${id}" not found`);
     storeEntry.refuseInDeletion(previous.layerId, updates.layerId, layerOfGroup(updates.groupId));
@@ -402,7 +402,7 @@ export function createDocumentWrites(
 
   /** Deletes the row of a feature, and the group its going leaves empty */
   const deleteFeatureRow = (id: string): void => {
-    beforeWrite(id);
+    beforeWrite([id]);
     const feature = getFeature(id);
     if (!feature) throw new Error(`Feature with id "${id}" not found`);
     storeEntry.refuseInDeletion(feature.layerId);
@@ -722,7 +722,7 @@ export function createDocumentWrites(
     beforeWrite,
     mergeDocument,
     /** Sets what is called before a write of this client writes the row of a feature */
-    setBeforeFeatureWrite: (before: ((id: string) => void) | null): void => {
+    setBeforeFeatureWrite: (before: ((ids: readonly string[]) => void) | null): void => {
       beforeFeatureWrite = before;
     },
     /** The container and the key of a feature being created, not written to the Store yet */

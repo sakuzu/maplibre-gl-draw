@@ -70,8 +70,8 @@ export function deleteSelectedVertices(
 ): number {
   // The vertices of a feature drawn with the geometry another sketch gives are not those drawn
   if (givesGeometry?.(selection.featureId) === true) return 0;
-  // The edit being written in parts is applied first to the feature read to be written
-  store.applyEditFirst?.(selection.featureId);
+  // The edits under way are applied first to the feature read to be written
+  store.applyEditsFirst?.([selection.featureId]);
   const feature = store.getFeature(selection.featureId);
   if (!feature) return 0;
 

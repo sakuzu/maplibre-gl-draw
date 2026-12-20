@@ -237,7 +237,7 @@ export function createDocumentAccess(
     updateFeature: (id: string, updates: Partial<Feature>) =>
       write(() => writes.updateFeatureRow(id, updates)),
     // The function the edits written in parts set, called before a write reads the feature
-    applyEditFirst: (id: string) => writes.beforeWrite(id),
+    applyEditsFirst: (ids: readonly string[]) => writes.beforeWrite(ids),
     deleteFeature: (id: string) => write(() => writes.deleteFeatureNow(id)),
     createLayer: (value: Layer, options?: LayerRowOptions) =>
       write(() => writes.createLayerRow(value, options)),
@@ -264,7 +264,7 @@ export function createDocumentAccess(
     currentSource: () => notify.currentSource(),
     writesApplied: () => storeEntry.applied,
     writesUntold: () => notify.writesUntold(),
-    setBeforeFeatureWrite: (before: ((id: string) => void) | null) =>
+    setBeforeFeatureWrite: (before: ((ids: readonly string[]) => void) | null) =>
       writes.setBeforeFeatureWrite(before),
     releaseOpenOperations: () => notify.releaseOpenOperations(),
     setLayersBeingDeleted: (ids: ReadonlySet<string> | null) =>

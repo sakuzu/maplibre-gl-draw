@@ -649,6 +649,8 @@ describe('the geometry verbs', () => {
     expect(codeOf(() => features.intersection(['a']))).toBe('invalidInput');
     expect(codeOf(() => features.difference('a', ['a']))).toBe('invalidInput');
     expect(codeOf(() => features.split('a', 'b'))).toBe('invalidInput');
+    expect(codeOf(() => features.split('a', 'a'))).toBe('invalidInput');
+    expect(codeOf(() => features.split('a', undefined as never))).toBe('notFound');
     expect(codeOf(() => features.buffer(['a'], { distanceMeters: Number.NaN }))).toBe(
       'invalidInput',
     );

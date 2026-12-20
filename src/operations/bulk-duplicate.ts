@@ -44,7 +44,7 @@ export interface DuplicateDeps {
   /** Whether a feature was in the target when the edit started */
   readonly targets: (id: string) => boolean;
   /** Moves the copies of a batch once they are written (the offset); none when left out */
-  readonly move?: Pick<BulkBatchWork, 'writeFeatures'>;
+  readonly move?: Pick<BulkBatchWork, 'writeFeatures' | 'outcome'>;
 }
 
 /**
@@ -88,6 +88,8 @@ export function createDuplicateWork(deps: DuplicateDeps): BulkBatchWork {
   };
 
   return {
+    // Whether the target holds a group whole depends on what the edits before it leave in the group
+    onlyInTurn: true,
     writeFeatures(ids, changed) {
       const copies: DocumentFeature[] = [];
       const places: CreatedPlace[] = [];
@@ -125,6 +127,7 @@ export function createDuplicateWork(deps: DuplicateDeps): BulkBatchWork {
       for (const i of at) changed[i] = 1;
       move?.writeFeatures(copyIds, new Uint8Array(copyIds.length));
     },
+    outcome: () => move?.outcome?.(),
     createdIds: () => created,
   };
 }

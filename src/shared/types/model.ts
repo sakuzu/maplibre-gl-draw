@@ -966,7 +966,8 @@ export interface TransformProvider {
   accepts(operation: TransformOperation): boolean;
   /**
    * Computes an operation for some features: writes into `output` the values each of them has
-   * after it. It is called only with an operation `accepts` took.
+   * after it. It is called only with an operation `accepts` took. An error it throws stops the
+   * edit: the parts written stay, and the promise of the edit rejects with the error.
    *
    * @param operation - What is done, in geographic values: positions as `[longitude,
    *   latitude]` in degrees, angles in degrees

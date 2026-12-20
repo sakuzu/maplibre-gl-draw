@@ -60,19 +60,25 @@ import type {
  *   parts written after; nothing writes it again.
  * - A feature that is locked, or is in a locked group or layer, stays as it is and is counted
  *   (`EditCounts.lockedCount`), and the others change; so does one locked while the edit writes.
- * - The edit stops before it has written everything only when the document turns read-only,
- *   when the instance is destroyed, or when the function given to `updateAll` throws or returns
- *   what is not a patch (`stopped: true`). The parts written stay.
+ * - The edit stops before it has written everything (`stopped: true`) only when the document
+ *   turns read-only, the instance is destroyed, the Store refuses a write, the function given to
+ *   `updateAll` throws or returns what is not a patch, or the computation of a move throws. In
+ *   the last two cases the promise rejects with the error. The parts written stay.
  *
  * The bulk edits of this client are written one at a time, in the order they were started: an
  * edit started while another is being written waits until the last change of that one has
  * arrived, and then writes its own parts (a move and a turn give another result in another
  * order, so the edits are never mixed feature by feature). A write of a few features of this
  * client (a click, a key, `update` and the other methods above) does not wait: when it touches
- * features that the edit being written has not reached yet, the edit is first applied to those
- * features only, as a part of it (inside a transaction that is already open, as a part of that
- * transaction), and then the write is made. The order of the edits is kept so,
- * and the work is that of the features touched. A change written to the Store directly from
+ * features that edits started before it have not reached yet, the one being written or those that
+ * wait, each of these edits is first applied to those features only, in their order, as a part of
+ * it (inside a transaction that is already open, as a part of that transaction), and then the
+ * write is made. The order of the edits is kept so, and the work is that of the features touched.
+ * What a `restore` or a `duplicate` writes depends on more than the features touched (the groups,
+ * the edits started before it): one that waits is not applied first, and the edits started after
+ * one may not be either. The write is then made before them.
+ * The parts of an edit that waits may so arrive between two parts of the one being written: tell
+ * them apart by their `operationId`. A change written to the Store directly from
  * outside the instance is applied at once, and may arrive between two parts; a later part reads
  * the values the features have then.
  */
@@ -608,7 +614,7 @@ export interface EditCounts {
   missingCount: number;
   /**
    * True when the edit stopped before it had written everything: the document turned
-   * read-only, or the instance was destroyed. The parts written stay.
+   * read-only, or the Store refused a write. The parts written stay.
    */
   stopped: boolean;
   /** The features the edit created (the copies of `duplicate`, the features of a load) */

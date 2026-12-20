@@ -345,6 +345,274 @@ describe('the order of the edits', () => {
     expect((run.value as EditCounts).changedCount).toBe(12);
   });
 
+  it('applies the edits that wait first too, in their order, so the write comes after them', async () => {
+    const ids = points(12);
+    const last = ids[11];
+    const color = (pointColor: string) => ({ style: { pointColor } });
+    const told = storeChanges();
+    const red = settled(draw.features.updateAll(ids, color('#ff0000')));
+    const blue = settled(draw.features.updateAll(ids, color('#0000ff')));
+    const logged = settled(edits.start(ids, undefined, tag('A')));
+    draw.features.updateMany([{ id: last, patch: color('#00ff00') }]);
+    expect(draw.features.get(last)?.style).toEqual({ pointColor: '#00ff00' });
+    expect(logOf(last)).toBe('A;');
+    await allTasks();
+    expect(draw.features.get(last)?.style).toEqual({ pointColor: '#00ff00' });
+    for (const id of ids.slice(0, 11)) {
+      expect(draw.features.get(id)?.style).toEqual({ pointColor: '#0000ff' });
+    }
+    expect(ids.every((id) => logOf(id) === 'A;')).toBe(true);
+    // Each edit is one operation still: its parts that more follow, then its last one, once
+    for (const run of [red, blue, logged]) {
+      const { operationId, changedCount, stopped } = run.value as EditCounts;
+      expect([changedCount, stopped]).toEqual([12, false]);
+      const parts = partsOf(told, operationId);
+      expect(parts.at(-1)).toEqual([false, false]);
+      expect(parts.slice(0, -1).every(([more]) => more)).toBe(true);
+    }
+  });
+
+  it('writes the edits that wait in the transaction a write touches a feature in', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const first = settled(edits.start(ids, undefined, tag('A')));
+    const second = settled(edits.start(ids, undefined, tag('B')));
+    draw.transact(() => {
+      draw.features.update(ids[11], { properties: { log: 'W;' } });
+      expect(logOf(ids[11])).toBe('W;');
+    });
+    expect(told.map((change) => change.hasMoreParts)).toEqual([false]);
+    await allTasks();
+    expect(logOf(ids[11])).toBe('W;');
+    expect(logOf(ids[10])).toBe('A;B;');
+    expect((first.value as EditCounts).changedCount).toBe(12);
+    expect((second.value as EditCounts).changedCount).toBe(12);
+  });
+
+  it('applies no edit after the one that deletes the feature, and the write finds none', async () => {
+    const ids = points(12);
+    const removed = settled(draw.features.deleteMany(ids.slice(6)));
+    const after = settled(edits.start(ids, undefined, tag('A')));
+    expect(() => draw.features.update(ids[11], { properties: { x: 1 } })).toThrow(
+      expect.objectContaining({ code: 'notFound' }),
+    );
+    await allTasks();
+    expect((removed.value as EditCounts).changedCount).toBe(6);
+    expect((after.value as EditCounts).changedCount).toBe(6);
+  });
+
+  it('applies the edits after a deletion of another layer, not those after one of its own', async () => {
+    const going = draw.layers.create({})?.id as string;
+    const staying = points(6);
+    const [gone] = points(6, going);
+    const removed = settled(draw.layers.delete(going));
+    const after = settled(edits.start([...staying, gone], undefined, tag('A')));
+    draw.features.update(gone, { properties: { log: 'W;' } });
+    draw.features.update(staying[5], { properties: { log: 'W;' } });
+    expect(logOf(gone)).toBe('W;');
+    await allTasks();
+    expect(logOf(staying[5])).toBe('W;');
+    expect(draw.features.has(gone)).toBe(false);
+    expect((removed.value as EditCounts).stopped).toBe(false);
+    expect((after.value as EditCounts).changedCount).toBe(6);
+  });
+
+  it('applies an edit that waits whose patch is a function of the look', async () => {
+    const ids = points(12);
+    const first = settled(draw.features.updateAll(ids, { style: { pointColor: '#ff0000' } }));
+    const second = settled(
+      draw.features.updateAll(ids, ({ style }) => ({
+        style: { strokeColor: style.pointColor as string },
+      })),
+    );
+    draw.features.update(ids[11], { style: { pointColor: '#00ff00' } });
+    await allTasks();
+    // The function read the color the first edit gave, and the write came after both
+    expect(draw.features.get(ids[11])?.style).toEqual({
+      pointColor: '#00ff00',
+      strokeColor: '#ff0000',
+    });
+    expect(draw.features.get(ids[0])?.style).toEqual({
+      pointColor: '#ff0000',
+      strokeColor: '#ff0000',
+    });
+    expect((first.value as EditCounts).changedCount).toBe(12);
+    expect((second.value as EditCounts).changedCount).toBe(12);
+  });
+
+  it('applies the edits first to a feature a listener writes while a part is told', async () => {
+    const ids = points(12);
+    const color = (pointColor: string) => ({ style: { pointColor } });
+    const stop = draw.on('document.changed', () => {
+      stop();
+      draw.features.updateMany([{ id: ids[11], patch: color('#00ff00') }]);
+    });
+    const red = settled(draw.features.updateAll(ids, color('#ff0000')));
+    const blue = settled(draw.features.updateAll(ids, color('#0000ff')));
+    const logged = settled(edits.start(ids, undefined, tag('A')));
+    // The part told first is the one of the first edit, applied to a feature another write touches
+    draw.features.update(ids[10], color('#ffffff'));
+    await allTasks();
+    expect(draw.features.get(ids[11])?.style).toEqual({ pointColor: '#00ff00' });
+    expect(draw.features.get(ids[10])?.style).toEqual({ pointColor: '#ffffff' });
+    expect(draw.features.get(ids[0])?.style).toEqual({ pointColor: '#0000ff' });
+    expect(ids.every((id) => logOf(id) === 'A;')).toBe(true);
+    for (const run of [red, blue, logged]) {
+      expect((run.value as EditCounts).changedCount).toBe(12);
+    }
+  });
+
+  it('applies the edits first to a feature a listener writes while a part of a task is told', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const first = settled(edits.start(ids, undefined, tag('A')));
+    const second = settled(edits.start(ids, undefined, tag('B')));
+    const stop = draw.on('document.changed', () => {
+      stop();
+      draw.features.update(ids[11], { properties: { log: 'W;' } });
+    });
+    await allTasks();
+    expect(logOf(ids[11])).toBe('W;');
+    expect(ids.slice(0, 11).every((id) => logOf(id) === 'A;B;')).toBe(true);
+    for (const run of [first, second]) {
+      const { operationId, changedCount } = run.value as EditCounts;
+      expect(changedCount).toBe(12);
+      expect(partsOf(told, operationId).filter(([more]) => !more)).toEqual([[false, false]]);
+    }
+  });
+
+  it.each([
+    ['update', (id: string) => draw.features.update(id, { properties: { w: 1 } })],
+    [
+      'updateMany',
+      (id: string, other: string) =>
+        draw.features.updateMany(
+          [id, other].map((each) => ({ id: each, patch: { properties: { w: 1 } } })),
+        ),
+    ],
+  ])('writes an edit a listener starts meanwhile after the write (%s)', async (_name, write) => {
+    const ids = points(12);
+    const first = settled(edits.start(ids, undefined, tag('A')));
+    let second: ReturnType<typeof settled<EditCounts | null>> | undefined;
+    const stop = draw.on('document.changed', () => {
+      stop();
+      second = settled(draw.features.updateAll(ids.slice(10), { properties: { c: 1 } }));
+    });
+    write(ids[11], ids[10]);
+    await allTasks();
+    expect(draw.features.get(ids[11])?.properties).toEqual({ log: 'A;', w: 1, c: 1 });
+    expect((first.value as EditCounts).changedCount).toBe(12);
+    expect(second?.value).toEqual(expect.objectContaining({ changedCount: 2 }));
+  });
+
+  it('makes a write of several features wholly before an edit a listener starts meanwhile', async () => {
+    const ids = points(12);
+    const color = (pointColor: string) => ({ style: { pointColor } });
+    settled(draw.features.updateAll(ids, color('#ff0000')));
+    const stop = draw.on('document.changed', () => {
+      stop();
+      settled(draw.features.updateAll(ids, color('#0000ff')));
+    });
+    draw.features.updateMany(ids.slice(9).map((id) => ({ id, patch: color('#00ff00') })));
+    expect(draw.features.get(ids[10])?.style).toEqual({ pointColor: '#00ff00' });
+    await allTasks();
+    for (const id of ids) expect(draw.features.get(id)?.style).toEqual({ pointColor: '#0000ff' });
+  });
+
+  it('applies that edit first again behind a load that has not begun', async () => {
+    const ids = points(12);
+    const load = edits.reserve();
+    settled(edits.start(ids, undefined, tag('A')));
+    const stop = draw.on('document.changed', () => {
+      stop();
+      settled(edits.start(ids, undefined, tag('B')));
+    });
+    draw.features.update(ids[11], { properties: { x: 1 } });
+    await allTasks();
+    draw.transact(() => draw.features.update(ids[10], { properties: { log: 'W;' } }));
+    load.abandon();
+    await allTasks();
+    expect(logOf(ids[10])).toBe('W;');
+  });
+
+  it('keeps the locks for what a listener writes while a part that ignores them is told', async () => {
+    const ids = points(12);
+    draw.features.update(ids[0], { locked: true });
+    const write = vi.fn(() => draw.features.update(ids[0], { properties: { x: 1 } }));
+    draw.on('document.changed', ({ source }) => {
+      if (source === 'bulk') write();
+    });
+    const run = settled(edits.start(ids, { ignoreLocks: true, source: 'bulk' }, tag('A')));
+    draw.features.update(ids[11], { properties: { x: 1 } });
+    await allTasks();
+    expect((run.value as EditCounts).changedCount).toBe(12);
+    expect(write.mock.results.length).toBeGreaterThan(2);
+    expect(write.mock.results.every(({ value }) => value === null)).toBe(true);
+  });
+
+  it('applies that edit first again from the next task on, in a transaction as well', async () => {
+    const ids = points(12);
+    settled(edits.start(ids, undefined, tag('A')));
+    const stop = draw.on('document.changed', () => {
+      stop();
+      settled(edits.start(ids, undefined, tag('B')));
+    });
+    draw.features.update(ids[11], { properties: { x: 1 } });
+    await nextTask();
+    draw.transact(() => draw.features.update(ids[10], { properties: { log: 'W;' } }));
+    await allTasks();
+    expect(logOf(ids[10])).toBe('W;');
+    expect(logOf(ids[11])).toBe('A;B;');
+  });
+
+  it('keeps a deletion that waits when a write touches a feature of a layer being deleted', async () => {
+    const going = draw.layers.create({})?.id as string;
+    // More than a part deletes, so that the layer is there after the first
+    points(1_100, going);
+    const staying = points(12);
+    const removed = settled(draw.layers.delete(going));
+    const [late] = points(1, going);
+    const others = settled(draw.features.deleteMany([late, ...staying]));
+    await nextTask();
+    expect(draw.features.has(late)).toBe(true);
+    draw.features.update(late, { properties: { x: 1 } });
+    await allTasks();
+    expect((removed.value as EditCounts).stopped).toBe(false);
+    expect((others.value as EditCounts).changedCount).toBe(12);
+    expect(staying.some((id) => draw.features.has(id))).toBe(false);
+  });
+
+  it('leaves a feature created again with the ID of one an edit deleted first', async () => {
+    const ids = points(12);
+    settled(draw.features.deleteMany(ids));
+    const after = settled(edits.start(ids, undefined, tag('A')));
+    draw.transact(() => {
+      expect(() => draw.features.update(ids[0], { properties: { x: 1 } })).toThrow();
+      draw.features.create({
+        id: ids[0],
+        type: 'Point',
+        geometry: { type: 'Point', coordinates: [0, 0] },
+        properties: { log: 'new;' },
+      });
+    });
+    await allTasks();
+    expect(logOf(ids[0])).toBe('new;');
+    expect((after.value as EditCounts).changedCount).toBe(0);
+  });
+
+  it('applies the edits that wait behind a load', async () => {
+    const ids = points(12);
+    const load = settled(
+      draw.document.load({ type: 'FeatureCollection', features: [] }, { mode: 'merge' }),
+    );
+    const after = settled(edits.start(ids, undefined, tag('A')));
+    draw.features.update(ids[11], { properties: { log: 'W;' } });
+    await allTasks();
+    expect(load.done).toBe(true);
+    expect((after.value as EditCounts).changedCount).toBe(12);
+    expect(logOf(ids[11])).toBe('W;');
+  });
+
   it('applies it before a write reads the feature, so a write of the same field keeps it', async () => {
     const ids = points(12);
     const told = storeChanges();
@@ -615,6 +883,193 @@ describe('read-only and destroy', () => {
     // Only the first edit wrote, and its operation ended for the subscribers of the Store
     expect(told.every((change) => change.operationId === told[0].operationId)).toBe(true);
   });
+
+  it.each([
+    ['outside a transaction', false],
+    ['in the fn of draw.transact', true],
+  ])('on destroy %s, ends each operation a part of which was told', async (_name, inside) => {
+    const ids = points(12);
+    const told = storeChanges();
+    const runs = ['A', 'B', 'C'].map((name) =>
+      settled(edits.start(name === 'C' ? ids.slice(0, 2) : ids, undefined, tag(name))),
+    );
+    draw.features.update(ids[11], { properties: { x: 1 } });
+    const [a, b] = told.map((change) => change.operationId);
+    if (inside) draw.transact(() => draw.destroy());
+    else draw.destroy();
+    await allTasks();
+    for (const operationId of [a, b]) {
+      expect(partsOf(told, operationId)).toEqual([
+        [true, false],
+        [false, true],
+      ]);
+    }
+    // The last one was applied to nothing: no change of it was told
+    expect(new Set(told.map((change) => change.operationId)).size).toBe(3);
+    for (const run of runs) expect(codeOf(run.error)).toBe('invalidState');
+  });
+
+  it('on destroy, ends the operation of an edit that waits after its draw.transact', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const first = settled(edits.start(ids, undefined, tag('A')));
+    let second: ReturnType<typeof settled<EditCounts | null>> | undefined;
+    const other = draw.layers.create({})?.id as string;
+    draw.transact(() => {
+      draw.layers.update(other, { name: 'renamed' });
+      second = settled(edits.start(ids, undefined, tag('B')));
+    });
+    const operationId = told.at(-1)?.operationId as number;
+    draw.destroy();
+    await allTasks();
+    expect(partsOf(told, operationId)).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+    expect(codeOf(first.error)).toBe('invalidState');
+    expect(codeOf(second?.error)).toBe('invalidState');
+  });
+
+  it('on destroy, tells no last part of an edit whose writes were in the transaction of another', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    edits.start(ids, undefined, tag('A')).catch(() => {});
+    edits.start(ids, undefined, tag('B')).catch(() => {});
+    store.transact(() => draw.features.update(ids[11], { properties: { x: 1 } }), 'local');
+    expect(told).toHaveLength(1);
+    draw.destroy();
+    await allTasks();
+    // The change of the transaction, and the last part of the edit being written
+    expect(told.map((change) => [change.hasMoreParts, change.stopped])).toEqual([
+      [false, false],
+      [false, true],
+    ]);
+  });
+
+  it('on destroy by a listener of the draw.transact that started an edit, ends its operation', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const stop = draw.on('document.changed', () => {
+      stop();
+      draw.destroy();
+    });
+    let run: ReturnType<typeof settled<EditCounts | null>> | undefined;
+    draw.transact(() => {
+      draw.features.update(ids[0], { properties: { x: 1 } });
+      run = settled(edits.start(ids, undefined, tag('A')));
+    });
+    await allTasks();
+    expect(partsOf(told, told[0].operationId)).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+    expect(codeOf(run?.error)).toBe('invalidState');
+  });
+
+  it('ends the operation of an edit of a draw.transact that refuses when it is to write', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const error = new Error('refused');
+    const prepare = () => {
+      throw error;
+    };
+    let run: ReturnType<typeof settled<EditCounts | null>> | undefined;
+    draw.transact(() => {
+      draw.features.update(ids[0], { properties: { x: 1 } });
+      run = settled(edits.start(ids, undefined, { ...tag('A'), prepare }));
+    });
+    const after = settled(edits.start(ids, undefined, tag('B')));
+    draw.features.update(ids[11], { properties: { x: 1 } });
+    await allTasks();
+    expect(partsOf(told, told[0].operationId)).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+    expect(run?.error).toBe(error);
+    expect((after.value as EditCounts).changedCount).toBe(12);
+    expect(logOf(ids[11])).toBe('B;');
+  });
+
+  it('goes on with the other features of a write when an edit refuses at the first', async () => {
+    const ids = points(12);
+    const error = new Error('refused');
+    const prepare = () => {
+      throw error;
+    };
+    const first = settled(edits.start(ids, undefined, tag('A')));
+    const refused = settled(edits.start(ids, undefined, { ...tag('B'), prepare }));
+    const patch = { properties: { x: 1 } };
+    draw.features.updateMany([ids[10], ids[11]].map((id) => ({ id, patch })));
+    await allTasks();
+    expect((first.value as EditCounts).changedCount).toBe(12);
+    expect(refused.error).toBe(error);
+    expect(ids.map(logOf)).toEqual(ids.map(() => 'A;'));
+  });
+
+  it('tells the last part alone of an edit whose function throws when it is applied first', async () => {
+    const ids = points(12);
+    const told = storeChanges();
+    const error = new Error('no patch');
+    const run = settled(
+      draw.features.updateAll(ids, () => {
+        throw error;
+      }),
+    );
+    expect(draw.features.update(ids[11], { properties: { x: 1 } })?.properties).toEqual({ x: 1 });
+    await allTasks();
+    expect(run.error).toBe(error);
+    expect(told.map((change) => [change.hasMoreParts, change.stopped])).toEqual([
+      [false, false],
+      [false, true],
+    ]);
+  });
+
+  it('refuses an edit a subscriber of the Store starts while destroy tells the last parts', async () => {
+    const ids = points(12);
+    const run = settled(edits.start(ids, undefined, tag('A')));
+    await nextTask();
+    let error: unknown;
+    const stop = store.subscribe(() => {
+      stop();
+      try {
+        void edits.start(ids, undefined, tag('B'));
+      } catch (thrown) {
+        error = thrown;
+      }
+    });
+    draw.destroy();
+    await allTasks();
+    expect(codeOf(error)).toBe('invalidState');
+    expect(codeOf(run.error)).toBe('invalidState');
+  });
+
+  it.each([
+    // The write itself is refused when read-only
+    ['turns read-only on', () => draw.setReadOnly(true), 'A;'],
+    ['destroys the instance', () => draw.destroy(), 'W;'],
+  ])(
+    'applies no further edit first when a listener %s at the part of the first',
+    async (_name, act, log) => {
+      const ids = points(12);
+      const told = storeChanges();
+      const runs = ['A', 'B'].map((name) => settled(edits.start(ids, undefined, tag(name))));
+      const stop = draw.on('document.changed', () => {
+        stop();
+        expect(logOf(ids[11])).toBe('A;');
+        act();
+      });
+      draw.features.update(ids[11], { properties: { log: 'W;' } });
+      await allTasks();
+      // The operation of the edit told was closed, once
+      expect(partsOf(told, told[0].operationId)).toEqual([
+        [true, false],
+        [false, true],
+      ]);
+      expect(readRowFeature(store, ids[11])?.properties.log).toBe(log);
+      expect(readRowFeature(store, ids[10])?.properties.log).toBeUndefined();
+      expect(runs.every((run) => run.done)).toBe(true);
+    },
+  );
 });
 
 describe('a bulk edit started in draw.transact', () => {

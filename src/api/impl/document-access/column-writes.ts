@@ -35,10 +35,10 @@ export function createColumnWrites(
     const { rows } = values;
     if (rows.length === 0) return new Int32Array(0);
     storeEntry.refuseInDeletion(layerId);
-    // The edit being written in parts is applied first to the rows written
+    // The edits under way are applied first to the rows written
     for (let i = 0; i < rows.length; i++) {
       const id = tables.getRowId(rows[i]);
-      if (id !== undefined) beforeWrite(id);
+      if (id !== undefined) beforeWrite([id]);
     }
     // The rows there, and those a deleted row kept: the locked ones are left out. A deleted row
     // whose group is gone is read alone (its parent names no layer the others are in)

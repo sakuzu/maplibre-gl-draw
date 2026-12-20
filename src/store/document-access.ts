@@ -113,16 +113,16 @@ export interface DocumentWrites {
   /** Updates a feature */
   updateFeature(id: string, updates: Partial<Feature>): boolean;
   /**
-   * Applies the edit being written in parts first to a feature, before a write of this client
-   * reads the feature to write it, or to make the values it writes (the features a geometry
-   * operation reads to make its result, say), so that the write starts from the values the edit
-   * gives them. A caller that only reads does not call it.
-   * It does nothing when the edit has reached the feature already, or no edit is being written.
-   * Outside a transaction, what it writes is a transaction of its own, a part of the operation
-   * of the edit; inside one, it is written in that transaction. A write that opens a
+   * Applies the edits under way first to features, the one being written in parts and those that
+   * wait for their turn, in the order they were started, before a write of this client reads the feature to write it, or to make the values it writes (the features a geometry
+   * operation reads to make its result, say), so that the write starts from the values the edits
+   * give them. A caller that only reads does not call it.
+   * It does nothing when the edits have reached the feature already, or none is under way.
+   * Outside a transaction, what each edit writes is a transaction of its own, a part of the
+   * operation of that edit; inside one, it is written in that transaction. A write that opens a
    * transaction and then reads the feature calls it before it opens the transaction
    */
-  applyEditFirst?(id: string): void;
+  applyEditsFirst?(ids: readonly string[]): void;
   /** Deletes a feature */
   deleteFeature(id: string): boolean;
   /**
@@ -560,8 +560,8 @@ export interface DocumentMoves {
    * fields given (`parent` and `orderKey` included), the geometries, and the deletion (0 brings a
    * deleted row that is kept back, at its place, and any other value deletes the row). The rows
    * that are locked (themselves, their group or their layer; a deleted row by the lock it was
-   * kept with) are left out unless `ignoreLocks` is given, and the edit being written in parts is
-   * applied first to the others. A row whose group is not there goes into the layer, at its front.
+   * kept with) are left out unless `ignoreLocks` is given, and the edits under way are applied
+   * first to the others. A row whose group is not there goes into the layer, at its front.
    * The rows brought back are told as created. A new `parent` puts a row in another layer (that
    * of the parent, or of its group), as the Store writes it: the rows of one call are in one layer
    * and go into the layer given
@@ -746,11 +746,11 @@ export interface DocumentOperations {
   writesUntold(): number;
   /**
    * Sets the function called before a write of this client writes the row of a feature (a write
-   * of its values, its deletion, or a move; not its creation), with the ID of the feature, or
-   * takes it back (null). `applyEditFirst` calls the same function, before a write reads the
+   * of its values, its deletion, or a move; not its creation), with the IDs of the features, or
+   * takes it back (null). `applyEditsFirst` calls the same function, before a write reads the
    * feature. Only one is set at a time; a change written to the Store directly does not call it
    */
-  setBeforeFeatureWrite(before: ((id: string) => void) | null): void;
+  setBeforeFeatureWrite(before: ((ids: readonly string[]) => void) | null): void;
   /**
    * Lets go of what the layer keeps for the operations whose last part has not come (the parts
    * of an operation told so far, for its last part to be told even when it is empty)

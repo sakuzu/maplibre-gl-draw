@@ -31,8 +31,8 @@ export function groupSelection(
 
   const selectedIds = [...selection.ids.iterate()];
 
-  // The group writes the features read: the edit being written in parts is applied to them first
-  for (const id of selectedIds) store.applyEditFirst?.(id);
+  // The group writes the features read: the edits under way are applied to them first
+  store.applyEditsFirst?.(selectedIds);
 
   // Condition 1: two or more features are selected
   const features = selectedIds
@@ -108,10 +108,10 @@ export function ungroupSelection(store: InstanceDocument): boolean {
 
   // A feature selection -> take only the selected members out of the group (do not dissolve)
   if (selection.type === 'feature') {
-    // Before the transaction opens, the edit being written in parts is applied first to the
+    // Before the transaction opens, the edits under way are applied first to the
     // features read to be taken out of their group
     const selectedIds = [...selection.ids.iterate()];
-    for (const id of selectedIds) store.applyEditFirst?.(id);
+    store.applyEditsFirst?.(selectedIds);
     const memberIds = selectedIds.filter((id) => store.getFeature(id)?.groupId !== undefined);
     if (memberIds.length === 0) return false;
 

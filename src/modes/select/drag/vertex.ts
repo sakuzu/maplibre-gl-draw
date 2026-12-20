@@ -16,7 +16,7 @@
  * middle of the positions of the two ends of the segment in the document, not at the point pressed
  * (a point where the feature is drawn, which would be drawn moved again). The vertices are placed
  * on the geometry the document holds, so a vertex another edit moves meanwhile is drawn where it
- * goes. The bulk edit being written in parts reaches the features before where their vertices
+ * goes. The bulk edits under way reach the features before where their vertices
  * start is read. When it is let go of, it writes once, as `features.update` writes a geometry, as
  * the operation of the drag: the vertices placed on the geometry each feature has then, by the same
  * rules (`shared/utils/vertex-placements.ts`); the features that follow a shared vertex are written
@@ -329,7 +329,7 @@ export class VertexDrag implements SketchDrag {
 
   /**
    * Writes the vertices it shows, once, as `features.update` writes a geometry, as the operation of
-   * the number given: on the geometry each feature has then (the bulk edit being written applied
+   * the number given: on the geometry each feature has then (the bulk edits under way applied
    * to it first), the vertices followed to it
    */
   write(options: { readonly operationId: number }): null {
@@ -504,9 +504,9 @@ export function startVertexDrag(
   const state = startVertexMove(feature, vertexRefsToMove);
   if (!state) return null;
 
-  // The bulk edit being written reaches the features that follow before where they are is read
-  // (the drag applied it to the feature grabbed)
-  for (const followerState of sharedVertexStates) store.applyEditFirst?.(followerState.featureId);
+  // The bulk edits under way reach the features that follow before where they are is read
+  // (the drag applied them to the feature grabbed)
+  store.applyEditsFirst?.(sharedVertexStates.map((follower) => follower.featureId));
   const followers = sharedVertexStates.flatMap((followerState) => {
     const follower = store.getFeature(followerState.featureId);
     return follower ? [draggedOf(follower, followerState)] : [];

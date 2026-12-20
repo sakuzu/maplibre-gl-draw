@@ -208,7 +208,7 @@ export function createDrawOnEngine(
       try {
         // The operations under way are dropped first, so that the state of this client lets go of
         // nothing while the instance is destroyed (those a caller of the Store left open are
-        // taken as ended); then the edit being written ends its operation, and every edit rejects
+        // taken as ended); then the edits a part of which was told end theirs, and every edit rejects
         store.releaseOpenOperations();
         stopNotingLayers();
         edits.destroy();

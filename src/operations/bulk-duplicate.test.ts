@@ -179,6 +179,64 @@ describe('features.duplicate', () => {
     expect(items()).toEqual([groupId]);
   });
 
+  it('copies a group the edits started before leave whole in the target, when a write touches a feature meanwhile', async () => {
+    const ids = ['a', 'b', 'c'].map((id, i) => point(id, i));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const removed = settled(draw.features.deleteMany(['c']));
+    const copied = settled(draw.features.duplicate(['a', 'b']));
+    // The duplication waits for its turn: the write is made before it, and is copied
+    draw.features.update('a', { properties: { touched: true } });
+    await vi.runAllTimersAsync();
+    expect((removed.value as EditCounts).changedCount).toBe(1);
+    const copies = copiesOf(copied.value as EditCounts);
+    expect(copies).toHaveLength(2);
+    expect(members('g')).toEqual(['a', 'b']);
+    const copyGroup = draw.features.get(copies[0])?.groupId as string;
+    expect(copyGroup).not.toBe('g');
+    expect(members(copyGroup)).toEqual(copies);
+    expect(draw.features.get(copies[0])?.properties.touched).toBe(true);
+  });
+
+  it('copies into a group an edit started afterwards takes the last other feature of', async () => {
+    const ids = ['a', 'b', 'c', 'd'].map((id, i) => point(id, i));
+    draw.groups.create({ id: 'g', featureIds: ['a', 'b', 'c'] });
+    settled(draw.features.updateAll(ids, { visible: true }));
+    const copied = settled(draw.features.duplicate(['a', 'b']));
+    settled(draw.features.deleteMany(['c']));
+    // The feature is in no target of the duplication, but in a group it reads
+    draw.features.update('c', { properties: { touched: true } });
+    await vi.runAllTimersAsync();
+    const [copyOfA, copyOfB] = copiesOf(copied.value as EditCounts);
+    expect(members('g')).toEqual(['a', copyOfA, 'b', copyOfB]);
+  });
+
+  it('copies into a group a write would have an edit started afterwards take a feature of', async () => {
+    const ids = ['a', 'b', 'c'].map((id, i) => point(id, i));
+    draw.groups.create({ id: 'g', featureIds: ids });
+    // First in the queue, and not written yet
+    const copied = settled(draw.features.duplicate(['a', 'b']));
+    settled(draw.features.deleteMany(['c']));
+    draw.features.update('c', { properties: { touched: true } });
+    await vi.runAllTimersAsync();
+    const [copyOfA, copyOfB] = copiesOf(copied.value as EditCounts);
+    expect(members('g')).toEqual(['a', copyOfA, 'b', copyOfB]);
+  });
+
+  it('rejects with the error the computation of the offset throws', async () => {
+    point('a', 0);
+    const error = new Error('not computed');
+    draw.extensions.setTransformProvider({
+      name: 'failing',
+      accepts: () => true,
+      apply() {
+        throw error;
+      },
+    });
+    const run = settled(draw.features.duplicate(['a'], { offset: { from: [0, 0], to: [1, 0] } }));
+    await vi.runAllTimersAsync();
+    expect(run.error).toBe(error);
+  });
+
   it('copies the groups of a layer whole', async () => {
     point('a', 0);
     point('b', 1);

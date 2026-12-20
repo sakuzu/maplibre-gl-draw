@@ -412,6 +412,8 @@ function restoreWork(
   };
 
   return {
+    // The check of the values, and the groups, depend on what the edits before it leave
+    onlyInTurn: true,
     prepare() {
       // A `restore` queued before may have used the values up, or their layers may be gone
       checkValues(deps, given, { released: false });

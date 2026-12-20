@@ -100,6 +100,20 @@ features, groups, files and layers without writing it.
 
 ### Fixed in 2.3.0
 
+- A write of a few features (`update`, `updateMany` and the others) made
+  while several bulk edits are under way comes after all of them. Only the
+  edit being written was applied first to the features it touches, so an
+  edit still waiting wrote over it later: features turned green right after
+  two bulk edits, red then blue, ended blue. A `restore` or a `duplicate`
+  that waits is still written after such a write, and so may be the edits
+  started after one.
+- What a listener writes while a part of a bulk edit with `ignoreLocks` is
+  told keeps to the locks. It wrote to locked features.
+- When the computation of moves set with `setTransformProvider` throws, the
+  operation ends with a last change that has `stopped: true`, as for every
+  edit that stops. The promise rejects with the error, as before.
+- `destroy` ends the operation of an edit started in `draw.transact` that
+  waits behind another. A subscriber was left waiting for its last change.
 - With the terrain on, the box of the selection, the line to its rotate
   handle and the boxes of the sets of `draw.highlights` keep their width
   on a slope. They were drawn thinner there, down to about half.

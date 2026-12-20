@@ -19,10 +19,11 @@ import type { InstanceDocument } from '../store/document-access.js';
  */
 export interface BulkWorkHooks {
   /**
-   * Called once, when the edit is about to write to its features for the first time (its first
-   * part, or a write of this client that touches one of its features first): the edits started
-   * before it have ended then. What it throws ends the edit, whose promise rejects with it, and
-   * nothing of the edit is written
+   * Called once, when the edit is about to write to its features for the first time. Before its
+   * first part, the edits started before it have ended. Before a write of this client that
+   * touches one of its features first, they were applied to that feature, and may have the others
+   * left to write: a work that reads more than that feature here sets `onlyInTurn`. What it
+   * throws ends the edit, whose promise rejects with it, and nothing of the edit is written
    */
   prepare?(): void;
   /**
@@ -55,6 +56,15 @@ export interface BulkWorkHooks {
    * deletion of layers: the layers refuse the writes instead)
    */
   readonly appliesFirst?: boolean;
+  /**
+   * True when what the edit writes to a feature depends on more than that feature (the groups a
+   * `restore` writes back, whether a duplication copies a whole group), which the edits started
+   * before it may still change: it is applied first to a feature only while it is the one being
+   * written. While it waits, a write of this client applies neither it nor the edits after it
+   * first to a feature of its target or of a group; nor does it apply the edits after it to a
+   * feature of a group while it is the one being written (they are written after the write then)
+   */
+  readonly onlyInTurn?: boolean;
   /**
    * The layers the edit deletes: from its first part on, they refuse the other writes of this
    * client, until the edit ends

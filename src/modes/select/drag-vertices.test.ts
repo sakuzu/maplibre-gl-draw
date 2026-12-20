@@ -408,11 +408,11 @@ describe('a drag of a vertex', () => {
   it('applies the bulk edit being written to the feature first, when it starts', () => {
     // The edit, not written yet to the line, moves it 5 to the north when it reaches it
     const order: string[] = [];
-    const first = store.applyEditFirst?.bind(store);
+    const first = store.applyEditsFirst?.bind(store);
     let reached = false;
-    store.applyEditFirst = (id: string) => {
-      order.push(`first:${id}`);
-      if (id === 'ln' && !reached) {
+    store.applyEditsFirst = (ids: readonly string[]) => {
+      order.push(...ids.map((id) => `first:${id}`));
+      if (ids.includes('ln') && !reached) {
         reached = true;
         store.updateFeature('ln', {
           geometry: {
@@ -425,7 +425,7 @@ describe('a drag of a vertex', () => {
           },
         });
       }
-      first?.(id);
+      first?.(ids);
     };
     grab('ln', { ring: 0, index: 1 }, [10, 0]);
     expect(order).toEqual(['first:ln']);
