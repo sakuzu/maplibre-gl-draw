@@ -190,6 +190,145 @@ describe('the inspector', () => {
   });
 });
 
+describe('the summary of the features selected', () => {
+  it('is what core gives after each change of what it is read from', async () => {
+    page = await openPage(browser, site);
+    const wrong = await page.evaluate(async () => {
+      const w = window as unknown as E2EWindow & {
+        e2e: { selectedFeatures: typeof import('../src/selection-summary.ts').selectedFeatures };
+      };
+      const { draw, layerId } = w;
+      const selected = w.e2e.selectedFeatures(draw);
+      const out: string[] = [];
+      /** Makes a change with the summary read before it, then compares it with a new one */
+      const changeOf = async (name: string, change: () => unknown) => {
+        const before = JSON.stringify(selected.get()?.summary);
+        await change();
+        const { type, ids } = draw.selection.get();
+        const now = type === 'feature' ? JSON.stringify(draw.features.summarize(ids)) : undefined;
+        if (now === before) out.push(`${name}: nothing changed`);
+        if (JSON.stringify(selected.get()?.summary) !== now) out.push(`${name}: an old summary`);
+        if (type === 'feature' && selected.get()?.ids !== ids) out.push(`${name}: old IDs`);
+      };
+      const squares = draw.features.createMany(
+        Array.from({ length: 3000 }, (_, i) => {
+          const [x, y] = [139.7 + (i % 60) * 0.001, 35.6 + Math.floor(i / 60) * 0.001];
+          const ring = [
+            [x, y],
+            [x + 0.0005, y],
+            [x + 0.0005, y + 0.0005],
+            [x, y],
+          ];
+          return { type: 'Polygon', geometry: { type: 'Polygon', coordinates: [ring] } } as const;
+        }),
+      );
+      if (!squares) throw new Error('the squares were not created');
+      const ids = squares.map((f) => f.id);
+      const group = draw.groups.create({ featureIds: ids.slice(0, 10) });
+      if (!group) throw new Error('the group was not created');
+
+      await changeOf('the selection', () => draw.selection.set('feature', ids));
+      await changeOf('the rule of a layer', () =>
+        draw.layers.update(layerId, { styleRule: { kind: 'single', color: '#00ff00' } }),
+      );
+      await changeOf('a feature', () =>
+        draw.features.update(ids[20], { style: { fillColor: '#ff0000' } }),
+      );
+      await changeOf('the lock of a group', () => draw.groups.update(group.id, { locked: true }));
+      await changeOf('the lock of a group off', () =>
+        draw.groups.update(group.id, { locked: false }),
+      );
+      await changeOf('the default look', () =>
+        draw.options.update({ style: { polygon: { strokeWidth: 7 } } }),
+      );
+      let parts = 0;
+      const off = draw.on('document.changed', () => parts++);
+      await changeOf('an edit in parts', () =>
+        draw.features.updateAll(ids, { style: { fillColor: '#0000ff' } }),
+      );
+      off();
+      if (parts < 2) out.push(`the edit was written in ${parts} part`);
+      await changeOf('a deletion of some', () => draw.features.deleteMany(ids.slice(0, 2000)));
+      await changeOf('a deletion of the rest', () => draw.selection.delete());
+      selected.destroy();
+      return out;
+    });
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('the style of many features', () => {
+  /**
+   * Selects many points, presses colors of the inspector one after the other, then, while the
+   * first is still being written, selects 50 of them and presses green
+   */
+  const recolor = (colors: string[]) =>
+    page.evaluate(async (names) => {
+      const { draw } = window as unknown as E2EWindow;
+      const made = draw.features.createMany(
+        Array.from({ length: 20_000 }, (_, i) => ({
+          type: 'Point' as const,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [139.7 + (i % 200) * 0.0005, 35.6 + Math.floor(i / 200) * 0.0005],
+          },
+        })),
+      );
+      if (!made) throw new Error('the points were not created');
+      const ids = made.map((f) => f.id);
+      const some = ids.slice(-50);
+      const soon = () => new Promise((resolve) => setTimeout(resolve));
+      const press = async (name: string) => {
+        const found = [...document.querySelectorAll<HTMLElement>('.mgd-ui button')].find(
+          (b) => b.getAttribute('aria-label') === name,
+        );
+        if (!found) throw new Error(`no button ${name}`);
+        found.click();
+        await soon();
+      };
+      /** How many of some features have each color */
+      const countColors = (list: string[]) => {
+        const counts: Record<string, number> = {};
+        for (const id of list) {
+          const color = draw.features.get(id)?.style.pointColor ?? 'none';
+          counts[color] = (counts[color] ?? 0) + 1;
+        }
+        return counts;
+      };
+      draw.selection.set('feature', ids);
+      await soon();
+      await press('Color');
+      for (const name of names) await press(name);
+      draw.selection.set('feature', some);
+      await soon();
+      const unwritten = countColors(ids).none ?? 0;
+      if (!document.querySelector('.mgd-ui button[aria-label="Green"]')) await press('Color');
+      await press('Green');
+      const atOnce = countColors(some);
+      await draw.waitForWrites();
+      const others = ids.slice(0, -50);
+      return { unwritten, atOnce, some: countColors(some), others: countColors(others) };
+    }, colors);
+
+  it('keeps a color given to a few of them while a bulk edit is being written', async () => {
+    page = await openPage(browser, site);
+    const result = await recolor(['Red']);
+    expect(result.unwritten).toBeGreaterThan(0);
+    expect(result.atOnce).toEqual({ '#2E9E5B': 50 });
+    expect(result.some).toEqual({ '#2E9E5B': 50 });
+    expect(result.others).toEqual({ '#E5484D': 19_950 });
+  });
+
+  it('keeps it too while another bulk edit waits', async () => {
+    page = await openPage(browser, site);
+    const result = await recolor(['Red', 'Blue']);
+    expect(result.unwritten).toBeGreaterThan(0);
+    expect(result.atOnce).toEqual({ '#2E9E5B': 50 });
+    expect(result.some).toEqual({ '#2E9E5B': 50 });
+    expect(result.others).toEqual({ '#2D7FF9': 19_950 });
+  });
+});
+
 describe('the inspector of a point', () => {
   it('keeps the tabs in the head, and starts what the description shows pad-md under their line, then the fields with no title', async () => {
     page = await openPage(browser, site);

@@ -3,7 +3,7 @@
 
 // The types of the inspector: those of the API, and the members of a draw instance it uses.
 
-import type { Draw, Feature } from '@sakuzu/maplibre-gl-draw';
+import type { Draw, FeatureSummary, IdSet } from '@sakuzu/maplibre-gl-draw';
 
 /** A tab of the inspector of a feature */
 export type InspectorTab = 'style' | 'attributes';
@@ -71,8 +71,23 @@ export interface InspectorField {
 }
 
 /**
+ * The features selected, one or any number of them: their IDs, and what they have in common. No
+ * feature is made for it; a section that needs more reads it from the draw instance, such as
+ * `draw.features.getProperty(id, key)` for an attribute
+ */
+export interface InspectorSelection {
+  /** The IDs of the features, as `draw.selection.get()` gave them */
+  readonly ids: IdSet;
+  /** Their number, types, layers, locks and shared look (`draw.features.summarize(ids)`) */
+  readonly summary: FeatureSummary;
+}
+
+/**
  * A section an application adds to the inspector of features. It shows, on the Style tab of one
  * feature and among the fields of several, when `appliesTo` accepts the features selected.
+ *
+ * Its functions are called again when the selection, the document or the options of the draw
+ * instance change; while a bulk edit writes its parts, once, after the last one.
  *
  * The section either lists fields, whose changes go to `onchange`, or draws itself with `render`
  * (or both: the fields first, then what `render` draws).
@@ -83,17 +98,21 @@ export interface InspectorSectionSpec {
   /** The title of the section */
   title: string;
   /** Whether the section shows for these features */
-  appliesTo: (features: readonly Feature[]) => boolean;
+  appliesTo: (selection: InspectorSelection) => boolean;
   /** The fields of the section for these features */
-  fields?: (features: readonly Feature[]) => InspectorField[];
-  /** Called with the key and the value of a field that was changed, and the features */
-  onchange?: (key: string, value: unknown, features: readonly Feature[]) => void;
+  fields?: (selection: InspectorSelection) => InspectorField[];
+  /**
+   * Called with the key and the value of a field that was changed, and the features selected at
+   * that moment; not when the section does not apply to them. A color is reported at each color
+   * while it is dragged
+   */
+  onchange?: (key: string, value: unknown, selection: InspectorSelection) => void;
   /**
    * Draws the section into an element, for what fields cannot show. It is called again with a
    * new element when the features change; the function it returns, if any, is called before that
    * and when the section goes away
    */
-  render?: (element: HTMLElement, features: readonly Feature[]) => undefined | (() => void);
+  render?: (element: HTMLElement, selection: InspectorSelection) => undefined | (() => void);
 }
 
 /** The sections of the inspector that an application added */
@@ -139,9 +158,10 @@ export type InspectorDraw = Pick<Draw, 'on' | 'off' | 'transact' | 'isReadOnly'>
     Draw['features'],
     | 'get'
     | 'getMany'
-    | 'getAppliedStyle'
+    | 'summarize'
     | 'update'
     | 'updateMany'
+    | 'updateAll'
     | 'isEditable'
     | 'union'
     | 'difference'

@@ -4,46 +4,57 @@
 -->
 <script lang="ts">
   import { Button, Footer, Row, SelectionSummary } from '@sakuzu/kata/svelte';
-  import type { Feature, FeatureStyleResolved } from '@sakuzu/maplibre-gl-draw';
-  import { applicableOperations, type OperationId, runOperation } from '../inspector/operations.js';
+  import {
+    applicableOperations,
+    type OperationId,
+    runOperation,
+    selectedFeatureIds,
+  } from '../inspector/operations.js';
+  import type { StyleWriter } from '../inspector/style-writer.js';
   import type {
     InspectorDraw,
     InspectorSectionSpec,
+    InspectorSelection,
     InspectorSettings,
   } from '../inspector/types.js';
   import { kindCounts } from '../inspector/view.js';
   import { fillWord, type Messages } from '../messages.js';
+  import type { SelectedFeatures } from '../selection-summary.js';
   import BufferDialog from './BufferDialog.svelte';
   import StyleFields from './StyleFields.svelte';
 
-  // SelectionInspector: several features in kata's SelectionSummary. It counts them by type,
+  // SelectionInspector: several features, any number of them, in kata's SelectionSummary, from
+  // their summary. It counts them by type,
   // shows the fields of the style they share (a field whose values differ is mixed) and the
   // sections of the application that apply to all of them, and offers the operations that apply
-  // and grouping. Delete is in the lead of the foot, as in the inspector of one feature.
+  // and grouping, which act on what is selected when they are pressed. Delete is in the lead of the foot, as in the inspector of one feature.
   let {
     draw,
-    features,
-    applied,
+    selection,
     editable,
     readOnly,
     m,
     settings,
     sections = [],
+    selected,
+    writer,
     onclose,
   }: {
     draw: InspectorDraw;
-    features: Feature[];
-    applied: (FeatureStyleResolved | undefined)[];
+    selection: InspectorSelection;
     editable: boolean;
     readOnly: boolean;
     m: Messages;
     settings: InspectorSettings;
     sections?: InspectorSectionSpec[];
+    selected: SelectedFeatures;
+    writer: StyleWriter;
     onclose?: () => void;
   } = $props();
 
-  const operations = $derived(settings.operations ? applicableOperations(features) : []);
-  const oneLayer = $derived(features.every((f) => f.layerId === features[0]?.layerId));
+  const summary = $derived(selection.summary);
+  const operations = $derived(settings.operations ? applicableOperations(summary.types) : []);
+  const oneLayer = $derived(summary.layerIds.length === 1);
   let bufferOpen = $state(false);
 
   const LABELS: Record<OperationId, keyof Messages> = {
@@ -59,8 +70,10 @@
       bufferOpen = true;
       return;
     }
+    const ids = selectedFeatureIds(draw);
+    if (!ids) return;
     try {
-      runOperation(draw, op, features);
+      runOperation(draw, op, ids);
     } catch (error) {
       console.error(error);
     }
@@ -68,7 +81,7 @@
 </script>
 
 {#snippet fields()}
-  <StyleFields {draw} {features} {applied} {editable} {m} {sections} />
+  <StyleFields {draw} {selection} {editable} {m} {sections} {selected} {writer} />
 {/snippet}
 
 {#snippet actions()}
@@ -93,9 +106,9 @@
 {/snippet}
 
 <SelectionSummary
-  count={features.length}
-  kinds={kindCounts(features, m)}
-  title={fillWord(m.selectedCount, { count: features.length })}
+  count={summary.count}
+  kinds={kindCounts(summary.types, m)}
+  title={fillWord(m.selectedCount, { count: summary.count })}
   {fields}
   {actions}
   {foot}
@@ -103,5 +116,5 @@
 />
 
 {#if operations.includes('buffer')}
-  <BufferDialog bind:open={bufferOpen} {draw} {features} units={settings.units} {m} />
+  <BufferDialog bind:open={bufferOpen} {draw} units={settings.units} {m} />
 {/if}

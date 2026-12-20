@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { flushSync } from 'svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { flushSync, tick } from 'svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDrawUI, createInspector, type DrawUI, type InspectorHandle } from '../src/index.js';
 import { fakeDocument, makeFeature } from './fake-draw.js';
 
@@ -135,6 +135,155 @@ describe('createInspector', () => {
       { id: 'a', patch: { style: { strokeColor: '#2D7FF9' } } },
       { id: 'b', patch: { style: { strokeColor: '#2D7FF9' } } },
     ]);
+  });
+
+  /** Squares in number, and an inspector of them all selected */
+  function squares(count: number) {
+    const features = Array.from({ length: count }, (_, i) =>
+      makeFeature({ ...park, id: `s${i}`, properties: {} }),
+    );
+    const fake = fakeDocument({
+      features,
+      selection: { type: 'feature', ids: features.map((f) => f.id) },
+    });
+    return { fake, inspector: mountAlone(fake), features };
+  }
+
+  /** Drags the plane of the color picker that is open, over the points given, and lets go */
+  function drag(points: [number, number][], release = true) {
+    const plane = document.body.querySelector<HTMLElement>('[role="slider"]');
+    if (!plane) throw new Error('no plane');
+    plane.setPointerCapture = () => {};
+    plane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+    const send = (type: string, [clientX, clientY]: [number, number], buttons: number) => {
+      plane.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, pointerId: 1, clientX, clientY, buttons }),
+      );
+      flushSync();
+    };
+    send('pointerdown', points[0], 1);
+    for (const point of points.slice(1)) send('pointermove', point, 1);
+    if (release) send('pointerup', points.at(-1) ?? [0, 0], 0);
+  }
+
+  it('writes each color of a drag into up to 100 features, and the last one once', () => {
+    const { fake, inspector } = squares(100);
+    click(button(inspector.element, 'Fill color'));
+    drag([
+      [10, 10],
+      [50, 50],
+      [90, 10],
+    ]);
+    const { updateMany, updateAll } = fake.mocks.features;
+    expect(updateMany).toHaveBeenCalledTimes(3);
+    expect(updateMany.mock.lastCall?.[0]).toHaveLength(100);
+    expect(updateAll).not.toHaveBeenCalled();
+    const written = fake.asDraw.features.get('s0')?.style.fillColor ?? '';
+    expect(button(inspector.element, 'Fill color').textContent?.toLowerCase()).toContain(
+      written.toLowerCase(),
+    );
+  });
+
+  it('writes the color a drag settles on when the features no longer have it', () => {
+    const { fake, inspector } = squares(2);
+    click(button(inspector.element, 'Fill color'));
+    drag(
+      [
+        [10, 10],
+        [50, 50],
+      ],
+      false,
+    );
+    const { updateMany } = fake.mocks.features;
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    const dragged = fake.asDraw.features.get('s0')?.style.fillColor;
+    fake.change('s0', { style: { fillColor: '#000000' } });
+    flushSync();
+    document.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+    flushSync();
+    expect(updateMany).toHaveBeenCalledTimes(3);
+    expect(fake.asDraw.features.get('s0')?.style.fillColor).toBe(dragged);
+  });
+
+  it('writes a color into more than 100 features once, when it is let go', async () => {
+    const { fake, inspector } = squares(101);
+    click(button(inspector.element, 'Fill color'));
+    const { updateMany, updateAll } = fake.mocks.features;
+    drag(
+      [
+        [10, 10],
+        [50, 50],
+        [90, 10],
+      ],
+      false,
+    );
+    expect(updateAll).not.toHaveBeenCalled();
+    const moving = button(inspector.element, 'Fill color').textContent?.trim();
+    expect(moving).not.toBe('#3388ff');
+    document.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+    flushSync();
+    expect(updateAll).toHaveBeenCalledOnce();
+    expect(updateAll).toHaveBeenCalledWith(fake.asDraw.selection.get().ids, {
+      style: { fillColor: moving },
+    });
+    expect(updateMany).not.toHaveBeenCalled();
+    await tick();
+    expect(fake.asDraw.features.get('s100')?.style.fillColor).toBe(moving);
+  });
+
+  it('shows the value on its way, then that of the features when core refuses it', async () => {
+    const { fake, inspector } = squares(101);
+    const select = inspector.element.querySelector<HTMLSelectElement>(
+      'select[aria-label="Line style"]',
+    );
+    if (!select) throw new Error('no select');
+    fake.mocks.features.updateAll.mockResolvedValue(null);
+    select.value = 'dashed';
+    // Refused before the value on its way is drawn
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    for (let i = 0; i < 5; i++) await tick();
+    expect(fake.mocks.features.updateAll).toHaveBeenCalledOnce();
+    expect(select.value).toBe('solid');
+  });
+
+  it('takes the style off more than 100 features in parts', async () => {
+    const { fake, inspector } = squares(101);
+    fake.change('s7', { style: { fillColor: '#ff0000' } });
+    flushSync();
+    click(button(inspector.element, 'Reset the style'));
+    expect(fake.mocks.features.updateAll).toHaveBeenCalledWith(fake.asDraw.selection.get().ids, {
+      style: { fillColor: undefined },
+    });
+    await tick();
+    expect(fake.asDraw.features.get('s7')?.style).toEqual({});
+  });
+
+  it('makes no feature of many selected, and reads them once after an edit in parts', () => {
+    const { fake, inspector } = squares(5000);
+    expect(inspector.element.textContent).toContain('5000 selected');
+    const { summarize, ...features } = fake.mocks.features;
+    expect(summarize).toHaveBeenCalledOnce();
+    for (let part = 0; part < 10; part++) {
+      fake.tellChange({ operationId: 1_000_000, hasMoreParts: part < 9 });
+      flushSync();
+      expect(summarize).toHaveBeenCalledTimes(part < 9 ? 1 : 2);
+    }
+    for (const name of ['get', 'getMany', 'isEditable', 'getAppliedStyle', 'list', 'iterate']) {
+      expect(features[name], name).not.toHaveBeenCalled();
+    }
+  });
+
+  it('reads the one feature selected once after an edit in parts', () => {
+    const fake = fakeDocument({ features: [park], selection: { type: 'feature', ids: ['a'] } });
+    const inspector = mountAlone(fake);
+    const { get } = fake.mocks.features;
+    get.mockClear();
+    for (let part = 0; part < 10; part++) {
+      fake.tellChange({ operationId: 1_000_000, hasMoreParts: part < 9 });
+      flushSync();
+      expect(get).toHaveBeenCalledTimes(part < 9 ? 0 : 1);
+    }
+    expect(inspector.element.textContent).toContain('Park');
   });
 
   it('renames the feature through properties.name', () => {
@@ -479,14 +628,9 @@ describe('createInspector', () => {
     const remove = inspector.sections.add({
       id: 'extra',
       title: 'Extra',
-      appliesTo: (fs) => fs.every((f) => f.type === 'Polygon'),
+      appliesTo: ({ summary }) => summary.types.every((t) => t.type === 'Polygon'),
       fields: () => [{ key: 'size', kind: 'toggle', label: 'Big', value: false }],
-      onchange: (key, value, fs) =>
-        seen.push(
-          key,
-          value,
-          fs.map((f) => f.id),
-        ),
+      onchange: (key, value, { ids }) => seen.push(key, value, ids.toArray()),
     });
     flushSync();
     expect(inspector.sections.list().map((s) => s.id)).toEqual(['extra']);
@@ -501,6 +645,51 @@ describe('createInspector', () => {
     remove();
     flushSync();
     expect(inspector.element.textContent).not.toContain('Extra');
+  });
+
+  it('gives a section the features selected when its field changes', () => {
+    const other = makeFeature({ ...park, id: 'd' });
+    const fake = fakeDocument({
+      features: [park, other, road],
+      groups: [
+        { id: 'g', layerId: 'l1', name: 'Block', featureIds: ['a'], visible: true, locked: false },
+      ],
+      selection: { type: 'feature', ids: ['a'] },
+    });
+    const inspector = mountAlone(fake);
+    const onchange = vi.fn();
+    inspector.sections.add({
+      id: 'extra',
+      title: 'Extra',
+      appliesTo: ({ summary }) => summary.types.every((t) => t.type === 'Polygon'),
+      fields: () => [{ key: 'size', kind: 'toggle', label: 'Big', value: false }],
+      onchange,
+    });
+    flushSync();
+    const press = () => {
+      const toggle = inspector.element.querySelector<HTMLElement>('[aria-label="Big"]');
+      if (!toggle) throw new Error('no toggle');
+      click(toggle);
+    };
+    // In the middle of an operation the section still shows, and gets what is selected now
+    const selectInOperation = (type: 'feature' | 'group', ids: string[]) => {
+      fake.selectItems('feature', ['a']);
+      flushSync();
+      fake.selectItems(type, ids, 1_000_000);
+      flushSync();
+    };
+    selectInOperation('feature', ['d']);
+    press();
+    expect(onchange).toHaveBeenCalledOnce();
+    const [key, value, selection] = onchange.mock.lastCall ?? [];
+    expect([key, value, selection.ids.toArray()]).toEqual(['size', true, ['d']]);
+    expect(selection.summary.count).toBe(1);
+    // Not when it does not apply to them, or they are no features
+    selectInOperation('feature', ['b']);
+    press();
+    selectInOperation('group', ['g']);
+    press();
+    expect(onchange).toHaveBeenCalledOnce();
   });
 
   it('shows the Japanese words', () => {

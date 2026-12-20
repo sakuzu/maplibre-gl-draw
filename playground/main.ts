@@ -25,9 +25,9 @@ import { BASEMAPS, basemapStyle, initialBasemapId } from '../examples/basemap.ts
 import { routeLook, routeType } from '../examples/custom-feature-types/route.ts';
 import {
   createStampPlugin,
-  isStamp,
   STAR_ICON,
   type StampState,
+  stampStates,
   stampStyle,
 } from '../examples/plugins/stamp.ts';
 import { getShowcaseScene, runShowcase } from './showcase/showcase.ts';
@@ -116,23 +116,23 @@ function mountUI(): DrawUI {
   ui.inspector?.sections.add({
     id: 'stamp',
     title: ja ? 'スタンプ' : 'Stamp',
-    appliesTo: (features) => features.every(isStamp),
-    fields: ([first]) => [
+    appliesTo: ({ ids }) => stampStates(draw, ids) !== null,
+    fields: ({ ids }) => [
       {
         key: 'stamp',
         kind: 'segmented',
         label: ja ? '状態' : 'State',
-        value: first.properties.stamp,
+        value: [...(stampStates(draw, ids) ?? [])][0],
         options: [
           { value: 'planned', label: ja ? '予定' : 'Planned' },
           { value: 'done', label: ja ? '済み' : 'Done' },
         ],
       },
     ],
-    onchange: (_key, value, features) => {
+    onchange: (_key, value, { ids }) => {
       const state = value as StampState;
       const patch = { properties: { stamp: state }, style: stampStyle(state) };
-      draw.features.updateMany(features.map((f) => ({ id: f.id, patch })));
+      void draw.features.updateAll(ids, patch);
     },
   });
   // The ID of the feature selected, made by the generator of step 1. The scenes of the showcase
@@ -141,18 +141,21 @@ function mountUI(): DrawUI {
     ui.inspector?.sections.add({
       id: 'id',
       title: 'ID',
-      appliesTo: (features) => features.length === 1,
-      fields: ([first]) => [
-        { key: 'id', kind: 'text', label: 'ID', value: first.id, disabled: true },
+      appliesTo: ({ summary }) => summary.count === 1,
+      fields: ({ ids }) => [
+        { key: 'id', kind: 'text', label: 'ID', value: [...ids.iterate()][0], disabled: true },
       ],
     });
   }
   ui.inspector?.sections.add({
     id: 'route',
     title: ja ? 'ルート' : 'Route',
-    appliesTo: (features) => features.every((f) => f.type === 'Route'),
-    fields: ([first]) => {
-      const look = routeLook(first);
+    appliesTo: ({ summary }) => summary.types.every((t) => t.type === 'Route'),
+    fields: ({ ids }) => {
+      const [first] = ids.iterate();
+      const route = draw.features.get(first);
+      if (!route) return [];
+      const look = routeLook(route);
       return [
         { key: 'routeColor', kind: 'color', label: ja ? '色' : 'Color', value: look.routeColor },
         {
@@ -172,9 +175,10 @@ function mountUI(): DrawUI {
         },
       ];
     },
-    onchange: (key, value, features) => {
+    // A color comes at each step while it is dragged: the few routes are written at once each time
+    onchange: (key, value, { ids }) => {
       const patch = { style: { [key]: value } };
-      draw.features.updateMany(features.map((f) => ({ id: f.id, patch })));
+      draw.features.updateMany([...ids.iterate()].map((id) => ({ id, patch })));
     },
   });
   return ui;

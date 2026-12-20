@@ -4,7 +4,14 @@
 // The stamp plugin of the plugins example: a mode of its own that puts a stamp (a star-shaped
 // point) where the user clicks, an event it listens to, and an api that the page asks.
 
-import type { Feature, FeatureStyle, ModeFactory, Plugin } from '@sakuzu/maplibre-gl-draw';
+import type {
+  Draw,
+  Feature,
+  FeatureStyle,
+  IdSet,
+  ModeFactory,
+  Plugin,
+} from '@sakuzu/maplibre-gl-draw';
 
 /** The states of a stamp, kept in its `stamp` attribute, and the color of each */
 export const STAMP_COLORS = { planned: '#e0a800', done: '#2a9d8f' } as const;
@@ -19,6 +26,20 @@ export interface StampApi {
 /** Whether a feature is a stamp */
 export function isStamp(feature: Feature): boolean {
   return feature.properties.stamp !== undefined;
+}
+
+/**
+ * The states of features, or null when one of them is no stamp. It reads the one attribute, and
+ * stops at the first feature that is no stamp, so that any number of features can be asked about
+ */
+export function stampStates(draw: Draw, ids: IdSet): Set<StampState> | null {
+  const states = new Set<StampState>();
+  for (const id of ids.iterate()) {
+    const state = draw.features.getProperty(id, 'stamp');
+    if (state === undefined) return null;
+    states.add(state as StampState);
+  }
+  return states;
 }
 
 /** The look of a stamp in a state */

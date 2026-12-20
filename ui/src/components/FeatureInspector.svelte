@@ -26,6 +26,7 @@
     namePatch,
   } from '../inspector/attributes.js';
   import type { MeasureKey } from '../inspector/measure.js';
+  import type { StyleWriter } from '../inspector/style-writer.js';
   import type {
     InspectorDraw,
     InspectorSectionSpec,
@@ -34,6 +35,7 @@
   } from '../inspector/types.js';
   import { type FeatureView, featureLayout, typeLabel } from '../inspector/view.js';
   import type { Messages } from '../messages.js';
+  import type { SelectedFeatures } from '../selection-summary.js';
   import BufferDialog from './BufferDialog.svelte';
   import StyleFields from './StyleFields.svelte';
 
@@ -52,6 +54,8 @@
     m,
     settings,
     sections = [],
+    selected,
+    writer,
     tab = $bindable(),
     onclose,
   }: {
@@ -61,6 +65,8 @@
     settings: InspectorSettings;
     /** The sections of the application that apply to the feature */
     sections?: InspectorSectionSpec[];
+    selected: SelectedFeatures;
+    writer: StyleWriter;
     /**
      * The tab chosen last, kept while the selection changes; the first tab opens while none is
      * chosen or the chosen one is not shown
@@ -118,11 +124,12 @@
   {#if current === 'style'}
     <StyleFields
       {draw}
-      features={[feature]}
-      applied={[view.applied]}
+      selection={view.selection}
       {editable}
       {m}
       {sections}
+      {selected}
+      {writer}
     />
     {#if layout.buffer}
       <InspectorSection title={m.operations}>
@@ -190,5 +197,5 @@
 </InspectorFrame>
 
 {#if layout.buffer}
-  <BufferDialog bind:open={bufferOpen} {draw} features={[feature]} units={settings.units} {m} />
+  <BufferDialog bind:open={bufferOpen} {draw} units={settings.units} {m} />
 {/if}

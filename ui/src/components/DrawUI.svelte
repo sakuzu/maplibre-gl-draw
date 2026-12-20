@@ -19,6 +19,7 @@
   import { tick } from 'svelte';
   import { type ActionsState, actionShortcuts } from '../actions.js';
   import type { BasemapControl } from '../basemaps.js';
+  import type { StyleWriter } from '../inspector/style-writer.js';
   import type {
     InspectorDraw,
     InspectorSectionSpec,
@@ -26,6 +27,7 @@
   } from '../inspector/types.js';
   import type { Messages } from '../messages.js';
   import type { ShellInset } from '../padding.js';
+  import type { SelectedFeatures } from '../selection-summary.js';
   import { fromMapCanvas, toolbarShortcuts } from '../shortcuts.js';
   import { type Box, follow } from '../store.js';
   import { toSpec } from '../tools.js';
@@ -69,6 +71,8 @@
     shortcuts = true,
     inspector,
     sections,
+    selectedFeatures,
+    writer,
     oninset,
     side: sideMode = 'floating',
     light,
@@ -92,6 +96,10 @@
     inspector: Box<InspectorSettings | null>;
     /** The sections the application added to the inspector */
     sections: Box<InspectorSectionSpec[]>;
+    /** The features selected, with their summary */
+    selectedFeatures: SelectedFeatures;
+    /** Writes the style of many features */
+    writer: StyleWriter;
     /**
      * Called with the inset of the shell and whether it is narrow, after the layout, the open
      * panes or the toolbar change
@@ -263,6 +271,8 @@
       {messages}
       settings={inspectorSettings}
       {sections}
+      selected={selectedFeatures}
+      {writer}
       sheet={layout?.rightMode === 'sheet'}
     />
   {/if}

@@ -3,7 +3,11 @@
 
 // What the inspector shows, read from the draw instance: nothing, one feature, several, a layer,
 // a group, or several layers or groups. It is read again after each event the inspector follows,
-// so what it shows is always what the draw instance holds.
+// so what it shows is always what the draw instance holds. While a bulk edit writes its parts it is
+// read once, after the last one (endsOperation in store.ts).
+//
+// What it shows of the features selected comes from their summary (selection-summary.ts), so no
+// feature is made but the one feature selected alone.
 //
 // The inspector of one feature is laid out from top to bottom as featureLayout gives it: the head
 // (the name and the subtitle), the rows under it with no tab (the measurements and the
@@ -12,17 +16,24 @@
 
 import type {
   Feature,
-  FeatureStyleResolved,
   FeatureType,
+  FeatureTypeCount,
   Group,
+  IdSet,
   Layer,
 } from '@sakuzu/maplibre-gl-draw';
 import type { Messages } from '../messages.js';
+import type { SelectedFeatures } from '../selection-summary.js';
 import { featureDescription } from './attributes.js';
 import { type MeasureRow, measure } from './measure.js';
 import { applicableOperations } from './operations.js';
 import { sharedStyleKeys } from './style.js';
-import type { InspectorDraw, InspectorSettings, InspectorTab } from './types.js';
+import type {
+  InspectorDraw,
+  InspectorSelection,
+  InspectorSettings,
+  InspectorTab,
+} from './types.js';
 
 /** The events after which the inspector reads the draw instance again */
 export const INSPECTOR_EVENTS = [
@@ -36,8 +47,8 @@ export const INSPECTOR_EVENTS = [
 export interface FeatureView {
   kind: 'feature';
   feature: Feature;
-  /** The look it is drawn with */
-  applied: FeatureStyleResolved | undefined;
+  /** Its ID and its summary, as for several features */
+  selection: InspectorSelection;
   /** Its layer */
   layer: Layer | undefined;
   /** Whether it can be edited now (not read-only, no lock on it, its group or its layer) */
@@ -54,8 +65,7 @@ export type InspectorView =
   | FeatureView
   | {
       kind: 'features';
-      features: Feature[];
-      applied: (FeatureStyleResolved | undefined)[];
+      selection: InspectorSelection;
       editable: boolean;
       readOnly: boolean;
     }
@@ -63,30 +73,21 @@ export type InspectorView =
   | { kind: 'group'; group: Group; layer: Layer | undefined; readOnly: boolean }
   | { kind: 'items'; type: 'layer' | 'group'; count: number; readOnly: boolean };
 
-/** Reads what the inspector shows */
-export function readView(draw: InspectorDraw): InspectorView {
-  const { type, ids: selected } = draw.selection.get();
-  const ids = [...selected.iterate()];
+/**
+ * Reads what the inspector shows
+ *
+ * @param selected - The features selected, with their summary
+ */
+export function readView(
+  draw: InspectorDraw,
+  selected: Pick<SelectedFeatures, 'get'>,
+): InspectorView {
   const readOnly = draw.isReadOnly();
-  if (type === 'feature') {
-    const features = draw.features.getMany(ids).filter((f): f is Feature => f !== undefined);
-    if (features.length === 0) return { kind: 'empty' };
-    const editable = features.every((f) => draw.features.isEditable(f.id));
-    if (features.length === 1) {
-      const [feature] = features;
-      return {
-        kind: 'feature',
-        feature,
-        applied: draw.features.getAppliedStyle(feature.id),
-        layer: draw.layers.get(feature.layerId),
-        editable,
-        readOnly,
-        hidden: draw.hidden.has(feature.id),
-      };
-    }
-    const applied = features.map((f) => draw.features.getAppliedStyle(f.id));
-    return { kind: 'features', features, applied, editable, readOnly };
-  }
+  const selection = selected.get();
+  if (selection) return readFeatures(draw, selection, readOnly);
+  const { type, ids: items } = draw.selection.get();
+  if (type === 'feature') return { kind: 'empty' };
+  const ids = [...items.iterate()];
   if (type === 'layer') {
     const layers = ids.map((id) => draw.layers.get(id)).filter((l): l is Layer => !!l);
     if (layers.length === 0) return { kind: 'empty' };
@@ -101,6 +102,39 @@ export function readView(draw: InspectorDraw): InspectorView {
     return { kind: 'group', group, layer: draw.layers.get(group.layerId), readOnly };
   }
   return { kind: 'empty' };
+}
+
+/** What the inspector shows of the features selected */
+function readFeatures(
+  draw: InspectorDraw,
+  selection: InspectorSelection,
+  readOnly: boolean,
+): InspectorView {
+  const { count, lockedCount } = selection.summary;
+  if (count !== 1) {
+    if (count === 0) return { kind: 'empty' };
+    return { kind: 'features', selection, editable: !readOnly && lockedCount === 0, readOnly };
+  }
+  const feature = firstFeature(draw, selection.ids);
+  if (!feature) return { kind: 'empty' };
+  return {
+    kind: 'feature',
+    feature,
+    selection,
+    layer: draw.layers.get(feature.layerId),
+    editable: draw.features.isEditable(feature.id),
+    readOnly,
+    hidden: draw.hidden.has(feature.id),
+  };
+}
+
+/** The first of the IDs that names a feature (the others may name one deleted since) */
+function firstFeature(draw: InspectorDraw, ids: IdSet): Feature | undefined {
+  for (const id of ids.iterate()) {
+    const feature = draw.features.get(id);
+    if (feature) return feature;
+  }
+  return undefined;
 }
 
 /** What the inspector of one feature shows under its head and in its tabs */
@@ -130,15 +164,16 @@ export interface FeatureLayout {
  * @param locale - The language tag the numbers of the measurements are written in
  */
 export function featureLayout(
-  view: Pick<FeatureView, 'feature' | 'editable'>,
+  view: Pick<FeatureView, 'feature' | 'editable' | 'selection'>,
   settings: InspectorSettings,
   sections: number,
   locale = 'en',
 ): FeatureLayout {
   const { feature, editable } = view;
+  const { types } = view.selection.summary;
   const text = featureDescription(feature);
-  const style = sharedStyleKeys([feature]).length > 0;
-  const buffer = settings.operations && applicableOperations([feature]).includes('buffer');
+  const style = sharedStyleKeys(types).length > 0;
+  const buffer = settings.operations && applicableOperations(types).includes('buffer');
   const styleTab = style || sections > 0 || buffer;
   return {
     measurements: settings.measurements ? measure(feature, settings.units, locale) : [],
@@ -175,12 +210,10 @@ export function typeLabel(type: FeatureType, m: Messages): string {
   }
 }
 
-/** The number of features of each type, in the order the types first appear */
+/** The number of features of each type, by the name of the type, in the order given */
 export function kindCounts(
-  features: readonly Pick<Feature, 'type'>[],
+  types: readonly FeatureTypeCount[],
   m: Messages,
 ): { label: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const f of features) counts.set(f.type, (counts.get(f.type) ?? 0) + 1);
-  return [...counts].map(([type, count]) => ({ label: typeLabel(type, m), count }));
+  return types.map(({ type, count }) => ({ label: typeLabel(type, m), count }));
 }

@@ -54,9 +54,12 @@ const ja = locale === 'ja';
 ui.inspector?.sections.add({
   id: 'route-style',
   title: ja ? 'ルート' : 'Route',
-  appliesTo: (features) => features.every((f) => f.type === 'Route'),
-  fields: ([first]) => {
-    const look = routeLook(first);
+  appliesTo: ({ summary }) => summary.types.every((t) => t.type === 'Route'),
+  fields: ({ ids }) => {
+    const [first] = ids.iterate();
+    const route = draw.features.get(first);
+    if (!route) return [];
+    const look = routeLook(route);
     return [
       { key: 'routeColor', kind: 'color', label: ja ? '色' : 'Color', value: look.routeColor },
       {
@@ -77,9 +80,10 @@ ui.inspector?.sections.add({
       },
     ];
   },
-  onchange: (key, value, features) => {
+  // A color comes at each step while it is dragged: the few routes are written at once each time
+  onchange: (key, value, { ids }) => {
     const patch = { style: { [key]: value } };
-    draw.features.updateMany(features.map((f) => ({ id: f.id, patch })));
+    draw.features.updateMany([...ids.iterate()].map((id) => ({ id, patch })));
   },
 });
 

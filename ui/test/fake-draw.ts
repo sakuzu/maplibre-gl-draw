@@ -6,14 +6,20 @@
 
 import type {
   DatasetOrder,
+  DocumentChange,
   DocumentGroup,
   DocumentLayer,
   Draw,
+  EditCounts,
   Feature,
+  FeatureFilter,
   FeatureInput,
   FeaturePatch,
   FeatureStyleResolved,
+  FeatureSummary,
+  FeatureTarget,
   GroupPatch,
+  IdSet,
   LayerPatch,
   Mode,
   MoveTarget,
@@ -21,7 +27,7 @@ import type {
   SelectionType,
   StyleRule,
 } from '@sakuzu/maplibre-gl-draw';
-import { createIdSet } from '@sakuzu/maplibre-gl-draw';
+import { createIdSet, DrawError } from '@sakuzu/maplibre-gl-draw';
 import { vi } from 'vitest';
 
 type Listener = (payload: unknown) => void;
@@ -171,6 +177,133 @@ export function feature(
   };
 }
 
+/** A change of the stand-in: one that is whole, of the features given, unless it says otherwise */
+function documentChange(
+  operationId: number,
+  { features, ...extra }: FakeChange = {},
+): DocumentChange {
+  const ids = (list: readonly string[] = []) => createIdSet(list);
+  return {
+    source: 'local',
+    operationId,
+    hasMoreParts: false,
+    stopped: false,
+    reset: false,
+    features: {
+      created: ids(features?.created),
+      updated: ids(features?.updated),
+      deleted: ids(features?.deleted),
+      moved: ids(features?.moved),
+    },
+    ...extra,
+  };
+}
+
+/** What a change of the stand-in says: the IDs of the features as arrays */
+export type FakeChange = Partial<Omit<DocumentChange, 'features'>> & {
+  features?: Partial<Record<keyof DocumentChange['features'], readonly string[]>>;
+};
+
+/** Whether a feature passes the parts of a filter the interface uses */
+function passes(f: Feature, filter: FeatureFilter = {}): boolean {
+  return (
+    (filter.layerId === undefined || f.layerId === filter.layerId) &&
+    (filter.groupId === undefined || f.groupId === filter.groupId) &&
+    (filter.type === undefined || f.type === filter.type)
+  );
+}
+
+/** Core gives no list of more features than this */
+const LIST_LIMIT = 10_000;
+
+/** What features have in common, as `features.summarize` tells it */
+export function summaryOf(
+  list: readonly Feature[],
+  applied: (f: Feature) => FeatureStyleResolved = (f) => ({ ...DEFAULT_STYLE, ...f.style }),
+  isLocked: (f: Feature) => boolean = (f) => f.locked,
+): FeatureSummary {
+  const types = new Map<string, number>();
+  const own = new Set<string>();
+  for (const f of list) {
+    types.set(f.type, (types.get(f.type) ?? 0) + 1);
+    for (const [key, value] of Object.entries(f.style)) if (value !== undefined) own.add(key);
+  }
+  const same = (a: unknown, b: unknown) =>
+    typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const [first, ...others] = list.map((f) => new Map<string, unknown>(Object.entries(applied(f))));
+  const shared = [...(first ?? [])].filter(([key, value]) =>
+    others.every((look) => same(look.get(key), value)),
+  );
+  return {
+    count: list.length,
+    types: [...types].map(([type, count]) => ({ type, count })),
+    layerIds: [...new Set(list.map((f) => f.layerId))],
+    lockedCount: list.filter(isLocked).length,
+    style: Object.fromEntries(shared),
+    ownStyleKeys: [...own],
+  };
+}
+
+/** The members of `features` that read many features, over the features of a stand-in */
+function readsOfMany(
+  features: ReadonlyMap<string, Feature>,
+  applied: (f: Feature) => FeatureStyleResolved,
+  isLocked: (f: Feature) => boolean,
+  selected: () => { type: SelectionType | null; ids: IdSet },
+) {
+  const all = (filter?: FeatureFilter) => [...features.values()].filter((f) => passes(f, filter));
+  /** The features of a target, each once */
+  const readTarget = (target: FeatureTarget): Feature[] => {
+    if ('layerIds' in target) return all().filter((f) => target.layerIds.includes(f.layerId));
+    if ('selection' in target) {
+      const { type, ids } = selected();
+      if (type === 'layer') return readTarget({ layerIds: [...ids.iterate()] });
+      if (type === 'group') return all().filter((f) => f.groupId && ids.has(f.groupId));
+      return readTarget(ids);
+    }
+    const ids = 'iterate' in target ? target.iterate() : target;
+    return [...new Set(ids)].flatMap((id) => features.get(id) ?? []);
+  };
+  return {
+    readTarget,
+    members: {
+      list: vi.fn((filter?: FeatureFilter) => {
+        const out = all(filter);
+        if (out.length > LIST_LIMIT) throw new DrawError('tooManyItems', `${out.length} features`);
+        return out;
+      }),
+      iterate: vi.fn((filter?: FeatureFilter) => all(filter)[Symbol.iterator]()),
+      count: vi.fn((filter?: FeatureFilter) => all(filter).length),
+      getProperty: vi.fn((id: string, key: string) => {
+        const f = features.get(id);
+        if (!f) throw new DrawError('notFound', `no feature ${id}`);
+        return f.properties[key];
+      }),
+      summarize: vi.fn((target: FeatureTarget) => summaryOf(readTarget(target), applied, isLocked)),
+    },
+  };
+}
+
+type BBox = NonNullable<ReturnType<Draw['selection']['getBBox']>>;
+
+/** The box of features, over the positions of their geometries */
+function boxOf(features: readonly Feature[]): BBox | null {
+  const positions: number[][] = [];
+  const collect = (value: unknown) => {
+    if (!Array.isArray(value)) return;
+    if (typeof value[0] === 'number') positions.push(value as number[]);
+    else for (const part of value) collect(part);
+  };
+  for (const f of features) collect((f.geometry as { coordinates?: unknown }).coordinates);
+  if (positions.length === 0) return null;
+  const xs = positions.map((p) => p[0]);
+  const ys = positions.map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+/** The numbers of the operations of the stand-ins */
+let operations = 0;
+
 export function fakeDraw(
   options: {
     mode?: Mode;
@@ -186,6 +319,8 @@ export function fakeDraw(
   const listeners = new Map<string, Set<Listener>>();
   let mode: Mode = options.mode ?? 'select';
   let ids: string[] = options.ids ?? [];
+  // The same set until the selection changes, as core gives it
+  let idSet = createIdSet(ids);
   let selType: SelectionType | null = ids.length ? 'feature' : null;
   const layers = new Map<string, DocumentLayer>();
   const groups = new Map<string, DocumentGroup>();
@@ -257,14 +392,20 @@ export function fakeDraw(
   const off = (event: string, listener: Listener) => {
     listeners.get(event)?.delete(listener);
   };
-  const setSelection = (type: SelectionType | null, next: string[]) => {
-    const previous = { type: selType, ids: createIdSet(ids) };
+  const setSelection = (
+    type: SelectionType | null,
+    next: string[],
+    operationId: number | null = null,
+  ) => {
+    const previous = { type: selType, ids: idSet };
     ids = next;
+    idSet = createIdSet(ids);
     selType = next.length ? type : null;
-    emit('selection.changed', { selection: { type: selType, ids: createIdSet(ids) }, previous });
+    emit('selection.changed', { selection: { type: selType, ids: idSet }, previous, operationId });
   };
   const select = (next: string[]) => setSelection('feature', next);
-  const changed = () => emit('document.changed', {});
+  const changed = (change?: FakeChange) =>
+    emit('document.changed', documentChange(++operations, change));
 
   const putLayer = (id: string, patch: Partial<DocumentLayer>) => {
     const now = layers.get(id);
@@ -304,6 +445,12 @@ export function fakeDraw(
       pointColor: '#3388ff',
       ...f.style,
     }) as FeatureStyleResolved;
+  const many = readsOfMany(
+    features,
+    appliedStyle,
+    (f) => f.locked || !!layers.get(f.layerId)?.locked,
+    () => ({ type: selType, ids: idSet }),
+  );
 
   const draw = {
     getMode: () => mode,
@@ -324,7 +471,8 @@ export function fakeDraw(
     }),
     off: vi.fn(off),
     selection: {
-      get: () => ({ type: selType, ids: createIdSet(ids) }),
+      get: () => ({ type: selType, ids: idSet }),
+      getBBox: vi.fn(() => boxOf(many.readTarget({ selection: true }))),
       set: vi.fn((type: SelectionType, next: readonly string[]) => {
         setSelection(type, [...next]);
         return true;
@@ -333,7 +481,7 @@ export function fakeDraw(
         if (ids.length === 0) return null;
         const changedCount = ids.length;
         select([]);
-        return { operationId: 0, changedCount, lockedCount: 0, missingCount: 0, stopped: false };
+        return editCounts(changedCount);
       }),
       clear: vi.fn(() => select([])),
       group: vi.fn(() => null),
@@ -391,9 +539,8 @@ export function fakeDraw(
       }),
     },
     features: {
-      get: (id: string) => features.get(id),
-      list: (filter: { layerId?: string } = {}) =>
-        [...features.values()].filter((f) => !filter.layerId || f.layerId === filter.layerId),
+      ...many.members,
+      get: vi.fn((id: string) => features.get(id)),
       update: vi.fn((id: string, patch: Partial<Feature>) => {
         const now = features.get(id) as Feature;
         const properties = { ...now.properties, ...(patch.properties ?? {}) };
@@ -467,6 +614,17 @@ export function fakeDraw(
   Object.assign(draw.features, {
     getMany: (list: readonly string[]) => list.map((id) => features.get(id)),
     isEditable: (id: string) => !features.get(id)?.locked,
+    updateAll: vi.fn(async (target: FeatureTarget, patch: FeaturePatch) => {
+      const list = many.readTarget(target);
+      for (const f of list) {
+        putFeature(f.id, {
+          properties: merge(f.properties, patch.properties),
+          style: merge(f.style, patch.style),
+        });
+      }
+      changed({ features: { updated: list.map((f) => f.id) } });
+      return editCounts(list.length);
+    }),
   });
   Object.assign(draw.layers, { count: () => layers.size });
 
@@ -502,6 +660,8 @@ export function fakeDraw(
       fn({ layers, features });
       changed();
     },
+    /** Tells a change of the document, such as one part of a bulk edit (`hasMoreParts`) */
+    tellChange: changed,
     /** The datasets of the stand-in, from the order they were given */
     datasets,
     /** Adds a dataset, as `draw.datasets.add` would */
@@ -564,6 +724,11 @@ export function makeFeature(input: FeatureInput & { id: string }): Feature {
   };
 }
 
+/** The counts of a bulk edit that changed every feature it was given */
+function editCounts(changedCount: number): EditCounts {
+  return { operationId: operations, changedCount, lockedCount: 0, missingCount: 0, stopped: false };
+}
+
 /** Merges the keys of a patch of properties or style; a key given as undefined is removed */
 function merge<T extends object>(base: T, patch: object | undefined): T {
   if (!patch) return base;
@@ -608,26 +773,32 @@ export function fakeDocument(
   );
   const groups = new Map((options.groups ?? []).map((g) => [g.id, g]));
   const hidden = new Set<string>();
-  let selection: { type: SelectionType | null; ids: string[] } = options.selection ?? {
-    type: null,
-    ids: [],
+  // The same set until the selection changes, as core gives it
+  let selection: { type: SelectionType | null; ids: IdSet } = {
+    type: options.selection?.type ?? null,
+    ids: createIdSet(options.selection?.ids ?? []),
   };
   let readOnly = options.readOnly ?? false;
 
-  const changed = () => fake.emit('document.changed', {});
-  const setSelection = (type: SelectionType | null, ids: string[]) => {
-    const previous = { type: selection.type, ids: createIdSet(selection.ids) };
-    selection = { type: ids.length ? type : null, ids };
-    fake.emit('selection.changed', {
-      selection: { type: selection.type, ids: createIdSet(selection.ids) },
-      previous,
-    });
+  const changed = fake.tellChange;
+  const setSelection = (
+    type: SelectionType | null,
+    ids: string[],
+    operationId: number | null = null,
+  ) => {
+    const previous = selection;
+    selection = { type: ids.length ? type : null, ids: createIdSet(ids) };
+    fake.emit('selection.changed', { selection, previous, operationId });
   };
-  const editable = (f: Feature) =>
-    !readOnly &&
-    !f.locked &&
-    !layers.get(f.layerId)?.locked &&
-    !(f.groupId && groups.get(f.groupId)?.locked);
+  const isLocked = (f: Feature) =>
+    f.locked || !!layers.get(f.layerId)?.locked || !!(f.groupId && groups.get(f.groupId)?.locked);
+  const editable = (f: Feature) => !readOnly && !isLocked(f);
+  const many = readsOfMany(
+    features,
+    (f) => ({ ...DEFAULT_STYLE, ...f.style }),
+    isLocked,
+    () => selection,
+  );
   const applyPatch = (id: string, patch: FeaturePatch): Feature => {
     const f = features.get(id);
     if (!f) throw new Error(`no feature ${id}`);
@@ -668,36 +839,38 @@ export function fakeDocument(
     transact: vi.fn(<T>(fn: () => T) => fn()),
   });
   Object.assign(fake.draw.selection, {
-    get: () => ({ type: selection.type, ids: createIdSet(selection.ids) }),
+    get: () => selection,
+    getBBox: vi.fn(() => boxOf(many.readTarget({ selection: true }))),
     set: vi.fn((type: SelectionType, ids: readonly string[]) => {
       setSelection(type, [...ids]);
       return true;
     }),
     clear: vi.fn(() => setSelection(null, [])),
     delete: vi.fn(async () => {
-      if (selection.ids.length === 0) return null;
-      const changedCount = selection.ids.length;
-      for (const id of selection.ids) features.delete(id);
+      const deleted = [...selection.ids.iterate()];
+      if (deleted.length === 0) return null;
+      for (const id of deleted) features.delete(id);
       setSelection(null, []);
-      changed();
-      return { operationId: 0, changedCount, lockedCount: 0, missingCount: 0, stopped: false };
+      changed({ features: { deleted } });
+      return editCounts(deleted.length);
     }),
     group: vi.fn(() => null),
     ungroup: vi.fn(() => true),
   });
   Object.assign(fake.draw, {
     features: {
-      get: (id: string) => features.get(id),
-      getMany: (ids: readonly string[]) => ids.map((id) => features.get(id)),
-      getAppliedStyle: (id: string) => {
+      ...many.members,
+      get: vi.fn((id: string) => features.get(id)),
+      getMany: vi.fn((ids: readonly string[]) => ids.map((id) => features.get(id))),
+      getAppliedStyle: vi.fn((id: string) => {
         const f = features.get(id);
         return f ? { ...DEFAULT_STYLE, ...f.style } : undefined;
-      },
-      isEditable: (id: string) => {
+      }),
+      isEditable: vi.fn((id: string) => {
         const f = features.get(id);
         if (!f) throw new Error(`no feature ${id}`);
         return editable(f);
-      },
+      }),
       update: vi.fn((id: string, patch: FeaturePatch) => {
         const next = applyPatch(id, patch);
         changed();
@@ -705,8 +878,16 @@ export function fakeDocument(
       }),
       updateMany: vi.fn((patches: readonly { id: string; patch: FeaturePatch }[]) => {
         const out = patches.map(({ id, patch }) => applyPatch(id, patch));
-        changed();
+        changed({ features: { updated: patches.map((p) => p.id) } });
         return out;
+      }),
+      // In one part; a test of the parts puts its own in the place of it
+      updateAll: vi.fn(async (target: FeatureTarget, patch: FeaturePatch) => {
+        if (readOnly) return null;
+        const list = many.readTarget(target).filter(editable);
+        for (const f of list) applyPatch(f.id, patch);
+        changed({ features: { updated: list.map((f) => f.id) } });
+        return editCounts(list.length);
       }),
       union: vi.fn((ids: readonly string[]) => {
         for (const id of ids) features.delete(id);

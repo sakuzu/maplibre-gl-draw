@@ -1485,6 +1485,21 @@
       "path": "src/modes/select/mode.test.ts",
       "change": "the arrow keys of the select mode drawn by a sketch and written once, when the key is let go of (a key-up added after each key-down; the moves expected do not change)",
       "unit": "the moves of many features drawn on the GPU: the arrow keys written once a hold"
+    },
+    {
+      "path": "ui/test/inspector-model.test.ts",
+      "change": "the functions of the inspector take the summary of the features selected, not an array of the features",
+      "unit": "the standard interface over any number of features selected"
+    },
+    {
+      "path": "ui/test/inspector.test.ts",
+      "change": "the sections of the inspector get the IDs and the summary of the features selected, not an array of the features",
+      "unit": "the standard interface over any number of features selected"
+    },
+    {
+      "path": "ui/test/reveal.test.ts",
+      "change": "the stand-in gives the box of many features selected",
+      "unit": "the standard interface over any number of features selected"
     }
   ]
 }

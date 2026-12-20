@@ -4,17 +4,19 @@
 -->
 <script lang="ts">
   import { Button, Footer, Panel, SelectionSummary, State } from '@sakuzu/kata/svelte';
-  import type { Feature } from '@sakuzu/maplibre-gl-draw';
   import { applicableSections } from '../inspector/sections.js';
+  import type { StyleWriter } from '../inspector/style-writer.js';
   import type {
     InspectorDraw,
     InspectorSectionSpec,
+    InspectorSelection,
     InspectorSettings,
     InspectorTab,
   } from '../inspector/types.js';
   import { INSPECTOR_EVENTS, readView } from '../inspector/view.js';
   import { fillWord, type Messages } from '../messages.js';
-  import { type Box, follow } from '../store.js';
+  import type { SelectedFeatures } from '../selection-summary.js';
+  import { type Box, endsOperation, follow } from '../store.js';
   import FeatureInspector from './FeatureInspector.svelte';
   import GroupInspector from './GroupInspector.svelte';
   import LayerInspector from './LayerInspector.svelte';
@@ -23,7 +25,7 @@
   // Inspector: the panel of what is selected. It keeps nothing of the drawing: what it shows is
   // read from the draw instance (readView) again after each change of the selection, of the
   // document, of what this client hides and of read-only, so a change made anywhere shows at
-  // once. Nothing selected shows an empty state; one feature its inspector, several features a
+  // once; a bulk edit, which writes in parts, shows when its last part is written. Nothing selected shows an empty state; one feature its inspector, several features a
   // summary, a layer or a group theirs. Every change calls the public API of the draw instance.
   // In a sheet (a narrow map) the panel takes the sheet's width, the width of a panel being for a
   // side pane, and the sheet's height, so that its content scrolls and its foot stays in view.
@@ -32,6 +34,8 @@
     messages,
     settings,
     sections,
+    selected,
+    writer,
     onclose,
     sheet = false,
   }: {
@@ -40,13 +44,19 @@
     settings: InspectorSettings;
     /** The sections the application added */
     sections: Box<InspectorSectionSpec[]>;
+    /** The features selected, with their summary */
+    selected: SelectedFeatures;
+    /** Writes the style of many features */
+    writer: StyleWriter;
     /** Called by the close button; clears the selection when left out */
     onclose?: () => void;
     /** Whether it is in a sheet, whose width the panel takes */
     sheet?: boolean;
   } = $props();
 
-  const view = $derived(follow(draw, INSPECTOR_EVENTS, () => readView(draw)));
+  const view = $derived(
+    follow(draw, INSPECTOR_EVENTS, () => readView(draw, selected), endsOperation),
+  );
   const v = $derived(view.get());
   const m = $derived(messages.get());
   // The tab chosen last, kept from one feature to the next; none until one is chosen, so the
@@ -54,7 +64,7 @@
   let tab = $state<InspectorTab | undefined>();
 
   const close = () => (onclose ? onclose() : draw.selection.clear());
-  const applying = (features: Feature[]) => applicableSections(sections.get(), features);
+  const applying = (selection: InspectorSelection) => applicableSections(sections.get(), selection);
 </script>
 
 <div class="inspector" data-role="inspector" data-sheet={sheet ? '' : undefined}>
@@ -64,20 +74,23 @@
       view={v}
       {m}
       {settings}
-      sections={applying([v.feature])}
+      sections={applying(v.selection)}
+      {selected}
+      {writer}
       bind:tab
       onclose={close}
     />
   {:else if v.kind === 'features'}
     <SelectionInspector
       {draw}
-      features={v.features}
-      applied={v.applied}
+      selection={v.selection}
       editable={v.editable}
       readOnly={v.readOnly}
       {m}
       {settings}
-      sections={applying(v.features)}
+      sections={applying(v.selection)}
+      {selected}
+      {writer}
       onclose={close}
     />
   {:else if v.kind === 'layer'}

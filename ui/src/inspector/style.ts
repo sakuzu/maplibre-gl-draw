@@ -5,9 +5,10 @@
 //
 // Each type reads its own keys of the style (the table of FeatureStyle in core): a point its
 // marker, a line its stroke, an area its fill and its stroke, an image its opacity. A custom type
-// has no field here. The values shown are those the feature is drawn with
-// (draw.features.getAppliedStyle: the default, the layer rule and the style of the feature on top
-// of each other); a change writes the key into the style of the features.
+// has no field here. The values shown are those the features are drawn with, as core sums them up
+// (draw.features.summarize: the default, the layer rule and the style of the feature on top of each
+// other, the keys that are the same for all of them); a change writes the key into the style of
+// the features.
 //
 // The opacities are fractions from 0 to 1 in core and percentages from 0 to 100 on screen.
 
@@ -15,7 +16,9 @@ import type {
   Feature,
   FeatureStyle,
   FeatureStyleResolved,
+  FeatureSummary,
   FeatureType,
+  IdSet,
   LineStyle,
   PointShape,
 } from '@sakuzu/maplibre-gl-draw';
@@ -162,42 +165,39 @@ export function displayValue(key: StyleKey, value: unknown): unknown {
 }
 
 /**
- * The keys the features share, in the order of the first one's: the keys of every type of the
- * selection. Empty when one of them is of a custom type, or when there is no feature
+ * The keys the types share, in the order of the first one's. Empty when one of them is a custom
+ * type, or when there is no type
  */
-export function sharedStyleKeys(features: readonly Pick<Feature, 'type'>[]): StyleKey[] {
-  if (features.length === 0) return [];
-  const [first, ...rest] = features;
-  return styleKeys(first.type).filter((key) => rest.every((f) => styleKeys(f.type).includes(key)));
+export function sharedStyleKeys(types: readonly Pick<Feature, 'type'>[]): StyleKey[] {
+  if (types.length === 0) return [];
+  const [first, ...rest] = types;
+  return styleKeys(first.type).filter((key) => rest.every((t) => styleKeys(t.type).includes(key)));
 }
 
 /**
  * The fields of the style of features: the keys they share, each with the value they are drawn
  * with, or `mixed` when their values differ.
  *
- * @param features - The features selected
- * @param applied - The look of a feature as core resolves it (`draw.features.getAppliedStyle`);
- *   a feature it gives nothing for shows the keys of its own style
+ * @param summary - What the features have in common (`draw.features.summarize`)
  * @param messages - The words
  * @param disabled - Whether the fields cannot be changed (read-only, a lock)
+ * @param writing - The values being written, shown in place of those of the features
  */
 export function styleFields(
-  features: readonly Feature[],
-  applied: (id: string) => FeatureStyleResolved | undefined,
+  summary: Pick<FeatureSummary, 'types' | 'style'>,
   messages: Messages,
   disabled = false,
+  writing: FeatureStyle = {},
 ): InspectorField[] {
-  const keys = sharedStyleKeys(features);
+  const keys = sharedStyleKeys(summary.types);
   if (keys.length === 0) return [];
-  const looks = features.map((f) => applied(f.id) ?? (f.style as Partial<FeatureStyleResolved>));
+  const look: FeatureStyle = { ...summary.style, ...writing };
   const shape = shapes(messages);
   const label = labels(messages);
   return keys.map((key) => {
-    const values = looks.map((look) => displayValue(key, look[key]));
-    const mixed = values.some((v) => v !== values[0]);
     const field: InspectorField = { key, label: label[key], ...shape[key] };
-    if (mixed) field.mixed = true;
-    else field.value = values[0];
+    if (look[key] === undefined) field.mixed = true;
+    else field.value = displayValue(key, look[key]);
     if (disabled) field.disabled = true;
     return field;
   });
@@ -224,15 +224,9 @@ export function stylePatch(key: string, value: unknown): FeatureStyle {
  * rule and the defaults. Keys the features share no field for (keys of an extension) are left
  * out, so a reset does not touch them
  */
-export function ownStyleKeys(features: readonly Pick<Feature, 'type' | 'style'>[]): StyleKey[] {
-  const fields = new Set(sharedStyleKeys(features));
-  const out = new Set<StyleKey>();
-  for (const f of features) {
-    for (const [key, value] of Object.entries(f.style ?? {})) {
-      if (value !== undefined && fields.has(key as StyleKey)) out.add(key as StyleKey);
-    }
-  }
-  return [...out];
+export function ownStyleKeys(summary: Pick<FeatureSummary, 'types' | 'ownStyleKeys'>): StyleKey[] {
+  const own = new Set(summary.ownStyleKeys);
+  return sharedStyleKeys(summary.types).filter((key) => own.has(key));
 }
 
 /** The style that removes keys, so the features take the layer rule or the defaults again */
@@ -243,14 +237,15 @@ export function resetPatch(keys: readonly string[]): FeatureStyle {
 }
 
 /**
- * Writes a style into features, in one transaction
+ * Writes a style into a few features, in one transaction
  *
  * @returns The features after the change, or null when core refused it (read-only, a lock)
  */
 export function applyStyle(
   draw: Pick<InspectorDraw, 'transact' | 'features'>,
-  ids: readonly string[],
+  ids: IdSet,
   style: FeatureStyle,
 ): Feature[] | null {
-  return draw.transact(() => draw.features.updateMany(ids.map((id) => ({ id, patch: { style } }))));
+  const patches = [...ids.iterate()].map((id) => ({ id, patch: { style } }));
+  return draw.transact(() => draw.features.updateMany(patches));
 }

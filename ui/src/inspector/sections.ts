@@ -3,12 +3,12 @@
 
 // The options of the inspector, and the sections an application adds to it.
 
-import type { Feature } from '@sakuzu/maplibre-gl-draw';
 import type { Box } from '../store.js';
 import type {
   InspectorOptions,
   InspectorSectionSpec,
   InspectorSectionsHandle,
+  InspectorSelection,
   InspectorSettings,
   InspectorTab,
   Units,
@@ -54,14 +54,14 @@ export function checkSection(spec: InspectorSectionSpec): void {
   }
 }
 
-/** The sections that apply to features; a section whose appliesTo throws does not */
+/** The sections that apply to the features selected; a section whose appliesTo throws does not */
 export function applicableSections(
   sections: readonly InspectorSectionSpec[],
-  features: readonly Feature[],
+  selection: InspectorSelection,
 ): InspectorSectionSpec[] {
   return sections.filter((spec) => {
     try {
-      return spec.appliesTo(features);
+      return spec.appliesTo(selection);
     } catch {
       return false;
     }

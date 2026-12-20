@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { getMessages } from '@sakuzu/kata/svelte';
-import type { Feature, FeatureStyleResolved } from '@sakuzu/maplibre-gl-draw';
+import { createIdSet, type Feature } from '@sakuzu/maplibre-gl-draw';
 import { describe, expect, it } from 'vitest';
 import {
   attributeAdd,
@@ -29,7 +29,7 @@ import {
   styleFields,
   stylePatch,
 } from '../src/inspector/style.js';
-import type { InspectorDraw } from '../src/inspector/types.js';
+import type { InspectorDraw, InspectorSelection } from '../src/inspector/types.js';
 import { featureLayout, kindCounts, readView } from '../src/inspector/view.js';
 import { en } from '../src/locales/en.js';
 import {
@@ -38,7 +38,8 @@ import {
   inspectorKataMessages,
   resolveMessages,
 } from '../src/messages.js';
-import { DEFAULT_STYLE, fakeDocument, makeFeature } from './fake-draw.js';
+import { selectedFeatures } from '../src/selection-summary.js';
+import { fakeDocument, makeFeature, summaryOf } from './fake-draw.js';
 
 const pt = (id: string, extra: Partial<Feature> = {}) =>
   makeFeature({
@@ -85,16 +86,12 @@ const circle = (id: string, radius = 100) =>
     properties: { 'maplibre-gl-draw:radiusMeters': radius },
   });
 
-const resolved = (f: Feature): FeatureStyleResolved => ({ ...DEFAULT_STYLE, ...f.style });
-const fields = (features: Feature[]) =>
-  styleFields(
-    features,
-    (id) => {
-      const f = features.find((x) => x.id === id);
-      return f ? resolved(f) : undefined;
-    },
-    en,
-  );
+const fields = (features: Feature[]) => styleFields(summaryOf(features), en);
+/** The features as the inspector gets them when they are selected */
+const selectionOf = (...features: Feature[]): InspectorSelection => ({
+  ids: createIdSet(features.map((f) => f.id)),
+  summary: summaryOf(features),
+});
 
 describe('the fields of the style', () => {
   it('follow the type', () => {
@@ -170,8 +167,25 @@ describe('the fields of the style', () => {
   });
 
   it('are disabled when the features cannot be edited', () => {
-    const out = styleFields([pt('a')], () => undefined, en, true);
+    const out = styleFields(summaryOf([pt('a')]), en, true);
     expect(out.every((f) => f.disabled)).toBe(true);
+  });
+
+  it('are mixed where the percentages differ before they are rounded', () => {
+    const a = square('a', 'Polygon', { style: { fillOpacity: 0.501 } });
+    const b = square('b', 'Polygon', { style: { fillOpacity: 0.499 } });
+    expect(fields([a, b])[1]).toMatchObject({ key: 'fillOpacity', mixed: true });
+  });
+
+  it('show the values being written in place of those of the features', () => {
+    const a = square('a', 'Polygon', { style: { fillColor: '#ff0000' } });
+    const b = square('b');
+    const writing = { fillColor: '#00FF00', fillOpacity: 0.5 };
+    const [color, opacity, stroke] = styleFields(summaryOf([a, b]), en, false, writing);
+    expect(color).toMatchObject({ value: '#00ff00' });
+    expect(color.mixed).toBeUndefined();
+    expect(opacity).toMatchObject({ value: 50 });
+    expect(stroke).toMatchObject({ value: '#3388ff' });
   });
 
   it('make a patch of the style', () => {
@@ -185,7 +199,7 @@ describe('the fields of the style', () => {
 
   it('reset only the keys of the fields the features set', () => {
     const a = square('a', 'Polygon', { style: { fillColor: '#ff0000', pointColor: '#00ff00' } });
-    expect(ownStyleKeys([a])).toEqual(['fillColor']);
+    expect(ownStyleKeys(summaryOf([a]))).toEqual(['fillColor']);
     expect(resetPatch(['fillColor'])).toEqual({ fillColor: undefined });
   });
 });
@@ -346,39 +360,40 @@ describe('the attributes', () => {
 
 describe('the operations', () => {
   it('apply to the features they take', () => {
-    expect(applicableOperations([square('a'), square('b')])).toEqual([
+    const operations = (...features: Feature[]) => applicableOperations(summaryOf(features).types);
+    expect(operations(square('a'), square('b'))).toEqual([
       'union',
       'intersection',
       'difference',
       'buffer',
     ]);
-    expect(applicableOperations([square('a'), circle('c')])).toContain('union');
-    expect(applicableOperations([square('a'), line('l')])).toEqual(['split', 'buffer']);
-    expect(applicableOperations([line('l', 'Freehand'), circle('c')])).toEqual(['split']);
-    expect(applicableOperations([pt('p')])).toEqual(['buffer']);
-    expect(applicableOperations([square('a')])).toEqual(['buffer']);
-    expect(applicableOperations([line('l'), line('m')])).toEqual(['buffer']);
-    expect(applicableOperations([circle('c', 0), square('a')])).toEqual([]);
-    expect(applicableOperations([])).toEqual([]);
+    expect(operations(square('a'), circle('c'))).toContain('union');
+    expect(operations(square('a'), line('l'))).toEqual(['split', 'buffer']);
+    expect(operations(line('l', 'Freehand'), circle('c'))).toEqual(['split']);
+    expect(operations(pt('p'))).toEqual(['buffer']);
+    expect(operations(square('a'))).toEqual(['buffer']);
+    expect(operations(line('l'), line('m'))).toEqual(['buffer']);
+    expect(operations(square('a'), square('b'), line('l'))).toEqual(['buffer']);
+    expect(operations(square('a'), line('l'), line('m'))).toEqual(['buffer']);
+    expect(operations(square('a'), makeFeature({ ...pt('i'), type: 'Image' }))).toEqual([]);
+    // Told from the types: core refuses a circle without a radius when the operation runs
+    expect(operations(circle('c', 0), square('a'))).toContain('union');
+    expect(operations()).toEqual([]);
     expect(splitPair([line('l'), square('a')])?.area.id).toBe('a');
   });
 
   it('run in core and select what they made', () => {
-    const a = square('a');
-    const b = square('b');
-    const fake = fakeDocument({
-      features: [a, b],
-      selection: { type: 'feature', ids: ['a', 'b'] },
-    });
+    const fake = fakeDocument({ features: [square('a'), square('b'), line('l')] });
     const draw = fake.asDraw as unknown as InspectorDraw;
-    expect(runOperation(draw, 'difference', [a, b])).toEqual(['difference']);
+    expect(runOperation(draw, 'difference', createIdSet(['a', 'b']))).toEqual(['difference']);
     expect(fake.mocks.features.difference).toHaveBeenCalledWith('a', ['b']);
     expect(fake.mocks.selection.set).toHaveBeenLastCalledWith('feature', ['difference']);
-    expect(runOperation(draw, 'split', [line('l'), a])).toEqual(['part1', 'part2']);
+    expect(runOperation(draw, 'split', createIdSet(['l', 'a']))).toEqual(['part1', 'part2']);
     expect(fake.mocks.features.split).toHaveBeenCalledWith('a', 'l');
-    expect(runBuffer(draw, [a], 250)).toEqual(['buffer']);
+    const a = createIdSet(['a']);
+    expect(runBuffer(draw, a, 250)).toEqual(['buffer']);
     expect(fake.mocks.features.buffer).toHaveBeenCalledWith(['a'], { distanceMeters: 250 });
-    runBuffer(draw, [a], 250, 16);
+    runBuffer(draw, a, 250, 16);
     expect(fake.mocks.features.buffer).toHaveBeenLastCalledWith(['a'], {
       distanceMeters: 250,
       segments: 16,
@@ -400,30 +415,51 @@ describe('what the inspector shows', () => {
       groups: [{ id: 'g', layerId: 'l1', name: 'G', featureIds: [], visible: true, locked: false }],
     });
     const draw = fake.asDraw as unknown as InspectorDraw;
-    expect(readView(draw).kind).toBe('empty');
+    const selected = selectedFeatures(fake.asDraw);
+    const read = () => readView(draw, selected);
+    expect(read().kind).toBe('empty');
     fake.selectItems('feature', ['p']);
-    const one = readView(draw);
+    const one = read();
     expect(one.kind).toBe('feature');
     if (one.kind === 'feature') {
       expect(one.layer?.name).toBe('Layer 1');
       expect(one.editable).toBe(true);
     }
     fake.selectItems('feature', ['p', 'l', 'gone']);
-    const several = readView(draw);
+    const several = read();
     expect(several.kind).toBe('features');
-    if (several.kind === 'features') expect(several.features.map((f) => f.id)).toEqual(['p', 'l']);
+    // The one that is gone is not counted
+    if (several.kind === 'features') expect(several.selection.summary.count).toBe(2);
+    fake.selectItems('feature', ['gone', 'l']);
+    expect(read()).toMatchObject({ kind: 'feature', feature: { id: 'l' } });
     fake.selectItems('layer', ['l1']);
-    expect(readView(draw)).toMatchObject({ kind: 'layer', onlyLayer: true });
+    expect(read()).toMatchObject({ kind: 'layer', onlyLayer: true });
     fake.selectItems('group', ['g']);
-    expect(readView(draw)).toMatchObject({ kind: 'group' });
+    expect(read()).toMatchObject({ kind: 'group' });
     fake.selectItems('feature', ['gone']);
-    expect(readView(draw).kind).toBe('empty');
+    expect(read().kind).toBe('empty');
+  });
+
+  it('tells whether the features can be edited: not read-only, and none is locked', () => {
+    const locked = pt('k', { locked: true });
+    const fake = fakeDocument({
+      features: [pt('p'), line('l'), locked],
+      selection: { type: 'feature', ids: ['p', 'l'] },
+    });
+    const draw = fake.asDraw as unknown as InspectorDraw;
+    const selected = selectedFeatures(fake.asDraw);
+    expect(readView(draw, selected)).toMatchObject({ editable: true });
+    fake.setReadOnly(true);
+    expect(readView(draw, selected)).toMatchObject({ editable: false, readOnly: true });
+    fake.setReadOnly(false);
+    fake.selectItems('feature', ['p', 'k']);
+    expect(readView(draw, selected)).toMatchObject({ editable: false, readOnly: false });
   });
 
   it('lays out one feature: the measurements and the description, then the tabs', () => {
     const settings = inspectorSettings();
     const one = (feature: Feature, editable = true, sections = 0) =>
-      featureLayout({ feature, editable }, settings, sections);
+      featureLayout({ feature, editable, selection: selectionOf(feature) }, settings, sections);
     expect(one(pt('p')).measurements.map((r) => r.key)).toEqual(['longitude', 'latitude']);
     expect(one(line('l')).measurements.map((r) => r.key)).toEqual(['length']);
     expect(one(square('a')).measurements.map((r) => r.key)).toEqual(['area', 'perimeter']);
@@ -456,7 +492,13 @@ describe('what the inspector shows', () => {
       operations: false,
       tabs: ['attributes'],
     });
-    expect(featureLayout({ feature: pt('p'), editable: true }, quiet, 0)).toMatchObject({
+    expect(
+      featureLayout(
+        { feature: pt('p'), editable: true, selection: selectionOf(pt('p')) },
+        quiet,
+        0,
+      ),
+    ).toMatchObject({
       measurements: [],
       tabs: ['attributes'],
       buffer: false,
@@ -464,7 +506,7 @@ describe('what the inspector shows', () => {
   });
 
   it('counts the features of each type', () => {
-    expect(kindCounts([pt('a'), pt('b'), line('c')], en)).toEqual([
+    expect(kindCounts(summaryOf([pt('a'), pt('b'), line('c')]).types, en)).toEqual([
       { label: 'Point', count: 2 },
       { label: 'Line', count: 1 },
     ]);
@@ -485,7 +527,11 @@ describe('the options of the inspector', () => {
   });
 
   it('keep the sections that apply', () => {
-    const spec = { id: 's', title: 'S', appliesTo: (fs: readonly Feature[]) => fs.length === 1 };
+    const spec = {
+      id: 's',
+      title: 'S',
+      appliesTo: ({ ids }: InspectorSelection) => ids.count() === 1,
+    };
     const broken = {
       id: 'b',
       title: 'B',
@@ -493,8 +539,10 @@ describe('the options of the inspector', () => {
         throw new Error('x');
       },
     };
-    expect(applicableSections([spec, broken], [pt('a')]).map((s) => s.id)).toEqual(['s']);
-    expect(applicableSections([spec], [pt('a'), pt('b')])).toEqual([]);
+    expect(applicableSections([spec, broken], selectionOf(pt('a'))).map((s) => s.id)).toEqual([
+      's',
+    ]);
+    expect(applicableSections([spec], selectionOf(pt('a'), pt('b')))).toEqual([]);
   });
 });
 

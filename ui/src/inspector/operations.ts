@@ -4,9 +4,11 @@
 // The operations on the features selected, and which of them apply.
 //
 // They are core's (draw.features.union and the rest), which check the features again and throw
-// on any they do not take; the interface only offers an operation for features it would take:
+// on any they do not take; the interface only offers an operation for types it would take, told
+// from how many features of each type there are (a Circle without a radius, which core refuses,
+// is not told apart):
 //
-// - union and intersection: two areas or more (Polygon, MultiPolygon, or a Circle with a radius)
+// - union and intersection: two areas or more (Polygon, MultiPolygon or Circle)
 // - difference: two areas or more, the first selected minus the others
 // - split: one area and one line (LineString, MultiLineString or Freehand) to cut it along
 // - buffer: one feature or more, each a point, a line or an area (not a freehand line, an image
@@ -14,7 +16,7 @@
 //
 // The features an operation makes become the selection.
 
-import type { Feature } from '@sakuzu/maplibre-gl-draw';
+import type { Feature, FeatureType, FeatureTypeCount, IdSet } from '@sakuzu/maplibre-gl-draw';
 import type { InspectorDraw, Units } from './types.js';
 
 /** An operation on the features selected */
@@ -29,56 +31,52 @@ export const OPERATION_IDS: readonly OperationId[] = Object.freeze([
   'buffer',
 ]);
 
-const RADIUS_KEY = 'maplibre-gl-draw:radiusMeters';
-
-function hasRadius(feature: Pick<Feature, 'properties'>): boolean {
-  const r = feature.properties?.[RADIUS_KEY];
-  return typeof r === 'number' && r > 0;
-}
-
-/** Whether a feature is an area that union, intersection, difference and split take */
-export function isArea(feature: Pick<Feature, 'type' | 'properties'>): boolean {
-  if (feature.type === 'Circle') return hasRadius(feature);
-  return feature.type === 'Polygon' || feature.type === 'MultiPolygon';
-}
-
-/** Whether a feature is a line that a split cuts along */
-export function isCuttingLine(feature: Pick<Feature, 'type'>): boolean {
-  return (
-    feature.type === 'LineString' ||
-    feature.type === 'MultiLineString' ||
-    feature.type === 'Freehand'
-  );
-}
-
-const BUFFERABLE = new Set(['Point', 'MultiPoint', 'LineString', 'MultiLineString']);
-
-/** Whether a feature is one that buffer takes */
-export function isBufferable(feature: Pick<Feature, 'type' | 'properties'>): boolean {
-  return isArea(feature) || BUFFERABLE.has(feature.type);
-}
+const AREAS: ReadonlySet<FeatureType> = new Set(['Polygon', 'MultiPolygon', 'Circle']);
+const CUTTING_LINES: ReadonlySet<FeatureType> = new Set([
+  'LineString',
+  'MultiLineString',
+  'Freehand',
+]);
+const BUFFERABLE: ReadonlySet<FeatureType> = new Set([
+  ...AREAS,
+  'Point',
+  'MultiPoint',
+  'LineString',
+  'MultiLineString',
+]);
 
 /** The area and the line of a split, or null when the features are not one of each */
-export function splitPair<T extends Pick<Feature, 'type' | 'properties'>>(
+export function splitPair<T extends Pick<Feature, 'type'>>(
   features: readonly T[],
 ): { area: T; line: T } | null {
   if (features.length !== 2) return null;
   const [a, b] = features;
-  if (isArea(a) && isCuttingLine(b)) return { area: a, line: b };
-  if (isArea(b) && isCuttingLine(a)) return { area: b, line: a };
+  if (AREAS.has(a.type) && CUTTING_LINES.has(b.type)) return { area: a, line: b };
+  if (AREAS.has(b.type) && CUTTING_LINES.has(a.type)) return { area: b, line: a };
   return null;
 }
 
-/** The operations that apply to features, in order */
-export function applicableOperations(
-  features: readonly Pick<Feature, 'type' | 'properties'>[],
-): OperationId[] {
+/**
+ * The operations that apply to features, in order
+ *
+ * @param types - How many features of each type there are
+ */
+export function applicableOperations(types: readonly FeatureTypeCount[]): OperationId[] {
+  const countOf = (set: ReadonlySet<FeatureType>) =>
+    types.reduce((sum, { type, count }) => sum + (set.has(type) ? count : 0), 0);
+  const count = types.reduce((sum, t) => sum + t.count, 0);
+  const areas = countOf(AREAS);
   const out: OperationId[] = [];
-  const areas = features.length >= 2 && features.every(isArea);
-  if (areas) out.push('union', 'intersection', 'difference');
-  if (splitPair(features)) out.push('split');
-  if (features.length >= 1 && features.every(isBufferable)) out.push('buffer');
+  if (count >= 2 && areas === count) out.push('union', 'intersection', 'difference');
+  if (count === 2 && areas === 1 && countOf(CUTTING_LINES) === 1) out.push('split');
+  if (count >= 1 && countOf(BUFFERABLE) === count) out.push('buffer');
   return out;
+}
+
+/** The features selected now, or null when what is selected is not features */
+export function selectedFeatureIds(draw: Pick<InspectorDraw, 'selection'>): IdSet | null {
+  const { type, ids } = draw.selection.get();
+  return type === 'feature' ? ids : null;
 }
 
 /** The units of the distance of a buffer */
@@ -107,8 +105,8 @@ function selectResults(draw: InspectorDraw, features: readonly Feature[] | null)
 /**
  * Runs union, intersection, difference or split on features, and selects what it made
  *
- * @param features - The features, in the order of the selection (difference subtracts the
- *   others from the first)
+ * @param selected - The features, in the order of the selection (difference subtracts the others
+ *   from the first)
  * @returns The IDs of the features made (empty when the line did not cut the area), or null when
  *   core refused the operation (read-only, a lock) or its result is empty
  * @throws `DrawError` of core when the features do not suit the operation
@@ -116,9 +114,9 @@ function selectResults(draw: InspectorDraw, features: readonly Feature[] | null)
 export function runOperation(
   draw: InspectorDraw,
   op: Exclude<OperationId, 'buffer'>,
-  features: readonly Feature[],
+  selected: IdSet,
 ): string[] | null {
-  const ids = features.map((f) => f.id);
+  const ids = [...selected.iterate()];
   return draw.transact(() => {
     switch (op) {
       case 'union': {
@@ -135,7 +133,7 @@ export function runOperation(
         return selectResults(draw, made ? [made] : null);
       }
       case 'split': {
-        const pair = splitPair(features);
+        const pair = splitPair(draw.features.getMany(ids).filter((f) => f !== undefined));
         if (!pair) return null;
         return selectResults(draw, draw.features.split(pair.area.id, pair.line.id));
       }
@@ -146,6 +144,7 @@ export function runOperation(
 /**
  * Makes the buffers of features and selects them
  *
+ * @param selected - The features
  * @param distanceMeters - The distance of the outline from the features, in meters
  * @param segments - The segments of a full circle; core's default when left out
  * @returns The IDs of the features made, or null when core refused the operation
@@ -153,11 +152,11 @@ export function runOperation(
  */
 export function runBuffer(
   draw: InspectorDraw,
-  features: readonly Feature[],
+  selected: IdSet,
   distanceMeters: number,
   segments?: number,
 ): string[] | null {
-  const ids = features.map((f) => f.id);
+  const ids = [...selected.iterate()];
   const options = segments === undefined ? { distanceMeters } : { distanceMeters, segments };
   return draw.transact(() => selectResults(draw, draw.features.buffer(ids, options)));
 }

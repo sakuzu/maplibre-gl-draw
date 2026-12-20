@@ -33,6 +33,7 @@ import LegendView from './components/Legend.svelte';
 import ToolbarView from './components/Toolbar.svelte';
 import { cornerLift, mapControls } from './controls.js';
 import { inspectorSettings, sectionsHandle } from './inspector/sections.js';
+import { styleWriter } from './inspector/style-writer.js';
 import type {
   InspectorHandle,
   InspectorOptions,
@@ -48,6 +49,7 @@ import {
 } from './messages.js';
 import { type MapPadding, mapPadding, type ShellInset } from './padding.js';
 import { reveal, screenBox, visibleRegion } from './reveal.js';
+import { selectedFeatures } from './selection-summary.js';
 import { Box } from './store.js';
 import { checkTheme, setLight, type Theme, themeControl } from './theme.js';
 import { checkSpec, entryId, insertTool, normalizeTools, toSpec } from './tools.js';
@@ -76,6 +78,7 @@ export type {
   InspectorOptions,
   InspectorSectionSpec,
   InspectorSectionsHandle,
+  InspectorSelection,
   InspectorTab,
   Units,
 } from './inspector/types.js';
@@ -243,6 +246,10 @@ export function createDrawUI(draw: Draw, options: DrawUIOptions = {}): DrawUI {
   const padding: MapPadding | null = options.padding === false ? null : mapPadding(map);
   // A new selection of drawn features is brought into the part of the map left visible
   const revealing = selectionReveal(draw, root);
+  // What the parts of the interface share of the features selected, before the parts, so that it
+  // hears of each change first
+  const selected = selectedFeatures(draw);
+  const writer = styleWriter(draw);
   const view = mount(DrawUIView, {
     target: root,
     props: {
@@ -254,6 +261,8 @@ export function createDrawUI(draw: Draw, options: DrawUIOptions = {}): DrawUI {
       shortcuts: options.shortcuts !== false,
       inspector,
       sections,
+      selectedFeatures: selected,
+      writer,
       oninset: (inset: ShellInset, narrow: boolean) => {
         padding?.update(inset);
         controls.setNarrow(narrow);
@@ -360,6 +369,8 @@ export function createDrawUI(draw: Draw, options: DrawUIOptions = {}): DrawUI {
       lift.destroy();
       controls.destroy();
       unmount(view);
+      writer.destroy();
+      selected.destroy();
       root.remove();
     },
   };
@@ -638,9 +649,11 @@ export function createInspector(
   const theme = themeControl(root, themeName);
   root.dataset.panel = '';
   applyLocale(root, messages, options.locale ?? 'en');
+  const selected = selectedFeatures(draw);
+  const writer = styleWriter(draw);
   const view = mount(InspectorView, {
     target: root,
-    props: { draw, messages, settings, sections },
+    props: { draw, messages, settings, sections, selected, writer },
   });
   let destroyed = false;
   return {
@@ -653,6 +666,8 @@ export function createInspector(
       destroyed = true;
       theme.destroy();
       unmount(view);
+      writer.destroy();
+      selected.destroy();
       root.remove();
     },
   };

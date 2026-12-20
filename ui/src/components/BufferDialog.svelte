@@ -4,11 +4,11 @@
 -->
 <script lang="ts">
   import { InspectorRow, NativeSelect, NumberInput, ProcessDialog } from '@sakuzu/kata/svelte';
-  import type { Feature } from '@sakuzu/maplibre-gl-draw';
   import {
     type DistanceUnit,
     distanceUnits,
     runBuffer,
+    selectedFeatureIds,
     toMeters,
   } from '../inspector/operations.js';
   import type { InspectorDraw, Units } from '../inspector/types.js';
@@ -16,18 +16,15 @@
 
   // BufferDialog: kata's ProcessDialog that asks the distance of a buffer (a number and a unit of
   // the units of the inspector) and, optionally, the segments of a full circle, then makes the
-  // buffers with draw.features.buffer and selects them. Core's error shows in the dialog.
+  // buffers of the features selected with draw.features.buffer and selects them. Core's error shows in the dialog.
   let {
     open = $bindable(false),
     draw,
-    features,
     units,
     m,
   }: {
     open?: boolean;
     draw: InspectorDraw;
-    /** The features to surround */
-    features: Feature[];
     units: Units;
     m: Messages;
   } = $props();
@@ -48,11 +45,12 @@
   );
 
   function run() {
-    if (!ready || distance === null) return;
+    const ids = selectedFeatureIds(draw);
+    if (!ready || distance === null || !ids) return;
     try {
       const made = runBuffer(
         draw,
-        features,
+        ids,
         toMeters(distance, currentUnit),
         segments === null ? undefined : segments,
       );

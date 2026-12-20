@@ -19,10 +19,10 @@ import '../example.css';
 import { MEETING_POINT } from './data.ts';
 import {
   createStampPlugin,
-  isStamp,
   STAR_ICON,
   type StampApi,
   type StampState,
+  stampStates,
   stampStyle,
 } from './stamp.ts';
 
@@ -55,15 +55,16 @@ function addStamp(): void {
     shortcut: 'S',
   });
 
-  // 4. A section of the panel on the right, shown when every selected feature is a stamp. Its
-  // field is drawn by the UI; a change comes to onchange, which writes it with
-  // features.updateMany
+  // 4. A section of the panel on the right, shown when every selected feature is a stamp. It gets
+  // the IDs of the features selected, and reads what it needs from the drawing. Its field is drawn
+  // by the UI; a change comes to onchange, which writes it into all of them with
+  // features.updateAll
   ui.inspector?.sections.add({
     id: 'stamp',
     title: locale === 'ja' ? 'スタンプ' : 'Stamp',
-    appliesTo: (features) => features.every(isStamp),
-    fields: (features) => {
-      const states = new Set(features.map((f) => f.properties.stamp));
+    appliesTo: ({ ids }) => stampStates(draw, ids) !== null,
+    fields: ({ ids }) => {
+      const states = stampStates(draw, ids) ?? new Set<StampState>();
       return [
         {
           key: 'stamp',
@@ -78,14 +79,12 @@ function addStamp(): void {
         },
       ];
     },
-    onchange: (_key, value, features) => {
+    onchange: (_key, value, { ids }) => {
       const state = value as StampState;
-      draw.features.updateMany(
-        features.map((f) => ({
-          id: f.id,
-          patch: { properties: { stamp: state }, style: stampStyle(state) },
-        })),
-      );
+      void draw.features.updateAll(ids, {
+        properties: { stamp: state },
+        style: stampStyle(state),
+      });
     },
   });
 }
