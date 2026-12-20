@@ -226,6 +226,31 @@ describe('createLayerPanel', () => {
     }
   });
 
+  it('offers a new group for two features or more of one layer', () => {
+    const fake = sample();
+    handle = createLayerPanel(fake.asDraw, { target: fake.container });
+    /** Whether the entry can be pressed, in the add menu opened for the features */
+    const offered = (ids: string[]) => {
+      fake.select(ids);
+      flushSync();
+      const add = fake.container.querySelector<HTMLElement>('button[aria-haspopup="menu"]');
+      add?.click();
+      flushSync();
+      const entry = [...document.querySelectorAll('[role="menuitem"]')].find(
+        (el) => el.textContent?.trim() === 'New group from selection',
+      );
+      if (!entry) throw new Error('no entry for a new group');
+      const can = entry.getAttribute('aria-disabled') !== 'true';
+      add?.click();
+      flushSync();
+      return can;
+    };
+    expect(offered(['a', 'b'])).toBe(true);
+    expect(offered(['a'])).toBe(false);
+    expect(offered(['a', 'e'])).toBe(false);
+    expect(offered([])).toBe(false);
+  });
+
   it('shows the groups alone with features: false, and no add menu with add: false', () => {
     const fake = sample();
     handle = createLayerPanel(fake.asDraw, {
@@ -315,9 +340,9 @@ describe('the limit of the features of the layer panel', () => {
     expect(fake.draw.selection.set).toHaveBeenLastCalledWith('feature', ['x', 'z', 'y']);
   });
 
-  it('makes none of the features selected, and reads their summary once', () => {
+  it('makes none of the features selected, and reads their summary once for every panel', () => {
     const fake = crowded();
-    handle = createDrawUI(fake.asDraw, { inspector: false });
+    handle = createDrawUI(fake.asDraw);
     const { get, summarize } = fake.draw.features;
     get.mockClear();
     summarize.mockClear();
