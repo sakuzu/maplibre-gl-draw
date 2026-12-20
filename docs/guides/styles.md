@@ -232,6 +232,28 @@ The colors of the `style` option and of the style of the feature come
 back as the strings they were given, alpha included; the color of a rule
 comes back as `#rrggbb`.
 
+For many features, `features.summarize(target)` gives what they have in
+common without reading them one at a time: how many there are, their
+types, their layers, how many are locked, and the keys of the look that
+are the same for all of them. It takes the same targets as the bulk
+edits, the selection among them:
+
+```ts
+const { count, types, style } = draw.features.summarize({ selection: true });
+if (count > 0) {
+  const fill = style.fillColor ?? 'several colors';
+  console.log(`${count} features filled with ${fill}`);
+}
+console.log(types.map((each) => `${each.type}: ${each.count}`).join(', '));
+```
+
+A key whose value differs between the features is not in `style`, which
+is empty when the target holds no feature.
+`ownStyleKeys` tells which keys some of the features set in their own
+style, so a panel knows whether there is a style to take off. The call
+reads every feature of the target before it returns: read it once when
+the selection or the document changes, not in every frame.
+
 The evaluation is also exposed as pure functions for other uses, such as
 coloring a table row the same way as the map:
 

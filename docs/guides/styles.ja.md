@@ -233,6 +233,27 @@ if (look) console.log(look.fillColor, look.strokeWidth, look.lineStyle);
 `style` オプションと地物のスタイルの色は、渡した文字列のまま、アルファも
 含めて返ります。規則の色は `#rrggbb` で返ります。
 
+地物が多いときは、`features.summarize(target)` を使うと、1 件ずつ読まずに
+共通の内容を読めます。返るのは、件数、種類、レイヤー、ロックされている
+地物の数と、全部の地物で同じ見た目のキーです。対象の書き方は、まとめての
+編集と同じで、選択も指定できます。
+
+```ts
+const { count, types, style } = draw.features.summarize({ selection: true });
+if (count > 0) {
+  const fill = style.fillColor ?? '混在';
+  console.log(`${count} 件、塗りの色は ${fill}`);
+}
+console.log(types.map((each) => `${each.type}: ${each.count}`).join(', '));
+```
+
+地物によって値が違うキーは、`style` に入りません。対象に地物が無いとき、
+`style` は空です。`ownStyleKeys` は、
+どれかの地物が自分のスタイルで指定しているキーの一覧で、元に戻せる
+スタイルがあるかどうかをパネルで判断できます。呼ぶたびに対象の地物を全部
+読んでから返るので、フレームごとではなく、選択か文書が変わったときに
+1 回だけ呼んでください。
+
 評価の処理は純関数としても公開しているので、表の行を地図と同じ色で塗る
 など、ほかの用途にも使えます。
 
