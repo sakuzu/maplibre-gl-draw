@@ -78,7 +78,8 @@ UI がないので、切り替えもありません。
 ページは `playground/` にあり、`npm run dev:playground` で単独で動きます
 (ポート 3300)。プラグインは [Plugins](plugins.ja.md) の例から、型は
 [Custom feature types](custom-feature-types.ja.md) の例から取り、その道具と
-節を `ui.tools.add` と `ui.inspector.sections.add` で足します。切り替え
+節を `ui.tools.add` と `ui.inspector.sections.add` で足します。どの節も、
+選んだ地物の ID と要約を受け取り、ほかは描画から読みます。切り替え
 (`switches.ts`) は `ui.actions.add` で足します。ページは、切り替えが
 出す状態を変えるコアと地図のイベントで、`ui.actions.refresh()` を
 呼びます。

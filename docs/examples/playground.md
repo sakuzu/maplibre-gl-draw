@@ -81,7 +81,9 @@ The page is in `playground/` and runs on its own with
 [Plugins](plugins.md) example and the type from the
 [Custom feature types](custom-feature-types.md) example, and adds their
 tools and sections through `ui.tools.add` and
-`ui.inspector.sections.add`. The switches (`switches.ts`) are added
+`ui.inspector.sections.add`. Each section gets the IDs of the features
+selected and their summary, and reads the rest from the drawing. The
+switches (`switches.ts`) are added
 through `ui.actions.add`, and the page calls `ui.actions.refresh()` on
 the events of core and of the map that change what they show.
 

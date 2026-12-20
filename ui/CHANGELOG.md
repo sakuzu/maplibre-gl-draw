@@ -7,6 +7,92 @@ follows semantic versioning.
 
 ## [Unreleased]
 
+Any number of features selected: the inspector, the layer panel and the
+legend read what the features have in common from core instead of
+making every one of them, and a style is written into many features in
+parts. It needs a core that has `features.summarize`, and kata ^1.11.0.
+
+### Changed in 2.0.0
+
+- The sections an application adds to the inspector
+  (`InspectorSectionSpec`) get an `InspectorSelection` instead of an
+  array of the features selected: `appliesTo`, `fields`, `onchange` and
+  `render` take `{ ids, summary }`, the IDs of the features (an
+  `IdSet`) and what `draw.features.summarize(ids)` gives of them. A
+  section reads the rest from the draw instance: an attribute with
+  `features.getProperty`, a feature with `features.get`, all of them
+  with `selection.features()` (up to 10,000). For example:
+
+  ```ts
+  // before
+  appliesTo: (features) => features.every((f) => f.type === 'Point'),
+  fields: ([first]) => [/* ...first.properties.checked... */],
+  onchange: (key, value, features) => {
+    const patch = { properties: { [key]: value } };
+    draw.features.updateMany(features.map((f) => ({ id: f.id, patch })));
+  },
+  // after
+  appliesTo: ({ summary }) => summary.types.every((t) => t.type === 'Point'),
+  fields: ({ ids }) => {
+    const [first] = ids.iterate();
+    const checked = draw.features.getProperty(first, 'checked');
+    return [/* ...checked... */];
+  },
+  onchange: (key, value, { ids }) => {
+    void draw.features.updateAll(ids, { properties: { [key]: value } });
+  },
+  ```
+
+- The functions of a section are called again when the options of the
+  draw instance change too, and, while a bulk edit writes its parts,
+  once, after the last one.
+- While a bulk edit writes its parts, the inspector and the legend show
+  what was there before it, and change when it ends. A style changed for
+  more than 100 features shows the new value of the fields changed at
+  once (not when the style is reset), and goes back to the value of the
+  drawing when the edit is refused or fails. When another operation ends
+  in the middle, they show the values of that moment.
+- The colors, names, visibility and locks of the rows of the layer panel
+  do not change during a bulk edit that only writes values of the
+  features, and change when it ends.
+- The style of more than 100 features is written with
+  `features.updateAll`, in parts, and a color when it is let go of, not
+  at each color while it is dragged on the map: a drag is at most one
+  operation of the drawing instead of one for each color. The changes
+  made while it is written are merged, the last value of each field
+  being written, also after the inspector is removed. A feature locked
+  while it is written is skipped, where one locked feature refused the
+  whole write before; a selection with a locked feature still cannot be
+  changed.
+- An opacity whose values round to the same percent (0.501 and 0.499)
+  shows as mixed, not as 50%.
+- The operations of several features can be pressed when a circle
+  without a radius (data in error) is among them; core refuses it, and
+  the error goes to `console.error`.
+- A selection of more than 1,000 features that a panel hides is revealed
+  from the box core gives of it, so on a map turned or tilted it can pan
+  a little more than before.
+- In the layer panel, a range selected with Shift keeps the rows selected
+  before first in the order of the selection, and the order says which
+  area a difference keeps: with the areas C, B and A from the top, A
+  pressed and then C with Shift, A is kept, where C was before.
+- kata ^1.11.0, for the color picker that tells when a color is let go
+  of.
+
+### Added in 2.0.0
+
+- `InspectorSelection`, the type of what a section gets.
+
+### Fixed in 2.0.0
+
+- The legend of a layer of more than 10,000 features shows its rule; it
+  threw `tooManyItems` before.
+- Selecting many features, and each part of a bulk edit on them, no
+  longer makes the panels read every feature selected (about 3 seconds
+  for 100,000 in Node, at each part). They read the summary once, after
+  the last part, and the layer panel counts the features of a layer
+  without listing its items.
+
 ## [1.3.1] - 2026-10-04
 
 kata ^1.9.2: the panes follow kata's measuring of what is seen.

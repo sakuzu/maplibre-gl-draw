@@ -48,9 +48,13 @@ before using it.
 
 The inspector of the standard UI has style fields only for the types of
 the library, so the page adds a section for the route's keys with
-`ui.inspector.sections.add` (4). Its `fields` are drawn by the UI, a
-color, a slider and a toggle, and `onchange` writes the key that changed
-into the style of the selected routes.
+`ui.inspector.sections.add` (4). The section gets the IDs of the
+features selected and their summary: `appliesTo` reads their types from
+the summary, and `fields` reads the first route with `features.get`.
+Its fields are drawn by the UI, a color, a slider and a toggle, and
+`onchange` writes the key that changed into the style of the selected
+routes with `features.updateMany`, at once, as a page holds a few
+routes.
 
 ::: code-group
 <<< @/../examples/custom-feature-types/main.ts

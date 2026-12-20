@@ -332,12 +332,19 @@ where it stands); under it, its measurements, and the tabs, which stay
 while the content scrolls: a Style tab with the fields its type reads
 and an Attributes tab with its other attributes. The content of each tab
 starts with its description (`properties.description`, changed where it
-stands). Several features
-show the fields they share, a field whose values differ being mixed, and
-the operations that apply to them (union, intersection, difference,
-split and buffer). A layer and a group show their name, whether they are
-visible and whether they are locked. Delete is at the start of the foot
-of every inspector, for one feature and for several things selected.
+stands). Several features show the fields they share, a field whose
+values differ being mixed, and the operations that apply to them (union,
+intersection, difference, split and buffer). The inspector, the layer
+panel and the legend read what many features have in common from core
+(`draw.features.summarize`) and make none of them, so they stay quick
+with any number selected. While a bulk edit writes its parts, they show
+what was there before it and are read again once it ends. A style
+changed for up to 100 features is written at once, also at each color
+while a color is dragged; for more, it is written in parts with
+`features.updateAll` when the color is let go of. A layer and a group
+show their name, whether they are visible and whether they are locked.
+Delete is at the start of the foot of every inspector, for one feature
+and for several things selected.
 
 ```ts
 const ui = createDrawUI(draw, {
@@ -352,27 +359,49 @@ on Attributes. A tab chosen stays open from one feature to the next.
 A value typed into an attribute is kept as the string typed. The
 inspector alone goes into any element with
 `createInspector(draw, { target })`, and an application adds a section
-of its own for the features it applies to:
+of its own for the features it applies to. This one shows the value of
+the first of them:
 
 ```ts
 ui.inspector?.sections.add({
   id: 'survey',
   title: 'Survey',
-  appliesTo: (features) => features.every((f) => f.type === 'Point'),
-  fields: ([first]) => [
-    {
-      key: 'checked',
-      kind: 'toggle',
-      label: 'Checked',
-      value: first.properties.checked === true,
-    },
-  ],
-  onchange: (key, value, features) => {
-    const patch = { properties: { [key]: value } };
-    draw.features.updateMany(features.map((f) => ({ id: f.id, patch })));
+  appliesTo: ({ summary }) => summary.types.every((t) => t.type === 'Point'),
+  fields: ({ ids }) => {
+    const [first] = ids.iterate();
+    const checked = draw.features.getProperty(first, 'checked') === true;
+    return [
+      { key: 'checked', kind: 'toggle', label: 'Checked', value: checked },
+    ];
+  },
+  onchange: (key, value, { ids }) => {
+    void draw.features.updateAll(ids, { properties: { [key]: value } });
   },
 });
 ```
+
+A section gets the features selected as an `InspectorSelection`: their
+IDs (`ids`, as `draw.selection.get()` gives them) and their summary
+(`summary`, what `draw.features.summarize(ids)` gives: their number,
+their types, their layers, how many are locked and the look they share).
+It gets no features: any number can be selected, and a section reads
+from the draw instance what it needs. `features.getProperty` reads one
+attribute without making the feature and has no limit on the number of
+features, but it takes time over many (about a third of a second for
+100,000 in Node), so a section that tells whether a value is shared
+stops at the first feature that differs; when all of them have the same
+value, it reads them all. A section that needs whole features reads one
+with `draw.features.get`, or all of them with
+`draw.selection.features()`, which throws `tooManyItems` over 10,000.
+
+The functions of a section are called again when the selection, the
+document or the options of the draw instance change; while a bulk edit
+writes its parts, once, after the last one. A color field of a section
+reports each color while the color is dragged. The interface does not
+merge what a section writes, so a section that writes into many
+features with `updateAll` at each color queues one bulk edit for each:
+such a section waits for the one it runs to end and then writes the last
+color only.
 
 ## Customize
 

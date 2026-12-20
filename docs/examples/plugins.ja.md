@@ -42,9 +42,11 @@ plugins
 登録したモードのボタンを道具のバーに置きます。名前、アイコン
 (`currentColor` で描く SVG のマークアップ)、キーを渡します。
 `ui.inspector.sections.add` は、`appliesTo` が受け入れた地物のために、
-インスペクターに節を足します。UI は `fields` が並べた欄を描き、変更を
-`onchange` に渡します。`onchange` はそれを `features.updateMany` で書き
-込みます。UI は、道具や節がどのプラグインのものかを知りません。そこで
+インスペクターに節を足します。節が受け取るのは、地物ではなく、選んだ
+地物の ID と要約です。`stampStates` は、`features.getProperty` で地物ごとに
+属性を読み、スタンプでない地物があればそこで止めます。UI は `fields` が
+並べた欄を描き、変更を `onchange` に渡します。`onchange` はそれを
+`features.updateAll` で、選んだ地物の全部に書き込みます。UI は、道具や節がどのプラグインのものかを知りません。そこで
 ページは、プラグインを取り除くときに `ui.tools.remove` と
 `ui.inspector.sections.remove` で道具と節も取り除きます (5)。ページは
 `plugins.getApi` で、名前を指定してプラグインに数を尋ねます (7)。

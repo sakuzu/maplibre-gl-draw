@@ -44,8 +44,11 @@ custom-feature-types
 
 標準の UI のインスペクターは、ライブラリーの型にしかスタイルの欄を
 出しません。そこでページは `ui.inspector.sections.add` で、ルートのキーの
-ための節を足します (4)。`fields` の欄 (色、スライダー、スイッチ) は UI が
-描き、`onchange` は変わったキーを選んだルートのスタイルに書き込みます。
+ための節を足します (4)。節は、選んだ地物の ID と要約を受け取ります。
+`appliesTo` は要約から種類を読み、`fields` は `features.get` で初めの
+ルートを読みます。欄 (色、スライダー、スイッチ) は UI が描き、`onchange`
+は変わったキーを、選んだルートのスタイルに `features.updateMany` で
+その場で書き込みます。ページのルートは数件だからです。
 
 ::: code-group
 <<< @/../examples/custom-feature-types/main.ts
