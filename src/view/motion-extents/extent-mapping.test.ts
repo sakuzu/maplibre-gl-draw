@@ -16,6 +16,8 @@
  * - A chunk whose origin is more than 180 degrees from A along the longitude is far (not drawn), and
  *   so is one whose range is more than 180 degrees wide, whichever copy A is on; one exactly 180
  *   degrees wide is told by its origin
+ * - A view that shows the world holds the positions far from A within a quarter of a device pixel,
+ *   and one from nearer does not
  */
 
 import { describe, expect, it } from 'vitest';
@@ -28,6 +30,7 @@ import {
   extentDepthOf,
   extentMissing,
   extentStepDegrees,
+  farPositionsHeld,
   nearestCopyLongitude,
 } from './extent-targets.js';
 
@@ -169,6 +172,28 @@ describe('a chunk far from A', () => {
     // The latitude does not count, nor does an empty range
     expect(chunkWide([0, -90, 10, 90])).toBe(false);
     expect(chunkWide([Infinity, Infinity, -Infinity, -Infinity])).toBe(false);
+  });
+});
+
+describe('the positions far from A', () => {
+  it('are held at the zooms that show the world, a level less at twice the device pixels', () => {
+    expect(farPositionsHeld(0, 1)).toBe(true);
+    expect(farPositionsHeld(4.9, 1)).toBe(true);
+    expect(farPositionsHeld(5, 1)).toBe(false);
+    expect(farPositionsHeld(3.9, 2)).toBe(true);
+    expect(farPositionsHeld(4, 2)).toBe(false);
+    expect(farPositionsHeld(18, 1)).toBe(false);
+    // Fewer device pixels than CSS pixels count as one
+    expect(farPositionsHeld(4.9, 0.5)).toBe(true);
+    expect(farPositionsHeld(5, 0.5)).toBe(false);
+  });
+
+  it('come back within a quarter of a pixel, held in float32, where they are held', () => {
+    const quarter = 360 / (512 * 2 ** 4.9) / 4;
+    for (const d of [180.5, 359.99, 540, 720].flatMap((at) => [at, -at])) {
+      const apart = Math.abs(extentDegreesOf(Math.fround(extentDepthOf(d))) - d);
+      expect(apart, String(d)).toBeLessThanOrEqual(quarter);
+    }
   });
 });
 

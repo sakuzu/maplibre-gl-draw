@@ -1683,9 +1683,10 @@ describe('the extents of the aggregates of the rows moved', () => {
     });
   }
 
-  // The edge pass writes no extents of a row with a position more than 180 degrees of longitude from
-  // A, nor of a chunk wider than that: the box held of such a row, its corners and its center moved,
-  // stands in for them
+  // Seen from near, the edge pass writes no extents of a row with a position more than 180 degrees of
+  // longitude from A, nor of a chunk wider than that (motion-extents.e2e.test.ts). At the zooms that
+  // show the world it does: the box is that of the shapes drawn, and not that of the boxes held, whose
+  // corners and center moved are far from it
   for (const [name, features, operation] of [
     [
       'nine parts of one area, moved south',
@@ -1713,23 +1714,21 @@ describe('the extents of the aggregates of the rows moved', () => {
       moveFrom([0, 0], [0, 30]),
     ],
   ] as const) {
-    it(`of shapes wider than half of the world hold their boxes moved: ${name}`, {
+    it(`of shapes wider than half of the world are the box of the shapes drawn: ${name}`, {
       timeout: browserTimeout(180_000),
     }, async () => {
       const all = unionOf(features.map((f) => drawnBox(f, [operation]))) as Box;
       const zoom = fillingZoom(all);
-      const { aggregates, rows } = await gathered({
+      const { aggregates, rows, far } = await gathered({
         features,
         camera: cameraOf(all, zoom),
         ids: idsOf(features),
         sketches: [{ target: GRID_LAYER, operation }],
       });
       const areas = features.filter((f) => f.type !== 'Point');
-      expect(areas.filter((f) => rows[f.id] === null).length).toBeGreaterThan(0);
-      const held = features.map((f) =>
-        f.type === 'Point' || rows[f.id] ? drawnBox(f, [operation]) : estimatedBox(f, [operation]),
-      );
-      written(aggregates.selection?.all, unionOf(held) as Box, zoom, 'all');
+      expect(areas.filter((f) => !rows[f.id]).map((f) => f.id)).toEqual([]);
+      expect(far).toEqual([]);
+      written(aggregates.selection?.all, all, zoom, 'all');
     });
   }
 

@@ -21,7 +21,9 @@
  * into [-180, 180], and rows written just west of the antimeridian seen from just east of it are
  * 360 degrees from the center. A position more than 180 degrees from A along the longitude is
  * written as 1 on the four sides of its row (the far mark, `EXTENT_FAR_DEPTH`): it would be held
- * too coarsely, and its row is read as a row without extents, as a texel of 0 is.
+ * too coarsely, and its row is read as a row without extents, as a texel of 0 is. At a zoom that
+ * shows the world a pixel is larger than that coarseness, and such a position is written as any
+ * other (`farPositionsHeld`): shapes wider than half of the world are in view there.
  *
  * The step of the mapping D degrees from A is about 8e-6 × D degrees (the step of float32 near
  * 0.5 and the error the GLSL `log` and `exp` are allowed, `extentStepDegrees`). The GLSL of the
@@ -201,8 +203,8 @@ export function nearestCopyLongitude(
 }
 
 /**
- * Whether a chunk is too far from A for the edge pass to draw it: its origin more than 180 degrees
- * from A along the longitude. The chunk holds its positions as float32 offsets from its origin, so
+ * Whether a chunk is too far from A for the edge pass to draw it, unless the view holds far
+ * positions (`farPositionsHeld`): its origin more than 180 degrees from A along the longitude. The chunk holds its positions as float32 offsets from its origin, so
  * those of its rows near A would be held a whole turn coarsely; its rows no other chunk writes are
  * rows without extents
  *
@@ -213,8 +215,9 @@ export function chunkFar(origin: readonly [number, number], anchor: readonly [nu
 }
 
 /**
- * Whether a chunk is too wide for the edge pass to draw it, whichever copy A is on: its range more
- * than 180 degrees wide along the longitude (rows on both sides of the antimeridian). Its origin is
+ * Whether a chunk is too wide for the edge pass to draw it, whichever copy A is on, unless the view
+ * holds far positions (`farPositionsHeld`): its range more than 180 degrees wide along the
+ * longitude (rows on both sides of the antimeridian). Its origin is
  * on the copy of the build adopted last, which two copies in view, built in turn, swap between
  * them; its rows no other chunk writes are rows without extents
  *
@@ -272,6 +275,26 @@ export function extentStepDegrees(degrees: number): number {
   return EXTENT_STEP_RATIO * Math.hypot(degrees, EXTENT_EPSILON_DEGREES);
 }
 
+/** A device pixel of the frame along the longitude, in degrees */
+function pixelDegrees(zoom: number, pixelRatio: number): number {
+  return 360 / (512 * 2 ** zoom * Math.max(pixelRatio, 1));
+}
+
+/**
+ * Whether a view holds the positions more than 180 degrees from A as finely as it needs: the step
+ * of the mapping at its limit (±720 degrees, the coarsest) is within a quarter of a device pixel
+ * along the longitude, up to zoom 4.9 at one device pixel per CSS pixel and 3.9 at two. The edge
+ * pass then writes the positions and the chunks far from A too. The latitude of the center does not
+ * count, so that a pan does not turn it: the latitudes are never more than 180 degrees from A
+ *
+ * @param zoom The zoom of the frame
+ * @param pixelRatio Device pixels per CSS pixel
+ * @internal
+ */
+export function farPositionsHeld(zoom: number, pixelRatio: number): boolean {
+  return extentStepDegrees(EXTENT_LIMIT_DEGREES) <= pixelDegrees(zoom, pixelRatio) / 4;
+}
+
 /**
  * Whether the reference point A is to move to the center of the camera K: the step of the mapping
  * at K (`extentStepDegrees` of the distance of K from A) is more than a quarter of a device pixel of
@@ -290,8 +313,7 @@ export function anchorMoves(
   zoom: number,
   pixelRatio: number,
 ): boolean {
-  const pixel =
-    (360 / (512 * 2 ** zoom * Math.max(pixelRatio, 1))) * Math.cos((center[1] * Math.PI) / 180);
+  const pixel = pixelDegrees(zoom, pixelRatio) * Math.cos((center[1] * Math.PI) / 180);
   const step = extentStepDegrees(Math.hypot(center[0] - anchor[0], center[1] - anchor[1]));
   return step > pixel / 4;
 }

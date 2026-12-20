@@ -23,7 +23,6 @@
 import { rowMotionBankGlsl } from '../renderers/row-motion.js';
 import { AFTER_MOTION_BANK } from './after-motion.js';
 import {
-  EXTENT_FAR_DEGREES,
   EXTENT_FAR_DEPTH,
   EXTENT_INVERSE_EPSILON,
   EXTENT_LIMIT_DEGREES,
@@ -48,9 +47,8 @@ export const EXTENT_MAP_GLSL = `
 const float EXTENT_INVERSE_EPSILON = ${glslFloat(EXTENT_INVERSE_EPSILON)};
 const float EXTENT_LIMIT = ${glslFloat(EXTENT_LIMIT_DEGREES)};
 const float EXTENT_SCALE = ${glslFloat(EXTENT_SCALE)};
-// The far mark, and how far from A along the longitude a position is written as it (degrees)
+// The far mark
 const float EXTENT_FAR_DEPTH = ${glslFloat(EXTENT_FAR_DEPTH)};
-const float EXTENT_FAR_DEGREES = ${glslFloat(EXTENT_FAR_DEGREES)};
 
 // asinh, by its series near 0, and from |x| elsewhere (a large negative x keeps its digits)
 float extentAsinh(float x) {

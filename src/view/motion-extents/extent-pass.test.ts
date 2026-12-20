@@ -10,7 +10,7 @@
  * targets it holds in the ledger (only for the groups with a row framed), the limits of their size,
  * the far chunks (not drawn: the origin more than 180 degrees from A, or the range more than 180
  * degrees wide, whichever copy A is on, its origin swapped by builds that take more than a frame
- * without a run), the run on a chunk built again about a new origin (near A, or making it far or
+ * without a run; drawn at the zooms that show the world), the run on a chunk built again about a new origin (near A, or making it far or
  * near), the split of a stack of operations
  * it moves the rows by, the mark of the chunks whose fills stand for their positions, and the work
  * of a frame of a drag
@@ -234,9 +234,9 @@ function trackedGL() {
   return { wrap, draws, clears, state };
 }
 
-/** Points the camera at a longitude on the equator, at zoom 18, with a view from west to east */
-function look(instance: Instance, center: number, [west, east]: [number, number]): void {
-  camera(instance, [center, 0], 18);
+/** Points the camera at a longitude on the equator, with a view from west to east */
+function look(instance: Instance, center: number, [west, east]: [number, number], zoom = 18): void {
+  camera(instance, [center, 0], zoom);
   Object.assign(instance.map.map as object, {
     getBounds: () => ({
       getWest: () => west,
@@ -781,6 +781,20 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     expect(extents.anchor?.[0]).toBe(179.99995);
     expect(extents.passDraws.edge).toBe(draws);
   });
+
+  it('draws the chunk wider than 180 degrees at a zoom that shows the world, and runs once', () => {
+    const tracked = trackedGL();
+    const instance = acrossTheAntimeridian(tracked.wrap);
+    look(instance, 179.99995, [0, 360], 3);
+    settle(instance);
+    const extents = extentsOf(instance);
+    expect(extents.anchor?.[0]).toBe(179.99995);
+    moveAll(instance, [2e-6, 0]);
+    expect(passFrame(instance, tracked)).toEqual({ runs: 1, draws: 1, points: 1, clears: 1 });
+    for (let frame = 0; frame < 5; frame++) {
+      expect(passFrame(instance, tracked), `frame ${frame}`).toMatchObject({ runs: 0 });
+    }
+  });
 });
 
 describe('the edge pass on the far chunks no wider than 180 degrees', () => {
@@ -916,6 +930,25 @@ describe('the edge pass on the far chunks no wider than 180 degrees', () => {
     expect(originOf(instance)).toBe(-50);
     expect(extents.passRuns.edge).toBeGreaterThan(0);
     expect(extents.passDraws.edge).toBe(0);
+  });
+
+  it('runs once as the zoom passes the one up to which the far chunks are drawn, either way', () => {
+    const instance = halfTurn(0.0001);
+    const extents = extentsOf(instance);
+    const view: [number, number] = [-50.002, -49.998];
+    look(instance, -50, view, 5);
+    expect([runsOfFrame(instance), runsOfFrame(instance)]).toEqual([0, 0]);
+    expect(extents.passDraws.edge).toBe(0);
+    look(instance, -50, view, 4.9);
+    expect([runsOfFrame(instance), runsOfFrame(instance)]).toEqual([1, 0]);
+    expect(extents.passDraws.edge).toBe(1);
+    // A zoom on the same side does not run it
+    look(instance, -50, view, 2);
+    expect([runsOfFrame(instance), runsOfFrame(instance)]).toEqual([0, 0]);
+    // Zoomed in, the target is cleared and the chunk is left out again
+    look(instance, -50, view, 5);
+    expect([runsOfFrame(instance), runsOfFrame(instance)]).toEqual([1, 0]);
+    expect(extents.passDraws.edge).toBe(1);
   });
 });
 
