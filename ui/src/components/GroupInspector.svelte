@@ -11,8 +11,8 @@
     Footer,
     InspectorFrame,
   } from '@sakuzu/kata/svelte';
-  import type { Group, GroupPatch, Layer } from '@sakuzu/maplibre-gl-draw';
-  import { editSelected } from '../inspector/selected.js';
+  import type { Group, Layer } from '@sakuzu/maplibre-gl-draw';
+  import { isStillSelected } from '../inspector/selected.js';
   import type { InspectorDraw } from '../inspector/types.js';
   import type { Messages } from '../messages.js';
 
@@ -55,17 +55,16 @@
     },
   ]);
 
-  function update(patch: GroupPatch) {
-    const { id } = group;
-    editSelected(draw, 'group', id, () => draw.groups.update(id, patch));
-  }
-
   function onchange(key: string, value: unknown) {
-    if (key === 'visible' || key === 'locked') update({ [key]: value === true });
+    if (!isStillSelected(draw, 'group', group.id)) return;
+    if (key === 'visible' || key === 'locked') {
+      draw.groups.update(group.id, { [key]: value === true });
+    }
   }
 
   function rename(name: string) {
-    if (name !== '') update({ name });
+    if (name !== '' && isStillSelected(draw, 'group', group.id))
+      draw.groups.update(group.id, { name });
   }
 </script>
 

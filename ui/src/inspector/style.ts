@@ -23,7 +23,7 @@ import type {
   PointShape,
 } from '@sakuzu/maplibre-gl-draw';
 import type { Messages } from '../messages.js';
-import { editExisting } from './selected.js';
+import { existingIds } from './selected.js';
 import type { InspectorDraw, InspectorField } from './types.js';
 
 /** A key of the style that the inspector edits */
@@ -243,20 +243,18 @@ export function resetPatch(keys: readonly string[]): FeatureStyle {
 }
 
 /**
- * Writes a style into a few features, in one operation
+ * Writes a style into a few features, in one transaction
  *
  * @param ids - The features; one deleted since is left out
  * @returns The features after the change, or null when core refused it (read-only, a lock) or
  *   none of the features is left
  */
 export function applyStyle(
-  draw: Pick<InspectorDraw, 'features'>,
+  draw: Pick<InspectorDraw, 'transact' | 'features'>,
   ids: IdSet,
   style: FeatureStyle,
 ): Feature[] | null {
-  return editExisting(draw, ids, (left) => {
-    if (left.length === 0) return null;
-    const patches = left.map((id) => ({ id, patch: { style } }));
-    return draw.features.updateMany(patches);
-  });
+  const patches = existingIds(draw, ids).map((id) => ({ id, patch: { style } }));
+  if (patches.length === 0) return null;
+  return draw.transact(() => draw.features.updateMany(patches));
 }

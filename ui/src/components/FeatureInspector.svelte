@@ -26,7 +26,7 @@
     namePatch,
   } from '../inspector/attributes.js';
   import type { MeasureKey } from '../inspector/measure.js';
-  import { editSelected } from '../inspector/selected.js';
+  import { isStillSelected } from '../inspector/selected.js';
   import type { StyleEdits } from '../inspector/style-edits.js';
   import type {
     InspectorDraw,
@@ -107,15 +107,17 @@
     layout.measurements.map((row) => ({ k: m[MEASURE_LABELS[row.key]], v: row.value, mono: true })),
   );
 
+  // While an edit is written in parts, the feature shown may be deleted or no longer selected
+  const still = () => isStillSelected(draw, 'feature', feature.id);
+
   function update(patch: FeaturePatch | null) {
-    const { id } = feature;
-    if (patch) editSelected(draw, 'feature', id, () => draw.features.update(id, patch));
+    if (patch && still()) draw.features.update(feature.id, patch);
   }
 
   function toggleHidden() {
-    const { id } = feature;
-    const toggle = () => (view.hidden ? draw.hidden.remove(id) : draw.hidden.add(id));
-    editSelected(draw, 'feature', id, toggle);
+    if (!still()) return;
+    if (view.hidden) draw.hidden.remove(feature.id);
+    else draw.hidden.add(feature.id);
   }
 </script>
 

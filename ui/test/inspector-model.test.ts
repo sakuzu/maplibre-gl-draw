@@ -23,7 +23,6 @@ import {
 } from '../src/inspector/operations.js';
 import { applicableSections, inspectorSettings } from '../src/inspector/sections.js';
 import {
-  applyStyle,
   ownStyleKeys,
   resetPatch,
   sharedStyleKeys,
@@ -399,80 +398,7 @@ describe('the operations', () => {
       distanceMeters: 250,
       segments: 16,
     });
-    // Core writes a bulk edit under way into a transaction of the caller, as a change of its own
-    expect(fake.mocks.transact).not.toHaveBeenCalled();
-  });
-
-  it('leave out a feature deleted since it was selected', () => {
-    const fake = fakeDocument({ features: [square('a'), square('b')] });
-    const draw = fake.asDraw as unknown as InspectorDraw;
-    runOperation(draw, 'union', createIdSet(['gone', 'a', 'b']));
-    expect(fake.mocks.features.union).toHaveBeenCalledWith(['a', 'b']);
-    const more = fakeDocument({ features: [square('a')] });
-    runBuffer(more.asDraw as unknown as InspectorDraw, createIdSet(['a', 'gone']), 250);
-    expect(more.mocks.features.buffer).toHaveBeenCalledWith(['a'], { distanceMeters: 250 });
-  });
-
-  it('run again without a feature core deletes before it runs them', () => {
-    const drawOf = () => {
-      const fake = fakeDocument({ features: [square('a'), square('b'), square('c')] });
-      fake.doom('b');
-      return { features: fake.mocks.features, draw: fake.asDraw as unknown as InspectorDraw };
-    };
-    const abc = createIdSet(['a', 'b', 'c']);
-    const styled = drawOf();
-    expect(applyStyle(styled.draw, abc, { strokeWidth: 3 })?.map((f) => f.id)).toEqual(['a', 'c']);
-    const joined = drawOf();
-    expect(runOperation(joined.draw, 'union', abc)).toEqual(['union']);
-    expect(joined.features.union).toHaveBeenLastCalledWith(['a', 'c']);
-    const cut = drawOf();
-    expect(runOperation(cut.draw, 'difference', abc)).toEqual(['difference']);
-    expect(cut.features.difference).toHaveBeenLastCalledWith('a', ['c']);
-    const halved = fakeDocument({ features: [square('a'), line('l')] });
-    halved.doom('l');
-    const pair = createIdSet(['a', 'l']);
-    expect(runOperation(halved.asDraw as unknown as InspectorDraw, 'split', pair)).toBeNull();
-    const around = drawOf();
-    expect(runBuffer(around.draw, abc, 250)).toEqual(['buffer']);
-    expect(around.features.buffer).toHaveBeenLastCalledWith(['a', 'c'], { distanceMeters: 250 });
-    // After another error it is not
-    const failing = drawOf();
-    failing.features.union.mockImplementation(() => {
-      throw new Error('refused');
-    });
-    expect(() => runOperation(failing.draw, 'union', abc)).toThrow('refused');
-    expect(failing.features.union).toHaveBeenCalledOnce();
-    expect(failing.features.getMany).toHaveBeenCalledOnce();
-  });
-
-  it('select what is left of the features they made', () => {
-    const fake = fakeDocument({ features: [square('a')] });
-    const draw = fake.asDraw as unknown as InspectorDraw;
-    // A listener of the change deleted the first one
-    fake.mocks.features.buffer.mockReturnValue([undefined, square('made')]);
-    expect(runBuffer(draw, createIdSet(['a']), 250)).toEqual(['made']);
-    expect(fake.mocks.selection.set).toHaveBeenLastCalledWith('feature', ['made']);
-  });
-
-  it('run nothing on fewer than two features', () => {
-    for (const op of ['union', 'intersection', 'difference'] as const) {
-      const fake = fakeDocument({ features: [square('a'), square('b')] });
-      fake.doom('b');
-      const draw = fake.asDraw as unknown as InspectorDraw;
-      expect(runOperation(draw, op, createIdSet(['a', 'b', 'gone']))).toBeNull();
-      expect(fake.mocks.features[op]).toHaveBeenCalledOnce();
-    }
-  });
-
-  it('subtract nothing from the others when the first one selected is deleted', () => {
-    const gone = fakeDocument({ features: [square('b'), square('c')] });
-    const going = fakeDocument({ features: [square('a'), square('b'), square('c')] });
-    going.doom('a');
-    for (const fake of [gone, going]) {
-      const draw = fake.asDraw as unknown as InspectorDraw;
-      expect(runOperation(draw, 'difference', createIdSet(['a', 'b', 'c']))).toBeNull();
-      expect(fake.mocks.features.difference).not.toHaveBeenCalledWith('b', ['c']);
-    }
+    expect(fake.mocks.transact).toHaveBeenCalled();
   });
 
   it('convert a distance to meters', () => {

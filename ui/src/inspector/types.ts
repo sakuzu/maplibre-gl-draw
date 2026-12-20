@@ -153,7 +153,7 @@ export interface InspectorSettings {
 }
 
 /** The members of a draw instance that the inspector uses */
-export type InspectorDraw = Pick<Draw, 'on' | 'off' | 'isReadOnly'> & {
+export type InspectorDraw = Pick<Draw, 'on' | 'off' | 'transact' | 'isReadOnly'> & {
   readonly features: Pick<
     Draw['features'],
     | 'get'

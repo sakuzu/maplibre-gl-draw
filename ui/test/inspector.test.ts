@@ -117,7 +117,7 @@ describe('createInspector', () => {
     expect(fake.mocks.features.updateMany).toHaveBeenCalledWith([
       { id: 'a', patch: { style: { fillColor: '#E5484D' } } },
     ]);
-    expect(fake.mocks.transact).not.toHaveBeenCalled();
+    expect(fake.mocks.transact).toHaveBeenCalled();
     expect(fake.asDraw.features.get('a')?.style.fillColor).toBe('#E5484D');
   });
 
@@ -298,8 +298,6 @@ describe('createInspector', () => {
     expect(['a', 'b', 'c'].map((id) => fake.asDraw.features.get(id)?.style.fillColor)).toEqual(
       Array(3).fill('#E5484D'),
     );
-    click(button(inspector.element, 'Union'));
-    expect(fake.mocks.features.union).toHaveBeenCalledWith(['a', 'b', 'c']);
   });
 
   it('changes what is selected now, while it shows what was before an edit in parts', () => {
@@ -376,27 +374,6 @@ describe('createInspector', () => {
     }
     expect(groups.update).not.toHaveBeenCalled();
     expect(layers.update).not.toHaveBeenCalled();
-  });
-
-  it('leaves alone a feature that core deletes before it changes it', () => {
-    const fake = fakeDocument({ features: [park], selection: { type: 'feature', ids: ['a'] } });
-    const inspector = mountAlone(fake);
-    const errors: unknown[] = [];
-    const onerror = (event: ErrorEvent) => {
-      errors.push(event.error);
-      event.preventDefault();
-    };
-    window.addEventListener('error', onerror);
-    // Another error is not hidden
-    fake.mocks.features.update.mockImplementationOnce(() => {
-      throw new Error('refused');
-    });
-    click(button(inspector.element, 'Lock'));
-    fake.doom('a');
-    click(button(inspector.element, 'Lock'));
-    window.removeEventListener('error', onerror);
-    expect(fake.mocks.features.update).toHaveBeenCalledTimes(2);
-    expect(errors).toEqual([new Error('refused')]);
   });
 
   it('takes off a value it does not know of, when it takes the style off', () => {

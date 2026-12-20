@@ -17,7 +17,6 @@
 // The features an operation makes become the selection.
 
 import type { Feature, FeatureType, FeatureTypeCount, IdSet } from '@sakuzu/maplibre-gl-draw';
-import { editExisting } from './selected.js';
 import type { InspectorDraw, Units } from './types.js';
 
 /** An operation on the features selected */
@@ -74,6 +73,12 @@ export function applicableOperations(types: readonly FeatureTypeCount[]): Operat
   return out;
 }
 
+/** The features selected now, or null when what is selected is not features */
+export function selectedFeatureIds(draw: Pick<InspectorDraw, 'selection'>): IdSet | null {
+  const { type, ids } = draw.selection.get();
+  return type === 'feature' ? ids : null;
+}
+
 /** The units of the distance of a buffer */
 export type DistanceUnit = 'm' | 'km' | 'ft' | 'mi';
 
@@ -89,16 +94,10 @@ export function toMeters(value: number, unit: DistanceUnit): number {
   return value * METERS[unit];
 }
 
-/**
- * Selects the features an operation made, when it made any. Core gives undefined in the place of one
- * that a listener of the change deleted at once
- */
-function selectResults(
-  draw: InspectorDraw,
-  features: readonly (Feature | undefined)[] | null,
-): string[] | null {
+/** Selects the features an operation made, when it made any */
+function selectResults(draw: InspectorDraw, features: readonly Feature[] | null): string[] | null {
   if (!features) return null;
-  const ids = features.flatMap((f) => (f ? [f.id] : []));
+  const ids = features.map((f) => f.id);
   if (ids.length > 0) draw.selection.set('feature', ids);
   return ids;
 }
@@ -107,10 +106,9 @@ function selectResults(
  * Runs union, intersection, difference or split on features, and selects what it made
  *
  * @param selected - The features, in the order of the selection (difference subtracts the others
- *   from the first, and is not run without it); one deleted since is left out, and nothing is run
- *   on fewer than two
+ *   from the first)
  * @returns The IDs of the features made (empty when the line did not cut the area), or null when
- *   core refused the operation (read-only, a lock), its result is empty or it was not run
+ *   core refused the operation (read-only, a lock) or its result is empty
  * @throws `DrawError` of core when the features do not suit the operation
  */
 export function runOperation(
@@ -118,37 +116,35 @@ export function runOperation(
   op: Exclude<OperationId, 'buffer'>,
   selected: IdSet,
 ): string[] | null {
-  const [firstSelected] = selected.iterate();
-  const run = (ids: string[]): readonly Feature[] | null => {
-    if (ids.length < 2) return null;
+  const ids = [...selected.iterate()];
+  return draw.transact(() => {
     switch (op) {
-      case 'union':
-        return oneMade(draw.features.union(ids));
-      case 'intersection':
-        return oneMade(draw.features.intersection(ids));
+      case 'union': {
+        const made = draw.features.union(ids);
+        return selectResults(draw, made ? [made] : null);
+      }
+      case 'intersection': {
+        const made = draw.features.intersection(ids);
+        return selectResults(draw, made ? [made] : null);
+      }
       case 'difference': {
         const [first, ...rest] = ids;
-        // Without the first one there is nothing to subtract the others from
-        return first === firstSelected ? oneMade(draw.features.difference(first, rest)) : null;
+        const made = draw.features.difference(first, rest);
+        return selectResults(draw, made ? [made] : null);
       }
       case 'split': {
         const pair = splitPair(draw.features.getMany(ids).filter((f) => f !== undefined));
-        return pair && draw.features.split(pair.area.id, pair.line.id);
+        if (!pair) return null;
+        return selectResults(draw, draw.features.split(pair.area.id, pair.line.id));
       }
     }
-  };
-  return selectResults(draw, editExisting(draw, selected, run));
-}
-
-/** The feature an operation made, as the features of one that makes several */
-function oneMade(feature: Feature | null): Feature[] | null {
-  return feature && [feature];
+  });
 }
 
 /**
  * Makes the buffers of features and selects them
  *
- * @param selected - The features; one deleted since is left out
+ * @param selected - The features
  * @param distanceMeters - The distance of the outline from the features, in meters
  * @param segments - The segments of a full circle; core's default when left out
  * @returns The IDs of the features made, or null when core refused the operation
@@ -160,7 +156,7 @@ export function runBuffer(
   distanceMeters: number,
   segments?: number,
 ): string[] | null {
+  const ids = [...selected.iterate()];
   const options = segments === undefined ? { distanceMeters } : { distanceMeters, segments };
-  const made = editExisting(draw, selected, (ids) => draw.features.buffer(ids, options));
-  return selectResults(draw, made);
+  return draw.transact(() => selectResults(draw, draw.features.buffer(ids, options)));
 }

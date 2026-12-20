@@ -815,16 +815,6 @@ export function fakeDocument(
     features.set(id, next);
     return next;
   };
-  /** The features a bulk edit under way has yet to delete */
-  const doomed = new Set<string>();
-  /** As core does before it edits features: writes what waits for them, then wants them all */
-  const settle = (ids: readonly string[]) => {
-    for (const id of ids) if (doomed.delete(id)) features.delete(id);
-    const gone = ids.find((id) => !features.has(id));
-    if (gone !== undefined) {
-      throw Object.assign(new Error(`no feature ${gone}`), { code: 'notFound' });
-    }
-  };
   const made = (type: string, id: string): Feature =>
     makeFeature({
       id,
@@ -885,13 +875,11 @@ export function fakeDocument(
         return editable(f);
       }),
       update: vi.fn((id: string, patch: FeaturePatch) => {
-        settle([id]);
         const next = applyPatch(id, patch);
         changed();
         return next;
       }),
       updateMany: vi.fn((patches: readonly { id: string; patch: FeaturePatch }[]) => {
-        settle(patches.map((p) => p.id));
         const out = patches.map(({ id, patch }) => applyPatch(id, patch));
         changed({ features: { updated: patches.map((p) => p.id) } });
         return out;
@@ -905,27 +893,14 @@ export function fakeDocument(
         return editCounts(list.length);
       }),
       union: vi.fn((ids: readonly string[]) => {
-        settle(ids);
         for (const id of ids) features.delete(id);
         changed();
         return add(made('Polygon', 'union'));
       }),
-      intersection: vi.fn((ids: readonly string[]) => {
-        settle(ids);
-        return add(made('Polygon', 'intersection'));
-      }),
-      difference: vi.fn((id: string, others: readonly string[]) => {
-        settle([id, ...others]);
-        return add(made('Polygon', 'difference'));
-      }),
-      split: vi.fn((id: string, lineId: string) => {
-        settle([id, lineId]);
-        return [add(made('Polygon', 'part1')), add(made('Polygon', 'part2'))];
-      }),
-      buffer: vi.fn((ids: readonly string[]) => {
-        settle(ids);
-        return [add(made('Polygon', 'buffer'))];
-      }),
+      intersection: vi.fn(() => add(made('Polygon', 'intersection'))),
+      difference: vi.fn(() => add(made('Polygon', 'difference'))),
+      split: vi.fn(() => [add(made('Polygon', 'part1')), add(made('Polygon', 'part2'))]),
+      buffer: vi.fn(() => [add(made('Polygon', 'buffer'))]),
     },
     hidden: {
       has: (id: string) => hidden.has(id),
@@ -982,10 +957,6 @@ export function fakeDocument(
     mocks: fake.draw as unknown as Members,
     /** Changes the selection from outside the interface */
     selectItems: setSelection,
-    /** Has a bulk edit under way that deletes features when it gets to them, or an edit does */
-    doom(...ids: string[]) {
-      for (const id of ids) doomed.add(id);
-    },
     /** Changes a feature from outside the interface */
     change(id: string, patch: FeaturePatch) {
       applyPatch(id, patch);
