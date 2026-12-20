@@ -48,7 +48,7 @@ import {
   resolveMessages,
 } from './messages.js';
 import { type MapPadding, mapPadding, type ShellInset } from './padding.js';
-import { reveal, screenBox, visibleRegion } from './reveal.js';
+import { reveal, selectionBox, visibleRegion } from './reveal.js';
 import { selectedFeatures } from './selection-summary.js';
 import { Box } from './store.js';
 import { checkTheme, setLight, type Theme, themeControl } from './theme.js';
@@ -419,13 +419,7 @@ function selectionReveal(draw: Draw, root: HTMLElement): SelectionReveal {
     try {
       const container = map.getContainer();
       if (!container.isConnected) return;
-      const selection = draw.selection.get();
-      if (selection.type !== 'feature') return;
-      const geometries = [...selection.ids.iterate()].flatMap((id) => {
-        const feature = draw.features.get(id);
-        return feature ? [feature.geometry] : [];
-      });
-      const box = screenBox(geometries, (lngLat) => map.project(lngLat));
+      const box = selectionBox(draw, (lngLat) => map.project(lngLat));
       if (!box) return;
       const by = reveal(box, visibleRegion(container, root, inset));
       if (!by) return;
@@ -605,8 +599,16 @@ export function createLayerPanel(
   checkTheme(options.theme);
   const settings = layerSettings(options);
   const basemaps = basemapsOf(draw, options);
-  return mountAlone(options, LayerPanelView, { draw, ...settings, basemaps }, 'layer-panel', () =>
-    basemaps.destroy(),
+  const selected = selectedFeatures(draw);
+  return mountAlone(
+    options,
+    LayerPanelView,
+    { draw, ...settings, basemaps, selectedFeatures: selected },
+    'layer-panel',
+    () => {
+      basemaps.destroy();
+      selected.destroy();
+    },
   );
 }
 

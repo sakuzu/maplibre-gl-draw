@@ -14,8 +14,8 @@
 import {
   type Messages as CoreMessages,
   type Dataset,
+  type Draw,
   deriveLegend,
-  type Feature,
   type FeatureType,
   getStyleRuleChannel,
   type Layer,
@@ -52,7 +52,7 @@ export interface LegendSource {
     get(id: string): Layer | undefined;
     getOrder(): readonly string[];
   };
-  readonly features: { list(filter?: { layerId?: string }): Feature[] };
+  readonly features: Pick<Draw['features'], 'count' | 'iterate' | 'summarize'>;
   /** The datasets; the legend has only the layers when left out */
   readonly datasets?: {
     get(id: string): LegendDataset | undefined;
@@ -80,15 +80,11 @@ export function legendMessages(m: Messages): Partial<CoreMessages> {
 }
 
 /**
- * The shape of the swatches for the features of a layer: a dot for points, a line for lines, an
- * area for areas, and a box when they are mixed or there are none
+ * The shape of the swatches for features of these types: a dot for points, a line for lines, an
+ * area for areas (a custom type among them), and a box when they are mixed or there are none. An
+ * image does not count
  */
-export function legendShape(features: readonly Feature[]): LegendShape {
-  return shapeOfTypes(features.map((feature) => feature.type));
-}
-
-/** The shape of the swatches for features of these types, as `legendShape` gives it */
-function shapeOfTypes(types: Iterable<FeatureType>): LegendShape {
+export function legendShape(types: Iterable<FeatureType>): LegendShape {
   let channel: string | undefined;
   for (const type of types) {
     if (type === 'Image') continue;
@@ -100,6 +96,19 @@ function shapeOfTypes(types: Iterable<FeatureType>): LegendShape {
   if (channel === 'stroke') return 'line';
   if (channel === 'fill') return 'area';
   return 'box';
+}
+
+/**
+ * The shape of the swatches for the features of a layer, whatever their number: one of them is
+ * read. The types of a layer of one type are known by counting; only those of a mixed one are
+ * read with the summary, which costs more as it reads the look too
+ */
+export function layerShape(features: LegendSource['features'], layerId: string): LegendShape {
+  const [first] = features.iterate({ layerId });
+  if (!first) return 'box';
+  const { type } = first;
+  if (features.count({ layerId, type }) === features.count({ layerId })) return legendShape([type]);
+  return legendShape(features.summarize({ layerIds: [layerId] }).types.map((t) => t.type));
 }
 
 /**
@@ -115,7 +124,7 @@ export function datasetShape(dataset: LegendDataset): LegendShape {
       if (type !== null) yield type;
     }
   }
-  return shapeOfTypes(types());
+  return legendShape(types());
 }
 
 /**
@@ -159,7 +168,7 @@ export function legendBlocks(source: LegendSource, m: Messages): LegendBlock[] {
       id: layer.id,
       name: layer.name,
       entries: deriveLegend(layer.styleRule, words),
-      shape: legendShape(source.features.list({ layerId: layer.id })),
+      shape: layerShape(source.features, layer.id),
     });
   }
   division('belowLayers');

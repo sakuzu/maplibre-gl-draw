@@ -195,6 +195,37 @@ describe('createLayerPanel', () => {
     expect(rowNames(fake.container)[0]).toBe('Stations');
   });
 
+  it('builds the tree once for the parts of a bulk edit that only write values', () => {
+    const fake = sample();
+    handle = createLayerPanel(fake.asDraw, { target: fake.container });
+    const count = fake.draw.features.count;
+    const before = count.mock.calls.length;
+    // One read for each of the two layers each time the tree is built
+    const built = () => (count.mock.calls.length - before) / 2;
+    const part = (hasMoreParts: boolean) => {
+      fake.tellChange({ operationId: 900, hasMoreParts, features: { updated: ['a'] } });
+      flushSync();
+    };
+    for (let i = 0; i < 10; i++) part(true);
+    expect(built()).toBe(0);
+    part(false);
+    expect(built()).toBe(1);
+  });
+
+  it('counts more features with each part of a bulk edit that makes them', () => {
+    const fake = sample();
+    handle = createLayerPanel(fake.asDraw, { target: fake.container, features: 1 });
+    const counted = () => rowNames(fake.container).at(-1);
+    expect(counted()).toBe('3 features. Select them on the map.');
+    for (let i = 0; i < 3; i++) {
+      const id = `new${i}`;
+      fake.put(feature(id, 'l1'));
+      fake.tellChange({ operationId: 900, hasMoreParts: true, features: { created: [id] } });
+      flushSync();
+      expect(counted()).toBe(`${4 + i} features. Select them on the map.`);
+    }
+  });
+
   it('shows the groups alone with features: false, and no add menu with add: false', () => {
     const fake = sample();
     handle = createLayerPanel(fake.asDraw, {
@@ -269,6 +300,31 @@ describe('the limit of the features of the layer panel', () => {
     row(fake.container, 'l1').click();
     expect(fake.draw.selection.set).toHaveBeenLastCalledWith('layer', ['l1']);
     expect(fake.draw.layers.setActive).toHaveBeenLastCalledWith('l1');
+  });
+
+  it('keeps the order of more features selected than it has rows when a row is added', () => {
+    const fake = crowded();
+    handle = createLayerPanel(fake.asDraw, { target: fake.container });
+    // x was selected before z, which is in front of it; the features of l1 have no rows
+    const many = Array.from({ length: 1200 }, (_, i) => `f${i}`);
+    fake.select(['x', ...many, 'z']);
+    flushSync();
+    row(fake.container, 'y').dispatchEvent(
+      new MouseEvent('click', { bubbles: true, metaKey: true }),
+    );
+    expect(fake.draw.selection.set).toHaveBeenLastCalledWith('feature', ['x', 'z', 'y']);
+  });
+
+  it('makes none of the features selected, and reads their summary once', () => {
+    const fake = crowded();
+    handle = createDrawUI(fake.asDraw, { inspector: false });
+    const { get, summarize } = fake.draw.features;
+    get.mockClear();
+    summarize.mockClear();
+    fake.select(Array.from({ length: 1200 }, (_, i) => `f${i}`));
+    flushSync();
+    expect(get).not.toHaveBeenCalled();
+    expect(summarize).toHaveBeenCalledOnce();
   });
 
   // Listing 1,500 rows in jsdom takes seconds on a slow machine (16 s seen on CI)
@@ -418,6 +474,21 @@ describe('createLegend', () => {
     expect(text).toContain('Other');
     expect(text).not.toContain('Sketch');
     expect(handle.element.querySelectorAll('[data-role="mark"]')).toHaveLength(2);
+  });
+
+  it('is read again once for a bulk edit, when it ends', () => {
+    const fake = sample();
+    handle = createLegend(fake.asDraw, { target: fake.container });
+    const { iterate } = fake.draw.features;
+    iterate.mockClear();
+    for (let i = 0; i < 10; i++) {
+      fake.tellChange({ operationId: 900, hasMoreParts: true, features: { created: ['a'] } });
+      flushSync();
+    }
+    expect(iterate).not.toHaveBeenCalled();
+    fake.tellChange({ operationId: 900 });
+    flushSync();
+    expect(iterate).toHaveBeenCalledOnce();
   });
 
   it('says so when no layer has a rule', () => {

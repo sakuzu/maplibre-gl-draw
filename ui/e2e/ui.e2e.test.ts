@@ -638,6 +638,47 @@ describe('the layer panel', () => {
   });
 });
 
+describe('the legend', () => {
+  it('shows the rule of a layer of more features than core lists, with the shape they share', async () => {
+    page = await openPage(browser, site);
+    await page.evaluate(() => {
+      const { draw } = window as unknown as E2EWindow;
+      const layer = draw.layers.create({
+        name: 'Town',
+        styleRule: { kind: 'single', color: '#00aa00' },
+      });
+      if (!layer) throw new Error('the layer was not created');
+      const made = draw.features.createMany(
+        Array.from({ length: 10_001 }, (_, i) => {
+          const [x, y] = [139.7 + (i % 100) * 0.001, 35.6 + Math.floor(i / 100) * 0.001];
+          const ring = [
+            [x, y],
+            [x + 0.0005, y],
+            [x + 0.0005, y + 0.0005],
+            [x, y],
+          ];
+          return {
+            type: 'Polygon',
+            geometry: { type: 'Polygon', coordinates: [ring] },
+            layerId: layer.id,
+          } as const;
+        }),
+      );
+      if (!made) throw new Error('the squares were not created');
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.locator('[data-region="left"]').getByRole('button', { name: 'Legend' }).click();
+    await settle(page);
+    expect(errors).toEqual([]);
+    const legend = page.locator('[data-role="legend"]');
+    await until(() => legend.locator('[data-role="mark"][data-shape="area"]').count(), 1);
+    const text = await legend.innerText();
+    expect(text).toContain('Town');
+    expect(text).toContain('All');
+  });
+});
+
 describe('operations', () => {
   it('unites two selected polygons from the selection panel', async () => {
     page = await openPage(browser, site);

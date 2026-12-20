@@ -10,6 +10,7 @@
 // reveal() decides; the interface (index.ts) measures the boxes, calls it once the shell has laid
 // out its regions for the selection, and pans the map (easeTo, the centre only).
 
+import type { Draw } from '@sakuzu/maplibre-gl-draw';
 import type { ShellInset } from './padding.js';
 
 /** A box on the map's container, in px from its top left corner */
@@ -119,4 +120,44 @@ export function screenBox(
     });
   }
   return box;
+}
+
+/** The most features selected whose box is taken from each of their positions */
+const POSITIONS_LIMIT = 1000;
+
+/** What the box of the selection reads from the draw instance */
+export interface RevealSource {
+  readonly selection: Pick<Draw['selection'], 'get' | 'getBBox'>;
+  readonly features: Pick<Draw['features'], 'get'>;
+}
+
+/**
+ * The box of the features selected on the map's container, from the points `project` gives; null
+ * when no feature is selected.
+ *
+ * It is taken from every position of up to a thousand features. Of more, from the corners of
+ * their extent, which core gives without making them: while the map is turned or tilted that box
+ * is larger than theirs, which would pan the map for a feature that shows already, so a few
+ * features are not read that way.
+ */
+export function selectionBox(
+  draw: RevealSource,
+  project: (lngLat: [number, number]) => { x: number; y: number },
+): ScreenBox | null {
+  const { type, ids } = draw.selection.get();
+  if (type !== 'feature') return null;
+  if (ids.count() > POSITIONS_LIMIT) {
+    const extent = draw.selection.getBBox();
+    if (!extent) return null;
+    const [west, south, east, north] = extent;
+    const corners = [
+      [west, south],
+      [east, south],
+      [east, north],
+      [west, north],
+    ];
+    return screenBox([{ type: 'MultiPoint', coordinates: corners }], project);
+  }
+  const geometries = [...ids.iterate()].flatMap((id) => draw.features.get(id)?.geometry ?? []);
+  return screenBox(geometries, project);
 }

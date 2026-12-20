@@ -662,6 +662,10 @@ export function fakeDraw(
       fn({ layers, features });
       changed();
     },
+    /** Puts a feature in the document, telling nothing: the test tells the change itself */
+    put(f: Feature) {
+      features.set(f.id, f);
+    },
     /** Tells a change of the document, such as one part of a bulk edit (`hasMoreParts`) */
     tellChange: changed,
     /** The datasets of the stand-in, from the order they were given */

@@ -246,6 +246,7 @@
       {draw}
       {messages}
       settings={side}
+      {selectedFeatures}
       {basemaps}
       basemapOpen={choosable && basemapOpen}
       onopenbasemap={choosable ? openBasemaps : undefined}

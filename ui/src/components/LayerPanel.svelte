@@ -20,6 +20,7 @@
     type TreeNode,
     TreeRow,
   } from '@sakuzu/kata/svelte';
+  import type { DocumentChange } from '@sakuzu/maplibre-gl-draw';
   import type { Snippet } from 'svelte';
   import type { BasemapControl } from '../basemaps.js';
   import { type MoveJoin, planMove } from '../layers/move.js';
@@ -27,8 +28,10 @@
     buildNodes,
     canDropInto,
     canGroup,
+    changesRows,
     DATASET_ICON,
     indexNodes,
+    inSelectedOrder,
     isSelectable,
     type LayerTreeNode,
     type RowKind,
@@ -36,6 +39,7 @@
     selectionOf,
   } from '../layers/tree.js';
   import type { Messages } from '../messages.js';
+  import type { SelectedFeatures } from '../selection-summary.js';
   import { type Box, follow } from '../store.js';
   import type { LayerPanelDraw } from '../types.js';
   import BasemapPanel from './BasemapPanel.svelte';
@@ -45,8 +49,10 @@
   //
   // It keeps nothing of the drawing. The nodes are built from draw again on document.changed,
   // hidden.changed, options.changed, dataset.added, dataset.removed, dataset.reordered and the
-  // `changed` of a dataset (its visibility, its rows); the selected rows are draw.selection.get(),
-  // read again on selection.changed. Every action calls the public API of draw: the eye
+  // `changed` of a dataset (its visibility, its rows), but not for a part of a bulk edit that only
+  // writes values of the features; the selected rows are those of draw.selection.get(),
+  // read again on selection.changed, and whether they can be grouped is told by their summary,
+  // which the parts of the interface share. Every action calls the public API of draw: the eye
   // `update({ visible })` (and shows again what this client hid) or a dataset's `setVisible`, the
   // lock `update({ locked })`, a drop `layers.reorder` (with `datasets.move` for a dataset that
   // joins the stacking order), `groups.move` or `features.move`, a press
@@ -70,6 +76,7 @@
   let {
     draw,
     messages,
+    selectedFeatures,
     features = true,
     datasets = true,
     add = true,
@@ -80,6 +87,8 @@
   }: {
     draw: LayerPanelDraw;
     messages: Box<Messages>;
+    /** The features selected, with their summary */
+    selectedFeatures: SelectedFeatures;
     /**
      * The features under the layers and the groups: true for up to FEATURE_LIMIT in a layer, a
      * number for that many, false for none
@@ -121,6 +130,7 @@
           limit: features === true ? FEATURE_LIMIT : features === false ? 0 : features,
           datasets,
         }),
+      (event, payload) => event !== 'document.changed' || changesRows(payload as DocumentChange),
     ),
   );
   // A dataset tells of a change of its visibility and of its rows on itself
@@ -144,7 +154,7 @@
 
   const nodes = $derived(tree.get());
   const index = $derived(indexNodes(nodes));
-  const selected = $derived(selectedIds(selection.get()));
+  const selected = $derived(selectedIds(selection.get(), index));
 
   // The groups that are closed; every other group is open, so a new layer opens
   let collapsed = $state<string[]>([]);
@@ -179,7 +189,7 @@
           {
             id: 'group',
             label: m.newGroup,
-            disabled: !canGroup(selection.get(), (id) => draw.features.get(id)),
+            disabled: !canGroup(selectedFeatures.get()),
           },
         ]
       : undefined,
@@ -211,7 +221,7 @@
       draw.selection.clear();
       return;
     }
-    draw.selection.set(next.type, next.ids);
+    draw.selection.set(next.type, inSelectedOrder(draw.selection.get(), next.ids));
     if (next.type === 'layer') {
       const layerId = last?.kind === 'layer' ? last.id : next.ids[next.ids.length - 1];
       draw.layers.setActive(layerId);

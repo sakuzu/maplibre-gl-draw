@@ -2,17 +2,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { TreeNode } from '@sakuzu/kata/svelte';
-import { createIdSet, type DocumentLayer, type StyleRule } from '@sakuzu/maplibre-gl-draw';
+import {
+  createIdSet,
+  type DocumentChange,
+  type DocumentLayer,
+  type StyleRule,
+} from '@sakuzu/maplibre-gl-draw';
 import { describe, expect, it } from 'vitest';
-import { datasetShape, legendBlocks, legendShape } from '../src/layers/legend.js';
+import { datasetShape, layerShape, legendBlocks, legendShape } from '../src/layers/legend.js';
 import { coreIndex, planMove } from '../src/layers/move.js';
 import {
   buildNodes,
   canDropInto,
   canGroup,
+  changesRows,
   countId,
   DATASET_ICON,
   GROUP_ICON,
+  indexNodes,
+  inSelectedOrder,
   LAYER_ICON,
   type LayerTreeNode,
   selectedIds,
@@ -158,11 +166,22 @@ describe('the limit of the features of the layer tree', () => {
   }
 
   it('counts the features of a layer that holds more, those of its groups included', () => {
-    const nodes = buildNodes(counted().draw, en, { features: true, limit: 4 });
+    const { draw } = counted();
+    const listed: string[] = [];
+    const layers = {
+      ...draw.layers,
+      listItemIds(id: string, range: { start: number; end: number }) {
+        listed.push(id);
+        return draw.layers.listItemIds(id, range);
+      },
+    };
+    const nodes = buildNodes({ ...draw, layers }, en, { features: true, limit: 4 });
     expect(shape(nodes)).toEqual([
       ['l2', ['e', 'd']],
       ['l1', [countId('l1')]],
     ]);
+    // The items of the layer that counts are not read
+    expect(listed).toEqual(['l2']);
     expect(nodes[1].children?.[0]).toMatchObject({
       kind: 'count',
       name: '5 features. Select them on the map.',
@@ -170,6 +189,17 @@ describe('the limit of the features of the layer tree', () => {
       data: null,
     });
     expect(canDropInto(nodes[1].children?.[0] as LayerTreeNode, nodes[1])).toBe(false);
+  });
+
+  it('takes a feature dropped into a layer that counts to the back of it', () => {
+    const nodes = buildNodes(counted().draw, en, { features: true, limit: 4 });
+    for (const index of [0, 1]) {
+      expect(planMove({ id: 'd', parentId: 'l1', index }, nodes)).toEqual({
+        kind: 'feature',
+        id: 'd',
+        to: { layerId: 'l1', index: 0 },
+      });
+    }
   });
 
   it('lists the features of a layer that holds as many as the limit', () => {
@@ -282,10 +312,42 @@ describe('the selection of the tree', () => {
   };
   const kindOf = (id: string) => kinds[id];
 
-  it('mirrors what draw has selected', () => {
-    expect(selectedIds({ type: 'feature', ids: createIdSet(['a', 'b']) })).toEqual(['a', 'b']);
-    expect(selectedIds({ type: 'layer', ids: createIdSet(['l1']) })).toEqual(['l1']);
-    expect(selectedIds({ type: null, ids: createIdSet([]) })).toEqual([]);
+  it('mirrors what draw has selected and has a row for', () => {
+    const rows = indexNodes(buildNodes(sample().draw, en));
+    const of = (type: 'feature' | 'layer' | null, ids: string[]) =>
+      selectedIds({ type, ids: createIdSet(ids) }, rows);
+    expect(of('feature', ['a', 'b'])).toEqual(['a', 'b']);
+    expect(of('feature', ['a', 'elsewhere', 'b'])).toEqual(['a', 'b']);
+    expect(of('layer', ['l1'])).toEqual(['l1']);
+    expect(of(null, [])).toEqual([]);
+  });
+
+  it('reads the rows, not the selection, when more is selected than the tree has rows', () => {
+    const rows = new Map([
+      ['x', 1],
+      ['a', 1],
+      ['b', 1],
+    ]);
+    const selected = createIdSet(['b', 'p', 'q', 'a']);
+    const ids = {
+      ...selected,
+      count: () => selected.count(),
+      has: (id: string) => selected.has(id),
+      iterate: (): never => {
+        throw new Error('the selection was read');
+      },
+    };
+    expect(selectedIds({ type: 'feature', ids }, rows)).toEqual(['a', 'b']);
+    // As many as the rows: in the order they were selected
+    const few = createIdSet(['b', 'p', 'a']);
+    expect(selectedIds({ type: 'feature', ids: few }, rows)).toEqual(['b', 'a']);
+  });
+
+  it('selects what was selected in the order it had, then what is added', () => {
+    const before = { type: 'feature' as const, ids: createIdSet(['c', 'a', 'b']) };
+    expect(inSelectedOrder(before, ['a', 'b', 'c', 'd'])).toEqual(['c', 'a', 'b', 'd']);
+    expect(inSelectedOrder(before, ['e', 'b', 'd', 'c'])).toEqual(['c', 'b', 'e', 'd']);
+    expect(inSelectedOrder({ type: null, ids: createIdSet([]) }, ['b', 'a'])).toEqual(['b', 'a']);
   });
 
   it('keeps the kind of the row pressed last', () => {
@@ -301,11 +363,44 @@ describe('the selection of the tree', () => {
 
   it('can group two features or more of one layer', () => {
     const fake = sample();
-    const get = (id: string) => fake.draw.features.get(id);
-    expect(canGroup({ type: 'feature', ids: createIdSet(['a', 'b']) }, get)).toBe(true);
-    expect(canGroup({ type: 'feature', ids: createIdSet(['a']) }, get)).toBe(false);
-    expect(canGroup({ type: 'feature', ids: createIdSet(['a', 'e']) }, get)).toBe(false);
-    expect(canGroup({ type: 'layer', ids: createIdSet(['l1', 'l2']) }, get)).toBe(false);
+    const of = (list: string[]) => {
+      const ids = createIdSet(list);
+      return { ids, summary: fake.draw.features.summarize(ids) };
+    };
+    expect(canGroup(of(['a', 'b']))).toBe(true);
+    expect(canGroup(of(['a']))).toBe(false);
+    expect(canGroup(of(['a', 'e']))).toBe(false);
+    expect(canGroup(null)).toBe(false);
+  });
+});
+
+describe('the changes the tree is built again for', () => {
+  const none = createIdSet([]);
+  const some = createIdSet(['a']);
+  const change = (
+    extra: Partial<Omit<DocumentChange, 'features'>>,
+    features: Partial<DocumentChange['features']> = {},
+  ): DocumentChange => ({
+    source: 'local',
+    operationId: 1,
+    hasMoreParts: true,
+    stopped: false,
+    reset: false,
+    features: { created: none, updated: none, deleted: none, moved: none, ...features },
+    ...extra,
+  });
+
+  it('are the parts of a bulk edit that make, delete or move features', () => {
+    expect(changesRows(change({}, { created: some }))).toBe(true);
+    expect(changesRows(change({}, { deleted: some }))).toBe(true);
+    expect(changesRows(change({}, { moved: some }))).toBe(true);
+    expect(changesRows(change({}, { updated: some }))).toBe(false);
+  });
+
+  it('are the parts that change a layer or a group, and the end of every edit', () => {
+    expect(changesRows(change({ layers: {} }, { updated: some }))).toBe(true);
+    expect(changesRows(change({ groups: {} }, { updated: some }))).toBe(true);
+    expect(changesRows(change({ hasMoreParts: false }, { updated: some }))).toBe(true);
   });
 });
 
@@ -528,11 +623,33 @@ describe('the legend', () => {
   });
 
   it('draws the swatches after what the features of the layer are', () => {
-    const f = (type: string) => feature(type, 'l', type);
-    expect(legendShape([f('Point'), f('MultiPoint')])).toBe('dot');
-    expect(legendShape([f('LineString'), f('Freehand')])).toBe('line');
-    expect(legendShape([f('Polygon'), f('Circle'), f('Image')])).toBe('area');
-    expect(legendShape([f('Point'), f('Polygon')])).toBe('box');
+    expect(legendShape(['Point', 'MultiPoint'])).toBe('dot');
+    expect(legendShape(['LineString', 'Freehand'])).toBe('line');
+    expect(legendShape(['Polygon', 'Circle', 'Image'])).toBe('area');
+    expect(legendShape(['Point', 'Polygon'])).toBe('box');
+    expect(legendShape(['Image'])).toBe('box');
+    expect(legendShape(['Star'])).toBe('area');
     expect(legendShape([])).toBe('box');
+  });
+
+  it('reads the shape of a layer as the types of all its features give it', () => {
+    const types = ['Point', 'MultiPoint', 'LineString', 'Polygon', 'Circle', 'Image', 'Star'];
+    // Every set of the types, each type twice, in a layer beside another one
+    for (let set = 0; set < 1 << types.length; set++) {
+      const held = types.filter((_, i) => set & (1 << i)).flatMap((type) => [type, type]);
+      const fake = fakeDraw({
+        doc: {
+          layers: [layer('l1'), layer('l2')],
+          features: [
+            feature('other', 'l2', 'Freehand'),
+            ...held.map((type, i) => feature(`f${i}`, 'l1', type)),
+          ],
+        },
+      });
+      expect([held, layerShape(fake.draw.features, 'l1')]).toEqual([held, legendShape(held)]);
+      // The look of the features is read for a mixed layer only
+      expect(fake.draw.features.summarize).toHaveBeenCalledTimes(held.length > 2 ? 1 : 0);
+      expect(fake.draw.features.list).not.toHaveBeenCalled();
+    }
   });
 });

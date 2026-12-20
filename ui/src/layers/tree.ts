@@ -15,7 +15,8 @@
 // them and none of its groups: its one child is a row that counts them (the kind `count`), which
 // is not selected, hidden, locked or dragged. Each row of the tree costs its drawing, and a layer
 // of many thousands of features would make the panel slow; such a feature is selected on the map.
-// A group is in a layer, so it never holds more than its layer.
+// A group is in a layer, so it never holds more than its layer. Whether a layer is such a one is
+// asked of core before its items are read, so it costs little.
 //
 // The datasets are rows at the root in their place in the stack: those of `aboveLayers` in front
 // of every layer, those of `layerOrder` where `layers.getOrder()` places them among the layers,
@@ -30,6 +31,7 @@ import Shapes from '@lucide/svelte/icons/shapes';
 import type { IconComponent, IconSource, TreeNode } from '@sakuzu/kata/svelte';
 import {
   type Dataset,
+  type DocumentChange,
   type Group as DrawGroup,
   type Feature,
   type FeatureStyleResolved,
@@ -38,6 +40,7 @@ import {
   type Selection,
   type SelectionType,
 } from '@sakuzu/maplibre-gl-draw';
+import type { InspectorSelection } from '../inspector/types.js';
 import { fillWord, type Messages } from '../messages.js';
 
 /** The kinds of the nodes that are selected, which are the types of the selection of core */
@@ -58,7 +61,7 @@ export type LayerTreeNode = TreeNode & {
   count?: number;
   /**
    * The IDs of the items of a layer, or of the features of a group, from the back, as core lists
-   * them (those the tree does not show included)
+   * them (those the tree does not show included); none for a layer that counts its features
    */
   order?: readonly string[];
 };
@@ -88,6 +91,7 @@ export interface TreeSource {
   };
   readonly features: {
     get(id: string): Feature | undefined;
+    count(filter: { layerId: string }): number;
     getAppliedStyle(id: string): FeatureStyleResolved | undefined;
   };
   /** What this client hides; a node it hides shows as hidden */
@@ -320,18 +324,11 @@ export function buildNodes(
     if (seen.has(layer.id)) continue;
     seen.add(layer.id);
     const children: LayerTreeNode[] = [];
-    // The features of the layer, counted from its items without reading them: those of a group
-    // are in the group, not among the items
-    const items = itemsOf(source, layer.id);
-    let total = 0;
-    if (options.features) {
-      for (const itemId of items) {
-        total += source.groups.get(itemId) ? source.groups.countFeatures(itemId) : 1;
-      }
-    }
+    const total = options.features ? source.features.count({ layerId: layer.id }) : 0;
     const many = total > limit;
     if (many) children.push(countNode(layer.id, total, m));
-    for (const itemId of many ? [] : [...items].reverse()) {
+    const items = many ? [] : itemsOf(source, layer.id);
+    for (const itemId of [...items].reverse()) {
       if (seen.has(itemId)) continue;
       const group = source.groups.get(itemId);
       if (group) {
@@ -399,9 +396,44 @@ export function indexNodes(
   return index;
 }
 
-/** The rows the tree shows as selected: what draw has selected, of any of the three types */
-export function selectedIds(selection: Selection): string[] {
-  return selection.type ? [...selection.ids.iterate()] : [];
+/**
+ * Whether a change of the document changes the rows of the tree, or ends an operation. A part of
+ * a bulk edit that only writes values of the features (their look, their place on the map) does
+ * neither: the tree is built once for all of these, at the last part, which always comes
+ */
+export function changesRows(change: DocumentChange): boolean {
+  const { created, deleted, moved } = change.features;
+  return (
+    !change.hasMoreParts ||
+    created.count() > 0 ||
+    deleted.count() > 0 ||
+    moved.count() > 0 ||
+    change.layers !== undefined ||
+    change.groups !== undefined
+  );
+}
+
+/**
+ * The rows the tree shows as selected: what draw has selected, of any of the three types, that
+ * the tree has a row for. They are in the order they were selected, or, when more are selected
+ * than the tree has rows, in the order of the rows, so that the rows are read and not the
+ * selection
+ */
+export function selectedIds(selection: Selection, rows: ReadonlyMap<string, unknown>): string[] {
+  const { ids } = selection;
+  if (ids.count() > rows.size) return [...rows.keys()].filter((id) => ids.has(id));
+  return [...ids.iterate()].filter((id) => rows.has(id));
+}
+
+/**
+ * The IDs of a new selection in the order to select them: those that were selected before in the
+ * order they had, then the ones added. The order says which area a difference keeps
+ */
+export function inSelectedOrder(before: Selection, ids: readonly string[]): string[] {
+  const added = new Set(ids);
+  const kept: string[] = [];
+  for (const id of before.ids.iterate()) if (added.delete(id)) kept.push(id);
+  return [...kept, ...added];
 }
 
 /**
@@ -438,17 +470,6 @@ export function canDropInto(node: TreeNode, parent: TreeNode | null): boolean {
 /**
  * Whether the selected features can make a new group: two or more, all in one layer
  */
-export function canGroup(
-  selection: Selection,
-  getFeature: (id: string) => Feature | undefined,
-): boolean {
-  if (selection.type !== 'feature' || selection.ids.count() < 2) return false;
-  let layerId: string | undefined;
-  for (const id of selection.ids.iterate()) {
-    const feature = getFeature(id);
-    if (!feature) return false;
-    if (layerId === undefined) layerId = feature.layerId;
-    else if (feature.layerId !== layerId) return false;
-  }
-  return true;
+export function canGroup(selected: InspectorSelection | null): boolean {
+  return !!selected && selected.summary.count >= 2 && selected.summary.layerIds.length === 1;
 }

@@ -406,7 +406,10 @@ export type LayerPanelDraw = Pick<Draw, 'on' | 'off'> & {
     Draw['groups'],
     'get' | 'countFeatures' | 'listFeatureIds' | 'update' | 'move'
   >;
-  readonly features: Pick<Draw['features'], 'get' | 'update' | 'move' | 'getAppliedStyle'>;
+  readonly features: Pick<
+    Draw['features'],
+    'get' | 'count' | 'update' | 'move' | 'getAppliedStyle'
+  >;
   readonly selection: Pick<Draw['selection'], 'get' | 'set' | 'clear' | 'group'>;
   readonly hidden: Pick<Draw['hidden'], 'has' | 'remove'>;
   readonly datasets: Pick<Draw['datasets'], 'get' | 'list' | 'move'>;
@@ -415,6 +418,6 @@ export type LayerPanelDraw = Pick<Draw, 'on' | 'off'> & {
 /** The members of a draw instance that the legend uses */
 export type LegendDraw = Pick<Draw, 'on' | 'off'> & {
   readonly layers: Pick<Draw['layers'], 'get' | 'getOrder'>;
-  readonly features: Pick<Draw['features'], 'list'>;
+  readonly features: Pick<Draw['features'], 'count' | 'iterate' | 'summarize'>;
   readonly datasets: Pick<Draw['datasets'], 'get' | 'list'>;
 };

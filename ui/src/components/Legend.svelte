@@ -6,7 +6,7 @@
   import { List, ListItem, SectionHeader, Stack, State, Swatch, Text } from '@sakuzu/kata/svelte';
   import { legendBlocks } from '../layers/legend.js';
   import type { Messages } from '../messages.js';
-  import { type Box, follow } from '../store.js';
+  import { type Box, endsOperation, follow } from '../store.js';
   import type { LegendDraw } from '../types.js';
 
   // Legend: for each layer and each dataset with a style rule, in the order of the stack from the
@@ -14,7 +14,8 @@
   // label. It only reads: the rules are changed with draw.layers.update and a dataset's
   // setStyleRule. It is built again on document.changed (a rule of a layer, the stacking order),
   // dataset.added, dataset.removed and dataset.reordered, and on the `changed` of a dataset with
-  // the reason `style` (its rule) or `rows` (the shape of its swatches follows its rows).
+  // the reason `style` (its rule) or `rows` (the shape of its swatches follows its rows). A bulk
+  // edit is followed once, when it ends.
   let {
     draw,
     messages,
@@ -29,6 +30,7 @@
       draw,
       ['document.changed', 'dataset.added', 'dataset.removed', 'dataset.reordered'],
       () => legendBlocks(draw, messages.get()),
+      endsOperation,
     ),
   );
   // A dataset tells of a change of its rule and of its rows on itself

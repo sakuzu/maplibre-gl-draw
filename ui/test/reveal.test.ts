@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { reveal, screenBox, visibleRegion } from '../src/reveal.js';
+import { reveal, screenBox, selectionBox, visibleRegion } from '../src/reveal.js';
+import { fakeDraw, feature, layer } from './fake-draw.js';
 
 // Revealing the selection: how far the map pans so that the selection shows in the part of the
 // map the interface leaves visible, and what that part is.
@@ -138,5 +139,47 @@ describe('the box of the selection', () => {
 
   it('is null for none', () => {
     expect(screenBox([], project)).toBeNull();
+  });
+
+  describe('of features selected', () => {
+    /** `count` lines along the diagonal, which is upright on a map turned by 45 degrees */
+    const selected = (count: number) => {
+      const ids = Array.from({ length: count }, (_, i) => `f${i}`);
+      const line = {
+        type: 'LineString' as const,
+        coordinates: [
+          [0, 0],
+          [2, 2],
+        ],
+      };
+      return fakeDraw({
+        ids,
+        doc: {
+          layers: [layer('l1', ids)],
+          features: ids.map((id) => feature(id, 'l1', 'LineString', { geometry: line })),
+        },
+      });
+    };
+    const turned = ([lng, lat]: [number, number]) => ({ x: lng - lat, y: lng + lat });
+
+    it('holds every position of up to a thousand', () => {
+      const fake = selected(1000);
+      expect(selectionBox(fake.draw, turned)).toEqual(box(0, 0, 0, 4));
+      expect(fake.draw.selection.getBBox).not.toHaveBeenCalled();
+    });
+
+    it('holds the corners of the extent of more, without making them', () => {
+      const fake = selected(1001);
+      expect(selectionBox(fake.draw, turned)).toEqual(box(-2, 0, 2, 4));
+      expect(fake.draw.features.get).not.toHaveBeenCalled();
+    });
+
+    it('is null while no feature is selected', () => {
+      const fake = selected(2);
+      fake.setSelection('layer', ['l1']);
+      expect(selectionBox(fake.draw, turned)).toBeNull();
+      fake.select([]);
+      expect(selectionBox(fake.draw, turned)).toBeNull();
+    });
   });
 });

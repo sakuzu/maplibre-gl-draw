@@ -6,6 +6,7 @@
   import { Button, Icon, Panel, Tabs, Toolbar } from '@sakuzu/kata/svelte';
   import type { BasemapControl } from '../basemaps.js';
   import type { Messages } from '../messages.js';
+  import type { SelectedFeatures } from '../selection-summary.js';
   import type { Box } from '../store.js';
   import type { LayerPanelDraw, LeftSettings, LegendDraw } from '../types.js';
   import LayerPanel from './LayerPanel.svelte';
@@ -18,6 +19,7 @@
     draw,
     messages,
     settings,
+    selectedFeatures,
     basemaps = null,
     basemapOpen = false,
     onopenbasemap,
@@ -26,6 +28,8 @@
     draw: LayerPanelDraw & LegendDraw;
     messages: Box<Messages>;
     settings: LeftSettings;
+    /** The features selected, with their summary */
+    selectedFeatures: SelectedFeatures;
     /** The basemaps of the basemap row of the layer panel */
     basemaps?: BasemapControl | null;
     /** Whether the basemaps to choose from are open */
@@ -70,7 +74,15 @@
 
 <Panel label={tabs.length === 1 ? tabs[0].label : both} head={titled ? head : undefined}>
   {#if current === 'layers' && settings.layers}
-    <LayerPanel {draw} {messages} {...settings.layers} {basemaps} {basemapOpen} {onopenbasemap} />
+    <LayerPanel
+      {draw}
+      {messages}
+      {selectedFeatures}
+      {...settings.layers}
+      {basemaps}
+      {basemapOpen}
+      {onopenbasemap}
+    />
   {:else if current === 'legend'}
     <Legend {draw} {messages} />
   {/if}
