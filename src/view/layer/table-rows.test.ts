@@ -362,9 +362,10 @@ describe('the programs of the drawing by kind', () => {
   /**
    * The SHA-256 of the sources of the programs of the renderers of the points, the lines and the
    * polygons compiled for a frame (each source hashed, the hashes sorted and joined by commas),
-   * as they were before the layers were drawn from their rows
+   * as they were before the layers were drawn from their rows, but for the program of the lines,
+   * which has since put the points before and after each one on their own elevations
    */
-  const SOURCES_BEFORE = 'c9b999d0d642e7595ca27122074ae93749a70c940add6e9dba7d5cec2966b81c';
+  const SOURCES_BEFORE = '23a3aeb92c842b35fe9653b8173f2a3dd16c4eaca7fd99a43ace046fdfd68b04';
 
   it('are compiled from the same sources as before, to the letter', () => {
     const counting = createCountingGL().gl as unknown as Record<string, unknown>;
