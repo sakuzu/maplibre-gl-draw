@@ -30,6 +30,7 @@ import {
   createDrawingMapStub,
   gridPoints,
 } from '../../test-utils.js';
+import type { GpuMemorySnapshot } from '../gpu-ledger.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
 import { TerrainContext } from '../terrain/context.js';
 import {
@@ -47,6 +48,12 @@ import { computeBoundingBox, computeCombinedBoundingBox } from './selection-ui/b
 import { SelectionUIRenderer } from './selection-ui/renderer.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
+
+/** The objects a ledger holds by kind, apart from the programs (those built ahead of a drag stay) */
+const besidesPrograms = (held: GpuMemorySnapshot) => ({
+  ...held.objectsByKind,
+  program: undefined,
+});
 
 const instances: Instance[] = [];
 
@@ -497,7 +504,9 @@ describe('the frames of the rows on the GPU', () => {
     expect(ui.groups).not.toHaveBeenCalled();
     expect(ui.many).not.toHaveBeenCalled();
     expect(renderer.heldObjects).toBe(0);
-    expect(ledger.snapshot().objects).toBe(held.objects);
+    // The program started for a drag of the selection stays for the next one; nothing else does
+    expect(ledger.snapshot().objects).toBe(held.objects + 1);
+    expect(besidesPrograms(ledger.snapshot())).toEqual(besidesPrograms(held));
     // The buffers of the frames drawn on the CPU keep their size; those of the rows went
     expect(ledger.snapshot().byPart.frames).toBeUndefined();
     expect(ledger.snapshot().byPart.rows).toBe(held.byPart.rows);
@@ -617,10 +626,14 @@ describe('what the frames of the rows hold on the GPU', () => {
       const ledger = tracked.engine.customLayer.getGpuLedger();
       const made = [...tracked.live.keys()].filter((object) => !before.has(object));
       expect(made.length).toBeGreaterThan(0);
+      const started: object[] = [];
       for (const object of made) {
         expect(ledger.holds(object)).toBe(true);
-        expect(ledger.partOf(object)).toBe('frames');
+        // The program started for a drag of the selection is of the part that draws with it
+        if (ledger.partOf(object) === 'motionExtents') started.push(object);
+        else expect(ledger.partOf(object)).toBe('frames');
       }
+      expect(started.map((object) => tracked.live.get(object))).toEqual(['Program']);
       const madeBytes = made.reduce((sum, object) => sum + (tracked.bytes.get(object) ?? 0), 0);
       expect(madeBytes).toBeGreaterThan(0);
       expect(ledger.audit()).toBe(true);

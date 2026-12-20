@@ -48,6 +48,7 @@ import {
   RowStateUniforms,
 } from '../renderers/row-state.js';
 import { createProgram } from '../shaders/helpers.js';
+import { ProgramAhead } from '../shaders/program-ahead.js';
 import { type BuiltInstances, FLOATS_PER_ROW } from '../ui/bulk-frames-instances.js';
 import { FRAME_MOTION_ROW_GLSL, FrameMotion } from '../ui/bulk-frames-motion.js';
 import { EXTENT_FRAMES_TEXTURE_UNIT } from './extent-frames.js';
@@ -286,6 +287,7 @@ export class ExtentGather {
   private broken = false;
   /** What the last run read (null before one, and once the target is released) */
   private last: readonly unknown[] | null = null;
+  readonly ahead: ProgramAhead;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -293,6 +295,7 @@ export class ExtentGather {
     private readonly extents: GatherExtents,
   ) {
     this.target = new AggregateTarget(gl, ledger);
+    this.ahead = new ProgramAhead(gl, ledger, MOTION_EXTENTS_PART);
   }
 
   /** The target of the aggregates as the last run wrote it (null: none held) */
@@ -397,6 +400,15 @@ export class ExtentGather {
     });
   }
 
+  /** Starts to build the program before it is drawn with (false when there is nothing to start) */
+  startAhead(): boolean {
+    if (this.program || this.broken) return false;
+    return this.ahead.start('', () => ({
+      vertex: EXTENT_GATHER_VERTEX_SOURCE,
+      fragment: EXTENT_GATHER_FRAGMENT_SOURCE,
+    }));
+  }
+
   /** Builds the program and the vertex array once (false when they cannot be built) */
   ensure(): boolean {
     if (this.program) return true;
@@ -404,7 +416,9 @@ export class ExtentGather {
     const gl = this.gl;
     let program: WebGLProgram;
     try {
-      program = createProgram(gl, EXTENT_GATHER_VERTEX_SOURCE, EXTENT_GATHER_FRAGMENT_SOURCE);
+      program =
+        this.ahead.take(EXTENT_GATHER_VERTEX_SOURCE, EXTENT_GATHER_FRAGMENT_SOURCE) ??
+        createProgram(gl, EXTENT_GATHER_VERTEX_SOURCE, EXTENT_GATHER_FRAGMENT_SOURCE);
     } catch (error) {
       this.broken = true;
       console.warn('The gathering pass of the extents did not build:', error);
@@ -445,6 +459,7 @@ export class ExtentGather {
   dispose(): void {
     this.release();
     const { gl, ledger } = this;
+    this.ahead.drop();
     if (this.vao) {
       ledger.release(this.vao);
       gl.deleteVertexArray(this.vao);

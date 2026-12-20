@@ -21,6 +21,7 @@ import type { FeatureCompanionRegistry } from '../feature-companion.js';
 import { type HighlightSets, highlightBoxStyle, highlightFrameStyle } from '../highlight-sets.js';
 import type { SidesBox } from '../motion-extents/aggregate-box.js';
 import type { FrameExtentSource } from '../motion-extents/extent-frames.js';
+import { startMotionProgram } from '../motion-extents/motion-programs.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import type { TerrainContext } from '../terrain/context.js';
@@ -536,6 +537,19 @@ export function renderForeground(deps: FrameRenderDeps, f: FrameState): void {
   // and no set drawn on the GPU
   if (many || sets?.gpu) r.bulkFramesRenderer.endFrame();
   else r.bulkFramesRenderer.releaseAll();
+
+  // What a drag of the selection draws with is built before it starts, and not during a drag nor
+  // while a sketch moves rows selected or framed in a color: a program the motion needs is built
+  // as it is first drawn with, and the others wait
+  if (
+    !selectionLocked &&
+    deps.rowExtents &&
+    !store.getDragState() &&
+    !deps.aggregates?.gather.held &&
+    startMotionProgram(gl, deps.rowExtents, r, f.shaderData)
+  ) {
+    map?.triggerRepaint();
+  }
 
   restoreSegmentGlState(gl, f);
 

@@ -1220,6 +1220,31 @@ made when a sketch moves rows a frame may be drawn around, and released when
 none does. They are recorded in the GPU ledger as `motionExtents` and
 `motionAggregates`.
 
+#### The programs, built before the drag
+
+The programs of the edge pass and of the gathering pass, of the frames of the
+rows, and of the box and the handles read from the extents draw only while
+something moves. Built in the first frame of a drag, they would stop it for
+about a second where the browser has none of them in its cache. So
+`startMotionProgram` (`motion-extents/motion-programs.ts`) builds them while a
+selection that can be dragged is at rest, one step at the end of a frame, and
+asks for the next frame until none is left:
+
+- It gives the shaders of one program to GL and asks nothing of them, as
+  asking for the state of a shader or of a program is what waits
+  (`ProgramAhead`, `view/shaders/program-ahead.ts`)
+- The GPU makes the rest of a program in its first draw. Once the browser
+  tells that the program is built (`KHR_parallel_shader_compile`), it is drawn
+  with once, with every uniform at 0, so that nothing is marked. Without the
+  extension this is left for the first frame of the drag
+
+The first draw takes the program started in place of building another, so a
+drag that starts before they are ready waits only for what is left. A program
+started for another projection variant is deleted. During a drag, and
+while a sketch moves rows selected or framed in a color, nothing is started or
+drawn with ahead. The program of the
+compacting pass is small, and is built when it is first needed.
+
 #### What the CPU reads
 
 The hits of the handles, the box a drag and the arrow keys start from, and

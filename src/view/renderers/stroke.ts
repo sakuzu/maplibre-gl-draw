@@ -36,6 +36,7 @@ import {
   getProjectionTransitionUniform,
   OFFSET_MODE_GLSL,
 } from '../shaders/helpers.js';
+import { ProgramAhead } from '../shaders/program-ahead.js';
 import { ProjectionUniformManager } from '../shaders/projection.js';
 import { anchorElevationMeters } from '../terrain/anchor.js';
 import { TerrainContext } from '../terrain/context.js';
@@ -236,6 +237,12 @@ export class StrokeRenderer {
   private boxProgram: BoxProgram | null = null;
   /** Whether that form did not build for the variant (it is not tried again) */
   private boxBroken = false;
+  /**
+   * That form, started before it is first drawn with
+   *
+   * @internal
+   */
+  readonly ahead: ProgramAhead;
   private shaderData: ShaderData | null = null;
 
   // Holds the uniforms for offset mode
@@ -260,6 +267,7 @@ export class StrokeRenderer {
     this.pixelRatio = pixelRatio;
     this.terrain = terrain;
     this.ledger = ledger;
+    this.ahead = new ProgramAhead(gl, ledger, STROKES_PART);
     this.vertexBuffer = gl.createBuffer();
     ledger.record(this.vertexBuffer, STROKES_PART, 'buffer');
     this.vao = gl.createVertexArray();
@@ -307,6 +315,18 @@ export class StrokeRenderer {
   }
 
   /**
+   * Starts to build the form of the program that draws the box of an aggregate, before it is
+   * drawn with (false when there is nothing to start)
+   *
+   * @internal
+   */
+  startBoxShader(): boolean {
+    const { shaderData } = this;
+    if (!shaderData || this.boxProgram || this.boxBroken) return false;
+    return this.ahead.start(shaderData.variantName, () => this.sourcesOf(shaderData, true));
+  }
+
+  /**
    * Make sure the form of the program that draws the box of an aggregate exists
    *
    * @returns Whether the box can be drawn with it
@@ -334,6 +354,7 @@ export class StrokeRenderer {
 
   /** Delete both forms of the program */
   private releasePrograms(): void {
+    this.ahead.drop();
     for (const form of [this.program, this.boxProgram]) {
       if (!form) continue;
       this.ledger.release(form.program);
@@ -352,7 +373,7 @@ export class StrokeRenderer {
   }
 
   /**
-   * Create the shader program (offset mode)
+   * The sources of the shader program (offset mode)
    *
    * The same HHAA scheme as SDFLineRenderer:
    * 1. Project the current, previous and next vertices into clip space
@@ -364,10 +385,10 @@ export class StrokeRenderer {
    * @param box Whether the path is the box of an aggregate: its points are read from the target of
    *   the aggregates in place of the attributes
    */
-  private createShaderProgram(
+  private sourcesOf(
     { vertexShaderPrelude: prelude, define }: ShaderData,
-    box = false,
-  ): StrokeProgram {
+    box: boolean,
+  ): { vertex: string; fragment: string } {
     const projTransitionUniform = getProjectionTransitionUniform(prelude);
     const vertexSource = `#version 300 es
 ${prelude}
@@ -542,8 +563,17 @@ void main() {
     fragColor = u_color * coverage;
 }`;
 
+    return { vertex: vertexSource, fragment: fragmentSource };
+  }
+
+  /**
+   * Create the shader program from its sources (`sourcesOf`)
+   */
+  private createShaderProgram(shaderData: ShaderData, box = false): StrokeProgram {
     const gl = this.gl;
-    const program = createProgram(gl, vertexSource, fragmentSource);
+    const { vertex, fragment } = this.sourcesOf(shaderData, box);
+    const started = box ? this.ahead.take(vertex, fragment) : null;
+    const program = started ?? createProgram(gl, vertex, fragment);
     this.ledger.record(program, STROKES_PART, 'program');
     const projection = new ProjectionUniformManager(gl, { surface: true });
     projection.useTerrainState(this.terrain).getLocations(program);

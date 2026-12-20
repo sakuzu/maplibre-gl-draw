@@ -22,6 +22,7 @@
  */
 
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { ProgramAhead } from '../shaders/program-ahead.js';
 import { EXTENT_AFTER_GLSL, EXTENT_MAP_GLSL, EXTENT_READ_GLSL } from './extent-glsl.js';
 
 /**
@@ -50,6 +51,10 @@ export interface FrameExtentSource {
    * (on the copy of the center of the camera, for a box wider than 180 degrees)
    */
   noteMovedSpan(span: readonly [number, number] | null): void;
+  /** Starts the next program of its passes not built nor started (false when there is none) */
+  startAhead(): boolean;
+  /** Those started and not drawn with yet */
+  readonly ahead: { readonly edge: ProgramAhead; readonly gather: ProgramAhead };
 }
 
 /**

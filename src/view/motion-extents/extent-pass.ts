@@ -86,6 +86,7 @@ import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { UNIT_COORDS, UNIT_ROW_STYLES, UNIT_STYLES } from '../renderers/rows/rows-uniforms.js';
 import { texelPlaceGlsl, widthShift } from '../renderers/rows/rows-writes.js';
 import { createProgram } from '../shaders/helpers.js';
+import { ProgramAhead } from '../shaders/program-ahead.js';
 import { ExtentGather } from './extent-gather.js';
 import { EXTENT_MAP_GLSL } from './extent-glsl.js';
 import type { ExtentMotions } from './extent-motions.js';
@@ -288,11 +289,23 @@ export class RowExtentPass {
   private locations: PassLocations | null = null;
   /** Whether the program did not build (it is not tried again) */
   private broken = false;
+  readonly ahead: ProgramAhead;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
     private readonly ledger: GpuLedger,
-  ) {}
+  ) {
+    this.ahead = new ProgramAhead(gl, ledger, MOTION_EXTENTS_PART);
+  }
+
+  /** Starts to build the program before it is drawn with (false when there is nothing to start) */
+  startAhead(): boolean {
+    if (this.program || this.broken) return false;
+    return this.ahead.start('', () => ({
+      vertex: EXTENT_PASS_VERTEX_SOURCE,
+      fragment: EXTENT_PASS_FRAGMENT_SOURCE,
+    }));
+  }
 
   /** Builds the program and the vertex array once (false when they cannot be built) */
   ensure(): boolean {
@@ -301,7 +314,9 @@ export class RowExtentPass {
     const gl = this.gl;
     let program: WebGLProgram;
     try {
-      program = createProgram(gl, EXTENT_PASS_VERTEX_SOURCE, EXTENT_PASS_FRAGMENT_SOURCE);
+      program =
+        this.ahead.take(EXTENT_PASS_VERTEX_SOURCE, EXTENT_PASS_FRAGMENT_SOURCE) ??
+        createProgram(gl, EXTENT_PASS_VERTEX_SOURCE, EXTENT_PASS_FRAGMENT_SOURCE);
     } catch (error) {
       this.broken = true;
       console.warn('The edge pass of the extents did not build:', error);
@@ -425,6 +440,7 @@ export class RowExtentPass {
   /** Deletes the program and the vertex array */
   dispose(): void {
     const { gl, ledger } = this;
+    this.ahead.drop();
     if (this.vao) {
       ledger.release(this.vao);
       gl.deleteVertexArray(this.vao);
@@ -594,6 +610,19 @@ export class RowExtents {
     this.targets = new RowExtentTargets(gl, ledger);
     this.pass = new RowExtentPass(gl, ledger);
     this.gather = new ExtentGather(gl, ledger, this);
+  }
+
+  /**
+   * Starts to build the program of the edge pass or, with it started, that of the gathering pass
+   * (false when there is nothing to start)
+   */
+  startAhead(): boolean {
+    return this.pass.startAhead() || this.gather.startAhead();
+  }
+
+  /** The programs of the edge pass and of the gathering pass started and not drawn with yet */
+  get ahead(): { readonly edge: ProgramAhead; readonly gather: ProgramAhead } {
+    return { edge: this.pass.ahead, gather: this.gather.ahead };
   }
 
   /**

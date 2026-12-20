@@ -401,6 +401,8 @@ describe('the frames of a few features moved', () => {
     const ids = create(instance, gridPoints(300));
     instance.draw.selection.set('feature', ids.slice(0, 50));
     settle(instance);
+    // One of the five programs of a drag is started in each frame at rest
+    for (let i = 0; i < 5; i++) instance.map.render();
     const ledger = instance.engine.customLayer.getGpuLedger();
     const drag = () => {
       for (const x of [0.1, 0.2]) {

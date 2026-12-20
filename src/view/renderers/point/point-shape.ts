@@ -34,6 +34,7 @@ import {
   getProjectionTransitionUniform,
   OFFSET_MODE_GLSL,
 } from '../../shaders/helpers.js';
+import { ProgramAhead } from '../../shaders/program-ahead.js';
 import { ProjectionUniformManager } from '../../shaders/projection.js';
 import { anchorElevationMeters } from '../../terrain/anchor.js';
 import { TerrainContext } from '../../terrain/context.js';
@@ -265,6 +266,12 @@ export class PointShapeRenderer {
   private handleProgram: HandleProgram | null = null;
   /** Whether that form did not build for the variant (it is not tried again) */
   private handleBroken = false;
+  /**
+   * That form, started before it is first drawn with
+   *
+   * @internal
+   */
+  readonly ahead: ProgramAhead;
   private shaderData: ShaderData | null = null;
   private variantName = '';
   private bufferCache: BufferCache;
@@ -293,6 +300,7 @@ export class PointShapeRenderer {
     this.pixelRatio = pixelRatio;
     this.terrain = terrain;
     this.ledger = ledger;
+    this.ahead = new ProgramAhead(gl, ledger, POINT_SHAPES_PART);
     this.bufferCache = new BufferCache(gl, { ledger, part: POINT_SHAPES_PART });
   }
 
@@ -305,6 +313,18 @@ export class PointShapeRenderer {
     this.program = this.createShaderProgram(shaderData);
     this.variantName = shaderData.variantName;
     this.shaderData = shaderData;
+  }
+
+  /**
+   * Starts to build the form of the program that draws the handles of the box of an aggregate,
+   * before it is drawn with (false when there is nothing to start)
+   *
+   * @internal
+   */
+  startHandleShader(): boolean {
+    const { shaderData } = this;
+    if (!shaderData || this.handleProgram || this.handleBroken) return false;
+    return this.ahead.start(shaderData.variantName, () => this.sourcesOf(shaderData, true));
   }
 
   /**
@@ -335,6 +355,7 @@ export class PointShapeRenderer {
 
   /** Deletes both forms of the program */
   private releasePrograms(): void {
+    this.ahead.drop();
     for (const form of [this.program, this.handleProgram]) {
       if (!form) continue;
       this.ledger.release(form.program);
@@ -353,15 +374,15 @@ export class PointShapeRenderer {
   }
 
   /**
-   * Creates the shader program (offset mode)
+   * The sources of the shader program (offset mode)
    *
    * @param handle Whether the point is a handle of the box of an aggregate: its position is read
    *   from the target of the aggregates in place of the uniform
    */
-  private createShaderProgram(
+  private sourcesOf(
     { vertexShaderPrelude: prelude, define }: ShaderData,
-    handle = false,
-  ): ShapeProgram {
+    handle: boolean,
+  ): { vertex: string; fragment: string } {
     const projTransitionUniform = getProjectionTransitionUniform(prelude);
     // Vertex shader:
     // - a_offset: the normalized offset (a vertex of the shape)
@@ -401,8 +422,17 @@ void main() {
     fragColor = u_color;
 }`;
 
+    return { vertex: vertexSource, fragment: fragmentSource };
+  }
+
+  /**
+   * Creates the shader program from its sources (`sourcesOf`)
+   */
+  private createShaderProgram(shaderData: ShaderData, handle = false): ShapeProgram {
     const gl = this.gl;
-    const program = createProgram(gl, vertexSource, fragmentSource);
+    const { vertex, fragment } = this.sourcesOf(shaderData, handle);
+    const started = handle ? this.ahead.take(vertex, fragment) : null;
+    const program = started ?? createProgram(gl, vertex, fragment);
     this.ledger.record(program, POINT_SHAPES_PART, 'program');
     const projection = new ProjectionUniformManager(gl).useTerrainState(this.terrain);
     projection.getLocations(program);

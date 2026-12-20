@@ -8,7 +8,8 @@
  * program: no GL object is made for a set, so the sets hold at most what a selection of every
  * feature of the row groups they are drawn in holds (32 bytes a row of those groups), however many
  * sets there are, and only for the groups that hold a feature of a set. Everything goes when no set
- * and no selection of many features is drawn, when the GPU side goes and when the instance goes.
+ * and no selection of many features is drawn (but the programs built ahead of a drag of the
+ * selection, which stay for the next one), when the GPU side goes and when the instance goes.
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
@@ -19,6 +20,7 @@ import { createHighlights } from '../../api/impl/highlights.js';
 import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import { createCountingGL, createDrawingMapStub, gridPoints } from '../../test-utils.js';
+import type { GpuMemorySnapshot } from '../gpu-ledger.js';
 import { HIGHLIGHT_CAPACITY } from '../highlight-sets.js';
 import { BulkFramesRenderer } from './bulk-frames.js';
 
@@ -73,6 +75,12 @@ function trackedInstance() {
 }
 
 type Tracked = ReturnType<typeof trackedInstance>;
+
+/** The objects a ledger holds by kind, apart from the programs (those built ahead of a drag stay) */
+const besidesPrograms = (held: GpuMemorySnapshot) => ({
+  ...held.objectsByKind,
+  program: undefined,
+});
 
 const instances: Tracked[] = [];
 
@@ -151,7 +159,9 @@ describe('the frames of the sets on the GPU', () => {
     instance.draw.selection.clear();
     instance.map.render();
     expect(ledger.snapshot().byPart.frames).toBeUndefined();
-    expect(ledger.snapshot().objects).toBe(held.objects);
+    // Two frames drew the selection, and each started a program for a drag of it
+    expect(ledger.snapshot().objects).toBe(held.objects + 2);
+    expect(besidesPrograms(ledger.snapshot())).toEqual(besidesPrograms(held));
     expect(ledger.audit()).toBe(true);
   });
 

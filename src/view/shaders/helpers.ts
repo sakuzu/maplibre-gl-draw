@@ -53,6 +53,36 @@ export function withSamplerPrecision(source: string): string {
 }
 
 /**
+ * Gives the shaders of a program to GL to compile and link, without waiting for it: asking for the
+ * state of a shader or of a program is what waits (`ProgramAhead.take` asks).
+ * The shaders are given what `createProgram` gives them
+ *
+ * @internal
+ */
+export function startProgram(
+  gl: WebGL2RenderingContext,
+  vertexSource: string,
+  fragmentSource: string,
+): WebGLProgram {
+  const program = gl.createProgram()!;
+  const shaders = [
+    [gl.VERTEX_SHADER, vertexSource],
+    [gl.FRAGMENT_SHADER, fragmentSource],
+  ] as const;
+  const made = shaders.map(([type, source]) => {
+    const shader = gl.createShader(type)!;
+    gl.shaderSource(shader, withSamplerPrecision(source));
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    return shader;
+  });
+  gl.linkProgram(program);
+  // They go with the program they are attached to
+  for (const shader of made) gl.deleteShader(shader);
+  return program;
+}
+
+/**
  * Compiles and links a WebGL2 program from a vertex and a fragment shader source.
  *
  * Every program of the engine is compiled here, so the rules that apply to all of them live

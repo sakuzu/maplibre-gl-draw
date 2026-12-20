@@ -68,7 +68,6 @@ import { getDashPattern, pixelsToDegreesLng, RENDERING_DEFAULTS } from '../../sh
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
 import type { RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.js';
-import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import { GpuLedger } from '../gpu-ledger.js';
 import { releaseAttributes } from '../layer/gl-state.js';
 import type { DrawnRowGroup } from '../layer/table-retained.js';
@@ -98,6 +97,7 @@ import {
   type OffsetUniforms,
   type ShaderData,
 } from '../shaders/helpers.js';
+import { ProgramAhead } from '../shaders/program-ahead.js';
 import { ProjectionUniformManager } from '../shaders/projection.js';
 import type { TerrainContext } from '../terrain/context.js';
 import {
@@ -118,6 +118,7 @@ import {
   framesFresh,
   waitedRows,
 } from './bulk-frames-motion.js';
+import { segmentLengthOf, segmentsOfGroup } from './bulk-frames-segments.js';
 import { SelectedRows } from './bulk-selection.js';
 import { SET_COLORS_GLSL, type SetColors, SetColorsTexture } from './set-colors.js';
 
@@ -131,17 +132,10 @@ export {
   framedByFeature,
   type PointHalf,
 } from './bulk-frames-instances.js';
+export { MAX_SEGMENTS, segmentLengthOf, segmentsOfGroup } from './bulk-frames-segments.js';
 
 /** The vertices of a side of a frame (two triangles) */
 const VERTICES_PER_SIDE = 6;
-
-/**
- * The most segments a side of a frame is cut into on the terrain and on the globe
- *
- * Every instance of a group draws the vertices of as many segments a side as the largest box of
- * the group needs, up to this many; a longer side is drawn in this many segments.
- */
-export const MAX_SEGMENTS = 64;
 
 /**
  * The view the frames of a copy of the world are drawn in
@@ -223,6 +217,8 @@ export class BulkFramesRenderer {
   private program: WebGLProgram | null = null;
   private variantName = '';
   private failed = '';
+  /** The program started before it is drawn with */
+  readonly ahead: ProgramAhead;
   private projection: ProjectionUniformManager;
   private rowState: RowStateUniforms | null = null;
   private ghosts: TerrainOcclusionUniforms | null = null;
@@ -264,11 +260,15 @@ export class BulkFramesRenderer {
     this.gl = gl;
     this.ledger = ledger ?? new GpuLedger();
     this.pixelRatio = pixelRatio;
+    this.ahead = new ProgramAhead(gl, this.ledger, FRAMES_PART);
     this.projection = new ProjectionUniformManager(gl);
     this.palette = new SetColorsTexture(gl, this.ledger, FRAMES_PART);
   }
 
-  /** The GL objects it holds (the buffers, the vertex arrays, the program and the colors) */
+  /**
+   * The GL objects it holds (the buffers, the vertex arrays, the program and the colors), but for
+   * the program started ahead
+   */
   get heldObjects(): number {
     let objects = (this.program ? 1 : 0) + (this.palette.held ? 1 : 0) + (this.listed ? 1 : 0);
     for (const frames of this.frames.values()) {
@@ -441,7 +441,8 @@ export class BulkFramesRenderer {
 
   /**
    * Releases every GL object it holds (a frame with no selection of many features), but for the
-   * program and the vertex array of the frames of a few features once those were drawn
+   * program and the vertex array of the frames of a few features once those were drawn, and the
+   * program started ahead of a drag (`ahead`)
    */
   releaseAll(): void {
     for (const frames of this.frames.values()) this.release(frames);
@@ -471,6 +472,7 @@ export class BulkFramesRenderer {
   dispose(): void {
     this.releaseAll();
     this.releaseProgram();
+    this.ahead.drop();
     if (this.listed) {
       this.ledger.release(this.listed);
       this.gl.deleteVertexArray(this.listed);
@@ -524,6 +526,18 @@ export class BulkFramesRenderer {
   }
 
   /**
+   * Starts to build the program of a projection variant before it is drawn with (false when there
+   * is nothing to start)
+   */
+  startAhead(shaderData: ShaderData): boolean {
+    const { variantName } = shaderData;
+    if ((this.program && this.variantName === variantName) || this.failed === variantName) {
+      return false;
+    }
+    return this.ahead.start(variantName, () => bulkFramesSources(shaderData));
+  }
+
+  /**
    * Makes the program of a projection variant, once
    *
    * @returns Whether the frames can be drawn with it
@@ -539,11 +553,8 @@ export class BulkFramesRenderer {
     }
     let program: WebGLProgram;
     try {
-      program = createProgram(
-        gl,
-        buildBulkFramesVertexSource(shaderData.vertexShaderPrelude, shaderData.define),
-        BULK_FRAMES_FRAGMENT_SOURCE,
-      );
+      const { vertex, fragment } = bulkFramesSources(shaderData);
+      program = this.ahead.take(vertex, fragment) ?? createProgram(gl, vertex, fragment);
     } catch (error) {
       this.failed = shaderData.variantName;
       console.warn('The frames of a selection of many features cannot be drawn:', error);
@@ -682,42 +693,6 @@ export function patchedFrames(
     valueWrites: values ? key.values : null,
     longest: patched.longest,
   };
-}
-
-/**
- * The longest segment of a side of a frame in a view, in Mercator units (0 on a flat map: a side is
- * one segment): no longer than a cell of the step of the surface (the terrain, the cells of the
- * globe), and on the globe short enough for the chord of a segment to keep within a pixel of the
- * sphere (the sagitta `R (1 - cos(a / 2))` of an arc `a` on a sphere of `R` px)
- *
- * @internal
- */
-export function segmentLengthOf(view: Pick<BulkFramesView, 'terrain' | 'projectionData' | 'zoom'>) {
-  let length = Number.POSITIVE_INFINITY;
-  const step = getSurfaceTessellationStep(view.terrain, 'line');
-  if (step && step.grid > 0) length = step.grid;
-  if ((view.projectionData.projectionTransition ?? 0) > 0) {
-    const radius = (512 * 2 ** view.zoom) / (2 * Math.PI);
-    const arc = 2 * Math.acos(Math.max(-1, 1 - 1 / radius));
-    length = Math.min(length, arc / (2 * Math.PI));
-  }
-  return Number.isFinite(length) ? length : 0;
-}
-
-/**
- * The segments a side of the frames of a group is cut into: as many as its largest box needs for
- * the segments of the view (with the margin), from 1 to {@link MAX_SEGMENTS}
- *
- * @internal
- */
-export function segmentsOfGroup(
-  longest: number,
-  segmentLength: number,
-  view: Pick<BulkFramesView, 'config' | 'zoom'>,
-): number {
-  if (!(segmentLength > 0) || !(longest > 0)) return 1;
-  const margin = (2 * view.config.boundingBox.margin) / (512 * 2 ** view.zoom);
-  return Math.max(1, Math.min(MAX_SEGMENTS, Math.ceil((longest + margin) / segmentLength)));
 }
 
 /**
@@ -997,6 +972,12 @@ void main() {
     v_distance = pathDistance(k);
 }`;
 }
+
+/** The sources of the program of the frames for a projection variant */
+const bulkFramesSources = ({ vertexShaderPrelude, define }: ShaderData) => ({
+  vertex: buildBulkFramesVertexSource(vertexShaderPrelude, define),
+  fragment: BULK_FRAMES_FRAGMENT_SOURCE,
+});
 
 /**
  * The fragment shader of the frames: the coverage of the line as `StrokeRenderer` and
