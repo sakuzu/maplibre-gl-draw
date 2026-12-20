@@ -5,7 +5,7 @@
 <script lang="ts">
   import { Button, Footer, Panel, SelectionSummary, State } from '@sakuzu/kata/svelte';
   import { applicableSections } from '../inspector/sections.js';
-  import type { StyleWriter } from '../inspector/style-writer.js';
+  import type { StyleEdits } from '../inspector/style-edits.js';
   import type {
     InspectorDraw,
     InspectorSectionSpec,
@@ -35,7 +35,7 @@
     settings,
     sections,
     selected,
-    writer,
+    edits,
     onclose,
     sheet = false,
   }: {
@@ -47,7 +47,7 @@
     /** The features selected, with their summary */
     selected: SelectedFeatures;
     /** Writes the style of many features */
-    writer: StyleWriter;
+    edits: StyleEdits;
     /** Called by the close button; clears the selection when left out */
     onclose?: () => void;
     /** Whether it is in a sheet, whose width the panel takes */
@@ -76,7 +76,7 @@
       {settings}
       sections={applying(v.selection)}
       {selected}
-      {writer}
+      {edits}
       bind:tab
       onclose={close}
     />
@@ -90,7 +90,7 @@
       {settings}
       sections={applying(v.selection)}
       {selected}
-      {writer}
+      {edits}
       onclose={close}
     />
   {:else if v.kind === 'layer'}

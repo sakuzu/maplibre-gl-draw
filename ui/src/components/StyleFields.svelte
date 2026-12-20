@@ -15,7 +15,7 @@
     styleFields,
     stylePatch,
   } from '../inspector/style.js';
-  import { LIVE_LIMIT, type StyleWriter } from '../inspector/style-writer.js';
+  import { LIVE_LIMIT, type StyleEdits } from '../inspector/style-edits.js';
   import type {
     InspectorDraw,
     InspectorSectionSpec,
@@ -29,7 +29,7 @@
   // apply to them. The fields are those the features share, with the values they are drawn with; a
   // change is written into the style of every feature selected, and the reset removes the keys the
   // features set themselves. Up to LIVE_LIMIT features are written in one transaction, and a color
-  // at each step while it is dragged. More of them are written in parts by the writer, a color
+  // at each step while it is dragged. More of them are written in parts (style-edits.ts), a color
   // when it is let go, and the fields show the values on their way. The fields have no title of
   // their own: they come first, under the Style tab or the head that already names them, in a
   // Block (the content of a panel has no padding), and the reset is a text action after them. The
@@ -41,7 +41,7 @@
     m,
     sections = [],
     selected,
-    writer,
+    edits,
   }: {
     draw: InspectorDraw;
     /** The features selected, as they are shown */
@@ -54,16 +54,16 @@
     /** The features selected, as they are now */
     selected: SelectedFeatures;
     /** Writes the style of more than LIVE_LIMIT features */
-    writer: StyleWriter;
+    edits: StyleEdits;
   } = $props();
 
-  const fields = $derived(styleFields(selection.summary, m, !editable, writer.values()));
+  const fields = $derived(styleFields(selection.summary, m, !editable, edits.values()));
   const own = $derived(ownStyleKeys(selection.summary));
 
   /** Writes a style into the features selected; false when core refused it */
   function write(ids: IdSet, style: FeatureStyle): boolean {
     if (ids.count() <= LIVE_LIMIT) return applyStyle(draw, ids, style) !== null;
-    writer.write(ids, style);
+    edits.write(ids, style);
     return true;
   }
 

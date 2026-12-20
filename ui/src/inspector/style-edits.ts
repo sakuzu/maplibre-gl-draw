@@ -20,17 +20,17 @@ import type { DrawEventSource } from '../store.js';
 
 /**
  * The most features a style is written into at once, also at each color while one is dragged. More
- * of them go through the writer, where a color is written when it is let go
+ * of them go through the edits here, where a color is written when it is let go
  */
 export const LIVE_LIMIT = 100;
 
-/** The members of a draw instance that the writer needs */
-export type StyleWriterDraw = DrawEventSource & {
+/** The members of a draw instance that the edits need */
+export type StyleEditsDraw = DrawEventSource & {
   readonly features: Pick<Draw['features'], 'updateAll'>;
 };
 
-/** The writer of the style of many features */
-export interface StyleWriter {
+/** The edits of the style of many features */
+export interface StyleEdits {
   /** Writes a style into the features selected, after what is being written */
   write(ids: IdSet, style: FeatureStyle): void;
   /**
@@ -48,8 +48,8 @@ interface Change {
   readonly style: FeatureStyle;
 }
 
-/** Makes the writer of a draw instance, which works until `destroy` */
-export function styleWriter(draw: StyleWriterDraw): StyleWriter {
+/** Makes the edits of the style on a draw instance, until `destroy` */
+export function styleEdits(draw: StyleEditsDraw): StyleEdits {
   const updates = new Set<() => void>();
   const subscribe = createSubscriber((update) => {
     updates.add(update);

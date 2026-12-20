@@ -33,7 +33,7 @@ import LegendView from './components/Legend.svelte';
 import ToolbarView from './components/Toolbar.svelte';
 import { cornerLift, mapControls } from './controls.js';
 import { inspectorSettings, sectionsHandle } from './inspector/sections.js';
-import { styleWriter } from './inspector/style-writer.js';
+import { styleEdits } from './inspector/style-edits.js';
 import type {
   InspectorHandle,
   InspectorOptions,
@@ -249,7 +249,7 @@ export function createDrawUI(draw: Draw, options: DrawUIOptions = {}): DrawUI {
   // What the parts of the interface share of the features selected, before the parts, so that it
   // hears of each change first
   const selected = selectedFeatures(draw);
-  const writer = styleWriter(draw);
+  const edits = styleEdits(draw);
   const view = mount(DrawUIView, {
     target: root,
     props: {
@@ -262,7 +262,7 @@ export function createDrawUI(draw: Draw, options: DrawUIOptions = {}): DrawUI {
       inspector,
       sections,
       selectedFeatures: selected,
-      writer,
+      edits,
       oninset: (inset: ShellInset, narrow: boolean) => {
         padding?.update(inset);
         controls.setNarrow(narrow);
@@ -369,7 +369,7 @@ export function createDrawUI(draw: Draw, options: DrawUIOptions = {}): DrawUI {
       lift.destroy();
       controls.destroy();
       unmount(view);
-      writer.destroy();
+      edits.destroy();
       selected.destroy();
       root.remove();
     },
@@ -650,10 +650,10 @@ export function createInspector(
   root.dataset.panel = '';
   applyLocale(root, messages, options.locale ?? 'en');
   const selected = selectedFeatures(draw);
-  const writer = styleWriter(draw);
+  const edits = styleEdits(draw);
   const view = mount(InspectorView, {
     target: root,
-    props: { draw, messages, settings, sections, selected, writer },
+    props: { draw, messages, settings, sections, selected, edits },
   });
   let destroyed = false;
   return {
@@ -666,7 +666,7 @@ export function createInspector(
       destroyed = true;
       theme.destroy();
       unmount(view);
-      writer.destroy();
+      edits.destroy();
       selected.destroy();
       root.remove();
     },

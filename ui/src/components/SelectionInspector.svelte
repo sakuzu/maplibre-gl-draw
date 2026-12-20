@@ -10,7 +10,7 @@
     runOperation,
     selectedFeatureIds,
   } from '../inspector/operations.js';
-  import type { StyleWriter } from '../inspector/style-writer.js';
+  import type { StyleEdits } from '../inspector/style-edits.js';
   import type {
     InspectorDraw,
     InspectorSectionSpec,
@@ -37,7 +37,7 @@
     settings,
     sections = [],
     selected,
-    writer,
+    edits,
     onclose,
   }: {
     draw: InspectorDraw;
@@ -48,7 +48,7 @@
     settings: InspectorSettings;
     sections?: InspectorSectionSpec[];
     selected: SelectedFeatures;
-    writer: StyleWriter;
+    edits: StyleEdits;
     onclose?: () => void;
   } = $props();
 
@@ -81,7 +81,7 @@
 </script>
 
 {#snippet fields()}
-  <StyleFields {draw} {selection} {editable} {m} {sections} {selected} {writer} />
+  <StyleFields {draw} {selection} {editable} {m} {sections} {selected} {edits} />
 {/snippet}
 
 {#snippet actions()}

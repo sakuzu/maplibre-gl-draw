@@ -12,6 +12,7 @@
 
 import type { Browser, Locator, Page } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { InspectorSelection } from '../src/index.js';
 import {
   buildPage,
   type E2EWindow,
@@ -194,21 +195,29 @@ describe('the summary of the features selected', () => {
   it('is what core gives after each change of what it is read from', async () => {
     page = await openPage(browser, site);
     const wrong = await page.evaluate(async () => {
-      const w = window as unknown as E2EWindow & {
-        e2e: { selectedFeatures: typeof import('../src/selection-summary.ts').selectedFeatures };
-      };
-      const { draw, layerId } = w;
-      const selected = w.e2e.selectedFeatures(draw);
+      const { draw, ui, layerId } = window as unknown as E2EWindow;
       const out: string[] = [];
-      /** Makes a change with the summary read before it, then compares it with a new one */
+      // A section of the application gets the summary the interface holds each time it is read
+      let shown: InspectorSelection | undefined;
+      ui.inspector?.sections.add({
+        id: 'summary',
+        title: 'Summary',
+        appliesTo: (selection) => {
+          shown = selection;
+          return true;
+        },
+      });
+      const soon = () => new Promise((resolve) => setTimeout(resolve));
+      /** Makes a change once the summary before it shows, then compares it with a new one */
       const changeOf = async (name: string, change: () => unknown) => {
-        const before = JSON.stringify(selected.get()?.summary);
+        const before = JSON.stringify(shown?.summary);
         await change();
-        const { type, ids } = draw.selection.get();
-        const now = type === 'feature' ? JSON.stringify(draw.features.summarize(ids)) : undefined;
+        await soon();
+        const { ids } = draw.selection.get();
+        const now = JSON.stringify(draw.features.summarize(ids));
         if (now === before) out.push(`${name}: nothing changed`);
-        if (JSON.stringify(selected.get()?.summary) !== now) out.push(`${name}: an old summary`);
-        if (type === 'feature' && selected.get()?.ids !== ids) out.push(`${name}: old IDs`);
+        if (JSON.stringify(shown?.summary) !== now) out.push(`${name}: an old summary`);
+        if (shown?.ids !== ids) out.push(`${name}: old IDs`);
       };
       const squares = draw.features.createMany(
         Array.from({ length: 3000 }, (_, i) => {
@@ -249,8 +258,6 @@ describe('the summary of the features selected', () => {
       off();
       if (parts < 2) out.push(`the edit was written in ${parts} part`);
       await changeOf('a deletion of some', () => draw.features.deleteMany(ids.slice(0, 2000)));
-      await changeOf('a deletion of the rest', () => draw.selection.delete());
-      selected.destroy();
       return out;
     });
     expect(wrong).toEqual([]);

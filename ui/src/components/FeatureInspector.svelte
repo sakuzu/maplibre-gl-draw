@@ -26,7 +26,7 @@
     namePatch,
   } from '../inspector/attributes.js';
   import type { MeasureKey } from '../inspector/measure.js';
-  import type { StyleWriter } from '../inspector/style-writer.js';
+  import type { StyleEdits } from '../inspector/style-edits.js';
   import type {
     InspectorDraw,
     InspectorSectionSpec,
@@ -55,7 +55,7 @@
     settings,
     sections = [],
     selected,
-    writer,
+    edits,
     tab = $bindable(),
     onclose,
   }: {
@@ -66,7 +66,7 @@
     /** The sections of the application that apply to the feature */
     sections?: InspectorSectionSpec[];
     selected: SelectedFeatures;
-    writer: StyleWriter;
+    edits: StyleEdits;
     /**
      * The tab chosen last, kept while the selection changes; the first tab opens while none is
      * chosen or the chosen one is not shown
@@ -129,7 +129,7 @@
       {m}
       {sections}
       {selected}
-      {writer}
+      {edits}
     />
     {#if layout.buffer}
       <InspectorSection title={m.operations}>
