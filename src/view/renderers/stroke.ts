@@ -116,6 +116,10 @@ interface StrokeVertex {
   side: number;
   // The cumulative distance (for dashes, CSS px)
   distance: number;
+  // The elevations of the vertex, of the previous one and of the next one (meters)
+  elevation: number;
+  prevElevation: number;
+  nextElevation: number;
 }
 
 // The structure of the vertex data: lng, lat, prevLng, prevLat, nextLng, nextLat, side, distance, and
@@ -668,6 +672,7 @@ void main() {
     lngLatCoords: LngLatCoord[],
     closed: boolean,
     distances: number[],
+    elevations: readonly number[] | null,
   ): StrokeVertex[] {
     if (lngLatCoords.length < 2) return [];
 
@@ -676,9 +681,14 @@ void main() {
     const n = lngLatCoords.length;
 
     for (let i = 0; i < n; i++) {
+      const before = i > 0 ? i - 1 : closed ? n - 2 : i;
+      const after = i < n - 1 ? i + 1 : closed ? 1 : i;
       const current = lngLatCoords[i];
-      const prev = i > 0 ? lngLatCoords[i - 1] : closed ? lngLatCoords[n - 2] : current;
-      const next = i < n - 1 ? lngLatCoords[i + 1] : closed ? lngLatCoords[1] : current;
+      const prev = lngLatCoords[before];
+      const next = lngLatCoords[after];
+      const elevation = elevations?.[i] ?? NO_ELEVATION;
+      const prevElevation = elevations?.[before] ?? NO_ELEVATION;
+      const nextElevation = elevations?.[after] ?? NO_ELEVATION;
 
       // The cumulative distance (for the dash pattern, CSS px)
       const cumulativeDistance = distances[i];
@@ -693,6 +703,9 @@ void main() {
         nextLat: next.lat,
         side: 1,
         distance: cumulativeDistance,
+        elevation,
+        prevElevation,
+        nextElevation,
       });
 
       // The vertex on the right side (side = -1)
@@ -705,6 +718,9 @@ void main() {
         nextLat: next.lat,
         side: -1,
         distance: cumulativeDistance,
+        elevation,
+        prevElevation,
+        nextElevation,
       });
     }
 
@@ -764,20 +780,14 @@ void main() {
     // structurally. Placing it on a single height (elevationMeters) makes only the
     // rendering shift in a tilted view, so it can no longer be grabbed
     const elevations = options.followTerrain
-      ? new Map(
-          path.map(([lng, lat]) => [
-            `${lng},${lat}`,
-            anchorElevationMeters(this.terrain, lng, lat),
-          ]),
-        )
+      ? path.map(([lng, lat]) => anchorElevationMeters(this.terrain, lng, lat))
       : null;
-    const elevationOf = (lng: number, lat: number): number =>
-      elevations?.get(`${lng},${lat}`) ?? NO_ELEVATION;
 
     const vertices = this.generateVertices(
       lngLatCoords,
       options.closed,
       strokeDashDistances(path, zoom),
+      elevations,
     );
     if (vertices.length < 4) return;
 
@@ -806,9 +816,9 @@ void main() {
       vertexData[base + 5] = nextOffset[1];
       vertexData[base + 6] = vertices[i].side;
       vertexData[base + 7] = vertices[i].distance;
-      vertexData[base + 8] = elevationOf(vertices[i].lng, vertices[i].lat);
-      vertexData[base + 9] = elevationOf(vertices[i].prevLng, vertices[i].prevLat);
-      vertexData[base + 10] = elevationOf(vertices[i].nextLng, vertices[i].nextLat);
+      vertexData[base + 8] = vertices[i].elevation;
+      vertexData[base + 9] = vertices[i].prevElevation;
+      vertexData[base + 10] = vertices[i].nextElevation;
     }
 
     // Transfer the vertex data (the VAO and the vertex buffer are reused)

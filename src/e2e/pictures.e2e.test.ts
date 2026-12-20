@@ -1070,8 +1070,8 @@ const FRAME_REACH = 3;
 /**
  * The pixels of the frames of either picture with no pixel of the frames of the other within
  * `FRAME_REACH` pixels: a frame, or a side of one, that one picture alone holds (`frameShifts`
- * compares only the squares both hold). A pixel counts when the frames change it by a quarter of a
- * full pixel, and one changed at all stands for it in the other picture
+ * compares only the squares both hold). A pixel counts when the frames change it by about
+ * 40 percent of one they cover, and one changed at all stands for it in the other picture
  */
 function framesAlone(framedA: Picture, plainA: Picture, framedB: Picture, plainB: Picture): number {
   const { width, height } = framedA;
@@ -1132,7 +1132,8 @@ interface GesturePictures {
 /**
  * Compares the pictures of a gesture of `FRAMES_APART` (`framed`): makes the gesture again with the
  * frames drawn with nothing (`again`, from the document of the scene), and expects the features
- * alone to lie where they are written, and the frames within a pixel of where they are once written
+ * alone to lie where they are written, the frames within a pixel of where they are once written, and
+ * no pixel of the frames in one picture alone (`framesAlone`)
  */
 async function expectFramesApart(
   page: Page,

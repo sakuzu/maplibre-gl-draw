@@ -100,6 +100,9 @@ features, groups, files and layers without writing it.
 
 ### Fixed in 2.3.0
 
+- With the terrain on, the box of the selection, the line to its rotate
+  handle and the boxes of the sets of `draw.highlights` keep their width
+  on a slope. They were drawn thinner there, down to about half.
 - A drag of a handle whose patch changes where the pointer is released
   fires one more `drag.changed` there, with that patch, before
   `drag.ended`, as the declaration of `drag.changed` says.
