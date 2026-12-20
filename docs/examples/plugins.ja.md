@@ -46,8 +46,9 @@ plugins
 地物の ID と要約です。`stampStates` は、`features.getProperty` で地物ごとに
 属性を読み、スタンプでない地物があればそこで止めます。UI は `fields` が
 並べた欄を描き、変更を `onchange` に渡します。`onchange` はそれを
-`features.updateAll` で、選んだ地物の全部に書き込みます。UI は、道具や節がどのプラグインのものかを知りません。そこで
-ページは、プラグインを取り除くときに `ui.tools.remove` と
+`features.updateAll` で、選んだ地物の全部に書き込みます。UI は、道具や
+節がどのプラグインのものかを知りません。そこでページは、プラグインを
+取り除くときに `ui.tools.remove` と
 `ui.inspector.sections.remove` で道具と節も取り除きます (5)。ページは
 `plugins.getApi` で、名前を指定してプラグインに数を尋ねます (7)。
 スイッチ (8) は 3 つ目の口の `ui.actions.add` で足します。操作のカードの

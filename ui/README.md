@@ -337,14 +337,16 @@ values differ being mixed, and the operations that apply to them (union,
 intersection, difference, split and buffer). The inspector, the layer
 panel and the legend read what many features have in common from core
 (`draw.features.summarize`) and make none of them, so they stay quick
-with any number selected. While a bulk edit writes its parts, they show
-what was there before it and are read again once it ends. A style
-changed for up to 100 features is written at once, also at each color
-while a color is dragged; for more, it is written in parts with
-`features.updateAll` when the color is let go of. A layer and a group
-show their name, whether they are visible and whether they are locked.
-Delete is at the start of the foot of every inspector, for one feature
-and for several things selected.
+with any number selected. While a bulk edit writes its parts, the
+inspector and the legend show what was there before it and are read
+again once it ends; so do the rows of the layer panel, when the edit
+only writes values of the features. A style changed for up to 100
+features is written at once, also at each color while a color is
+dragged; for more, it is written in parts with `features.updateAll`, and
+a color only when it is let go of. A layer and a group show their name,
+whether they are visible and whether they are locked. Delete is at the
+start of the foot of every inspector, for one feature and for several
+things selected.
 
 ```ts
 const ui = createDrawUI(draw, {
@@ -398,10 +400,13 @@ The functions of a section are called again when the selection, the
 document or the options of the draw instance change; while a bulk edit
 writes its parts, once, after the last one. A color field of a section
 reports each color while the color is dragged. The interface does not
-merge what a section writes, so a section that writes into many
-features with `updateAll` at each color queues one bulk edit for each:
-such a section waits for the one it runs to end and then writes the last
-color only.
+merge what a section writes, so a section that writes into many features
+with `updateAll` at each color queues one bulk edit for each: such a
+section waits for the one it runs to end and then writes the last color
+only.
+
+Before 2.0.0 a section got an array of the features selected; the
+[change log](CHANGELOG.md) shows how to move one to the new form.
 
 ## Customize
 
