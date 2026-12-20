@@ -29,7 +29,7 @@
  *
  * Where to find things: every resource of {@link Draw} is a field with its own methods.
  *
- * - `draw.features` (create, update, delete, move, union, split): {@link FeaturesCollection}
+ * - `draw.features` (create, update, delete, move, summarize, union, split): {@link FeaturesCollection}
  * - `draw.layers` (create, update, reorder, setActive): {@link LayersCollection}
  * - `draw.groups` (create, update, move): {@link GroupsCollection}
  * - `draw.datasets` (add, remove, move): {@link DatasetsCollection}
@@ -113,6 +113,8 @@ export type {
   FeatureInput,
   FeaturePatch,
   FeatureStyleSample,
+  FeatureSummary,
+  FeatureTypeCount,
   GroupFilter,
   GroupInput,
   GroupPatch,

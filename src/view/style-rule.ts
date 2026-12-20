@@ -81,6 +81,17 @@ export function getStyleRuleChannel(type: FeatureType): StyleRuleChannel {
 }
 
 /**
+ * The key of the style the rule color of a channel goes to
+ *
+ * @internal
+ */
+export function getStyleRuleColorKey(
+  channel: StyleRuleChannel,
+): 'pointColor' | 'strokeColor' | 'fillColor' {
+  return CHANNEL_COLOR_PROPERTY[channel];
+}
+
+/**
  * Computes the key string of categorical
  *
  * Strings, numbers and booleans are turned into strings with `String()` and matched

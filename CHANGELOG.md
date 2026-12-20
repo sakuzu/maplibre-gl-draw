@@ -40,6 +40,12 @@ features, groups, files and layers without writing it.
   during a drag. `getBox` gives the box of a set as it is drawn now. As
   many sets as its `capacity` (255) are drawn at once; one more throws a
   `DrawError` with the code `tooManyItems`.
+- `features.summarize(target)` gives what a set of features has in
+  common, without the features being made: their number, their types and
+  layers, how many are locked, the keys of the look that are the same for
+  all of them, and the keys some of them set in their own `style`. It
+  takes the targets of the bulk edits (IDs, an `IdSet`, the selection,
+  layers), for a panel of a selection of any size.
 - `draw.selection.getBBox()` gives the box of the features selected, as
   `features.getBBox` gives it (the circle of a `Circle`, the picture of an
   `Image`), read without the features being made; null when nothing is

@@ -244,6 +244,61 @@ describe(WORK_SCENES.selectAll, () => {
   });
 });
 
+describe(WORK_SCENES.summarize, () => {
+  /** Every feature summarized, as a panel of the selection does, its color read from a rule */
+  const scene = measured((size) => {
+    const instance = instanceOf(size);
+    const { draw } = instance;
+    const layerId = draw.layers.list()[0].id;
+    draw.layers.update(layerId, {
+      styleRule: { kind: 'categorical', property: 'kind', map: {}, other: '#ff0000' },
+    });
+    draw.selection.set('feature', { layerIds: [layerId] });
+    let count = 0;
+    let idsRead = instance.storeWork.calls.get('getRowId') ?? 0;
+    const work = workDuring(instance.counts, () => {
+      count = draw.features.summarize({ selection: true }).count;
+    });
+    idsRead = (instance.storeWork.calls.get('getRowId') ?? 0) - idsRead;
+    if (count !== size) throw new Error(`${count} summarized of ${size}`);
+    return { work, idsRead };
+  });
+
+  it('makes as many objects and reads no ID of a row, for 10,000 features as for 1,000', () => {
+    expectNotProportional((size) => scene(size).work.objectsCreated, 'the objects made');
+    expectNotProportional((size) => scene(size).idsRead, 'the IDs read from the rows', {
+      zero: true,
+    });
+  });
+});
+
+describe(`${WORK_SCENES.summarize}, each with a value of its own`, () => {
+  it('evaluates the rule up to the first color that differs, for 10,000 features as for 1,000', () => {
+    const scene = measured((size) => {
+      const instance = createCountedInstance();
+      instances.push(instance);
+      const { draw } = instance;
+      draw.features.createMany(
+        gridPoints(size).map((input, i) => ({ ...input, properties: { kind: `kind ${i}` } })),
+      );
+      const layerId = draw.layers.list()[0].id;
+      draw.layers.update(layerId, {
+        styleRule: {
+          kind: 'categorical',
+          property: 'kind',
+          map: { 'kind 1': '#00ff00' },
+          other: '#ff0000',
+        },
+      });
+      return workDuring(instance.counts, () => {
+        const { count, style } = draw.features.summarize({ layerIds: [layerId] });
+        if (count !== size || style.pointColor !== undefined) throw new Error('not summarized');
+      });
+    });
+    expectNotProportional((size) => scene(size).objectsCreated, 'the objects made');
+  });
+});
+
 describe(WORK_SCENES.dragFrame, () => {
   /** The rows the drawing is told were written in place, and those it wrote into its chunks */
   type DragFrameWork = WorkCounts & {

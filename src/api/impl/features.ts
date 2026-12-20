@@ -55,6 +55,7 @@ import type {
 } from '../model.js';
 import type { RuntimeOptions } from '../options.js';
 import { requireAccepted } from './accepted-ids.js';
+import { mergeAppliedStyle } from './applied-style.js';
 import type { BulkEdits } from './bulk-edits.js';
 import {
   checkPatchFields,
@@ -62,6 +63,7 @@ import {
   valuesPerPositionOf,
   writePatch,
 } from './feature-patches.js';
+import { createFeatureSummary } from './feature-summary.js';
 import { applyResult } from './geometry/apply.js';
 import { runBuffer } from './geometry/buffer.js';
 import { runSplit } from './geometry/split.js';
@@ -248,6 +250,7 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
   const builtInTransform = createBuiltInTransform();
   const transformDeps: TransformDeps | undefined = bulk && transformDepsOf(bulk);
   const transforms = bulk?.transforms;
+  const summarize = createFeatureSummary(deps, bulk?.counts);
 
   /** Starts a move, a rotation or a scaling of features (`invalidState` without the bulk edits) */
   const startTransform = (
@@ -567,6 +570,8 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
 
     moveMany,
 
+    summarize,
+
     isEditable(id) {
       const feature = require(id);
       // A feature of a layer being deleted takes no write, as a locked one
@@ -872,7 +877,6 @@ function appliedStyle(
 ): FeatureStyleResolved {
   const defaults = toAppliedDefaults(style, feature.type);
   const layer = store.getLayer(feature.layerId);
-  const own =
-    resolveFeatureStyle(feature, layer?.styleRule, getStyleRuleChannel(feature.type)) ?? {};
-  return { ...defaults, ...withoutUndefined(own) } as FeatureStyleResolved;
+  const own = resolveFeatureStyle(feature, layer?.styleRule, getStyleRuleChannel(feature.type));
+  return mergeAppliedStyle(defaults, own);
 }

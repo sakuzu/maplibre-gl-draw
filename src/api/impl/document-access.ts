@@ -288,6 +288,8 @@ export function createDocumentAccess(
     layerRunsOf: (refs: Int32Array) => places.layerRunsOf(refs),
     lockedRowsOf: (runs: readonly LayerRun[]) => places.lockedRowsOf(runs),
     readFeatureValues: (ids, fields, start) => places.readFeatureValues(ids, fields, start),
+    readRowFields: (refs, fields) => places.readRowFields(refs, fields),
+    writePendingPlaces: () => places.writePendingPlaces(),
     holdFeatures: <T>(fn: () => T): T => features.holdFeatures(fn),
     sortInStackingOrder: (ids: readonly string[]) => order.sortInStackingOrder(ids),
     sortGroupsInStackingOrder: (ids: readonly string[]) => order.sortGroupsInStackingOrder(ids),

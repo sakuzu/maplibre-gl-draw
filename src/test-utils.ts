@@ -994,6 +994,7 @@ export type RowWrites = ReturnType<typeof rowWrites>;
 export const WORK_SCENES = {
   select: 'select',
   selectAll: 'select all',
+  summarize: 'summarize every feature',
   dragFrame: 'one frame of a drag',
   releasePart: 'one part of the write after the release',
   receiveChange: 'receive a change made outside the instance',

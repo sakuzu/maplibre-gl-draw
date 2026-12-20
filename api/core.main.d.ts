@@ -34,9 +34,9 @@ import type { Store } from '@sakuzu/maplibre-gl-draw/store';
  *
  * Where to find things: every resource of {@link Draw} is a field with its own methods.
  *
- * - `draw.features` (create, update, updateMany, delete, move, getProperty, union, split, and
- *   the bulk edits translate, rotate, scale, deleteMany, updateAll, duplicate and restore):
- *   {@link FeaturesCollection}
+ * - `draw.features` (create, update, updateMany, delete, move, getProperty, summarize, union,
+ *   split, and the bulk edits translate, rotate, scale, deleteMany, updateAll, duplicate and
+ *   restore): {@link FeaturesCollection}
  * - `draw.layers` (create, update, delete, reorder, setActive): {@link LayersCollection}
  * - `draw.groups` (create, update, move): {@link GroupsCollection}
  * - `draw.datasets` (add, remove, move): {@link DatasetsCollection}
@@ -1189,6 +1189,32 @@ export interface FeaturesCollection {
      *   matches or none of those that match has a position
      */
     getBBox(filter?: FeatureFilter): BBox | null;
+    /**
+     * Gives what a set of features has in common: how many there are, their types, their layers,
+     * their locks, and the look they share. It is what a panel of the selection or the legend of a
+     * layer shows of any number of features, without the features being made.
+     *
+     * It reads the document during the call, as it is then, and not in parts: the time it takes is
+     * proportional to the number of features, and the summary does not change afterwards.
+     *
+     * It takes a {@link FeatureTarget}, as the bulk edits do, and not a {@link FeatureFilter} as
+     * `count` and `getBBox` do: a filter cannot name the features selected. The target is read as
+     * the bulk edits read it: `{ selection: true }` is the features of the groups or the layers
+     * when those are selected, and `{ layerIds }` is every feature of the layers, those in groups
+     * and the hidden ones included. An ID that names no feature, or no layer, is left out, and an ID
+     * given twice counts once.
+     *
+     * @example The color of the features selected, when there are some and they share it
+     * ```ts
+     * const { count, style } = draw.features.summarize({ selection: true });
+     * panel.textContent = count === 0 ? '' : `${count}: ${style.fillColor ?? 'mixed'}`;
+     * ```
+     *
+     * @param target - The features to read
+     * @returns The summary; one of no feature when the target names none
+     * @throws `DrawError` with the code `invalidInput` when the target has the wrong shape
+     */
+    summarize(target: FeatureTarget): FeatureSummary;
     /** Whether a feature with this ID exists. */
     has(id: string): boolean;
     /**
@@ -2122,6 +2148,45 @@ export interface FeaturePatch {
     locked?: boolean;
 }
 
+/** The number of features of one type (see {@link FeatureSummary.types}). */
+export interface FeatureTypeCount {
+    /** The type; a type an extension adds is here by its name */
+    readonly type: FeatureType;
+    /** The number of features of that type */
+    readonly count: number;
+}
+
+/** What a set of features has in common, as `features.summarize` reads it. */
+export interface FeatureSummary {
+    /** The number of features */
+    readonly count: number;
+    /** The number of features of each type, in the order the types come first in the target */
+    readonly types: readonly FeatureTypeCount[];
+    /** The layers the features are in, in the order they come first in the target */
+    readonly layerIds: readonly string[];
+    /**
+     * The number of features that are locked, by themselves, by their group or by their layer, or
+     * are in a layer being deleted: those `features.isEditable` tells false for while the instance
+     * is not read-only (`draw.isReadOnly()` tells whether it is)
+     */
+    readonly lockedCount: number;
+    /**
+     * The part of the look that is the same for every feature: the keys of
+     * {@link FeatureStyleResolved} that the library defines, each with the value
+     * `features.getAppliedStyle` gives. A key whose value differs between features is left out, and
+     * so is a key an extension adds; there is no key when there is no feature.
+     *
+     * Two colors that differ only in their case (`#FF0000` and `#ff0000`) are the same, and the
+     * value is that of the first feature. Two ways to write a color (`red` and `#ff0000`) differ.
+     */
+    readonly style: Partial<FeatureStyleResolved>;
+    /**
+     * The keys at least one of the features has a value for in its own `style`, each once, the
+     * keys of extensions included: whether there is a style to take off
+     */
+    readonly ownStyleKeys: readonly string[];
+}
+
 /**
  * What the function given to `features.updateAll` reads of the features it returns one patch
  * for: the features of the target that have the same type, the same style and the same zoom of
@@ -2365,7 +2430,8 @@ export type TransformOperation = ({
  *
  * The target is read once, when the edit starts: a feature created afterwards is not part of
  * it. What happens to an ID that names nothing, and to a feature deleted or locked meanwhile,
- * is written in {@link FeaturesCollection}.
+ * is written in {@link FeaturesCollection}. `features.summarize` takes the same target, and reads
+ * it during the call.
  */
 export type FeatureTarget = readonly string[] | IdSet | {
     /** Always true: the features selected in this client when the edit starts */

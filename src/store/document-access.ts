@@ -455,6 +455,22 @@ export interface DocumentPlaces {
     start?: number,
   ): FeatureValuesRead;
   /**
+   * The values of fields of rows that may be in more than one layer, and their deletion (a set of
+   * features holds the rows an open transaction deleted until its change is told), read from the
+   * Store without an ID or a feature being made: one array per field, in the order of the
+   * references. The places a write of many places still holds are not in them until they are
+   * written (see `writePendingPlaces`)
+   */
+  readRowFields(
+    refs: Int32Array,
+    fields: readonly FeatureRowField[],
+  ): Pick<RowValues, 'fields' | 'deleted'>;
+  /**
+   * Writes the places a write of many places still holds to the rows, for a caller that reads the
+   * rows from the Store (`readRowFields`)
+   */
+  writePendingPlaces(): void;
+  /**
    * Runs `fn` while the features made are kept beyond the number the layer keeps, and lets go
    * of those over it afterwards: for a caller that reads back the many features it wrote
    */

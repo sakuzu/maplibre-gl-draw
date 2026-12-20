@@ -410,6 +410,45 @@ export interface FeaturePatch {
   locked?: boolean;
 }
 
+/** The number of features of one type (see {@link FeatureSummary.types}). */
+export interface FeatureTypeCount {
+  /** The type; a type an extension adds is here by its name */
+  readonly type: FeatureType;
+  /** The number of features of that type */
+  readonly count: number;
+}
+
+/** What a set of features has in common, as `features.summarize` reads it. */
+export interface FeatureSummary {
+  /** The number of features */
+  readonly count: number;
+  /** The number of features of each type, in the order the types come first in the target */
+  readonly types: readonly FeatureTypeCount[];
+  /** The layers the features are in, in the order they come first in the target */
+  readonly layerIds: readonly string[];
+  /**
+   * The number of features that are locked, by themselves, by their group or by their layer, or
+   * are in a layer being deleted: those `features.isEditable` tells false for while the instance
+   * is not read-only (`draw.isReadOnly()` tells whether it is)
+   */
+  readonly lockedCount: number;
+  /**
+   * The part of the look that is the same for every feature: the keys of
+   * {@link FeatureStyleResolved} that the library defines, each with the value
+   * `features.getAppliedStyle` gives. A key whose value differs between features is left out, and
+   * so is a key an extension adds; there is no key when there is no feature.
+   *
+   * Two colors that differ only in their case (`#FF0000` and `#ff0000`) are the same, and the
+   * value is that of the first feature. Two ways to write a color (`red` and `#ff0000`) differ.
+   */
+  readonly style: Partial<FeatureStyleResolved>;
+  /**
+   * The keys at least one of the features has a value for in its own `style`, each once, the
+   * keys of extensions included: whether there is a style to take off
+   */
+  readonly ownStyleKeys: readonly string[];
+}
+
 /**
  * What the function given to `features.updateAll` reads of the features it returns one patch
  * for: the features of the target that have the same type, the same style and the same zoom of

@@ -87,8 +87,8 @@ export interface TableReads {
    */
   boxOfRows(refs: Int32Array, layerId?: string): Box | null;
   /**
-   * The values of fields of rows that may be in more than one layer, read at once; otherwise as
-   * `FeatureTables.readValues` reads them
+   * The values of fields of rows that may be in more than one layer, with their deletion, read at
+   * once; otherwise as `FeatureTables.readValues` reads them
    */
   readAnyLayer(refs: Int32Array, fields: readonly FeatureRowField[]): RowValues;
 }
@@ -496,7 +496,9 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
         return box[0] <= box[2] ? box : null;
       }),
     readAnyLayer: (refs, fields) =>
-      read(() => readRowValues(document, refs, fields, { anyLayer: true }, [counts])),
+      read(() =>
+        readRowValues(document, refs, fields, { anyLayer: true, deleted: true }, [counts]),
+      ),
   };
 
   const out: FeatureTables = {

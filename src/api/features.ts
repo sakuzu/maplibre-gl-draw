@@ -16,6 +16,7 @@ import type {
   FeaturePatch,
   FeatureStyleResolved,
   FeatureStyleSample,
+  FeatureSummary,
   FeatureValues,
   IdSet,
   MoveTarget,
@@ -137,6 +138,32 @@ export interface FeaturesCollection {
    *   matches or none of those that match has a position
    */
   getBBox(filter?: FeatureFilter): BBox | null;
+  /**
+   * Gives what a set of features has in common: how many there are, their types, their layers,
+   * their locks, and the look they share. It is what a panel of the selection or the legend of a
+   * layer shows of any number of features, without the features being made.
+   *
+   * It reads the document during the call, as it is then, and not in parts: the time it takes is
+   * proportional to the number of features, and the summary does not change afterwards.
+   *
+   * It takes a {@link FeatureTarget}, as the bulk edits do, and not a {@link FeatureFilter} as
+   * `count` and `getBBox` do: a filter cannot name the features selected. The target is read as
+   * the bulk edits read it: `{ selection: true }` is the features of the groups or the layers
+   * when those are selected, and `{ layerIds }` is every feature of the layers, those in groups
+   * and the hidden ones included. An ID that names no feature, or no layer, is left out, and an ID
+   * given twice counts once.
+   *
+   * @example The color of the features selected, when there are some and they share it
+   * ```ts
+   * const { count, style } = draw.features.summarize({ selection: true });
+   * panel.textContent = count === 0 ? '' : `${count}: ${style.fillColor ?? 'mixed'}`;
+   * ```
+   *
+   * @param target - The features to read
+   * @returns The summary; one of no feature when the target names none
+   * @throws `DrawError` with the code `invalidInput` when the target has the wrong shape
+   */
+  summarize(target: FeatureTarget): FeatureSummary;
   /** Whether a feature with this ID exists. */
   has(id: string): boolean;
   /**
@@ -535,7 +562,8 @@ export interface FeaturesCollection {
  *
  * The target is read once, when the edit starts: a feature created afterwards is not part of
  * it. What happens to an ID that names nothing, and to a feature deleted or locked meanwhile,
- * is written in {@link FeaturesCollection}.
+ * is written in {@link FeaturesCollection}. `features.summarize` takes the same target, and reads
+ * it during the call.
  */
 export type FeatureTarget =
   | readonly string[]

@@ -15,6 +15,7 @@ import type {
   FeatureTables,
   LayerTableView,
   Store as RowStore,
+  RowValues,
 } from '../../../store/built-in/types.js';
 import {
   type FeaturePlace,
@@ -212,29 +213,62 @@ export function createPlaceReads(
     return { values, layerId: view?.layerId, indices: indices.subarray(0, count), end: at };
   };
 
-  /** The parents and the keys of rows, read at once, or one at a time for rows of several layers */
-  const readPlaces = (rows: Int32Array): ReadonlyMap<FeatureRowField, readonly unknown[]> => {
+  /**
+   * The positions of rows among those given, by the layer they are in; a row in no layer (a deleted
+   * one that is kept) is alone
+   */
+  const runsByLayer = (rows: Int32Array): number[][] => {
+    const runs: number[][] = [];
+    const inLayers = layerIdsInOrder(true).flatMap((layerId) => {
+      const view = tables.get(layerId);
+      return view ? [{ view, indices: [] as number[] }] : [];
+    });
+    for (let i = 0; i < rows.length; i++) {
+      const layer = inLayers.find(({ view }) => view.getRowType(rows[i]) !== null);
+      if (layer) layer.indices.push(i);
+      else runs.push([i]);
+    }
+    for (const { indices } of inLayers) if (indices.length > 0) runs.push(indices);
+    return runs;
+  };
+
+  /**
+   * The values of fields of rows that may be in several layers, read at once, or once per layer in
+   * the tables of another Store (see `DocumentPlaces`)
+   */
+  const readRowFields = (
+    rows: Int32Array,
+    fields: readonly FeatureRowField[],
+  ): Pick<RowValues, 'fields' | 'deleted'> => {
     // The tables of a built-in Store read the rows of several layers at once
     const reads = tableReadsOf(tables);
-    if (reads) return reads.readAnyLayer(rows, ['parent', 'orderKey']).fields;
+    if (reads) return reads.readAnyLayer(rows, fields);
     try {
-      return tables.readValues(rows, ['parent', 'orderKey']).fields;
+      return tables.readValues(rows, fields, { deleted: true });
     } catch (error) {
       if (!(error instanceof DrawError)) throw error;
-      const parents: unknown[] = [];
-      const keys: unknown[] = [];
-      for (let i = 0; i < rows.length; i++) {
-        const one = tables.readValues(Int32Array.of(rows[i]), ['parent', 'orderKey']).fields;
-        parents.push(one.get('parent')?.[0]);
-        keys.push(one.get('orderKey')?.[0]);
+      const deleted = new Uint8Array(rows.length);
+      const columns = new Map<FeatureRowField, unknown[]>(
+        fields.map((field) => [field, new Array(rows.length)]),
+      );
+      const runs = runsByLayer(rows);
+      for (const indices of runs) {
+        const refs = Int32Array.from(indices, (index) => rows[index]);
+        const read = tables.readValues(refs, fields, { deleted: true });
+        for (const [field, column] of columns) {
+          const values = read.fields.get(field);
+          for (let k = 0; k < indices.length; k++) column[indices[k]] = values?.[k];
+        }
+        for (let k = 0; k < indices.length; k++) deleted[indices[k]] = read.deleted?.[k] ?? 0;
       }
-      countWork(counts, 'objectsCreated', 2);
-      return new Map<FeatureRowField, readonly unknown[]>([
-        ['parent', parents],
-        ['orderKey', keys],
-      ]);
+      countWork(counts, 'objectsCreated', fields.length + 1 + runs.length * 2);
+      return { fields: columns, deleted };
     }
   };
+
+  /** The parents and the keys of rows that may be in several layers */
+  const readPlaces = (rows: Int32Array): ReadonlyMap<FeatureRowField, readonly unknown[]> =>
+    readRowFields(rows, ['parent', 'orderKey']).fields;
 
   /** A property of a feature, read from its row unless it is kept made */
   const getFeatureProperty = (id: string, key: string): unknown => {
@@ -257,6 +291,7 @@ export function createPlaceReads(
     layerRunsOf,
     lockedRowsOf,
     readFeatureValues,
+    readRowFields,
     readPlaces,
     getFeatureProperty,
   };
