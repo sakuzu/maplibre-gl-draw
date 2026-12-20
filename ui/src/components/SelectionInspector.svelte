@@ -4,12 +4,8 @@
 -->
 <script lang="ts">
   import { Button, Footer, Row, SelectionSummary } from '@sakuzu/kata/svelte';
-  import {
-    applicableOperations,
-    type OperationId,
-    runOperation,
-    selectedFeatureIds,
-  } from '../inspector/operations.js';
+  import { applicableOperations, type OperationId, runOperation } from '../inspector/operations.js';
+  import { selectedFeatureIds } from '../inspector/selected.js';
   import type { StyleEdits } from '../inspector/style-edits.js';
   import type {
     InspectorDraw,

@@ -401,6 +401,16 @@ describe('the operations', () => {
     expect(fake.mocks.transact).toHaveBeenCalled();
   });
 
+  it('leave out a feature deleted since it was selected', () => {
+    const fake = fakeDocument({ features: [square('a'), square('b')] });
+    const draw = fake.asDraw as unknown as InspectorDraw;
+    runOperation(draw, 'union', createIdSet(['gone', 'a', 'b']));
+    expect(fake.mocks.features.union).toHaveBeenCalledWith(['a', 'b']);
+    const more = fakeDocument({ features: [square('a')] });
+    runBuffer(more.asDraw as unknown as InspectorDraw, createIdSet(['a', 'gone']), 250);
+    expect(more.mocks.features.buffer).toHaveBeenCalledWith(['a'], { distanceMeters: 250 });
+  });
+
   it('convert a distance to meters', () => {
     expect(toMeters(2, 'km')).toBe(2000);
     expect(toMeters(1, 'mi')).toBeCloseTo(1609.344);

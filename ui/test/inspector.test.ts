@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { Feature } from '@sakuzu/maplibre-gl-draw';
 import { flushSync, tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDrawUI, createInspector, type DrawUI, type InspectorHandle } from '../src/index.js';
@@ -256,6 +257,139 @@ describe('createInspector', () => {
     });
     await tick();
     expect(fake.asDraw.features.get('s7')?.style).toEqual({});
+  });
+
+  it('takes off a color that is still being written to more than 100 features', async () => {
+    const { fake, inspector } = squares(101);
+    const { updateAll } = fake.mocks.features;
+    const write = updateAll.getMockImplementation() as
+      | ((...args: unknown[]) => Promise<unknown>)
+      | undefined;
+    let end = () => {};
+    updateAll.mockImplementationOnce(async (...args: unknown[]) => {
+      await new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      return write?.(...args);
+    });
+    // No feature has a style of its own yet
+    expect(hasButton(inspector.element, 'Reset the style')).toBe(false);
+    click(button(inspector.element, 'Fill color'));
+    click(button(document.body, 'Red'));
+    click(button(inspector.element, 'Reset the style'));
+    end();
+    for (let i = 0; i < 10; i++) await tick();
+    expect(updateAll.mock.calls.map(([, patch]) => patch)).toEqual([
+      { style: { fillColor: '#E5484D' } },
+      { style: { fillColor: undefined } },
+    ]);
+    expect(fake.asDraw.features.get('s0')?.style).toEqual({});
+  });
+
+  it('changes the features left when one of those selected was deleted by an edit in parts', () => {
+    const [b, c] = ['b', 'c'].map((id) => makeFeature({ ...park, id }));
+    const fake = fakeDocument({
+      features: [park, b, c],
+      selection: { type: 'feature', ids: ['a', 'gone', 'b', 'c'] },
+    });
+    const inspector = mountAlone(fake);
+    click(button(inspector.element, 'Fill color'));
+    click(button(document.body, 'Red'));
+    expect(['a', 'b', 'c'].map((id) => fake.asDraw.features.get(id)?.style.fillColor)).toEqual(
+      Array(3).fill('#E5484D'),
+    );
+    click(button(inspector.element, 'Union'));
+    expect(fake.mocks.features.union).toHaveBeenCalledWith(['a', 'b', 'c']);
+  });
+
+  it('changes what is selected now, while it shows what was before an edit in parts', () => {
+    const others = ['b', 'c', 'd'].map((id) => makeFeature({ ...park, id }));
+    const fake = fakeDocument({
+      features: [park, ...others],
+      selection: { type: 'feature', ids: ['a', 'b'] },
+    });
+    const inspector = mountAlone(fake);
+    fake.selectItems('feature', ['c', 'd'], 1_000_000);
+    flushSync();
+    click(button(inspector.element, 'Fill color'));
+    click(button(document.body, 'Red'));
+    expect(fake.mocks.features.updateMany.mock.lastCall?.[0].map((p: Feature) => p.id)).toEqual([
+      'c',
+      'd',
+    ]);
+    fake.selectItems('feature', ['a', 'b']);
+    flushSync();
+    fake.selectItems('feature', ['c', 'd'], 1_000_000);
+    flushSync();
+    click(button(inspector.element, 'Intersection'));
+    expect(fake.mocks.features.intersection).toHaveBeenCalledWith(['c', 'd']);
+  });
+
+  it('leaves alone a feature, a group or a layer that is no longer selected or there', () => {
+    const fake = fakeDocument({
+      features: [park],
+      groups: [
+        { id: 'g', layerId: 'l1', name: 'Block', featureIds: [], visible: true, locked: false },
+      ],
+      selection: { type: 'feature', ids: ['a'] },
+    });
+    const inspector = mountAlone(fake);
+    const { features, groups, layers, hidden } = fake.mocks;
+    const toggle = (name: string) => {
+      const found = inspector.element.querySelector<HTMLElement>(`[aria-label="${name}"]`);
+      if (!found) throw new Error(`no toggle "${name}"`);
+      click(found);
+    };
+    const rename = () => {
+      click(button(inspector.element, 'Name'));
+      const input = inspector.element.querySelector('input');
+      if (!input) throw new Error('no input');
+      typeInto(input, 'Other');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      flushSync();
+    };
+    /** Takes the selection away in the middle of an operation, which leaves the old one shown */
+    const deselect = () => {
+      fake.selectItems('feature', [], 1_000_000);
+      flushSync();
+    };
+    deselect();
+    click(button(inspector.element, 'Lock'));
+    click(button(inspector.element, 'Hide'));
+    rename();
+    // Deleted, and kept in the selection until the operation ends
+    fake.selectItems('feature', ['a']);
+    flushSync();
+    features.get.mockReturnValue(undefined);
+    click(button(inspector.element, 'Lock'));
+    expect(features.update).not.toHaveBeenCalled();
+    expect(hidden.add).not.toHaveBeenCalled();
+    for (const [type, id] of [
+      ['group', 'g'],
+      ['layer', 'l1'],
+    ] as const) {
+      fake.selectItems(type, [id]);
+      flushSync();
+      deselect();
+      toggle('Locked');
+      rename();
+    }
+    expect(groups.update).not.toHaveBeenCalled();
+    expect(layers.update).not.toHaveBeenCalled();
+  });
+
+  it('groups the features of one layer only', () => {
+    const other = makeFeature({ ...park, id: 'd', layerId: 'l2' });
+    const fake = fakeDocument({
+      features: [park, makeFeature({ ...park, id: 'b' }), other],
+      layers: [{ id: 'l1' }, { id: 'l2' }],
+      selection: { type: 'feature', ids: ['a', 'b'] },
+    });
+    const inspector = mountAlone(fake);
+    expect(button(inspector.element, 'Group').disabled).toBe(false);
+    fake.selectItems('feature', ['a', 'd']);
+    flushSync();
+    expect(button(inspector.element, 'Group').disabled).toBe(true);
   });
 
   it('makes no feature of many selected, and reads them once after an edit in parts', () => {

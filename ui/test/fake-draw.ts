@@ -479,9 +479,11 @@ export function fakeDraw(
       }),
       delete: vi.fn(async () => {
         if (ids.length === 0) return null;
-        const changedCount = ids.length;
-        select([]);
-        return editCounts(changedCount);
+        const deleted = ids;
+        // As core tells it: the selection first, with the number of the change told after it
+        setSelection(null, [], operations + 1);
+        changed({ features: { deleted } });
+        return editCounts(deleted.length);
       }),
       clear: vi.fn(() => select([])),
       group: vi.fn(() => null),
@@ -850,7 +852,8 @@ export function fakeDocument(
       const deleted = [...selection.ids.iterate()];
       if (deleted.length === 0) return null;
       for (const id of deleted) features.delete(id);
-      setSelection(null, []);
+      // As core tells it: the selection first, with the number of the change told after it
+      setSelection(null, [], operations + 1);
       changed({ features: { deleted } });
       return editCounts(deleted.length);
     }),

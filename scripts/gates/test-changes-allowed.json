@@ -1495,11 +1495,6 @@
       "path": "ui/test/inspector.test.ts",
       "change": "the sections of the inspector get the IDs and the summary of the features selected, not an array of the features",
       "unit": "the standard interface over any number of features selected"
-    },
-    {
-      "path": "ui/test/reveal.test.ts",
-      "change": "the stand-in gives the box of many features selected",
-      "unit": "the standard interface over any number of features selected"
     }
   ]
 }

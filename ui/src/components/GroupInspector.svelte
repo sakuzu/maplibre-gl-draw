@@ -12,6 +12,7 @@
     InspectorFrame,
   } from '@sakuzu/kata/svelte';
   import type { Group, Layer } from '@sakuzu/maplibre-gl-draw';
+  import { isStillSelected } from '../inspector/selected.js';
   import type { InspectorDraw } from '../inspector/types.js';
   import type { Messages } from '../messages.js';
 
@@ -55,13 +56,15 @@
   ]);
 
   function onchange(key: string, value: unknown) {
+    if (!isStillSelected(draw, 'group', group.id)) return;
     if (key === 'visible' || key === 'locked') {
       draw.groups.update(group.id, { [key]: value === true });
     }
   }
 
   function rename(name: string) {
-    if (name !== '') draw.groups.update(group.id, { name });
+    if (name !== '' && isStillSelected(draw, 'group', group.id))
+      draw.groups.update(group.id, { name });
   }
 </script>
 

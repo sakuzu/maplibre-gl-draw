@@ -8,9 +8,9 @@
     type DistanceUnit,
     distanceUnits,
     runBuffer,
-    selectedFeatureIds,
     toMeters,
   } from '../inspector/operations.js';
+  import { selectedFeatureIds } from '../inspector/selected.js';
   import type { InspectorDraw, Units } from '../inspector/types.js';
   import type { Messages } from '../messages.js';
 

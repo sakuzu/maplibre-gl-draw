@@ -23,6 +23,7 @@ import type {
   PointShape,
 } from '@sakuzu/maplibre-gl-draw';
 import type { Messages } from '../messages.js';
+import { existingIds } from './selected.js';
 import type { InspectorDraw, InspectorField } from './types.js';
 
 /** A key of the style that the inspector edits */
@@ -223,9 +224,14 @@ export function stylePatch(key: string, value: unknown): FeatureStyle {
  * The keys of the inspector's fields that the features set in their own style, over the layer
  * rule and the defaults. Keys the features share no field for (keys of an extension) are left
  * out, so a reset does not touch them
+ *
+ * @param writing - The values being written, which the features are about to set
  */
-export function ownStyleKeys(summary: Pick<FeatureSummary, 'types' | 'ownStyleKeys'>): StyleKey[] {
-  const own = new Set(summary.ownStyleKeys);
+export function ownStyleKeys(
+  summary: Pick<FeatureSummary, 'types' | 'ownStyleKeys'>,
+  writing: FeatureStyle = {},
+): StyleKey[] {
+  const own = new Set([...summary.ownStyleKeys, ...Object.keys(writing)]);
   return sharedStyleKeys(summary.types).filter((key) => own.has(key));
 }
 
@@ -239,13 +245,16 @@ export function resetPatch(keys: readonly string[]): FeatureStyle {
 /**
  * Writes a style into a few features, in one transaction
  *
- * @returns The features after the change, or null when core refused it (read-only, a lock)
+ * @param ids - The features; one deleted since is left out
+ * @returns The features after the change, or null when core refused it (read-only, a lock) or
+ *   none of the features is left
  */
 export function applyStyle(
   draw: Pick<InspectorDraw, 'transact' | 'features'>,
   ids: IdSet,
   style: FeatureStyle,
 ): Feature[] | null {
-  const patches = [...ids.iterate()].map((id) => ({ id, patch: { style } }));
+  const patches = existingIds(draw, ids).map((id) => ({ id, patch: { style } }));
+  if (patches.length === 0) return null;
   return draw.transact(() => draw.features.updateMany(patches));
 }

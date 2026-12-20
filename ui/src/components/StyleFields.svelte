@@ -5,7 +5,7 @@
 <script lang="ts">
   import { Block, FieldList, LinkAction, Stack } from '@sakuzu/kata/svelte';
   import type { FeatureStyle, IdSet } from '@sakuzu/maplibre-gl-draw';
-  import { selectedFeatureIds } from '../inspector/operations.js';
+  import { selectedFeatureIds } from '../inspector/selected.js';
   import {
     applyStyle,
     displayValue,
@@ -57,8 +57,9 @@
     edits: StyleEdits;
   } = $props();
 
-  const fields = $derived(styleFields(selection.summary, m, !editable, edits.values()));
-  const own = $derived(ownStyleKeys(selection.summary));
+  const writing = $derived(edits.values());
+  const fields = $derived(styleFields(selection.summary, m, !editable, writing));
+  const own = $derived(ownStyleKeys(selection.summary, writing));
 
   /** Writes a style into the features selected; false when core refused it */
   function write(ids: IdSet, style: FeatureStyle): boolean {
@@ -92,8 +93,8 @@
   }
 
   function reset() {
-    const ids = selectedFeatureIds(draw);
-    if (ids) write(ids, resetPatch(own));
+    const now = selected.now();
+    if (now) write(now.ids, resetPatch(ownStyleKeys(now.summary, edits.values())));
   }
 </script>
 

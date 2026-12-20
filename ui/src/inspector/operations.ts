@@ -17,6 +17,7 @@
 // The features an operation makes become the selection.
 
 import type { Feature, FeatureType, FeatureTypeCount, IdSet } from '@sakuzu/maplibre-gl-draw';
+import { existingIds } from './selected.js';
 import type { InspectorDraw, Units } from './types.js';
 
 /** An operation on the features selected */
@@ -73,12 +74,6 @@ export function applicableOperations(types: readonly FeatureTypeCount[]): Operat
   return out;
 }
 
-/** The features selected now, or null when what is selected is not features */
-export function selectedFeatureIds(draw: Pick<InspectorDraw, 'selection'>): IdSet | null {
-  const { type, ids } = draw.selection.get();
-  return type === 'feature' ? ids : null;
-}
-
 /** The units of the distance of a buffer */
 export type DistanceUnit = 'm' | 'km' | 'ft' | 'mi';
 
@@ -106,7 +101,7 @@ function selectResults(draw: InspectorDraw, features: readonly Feature[] | null)
  * Runs union, intersection, difference or split on features, and selects what it made
  *
  * @param selected - The features, in the order of the selection (difference subtracts the others
- *   from the first)
+ *   from the first); one deleted since is left out
  * @returns The IDs of the features made (empty when the line did not cut the area), or null when
  *   core refused the operation (read-only, a lock) or its result is empty
  * @throws `DrawError` of core when the features do not suit the operation
@@ -116,7 +111,7 @@ export function runOperation(
   op: Exclude<OperationId, 'buffer'>,
   selected: IdSet,
 ): string[] | null {
-  const ids = [...selected.iterate()];
+  const ids = existingIds(draw, selected);
   return draw.transact(() => {
     switch (op) {
       case 'union': {
@@ -144,7 +139,7 @@ export function runOperation(
 /**
  * Makes the buffers of features and selects them
  *
- * @param selected - The features
+ * @param selected - The features; one deleted since is left out
  * @param distanceMeters - The distance of the outline from the features, in meters
  * @param segments - The segments of a full circle; core's default when left out
  * @returns The IDs of the features made, or null when core refused the operation
@@ -156,7 +151,7 @@ export function runBuffer(
   distanceMeters: number,
   segments?: number,
 ): string[] | null {
-  const ids = [...selected.iterate()];
+  const ids = existingIds(draw, selected);
   const options = segments === undefined ? { distanceMeters } : { distanceMeters, segments };
   return draw.transact(() => selectResults(draw, draw.features.buffer(ids, options)));
 }
