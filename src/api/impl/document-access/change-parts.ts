@@ -112,7 +112,8 @@ export function appendChange(target: StoreChange, change: StoreChange, folds: Fo
  * Folds the features a change deleted and created again with their IDs (see `feature.updated`),
  * however many times: one there at the end is updated once, from what it was before the change to
  * what it is now, with the updates of it the change made; one that is not is deleted once, as it
- * was before its first deletion. A feature the change created first is left as it is
+ * was before its first deletion. Of a feature the change created first, the last creation is told,
+ * with the updates after it; one that is not there at the end is left as it is
  */
 export function foldMadeAgain(features: NonNullable<StoreChange['features']>): void {
   const { created, deleted } = features;
@@ -140,7 +141,19 @@ export function foldMadeAgain(features: NonNullable<StoreChange['features']>): v
   const ids = new Set(remade.keys());
   const kept = (features.updated ?? []).filter((update) => !ids.has(update.id));
   const left: Feature[] = [];
+  /** The last creation of each feature that was not there before the change, and is now */
+  const last: Feature[] = [];
   for (const [id, of] of remade) {
+    if (of.created.length > of.deleted.length) {
+      let value = of.created[of.created.length - 1];
+      last.push(value);
+      for (const update of of.updates) {
+        if (update.previous !== value) continue;
+        kept.push(update);
+        value = update.feature;
+      }
+      continue;
+    }
     const before = of.deleted[0];
     // The updates up to the first value deleted came before its deletion, those after the last
     // one after the last creation
@@ -157,7 +170,7 @@ export function foldMadeAgain(features: NonNullable<StoreChange['features']>): v
     for (const { feature } of of.updates) now = values.has(feature) ? made : feature;
     kept.push({ id, feature: now, previous });
   }
-  features.created = created.filter((feature) => !ids.has(feature.id));
+  features.created = [...created.filter((feature) => !ids.has(feature.id)), ...last];
   features.deleted = [...deleted.filter((feature) => !ids.has(feature.id)), ...left];
   features.updated = kept;
   if (features.updated.length === 0) delete features.updated;
@@ -166,16 +179,16 @@ export function foldMadeAgain(features: NonNullable<StoreChange['features']>): v
 }
 
 /**
- * Whether the change created a feature before it deleted it: it created it more often than it
- * deleted it, or as often, and the first value deleted is the one created, or one an update
- * made of it
+ * Whether the change created a feature before it deleted it, and it is not there at the end: it
+ * created it as often as it deleted it, and the first value deleted is the one created, or one an
+ * update made of it
  */
 function createdFirst(of: {
   readonly created: readonly Feature[];
   readonly updates: readonly { readonly feature: Feature; readonly previous: Feature }[];
   readonly deleted: readonly Feature[];
 }): boolean {
-  if (of.created.length !== of.deleted.length) return of.created.length > of.deleted.length;
+  if (of.created.length !== of.deleted.length) return false;
   let value = of.created[0];
   for (const { feature, previous } of of.updates) {
     if (value === of.deleted[0]) break;

@@ -12,9 +12,12 @@
  * - When the target holds every feature of a group (told when the edit first comes to one of
  *   them), the copies of those features make a new group instead: it goes just in front of that
  *   group, with its values (its name, its lock and whether it is shown), and the copies take in
- *   it the order their originals have in theirs (a group moved to another layer between two
- *   parts leaves the group of its copies, and the copies made after, where it was made). When the target holds only some features of a
- *   group, their copies go into the group itself, each just in front of its original.
+ *   it the order their originals have in theirs. A group moved to another layer between two parts
+ *   leaves the group of its copies, and the copies made after, where it was made. The copies made
+ *   after the group of the copies was deleted go in no group, just in front of the group of their
+ *   originals.
+ * - When the target holds only some features of a group, their copies go into the group itself,
+ *   each just in front of its original.
  * - The copies of a batch are created in one write of the layer; with a move, they are then
  *   moved as `translate` moves features. The IDs of the copies are kept for the counts of the
  *   edit. Nothing is selected.
@@ -103,9 +106,13 @@ export function createDuplicateWork(deps: DuplicateDeps): BulkBatchWork {
         let place: CreatedPlace = { inFrontOf: original.id };
         if (groupId !== undefined) {
           const copyGroup = groupOfCopies(groupId);
-          if (copyGroup !== null) {
+          if (copyGroup !== null && layer.getGroup(copyGroup)) {
             groupId = copyGroup;
             place = { keyOf: original.id };
+          } else if (copyGroup !== null) {
+            // The group of the copies was deleted between two parts: in no group, where it was made
+            place = { inFrontOf: groupId };
+            groupId = undefined;
           }
         }
         copies.push({

@@ -67,7 +67,12 @@ function group(id: string, layerId: string): Group {
 function noted(): { doc: InstanceDocument; rows: RowStore } {
   const rows = createStore();
   const doc = createDocumentAccess(rows);
-  watchChanges(doc, { wanted: () => true, deletedFeatures: () => false, asksValues: () => null });
+  watchChanges(doc, {
+    wanted: () => true,
+    deletedFeatures: () => false,
+    updatedFeatures: () => false,
+    asksValues: () => null,
+  });
   return { doc, rows };
 }
 

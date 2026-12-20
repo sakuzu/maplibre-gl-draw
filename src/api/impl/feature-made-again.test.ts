@@ -189,8 +189,9 @@ describe('a feature deleted and created again with its ID in one transaction', (
     expect(changes.at(-1)?.deleted ?? []).toEqual([]);
     expect(changes.at(-1)?.created ?? []).toEqual(there ? ['a'] : []);
     const times = (kind: string): number => told.filter((entry) => entry.kind === kind).length;
-    expect(times('created')).toBe(order.split('c').length - 1);
-    expect(times('deleted')).toBe(order.split('d').length - 1);
+    expect(times('created')).toBe(1);
+    // One that is there is told as it was made last, and not as deleted
+    expect(times('deleted')).toBe(there ? 0 : 1);
   });
 });
 

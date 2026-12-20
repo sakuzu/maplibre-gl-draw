@@ -191,6 +191,17 @@ export function createColumnWrites(
       writeAndTell(write);
       return write.rows;
     }
+    const placesAlone =
+      !write.geometry &&
+      [...write.fields.keys()].every((field) => field === 'parent' || field === 'orderKey');
+    // Where the rows were is kept apart (see `markColumnPlace`)
+    if (!placesAlone && notify.readsFeaturesBefore()) {
+      const unread = write.rows.filter((ref) => {
+        const id = tables.getRowId(ref) as string;
+        return tables.getRowRef(id) === ref && !cache.known(id) && !storeEntry.isColumnRow(ref);
+      });
+      for (const feature of cache.featuresOfRows(unread)) cache.remember(feature);
+    }
     // Read from the change of the Store, as a change written to it directly
     storeEntry.writeRows(write);
     storeEntry.markColumnRows(write.rows);

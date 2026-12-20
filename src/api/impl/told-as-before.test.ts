@@ -15,6 +15,7 @@ import type { Draw } from '../draw.js';
 import type { DocumentChange } from '../events.js';
 import type { Feature, FeatureValues } from '../model.js';
 import { createDraw } from './create-draw.js';
+import { createDocumentAccess } from './document-access.js';
 
 let store: Store;
 /** The instance made first, whose listeners are called first */
@@ -163,17 +164,27 @@ describe('a write a listener of one instance makes when it is told a write of an
   });
 
   it('is told after a part of a restore, which wrote its rows as columns', async () => {
-    first.features.createMany([point('a'), point('b')]);
+    first.features.createMany([point('a'), point('b'), point('c')]);
     const values = valuesOf(second);
     second.features.update('a', { properties: { n: 1 } });
     const told = changesOf(second);
     const stop = first.on('document.changed', () => {
       stop();
       first.features.update('b', { properties: { n: 2 } });
+      second.features.update('b', { properties: { n: 3 } });
+      second.transact(() => second.features.update('c', { properties: { n: 4 } }), {
+        source: 'reply',
+      });
     });
     await second.features.restore(values.slice());
-    expect(told.map(({ features }) => features.updated.toArray())).toEqual([['a'], ['b']]);
-    expect(told[0].operationId).not.toBe(told[1].operationId);
+    expect(told.map(({ features }) => features.updated.toArray())).toEqual([
+      ['a'],
+      ['b'],
+      ['b'],
+      ['c'],
+    ]);
+    expect(told.map(({ source }) => source)).toEqual(['local', 'local', 'local', 'reply']);
+    expect(new Set(told.map(({ operationId }) => operationId)).size).toBe(4);
   });
 
   it('keeps the values before of the first write when it moves its features to another layer', async () => {
@@ -194,6 +205,243 @@ describe('a write a listener of one instance makes when it is told a write of an
       expect(first.features.get(id)?.geometry).toEqual({ type: 'Point', coordinates: [1, 1] });
     }
     expect(first.features.get('b')?.layerId).toBe('other');
+  });
+
+  it('is one of several, each a change of its own with its source and its values before', async () => {
+    first.features.createMany(['a', 'b', 'c', 'd'].map((id) => point(id)));
+    const mirror = follow(second);
+    const told = changesOf(second);
+    const values = valuesOf(second);
+    let edit: Promise<unknown> = Promise.resolve();
+    // Its part on `b` is written first when `b` is written
+    second.transact(() => {
+      edit = second.features.updateAll(['a', 'b', 'c', 'd'], { properties: { z: 1 } });
+    });
+    const stop = first.on('document.changed', () => {
+      stop();
+      second.features.update('b', { properties: { n: 2 } });
+      second.features.update('c', { properties: { n: 3 } });
+      second.transact(() => second.features.update('d', { properties: { n: 4 } }), {
+        source: 'reply',
+      });
+    });
+    second.features.create(point('e'));
+    const updated = told.map(({ features }) => features.updated.toArray());
+    // The part on `d` goes with the transaction of the instance that writes it
+    expect(updated).toEqual([[], ['b'], ['b'], ['c'], ['c'], ['d']]);
+    expect(told.map(({ hasMoreParts }) => hasMoreParts)).toEqual([
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    expect(told.map(({ source }) => source)).toEqual([...Array(5).fill('local'), 'reply']);
+    expect(new Set(told.map(({ operationId }) => operationId)).size).toBe(5);
+    await edit;
+    await second.features.restore(values.slice().reverse());
+    expect(second.features.get('b')?.properties).toEqual({ n: 0 });
+    expect(second.features.get('c')?.properties).toEqual({ n: 0 });
+    mirror.check();
+  });
+
+  it('is told after the change of a transaction opened on the Store, with its source', () => {
+    first.features.createMany([point('a'), point('b')]);
+    const told = changesOf(second);
+    const stop = first.on('document.changed', () => {
+      stop();
+      second.features.update('b', { properties: { n: 2 } });
+    });
+    store.transact(() => second.features.update('a', { properties: { n: 1 } }), 'mine');
+    expect(told.map(({ source, features }) => [source, features.updated.toArray()])).toEqual([
+      ['mine', ['a']],
+      ['local', ['b']],
+    ]);
+  });
+
+  it('is told before a later one, to an instance that writes another meanwhile', () => {
+    first.features.createMany([point('a'), point('b')]);
+    const third = createDraw(createMapStub().map, { store });
+    const mirrors = [first, second, third].map(follow);
+    const told = [first, second, third].map(changesOf);
+    const stopFirst = first.on('document.changed', () => {
+      stopFirst();
+      first.features.update('a', { properties: { n: 2 } });
+    });
+    const stopSecond = second.on('document.changed', () => {
+      stopSecond();
+      third.features.update('a', { properties: { n: 3 } });
+    });
+    third.features.update('b', { properties: { n: 1 } });
+    for (const mirror of mirrors) mirror.check();
+    const [order, ...others] = told.map((changes) => changes.map(({ operationId }) => operationId));
+    expect(order).toHaveLength(3);
+    for (const other of others) expect(other).toEqual(order);
+    third.destroy();
+  });
+
+  it('leaves the positions before of the moves that wait to be told', () => {
+    first.features.createMany(['a', 'b', 'c', 'd'].map((id) => point(id)));
+    const third = createDraw(createMapStub().map, { store });
+    const from: unknown[] = [];
+    for (const draw of [first, second, third]) {
+      draw.on('feature.moved', (move) => from.push(move.from));
+    }
+    const stop = second.on('document.changed', () => {
+      stop();
+      second.features.delete('a');
+    });
+    first.features.moveMany(['d'], { layerId: 'other' });
+    expect(from).toEqual(Array(3).fill({ layerId: front, index: 3 }));
+    third.destroy();
+  });
+
+  it('is told after the selection changes with it, the change before it first', () => {
+    first.features.createMany([point('a'), point('b')]);
+    const told: string[] = [];
+    second.on('feature.updated', ({ feature }) => told.push(feature.id));
+    second.on('selection.changed', () => told.push('selection'));
+    const stop = first.on('document.changed', () => {
+      stop();
+      second.selection.set('feature', ['a']);
+      second.features.update('b', { properties: { n: 2 } });
+    });
+    second.features.update('a', { properties: { n: 1 } });
+    expect(told).toEqual(['a', 'selection', 'b']);
+  });
+
+  it('is told once the listeners of the first instance are done', () => {
+    first.features.createMany([point('a'), point('b')]);
+    const calls: string[] = [];
+    second.on('feature.updated', ({ feature }) => calls.push(feature.id));
+    const stop = first.on('document.changed', () => {
+      stop();
+      second.features.update('b', { properties: { n: 2 } });
+      calls.push('done');
+    });
+    second.features.update('a', { properties: { n: 1 } });
+    expect(calls).toEqual(['done', 'a', 'b']);
+  });
+
+  it('is told after a transaction of the Store that left its rows as they were', async () => {
+    first.features.createMany([point('a'), point('b')]);
+    const updated: string[] = [];
+    second.on('feature.updated', ({ feature }) => updated.push(feature.id));
+    const told = changesOf(second);
+    const nothing = () =>
+      store.transact(() => {
+        second.features.create(point('z'));
+        second.features.delete('z');
+      }, 'elsewhere');
+    const stop = first.on('document.changed', () => {
+      stop();
+      nothing();
+    });
+    second.features.update('a', { properties: { n: 1 } });
+    expect(updated).toEqual(['a']);
+    nothing();
+    told.length = 0;
+    first.features.update('a', { properties: { n: 2 } });
+    expect(told.map(({ source }) => source)).toEqual(['elsewhere', 'local']);
+    // Nor is what it did a part of the operation that starts next
+    nothing();
+    told.length = 0;
+    await second.features.updateAll(['b'], { properties: { n: 2 } });
+    const of = told.filter(({ features }) => features.updated.count() > 0);
+    expect(of).toHaveLength(1);
+    for (const change of told) {
+      if (change !== of[0]) expect(change.operationId).not.toBe(of[0].operationId);
+    }
+  });
+
+  it('waits for the end of a transaction of the Store, with what else the instance does in it', () => {
+    first.features.createMany([point('a'), point('b')]);
+    second.selection.set('feature', ['a']);
+    const calls: unknown[] = [];
+    second.on('feature.moved', ({ from }) => calls.push(from));
+    second.on('selection.changed', () => calls.push('selection'));
+    store.transact(() => {
+      second.features.moveMany(['b'], { layerId: 'other' });
+      second.selection.clear();
+      expect(calls).toEqual([]);
+    }, 'elsewhere');
+    expect(calls).toHaveLength(2);
+    expect(calls).toContainEqual({ layerId: front, index: 1 });
+  });
+
+  it('may be made by what it is told, when a listener of the Store changes its state', () => {
+    first.features.createMany([point('a'), point('b')]);
+    second.selection.set('feature', ['b']);
+    const stopStore = store.subscribe(() => {
+      stopStore();
+      second.selection.clear();
+    });
+    const stop = second.on('feature.updated', () => {
+      stop();
+      // The Store refuses a write while its listeners are told
+      second.features.update('b', { properties: { n: 2 } });
+    });
+    first.features.update('a', { properties: { n: 1 } });
+    expect(first.features.get('b')?.properties).toEqual({ n: 2 });
+  });
+
+  it('leaves the count of the writes not told', () => {
+    first.features.createMany([point('a'), point('b')]);
+    const layer = createDocumentAccess(store);
+    const counted: number[] = [];
+    const count = () => counted.push(layer.writesUntold());
+    layer.updateFeature('a', { properties: { n: 1 } });
+    const stop = first.on('document.changed', count);
+    // Its own, which it is told last; then one of another
+    layer.updateFeature('a', { properties: { n: 2 } });
+    second.features.update('b', { properties: { n: 1 } });
+    stop();
+    expect(counted).toEqual([1, 0]);
+    expect(layer.writesUntold()).toBe(0);
+  });
+});
+
+describe('a restore whose values before no subscriber asks for', () => {
+  it('tells the features it made again as they were before it', async () => {
+    first.features.createMany([point('a')]);
+    const values = valuesOf(first);
+    first.features.update('a', { properties: { n: 5 } });
+    first.features.delete('a');
+    await first.features.restore([values[1]], { source: 'back' });
+    // Nothing reads the feature between the two
+    const told: unknown[] = [];
+    for (const draw of [first, second]) {
+      draw.on('feature.updated', ({ feature, previous }) =>
+        told.push([previous.properties.n, feature.properties.n]),
+      );
+    }
+    await first.features.restore([values[0]], { source: 'back' });
+    expect(told).toEqual([
+      [5, 0],
+      [5, 0],
+    ]);
+  });
+});
+
+describe('a feature created, deleted and created again by one change', () => {
+  it('is told as created, as it was made last, with the updates after it', () => {
+    const mirrors = [follow(first), follow(second)];
+    const events: unknown[] = [];
+    first.on('feature.created', ({ feature }) => events.push(['created', feature.properties.n]));
+    first.on('feature.updated', ({ feature }) => events.push(['updated', feature.properties.n]));
+    first.transact(() => {
+      first.features.create(point('a'));
+      first.features.update('a', { properties: { n: 1 } });
+      first.features.delete('a');
+      first.features.create(point('a', { properties: { n: 2 } }));
+      first.features.update('a', { properties: { n: 3 } });
+    });
+    expect(events).toEqual([
+      ['created', 2],
+      ['updated', 3],
+    ]);
+    for (const mirror of mirrors) mirror.check();
   });
 });
 
@@ -238,6 +486,32 @@ describe('a feature deleted by the change that wrote it', () => {
     third.destroy();
     expect(deleted).toEqual([before]);
     expect(listed).toEqual(['deleted in other']);
+  });
+
+  it('is listed once when its group moves to another layer and back after it', async () => {
+    first.features.createMany([point('a', { layerId: 'other' }), point('b', { layerId: 'other' })]);
+    first.groups.create({ id: 'g', featureIds: ['a', 'b'] });
+    const values = valuesOf(first);
+    const refs = ['a', 'b'].map((id) => store.tables.getRowRef(id) as number);
+    const listed: unknown[] = [];
+    const stop = store.subscribe(({ rows }) => {
+      const other = rows?.layers.get('other');
+      listed.push(refs.map((ref) => [other?.updated.includes(ref), other?.deleted.includes(ref)]));
+    });
+    first.transact(() => {
+      first.features.delete('a');
+      first.groups.move('g', { layerId: front });
+      first.groups.move('g', { layerId: 'other' });
+    });
+    stop();
+    expect(listed).toEqual([
+      [
+        [false, true],
+        [true, false],
+      ],
+    ]);
+    await first.features.restore(values.slice());
+    expect(first.features.get('a')).toMatchObject({ layerId: 'other', groupId: 'g' });
   });
 
   it('leaves a later change that takes it to another layer with a group of its ID, and deletes it', () => {
@@ -361,5 +635,31 @@ describe('the copies of a group', () => {
       expect(copy.layerId).toBe(first.groups.get(copy.groupId as string)?.layerId);
     }
     expect(counts?.createdIds?.count()).toBe(40);
+  });
+
+  it('are in no group, in front of the first group, once their group is deleted', async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `p${i}`);
+    first.features.createMany(ids.map((id) => point(id, { layerId: 'other' })));
+    first.groups.create({ id: 'g', featureIds: ids });
+    let made: ReturnType<Draw['features']['duplicate']> | undefined;
+    first.transact(() => {
+      made = first.features.duplicate(ids);
+    });
+    first.features.update('p0', { properties: { n: 1 } });
+    const copies = first.groups.list().find(({ id }) => id !== 'g');
+    first.groups.delete(copies?.id as string);
+    first.groups.move('g', { layerId: front });
+    first.features.create(point('top'));
+    const createdIds = (await made)?.createdIds?.toArray() ?? [];
+    expect(createdIds).toHaveLength(40);
+    const later = createdIds.slice(1).map((id) => first.features.get(id) as Feature);
+    for (const copy of later) {
+      expect([copy.layerId, copy.groupId]).toEqual([front, undefined]);
+    }
+    const items = first.layers.listItemIds(front, {
+      start: 0,
+      end: first.layers.countItems(front),
+    });
+    expect([items[0], items.at(-1)]).toEqual(['g', 'top']);
   });
 });

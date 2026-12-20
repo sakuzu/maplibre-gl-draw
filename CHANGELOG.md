@@ -128,6 +128,8 @@ features, groups, files and layers without writing it.
 - A feature deleted, created again with its ID and deleted once more in
   one `draw.transact` is told as deleted. Only `feature.updated` came, as
   if it was still there. One deleted and created twice is updated once.
+  One created, deleted and created again there is told as created; it was
+  told as deleted last.
 - Another instance of the same `Store` reads the values written to a
   feature while it was in another layer, when one `draw.transact` moves it
   there and back. It kept the values of before.
@@ -135,14 +137,19 @@ features, groups, files and layers without writing it.
   of the offset throws.
 - What a listener writes when it is told a change made with
   `draw.transact(fn, { ignoreLocks: true })` keeps to the locks.
-- With several instances of one `Store`, what a listener of one writes when
-  it is told a write of another is a change of its own for the other, with
-  its own operation and source. The two came as one, and the operation of
-  a bulk edit ended that way was never told as ended.
+- With several instances of one `Store`, each write a listener of one makes
+  when it is told a write of another is a change of its own for the other,
+  with its own operation, source and values before. They came as one, also
+  with a write made in `store.transact`, the operation of a bulk edit ended
+  that way was never told as ended, and `draw.transact` with another source
+  threw there. Every instance is told the changes in the order they were
+  written, each move with the positions of then; a change could come after
+  a later one.
 - A change that writes a feature and then deletes it tells the other
   instances the feature as it was before the change. They were told the
   values and the group it had just before its deletion. The `Store` lists
-  a row deleted before its group goes to another layer as deleted only.
+  a row deleted before its group goes to another layer, or there and back,
+  as deleted only.
 - When `restore` deletes a group the changes created, each feature it takes
   out of it is told once, as it was before. One that came back was told as
   created and then as updated out of that group.
@@ -150,7 +157,12 @@ features, groups, files and layers without writing it.
   `DrawError` with the code `notFound`, also behind a `restore` that
   refuses. It threw an `Error` without a code there.
 - The copies `duplicate` puts in a group of their own are in the layer of
-  that group, when the first group moves to another layer meanwhile.
+  that group, when the first group moves to another layer meanwhile. When
+  their group is deleted meanwhile, the copies made after go in no group;
+  the edit rejected with an `Error` without a code.
+- `feature.updated` of a `restore` gives in `previous` the values of before
+  when no subscriber asks for the values before of its source. A feature
+  not read since it was made came with the new values there.
 - A subscriber that asks for the values before is told a change of
   geometries one of whose features an earlier listener moved to another
   layer. It was told nothing, and an error was logged.
