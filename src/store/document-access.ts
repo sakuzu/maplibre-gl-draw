@@ -113,16 +113,17 @@ export interface DocumentWrites {
   /** Updates a feature */
   updateFeature(id: string, updates: Partial<Feature>): boolean;
   /**
-   * Applies the edit being written in parts first to a feature, before a write of this client
-   * reads the feature to write it, or to make the values it writes (the features a geometry
-   * operation reads to make its result, say), so that the write starts from the values the edit
-   * gives them. A caller that only reads does not call it.
-   * It does nothing when the edit has reached the feature already, or no edit is being written.
-   * Outside a transaction, what it writes is a transaction of its own, a part of the operation
-   * of the edit; inside one, it is written in that transaction. A write that opens a
+   * Applies the edits under way first to features, the one being written in parts and those that
+   * wait for their turn, in the order they were started, before a write of this client reads the
+   * features to write them, or to make the values it writes (the features a geometry operation
+   * reads to make its result, say), so that the write starts from the values the edits give them.
+   * A caller that only reads does not call it.
+   * It does nothing when the edits have reached the feature already, or none is under way.
+   * Outside a transaction, what each edit writes is a transaction of its own, a part of the
+   * operation of that edit; inside one, it is written in that transaction. A write that opens a
    * transaction and then reads the feature calls it before it opens the transaction
    */
-  applyEditFirst?(id: string): void;
+  applyEditsFirst?(ids: readonly string[]): void;
   /** Deletes a feature */
   deleteFeature(id: string): boolean;
   /**
@@ -534,7 +535,8 @@ export interface ItemPosition {
 
 /**
  * Where a feature is created in its container (its group, or its layer when it is in no group):
- * just in front of an item of that container (a feature, or a group of the layer), at the key
+ * just in front of an item of that container (a feature, or a group of the layer; several in front
+ * of one item in the order they are given, from the back to the front), at the key
  * of the order an item has in its own container (the copies of the features of a group, made in
  * a new group in the order of their originals), or at a key of the order given (a document read,
  * whose order of items decides the keys)
@@ -576,8 +578,8 @@ export interface DocumentMoves {
    * fields given (`parent` and `orderKey` included), the geometries, and the deletion (0 brings a
    * deleted row that is kept back, at its place, and any other value deletes the row). The rows
    * that are locked (themselves, their group or their layer; a deleted row by the lock it was
-   * kept with) are left out unless `ignoreLocks` is given, and the edit being written in parts is
-   * applied first to the others. A row whose group is not there goes into the layer, at its front.
+   * kept with) are left out unless `ignoreLocks` is given, and the edits under way are applied
+   * first to the others. A row whose group is not there goes into the layer, at its front.
    * The rows brought back are told as created. A new `parent` puts a row in another layer (that
    * of the parent, or of its group), as the Store writes it: the rows of one call are in one layer
    * and go into the layer given
@@ -734,6 +736,19 @@ export interface DocumentTables {
   getTables(): FeatureTables;
 }
 
+/** A group that is gone, with its values, the layer it was in and its key there */
+export interface GroupPlace {
+  readonly group: Group;
+  readonly layerId: string;
+  readonly key: string;
+}
+
+/**
+ * Called with a group a write of this client deleted: where it was when it went because its last
+ * feature left it, null for one deleted itself
+ */
+export type GroupDeletedWatch = (id: string, emptied: GroupPlace | null) => void;
+
 /** What the operations written in parts read of the layer, and the call before a write */
 export interface DocumentOperations {
   /**
@@ -762,11 +777,11 @@ export interface DocumentOperations {
   writesUntold(): number;
   /**
    * Sets the function called before a write of this client writes the row of a feature (a write
-   * of its values, its deletion, or a move; not its creation), with the ID of the feature, or
-   * takes it back (null). `applyEditFirst` calls the same function, before a write reads the
+   * of its values, its deletion, or a move; not its creation), with the IDs of the features, or
+   * takes it back (null). `applyEditsFirst` calls the same function, before a write reads the
    * feature. Only one is set at a time; a change written to the Store directly does not call it
    */
-  setBeforeFeatureWrite(before: ((id: string) => void) | null): void;
+  setBeforeFeatureWrite(before: ((ids: readonly string[]) => void) | null): void;
   /**
    * Lets go of what the layer keeps for the operations whose last part has not come (the parts
    * of an operation told so far, for its last part to be told even when it is empty)
@@ -780,6 +795,17 @@ export interface DocumentOperations {
   setLayersBeingDeleted(ids: ReadonlySet<string> | null): void;
   /** Runs `fn` as the writes of the deletion of the layers marked, which the mark does not refuse */
   asLayerDeletion<T>(fn: () => T): T;
+  /**
+   * Calls a function with each group a write of this client deletes, until the function returned
+   * is called. An edit that has features left to put in a group that went as its last feature left
+   * it puts the group back with them
+   */
+  watchGroupsDeleted(watch: GroupDeletedWatch): () => void;
+  /**
+   * Deletes a group when no feature is in it, as one its last feature left: `watchGroupsDeleted`
+   * tells where it was
+   */
+  deleteGroupWhenEmpty(id: string): boolean;
   /** Whether a layer is marked as being deleted (see `setLayersBeingDeleted`) */
   isLayerBeingDeleted(id: string): boolean;
   /**

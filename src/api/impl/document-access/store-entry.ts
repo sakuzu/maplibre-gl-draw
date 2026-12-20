@@ -195,6 +195,14 @@ export class StoreEntry {
     return !this.#openedOutermost && this.#wroteRows;
   }
 
+  /**
+   * Whether the transaction of the layer open is the outermost one of the Store: one that folded
+   * into a transaction opened from elsewhere is not
+   */
+  get outermostOpen(): boolean {
+    return this.#depth > 0 && this.#openedOutermost;
+  }
+
   /** Marks the transaction open as one that writes whole geometries (see `markWholeGeometry`) */
   markWholeGeometry(rows?: Int32Array): void {
     if (this.#depth === 0) return;
@@ -417,6 +425,11 @@ export class StoreEntry {
     for (const ref of rows) writes.rows.add(ref);
   }
 
+  /** Whether the layer wrote a row as columns */
+  isColumnRow(ref: number): boolean {
+    return this.#columnWrites?.rows.has(ref) === true;
+  }
+
   /** Where a row written as columns was before its place was written (the first write only) */
   markColumnPlace(ref: number, id: string, container: string, key: string): void {
     notePlaceBefore(this.#columnWritesNow().places, ref, id, container, key);
@@ -434,7 +447,7 @@ export class StoreEntry {
 
   /** Whether a row of a change is read from it: not told by the layer as it wrote it */
   readFromChange(ref: number): boolean {
-    return !this.#ownRows.has(ref) || this.#columnWrites?.rows.has(ref) === true;
+    return !this.#ownRows.has(ref) || this.isColumnRow(ref);
   }
 
   ownsLayer(id: string): boolean {

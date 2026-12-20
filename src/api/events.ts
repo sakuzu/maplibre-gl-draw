@@ -62,7 +62,7 @@ export interface DocumentChange {
   hasMoreParts: boolean;
   /**
    * True on the last change of an operation that stopped before it had written everything
-   * (the document turned read-only, or the instance was destroyed; see
+   * (the document turned read-only, the instance was destroyed, or the edit met an error; see
    * {@link FeaturesCollection}). The parts written stay
    */
   stopped: boolean;

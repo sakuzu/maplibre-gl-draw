@@ -23,6 +23,7 @@
  * object, from the first `restore` that writes them.
  */
 
+import { DrawError } from '../../shared/errors.js';
 import {
   compareRings,
   diffVertices,
@@ -32,6 +33,7 @@ import {
 } from '../../shared/utils/vertex-changes.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureTables, GeometryColumn, RowValues } from '../../store/built-in/types.js';
+import type { GroupPlace } from '../../store/document-access.js';
 import type { Group } from '../../store/types.js';
 import type { FeatureValues } from '../model.js';
 
@@ -99,11 +101,7 @@ export interface GroupChanges {
   /** The groups it created */
   readonly created: readonly string[];
   /** The groups it deleted, with their values and where they were */
-  readonly deleted: ReadonlyArray<{
-    readonly group: Group;
-    readonly layerId: string;
-    readonly key: string;
-  }>;
+  readonly deleted: readonly GroupPlace[];
   /** The groups it moved, with where they were */
   readonly moved: ReadonlyArray<{
     readonly id: string;
@@ -284,7 +282,11 @@ export class SharedValues {
 class HeldValues {
   readonly #shared: SharedValues;
   /** What `features.restore` wrote of them */
-  readonly #marks: RestoreMarks = { written: null, groupsWritten: false, usedUp: false };
+  readonly #marks: RestoreMarks = {
+    written: null,
+    groupsWritten: false,
+    usedUp: false,
+  };
 
   constructor(shared: SharedValues) {
     this.#shared = shared;
@@ -501,23 +503,16 @@ export function valuesOfChange(input: {
     }
     let geometryKinds: Uint8Array | undefined;
     if (before.geometry) {
-      const positions = Int32Array.from(alive);
-      const after =
-        positions.length > 0 && !input.wholeGeometry
-          ? tables.readValues(
-              Int32Array.from(positions, (i) => before.rows[i]),
-              ['geometry'],
-            ).geometry
-          : undefined;
-      geometryKinds = geometryKindsOf(
-        before,
-        after,
-        positions,
-        input.wholeGeometry,
-        start,
-        tracked,
-        isWhole,
-      );
+      const kindsFor = (after: GeometryColumn | undefined, positions: Int32Array): Uint8Array =>
+        geometryKindsOf(before, after, positions, input.wholeGeometry, start, tracked, isWhole);
+      const read = input.wholeGeometry ? [] : geometriesNow(before, alive, input);
+      const [first] = read;
+      geometryKinds = kindsFor(first?.geometry, first?.positions ?? new Int32Array(0));
+      // Those another listener moved to other layers since
+      for (const { geometry, positions } of read.slice(1)) {
+        const kinds = kindsFor(geometry, positions);
+        for (const i of positions) geometryKinds[i] = kinds[i];
+      }
       input.made?.(3);
     }
     const placesBefore = placesBeforeOf(before, input);
@@ -562,6 +557,50 @@ export function valuesOfChange(input: {
   if (ids.length === 0 && groupCount === 0) return null;
   input.made?.(3);
   return new SharedValues(input.before ?? new Map(), { rows, ids, tracked, groups });
+}
+
+/** Geometries read of some of the rows of the values before, by their positions in them */
+interface GeometriesRead {
+  readonly geometry: GeometryColumn | undefined;
+  readonly positions: Int32Array;
+}
+
+/**
+ * The geometries now of the rows of one layer a change wrote, at the positions given: read at once,
+ * or one layer after another when a listener told of the change first moved some of them to other
+ * layers (one whose layer holds another number of values per position is left out)
+ */
+function geometriesNow(
+  before: RowValues,
+  alive: readonly number[],
+  input: { readonly tables: FeatureTables; readonly layerIds: () => readonly string[] },
+): GeometriesRead[] {
+  if (alive.length === 0) return [];
+  const { tables } = input;
+  const read = (at: readonly number[]): GeometriesRead => ({
+    geometry: tables.readValues(
+      Int32Array.from(at, (i) => before.rows[i]),
+      ['geometry'],
+    ).geometry,
+    positions: Int32Array.from(at),
+  });
+  try {
+    return [read(alive)];
+  } catch (error) {
+    if (!(error instanceof DrawError)) throw error;
+  }
+  const byLayer = new Map<string, number[]>();
+  const layerIds = input.layerIds();
+  for (const i of alive) {
+    const ref = before.rows[i];
+    const layerId = layerIds.find((id) => tables.get(id)?.getRowType(ref) != null);
+    if (layerId === undefined) continue;
+    if (tables.getValuesPerPosition(layerId) !== before.geometry?.valuesPerPosition) continue;
+    const list = byLayer.get(layerId);
+    if (list) list.push(i);
+    else byLayer.set(layerId, [i]);
+  }
+  return Array.from(byLayer.values(), read);
 }
 
 /**

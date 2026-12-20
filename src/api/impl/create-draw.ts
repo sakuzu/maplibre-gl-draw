@@ -163,16 +163,15 @@ export function createDrawOnEngine(
       const given = transactOptions?.source;
       const ignoreLocks = transactOptions?.ignoreLocks === true;
       const open = (source: UpdateSource, body: () => T): T => {
-        const run = () =>
-          store.transact(() => {
-            transactDepth += 1;
-            try {
-              return body();
-            } finally {
-              transactDepth -= 1;
-            }
-          }, source);
-        return ignoreLocks ? withLocksIgnored(store, run) : run();
+        // The locks are ignored in `fn` only: what a listener writes when it is told keeps to them
+        return store.transact(() => {
+          transactDepth += 1;
+          try {
+            return ignoreLocks ? withLocksIgnored(store, body) : body();
+          } finally {
+            transactDepth -= 1;
+          }
+        }, source);
       };
       if (transactDepth > 0) {
         // Inside a draw.transact of this instance: the source of the outer one, and no other
@@ -182,15 +181,13 @@ export function createDrawOnEngine(
       }
       // The outermost one: a bulk edit started in `fn` makes its change the first part
       const source = given ?? 'local';
-      return edits.inTransaction(source, ignoreLocks, (endOfFn) =>
+      return edits.inTransaction(source, ignoreLocks, (asFn) =>
         open(source, () => {
           // Inside a transaction opened on the Store directly, whose source is another, it writes
           // nothing: what the writes of the instance would fold into is that transaction
           const outer = store.currentSource();
           if (outer !== undefined && outer !== source) throw nestedSourceError(source, outer);
-          const result = fn();
-          endOfFn();
-          return result;
+          return asFn(fn);
         }),
       );
     },
@@ -208,7 +205,7 @@ export function createDrawOnEngine(
       try {
         // The operations under way are dropped first, so that the state of this client lets go of
         // nothing while the instance is destroyed (those a caller of the Store left open are
-        // taken as ended); then the edit being written ends its operation, and every edit rejects
+        // taken as ended); then the edits a part of which was told end theirs, and every edit rejects
         store.releaseOpenOperations();
         stopNotingLayers();
         edits.destroy();

@@ -7,13 +7,14 @@
  * in the order they were started
  *
  * The edit of the tests appends its tag to an attribute of each feature, so the attribute of a
- * feature lists the edits applied to it, in the order they were applied. A model applies each edit
- * whole when it starts being written (the earlier edits have ended), to the features of its target
- * there then and not locked; the writes of this client meanwhile (a lock, a deletion, a new
- * geometry, another attribute written with those the feature has) come after it, as the edit is
- * applied first to the feature they touch, before they read it. An edit that
- * read-only or destroy stops has written a part of its features: those must be features the model
- * applies it to. The random numbers come from a generator of a fixed seed, so a failure repeats.
+ * feature lists the edits applied to it, in the order they were applied, with the writes of this
+ * client that start the list again. A model applies each edit whole when it starts being written
+ * (the earlier edits have ended), to the features of its target there then and not locked, and
+ * applies the edits that wait to a feature when a write of this client (a lock, a deletion, a new
+ * geometry, an attribute) touches it: the write comes after every edit started before it. An edit
+ * that read-only or destroy stops has written a part of its features: those must be features the
+ * model applies it to. The random numbers come from a generator of a fixed seed, so a failure
+ * repeats.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -65,9 +66,9 @@ interface ModelEdit {
   readonly missing: number;
   /** What its promise settled with */
   readonly result: { value?: EditCounts | null; error?: unknown; done: boolean };
-  /** The features it is applied to and those it leaves locked, once it starts being written */
-  applied: Set<string> | null;
-  locked: Set<string> | null;
+  /** The features it is applied to and those it leaves locked, so far */
+  readonly applied: Set<string>;
+  readonly locked: Set<string>;
   /** Whether read-only or destroy stopped it */
   stopped: boolean;
   /** Whether destroy stopped it */
@@ -94,6 +95,8 @@ async function runOnce(seed: number): Promise<void> {
   const locked = new Set<string>();
   /** The last value a write of this client gave the attribute `mark` of each feature */
   const marks = new Map<string, number>();
+  /** The last write that started the list of each feature again, and the edits started before it */
+  const resets = new Map<string, { readonly tag: string; readonly after: number }>();
   let readOnly = false;
   let destroyed = false;
   const model: ModelEdit[] = [];
@@ -108,12 +111,22 @@ async function runOnce(seed: number): Promise<void> {
     },
   });
 
+  /** The model applies an edit to a feature, unless it did */
+  const apply = (edit: ModelEdit, id: string): void => {
+    if (!alive.has(id) || edit.applied.has(id) || edit.locked.has(id)) return;
+    (locked.has(id) ? edit.locked : edit.applied).add(id);
+  };
+
   /** The edit at the head of the queue starts being written: the model applies it whole */
   const begin = (): void => {
     const head = queue[0];
-    if (!head || head.applied) return;
-    head.applied = new Set(head.targets.filter((id) => alive.has(id) && !locked.has(id)));
-    head.locked = new Set(head.targets.filter((id) => alive.has(id) && locked.has(id)));
+    if (head) for (const id of head.targets) apply(head, id);
+  };
+
+  /** A write of this client touches a feature: every edit not ended is applied to it first */
+  const touch = (id: string): void => {
+    if (readOnly) return;
+    for (const edit of queue) if (edit.targets.includes(id)) apply(edit, id);
   };
 
   /** Takes the edits that ended out of the queue, and begins the next */
@@ -135,11 +148,6 @@ async function runOnce(seed: number): Promise<void> {
     for (const edit of queue) {
       edit.stopped = true;
       edit.destroyed = byDestroy;
-      // An edit that waited applies to nothing
-      if (!edit.applied) {
-        edit.applied = new Set();
-        edit.locked = new Set();
-      }
     }
   };
 
@@ -174,8 +182,8 @@ async function runOnce(seed: number): Promise<void> {
         targets,
         missing,
         result,
-        applied: refused ? new Set() : null,
-        locked: refused ? new Set() : null,
+        applied: new Set(),
+        locked: new Set(),
         stopped: false,
         destroyed: false,
       };
@@ -192,6 +200,7 @@ async function runOnce(seed: number): Promise<void> {
       // Locks or unlocks a feature: a write of this client
       const id = pick(living);
       const value = !locked.has(id);
+      touch(id);
       const written = draw.features.update(id, { locked: value });
       if (!readOnly) {
         expect(written).not.toBeNull();
@@ -200,6 +209,7 @@ async function runOnce(seed: number): Promise<void> {
       }
     } else if (roll < 0.8 && living.length > 0) {
       const id = pick(living);
+      touch(id);
       const deleted = draw.features.delete(id);
       if (!readOnly && !locked.has(id)) {
         expect(deleted).toBe(true);
@@ -212,14 +222,20 @@ async function runOnce(seed: number): Promise<void> {
       await flush();
     } else if (roll < 0.92 && living.length > 0) {
       const id = pick(living);
+      touch(id);
       draw.features.update(id, {
         geometry: { type: 'Point', coordinates: [random(), random()] },
       });
     } else if (living.length > 0) {
-      // A write of the same field the edits write: update reads the attributes and writes them
-      // with its own, so the edit is applied to the feature before the write reads it
+      // A write of the attribute the edits write, and of another one: the edits started before it
+      // are written over, and those started after it are applied to what it wrote
       const id = pick(living);
-      if (draw.features.update(id, { properties: { mark: step } }) !== null) marks.set(id, step);
+      touch(id);
+      const properties = { mark: step, log: `W${step};` };
+      if (draw.features.update(id, { properties }) !== null) {
+        marks.set(id, step);
+        resets.set(id, { tag: `W${step}`, after: model.length });
+      }
     }
   }
   if (random() < 0.3) {
@@ -241,9 +257,12 @@ async function runOnce(seed: number): Promise<void> {
     const tags = logOf(id)
       .split(';')
       .filter((name) => name !== '');
+    const reset = resets.get(id);
     const expected = model
-      .filter((edit) => (edit.stopped ? tags.includes(edit.tag) : edit.applied?.has(id)))
+      .slice(reset?.after)
+      .filter((edit) => (edit.stopped ? tags.includes(edit.tag) : edit.applied.has(id)))
       .map((edit) => edit.tag);
+    if (reset) expected.unshift(reset.tag);
     expect(tags, `the edits applied to ${id} (seed ${seed})`).toEqual(expected);
     const mark = (destroyed ? readRowFeature(store, id) : draw.features.get(id))?.properties.mark;
     expect(mark, `the mark of ${id} (seed ${seed})`).toBe(marks.get(id));
@@ -252,7 +271,7 @@ async function runOnce(seed: number): Promise<void> {
   for (const edit of model) {
     const { result } = edit;
     expect(result.done, `${edit.tag} has ended (seed ${seed})`).toBe(true);
-    const applied = edit.applied ?? new Set<string>();
+    const { applied } = edit;
     if (edit.stopped) {
       // What a stopped edit wrote is a part of what the model applies it to
       for (const id of seen.get(edit) ?? []) expect(applied.has(id)).toBe(true);
@@ -263,11 +282,11 @@ async function runOnce(seed: number): Promise<void> {
       }
       continue;
     }
-    if (applied.size === 0 && (edit.locked?.size ?? 0) === 0 && result.value === null) continue;
+    if (applied.size === 0 && edit.locked.size === 0 && result.value === null) continue;
     expect(result.value, `the counts of ${edit.tag} (seed ${seed})`).toEqual({
       operationId: expect.any(Number),
       changedCount: applied.size,
-      lockedCount: edit.locked?.size ?? 0,
+      lockedCount: edit.locked.size,
       missingCount: edit.missing,
       stopped: false,
     });

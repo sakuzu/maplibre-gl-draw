@@ -19,7 +19,7 @@ import type {
   Store as RowStore,
   StoreGroup,
 } from '../../../store/built-in/types.js';
-import type { CreatedPlace } from '../../../store/document-access.js';
+import type { CreatedPlace, GroupDeletedWatch } from '../../../store/document-access.js';
 import type { ClientState } from '../../../store/memory/ui-state.js';
 import type {
   DocumentFeature,
@@ -69,11 +69,12 @@ export function createDocumentWrites(
   const { bumpLayer, bumpGroup, layerOf, groupOf, getLayer, getGroup } = handed;
   const { layerOfGroup, layerOfRow, rowsOfLayer } = places;
   const { itemIdsOf, memberIdsOf, countMembers, rowKeyOf, keyInFrontOf } = order;
-  const { frontTaken, keyTaken, placesWritten, isEndKey, tailKeyOf, keyOfPlace } = endKeys;
+  const { frontTaken, keyTaken, placesWritten, isEndKey, tailKeyOf, keyOfPlace, keysInFrontOf } =
+    endKeys;
   const { notePlacesWritten } = movesBefore;
   const { writePendingPlaces, mergeDocument, deletedNow, placesBeforeWrite } = buffer;
   /** Calls the function set before a write of this client writes the row of a feature */
-  const beforeWrite = (id: string): void => beforeFeatureWrite?.(id);
+  const beforeWrite = (ids: readonly string[]): void => beforeFeatureWrite?.(ids);
 
   /** The rows of the features of IDs the change being built deleted, kept while it is written */
   const rowsDeletedNow = (ids: readonly string[]): number[] => {
@@ -141,6 +142,30 @@ export function createDocumentWrites(
     }
   };
 
+  /**
+   * Writes the place of rows of one layer the transaction wrote as columns before: where they were
+   * is noted as such a write notes it, and nothing is told
+   */
+  const writePlacesAsColumns = (
+    places: ReadonlyArray<{ id: string; parent: string; key: string }>,
+  ): void => {
+    writePendingPlaces();
+    const rows = Int32Array.from(places, ({ id }) => tables.getRowRef(id) as number);
+    const now = tables.readValues(rows, ['parent', 'orderKey']).fields;
+    storeEntry.writeRows({
+      rows,
+      fields: new Map<FeatureRowField, unknown[]>([
+        ['parent', places.map(({ parent }) => parent)],
+        ['orderKey', places.map(({ key }) => key)],
+      ]),
+    });
+    storeEntry.markWrote();
+    places.forEach(({ id }, i) => {
+      const container = String(now.get('parent')?.[i]);
+      storeEntry.markColumnPlace(rows[i], id, container, String(now.get('orderKey')?.[i] ?? ''));
+    });
+  };
+
   /** Tells a change of the order of a layer, from what it was */
   const layerOrderChanged = (layerId: string, previous: Layer | undefined): void => {
     bumpLayer(layerId);
@@ -161,7 +186,10 @@ export function createDocumentWrites(
    * What is called before a write of this client writes the row of a feature, with its ID (see
    * `DocumentOperations.setBeforeFeatureWrite`)
    */
-  let beforeFeatureWrite: ((id: string) => void) | null = null;
+  let beforeFeatureWrite: ((ids: readonly string[]) => void) | null = null;
+
+  /** What is called with each group deleted (see `DocumentOperations.watchGroupsDeleted`) */
+  const groupWatches = new Set<GroupDeletedWatch>();
 
   /**
    * Runs one write of the document unless read-only; true once it applied, false when the Store
@@ -271,6 +299,22 @@ export function createDocumentWrites(
     };
     for (const feature of features)
       storeEntry.refuseInDeletion(feature.layerId, layerOfGroup(feature.groupId));
+    /** The items several features go in front of, with how many do, then the keys left for them */
+    const shared = new Map<string, { count: number; keys: string[] | null }>();
+    for (const place of places ?? []) {
+      if (!('inFrontOf' in place)) continue;
+      const entry = shared.get(place.inFrontOf);
+      if (entry) entry.count += 1;
+      else shared.set(place.inFrontOf, { count: 1, keys: null });
+    }
+    const keyAt = (container: string, place: CreatedPlace): string => {
+      const entry = 'inFrontOf' in place ? shared.get(place.inFrontOf) : undefined;
+      if (!entry || entry.count === 1 || !('inFrontOf' in place)) {
+        return keyOfPlace(container, place);
+      }
+      entry.keys ??= keysInFrontOf(container, place.inFrontOf, entry.count);
+      return entry.keys.shift() as string;
+    };
     try {
       for (const [at, feature] of features.entries()) {
         if (pendingRows?.has(feature.id) || getFeature(feature.id)) {
@@ -287,7 +331,7 @@ export function createDocumentWrites(
         const container = stored.groupId ?? stored.layerId;
         const place = places?.[at];
         const before = stored.groupId !== undefined ? getGroup(container) : getLayer(container);
-        const key = place ? keyOfPlace(container, place) : tailKeyOf(container);
+        const key = place ? keyAt(container, place) : tailKeyOf(container);
         pendingRows ??= new Map();
         pendingRows.set(stored.id, { container, key });
         batch.push({ stored, geometry: feature.geometry, container, key, before });
@@ -316,7 +360,7 @@ export function createDocumentWrites(
     updates: Partial<Feature>,
     place?: { parent: string; key: string },
   ): void => {
-    beforeWrite(id);
+    beforeWrite([id]);
     const previous = getFeature(id);
     if (!previous) throw new Error(`Feature with id "${id}" not found`);
     storeEntry.refuseInDeletion(previous.layerId, updates.layerId, layerOfGroup(updates.groupId));
@@ -395,14 +439,12 @@ export function createDocumentWrites(
     });
     if (leftGroup === undefined) return;
     // While the places of many rows are written, the groups left empty go once they are written
-    if (!buffer.noteLeftGroup(leftGroup) && countMembers(leftGroup) === 0) {
-      deleteGroupRow(leftGroup);
-    }
+    if (!buffer.noteLeftGroup(leftGroup)) deleteWhenEmpty(leftGroup);
   };
 
   /** Deletes the row of a feature, and the group its going leaves empty */
   const deleteFeatureRow = (id: string): void => {
-    beforeWrite(id);
+    beforeWrite([id]);
     const feature = getFeature(id);
     if (!feature) throw new Error(`Feature with id "${id}" not found`);
     storeEntry.refuseInDeletion(feature.layerId);
@@ -428,27 +470,48 @@ export function createDocumentWrites(
       bumpGroup(feature.groupId);
       groupOrderChanged(feature.groupId, groupBefore);
       // A group whose last feature goes is deleted with it
-      if (countMembers(feature.groupId) === 0) deleteGroupRow(feature.groupId);
+      deleteWhenEmpty(feature.groupId);
     }
   };
 
-  /** Deletes a group: its features take its place in its layer, and lose their group */
-  const deleteGroupRow = (id: string): void => {
+  /** Deletes a group a feature left when it was its last one */
+  const deleteWhenEmpty = (groupId: string): void => {
+    if (store.getGroup(groupId) && countMembers(groupId) === 0) deleteGroupRow(groupId, true);
+  };
+
+  /**
+   * Deletes a group: its features take its place in its layer, and lose their group
+   *
+   * @param emptied - Whether it goes because its last feature left it
+   */
+  const deleteGroupRow = (id: string, emptied = false): void => {
     const base = store.getGroup(id);
     if (!base) throw new Error(`Group with id "${id}" not found`);
     storeEntry.refuseInDeletion(base.layerId);
     const group = getGroup(id) as Group;
-    const layerId = base.layerId;
+    const { layerId, orderKey: key } = base;
     const layerBefore = getLayer(layerId);
     const memberIds = memberIdsOf(id);
-    const members = memberIds.map((memberId) => getFeature(memberId) as Feature);
     // The features go where the group was
     if (memberIds.length > 0) {
       const keys = keysBetween(base.orderKey, keyInFrontOf(base), memberIds.length);
+      const places = memberIds.map((memberId, i) => ({
+        id: memberId,
+        parent: layerId,
+        key: keys[i],
+      }));
+      // The rows the same transaction wrote as columns are read from the change of the Store: what
+      // this does to them is told there, from where they were before the transaction
+      const asColumns: typeof places = [];
+      const others: typeof places = [];
+      for (const place of places) {
+        const ref = tables.getRowRef(place.id);
+        (ref !== undefined && storeEntry.isColumnRow(ref) ? asColumns : others).push(place);
+      }
+      if (asColumns.length > 0) writePlacesAsColumns(asColumns);
+      const members = others.map((at) => getFeature(at.id) as Feature);
       placesTogether(() => {
-        writePlaces(
-          memberIds.map((memberId, i) => ({ id: memberId, parent: layerId, key: keys[i] })),
-        );
+        writePlaces(others);
         // Each feature leaves its group, told with the places written (see `PlaceScope`)
         for (const member of members) {
           if (!member) continue;
@@ -470,6 +533,7 @@ export function createDocumentWrites(
     placesWritten();
     bumpLayer(layerId);
     handed.forgetGroup(id);
+    for (const watch of groupWatches) watch(id, emptied ? { group, layerId, key } : null);
     layerOrderChanged(layerId, layerBefore);
     mergeDocument({ groups: { deleted: [group] } });
   };
@@ -641,9 +705,7 @@ export function createDocumentWrites(
    */
   const placesTogether = (fn: () => void): void => {
     const left = buffer.together(fn);
-    for (const groupId of new Set(left)) {
-      if (store.getGroup(groupId) && countMembers(groupId) === 0) deleteGroupRow(groupId);
-    }
+    for (const groupId of new Set(left)) deleteWhenEmpty(groupId);
   };
 
   /** Deletes the row of a feature, and lets this client forget it outside a part of an operation */
@@ -722,7 +784,7 @@ export function createDocumentWrites(
     beforeWrite,
     mergeDocument,
     /** Sets what is called before a write of this client writes the row of a feature */
-    setBeforeFeatureWrite: (before: ((id: string) => void) | null): void => {
+    setBeforeFeatureWrite: (before: ((ids: readonly string[]) => void) | null): void => {
       beforeFeatureWrite = before;
     },
     /** The container and the key of a feature being created, not written to the Store yet */
@@ -738,6 +800,11 @@ export function createDocumentWrites(
     updateFeatureRow,
     deleteFeatureNow,
     deleteGroupRow,
+    deleteWhenEmpty,
+    watchGroupsDeleted(watch: GroupDeletedWatch): () => void {
+      groupWatches.add(watch);
+      return () => groupWatches.delete(watch);
+    },
     createLayerRow,
     updateLayerRow,
     deleteLayerRow,

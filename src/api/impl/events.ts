@@ -237,6 +237,7 @@ export function connectStoreEvents(hub: EventHub, store: InstanceDocument): () =
   const counts = watchChanges(store, {
     wanted: () => readsChanges() || hub.has('feature.moved') || hub.has('group.moved') || follows(),
     deletedFeatures: () => hub.has('feature.deleted'),
+    updatedFeatures: () => hub.has('feature.updated'),
     asksValues(change) {
       const asking = hub.subscribers().filter((subscriber) => subscriber.asks(change));
       return asking.length > 0 ? asking : null;

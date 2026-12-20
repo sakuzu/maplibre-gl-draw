@@ -796,6 +796,117 @@ describe('a rotation of a single feature of a Point geometry', () => {
     expect(attributeOf(one, 'maplibre-gl-draw:rotation')).toBeUndefined();
     expect(xyOf(one)).toEqual([3, 4]);
   });
+
+  it('turns a point about where the edits before it put it, when a write touches it while the rotation waits', async () => {
+    const ids = points(40);
+    const one = image(1, 0, { 'maplibre-gl-draw:rotation': 10 });
+    draw.extensions.setTransformProvider(slowBuiltIn(5));
+    const move = settled(draw.features.translate([...ids, one], { from: [0, 0], to: [0, 0.5] }));
+    const turn = settled(
+      draw.features.rotate([one], { center: [0, 0], counterclockwiseDegrees: 90 }),
+    );
+    draw.features.update(one, { properties: { touched: true } });
+    const check = () => {
+      expect(xyOf(one)[0]).toBeCloseTo(1, 3);
+      expect(xyOf(one)[1]).toBeCloseTo(0.5, 3);
+      expect(attributeOf(one, 'maplibre-gl-draw:rotation')).toBe(100);
+      expect(attributeOf(one, 'touched')).toBe(true);
+    };
+    check();
+    await allTasks();
+    check();
+    expect((move.value as EditCounts).changedCount).toBe(41);
+    expect((turn.value as EditCounts).changedCount).toBe(1);
+  });
+
+  it('applies the edits after a rotation that is refused when a write touches the point', async () => {
+    const ids = points(40);
+    const one = image(3, 4);
+    const all = [...ids, one];
+    const first = settled(draw.features.updateAll(all, { properties: { step: 'first' } }));
+    const builtIn = createBuiltInTransform();
+    draw.extensions.setTransformProvider({
+      name: 'about the origin only',
+      accepts: (operation) => operation.kind !== 'rotate' || operation.center[0] === 0,
+      apply: builtIn.apply,
+    });
+    const turn = settled(
+      draw.features.rotate([one], { center: [0, 0], counterclockwiseDegrees: 45 }),
+    );
+    const last = settled(draw.features.updateAll(all, { properties: { step: 'last' } }));
+    draw.features.update(one, { properties: { step: 'write' } });
+    await allTasks();
+    expect((turn.error as DrawError).code).toBe('invalidInput');
+    expect((first.value as EditCounts).changedCount).toBe(41);
+    expect((last.value as EditCounts).changedCount).toBe(41);
+    expect(attributeOf(one, 'step')).toBe('write');
+    expect(attributeOf(ids[0], 'step')).toBe('last');
+  });
+});
+
+describe('a computation that throws', () => {
+  /** A computation that throws from the call after `good` calls on */
+  const failing = (good: number, error: Error) => {
+    const builtIn = createBuiltInTransform();
+    let calls = 0;
+    return {
+      name: 'failing',
+      accepts: () => true,
+      apply: (...given: Parameters<typeof builtIn.apply>) => {
+        if (calls++ >= good) throw error;
+        builtIn.apply(...given);
+      },
+    };
+  };
+
+  it('ends its edit only, when a write touches a feature the waiting edit would move', async () => {
+    const [a, b] = points(2);
+    const before = xyOf(a);
+    const error = new Error('not computed');
+    const first = settled(draw.features.updateAll([a, b], { properties: { step: 'first' } }));
+    draw.extensions.setTransformProvider(failing(0, error));
+    const move = settled(draw.features.translate([a, b], { from: [0, 0], to: [0, 0.5] }));
+    const last = settled(draw.features.updateAll([a, b], { properties: { step: 'last' } }));
+    expect(draw.features.update(a, { properties: { step: 'write' } })).not.toBeNull();
+    await allTasks();
+    expect(move.error).toBe(error);
+    expect(xyOf(a)).toEqual(before);
+    expect(attributeOf(a, 'step')).toBe('write');
+    expect(attributeOf(b, 'step')).toBe('last');
+    expect((first.value as EditCounts).changedCount).toBe(2);
+    expect((last.value as EditCounts).changedCount).toBe(2);
+  });
+
+  it('rejects the rotation of a single point with the error', async () => {
+    const one = image(3, 4);
+    const error = new Error('not computed');
+    draw.extensions.setTransformProvider(failing(0, error));
+    const turn = settled(
+      draw.features.rotate([one], { center: [0, 0], counterclockwiseDegrees: 45 }),
+    );
+    expect(draw.features.update(one, { properties: { touched: true } })).not.toBeNull();
+    await allTasks();
+    expect(turn.error).toBe(error);
+    expect(attributeOf(one, 'touched')).toBe(true);
+    expect(attributeOf(one, 'maplibre-gl-draw:rotation')).toBeUndefined();
+  });
+
+  it('keeps what was written before, and closes the operation as one that stopped', async () => {
+    const ids = points(40);
+    const error = new Error('not computed');
+    draw.extensions.setTransformProvider(failing(1, error));
+    const parts: boolean[][] = [];
+    draw.on('document.changed', ({ hasMoreParts, stopped }) => parts.push([hasMoreParts, stopped]));
+    const move = settled(draw.features.translate(ids, { from: [0, 0], to: [0, 0.5] }));
+    await allTasks();
+    expect(move.error).toBe(error);
+    expect(parts).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+    expect(xyOf(ids[0])[1]).toBeCloseTo(0.5, 3);
+    expect(xyOf(ids[39])[1]).toBe(0);
+  });
 });
 
 // ----------------------------------------------------------------------------

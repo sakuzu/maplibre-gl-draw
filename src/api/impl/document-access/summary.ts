@@ -81,6 +81,8 @@ export interface ChangeWatch {
    * the values the rows had before it): only while they are told one by one
    */
   deletedFeatures(): boolean;
+  /** Whether the features a change updated are told one by one, with what they were before it */
+  updatedFeatures(): boolean;
   /**
    * Asked before a transaction writes, once: anything but null makes the change carry the values
    * the rows had before it, and is carried with it (`ChangeSummary.askedBy`)

@@ -14,7 +14,7 @@ import type { Store } from '../../store/built-in/types.js';
 import { createMapStub, rowWrites } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { Feature } from '../model.js';
-import { createDrawOnEngine } from './create-draw.js';
+import { createDraw, createDrawOnEngine } from './create-draw.js';
 import { createEngine } from './engine.js';
 
 const draws: Draw[] = [];
@@ -133,5 +133,83 @@ describe('a feature deleted and created again with its ID in one transaction', (
       });
     }, 'remote');
     expectUpdatedOnce(host);
+  });
+
+  /** Makes `a` (`m`), or makes and updates it (`c`), updates (`u`) or deletes it (`d`), in order */
+  const steps = (draw: Draw, order: string): void => {
+    let n = 1;
+    draw.transact(() => {
+      for (const step of order) {
+        n += 1;
+        const geometry = { type: 'Point' as const, coordinates: [n, n] };
+        if (step === 'c' || step === 'm')
+          draw.features.create({ id: 'a', type: 'Point', geometry, properties: { n } });
+        if (step === 'c' || step === 'u') draw.features.update('a', { properties: { n } });
+        if (step === 'd') draw.features.delete('a');
+      }
+    });
+  };
+
+  it.each(['dcd', 'udcd', 'dcudcd'])('is deleted once when it is gone in the end (%s)', (order) => {
+    const { draw, told, changes, before } = instance();
+    const deleted: Feature[] = [];
+    draw.on('feature.deleted', ({ feature }) => deleted.push(feature));
+    steps(draw, order);
+    const updates = order.startsWith('u') ? ['updated'] : [];
+    expect(told.map((entry) => entry.kind)).toEqual([...updates, 'deleted']);
+    expect(deleted[0].geometry).toEqual(before.geometry);
+    expect(deleted[0].properties).toEqual({ n: order.startsWith('u') ? 2 : 1 });
+    expect(changes).toEqual([{ created: [], updated: [], deleted: ['a'] }]);
+  });
+
+  it.each(['dc', 'dm', 'dcu', 'udm', 'udc', 'dcdc', 'udcudm', 'udcudcu'])(
+    'is updated once when it is there (%s)',
+    (order) => {
+      const { draw, told, changes, before } = instance();
+      steps(draw, order);
+      const now = draw.features.get('a') as Feature;
+      expect(now.properties).toEqual({ n: order.length + 1 });
+      expect(told).toEqual([{ kind: 'updated', id: 'a', feature: now, previous: before }]);
+      expect(changes).toEqual([{ created: [], updated: ['a'], deleted: [] }]);
+    },
+  );
+
+  it.each([
+    ['cd', false],
+    ['cud', false],
+    ['cdc', true],
+    ['cudcu', true],
+    ['cdcd', false],
+    ['cudcud', false],
+  ])('is no update of a feature the transaction made first (%s)', (order, there) => {
+    const { draw, told, changes } = instance();
+    draw.features.delete('a');
+    told.length = 0;
+    changes.length = 0;
+    steps(draw, order);
+    expect(draw.features.get('a') !== undefined).toBe(there);
+    expect(changes.at(-1)?.deleted ?? []).toEqual([]);
+    expect(changes.at(-1)?.created ?? []).toEqual(there ? ['a'] : []);
+    const times = (kind: string): number => told.filter((entry) => entry.kind === kind).length;
+    expect(times('created')).toBe(1);
+    // One that is there is told as it was made last, and not as deleted
+    expect(times('deleted')).toBe(there ? 0 : 1);
+  });
+});
+
+describe('a feature that leaves its layer and comes back in one transaction', () => {
+  it('has the values written there for the other instances of the Store', () => {
+    const { draw, store } = instance();
+    const other = createDraw(createMapStub().map, { store });
+    draws.push(other);
+    const [layerId] = draw.layers.getOrder();
+    draw.layers.create({ id: 'second', name: 'second' });
+    expect(other.features.get('a')?.properties).toEqual({ n: 1 });
+    draw.transact(() => {
+      draw.features.moveMany(['a'], { layerId: 'second' });
+      draw.features.update('a', { properties: { n: 2 } });
+      draw.features.moveMany(['a'], { layerId });
+    });
+    expect(other.features.get('a')?.properties).toEqual({ n: 2 });
   });
 });

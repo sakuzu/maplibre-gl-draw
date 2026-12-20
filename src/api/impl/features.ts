@@ -207,7 +207,7 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
             }
             // A single feature of a Point geometry with a field of rotation turns about its
             // position, read when the edit is about to write to it: the edits started before it
-            // have all ended then. A computation that does not take the rotation about that
+            // have all been applied to it then. A computation that does not take the rotation about that
             // center rejects the edit there, and nothing of it is written
             let work: TransformWork | undefined;
             return {
@@ -218,6 +218,7 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
               writeFeatures(ids, changed) {
                 work?.writeFeatures(ids, changed);
               },
+              outcome: () => work?.outcome(),
             };
           },
           {
@@ -313,15 +314,19 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     return feature;
   };
   /**
-   * A feature read to be written, or to make the values a write writes: the edit being written in
-   * parts is applied to it first, before it is read, so that the write starts from the values the
-   * edit gives it
+   * A feature read to be written, or to make the values a write writes: the edits under way are
+   * applied to it first, before it is read, so that the write starts from the values they give it
    */
   const requireToWrite = (id: unknown): StoredFeature => {
-    if (typeof id === 'string') store.applyEditFirst?.(id);
+    if (typeof id === 'string') store.applyEditsFirst?.([id]);
     return require(id);
   };
-  const requireAllToWrite = (ids: unknown): StoredFeature[] => requireIds(ids).map(requireToWrite);
+  /** The same for several features: the edits are applied to them all before any is read */
+  const requireAllToWrite = (ids: unknown): StoredFeature[] => {
+    const given = requireIds(ids);
+    store.applyEditsFirst?.(given);
+    return given.map(require);
+  };
 
   /** The features in stacking order, from the back, sorted from their own places */
   const inStackingOrder = (features: StoredFeature[]): StoredFeature[] => {
@@ -428,10 +433,11 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
 
     updateMany(patches) {
       if (!Array.isArray(patches)) throw invalidInput('The patches must be an array');
+      for (const entry of patches) requireRecord(entry, 'Each entry');
+      store.applyEditsFirst?.(patches.map(({ id }) => id));
       const seen = new Set<string>();
       const prepared = patches.map((entry) => {
-        requireRecord(entry, 'Each entry');
-        const feature = requireToWrite((entry as { id: unknown }).id);
+        const feature = require(entry.id);
         if (seen.has(feature.id)) throw invalidInput(`The ID ${feature.id} is given twice`);
         seen.add(feature.id);
         const updates = preparePatch(
@@ -618,8 +624,9 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
 
     split(id, lineId) {
       // The area is deleted, the line stays
-      const area = requireToWrite(id);
-      const line = requireToWrite(lineId);
+      store.applyEditsFirst?.([id, lineId]);
+      const area = require(id);
+      const line = require(lineId);
       if (!isAreaFeature(area)) throw invalidInput(`The feature ${area.id} is not an area`);
       if (!isSplitLineFeature(line)) throw invalidInput(`The feature ${line.id} is not a line`);
       if (refuseChange([area])) return null;
@@ -672,7 +679,7 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
   }
 
   /**
-   * The features as areas in stacking order, at least `min` of them, with the edit being written
+   * The features as areas in stacking order, at least `min` of them, with the edits under way
    * applied to them first: those the operation deletes, and those it only reads to make its result
    */
   function requireAreas(ids: unknown, min: number): StoredFeature[] {

@@ -370,10 +370,10 @@ export class SelectModeDragHandler {
     const ofVertices = hitResult.type === 'vertex' || hitResult.type === 'midpoint';
     if (ofVertices && context.drawn.givesGeometry(featureId)) return;
 
-    // The bulk edit being written reaches the feature grabbed before the drag reads where it is,
-    // as a write of that edit (told with its number): what the drag shows starts from the feature
+    // The bulk edits under way reach the feature grabbed before the drag reads where it is, as
+    // writes of those edits (told with their numbers): what the drag shows starts from the feature
     // as it is drawn, and it writes nothing itself until it is let go of
-    store.applyEditFirst?.(featureId);
+    store.applyEditsFirst?.([featureId]);
 
     // Core attaches no meaning to auxiliary handles, so first ask the provider whether it
     // accepts the delegation. If it refuses, core starts nothing (dragPan is not stopped either

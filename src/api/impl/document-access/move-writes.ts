@@ -63,8 +63,8 @@ export function createMoveWrites(
    * order given
    */
   const createGroupWithRows = (group: Group, featureIds: readonly string[]): void => {
-    // The features are read to be written: the edit being written in parts is applied first
-    for (const id of featureIds) beforeWrite(id);
+    // The features are read to be written: the edits under way are applied first
+    beforeWrite(featureIds);
     const given = new Set(featureIds);
     // The features in stacking order, to find the frontmost; they join in the order given
     const inOrder = sortInStackingOrder([...given]);
@@ -97,7 +97,7 @@ export function createMoveWrites(
       const before = getLayer(layerId);
       const keys = keysAt(layerId, ids, to.index);
       ids.forEach((id, i) => {
-        beforeWrite(id);
+        beforeWrite([id]);
         const feature = getFeature(id);
         if (!feature) return;
         if (feature.layerId !== layerId || feature.groupId !== undefined) {
@@ -126,7 +126,7 @@ export function createMoveWrites(
       const before = getGroup(groupId);
       const keys = keysAt(groupId, ids, to.index);
       ids.forEach((id, i) => {
-        beforeWrite(id);
+        beforeWrite([id]);
         const feature = getFeature(id);
         if (!feature) return;
         if (feature.groupId !== groupId) {
@@ -151,7 +151,7 @@ export function createMoveWrites(
     // Out of their groups: each feature stays in its layer
     const byLayer = new Map<string, Feature[]>();
     for (const id of ids) {
-      beforeWrite(id);
+      beforeWrite([id]);
       const feature = getFeature(id);
       if (!feature) continue;
       const list = byLayer.get(feature.layerId) ?? [];

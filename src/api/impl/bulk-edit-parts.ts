@@ -87,6 +87,24 @@ export interface Edit {
   at: number;
   /** Whether a part of it was written */
   started: boolean;
+  /**
+   * Whether a change that more follow was made its part otherwise than by a part written in its
+   * turn (it was applied first to a feature in a transaction of its own, or started in a
+   * `draw.transact`): its last part is owed to the subscribers
+   */
+  opened: boolean;
+  /**
+   * Whether its last part is written: it ends once the part is told, and nothing a listener of
+   * that part does (read-only turned on, the instance destroyed) stops it or tells another one
+   */
+  closed: boolean;
+  /**
+   * Whether it was started while a write of this client had the edits applied first to a feature
+   * (by a listener, or the function of an edit), until the next turn of the queue: that write may
+   * have read its values already, so the edit is not applied first in its transaction, and comes
+   * after it
+   */
+  late: boolean;
   /** The rows a write of this client touched first, to which the edit was applied then */
   readonly early: Set<number>;
   /** The rows of the target deleted since the edit started */

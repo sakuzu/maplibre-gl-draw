@@ -123,8 +123,8 @@ export function preparePatch(
 /**
  * Writes a patch to a feature as `features.update` writes it: checked (DrawError on a wrong
  * patch), and not written in read-only, nor to a locked feature unless the patch only changes
- * its lock or its visibility. What reads the feature to write it applies the edit being written
- * in parts to it first
+ * its lock or its visibility. What reads the feature to write it applies the edits under way to it
+ * first
  *
  * @returns The feature written, or null when nothing was written
  * @internal
@@ -153,10 +153,10 @@ export function createFeaturePatches(store: InstanceDocument): FeaturePatches {
     check: (feature, patch) =>
       checkPatch(feature, patch, valuesPerPositionOf(store, feature.layerId)),
     write(featureIds, patchOf, { operationId }) {
-      // The edit is applied before the transaction opens, and each patch is made from (and checked
-      // on) the feature the edit leaves, before anything is written
+      // The edits are applied before the transaction opens, and each patch is made from (and checked
+      // on) the feature they leave, before anything is written
       const ids = [...featureIds];
-      for (const id of ids) store.applyEditFirst?.(id);
+      store.applyEditsFirst?.(ids);
       const writes: { feature: StoredFeature; patch: FeaturePatch }[] = [];
       for (const id of ids) {
         const feature = store.getFeature(id);

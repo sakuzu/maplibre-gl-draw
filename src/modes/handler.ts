@@ -76,7 +76,7 @@ export interface FeaturePatches {
   ): void;
   /**
    * Writes patches to features as `features.update` writes each, in one transaction, as the
-   * operation of the number given. The edit being written in parts is applied first to each
+   * operation of the number given. The edits under way are applied first to each
    * feature, and the patch of each is then made from the feature as it is (`patchOf`; null
    * writes nothing to it). A feature that is not there or is locked, and every feature of a
    * read-only document, is not written

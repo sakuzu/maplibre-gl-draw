@@ -48,6 +48,7 @@ import type { FeatureRowField, GeometryColumn } from '../store/built-in/types.js
 import { GEOMETRY_TYPES } from '../store/built-in/types.js';
 import type { FeatureValuesRead, InstanceDocument } from '../store/document-access.js';
 import type { Feature } from '../store/types.js';
+import type { BulkWorkFailure } from './bulk-work.js';
 
 /**
  * What the moves, rotations and scalings read and write
@@ -76,9 +77,12 @@ export interface TransformWork {
   /**
    * Writes the operation to the features, through the layer
    *
-   * @param changed - One entry per ID: set to 1 for each feature written
+   * @param changed - One entry per ID: set to 1 for each feature written, and to 3 for the first
+   *   feature the computation threw for
    */
   writeFeatures(ids: readonly string[], changed: Uint8Array): void;
+  /** The error the computation threw, after which nothing more is written (undefined for none) */
+  outcome(): BulkWorkFailure | undefined;
 }
 
 /**
@@ -328,7 +332,8 @@ function writeRun(
 /**
  * The work of a move, a rotation or a scaling of features: each batch is read as arrays, a run
  * of the rows of one layer at a time, computed by `provider` in one call per run, and written
- * through the layer
+ * through the layer. An error the computation throws stops the edit (`outcome`), and reaches no
+ * other write: the edit may be applied first to a feature that a write of this client touches
  *
  * @param provider - The computation used for the whole edit (the one set when it started, or the
  *   built-in one)
@@ -342,6 +347,7 @@ export function createTransformWork(
   operation: TransformOperation,
   operationId: number,
 ): TransformWork {
+  let failure: BulkWorkFailure | undefined;
   return {
     writeFeatures(ids, changed) {
       // The change of the part writes whole geometries: what it wrote is taken back whole
@@ -352,9 +358,16 @@ export function createTransformWork(
         const run = readTransformRun(deps, ids, at, operationId);
         at = run.end;
         if (run.input.featureCount === 0) continue;
-        provider.apply(operation, run.input, run.output);
+        try {
+          provider.apply(operation, run.input, run.output);
+        } catch (error) {
+          failure = { error };
+          changed[run.indices[0]] = 3;
+          return;
+        }
         writeRun(deps, run, ids, changed);
       }
     },
+    outcome: () => failure,
   };
 }
