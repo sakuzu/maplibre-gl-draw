@@ -109,10 +109,9 @@ export function requireItemFilter(filter: unknown): ItemFilter | undefined {
 export function containerPositionOf(
   store: Pick<DocumentPlaces, 'getItemPosition'>,
   id: string,
-  filter: unknown,
+  filter: ItemFilter | undefined,
 ): ContainerPosition | null {
-  const kept = requireItemFilter(filter);
-  const at = store.getItemPosition(id, kept);
+  const at = store.getItemPosition(id, filter);
   return at ? Object.freeze({ containerId: at.containerId, index: at.index }) : null;
 }
 

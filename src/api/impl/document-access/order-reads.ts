@@ -54,10 +54,13 @@ export function createOrderReads(
 
   /**
    * The order of a layer as a viewer sees it, read from its whole order: for the tables of another
-   * Store, which do not hold it. Each read reads every item of the layer, or every row of the group
+   * Store, which do not hold it. The object is made for one read, once the pending places are
+   * written: it reads every item of the layer, and every row of a group, once at the most
    */
   const listedByReading = (view: LayerTableView): ListedItems => {
-    const items = (): ItemRefs => {
+    let itemsRead: ItemRefs | undefined;
+    const membersRead = new Map<number, Int32Array>();
+    const readItems = (): ItemRefs => {
       const all = view.listItemRefs(0, view.itemCount);
       const rowsVisible = new Set(
         visibleRowsOf(all.refs.filter((_, i) => all.kinds[i] === ROW_ITEM)),
@@ -70,10 +73,20 @@ export function createOrderReads(
         refs: all.refs.filter((_, i) => kept[i] === 1),
       };
     };
-    const members = (groupRef: number): Int32Array =>
-      isGroupVisible(groupRef)
-        ? visibleRowsOf(view.listGroupMembers(groupRef, 0, view.countGroupMembers(groupRef)))
-        : new Int32Array(0);
+    const items = (): ItemRefs => {
+      itemsRead ??= readItems();
+      return itemsRead;
+    };
+    const members = (groupRef: number): Int32Array => {
+      let out = membersRead.get(groupRef);
+      if (!out) {
+        out = isGroupVisible(groupRef)
+          ? visibleRowsOf(view.listGroupMembers(groupRef, 0, view.countGroupMembers(groupRef)))
+          : new Int32Array(0);
+        membersRead.set(groupRef, out);
+      }
+      return out;
+    };
     return {
       get itemCount() {
         return items().refs.length;
@@ -111,8 +124,9 @@ export function createOrderReads(
     writePendingPlaces();
     const view = itemsOfLayer(layerId, filter);
     if (!view) return [];
-    const from = Math.max(0, Math.min(start, view.itemCount));
-    const to = Math.max(from, Math.min(end, view.itemCount));
+    const total = view.itemCount;
+    const from = Math.max(0, Math.min(start, total));
+    const to = Math.max(from, Math.min(end, total));
     if (to === from) return [];
     const { kinds, refs } = view.listItemRefs(from, to - from);
     const out = new Array<string>(refs.length);
@@ -396,8 +410,10 @@ export function createOrderReads(
 
   return {
     /** The number of the items of a layer (its rows outside a group, and its groups that hold one) */
-    countItems: (layerId: string, filter?: ItemFilter): number =>
-      itemsOfLayer(layerId, filter)?.itemCount ?? 0,
+    countItems: (layerId: string, filter?: ItemFilter): number => {
+      writePendingPlaces();
+      return itemsOfLayer(layerId, filter)?.itemCount ?? 0;
+    },
     itemIdsOf,
     memberRefsOf,
     memberIdsOf,

@@ -456,6 +456,10 @@ describe('the reads as a viewer sees them', () => {
       expect(codeOf(() => draw.groups.listFeatureIds('g', range, given))).toBe('invalidInput');
       expect(codeOf(() => draw.groups.positionOf('g', given))).toBe('invalidInput');
       expect(codeOf(() => draw.features.positionOf('f-1', given))).toBe('invalidInput');
+      // An ID of the other kind, or none, does not let the filter through
+      expect(codeOf(() => draw.groups.positionOf('f-1', given))).toBe('invalidInput');
+      expect(codeOf(() => draw.features.positionOf('g', given))).toBe('invalidInput');
+      expect(codeOf(() => draw.features.positionOf('nothing', given))).toBe('invalidInput');
     }
     expect(codeOf(() => draw.layers.countItems('nothing', VISIBLE))).toBe('notFound');
     expect(codeOf(() => draw.groups.countFeatures('nothing', VISIBLE))).toBe('notFound');
@@ -487,7 +491,8 @@ describe('the work of the reads', () => {
         expectNotProportional((size) => {
           const { draw, counts, ids, layerId } = counted(size);
           return workDuring(counts, () => {
-            draw.features.positionOf(ids[size / 2 - 2], filter);
+            // A feature in no group, and kept: every third one from the first is hidden
+            expect(draw.features.positionOf(ids[size / 2 - 1], filter)).not.toBeNull();
             draw.features.positionOf(ids[size - 2], filter);
             draw.groups.positionOf('g', filter);
             const deep = Math.floor(draw.layers.countItems(layerId, filter) * 0.4);

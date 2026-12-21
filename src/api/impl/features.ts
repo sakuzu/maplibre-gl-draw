@@ -77,7 +77,7 @@ import {
 import type { GeometryDeps } from './geometry/types.js';
 import { describeGeometryProblem } from './import-export/geometry-validation.js';
 import { describeStyleProblem } from './import-export/style-validation.js';
-import { containerPositionOf } from './layers.js';
+import { containerPositionOf, requireItemFilter } from './layers.js';
 import { toAppliedDefaults } from './options.js';
 import { moveFeatures, resolveMoveTarget } from './placement.js';
 import { startRestore } from './restore.js';
@@ -405,8 +405,10 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     getBBox: (filter) => store.boxOfFeatures(matchOf(filter)),
     has: (id) => store.hasFeature(id),
     // A group's ID names no feature here
-    positionOf: (id, filter) =>
-      store.getGroup(id) !== undefined ? null : containerPositionOf(store, id, filter),
+    positionOf(id, filter) {
+      const kept = requireItemFilter(filter);
+      return store.getGroup(id) !== undefined ? null : containerPositionOf(store, id, kept);
+    },
 
     create(input) {
       const feature = prepareFeature(deps, input, new Set());
