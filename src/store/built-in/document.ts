@@ -109,6 +109,8 @@ export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowP
       groupFlags: Object.freeze([Object.freeze({ column: 'hidden', states: STATE_GROUP_HIDDEN })]),
     }),
     hiddenMask: STATE_HIDDEN | STATE_GROUP_HIDDEN,
+    // The order as a viewer reads it (`TableReads.listed`) leaves out the same rows and groups
+    unlistedMask: STATE_HIDDEN | STATE_GROUP_HIDDEN,
     dimensionsOf: (layerId) =>
       dimensionsOfPositions(layerPositions.get(layerId) ?? PLANE_POSITIONS),
     ...(spatialIndexing && { coordinateSystem: spatialIndexing }),

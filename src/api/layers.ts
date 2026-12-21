@@ -7,7 +7,14 @@
 
 import type { DocumentChange } from './events.js';
 import type { EditCounts, EditOptions, FeaturesCollection } from './features.js';
-import type { IndexRange, Layer, LayerFilter, LayerInput, LayerPatch } from './model.js';
+import type {
+  IndexRange,
+  ItemFilter,
+  Layer,
+  LayerFilter,
+  LayerInput,
+  LayerPatch,
+} from './model.js';
 
 /**
  * The layers of the document, with the standard methods of a collection, the stacking order
@@ -56,9 +63,12 @@ export interface LayersCollection {
    * group. The features in its groups are not counted: `features.count({ layerId })` counts
    * every feature of the layer.
    *
-   * @throws `DrawError` with the code `notFound` when there is no layer with this ID
+   * @param filter - Counts only the items it keeps: `{ visible: true }` leaves out the hidden
+   *   features and groups
+   * @throws `DrawError` with the code `notFound` when there is no layer with this ID, or
+   *   `invalidInput` when the filter has the wrong shape
    */
-  countItems(id: string): number;
+  countItems(id: string, filter?: ItemFilter): number;
   /**
    * The IDs of the items of a layer (its groups and the features that are in no group, as
    * `countItems` counts them) at a range of positions, from the back: an ID names a group or a
@@ -71,12 +81,14 @@ export interface LayersCollection {
    * layer once, whatever is written meanwhile.
    *
    * @param range - The positions, 0 at the back: from `start`, up to `end` and without it
+   * @param filter - Reads only the items it keeps, the positions counted among them:
+   *   `{ visible: true }` leaves out the hidden features and groups
    * @returns The IDs, from the back
    * @throws `DrawError` with the code `notFound` when there is no layer with this ID,
-   *   `invalidInput` when the range is not two integers from 0 with `start <= end`, or
-   *   `tooManyItems` when it spans more than 10,000 positions
+   *   `invalidInput` when the range is not two integers from 0 with `start <= end` or the filter
+   *   has the wrong shape, or `tooManyItems` when it spans more than 10,000 positions
    */
-  listItemIds(id: string, range: IndexRange): string[];
+  listItemIds(id: string, range: IndexRange, filter?: ItemFilter): string[];
   /**
    * Creates a layer and returns it as it was stored.
    *

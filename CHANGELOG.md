@@ -85,6 +85,20 @@ features, groups, files and layers without writing it.
   there. When they are all the drag changes, the drag ends as when it is
   let go of: written as its operation, `drag.ended` not cancelled, then
   `drag.written`.
+- `features.positionOf(id)` and `groups.positionOf(id)` tell where an
+  item is, as a `ContainerPosition`: the layer or the group it is in, and
+  its position there as `layers.listItemIds` and `groups.listFeatureIds`
+  count it, from the back. They find it by its place in the order,
+  without reading the other items, and give `null` for an item that is
+  not there and for a group with no feature.
+- `layers.countItems`, `layers.listItemIds`, `groups.countFeatures`,
+  `groups.listFeatureIds` and `positionOf` take an `ItemFilter`.
+  `{ visible: true }` reads them as a viewer sees them: the hidden
+  features and groups are left out, with the features of a hidden group,
+  and the positions are counted among what is kept. A group whose
+  features are all hidden stays an item, with no feature. The built-in
+  Store keeps that order beside the whole one, so a range is read without
+  the items before it.
 
 ### Changed in 2.3.0
 

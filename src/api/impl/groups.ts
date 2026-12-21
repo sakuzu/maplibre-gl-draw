@@ -10,7 +10,7 @@ import { DrawError } from '../errors.js';
 import type { GroupsCollection } from '../groups.js';
 import type { Group, GroupFilter, GroupInput, GroupPatch, MoveTarget } from '../model.js';
 import { requireAccepted } from './accepted-ids.js';
-import { requireRange } from './layers.js';
+import { containerPositionOf, requireItemFilter, requireRange } from './layers.js';
 import { moveGroups, resolveMoveTarget } from './placement.js';
 import type { ResourceDeps } from './shared.js';
 import {
@@ -105,14 +105,18 @@ export function createGroups(deps: ResourceDeps): GroupsCollection {
     },
     count: (filter) => matching(filter).length,
     has: (id) => store.getGroup(id) !== undefined,
-    countFeatures(id) {
-      return store.countGroupFeatures(require(id).id);
+    countFeatures(id, filter) {
+      const group = require(id);
+      return store.countGroupFeatures(group.id, requireItemFilter(filter));
     },
-    listFeatureIds(id, range) {
+    listFeatureIds(id, range, filter) {
       const group = require(id);
       const { start, end } = requireRange(range);
-      return store.listGroupFeatureIds(group.id, start, end);
+      return store.listGroupFeatureIds(group.id, start, end, requireItemFilter(filter));
     },
+    // A feature's ID names no group here
+    positionOf: (id, filter) =>
+      store.getGroup(id) === undefined ? null : containerPositionOf(store, id, filter),
 
     create(input) {
       const prepared = prepareGroup(deps, input, new Set(), new Set());

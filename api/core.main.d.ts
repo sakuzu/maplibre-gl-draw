@@ -1224,6 +1224,20 @@ export interface FeaturesCollection {
     /** Whether a feature with this ID exists. */
     has(id: string): boolean;
     /**
+     * Where a feature is: its group and its position among the features of the group
+     * (`groups.listFeatureIds`), or its layer and its position among the items of the layer
+     * (`layers.listItemIds`) when it is in no group, 0 at the back. It is found without the other
+     * items of its container being read. The position is that of the moment it is called: a write
+     * afterwards may shift it.
+     *
+     * @param filter - Counts the position among the items it keeps: `{ visible: true }` leaves out
+     *   the hidden features and groups
+     * @returns The container and the position, or `null` when there is no feature with this ID or
+     *   when the filter leaves it out (a hidden feature, a feature of a hidden group)
+     * @throws `DrawError` with the code `invalidInput` when the filter has the wrong shape
+     */
+    positionOf(id: string, filter?: ItemFilter): ContainerPosition | null;
+    /**
      * Whether the feature can be edited now: the document is not read-only, and neither the
      * feature nor its group nor its layer is locked. A refused edit returns `null` or `false`
      * for the same reasons.
@@ -1644,9 +1658,12 @@ export interface LayersCollection {
      * group. The features in its groups are not counted: `features.count({ layerId })` counts
      * every feature of the layer.
      *
-     * @throws `DrawError` with the code `notFound` when there is no layer with this ID
+     * @param filter - Counts only the items it keeps: `{ visible: true }` leaves out the hidden
+     *   features and groups
+     * @throws `DrawError` with the code `notFound` when there is no layer with this ID, or
+     *   `invalidInput` when the filter has the wrong shape
      */
-    countItems(id: string): number;
+    countItems(id: string, filter?: ItemFilter): number;
     /**
      * The IDs of the items of a layer (its groups and the features that are in no group, as
      * `countItems` counts them) at a range of positions, from the back: an ID names a group or a
@@ -1659,12 +1676,14 @@ export interface LayersCollection {
      * layer once, whatever is written meanwhile.
      *
      * @param range - The positions, 0 at the back: from `start`, up to `end` and without it
+     * @param filter - Reads only the items it keeps, the positions counted among them:
+     *   `{ visible: true }` leaves out the hidden features and groups
      * @returns The IDs, from the back
      * @throws `DrawError` with the code `notFound` when there is no layer with this ID,
-     *   `invalidInput` when the range is not two integers from 0 with `start <= end`, or
-     *   `tooManyItems` when it spans more than 10,000 positions
+     *   `invalidInput` when the range is not two integers from 0 with `start <= end` or the filter
+     *   has the wrong shape, or `tooManyItems` when it spans more than 10,000 positions
      */
-    listItemIds(id: string, range: IndexRange): string[];
+    listItemIds(id: string, range: IndexRange, filter?: ItemFilter): string[];
     /**
      * Creates a layer and returns it as it was stored.
      *
@@ -1828,21 +1847,39 @@ export interface GroupsCollection {
     /**
      * Counts the features of a group.
      *
-     * @throws `DrawError` with the code `notFound` when there is no group with this ID
+     * @param filter - Counts only the features it keeps: `{ visible: true }` leaves out the hidden
+     *   features, and every feature of a hidden group
+     * @throws `DrawError` with the code `notFound` when there is no group with this ID, or
+     *   `invalidInput` when the filter has the wrong shape
      */
-    countFeatures(id: string): number;
+    countFeatures(id: string, filter?: ItemFilter): number;
     /**
      * The IDs of the features of a group at a range of positions, from the back. A range that
      * goes past the front ends there. As with `layers.listItemIds`, a write between two calls
      * shifts the positions.
      *
      * @param range - The positions, 0 at the back: from `start`, up to `end` and without it
+     * @param filter - Reads only the features it keeps, the positions counted among them:
+     *   `{ visible: true }` leaves out the hidden features, and every feature of a hidden group
      * @returns The IDs, from the back
      * @throws `DrawError` with the code `notFound` when there is no group with this ID,
-     *   `invalidInput` when the range is not two integers from 0 with `start <= end`, or
-     *   `tooManyItems` when it spans more than 10,000 positions
+     *   `invalidInput` when the range is not two integers from 0 with `start <= end` or the filter
+     *   has the wrong shape, or `tooManyItems` when it spans more than 10,000 positions
      */
-    listFeatureIds(id: string, range: IndexRange): string[];
+    listFeatureIds(id: string, range: IndexRange, filter?: ItemFilter): string[];
+    /**
+     * Where a group is: its layer, and its position among the items of the layer
+     * (`layers.listItemIds`), 0 at the back. It is found without the other items of the layer
+     * being read. The position is that of the moment it is called: a write afterwards may shift it.
+     *
+     * @param filter - Counts the position among the items it keeps: `{ visible: true }` leaves out
+     *   the hidden features and groups
+     * @returns The layer and the position, or `null` when there is no group with this ID, when
+     *   the group holds no feature (it is no item of its layer then), or when the filter leaves it
+     *   out
+     * @throws `DrawError` with the code `invalidInput` when the filter has the wrong shape
+     */
+    positionOf(id: string, filter?: ItemFilter): ContainerPosition | null;
     /**
      * Creates a group of features and returns it as it was stored.
      *
@@ -2341,6 +2378,26 @@ export interface IndexRange {
     start: number;
     /** The position after the last one of the range: not in the range, as with `slice` */
     end: number;
+}
+
+/**
+ * What the reads of the items of a layer or of the features of a group keep, as a viewer of the
+ * document sees them. `{ visible: true }` leaves out what is hidden for everyone (`visible:
+ * false`): a hidden feature, and a hidden group with its features. A group whose features are all
+ * hidden stays an item of its layer, with no feature. The visibility of the layer itself is not
+ * looked at. The positions of a read with it are those among what it keeps.
+ */
+export interface ItemFilter {
+    /** Only what is visible */
+    readonly visible: true;
+}
+
+/** Where an item is: the layer or the group it is in, and its position there. */
+export interface ContainerPosition {
+    /** The layer, or the group, the item is in */
+    readonly containerId: string;
+    /** Its position there, 0 at the back */
+    readonly index: number;
 }
 
 /**

@@ -10,6 +10,7 @@ import type { Rotation, Scaling, Translation } from '../shared/types/model.js';
 import type { Draw } from './draw.js';
 import type { UpdateSource } from './extension/store.js';
 import type {
+  ContainerPosition,
   Feature,
   FeatureFilter,
   FeatureInput,
@@ -19,6 +20,7 @@ import type {
   FeatureSummary,
   FeatureValues,
   IdSet,
+  ItemFilter,
   MoveTarget,
 } from './model.js';
 
@@ -172,6 +174,20 @@ export interface FeaturesCollection {
   summarize(target: FeatureTarget): FeatureSummary;
   /** Whether a feature with this ID exists. */
   has(id: string): boolean;
+  /**
+   * Where a feature is: its group and its position among the features of the group
+   * (`groups.listFeatureIds`), or its layer and its position among the items of the layer
+   * (`layers.listItemIds`) when it is in no group, 0 at the back. It is found without the other
+   * items of its container being read. The position is that of the moment it is called: a write
+   * afterwards may shift it.
+   *
+   * @param filter - Counts the position among the items it keeps: `{ visible: true }` leaves out
+   *   the hidden features and groups
+   * @returns The container and the position, or `null` when there is no feature with this ID or
+   *   when the filter leaves it out (a hidden feature, a feature of a hidden group)
+   * @throws `DrawError` with the code `invalidInput` when the filter has the wrong shape
+   */
+  positionOf(id: string, filter?: ItemFilter): ContainerPosition | null;
   /**
    * Whether the feature can be edited now: the document is not read-only, and neither the
    * feature nor its group nor its layer is locked. A refused edit returns `null` or `false`
