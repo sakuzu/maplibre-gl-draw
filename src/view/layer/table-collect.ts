@@ -77,6 +77,7 @@ import { reportTerrainCoarsening } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
 import type { RowsDraft } from './rows-draft.js';
 import { dashSegmentLength, packCircleCenter, writeRowStyle } from './table-collect-circle.js';
+import { coordsBox, ringBox, rowPartBox, startPart } from './table-collect-turns.js';
 
 /** The key of the created zoom in the attributes of a row */
 const CREATED_ZOOM_KEY = drawPropertyKey('createdZoom');
@@ -711,7 +712,8 @@ export function resolveRowStyle(group: RowGroup, row: number, context: RowsPackC
  *   center packed first, as a coordinate whose number its style holds (`packCircleCenter`)
  *
  * @param i The row in the chunk (`row - draft.rowBase`)
- * @param origin The origin the coordinates are offsets from
+ * @param origin The origin the coordinates are offsets from, each part on the turn that brings it
+ *   nearest (`startPart`)
  * @internal
  */
 export function collectRow(
@@ -788,8 +790,8 @@ function collectPointRow(
   for (let v = first; v < end; v++) {
     const x = coords[v * stride];
     const y = coords[v * stride + 1];
-    draft.part(0, null);
-    const index = draft.coord(x - origin[0], y - origin[1], v - first);
+    const from = startPart(draft, [x, y, x, y], origin);
+    const index = draft.coord(x - from[0], y - from[1], v - first);
     // On the surface, the elevation of the ground the hit testing projects the point with
     const elevation = terrain ? anchorElevationMeters(terrain, x, y) : 0;
     draft.instance(ROWS_KIND.point, row, index, -1, -1, -1, elevation);
@@ -854,10 +856,14 @@ function collectLineRow(
   for (let k = 0; k < parts.length; k += 2) {
     const start = parts[k];
     const end = parts[k + 1];
-    draft.part(0, null);
+    const single = reader.type === 'LineString';
+    const box = single
+      ? rowPartBox(context.rows, group, row, reader, start, end)
+      : coordsBox(reader, start, end);
+    const from = startPart(draft, box, origin);
     const base = draft.coordCount;
     for (let v = start; v < end; v++) {
-      draft.coord(coords[v * stride] - origin[0], coords[v * stride + 1] - origin[1], v - rowFirst);
+      draft.coord(coords[v * stride] - from[0], coords[v * stride + 1] - from[1], v - rowFirst);
     }
     const n = end - start;
     // The length of the part before each segment, as the dashes measure it (zoom 0)
@@ -904,9 +910,10 @@ function collectPolygonRow(
   writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));
   // A Circle is one part, its center (packed before its ring) included
   const circle = type === 'Circle';
+  let from = origin;
   if (circle) {
-    draft.part(0, null);
-    packCircleCenter(context.rows, group, row, draft, styleAt, origin);
+    from = startPart(draft, ringBox(polygons[0]?.[0] ?? []), origin);
+    packCircleCenter(context.rows, group, row, draft, styleAt, from);
   }
   if ((context.rowsStyles.layoutOf(style) & ROWS_LAYOUT.dashed) !== 0) draft.dashed = true;
   const solidOutline = slot.hasStroke && !slot.dashedStroke;
@@ -925,11 +932,19 @@ function collectPolygonRow(
       source += count;
       continue;
     }
-    if (!circle) draft.part(0, null);
+    if (!circle) {
+      const part = { coords: flatCoords, stride: 2 };
+      const end = flatCoords.length / 2;
+      const single = polygons.length === 1 && type === 'Polygon';
+      const box = single
+        ? rowPartBox(context.rows, group, row, part, 0, end)
+        : coordsBox(part, 0, end);
+      from = startPart(draft, box, origin);
+    }
     // The coordinates of the rings kept, read by the fill and the outline alike
     const base = draft.coordCount;
     for (let c = 0; c < flatCoords.length; c += 2) {
-      draft.coord(flatCoords[c] - origin[0], flatCoords[c + 1] - origin[1], source + c / 2);
+      draft.coord(flatCoords[c] - from[0], flatCoords[c + 1] - from[1], source + c / 2);
     }
     source += count;
     // The step the fill was cut with, which the outline is cut with too (on one grid)
@@ -952,7 +967,7 @@ function collectPolygonRow(
           fillBase = draft.coordCount;
           const cutCoords = cut.flatCoords;
           for (let c = 0; c < cutCoords.length; c += 2) {
-            draft.coord(cutCoords[c] - origin[0], cutCoords[c + 1] - origin[1]);
+            draft.coord(cutCoords[c] - from[0], cutCoords[c + 1] - from[1]);
           }
         }
         triangles = cut.indices;
@@ -982,7 +997,7 @@ function collectPolygonRow(
         ringBase = draft.coordCount;
         for (const ring of drawnRings) {
           for (const coordinate of ring) {
-            draft.coord(coordinate[0] - origin[0], coordinate[1] - origin[1]);
+            draft.coord(coordinate[0] - from[0], coordinate[1] - from[1]);
           }
         }
       }

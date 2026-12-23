@@ -19,7 +19,6 @@
  * It reads and writes what the drawing keeps of its layers and groups through its host.
  */
 
-import type { BBox } from '../../geometry/types.js';
 import type { DrawnRows, GroupVersion, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
@@ -40,6 +39,7 @@ import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { type ClientState, type RowHighlights, rowByte } from './row-highlights.js';
 import type { TableMotion } from './table-motion.js';
 import type { GroupCache, LayerCache, TableChunk, TableWorkStats } from './table-retained.js';
+import type { TableTurnFrame } from './table-view-turns.js';
 
 /**
  * What the state of the rows reads and writes of the drawing of the layers
@@ -74,8 +74,15 @@ export interface TableRowStateHost {
   invalidate(chunk: TableChunk, keepDrawing: boolean): void;
   /** Releases what is kept for a group */
   disposeGroup(groupCache: GroupCache): void;
-  /** Whether the chunks of a group in a box (or brought into it by the sets of their rows) are built */
-  builtInView(groupCache: GroupCache, chunks: readonly TableChunk[], bounds: BBox): boolean;
+  /**
+   * Whether the chunks of a group in the view of a frame (or brought into it by the sets of their
+   * rows) are built
+   */
+  builtInView(
+    groupCache: GroupCache,
+    chunks: readonly TableChunk[],
+    frame: TableTurnFrame,
+  ): boolean;
   /**
    * The motion of the sets of the rows: it is told the set of motion of a row of a group written
    * (in the byte given), and gives the rows of a group written whose bytes wait for their chunks,
@@ -459,7 +466,7 @@ export class TableRowState {
     for (const groupCache of caches) {
       if (!groupCache.chunks || groupCache.drawing !== cache.drawing) return false;
       if (groupCache.generation !== cache.generation) return false;
-      if (!this.host.builtInView(groupCache, groupCache.chunks, cache.bounds)) return false;
+      if (!this.host.builtInView(groupCache, groupCache.chunks, cache.view)) return false;
       if (!groupCache.texture || groupCache.dirty) return false;
     }
     return true;

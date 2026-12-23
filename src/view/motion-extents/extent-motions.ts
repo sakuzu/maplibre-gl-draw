@@ -15,7 +15,6 @@
  * @internal
  */
 
-import type { BBox } from '../../geometry/types.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GroupCache, TableChunk } from '../layer/table-retained.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
@@ -47,7 +46,7 @@ export type ExtentChunkVisitor = (
   framed: boolean,
   chunk: RowsChunk,
   state: RowStateTexture,
-  held: { readonly content: number; readonly bounds: BBox },
+  held: { readonly content: number },
 ) => void;
 
 /**

@@ -236,7 +236,7 @@ describe('a row written into a chunk', () => {
 
 describe('a write of the positions of a row alone', () => {
   /** Packs parts of two coordinates each, and gives what is handed on of their coordinates */
-  function written(turns: readonly number[], turnHeld?: number) {
+  function written(turns: readonly number[], turnHeld: number) {
     const handed: number[] = [];
     const draft = new RowCoordsDraft(0, turns.length * 2, (n) => handed.push(n), turnHeld);
     let source = 0;
@@ -266,12 +266,6 @@ describe('a write of the positions of a row alone', () => {
     const { handed, draft } = written([0, 1], ROWS_TURNS_MIXED);
     expect(draft.refused).toBe(true);
     expect(handed).toEqual([]);
-  });
-
-  it('is not refused when the turn of the row is not given', () => {
-    const { handed, draft } = written([0, 1]);
-    expect(draft.refused).toBe(false);
-    expect(handed).toEqual([0, 1, 2, 3]);
   });
 });
 

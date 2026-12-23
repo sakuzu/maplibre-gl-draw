@@ -39,20 +39,23 @@
  * is swapped.
  */
 
-import type { BBox } from '../../geometry/types.js';
 import { ROW_WRITE_STATE } from '../../store/built-in/drawn-rows.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { GroupCache, LayerCache, TableChunk } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
+import type { TableTurnFrame } from './table-view-turns.js';
 
 export interface TableWrittenRowsHost {
   /** What is kept of the layers drawn */
   readonly layers: ReadonlyMap<string, LayerCache>;
   /** The state of the rows of the groups drawn */
   rowState(): Pick<TableRowState, 'writeByte' | 'uploadLanded' | 'dropBatches'>;
-  /** Whether a chunk of a group meets a box, where it is or moved by the sets of its rows */
-  meets(groupCache: GroupCache, chunk: TableChunk, bounds: BBox): boolean;
+  /**
+   * The turns a chunk of a group is in view on, where it is or moved by the sets of its rows (none:
+   * it is out of the view)
+   */
+  turnsOf(groupCache: GroupCache, chunk: TableChunk, frame: TableTurnFrame): readonly number[];
   /** The sets the rows waiting name changed (bit s for set s): they are kept from other sketches */
   keepSets(mask: number): void;
   /** Whether the row of a group as placed is moved by a set (written by a sketch it is not) */
@@ -185,7 +188,7 @@ export class TableWrittenRows {
     for (const [groupCache, rows] of this.waiting) {
       const cache = this.layerOf(groupCache);
       if (cache) {
-        this.release(groupCache, rows, cache.bounds);
+        this.release(groupCache, rows, cache.view);
         continue;
       }
       for (const set of rows.values()) this.counted(set, -1);
@@ -195,15 +198,19 @@ export class TableWrittenRows {
 
   /**
    * Writes the bytes of the rows of a group no longer drawn as before, and of those whose chunk is
-   * out of `bounds` (the batches their chunk kept dropped)
+   * out of the view of `frame` (the batches their chunk kept dropped)
    *
    * @returns The rows whose byte was written
    */
-  private release(groupCache: GroupCache, rows: Waiting, bounds: BBox | null): readonly number[] {
+  private release(
+    groupCache: GroupCache,
+    rows: Waiting,
+    frame: TableTurnFrame | null,
+  ): readonly number[] {
     const rowState = this.host.rowState();
     const written: number[] = [];
     for (const [row, set] of rows) {
-      if (drawsAsBefore(groupCache, row) && !this.dropOutOfView(groupCache, row, bounds)) continue;
+      if (drawsAsBefore(groupCache, row) && !this.dropOutOfView(groupCache, row, frame)) continue;
       rows.delete(row);
       this.counted(set, -1);
       if (rowState.writeByte(groupCache, row)) written.push(row);
@@ -213,14 +220,18 @@ export class TableWrittenRows {
   }
 
   /**
-   * Whether the chunk of a row is out of a box, moved by the sets of its rows too: the batches it
+   * Whether the chunk of a row is out of the view of a frame, moved by the sets of its rows too: the batches it
    * kept are dropped then (it is built again when it comes into view, with the row as written). A
    * group that draws its cut before keeps it (the cut is dropped once the new one is built in view)
    */
-  private dropOutOfView(groupCache: GroupCache, row: number, bounds: BBox | null): boolean {
-    if (!bounds || groupCache.retiring !== null) return false;
+  private dropOutOfView(
+    groupCache: GroupCache,
+    row: number,
+    frame: TableTurnFrame | null,
+  ): boolean {
+    if (!frame || groupCache.retiring !== null) return false;
     const chunk = chunkOf(groupCache.chunks, row);
-    if (chunk === undefined || this.host.meets(groupCache, chunk, bounds)) return false;
+    if (chunk === undefined || this.host.turnsOf(groupCache, chunk, frame).length > 0) return false;
     this.host.rowState().dropBatches(chunk);
     return true;
   }

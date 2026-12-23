@@ -24,7 +24,13 @@
 
 import type { BBox } from '../../geometry/types.js';
 import type { BoundingBox } from '../../store/types.js';
-import { boundsCenter, rebasedRetainedOrigin } from '../shaders/retained-origin.js';
+import {
+  boundsCenter,
+  type PackedExtent,
+  rangeRebasedOrigin,
+  rebasedRetainedOrigin,
+} from '../shaders/retained-origin.js';
+import type { ViewRange } from '../viewport.js';
 
 /** A box `[minX, minY, maxX, maxY]` as a bounding box */
 function boundingBoxOf(box: BBox): BoundingBox {
@@ -178,6 +184,16 @@ export interface ChunkSchedulerHost<S extends RetainedChunkState<B>, B> {
    * @returns false when something of the chunk is left for a later frame
    */
   draw(state: S): boolean;
+  /**
+   * Where the rows of the batches of a chunk are packed (null for a chunk packed at its stored
+   * longitudes, as for a host without this)
+   */
+  packedOf?(state: S): PackedExtent | null;
+  /**
+   * The turns a chunk is in view on in a frame (none: the chunk is skipped). null for a chunk that
+   * is compared with the view by its extent, as for a host without this
+   */
+  turnsOf?(state: S, frame: ChunkSchedulerFrame): readonly number[] | null;
 }
 
 /**
@@ -188,6 +204,10 @@ export interface ChunkSchedulerHost<S extends RetainedChunkState<B>, B> {
 export interface ChunkSchedulerFrame {
   /** The view, in longitudes and latitudes (a chunk outside it is skipped) */
   readonly bounds: BBox;
+  /** What the whole frame shows (for the choice of the origin of a chunk packed on turns) */
+  readonly range?: ViewRange;
+  /** How far the stored longitudes are moved on the copy of the world of the pass */
+  readonly shift?: number;
   /** The zoom (for the choice of the origin) */
   readonly zoom: number;
   /**
@@ -239,22 +259,15 @@ export function advanceChunkBuild<S extends RetainedChunkState<B>, B>(
   frame: ChunkSchedulerFrame,
   host: ChunkSchedulerHost<S, B>,
 ): boolean {
-  const { bounds, zoom, settled, budget } = frame;
+  const { settled, budget } = frame;
   // A chunk out of view is skipped
-  if (!intersects(state.bounds, bounds)) return false;
+  const turns = host.turnsOf?.(state, frame) ?? null;
+  if (turns ? turns.length === 0 : !intersects(state.bounds, frame.bounds)) return false;
   let pending = false;
 
   // A chunk seen far from its origin at high zoom is built again around the view (the batches
   // it has keep being drawn until then)
-  const rebased =
-    state.batches !== null && !state.job
-      ? rebasedRetainedOrigin(
-          chunkOrigin(state),
-          boundingBoxOf(state.bounds),
-          boundingBoxOf(bounds),
-          zoom,
-        )
-      : null;
+  const rebased = state.batches !== null && !state.job ? rebasedOrigin(state, frame, host) : null;
   if (rebased) state.viewOrigin = rebased;
   // Batches that no longer match are marked stale until the new ones are in place, so that a build
   // for a new origin only is told from one that changes what they hold
@@ -300,6 +313,21 @@ export function advanceChunkBuild<S extends RetainedChunkState<B>, B>(
   if (!state.batches) return pending;
   if (!host.draw(state)) pending = true;
   return pending;
+}
+
+/**
+ * The origin a chunk built is to be built again with (null = keep it): for one packed on turns, from
+ * what the whole frame shows, so that every copy of the world gives the same one
+ */
+function rebasedOrigin<S extends RetainedChunkState<B>, B>(
+  state: S,
+  { bounds, range, zoom }: ChunkSchedulerFrame,
+  host: ChunkSchedulerHost<S, B>,
+): [number, number] | null {
+  const origin = chunkOrigin(state);
+  const packed = host.packedOf?.(state) ?? null;
+  if (packed && range) return rangeRebasedOrigin(origin, packed, state.bounds, range, zoom);
+  return rebasedRetainedOrigin(origin, boundingBoxOf(state.bounds), boundingBoxOf(bounds), zoom);
 }
 
 /**

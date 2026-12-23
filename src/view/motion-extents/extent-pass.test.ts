@@ -8,10 +8,9 @@
  * chunk of rows no sketch moves), the GL state it gives back (the framebuffer the layer goes on
  * drawing into, the depth range and the textures, seen through a GL that keeps them), the
  * targets it holds in the ledger (only for the groups with a row framed), the limits of their size,
- * the far chunks (not drawn: the origin more than 180 degrees from A, or the range more than 180
- * degrees wide, whichever copy A is on, its origin swapped by builds that take more than a frame
- * without a run; drawn at the zooms that show the world), the run on a chunk built again about a new origin (near A, or making it far or
- * near), the split of a stack of operations
+ * the chunks with rows far from each other (drawn wherever their origins are and however wide they
+ * are, their origins the same whichever copy of the world is drawn), the run on a chunk built again
+ * about a new origin, the split of a stack of operations
  * it moves the rows by, the mark of the chunks whose fills stand for their positions, and the work
  * of a frame of a drag
  */
@@ -581,9 +580,8 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
   /**
    * Points just west and just east of the antimeridian in one layer (one chunk), selected and moved
    * by the sketch of the select mode, the camera on the antimeridian at zoom 18: the chunk meets the
-   * view of both copies, each copy finds its origin far (`rebasedRetainedOrigin`) and builds it again
-   * about its own part, two builds in every frame. The range of the chunk is more than 180 degrees
-   * wide: the pass does not draw it, whichever copy A is on (6.5, the far chunks)
+   * view of both copies, which build it about one origin (`rangeRebasedOrigin`), its rows packed on
+   * the turns nearest it. The pass draws it, though its range is more than 180 degrees wide
    */
   function acrossTheAntimeridian(
     wrap?: (gl: WebGL2RenderingContext) => WebGL2RenderingContext,
@@ -654,14 +652,14 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     return held as RetainedChunkState<RowsChunk>;
   }
 
-  it('does not run again on the builds for a new origin only, and the drawing finishes', () => {
+  it('does not run again while nothing changes, the chunk not built again, and the drawing finishes', () => {
     const instance = acrossTheAntimeridian();
     settle(instance);
     for (let frame = 0; frame < 5; frame++) {
       const before = built(instance);
       expect(runsOfFrame(instance), `the runs of frame ${frame}`).toBe(0);
-      // The chunk is built again for each copy of the world all the same
-      expect(built(instance) - before, `the builds of frame ${frame}`).toBe(2);
+      // Nor is the chunk built again for the copies of the world
+      expect(built(instance) - before, `the builds of frame ${frame}`).toBe(0);
       expect(instance.draw.hasPendingWork()).toBe(false);
     }
   });
@@ -697,67 +695,64 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     expect(runsOfFrame(instance)).toBe(0);
   });
 
-  it('does not draw the chunk wider than 180 degrees, its origin a whole turn from A', () => {
-    // The camera just west of the antimeridian, two copies in view: the chunk is built last for the
-    // copy east of it, its origin a whole turn from A, which is on the copy of the camera
+  it('draws the chunk wider than 180 degrees from the copy west of the antimeridian', () => {
+    // The camera just west of the antimeridian, two copies in view, A on the copy of the camera
     const tracked = trackedGL();
     const instance = acrossTheAntimeridian(tracked.wrap);
     look(instance, 179.99995, [179.998, 180.002]);
     settle(instance);
     const extents = extentsOf(instance);
     expect(extents.anchor?.[0]).toBe(179.99995);
-    expect(Math.abs(originOf(instance) - 179.99995)).toBeGreaterThan(180);
-    // A new operation runs the pass: the target of the group is cleared and nothing is drawn into
-    // it, so that the texels of its rows are left at 0 (rows without extents)
+    expect(Math.abs(originOf(instance) - 179.99995)).toBeLessThanOrEqual(180);
+    // A new operation runs the pass: the target of the group is cleared and the chunk drawn into it
     moveAll(instance, [2e-6, 0]);
-    expect(passFrame(instance, tracked)).toEqual({ runs: 1, draws: 0, points: 0, clears: 1 });
+    expect(passFrame(instance, tracked)).toEqual({ runs: 1, draws: 1, points: 1, clears: 1 });
     expect(extentBytes(instance)).toBe(targetBytes(40) + instanceBytes(40));
     expect(extents.extentSets).toBe(0b10);
   });
 
-  it('does not draw the chunk wider than 180 degrees from the copy east of it either', () => {
-    // The camera just east of the antimeridian: A and the origin are on the same copy, and the
-    // chunk is still left out
+  it('draws the chunk wider than 180 degrees from the copy east of it too', () => {
+    // The camera just east of the antimeridian: the origin is a turn from A
     const tracked = trackedGL();
     const instance = acrossTheAntimeridian(tracked.wrap);
     look(instance, -179.99995, [-180.002, -179.998]);
     settle(instance);
     expect(extentsOf(instance).anchor?.[0]).toBe(-179.99995);
-    expect(Math.abs(originOf(instance) + 179.99995)).toBeLessThanOrEqual(180);
+    expect(Math.abs(originOf(instance) + 179.99995)).toBeGreaterThan(180);
     moveAll(instance, [2e-6, 0]);
-    expect(passFrame(instance, tracked)).toEqual({ runs: 1, draws: 0, points: 0, clears: 1 });
+    expect(passFrame(instance, tracked)).toEqual({ runs: 1, draws: 1, points: 1, clears: 1 });
     expect(extentsOf(instance).extentSets).toBe(0b10);
   });
 
-  it('does not run on a new origin only of the chunk wider than 180 degrees, near A or not', () => {
+  it('keeps the origin of the chunk with one copy or two in view, and does not run', () => {
     const tracked = trackedGL();
     const instance = acrossTheAntimeridian(tracked.wrap);
-    // The origin a whole turn from A: the camera just west of the antimeridian, two copies in view
+    // The camera just west of the antimeridian, two copies in view
     look(instance, 179.99995, [179.998, 180.002]);
     settle(instance);
+    const origin = originOf(instance);
     expect(passFrame(instance, tracked)).toMatchObject({ runs: 0 });
     // The view (expanded twice, `getViewportCopies`) keeps only the copy west of the antimeridian,
-    // the camera moved by much less than A moves for: the chunk is built again about the rows west
-    // of it, near A, and is still left out
-    look(instance, 179.999905, [179.99988, 179.99993]);
-    const near = [passFrame(instance, tracked), passFrame(instance, tracked)];
-    expect(extentsOf(instance).anchor?.[0]).toBe(179.99995);
-    expect(Math.abs(originOf(instance) - 179.99995)).toBeLessThanOrEqual(180);
-    expect(near.reduce((sum, frame) => sum + frame.runs + frame.draws, 0)).toBe(0);
-    // Two copies again: built last for the copy east of it, a whole turn from A
-    look(instance, 179.99995, [179.998, 180.002]);
-    const far = [passFrame(instance, tracked), passFrame(instance, tracked)];
-    expect(Math.abs(originOf(instance) - 179.99995)).toBeGreaterThan(180);
-    expect(far.reduce((sum, frame) => sum + frame.runs + frame.draws, 0)).toBe(0);
+    // the camera moved by much less than A moves for; then two copies again
+    for (const [center, view] of [
+      [179.999905, [179.99988, 179.99993]],
+      [179.99995, [179.998, 180.002]],
+    ] as const) {
+      look(instance, center, [...view]);
+      const frames = [passFrame(instance, tracked), passFrame(instance, tracked)];
+      expect(extentsOf(instance).anchor?.[0]).toBe(179.99995);
+      expect(Math.abs(originOf(instance) - 179.99995)).toBeLessThanOrEqual(180);
+      expect(originOf(instance)).toBe(origin);
+      expect(frames.reduce((sum, frame) => sum + frame.runs + frame.draws, 0)).toBe(0);
+    }
     for (let frame = 0; frame < 5; frame++) {
       expect(passFrame(instance, tracked), `frame ${frame}`).toMatchObject({ runs: 0 });
     }
   });
 
-  it('does not run while builds that take more than a frame swap the origin between copies', () => {
-    // 1,500 points: with a clock that moves 20 ms at every look, a build takes a few frames, the
-    // build started for one copy goes on in the call of the other, and the origin the pass reads at
-    // the end of a frame swaps between the copies every few frames
+  it('does not run, one origin for both copies, with a clock that makes a build take frames', () => {
+    // 1,500 points: with a clock that moves 20 ms at every look, a build takes a few frames, and one
+    // started for one copy would go on in the call of the other
     const instance = acrossTheAntimeridian(undefined, 1500, 1e-8);
     look(instance, 179.99995, [179.998, 180.002]);
     settle(instance);
@@ -772,12 +767,12 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     try {
       for (let frame = 0; frame < 20; frame++) {
         expect(runsOfFrame(instance), `the runs of frame ${frame}`).toBe(0);
-        origins.add(Math.sign(originOf(instance)));
+        origins.add(originOf(instance));
       }
     } finally {
       clock.mockRestore();
     }
-    expect([...origins].sort()).toEqual([-1, 1]);
+    expect(origins.size).toBe(1);
     expect(extents.anchor?.[0]).toBe(179.99995);
     expect(extents.passDraws.edge).toBe(draws);
   });
@@ -797,7 +792,7 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
   });
 });
 
-describe('the edge pass on the far chunks no wider than 180 degrees', () => {
+describe('the edge pass on the chunks whose origin or rows are far from A', () => {
   /**
    * Points just west of the antimeridian in the first layer and just east of it in a second (a
    * chunk each, each narrow), all selected and moved by the sketch of the select mode, the camera on
@@ -845,7 +840,7 @@ describe('the edge pass on the far chunks no wider than 180 degrees', () => {
     ['west', 179.99995, [179.998, 180.002]],
     ['east', -179.99995, [-180.002, -179.998]],
   ] as const) {
-    it(`draws the chunk on the copy of A only, seen from the ${side} of the antimeridian`, () => {
+    it(`draws the chunks of both sides, seen from the ${side} of the antimeridian`, () => {
       const instance = twoLayers(center, [...view]);
       const extents = extentsOf(instance);
       expect(extents.anchor?.[0]).toBe(center);
@@ -859,7 +854,7 @@ describe('the edge pass on the far chunks no wider than 180 degrees', () => {
         [2e-6, 0],
       );
       expect(runsOfFrame(instance)).toBe(1);
-      expect(extents.passDraws.edge - draws).toBe(1);
+      expect(extents.passDraws.edge - draws).toBe(2);
     });
   }
 
@@ -886,7 +881,7 @@ describe('the edge pass on the far chunks no wider than 180 degrees', () => {
     return instance;
   }
 
-  it('tells the chunk exactly 180 degrees wide by its origin, and runs as it turns far or near', () => {
+  it('draws the chunk wherever its origin is, and runs once when it is built about another', () => {
     const instance = halfTurn();
     const extents = extentsOf(instance);
     expect(extents.anchor?.[0]).toBe(-50);
@@ -895,7 +890,7 @@ describe('the edge pass on the far chunks no wider than 180 degrees', () => {
     expect(drawn).toBeGreaterThan(0);
     // The camera at the antimeridian: the box of the selection is 180 degrees wide, A is on the
     // copy of the camera nearest its middle (179.99995), and the chunk out of the view keeps its
-    // origin, more than 180 degrees from A
+    // origin, more than 180 degrees from A: it is drawn all the same
     look(instance, 179.99995, [179.998, 180.002]);
     move(
       instance,
@@ -905,50 +900,52 @@ describe('the edge pass on the far chunks no wider than 180 degrees', () => {
     settle(instance);
     expect(extents.anchor?.[0]).toBe(179.99995);
     expect(originOf(instance)).toBe(-50);
-    expect(extents.passDraws.edge).toBe(drawn);
+    const moved = extents.passDraws.edge;
+    expect(moved).toBeGreaterThan(drawn);
     // The view takes in the point at 90 degrees, the camera held: the chunk is built again about it,
-    // near A, and the pass runs once to draw it
+    // and the pass runs once
     look(instance, 179.99995, [89.998, 90.002]);
     const near = [runsOfFrame(instance), runsOfFrame(instance)];
     expect(Math.abs(originOf(instance) - 90)).toBeLessThan(0.01);
     expect(near[0] + near[1]).toBe(1);
-    expect(extents.passDraws.edge).toBe(drawn + 1);
-    // And again about −50, far: once to leave it out, then not while the view holds
+    expect(extents.passDraws.edge).toBe(moved + 1);
+    // And again about −50: once, then not while the view holds
     look(instance, 179.99995, [-50.002, -49.998]);
     const far = [runsOfFrame(instance), runsOfFrame(instance)];
     expect(Math.abs(originOf(instance) + 50)).toBeLessThan(0.01);
     expect(far[0] + far[1]).toBe(1);
-    expect(extents.passDraws.edge).toBe(drawn + 1);
+    expect(extents.passDraws.edge).toBe(moved + 2);
     for (let frame = 0; frame < 5; frame++) expect(runsOfFrame(instance), `frame ${frame}`).toBe(0);
     expect(extents.anchor?.[0]).toBe(179.99995);
   });
 
-  it('does not draw the chunk wider than 180 degrees, its origin at A', () => {
+  it('draws the chunk wider than 180 degrees, its origin at A', () => {
     const instance = halfTurn(0.0001);
     const extents = extentsOf(instance);
     expect(extents.anchor?.[0]).toBe(-50);
     expect(originOf(instance)).toBe(-50);
     expect(extents.passRuns.edge).toBeGreaterThan(0);
-    expect(extents.passDraws.edge).toBe(0);
+    expect(extents.passDraws.edge).toBe(extents.passRuns.edge);
   });
 
-  it('runs once as the zoom passes the one up to which the far chunks are drawn, either way', () => {
+  it('runs once as the zoom passes the one up to which the far positions are held, either way', () => {
     const instance = halfTurn(0.0001);
     const extents = extentsOf(instance);
     const view: [number, number] = [-50.002, -49.998];
+    const drawn = extents.passDraws.edge;
     look(instance, -50, view, 5);
     expect([runsOfFrame(instance), runsOfFrame(instance)]).toEqual([0, 0]);
-    expect(extents.passDraws.edge).toBe(0);
+    expect(extents.passDraws.edge).toBe(drawn);
     look(instance, -50, view, 4.9);
     expect([runsOfFrame(instance), runsOfFrame(instance)]).toEqual([1, 0]);
-    expect(extents.passDraws.edge).toBe(1);
+    expect(extents.passDraws.edge).toBe(drawn + 1);
     // A zoom on the same side does not run it
     look(instance, -50, view, 2);
     expect([runsOfFrame(instance), runsOfFrame(instance)]).toEqual([0, 0]);
-    // Zoomed in, the target is cleared and the chunk is left out again
+    // Zoomed in, the far positions are written as the far mark again
     look(instance, -50, view, 5);
     expect([runsOfFrame(instance), runsOfFrame(instance)]).toEqual([1, 0]);
-    expect(extents.passDraws.edge).toBe(1);
+    expect(extents.passDraws.edge).toBe(drawn + 2);
   });
 });
 

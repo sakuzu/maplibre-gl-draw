@@ -45,7 +45,8 @@
  * again when the chunk is): one that does not meet the view meets it when it meets the view
  * written back by the inverse of the motion of one of its sets (`inverseRegion`), widened for the
  * bend of its edges (`widthOf`, for the size of the box of the chunk); never culled when either
- * has no answer. Every place the drawing compares a chunk with the view asks here.
+ * has no answer. Every place the drawing compares a chunk with the view asks here (`turnsOf`),
+ * and is given the turns the chunk is drawn on.
  *
  * @internal
  */
@@ -85,6 +86,14 @@ import { type InverseRegion, inverseRegion, regionMeets } from '../sketch/drawn-
 import type { PlacedRows, SetMotion } from '../sketch/drawn-shapes.js';
 import type { GroupCache, LayerCache, TableChunk, TableLayerSurface } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
+import {
+  boxesMeet,
+  listChunkTurns,
+  type MovedViews,
+  type RegionVisit,
+  storedViews,
+  type TableTurnFrame,
+} from './table-view-turns.js';
 import { TableWrittenRows, type WaitingOf, type WaitingRows } from './table-written-rows.js';
 
 /** No operation under that of a set */
@@ -272,6 +281,8 @@ export class TableMotion {
   private maskChanges = 0;
   /** The rows whose state alone changed, written in the next pass before the main one */
   private readonly states: number[] = [];
+  /** The turns of the chunk asked last (`turnsOf`) */
+  private readonly turns: number[] = [];
   /** The views written back, for the frame */
   private readonly regions = new Map<string, InverseRegion | null>();
   /** The bytes of the rows of a set written in place, written with their shapes (6.6) */
@@ -290,7 +301,7 @@ export class TableMotion {
     this.writes = new TableWrittenRows({
       layers: host.layers,
       rowState: () => host.rowState(),
-      meets: (groupCache, chunk, bounds) => this.meets(groupCache, chunk, bounds),
+      turnsOf: (groupCache, chunk, frame) => this.turnsOf(groupCache, chunk, frame),
       keepSets: (mask) => this.placed?.keepSets(mask),
       moves: (groupCache, row) => (this.placed?.motionOf(groupCache.group, row) ?? 0) !== 0,
     });
@@ -688,8 +699,9 @@ export class TableMotion {
    * Starts the drawing of a layer in a frame: what the drawing reads (the motion of the sets in one
    * draw on the flat map with a camera, nothing on the terrain and the globe; every row of a set
    * written again when it changes), once per frame the uniforms of the sets whose operation
-   * changed, and the uniforms of every set with a motion whenever the center of the camera changed,
-   * within a frame too (each copy of the world in view is drawn about its own center). A set no
+   * changed, and the uniforms of every set with a motion whenever the center of the camera changed
+   * (within a frame too, where a caller draws each copy of the world about its own center: the rows
+   * are drawn about the center of the stored copy on every copy). A set no
    * sketch holds any more keeps the motion it was drawn with while rows written that wait for their
    * chunks name it (`TableWrittenRows`): they are drawn from the shapes their chunks held, moved
    * where they were written
@@ -911,71 +923,103 @@ export class TableMotion {
     return places;
   }
 
-  /** Whether a chunk of a group meets a box, where it is or moved by the sets of its rows */
-  meets(groupCache: GroupCache, chunk: TableChunk, bounds: BBox): boolean {
-    if (chunk.type === 'immediate') return true;
-    const box = chunk.bounds;
-    if (box[0] <= bounds[2] && box[2] >= bounds[0] && box[1] <= bounds[3] && box[3] >= bounds[1]) {
-      return true;
+  /**
+   * The turns a chunk of a group is drawn on in a frame, where its rows are or moved by their sets,
+   * in ascending order (none: it is out of the view). A chunk of rows on a view narrower than the
+   * world is drawn on each turn that brings it there; any other chunk where it is stored, on the
+   * turn 0
+   *
+   * @returns A list written again by the next call
+   */
+  turnsOf(groupCache: GroupCache, chunk: TableChunk, frame: TableTurnFrame): readonly number[] {
+    const out = this.turns;
+    out.length = 0;
+    const { range, shift } = frame;
+    if (chunk.type !== 'rows' || range?.mode !== 'copies') {
+      if (chunk.type === 'immediate' || this.meets(groupCache, chunk, frame)) out.push(0);
+      return out;
     }
-    const mask = this.placed ? this.maskOf(groupCache, chunk) & this.values.moving : 0;
-    return mask !== 0 && this.meetsMoved(mask, box, bounds);
+    const mask = this.movingIn(groupCache, chunk);
+    const moved: MovedViews = (box, view, visit) => this.eachMoved(mask, sizeOf(box), view, visit);
+    listChunkTurns(chunk, range, shift, mask === 0 ? null : moved, out);
+    return out;
   }
 
-  /** Whether the chunks of a group that meet a box are built */
-  builtInView(groupCache: GroupCache, chunks: readonly TableChunk[], bounds: BBox): boolean {
-    for (const chunk of chunks) {
-      if (chunk.type === 'immediate') continue;
-      if (this.meets(groupCache, chunk, bounds) && (!chunk.batches || chunk.stale)) return false;
-    }
-    return true;
+  /** Whether the extent of a chunk, or its rows moved by their sets, meets a view of a frame */
+  private meets(
+    groupCache: GroupCache,
+    chunk: Exclude<TableChunk, { type: 'immediate' }>,
+    frame: TableTurnFrame,
+  ): boolean {
+    const views = storedViews(frame, chunk.type === 'rows');
+    if (views.some((view) => boxesMeet(chunk.bounds, view))) return true;
+    const mask = this.movingIn(groupCache, chunk);
+    if (mask === 0) return false;
+    const held = Float64Array.from(chunk.bounds);
+    const met: RegionVisit = (region, width) => !region || regionMeets(region, held, width);
+    return views.some((view) => this.eachMoved(mask, sizeOf(held), view, met));
+  }
+
+  /** The sets with a motion the rows of a chunk are in (bit s for set s) */
+  private movingIn(groupCache: GroupCache, chunk: TableChunk): number {
+    const { moving } = this.values;
+    return this.placed && moving !== 0 ? this.maskOf(groupCache, chunk) & moving : 0;
+  }
+
+  /** Whether the chunks of a group in the view of a frame are built */
+  builtInView(
+    groupCache: GroupCache,
+    chunks: readonly TableChunk[],
+    frame: TableTurnFrame,
+  ): boolean {
+    return chunks.every(
+      (chunk) =>
+        chunk.type === 'immediate' ||
+        (chunk.batches && !chunk.stale) ||
+        this.turnsOf(groupCache, chunk, frame).length === 0,
+    );
   }
 
   /**
-   * The frame a chunk of a group is built in: the one given, or, for a chunk that meets its view
-   * moved by its sets only, the frame over the box of the chunk (the build skips a chunk out of the
-   * view of its frame)
+   * The frame a chunk of a group is built in: the one given, or, for a chunk compared with its view
+   * by its extent that meets it moved by its sets only, the frame over the box of the chunk (the
+   * build skips a chunk out of the view of its frame)
    */
-  buildFrame<F extends { readonly bounds: BBox }>(
-    groupCache: GroupCache,
-    chunk: TableChunk,
-    frame: F,
-  ): F {
-    if (chunk.type === 'immediate' || !this.placed || this.values.moving === 0) return frame;
+  buildFrame<F extends TableTurnFrame>(groupCache: GroupCache, chunk: TableChunk, frame: F): F {
+    if (chunk.type === 'immediate' || this.values.moving === 0) return frame;
+    if (chunk.type === 'rows' && frame.range) return frame;
     const box = chunk.bounds;
-    const { bounds } = frame;
-    if (box[0] <= bounds[2] && box[2] >= bounds[0] && box[1] <= bounds[3] && box[3] >= bounds[1]) {
-      return frame;
-    }
-    return this.meets(groupCache, chunk, bounds) ? { ...frame, bounds: box } : frame;
+    if (boxesMeet(box, frame.bounds) || !this.meets(groupCache, chunk, frame)) return frame;
+    return { ...frame, bounds: box };
   }
 
-  /** Whether a box moved by the motion of one of some sets meets a view */
-  private meetsMoved(mask: number, box: BBox, bounds: BBox): boolean {
-    const query: BoundingBox = {
-      minX: bounds[0],
-      minY: bounds[1],
-      maxX: bounds[2],
-      maxY: bounds[3],
-    };
-    const held = Float64Array.from(box);
-    const size = sizeOf(held);
+  /**
+   * Calls `visit` with a view written back by the inverse of the motion of each of some sets, and
+   * how much more it is widened for boxes of a size (`widthOf`), or with null when it has no answer:
+   * the rows of the set may be drawn wherever they are
+   *
+   * @returns Whether a call returned true (none is made after it)
+   */
+  private eachMoved(mask: number, size: number, view: BBox, visit: RegionVisit): boolean {
+    const query: BoundingBox = { minX: view[0], minY: view[1], maxX: view[2], maxY: view[3] };
     for (let set = 1; set <= MOTION_SETS; set++) {
       const operation = this.operations[set];
       if (((mask >> set) & 1) === 0 || !operation) continue;
       // Moves stacked under its operation: its rows are drawn wherever they are
-      if (this.unders[set].length > 0) return true;
+      if (this.unders[set].length > 0) {
+        if (visit(null, 0)) return true;
+        continue;
+      }
       for (const variant of variantsOf(operation)) {
         const uniform = variant === true;
-        const key = `${set}|${uniform}|${bounds.join()}`;
+        const key = `${set}|${uniform}|${view.join()}`;
         let region = this.regions.get(key);
         if (region === undefined) {
           region = inverseRegion(operation, query, uniform);
           this.regions.set(key, region);
         }
-        if (!region) return true;
-        const width = widthOf(operation, query, region.box, uniform, size);
-        if (width === null || regionMeets(region, held, width)) return true;
+        const width = region && widthOf(operation, query, region.box, uniform, size);
+        if (visit(width === null ? null : region, width ?? 0)) return true;
       }
     }
     return false;

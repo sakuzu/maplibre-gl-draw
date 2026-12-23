@@ -25,6 +25,8 @@ import {
   createDrawingMapStub,
   gridPoints,
 } from '../../test-utils.js';
+import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
+import type { RowsPass } from '../renderers/rows/rows-turns.js';
 import type { TableDrawRecord, TableLayerRenderer, TableWorkStats } from './table-retained.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -308,15 +310,24 @@ describe('the rows across the antimeridian', () => {
     map.getBounds = () => new LngLatBounds([center - halfWidth, -0.1], [center + halfWidth, 0.1]);
   }
 
-  /** The x translations of the matrices of the chunks drawn in one draw in a frame */
-  function copiesDrawn(instance: Instance): number[] {
+  /**
+   * The draws of the chunks of rows in a frame: the chunk, the side of the line kept, the turns from
+   * the origin of the chunk, and the x translation of the matrix projected with
+   */
+  function drawsOf(instance: Instance) {
     const rows = (rendererOf(instance) as unknown as { rows: Record<string, unknown> }).rows;
     const drawRange = rows.drawRange as (...args: unknown[]) => unknown;
-    const out: number[] = [];
+    const out: Array<{ chunk: unknown; side: number; turn: number; x: number }> = [];
     rows.drawRange = (...args: unknown[]) => {
-      out.push(
-        ((args[4] as { mainMatrix: ArrayLike<number> }).mainMatrix as ArrayLike<number>)[12],
-      );
+      const chunk = args[0] as RowsChunk;
+      const pass = args[10] as RowsPass;
+      const { mainMatrix } = pass.baseCamera.projectionData;
+      out.push({
+        chunk,
+        side: pass.side,
+        turn: (pass.origin[0] - chunk.data.origin[0]) / 360,
+        x: (mainMatrix as unknown as ArrayLike<number>)[12],
+      });
       return drawRange.apply(rows, args);
     };
     instance.map.render();
@@ -336,25 +347,34 @@ describe('the rows across the antimeridian', () => {
     }
   }
 
-  it('draws the rows on either side of the line on the copy the view shows them on', () => {
+  it('draws a chunk once a turn in the pass of each side of the line', () => {
     const instance = instanceOf();
     lookAt(instance, 179.95, 0.1);
     pointsAtTheLine(instance);
     settle(instance);
-    const copies = copiesDrawn(instance);
-    // The rows stored east of -180 are drawn on the copy east of the line (one turn on)
-    expect(copies.some((x) => x === 0)).toBe(true);
-    expect(copies.some((x) => Math.abs(x - 1) < 1e-6)).toBe(true);
+    const draws = drawsOf(instance);
+    // Every pass projects from the camera of the stored copy
+    expect(draws.every(({ x }) => x === 0)).toBe(true);
+    for (const chunk of new Set(draws.map((draw) => draw.chunk))) {
+      const of = draws.filter((draw) => draw.chunk === chunk);
+      expect(of.map(({ side }) => side)).toEqual([-1, 1]);
+      // At this zoom the chunk keeps its origin in the middle of the world, its rows where they are
+      // stored: those stored east of -180 are a turn on
+      expect(of.map(({ turn }) => turn)).toEqual([0, 1]);
+    }
+    expect(draws.length).toBeGreaterThan(0);
   });
 
-  it('draws one copy away from the line', () => {
+  it('draws one copy away from the line, whole', () => {
     const instance = instanceOf();
     lookAt(instance, 179.95, 0.1);
     pointsAtTheLine(instance);
     settle(instance);
-    lookAt(instance, 139.7, 0.1);
-    const copies = copiesDrawn(instance);
-    expect(copies.every((x) => x === 0)).toBe(true);
+    // (the view is expanded twice)
+    lookAt(instance, 179.65, 0.1);
+    const draws = drawsOf(instance);
+    expect(draws.length).toBeGreaterThan(0);
+    expect(draws.every(({ side, x }) => side === 0 && x === 0)).toBe(true);
   });
 });
 

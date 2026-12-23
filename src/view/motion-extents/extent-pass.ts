@@ -36,27 +36,26 @@
  *   set or not moved
  *
  * A chunk is drawn when it holds a row of a set the pass writes, or a row of a sketch without a set
- * (`ExtentMotions.forEachChunk`). Zoomed in past the zooms that show the world (`farPositionsHeld`),
- * a far chunk (`farChunk`) is left out: one whose origin is more than 180 degrees from A along the
- * longitude (`chunkFar`), the chunk holding its positions as float32 offsets from its origin, too
- * coarse for its rows near A; or one whose range is more than 180 degrees wide (`chunkWide`),
- * whichever copy A is on. A position that far from A is written as the far mark there.
+ * (`ExtentMotions.forEachChunk`). Its origin is taken on the turn nearest A (`extentTurnOf`), and
+ * the turn each part is packed on is taken back from its positions, so that every position is
+ * written from its stored longitude, and one near A as finely as its chunk holds it, wherever the
+ * other rows of the chunk are. Zoomed in past the zooms that show the world (`farPositionsHeld`), a
+ * position more than 180 degrees from A along the longitude is written as the far mark.
  *
  * The pass runs in a frame where something it reads changed since it ran (`RowExtents.run`): the
  * part before of the stack of a set the fast path moves, the rows of a set or the rows not drawn (the bytes of the state of the rows), a
  * chunk of rows moved made, written in place or released, a group that comes to be framed or no
  * longer is, the reference point that is to move to the center of the camera (`anchorMoves`), the
  * zoom passing the one up to which the far positions are written (`farPositionsHeld`), or a
- * chunk of rows moved built again for a new origin (the values written are taken from it) unless
- * it is a far chunk, or turning far or near. A chunk of rows no sketch moves, made or released
- * as the view pans, does not run it. The targets are made when a sketch moves rows a frame may be
+ * chunk of rows moved built again for a new origin (the values written are taken from it). A chunk
+ * of rows no sketch moves, made or released as the view pans, does not run it. The targets are made when a sketch moves rows a frame may be
  * drawn around (rows selected, or of a set framed in a color) and released when no sketch moves
  * rows any more.
  *
  * @internal
  */
 
-import type { BBox } from '../../geometry/types.js';
+import { turnOf } from '../../shared/math/longitude.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import { GlStateBorrow, releaseAttributes } from '../layer/gl-state.js';
@@ -82,6 +81,8 @@ import {
   ROWS_ROW_MASK,
   ROWS_STYLE_TEXELS,
   ROWS_STYLE_WIDTH,
+  ROWS_TURN_MASK,
+  ROWS_TURN_SHIFT,
 } from '../renderers/rows/rows-format.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { UNIT_COORDS, UNIT_ROW_STYLES, UNIT_STYLES } from '../renderers/rows/rows-uniforms.js';
@@ -94,8 +95,6 @@ import type { ExtentMotions } from './extent-motions.js';
 import { ExtentCompactor, readExtentsNow } from './extent-readback.js';
 import {
   anchorMoves,
-  chunkFar,
-  chunkWide,
   EXTENT_FAR_DEGREES,
   EXTENT_ROWS_PER_LINE,
   EXTENT_TARGET_WIDTH,
@@ -148,8 +147,10 @@ uniform int u_row_style_mask;
 uniform int u_row_style_shift;
 uniform int u_row_base;
 uniform sampler2D u_styles;
-// The origin of the chunk from A (degrees)
+// The origin of the chunk from A, on the turn nearest it (degrees)
 uniform vec2 u_extent_origin;
+// How many turns the origin was moved back by to be there
+uniform float u_extent_turn;
 // The lines of the target
 uniform float u_extent_lines;
 // 1 when the fills of the chunk stand for their positions (a row with fills and no outline)
@@ -213,6 +214,11 @@ void main() {
         if (!moved && ((u_extent_parts >> (${TURNS_SHIFT} + motionSet)) & 1) != 0) return;
     }
     vec2 d = rowMotionOffset(g_motion_state, rowsTexel(coord)) + u_extent_origin * g_origin_shift_on;
+    // From the turn the part is packed on to its stored longitudes (a part near A is packed on the
+    // turn the origin was moved back by: nothing is taken from it)
+    int turn = int((a_tag >> ${ROWS_TURN_SHIFT}u) & ${ROWS_TURN_MASK}u);
+    if (turn > ${ROWS_TURN_MASK >> 1}) turn -= ${ROWS_TURN_MASK + 1};
+    d.x -= 360.0 * (float(turn) - u_extent_turn);
     float value = side == 0 ? -d.x : (side == 1 ? d.x : (side == 2 ? -d.y : d.y));
     // A position too far from A along the longitude marks its row on every side (the far mark)
     float depth = abs(d.x) > u_extent_far ? EXTENT_FAR_DEPTH : extentDepth(value);
@@ -242,6 +248,18 @@ const ATTRIBUTES: readonly number[] = [1, 2, 3];
 /** The distance from A no position is past: none is written as the far mark */
 const NO_FAR_DEGREES = 1e9;
 
+/**
+ * The turns the origin of a chunk is moved back by to be taken on the turn nearest A
+ *
+ * @param anchor A (null: the origin is taken as the chunk holds it)
+ */
+function extentTurnOf(
+  origin: readonly [number, number],
+  anchor: readonly [number, number] | null,
+): number {
+  return anchor ? 0 - turnOf(origin[0], anchor[0]) : 0;
+}
+
 /** The uniforms of the program of the edge pass */
 interface PassLocations {
   readonly coords: WebGLUniformLocation | null;
@@ -254,6 +272,7 @@ interface PassLocations {
   readonly styles: WebGLUniformLocation | null;
   readonly rowState: WebGLUniformLocation | null;
   readonly origin: WebGLUniformLocation | null;
+  readonly turn: WebGLUniformLocation | null;
   readonly lines: WebGLUniformLocation | null;
   readonly fills: WebGLUniformLocation | null;
   readonly far: WebGLUniformLocation | null;
@@ -344,6 +363,7 @@ export class RowExtentPass {
       styles: at('u_styles'),
       rowState: at('u_row_state'),
       origin: at('u_extent_origin'),
+      turn: at('u_extent_turn'),
       lines: at('u_extent_lines'),
       fills: at('u_extent_fills'),
       far: at('u_extent_far'),
@@ -407,12 +427,15 @@ export class RowExtentPass {
     if (l.rowStyleMask) gl.uniform1i(l.rowStyleMask, (1 << rowStyles.shift) - 1);
     if (l.rowStyleShift) gl.uniform1i(l.rowStyleShift, rowStyles.shift);
     if (l.rowBase) gl.uniform1i(l.rowBase, data.rowBase);
-    // O − A in float64, rounded once
-    if (l.origin) gl.uniform2f(l.origin, data.origin[0] - anchor[0], data.origin[1] - anchor[1]);
+    const turn = extentTurnOf(data.origin, anchor);
+    const origin: [number, number] = [data.origin[0] - 360 * turn, data.origin[1]];
+    // From A in float64, rounded once
+    if (l.origin) gl.uniform2f(l.origin, origin[0] - anchor[0], origin[1] - anchor[1]);
+    if (l.turn) gl.uniform1f(l.turn, turn);
     if (l.lines) gl.uniform1f(l.lines, lines);
     if (l.fills) gl.uniform1f(l.fills, chunk.fillsWithoutOutline ? 1 : 0);
     if (motion.packed !== 0) {
-      motion.values.writeOrigin(data.origin);
+      motion.values.writeOrigin(origin);
       if (l.motionOffsets) gl.uniform4fv(l.motionOffsets, motion.values.offsets);
     }
     for (const [unit, texture] of [
@@ -480,7 +503,7 @@ interface RunKey {
   readonly parts: number;
   /** The sets of which a row may be written (bit s for set s) */
   readonly sets: number;
-  /** Whether the view holds the positions and the chunks far from A (`farPositionsHeld`) */
+  /** Whether the view holds the positions far from A (`farPositionsHeld`) */
   readonly farHeld: boolean;
   /** The fallback and the operations of the part before of each set of `packed` (1 to 7) */
   readonly motions: ReadonlyArray<readonly unknown[] | null>;
@@ -494,17 +517,14 @@ interface RunKey {
   readonly contents: readonly number[];
   readonly versions: readonly number[];
   /**
-   * The origin of each of them, its longitude and its latitude, as the pass reads it; for a far
-   * chunk (`farChunk`), drawn or not, `FAR_ORIGIN` twice in its place
+   * The origin of each of them, its longitude and its latitude, as the pass reads it: on the turn
+   * nearest the A of the run
    */
   readonly origins: readonly number[];
 }
 
 /** No row group */
 const NO_GROUPS: Iterable<RowGroup> = Object.freeze([]);
-
-/** What the key holds in place of the origin of a far chunk: none is infinite */
-const FAR_ORIGIN = Number.POSITIVE_INFINITY;
 
 /**
  * A chunk the edge pass draws, with its layer, its group, the texture of its row state, and the
@@ -515,32 +535,15 @@ interface ExtentChunk {
   readonly group: RowGroup;
   readonly chunk: RowsChunk;
   readonly state: RowStateTexture;
-  readonly held: { readonly content: number; readonly bounds: BBox };
-}
-
-/**
- * Whether a chunk is a far one (6.5), which the pass leaves out unless the view holds far positions
- * (`farPositionsHeld`): its range more than 180 degrees wide along the longitude, whichever copy A
- * is on, or its origin more than 180 degrees from A (not told before a run puts A)
- */
-function farChunk(entry: ExtentChunk, anchor: readonly [number, number] | null): boolean {
-  return (
-    chunkWide(entry.held.bounds) || (anchor !== null && chunkFar(entry.chunk.data.origin, anchor))
-  );
+  readonly held: { readonly content: number };
 }
 
 /**
  * Whether two keys of a run are the same. A chunk is compared by its state, the generation of what
  * it holds and its origin, not by its batches: batches built again for a new origin only hold the
  * same rows at the same places, but the values the pass writes are taken from the positions held
- * about the origin (coarser the farther they are from it). The origin of a far chunk (`farChunk`)
- * is not compared, a mark standing in its place: a chunk left out writes nothing, one drawn at a
- * zoom that shows the world is held by float32 far more finely than a pixel there about either
- * origin, and a chunk turning far or near still changes the key. A chunk with rows on two copies of the world in
- * view is built again for each copy, and when a build takes more than a frame the origin read at
- * the end of a frame swaps between the copies; such a chunk is wider than 180 degrees, far
- * whichever copy A is on, so the swap does not run the pass. The marks are those of the A of the
- * last run (`anchor`): A moves only in a run
+ * about the origin (coarser the farther they are from it). The origins are those nearest the A of
+ * the last run (`anchor`): A moves only in a run
  */
 function sameKey(a: RunKey, b: RunKey): boolean {
   if (a.packed !== b.packed || a.parts !== b.parts || a.states !== b.states) return false;
@@ -629,7 +632,7 @@ export class RowExtents {
   /**
    * What the pass reads now (null when no sketch moves rows the pass writes)
    *
-   * @param anchor The A the chunks far from it are told by (null: only the wide ones)
+   * @param anchor The A the origins are taken near (null: as the chunks hold them)
    * @param view The view of the frame
    * @param gathered The groups whose rows are gathered, framed or not
    */
@@ -673,12 +676,11 @@ export class RowExtents {
     const origins: number[] = [];
     motion.forEachChunk(sets, (layerId, group, framed, chunk, state, held) => {
       if (!framed && !gathered.has(group)) return;
-      const entry = { layerId, group, chunk, state, held };
-      chunks.push(entry);
+      chunks.push({ layerId, group, chunk, state, held });
       contents.push(held.content);
       versions.push(chunk.version);
-      if (farChunk(entry, anchor)) origins.push(FAR_ORIGIN, FAR_ORIGIN);
-      else origins.push(chunk.data.origin[0], chunk.data.origin[1]);
+      const { origin } = chunk.data;
+      origins.push(origin[0] - 360 * extentTurnOf(origin, anchor), origin[1]);
     });
     const { states } = motion;
     const farHeld = farPositionsHeld(view.zoom, view.pixelRatio);
@@ -733,7 +735,7 @@ export class RowExtents {
     }
     if (this.last && sameKey(read, this.last) && !this.anchorMovesFor(view)) return false;
     const anchor = this.centerFor(view);
-    // The chunks far from A are told again for a new A
+    // The origins are taken again near a new A
     const key =
       this.anchor?.[0] === anchor[0] ? read : (this.keyOf(motion, anchor, view, groups) ?? read);
     this.last = key;
@@ -777,8 +779,7 @@ export class RowExtents {
     let arrayBuffer: WebGLBuffer | null = null;
     let bound: RowGroup | null = null;
     try {
-      for (const entry of chunks) {
-        const { layerId, group, chunk, state } = entry;
+      for (const { layerId, group, chunk, state } of chunks) {
         drawn.add(group);
         this.layerOf.set(group, layerId);
         if (ready === null) {
@@ -799,9 +800,6 @@ export class RowExtents {
             gl.clear(gl.DEPTH_BUFFER_BIT);
           }
         }
-        // A far chunk is not drawn unless the view holds it (6.5): its rows no other chunk writes
-        // are left at 0, rows without extents
-        if (!passMotion.farHeld && farChunk(entry, anchor)) continue;
         if (this.pass.draw(chunk, state, passMotion, anchor, target.height)) {
           this.passDraws.edge++;
         }

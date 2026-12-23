@@ -291,13 +291,13 @@ export class RowCoordsDraft extends RowsDraft {
    * @param to The end of the coordinates handed on
    * @param emit Receives the number of each coordinate in the packing of the row and its values
    * @param turnHeld The turn the row is packed on now (`RowsChunkLayout.turns`): a part on another
-   *   one, and every part of a row on more than one, is refused (none is when left out)
+   *   one, and every part of a row on more than one, is refused
    */
   constructor(
     private readonly from: number,
     private readonly to: number,
     private readonly emit: (coord: number, x: number, y: number) => void,
-    private readonly turnHeld?: number,
+    private readonly turnHeld: number,
   ) {
     super(1, 0, 4, null);
   }
@@ -305,7 +305,7 @@ export class RowCoordsDraft extends RowsDraft {
   override part(k: number, box: BBox | null): void {
     super.part(k, box);
     // (a row on more than one turn holds ROWS_TURNS_MIXED, which no part is on)
-    if (this.turnHeld !== undefined && k !== this.turnHeld) this.refused = true;
+    if (k !== this.turnHeld) this.refused = true;
   }
 
   override coord(x: number, y: number, source = -1): number {

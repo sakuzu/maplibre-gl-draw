@@ -203,32 +203,6 @@ export function nearestCopyLongitude(
   return center + 360 * Math.round(((west + east) / 2 - center) / 360);
 }
 
-/**
- * Whether a chunk is too far from A for the edge pass to draw it, unless the view holds far
- * positions (`farPositionsHeld`): its origin more than 180 degrees from A along the longitude. The chunk holds its positions as float32 offsets from its origin, so
- * those of its rows near A would be held a whole turn coarsely; its rows no other chunk writes are
- * rows without extents
- *
- * @internal
- */
-export function chunkFar(origin: readonly [number, number], anchor: readonly [number, number]) {
-  return Math.abs(origin[0] - anchor[0]) > EXTENT_FAR_DEGREES;
-}
-
-/**
- * Whether a chunk is too wide for the edge pass to draw it, whichever copy A is on, unless the view
- * holds far positions (`farPositionsHeld`): its range more than 180 degrees wide along the
- * longitude (rows on both sides of the antimeridian). Its origin is
- * on the copy of the build adopted last, which two copies in view, built in turn, swap between
- * them; its rows no other chunk writes are rows without extents
- *
- * @param bounds The range of the chunk (`RetainedChunkState.bounds`)
- * @internal
- */
-export function chunkWide(bounds: readonly [number, number, number, number]): boolean {
-  return bounds[2] - bounds[0] > EXTENT_FAR_DEGREES;
-}
-
 /** The offset whose mapping is 1, in degrees */
 const EXTENT_SPAN_DEGREES = 1080;
 
@@ -285,7 +259,7 @@ function pixelDegrees(zoom: number, pixelRatio: number): number {
  * Whether a view holds the positions more than 180 degrees from A as finely as it needs: the step
  * of the mapping at its limit (±720 degrees, the coarsest) is within a quarter of a device pixel
  * along the longitude, up to zoom 4.9 at one device pixel per CSS pixel and 3.9 at two. The edge
- * pass then writes the positions and the chunks far from A too. The latitude of the center does not
+ * pass then writes the positions far from A too. The latitude of the center does not
  * count, so that a pan does not turn it: the latitudes are never more than 180 degrees from A
  *
  * @param zoom The zoom of the frame

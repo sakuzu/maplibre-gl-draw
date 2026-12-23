@@ -22,7 +22,7 @@
 import type { BBox } from '../../geometry/types.js';
 import { nearestLongitude } from '../../shared/math/longitude.js';
 import type { BoundingBox } from '../../store/types.js';
-import { type CopyShare, copyShares, turnRange, type ViewRange } from '../viewport.js';
+import { type CopyShare, copyShares, turnRange, turnReach, type ViewRange } from '../viewport.js';
 
 /** The largest screen error of the baked offsets that is accepted (CSS px) */
 export const RETAINED_ORIGIN_TOLERANCE_PX = 0.1;
@@ -140,8 +140,8 @@ interface TargetPart {
  * each other, it is the one the origin leaves the smallest error in, then the one on the first
  * turn: a part packed far from the origin is not taken when another shows the same place.
  *
- * @param turns The turns the box is drawn on, in ascending order (every turn that meets the view
- *   when null)
+ * @param turns The turns the box is drawn on, in ascending order (when null, every turn a chunk may
+ *   be drawn on, `turnReach`, that meets the view)
  * @returns null when no part is in view
  */
 function targetPartOf(
@@ -177,7 +177,11 @@ function targetPartOf(
     for (const turn of turns) measure(turn);
   } else {
     const met = turnRange(box, view.minX, view.maxX, 'both');
-    if (met) for (let turn = met[0]; turn <= met[1]; turn++) measure(turn);
+    const [first, last] = turnReach(range);
+    if (met) {
+      const end = Math.min(met[1], last);
+      for (let turn = Math.max(met[0], first); turn <= end; turn++) measure(turn);
+    }
   }
   return target;
 }

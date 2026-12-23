@@ -3,9 +3,9 @@
 
 /**
  * The motion of the sets of the rows moved (`TableMotion.frame`) when two copies of the world are
- * in view, on the GL that counts its calls: each copy is drawn about the center of its own camera,
- * so the motion of a set is written again for each copy within a frame, and with one copy in view
- * it is written only when it changes, and given to the program once a frame, as before
+ * in view, on the GL that counts its calls: the rows are drawn about the center of the camera of the
+ * stored copy on every copy, so the motion of a set is written only when it changes, and given to
+ * the program once a frame, with two copies in view as with one
  *
  * The program of the frames of the rows works about another center: C, the copy of the point the
  * extents were written about (A) nearest the center of the camera of the copy drawn, to which it
@@ -263,22 +263,21 @@ function nextFrame(instance: ReturnType<typeof movedPoints>) {
 }
 
 describe('the motion of a set with two copies of the world in view', () => {
-  it('is written for the center of the camera of each copy, within a frame', () => {
-    // The camera just east of the antimeridian, its view across it: the copy west of it is drawn
-    // first, about the center moved a turn east
+  it('is written for the center of the camera of the stored copy, once a frame for both', () => {
+    // The camera just east of the antimeridian, its view across it
     const instance = movedPoints([-179.99995, 0], -180.002, -179.998);
     for (let frame = 0; frame < 3; frame++) {
       const { draws, uploads } = nextFrame(instance);
       const centers = new Set(draws.map((each) => each.center[0]));
-      expect(centers.size, `the centers drawn about in frame ${frame}`).toBe(2);
+      expect([...centers], `the centers drawn about in frame ${frame}`).toEqual([
+        Math.fround(-179.99995),
+      ]);
       for (const each of draws) {
         expect(each.rows, `the motion drawn about ${each.center[0]}`).toEqual(
           rowsFor(instance, each.center),
         );
       }
-      // Written again for each copy, given again to the program for each (once a frame with one
-      // copy, as below)
-      expect(uploads, `the writes of the motion values in frame ${frame}`).toBe(2);
+      expect(uploads, `the writes of the motion values in frame ${frame}`).toBe(1);
     }
   });
 

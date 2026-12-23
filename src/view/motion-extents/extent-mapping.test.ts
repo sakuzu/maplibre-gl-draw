@@ -13,17 +13,12 @@
  * - A's longitude is the copy of the center of the camera, by whole turns of 360 degrees, nearest
  *   the middle of the box of the rows moved, or the camera's own for a box wider than 180 degrees;
  *   the far mark is above every value mapped, and is read as no extents, as 0 is
- * - A chunk whose origin is more than 180 degrees from A along the longitude is far (not drawn), and
- *   so is one whose range is more than 180 degrees wide, whichever copy A is on; one exactly 180
- *   degrees wide is told by its origin
  * - A view that shows the world holds the positions far from A within a quarter of a device pixel,
  *   and one from nearer does not
  */
 
 import { describe, expect, it } from 'vitest';
 import {
-  chunkFar,
-  chunkWide,
   EXTENT_FAR_DEPTH,
   EXTENT_LIMIT_DEGREES,
   extentDegreesOf,
@@ -147,31 +142,6 @@ describe('the copy of the world A is put on', () => {
     }
     expect(nearestCopyLongitude(10, [-170, 10.01])).toBe(10);
     expect(nearestCopyLongitude(10, [-170.01, 10])).toBe(10);
-  });
-});
-
-describe('a chunk far from A', () => {
-  it('is one whose origin is more than 180 degrees from A along the longitude', () => {
-    expect(chunkFar([0, 0], [180, 0])).toBe(false);
-    expect(chunkFar([0, 0], [-180, 10])).toBe(false);
-    expect(chunkFar([0, 0], [180.0001, 0])).toBe(true);
-    // The origin of a chunk built for the copy east of the antimeridian, A on the copy west of it
-    expect(chunkFar([-179.997894, 0], [179.99995, 0])).toBe(true);
-    expect(chunkFar([-179.997894, 0], [-179.99995, 0])).toBe(false);
-    // The latitude does not count
-    expect(chunkFar([10, 80], [10, -80])).toBe(false);
-  });
-
-  it('is one whose range is more than 180 degrees wide along the longitude', () => {
-    // Rows on both sides of the antimeridian
-    expect(chunkWide([-179.9998, 0, 179.99990749, 1e-5])).toBe(true);
-    expect(chunkWide([-90, 0, 90.0001, 0])).toBe(true);
-    // Exactly 180 degrees wide: told by its origin (`chunkFar`)
-    expect(chunkWide([-90, 0, 90, 0])).toBe(false);
-    expect(chunkWide([179.9999, 0, 179.999919, 1e-5])).toBe(false);
-    // The latitude does not count, nor does an empty range
-    expect(chunkWide([0, -90, 10, 90])).toBe(false);
-    expect(chunkWide([Infinity, Infinity, -Infinity, -Infinity])).toBe(false);
   });
 });
 

@@ -250,6 +250,40 @@ export function turnRange(
 }
 
 /**
+ * How far west of the antimeridian a box may end and still be drawn by the copy east of it, in
+ * degrees
+ *
+ * A position is packed as a Float32 offset, so one just west of the line may be rounded onto it,
+ * and the copy west of the line then leaves it to the copy east. The offset and the longitude of
+ * the origin from the line are each rounded by 2^-16 degrees at most (they are within 512 degrees).
+ */
+export const ANTIMERIDIAN_MARGIN = 2 ** -15;
+
+/** How many turns before the one of a copy of the world the copy may draw a chunk on */
+const TURNS_BEFORE = 3;
+/** How many turns after it */
+const TURNS_AFTER = 4;
+
+/**
+ * The turns a chunk may be drawn on, the first and the last
+ *
+ * A copy draws a part packed on the turn `k` (from -4 to 3) at its stored longitudes on the turn
+ * of its shift minus `k`, so these 8 turns hold every place a part is stored at. A box many turns
+ * wide (coordinates that are not degrees) would meet the view on any number of them.
+ *
+ * @param range What the frame shows
+ * @param shift How far the stored longitudes are moved on the copy (every copy in view when
+ *   omitted)
+ */
+export function turnReach(range: ViewRange, shift?: number): readonly [number, number] {
+  if (range.mode === 'once') return [-TURNS_BEFORE, TURNS_AFTER];
+  const shares = copyShares(range);
+  const first = shift ?? shares[0].shift;
+  const last = shift ?? shares[shares.length - 1].shift;
+  return [first / 360 - TURNS_BEFORE, last / 360 + TURNS_AFTER];
+}
+
+/**
  * The range of a frame drawn once, over one box
  *
  * @param box The box the drawing is culled with

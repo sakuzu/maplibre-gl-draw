@@ -39,23 +39,22 @@
  * longitude of the center wrapped, a whole turn from the rows), have their extents within a pixel,
  * written about the copy of the center nearest the rows (A a whole turn from where maplibre gives
  * it), and their frames lie within a pixel of their frames once the scaling is written. With
- * diamonds on both sides in a layer a side, those more than 180 degrees from A have no extents (the
- * chunk of their layer, its origin on their copy, is not drawn) and are framed from the boxes of
- * their instances, the others have their extents within a pixel, and the frames of both sides lie
- * within a pixel of the frames written. In that scene, with two copies of the
+ * diamonds on both sides in a layer a side, those more than 180 degrees from A have no extents
+ * (written as the far mark) and are framed from the boxes of their instances, the others have their
+ * extents within a pixel, and the frames of both sides lie within a pixel of the frames written. In
+ * that scene, with two copies of the
  * world in view, the diamonds just east of the antimeridian under the sketch show their fills
  * where they show them once the scaling is written: the motion of the rows is written about the
  * center of the camera of each copy, not only of the copy drawn first. With the diamonds of both
- * sides in one layer (one chunk, built again for each copy at every frame, its range more than 180
- * degrees wide), seen from just east and from just west of the antimeridian, A is on the copy of
- * the camera (the box of the rows moved is wider than 180 degrees, its middle a little past the
- * antipode of the camera seen from the east); the pass does not draw a chunk more than 180 degrees
- * wide, whichever copy A is on, so no diamond has extents, and the frames of both sides, made from
- * the boxes of their instances, lie within a pixel of the frames written. Held still, the pass does
- * not run and the drawing finishes. And that chunk, seen from just west of the antimeridian at zoom
- * 10 (one origin, about 0 degrees), then zoomed in to 18 about the same center and built again
- * about the view: a new origin of a chunk the pass does not draw runs no pass, and no diamond has
- * extents before or after.
+ * sides in one layer (one chunk, its rows packed on the turns that bring them near one another),
+ * seen from just east and from just west of the antimeridian, A is on the copy of the camera (the
+ * box of the rows moved is wider than 180 degrees, its middle a little past the antipode of the
+ * camera seen from the east): the diamonds of the side of A have their extents within a pixel,
+ * those of the other side are written as the far mark, and the frames of both sides lie within a
+ * pixel of the frames written. Held still, the pass does not run and the drawing finishes. And that
+ * chunk, seen from just west of the antimeridian at zoom 10, then zoomed in to 18 about the same
+ * center and built again about the view: the new origin runs the pass once, and the diamonds of the
+ * side of A have extents before and after, those of the other side none.
  */
 
 import type { Browser, Page } from 'playwright-core';
@@ -1143,8 +1142,7 @@ async function extentsOf(layerIds: readonly string[]): Promise<MotionExtents | n
  * east of it), with points out of the view to the north and a line around the view on each side,
  * scaled about the center of the camera, just east of it, at zoom 18 (two copies of the world in
  * view). One layer a side, so that each row group is drawn on one copy of the world (one layer for
- * both sides is the scene of the test of one layer: its chunk is built again for each copy at every
- * frame). The box of the rows moved is wider than 180 degrees, so A is on the copy of the camera as
+ * both sides is the scene of the test of one layer). The box of the rows moved is wider than 180 degrees, so A is on the copy of the camera as
  * maplibre gives it
  */
 function bothSides() {
@@ -1181,8 +1179,8 @@ function bothSides() {
  * The scene of diamonds on both sides of the antimeridian in one layer (`w0`... just west of it,
  * `e0`... just east of it), with points out of the view to the north and a line around the view,
  * scaled about the center of the camera, just east of the antimeridian (or just west of it, for
- * `west`) at zoom 18. Their chunk meets both copies of the world in view, and is built again for
- * each copy at every frame: its origin is that of the copy drawn last
+ * `west`) at zoom 18. Their chunk meets both copies of the world in view, and is drawn on each from
+ * the same instances
  */
 function oneLayer(west = false) {
   const center: [number, number] = [west ? 179.99995 : -179.99995, EDGE_LAT];
@@ -1350,10 +1348,10 @@ describe('the extents of the rows moved across the antimeridian', () => {
       }),
     );
     expect(far.size).toBe(EDGE_SIDE * EDGE_SIDE);
-    // Those have no extents: the chunk of their layer has its origin on their copy, more than 180
-    // degrees from A, and is not drawn by the pass. The others have their extents within a pixel
+    // Those have no extents, and are written as the far mark. The others have their extents within
+    // a pixel
     expect([...far].filter((id) => extents.rows[id])).toEqual([]);
-    expect(extents.far.filter((id) => diamonds.has(id))).toEqual([]);
+    expect(extents.far.filter((id) => diamonds.has(id)).sort()).toEqual([...far].sort());
     expect(edgeRowsOff(extents, diamonds, operation, far)).toEqual([]);
     // The frames of both sides are drawn where they are written: of the far ones, from the box of
     // their instance moved, within a pixel at zoom 18 for diamonds this small
@@ -1401,8 +1399,8 @@ describe('the extents of the rows moved across the antimeridian', () => {
   it('of rows on both sides of it in one layer are written once, and the drawing finishes', {
     timeout: browserTimeout(180_000),
   }, async () => {
-    // The chunk of the diamonds is built again for each copy at every frame. The rows east of the
-    // antimeridian are not looked at: what they show under the sketch is not of the extents
+    // The chunk of the diamonds is drawn on both copies from the same instances. The rows east of
+    // the antimeridian are not looked at: what they show under the sketch is not of the extents
     const { diamonds, scene } = oneLayer();
     // The frames are taken once the drawing has no work left: it does not finish while the pass
     // runs at every frame
@@ -1447,20 +1445,21 @@ describe('the extents of the rows moved across the antimeridian', () => {
     expect(after.runs).toBe(0);
     expect(after.drawnByItself).toBe(0);
     expect(after.pending).toBe(false);
-    // The chunk is more than 180 degrees wide: the pass does not draw it, and no diamond has extents
+    // The diamonds of the side of A, just east of the antimeridian, have extents, the others none
     const extents = await extentsOf(scene.layerIds);
-    expect([...diamonds.keys()].filter((id) => extents?.rows[id])).toEqual([]);
+    const ofEast = [...diamonds.keys()].filter((id) => id.startsWith('e'));
+    expect([...diamonds.keys()].filter((id) => extents?.rows[id])).toEqual(ofEast);
   });
 
-  it('of rows on both sides of it in one layer, built again about a new origin near A, have none', {
+  it('of rows on both sides of it in one layer, built again about a new origin near A, are those of its side', {
     timeout: browserTimeout(180_000),
   }, async () => {
     // The camera just west of the antimeridian. At zoom 10 the chunk of the diamonds of both sides
     // keeps its first origin, the middle of its extent, about 0 degrees: the error it leaves is
     // below what builds it again there. Zoomed in to 18 about the same center, with one copy in
     // view, the chunk is built again about the view: the same rows, the same A (the center held), a
-    // new origin near A. The chunk is more than 180 degrees wide: the pass draws it neither before
-    // nor after, and the new origin does not run it
+    // new origin near A. The new origin runs the pass once, and the diamonds of the side of A, west
+    // of the antimeridian, have extents before and after
     const center: [number, number] = [179.996, EDGE_LAT];
     const scaling: Scaling = { center, eastFactor: 1.5, northFactor: 1.5, sizeFactor: 1.5 };
     const diamonds = new Map([
@@ -1503,30 +1502,31 @@ describe('the extents of the rows moved across the antimeridian', () => {
     expect(Math.abs(originsBefore[0] ?? Number.NaN)).toBeLessThan(1);
     expect(before.anchor?.[0]).toBeCloseTo(center[0], 9);
     expect(extents.anchor[0]).toBeCloseTo(center[0], 9);
-    // The chunk is built again about the view, and the pass does not run for it: it read the
-    // first origin when it ran last
+    // The chunk is built again about the view, and the pass runs once for it, about the new origin
     expect(more).toEqual([]);
     expect(Math.abs(origin - center[0])).toBeLessThan(0.01);
-    expect(extents.passRuns.edge).toBe(before.passRuns.edge);
-    expect(origins).toEqual(originsBefore);
-    // No diamond has extents, before or after; the pass drew nothing for the new origin. (While the
-    // rows arrive, a row group of the points alone may stand for some frames, whose chunk is not
-    // wide: it is drawn then)
-    expect(withExtents(before)).toEqual([]);
-    expect(withExtents(extents)).toEqual([]);
-    expect(extents.passDraws.edge).toBe(before.passDraws.edge);
+    expect(extents.passRuns.edge).toBe(before.passRuns.edge + 1);
+    expect(origins.length).toBe(1);
+    expect(Math.abs((origins[0] ?? Number.NaN) - center[0])).toBeLessThan(0.01);
+    expect(extents.passDraws.edge).toBeGreaterThan(before.passDraws.edge);
+    // The diamonds of the side of A have extents before and after, those of the other side are
+    // written as the far mark
+    const ofSide = (prefix: string) => [...diamonds.keys()].filter((id) => id.startsWith(prefix));
+    for (const read of [before, extents]) {
+      expect(withExtents(read)).toEqual(ofSide('w'));
+      expect(read.far.filter((id) => diamonds.has(id)).sort()).toEqual(ofSide('e').sort());
+    }
   });
 
   for (const west of [false, true]) {
     const camera = west ? 'west' : 'east';
-    it(`of rows on both sides of it in one layer, seen from just ${camera} of it, are within a pixel or none`, {
+    it(`of rows on both sides of it in one layer, seen from just ${camera} of it, are within a pixel on the side of A`, {
       timeout: browserTimeout(180_000),
     }, async () => {
       // A is on the copy of the camera: the box of the rows moved spans both sides of the
-      // antimeridian, more than 180 degrees. The chunk is more than 180 degrees wide: the pass does
-      // not draw it, whichever copy A is on, and no diamond has extents (none is the far mark). The
-      // frames of both sides, made from the boxes of their instances, lie within a pixel of the
-      // frames written
+      // antimeridian, more than 180 degrees. The diamonds of the side of A have their extents, those
+      // of the other side are written as the far mark. The frames of both sides (of the far ones,
+      // made from the boxes of their instances) lie within a pixel of the frames written
       const { diamonds, scene, operation } = oneLayer(west);
       const written = await framesOf(scene, 'written');
       const sketched = await framesOf(scene, 'sketch');
@@ -1555,10 +1555,9 @@ describe('the extents of the rows moved across the antimeridian', () => {
       });
       expect(other.length).toBe(EDGE_SIDE * EDGE_SIDE);
       expect(other.filter((id) => !none.has(id))).toEqual([]);
-      // Seen from the west, the origin the pass reads is more than 180 degrees from A; seen from
-      // the east, it is near A. From both, the chunk is not drawn
-      expect(none.size).toBe(diamonds.size);
-      expect(extents.far.filter((id) => diamonds.has(id))).toEqual([]);
+      // Only those, and all of them are written as the far mark
+      expect(none.size).toBe(other.length);
+      expect(extents.far.filter((id) => diamonds.has(id)).sort()).toEqual([...other].sort());
       expect(compared.drawn).toBeGreaterThan(2_000);
       expect(compared.apart).toBe(0);
       // A is on the copy of the camera
