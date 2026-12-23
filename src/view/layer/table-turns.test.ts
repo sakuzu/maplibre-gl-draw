@@ -178,8 +178,8 @@ const eastBy = (degrees: number): TransformOperation => ({
   to: [degrees, 0],
 });
 
-/** A view of the two copies of the world about the antimeridian */
-const ACROSS = [179.99, 180.01] as const;
+/** A view of the two copies of the world about the antimeridian, its center west of it */
+const ACROSS = [179.984, 180.01] as const;
 
 describe('the turns the passes draw a chunk on', () => {
   /** Expects the draws of a frame to be those of the turns of the packed boxes, and their values */
