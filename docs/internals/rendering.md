@@ -1439,7 +1439,10 @@ numbers of its rows, not the features.
   than 180 degrees, those whose center is west of the meridian 0 are parted
   from the rest
 - Inside a chunk the original order (draw order) is kept. Chunks are
-  ordered by their first row, so the overall draw order is roughly kept
+  ordered by their first row, so the overall draw order is roughly kept: of
+  two rows that overlap in different chunks, the later one may be drawn under
+  the earlier one. The two cuts above bring this to datasets small enough for
+  one chunk too, for the rows under a wide row and those about the meridian 0
 - A row without a geometry (its bbox is NaN) is left out of the chunks and
   of the spatial index
 - Culling at draw time is an AABB test between the chunk bbox and the view.

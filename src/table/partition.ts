@@ -110,8 +110,8 @@ export interface PartitionedRows {
  * whole country, a feature crossing the date line) is mixed in. The whole bbox grows to the size
  * of the world because of that one feature, and so do the cells of the grid, so everything else
  * falls into a single cell. Cutting at the median evens out the counts regardless of the
- * distribution. An outlier goes into its own side as a single row and does not distort the rest
- * of the splitting.
+ * distribution, and the rows wider than 180 degrees, parted before it, do not widen the chunks of
+ * the others.
  *
  * @param bounds The bboxes, `[minX, minY, maxX, maxY]` per row
  * @param vertexCounts The number of vertices per row (the estimate of the work)
