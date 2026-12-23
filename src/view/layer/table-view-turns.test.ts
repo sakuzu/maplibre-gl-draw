@@ -135,6 +135,34 @@ describe('the turns of a box whose rows are moved by a set', () => {
     return out;
   }
 
+  it('are those of the queries of every copy, whichever the pass draws', () => {
+    // A motion that brings the rows into the view on the copy west of the antimeridian alone
+    const chunk = {
+      type: 'rows' as const,
+      bounds: [100, 0, 101, 0] as BBox,
+      batches: { data: { packedBounds: [100, 0, 101, 0] }, refused: 0 },
+      stale: false,
+      written: null,
+    };
+    const region = { margin: 0, box: { minX: 99, minY: -1, maxX: 102, maxY: 1 } } as never;
+    const views: number[] = [];
+    for (const shift of [0, 360, undefined]) {
+      const out: number[] = [];
+      const frame = { bounds: [-180, -90, 180, 90] as BBox, range: ACROSS, shift };
+      listTurns(
+        chunk,
+        frame,
+        (_box, view, visit) => {
+          views.push(view[0]);
+          return view[0] > 0 && visit(region, 0, 0);
+        },
+        out,
+      );
+      expect(out, `the copy ${shift}`).toEqual([0]);
+      expect(views.splice(0)).toEqual([179, -181]);
+    }
+  });
+
   /** A move to the east along the equator, by some degrees */
   const eastBy = (degrees: number): TransformOperation => ({
     kind: 'translate',

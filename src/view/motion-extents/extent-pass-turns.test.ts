@@ -4,7 +4,8 @@
 /**
  * Where the edge pass of the extents takes the chunks packed on turns from, on a GL that keeps the
  * uniforms: the origin of each on the turn nearest A, with that turn, and the run made again when
- * the origin comes on another turn because A moved
+ * the origin comes on another turn because A moved, but not when it is a whole turn away for the
+ * same A
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
@@ -17,6 +18,7 @@ import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { createStore } from '../../store/index.js';
 import { gpuOf, lookAt, settle } from '../../test-support/turns.js';
 import { createCountingGL, createDrawingMapStub } from '../../test-utils.js';
+import { EXTENT_PASS_VERTEX_SOURCE } from './extent-pass.js';
 
 const instances: Draw[] = [];
 
@@ -138,6 +140,34 @@ describe('the origin the edge pass takes a chunk from', () => {
       expect(from[1]).toBeCloseTo(origin[1] - anchor[1], 12);
     });
   }
+
+  it('is taken back by the shader from the turn a part is packed on to where it is stored', () => {
+    // A position is packed at its longitude plus 360 k, about an origin the pass moves back by 360
+    // times the turn of the uniform: what is left to take is the turns of k past that one. The
+    // counting GL runs no shader, so the sign is read from its text
+    expect(EXTENT_PASS_VERTEX_SOURCE).toContain('d.x -= 360.0 * (float(turn) - u_extent_turn);');
+    const [stored, k, origin, anchor] = [-179.9, 1, 180, -180];
+    const turn = Math.round((origin - anchor) / 360);
+    const offset = stored + 360 * k - origin;
+    const d = offset + (origin - 360 * turn - anchor);
+    expect(d - 360 * (k - turn)).toBeCloseTo(stored - anchor, 9);
+  });
+
+  it('keeps the run for a chunk whose origin comes a turn away, which gives the same values', () => {
+    const { instance, ids } = movedPoints(ACROSS, [179.998, 180.0019]);
+    const { runs } = extentsOf(instance);
+    const { data } = gpuOf(instance, ids[0]);
+    const [lng, lat] = data.origin;
+    for (const turns of [1, -1]) {
+      Object.assign(data, { origin: [lng + 360 * turns, lat] });
+      instance.map.render();
+      expect(extentsOf(instance).runs, `${turns} turns away`).toBe(runs);
+    }
+    // An origin elsewhere gives others
+    Object.assign(data, { origin: [lng + 1e-4, lat] });
+    instance.map.render();
+    expect(extentsOf(instance).runs).toBe(runs + 1);
+  });
 
   it('runs the pass again when it comes on another turn as A moves, and once', () => {
     // The rows moved span 220 degrees, so A is on the copy of the camera as it is given

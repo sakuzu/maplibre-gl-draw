@@ -750,31 +750,41 @@ describe('the edge pass on a chunk with rows on both copies of the world in view
     }
   });
 
-  it('does not run, one origin for both copies, with a clock that makes a build take frames', () => {
+  it('has one origin for both copies, with a clock that makes a build take frames, then runs no more', () => {
     // 1,500 points: with a clock that moves 20 ms at every look, a build takes a few frames, and one
-    // started for one copy would go on in the call of the other
+    // started for one copy goes on in the call of the other
     const instance = acrossTheAntimeridian(undefined, 1500, 1e-8);
     look(instance, 179.99995, [179.998, 180.002]);
     settle(instance);
     const extents = extentsOf(instance);
-    const draws = extents.passDraws.edge;
+    const held = heldChunk(instance);
+    const origin = originOf(instance);
+    const before = { runs: runs(instance), built: built(instance) };
     let now = 1e6;
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => {
       now += 20;
       return now;
     });
     const origins = new Set<number>();
+    let building = 0;
     try {
+      invalidateChunk(held, { disposeBatches: () => {} }, true);
       for (let frame = 0; frame < 20; frame++) {
-        expect(runsOfFrame(instance), `the runs of frame ${frame}`).toBe(0);
+        instance.map.render();
+        if (held.job) building++;
+        if (held.jobOrigin && held.job) origins.add(Math.fround(held.jobOrigin[0]));
         origins.add(originOf(instance));
       }
     } finally {
       clock.mockRestore();
     }
-    expect(origins.size).toBe(1);
+    expect(building, 'the frames that left the build unfinished').toBeGreaterThan(1);
+    expect(built(instance)).toBe(before.built + 1);
+    expect([...origins]).toEqual([origin]);
     expect(extents.anchor?.[0]).toBe(179.99995);
-    expect(extents.passDraws.edge).toBe(draws);
+    // Marked as changed, and built: a run for each at most, then none
+    expect(runs(instance) - before.runs).toBeLessThanOrEqual(2);
+    expect(runsOfFrame(instance)).toBe(0);
   });
 
   it('draws the chunk wider than 180 degrees at a zoom that shows the world, and runs once', () => {

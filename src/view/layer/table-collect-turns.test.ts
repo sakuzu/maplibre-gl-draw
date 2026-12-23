@@ -11,9 +11,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { generateCirclePolygon } from '../../geometry/circle.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
-import { fromCenter, packedPositions, storedPosition } from '../../test-support/turns.js';
+import {
+  fromCenter,
+  lookAt,
+  onTerrain,
+  packedPositions,
+  storedPosition,
+} from '../../test-support/turns.js';
 import { createCountedInstance } from '../../test-utils.js';
-import { ROWS_TURNS_MIXED, type RowsChunkData } from '../renderers/rows/rows-format.js';
+import {
+  ROWS_KIND,
+  ROWS_TURNS_MIXED,
+  type RowsChunkData,
+  readRowsInstance,
+} from '../renderers/rows/rows-format.js';
 import { RowsDraft } from './rows-draft.js';
 import { collectRow, type RowsPackContext } from './table-collect.js';
 import { startPart } from './table-collect-turns.js';
@@ -40,20 +51,31 @@ function feature(type: string, coordinates: unknown, properties = {}) {
 
 /**
  * Packs features into a chunk about an origin (rounded to Float32, as a build rounds it)
+ *
+ * @param prepare Prepares the instance before its features are made: a map put on a terrain has
+ *   them cut for it
  */
-function packedAbout(origin: LngLat, features: unknown[]): RowsChunkData {
+function packedAbout(
+  origin: LngLat,
+  features: unknown[],
+  prepare?: (instance: Instance) => void,
+): RowsChunkData {
   const instance = createCountedInstance();
   instances.push(instance);
+  prepare?.(instance);
   const made = instance.draw.features.createMany(features as never) ?? [];
   expect(made).toHaveLength(features.length);
   for (let frame = 0; frame < 30; frame++) instance.map.render();
   const table = instance.engine.customLayer.getTableRenderer() as unknown as {
     layers: Map<string, { rowsStyles: { palette: ConstructorParameters<typeof RowsDraft>[3] } }>;
-    packContext(cache: unknown): RowsPackContext;
+    packContext(cache: unknown, surface: unknown): RowsPackContext;
+    surfaceOf(step: unknown): unknown;
+    baseFillStep(): unknown;
   };
   const cache = table.layers.get(made[0].layerId);
   if (!cache?.rowsStyles.palette) throw new Error('the layer is not drawn from its rows');
-  const context = table.packContext(cache);
+  const surface = prepare ? table.surfaceOf(table.baseFillStep()) : null;
+  const context = table.packContext(cache, surface);
   const reader = drawnRowsOf(instance.engine.context.store.getTables());
   const about: LngLat = [f(origin[0]), f(origin[1])];
   const draft = new RowsDraft(made.length, 0, undefined, cache.rowsStyles.palette);
@@ -61,9 +83,7 @@ function packedAbout(origin: LngLat, features: unknown[]): RowsChunkData {
     const place = reader?.placeOf(reader.refOfId(id) as number);
     if (!place) throw new Error(`${id} has no row`);
     expect(place.row).toBe(i);
-    collectRow(place.group, place.row, i * 4, draft, about, context);
-    draft.rowFirst[i + 1] = draft.instanceCount;
-    draft.coordFirst[i + 1] = draft.coordCount;
+    collectRow(place.group, place.row, i, draft, about, context);
   });
   return draft.finish(about, cache.rowsStyles.palette);
 }
@@ -159,6 +179,31 @@ describe('the turn each part of a row is packed on', () => {
     expect(mostApart(data, tokyo, 0)).toBeLessThan(0.1);
     // A turn on, the other row lies 62 degrees from the origin
     expect(data.packedBounds[2]).toBeCloseTo(-157.8571111 + 360, 9);
+  });
+
+  it('is of the fill and the ring of a polygon cut for the terrain too', () => {
+    const ring = square([-179.9, 0.3], 0.2);
+    const data = packedAbout([179.9, 0], [feature('Polygon', [ring])], (instance) => {
+      lookAt(instance, [-181, -179], 8);
+      onTerrain(instance);
+    });
+    expect(turnsOfRow(data, 0)).toEqual([1]);
+    const seen = new Map<number, Set<string>>();
+    for (let i = 0; i < data.instanceCount; i++) {
+      const { kind, k, row, indices } = readRowsInstance(data.instances, i);
+      for (const at of indices) {
+        const x = data.coords[at * 2];
+        const y = data.coords[at * 2 + 1];
+        const [lng, lat] = storedPosition(data.origin, { row, k, x, y });
+        expect(Math.abs(lng + 179.9)).toBeLessThan(0.2 + 1e-4);
+        expect(Math.abs(lat - 0.3)).toBeLessThan(0.2 + 1e-4);
+        const places = seen.get(kind) ?? new Set();
+        seen.set(kind, places.add(`${x},${y}`));
+      }
+    }
+    // Both are cut: they have more positions than the corners
+    expect(seen.get(ROWS_KIND.fill)?.size).toBeGreaterThan(4);
+    expect(seen.get(ROWS_KIND.outline)?.size).toBeGreaterThan(4);
   });
 
   it('is held within the turns a tag has', () => {
