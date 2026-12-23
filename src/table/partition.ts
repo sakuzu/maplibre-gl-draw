@@ -13,6 +13,14 @@
  * tree is built) until a range holds at most the target number of rows and the target number of
  * vertices. Within a chunk the rows keep their original order (the draw order), and the chunks
  * are ordered by the first row they hold.
+ *
+ * Two cuts come before it, however few the rows are, so that a chunk does not reach both sides of
+ * the antimeridian (its rows are held from one origin, and those a turn away from it coarsely):
+ *
+ * - The rows wider than 180 degrees of longitude (a country written in two parts, one on either
+ *   side of the antimeridian) are parted from the others. Only their chunks span the world
+ * - When the others together are wider than 180 degrees, those whose center is west of the
+ *   meridian 0 are parted from the rest
  */
 
 /**
@@ -138,7 +146,13 @@ export function partitionRows(
 
   /** The ranges of `order` that became chunks */
   const ranges: Array<[number, number]> = [];
-  splitRange(0, count);
+  const wide = gather(0, count, (row) => widthOf(row) > 180);
+  const west = spansHalfTheWorld(wide, count)
+    ? gather(wide, count, (row) => centerX[row] < 0)
+    : wide;
+  if (wide > 0) splitRange(0, wide);
+  if (west > wide) splitRange(wide, west);
+  if (count > west) splitRange(west, count);
 
   // Put the rows of each chunk back into the draw order, then order the chunks by their first row
   for (const [from, to] of ranges) order.subarray(from, to).sort();
@@ -171,6 +185,39 @@ export function partitionRows(
   }
   offsets[ranges.length] = written;
   return { rows, offsets, bounds: chunkBounds };
+
+  /** The width of a row in degrees of longitude */
+  function widthOf(row: number): number {
+    return bounds[row * 4 + 2] - bounds[row * 4];
+  }
+
+  /** Whether the rows of the range [from, to) are together wider than 180 degrees of longitude */
+  function spansHalfTheWorld(from: number, to: number): boolean {
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    for (let i = from; i < to; i++) {
+      const at = order[i] * 4;
+      if (bounds[at] < minX) minX = bounds[at];
+      if (bounds[at + 2] > maxX) maxX = bounds[at + 2];
+    }
+    return maxX - minX > 180;
+  }
+
+  /**
+   * Brings the rows of the range [from, to) that pass a test to its front
+   *
+   * @returns Where the others start
+   */
+  function gather(from: number, to: number, test: (row: number) => boolean): number {
+    let next = from;
+    for (let i = from; i < to; i++) {
+      const row = order[i];
+      if (!test(row)) continue;
+      order[i] = order[next];
+      order[next++] = row;
+    }
+    return next;
+  }
 
   /**
    * Cuts the range [from, to) at the median down to the target count
