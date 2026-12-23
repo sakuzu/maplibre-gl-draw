@@ -1516,11 +1516,12 @@ export class TableLayerRenderer {
     for (const chunk of chunks) {
       if (chunk.type === 'rows') this.checkCut(cache, groupCache, chunk);
     }
-    if (this.motion.builtInView(groupCache, chunks, this.schedule)) groupCache.shown = true;
+    // In the view of every copy: a pass that sees none of them leaves the cut before to the other
+    if (this.motion.builtInView(groupCache, chunks, cache.view)) groupCache.shown = true;
     let drawn = chunks;
     const retiring = groupCache.retiring;
     if (retiring) {
-      if (this.motion.builtInView(groupCache, chunks, this.schedule)) {
+      if (this.motion.builtInView(groupCache, chunks, cache.view)) {
         const kept = new Set(chunks);
         for (const chunk of retiring) if (!kept.has(chunk)) this.invalidate(chunk, false);
         groupCache.retiring = null;
@@ -1701,7 +1702,7 @@ export class TableLayerRenderer {
         for (const chunk of chunks) {
           if (chunk.type === 'rows') this.checkCut(cache, groupCache, chunk);
         }
-        if (this.motion.builtInView(groupCache, chunks, this.schedule)) {
+        if (this.motion.builtInView(groupCache, chunks, cache.view)) {
           groupCache.shown = true;
           return chunks;
         }
