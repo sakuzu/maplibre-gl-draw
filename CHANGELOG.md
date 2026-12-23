@@ -202,6 +202,13 @@ features, groups, files and layers without writing it.
   rejects a load with `unsupported-format`, as an image file does,
   instead of `invalid-input`
   ([#35](https://github.com/sakuzu/maplibre-gl-draw/issues/35)).
+- After a group moved, `layers.listItemIds` gave the order before, and
+  `groups.positionOf` could give `null`, until the drawing had taken in
+  the features of the group, a frame or more after the events of the
+  move. A group moved meanwhile could end at another position than the
+  one given. Both read the new order from the events of the move on.
+  `features.list` and `features.iterate` still give the features in the
+  order they are drawn in until the drawing is ready.
 
 ## [2.2.0] - 2026-10-10
 
