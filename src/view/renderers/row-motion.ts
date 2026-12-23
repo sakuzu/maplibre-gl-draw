@@ -287,7 +287,7 @@ const MOTION_BANK_GLSL = Object.freeze(rowMotionBankGlsl(MOTION_BANK));
  * is in `u_motion_sets` (it gives the offset as it is otherwise). A moved position is from the
  * center of the camera: it sets `g_origin_shift_on` to 0, so that the projection of
  * {@link ROW_MOTION_PROJECT_GLSL} takes it from there without adding the shift of the origin
- * (`u_origin_shift`, which may be as large as the move, and would cost its float32 step), and
+ * (`g_origin_shift`, which may be as large as the move, and would cost its float32 step), and
  * every position the vertex projects after it must be moved the same way (they are all of one
  * row).
  * `rowMotionState(row)` reads the state of the row of the vertex once, into `g_motion_state`, for
@@ -398,9 +398,10 @@ vec2 rowMotionOffset(uint state, vec2 offset) {
  * and `emitShadeOffset` of `TERRAIN_SHADE_VERTEX_GLSL`, with the shift of the origin of the turn of
  * the instance (`g_origin_shift` of `ROWS_TURNS_VERTEX_GLSL`) in place of `u_origin_shift`,
  * multiplied by `g_origin_shift_on` of {@link ROW_MOTION_GLSL}. Multiplying by 1 changes no bit, so
- * an unmoved row projects as with those; they are copied here instead of changed there because the programs
- * of the other drawings include those as they are. `rowMotionFromOrigin` gives a moved offset
- * from the origin of the chunk again, for `terrain_occlusion_opacity` of `TERRAIN_OCCLUSION_GLSL`.
+ * an unmoved row projects as with those; they are copied here instead of changed there because the
+ * programs of the other drawings include those as they are. `rowMotionFromOrigin` gives a moved
+ * offset from the origin of the chunk again, for `terrain_occlusion_opacity` of
+ * `TERRAIN_OCCLUSION_GLSL`.
  * Include it after `OFFSET_MODE_GLSL`, `TERRAIN_SHADE_VERTEX_GLSL`, {@link ROW_MOTION_GLSL} and
  * `ROWS_TURNS_VERTEX_GLSL` (`rows/rows-turns.ts`).
  *
