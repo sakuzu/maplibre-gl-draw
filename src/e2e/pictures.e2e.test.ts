@@ -43,8 +43,10 @@ import {
 } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
 import {
+  ACROSS_LINE_COLOR,
   ACROSS_NAMES,
   ACROSS_SCENES,
+  ACROSS_TERRAIN_SCENE,
   type Call,
   CIRCLE_PART,
   CIRCLES_SCENES,
@@ -93,7 +95,11 @@ const SETTLE_FRAMES = 300;
 interface PicturesWindow extends E2EWindow {
   e2e: {
     terrain: {
-      addTestTerrain(map: import('maplibre-gl').Map, exaggeration: number): Promise<void>;
+      addTestTerrain(
+        map: import('maplibre-gl').Map,
+        exaggeration: number,
+        options?: { flat?: boolean },
+      ): Promise<void>;
     };
   };
 }
@@ -729,6 +735,52 @@ describe('the pictures of shapes across the antimeridian', () => {
       expect(unmatchedBetweenNeighbours(across, zero)).toBe(0);
     });
   }
+});
+
+describe('the picture of a line across the antimeridian on the terrain', () => {
+  let page: Page;
+
+  beforeAll(async () => {
+    page = await openMapPage(browser, bundle, ACROSS_TERRAIN_SCENE.camera);
+    await page.evaluate(async (exaggeration) => {
+      const w = window as unknown as PicturesWindow;
+      await w.e2e.terrain.addTestTerrain(w.map, exaggeration, { flat: true });
+    }, TERRAIN_EXAGGERATION);
+  }, browserTimeout(90_000));
+
+  afterAll(async () => {
+    await page?.close();
+  });
+
+  it(`${ACROSS_TERRAIN_SCENE.name}: has the line on the antimeridian and on both sides of it`, {
+    timeout: browserTimeout(60_000),
+  }, async () => {
+    const { name, document } = ACROSS_TERRAIN_SCENE;
+    await watchRowsDraws(page);
+    const picture = await take(page, { document, calls: [] });
+    if (OUT) await writePicture(OUT, name, picture);
+    // The drape does not paint the line: the program of the rows draws it in a pass for
+    // each side of the antimeridian
+    const used = await page.evaluate(
+      () => (window as unknown as E2EWindow).draw.debug.terrain().drape.used,
+    );
+    expect(used).toBe(false);
+    expect(await sidesDrawn(page)).toEqual([-1, 1]);
+    const { width, height, pixels } = picture;
+    const [r, g, b] = ACROSS_LINE_COLOR;
+    for (let x = width / 2 - 2; x <= width / 2 + 2; x++) {
+      let drawn = 0;
+      for (let y = 0; y < height; y++) {
+        const at = (y * width + x) * 4;
+        const alike =
+          Math.abs(pixels[at] - r) <= 8 &&
+          Math.abs(pixels[at + 1] - g) <= 8 &&
+          Math.abs(pixels[at + 2] - b) <= 8;
+        if (alike && pixels[at + 3] >= 247) drawn++;
+      }
+      expect(drawn, `column ${x}`).toBeGreaterThan(0);
+    }
+  });
 });
 
 // ============================================================================

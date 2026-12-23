@@ -916,6 +916,68 @@ export const ACROSS_SCENES: readonly AcrossScene[] = ACROSS_NAMES.flatMap((scene
   ACROSS_PLACES.map((place) => acrossSceneOf(scene, place)),
 );
 
+/** The color of the line of the scene of a line across the antimeridian on the terrain */
+export const ACROSS_LINE_COLOR = [255, 0, 0] as const;
+
+/**
+ * The positions of the ring that keeps the drape off the terrain in a view this wide: more edges
+ * than the drape takes there (`DRAPE_WIDE_EDGE_BUDGET`)
+ */
+const ACROSS_HEAVY_POSITIONS = 24_000;
+
+/** The scene of a line across the antimeridian on the terrain */
+export interface AcrossTerrainScene {
+  readonly name: string;
+  readonly camera: Camera;
+  readonly document: DrawDocument;
+}
+
+function acrossTerrainScene(): AcrossTerrainScene {
+  const camera: Camera = { center: [180, ACROSS_LAT], zoom: 8 };
+  const line = (id: string, coordinates: [number, number][], strokeColor: string): Feature =>
+    feature(
+      'flat',
+      id,
+      'LineString',
+      { type: 'LineString', coordinates },
+      { strokeColor, strokeWidth: 3 },
+      { 'maplibre-gl-draw:createdZoom': camera.zoom },
+    );
+  const ring = Array.from({ length: ACROSS_HEAVY_POSITIONS }, (_, i): [number, number] => {
+    const angle = (2 * Math.PI * i) / ACROSS_HEAVY_POSITIONS;
+    return [180 + 0.8 * Math.cos(angle), ACROSS_LAT + 0.4 * Math.sin(angle)];
+  });
+  return {
+    name: 'across/terrain-line',
+    camera,
+    document: layersDocument([
+      { id: 'heavy', features: [line('heavy', ring, '#808080')] },
+      {
+        id: LAYER,
+        features: [
+          line(
+            'line',
+            [
+              [179.5, ACROSS_LAT - 0.1],
+              [180.5, ACROSS_LAT + 0.1],
+            ],
+            '#ff0000',
+          ),
+        ],
+      },
+    ]),
+  };
+}
+
+/**
+ * The scene of a line across the antimeridian on the terrain, `across/terrain-line`: a line stored
+ * past 180 degrees, drawn by the program of the rows. A ring of many edges in the layer below, in
+ * view around the line, keeps the drape off, which would paint the line on the ground instead. The
+ * terrain is a flat one: the elevation of the peak is made from the distance to it, and makes no
+ * surface half a world away
+ */
+export const ACROSS_TERRAIN_SCENE: AcrossTerrainScene = acrossTerrainScene();
+
 // ============================================================================
 // The scenes of the points behind the peak
 // ============================================================================
