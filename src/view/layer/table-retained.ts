@@ -1702,7 +1702,9 @@ export class TableLayerRenderer {
         for (const chunk of chunks) {
           if (chunk.type === 'rows') this.checkCut(cache, groupCache, chunk);
         }
-        if (this.motion.builtInView(groupCache, chunks, cache.view)) {
+        // In the view of the pass, unlike `drawGroup`: only a pass that sees a chunk refused comes
+        // here, and builds what it sees; one seen on the other copy alone may have none to build it
+        if (this.motion.builtInView(groupCache, chunks, this.schedule)) {
           groupCache.shown = true;
           return chunks;
         }
