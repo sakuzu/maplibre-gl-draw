@@ -984,10 +984,12 @@ The vertices of a batch are baked as Float32 offsets from an origin, the
 center of the chunk's bbox. When the error this leaves on screen would
 exceed a tenth of a pixel at high zoom, the chunk is rebuilt around the
 view (`view/shaders/retained-origin.ts`, at most once per frame per chunk).
-For a chunk of rows of a table this is decided from what the whole frame
+This is decided from what the whole frame
 shows, not from the view of one copy of the world (`rangeRebasedOrigin`), so
 the two copies across the antimeridian agree and a chunk seen in both is not
-built again for each in turn. Such a chunk is also built again when the
+built again for each in turn. The origin is compared with the view again when a
+build ends, and another frame is asked for when it would move. A chunk of rows
+of a table drawn in one draw is also built again when the
 longitude opposite its origin comes into view, where its rows would be drawn
 out of their order, if another origin puts it out of the view. The details are
 in [Coordinate precision](./coordinate-precision.md).
@@ -1429,9 +1431,13 @@ numbers of its rows, not the features.
   one costs a program switch and uniform setup per frame. Culling gets
   coarser, but off-screen vertices are dropped by clipping, so the GPU
   processes the same number of vertices
-- Cutting at the median evens out the counts whatever the distribution. A
-  single very wide feature (a whole country, a feature across the date
-  line) goes into its own side and does not distort the rest
+- Cutting at the median evens out the counts whatever the distribution
+- Two cuts come before the median, however few the rows are, so that a chunk
+  does not reach both sides of the antimeridian. The rows whose bbox is wider
+  than 180 degrees of longitude (a country written in two parts at the
+  antimeridian) are parted from the others. When the others are together wider
+  than 180 degrees, those whose center is west of the meridian 0 are parted
+  from the rest
 - Inside a chunk the original order (draw order) is kept. Chunks are
   ordered by their first row, so the overall draw order is roughly kept
 - A row without a geometry (its bbox is NaN) is left out of the chunks and

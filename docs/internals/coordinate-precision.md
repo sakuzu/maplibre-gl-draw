@@ -202,10 +202,22 @@ the shift changes as the camera pans. The rule is that the error for the
 part of the chunk on screen stays within 0.1 px
 (`RETAINED_ORIGIN_TOLERANCE_PX`). When a chunk seen at high zoom far from
 its origin would exceed it, the chunk is rebuilt with the center of its
-visible region as the origin (`rebasedRetainedOrigin` in
+visible region as the origin (`rangeRebasedOrigin` in
 `src/view/shaders/retained-origin.ts`). Below about zoom 16 a chunk several
 degrees wide stays within the tolerance, and the origin chosen for the
 view is kept across rebuilds caused by data changes.
+
+One function chooses the origin of every chunk, and it reads what the whole
+frame shows, in longitudes that are not wrapped, not the view of one copy of
+the world. The part of the chunk in view nearest to the center of the camera
+is measured, and its center is the candidate. Every copy gets the same answer,
+so a chunk seen on two copies settles on one origin.
+
+The origin is compared with the view at the start of a frame, and once more
+when a build ends: the first origin of a chunk is the center of its extent,
+and the camera may have moved while a build ran over several frames. When the
+origin would move, another frame is asked for. A still view needs two builds
+at most after the first one, so the frames asked for come to an end.
 
 The chunks of rows of the tables (`RowsRenderer`) go further, because the
 rows of one chunk may lie on both sides of the antimeridian, or anywhere in
@@ -218,12 +230,6 @@ the world:
   finely. The turn `k` (from -4 to 3) is in the tag of the instances of the
   part (`rows-format.ts`), and the box of the parts as packed is kept with the
   chunk (`PackedExtent`)
-- The new origin is chosen from what the whole frame shows, in longitudes that
-  are not wrapped, and not from the view of one copy
-  (`rangeRebasedOrigin`). The part of the chunk in view nearest to the center
-  of the camera is measured, with the same tolerance, and its center is the
-  candidate. Every copy gets the same answer, so a chunk seen on two copies
-  settles on one origin
 - 180 degrees from the origin is a seam: parts packed on different turns lie
   next to each other there. With the seam in view a copy draws the chunk on
   two turns, and its rows out of their order. The chunk is then built about the
@@ -234,6 +240,19 @@ the world:
   that goes around the world, for example)
 
 A part wider than 180 degrees is still held coarsely on the far side of it.
+
+The chunks of rows drawn by kind (the fallback of the program of the rows)
+and the chunks of the datasets pack every row at its stored longitudes, and
+have no seam:
+
+- A chunk by kind with rows on both sides of the antimeridian holds those
+  beside the center of the camera finely, and those across the line coarsely
+- A dataset splits its rows so that this does not happen: those wider than 180
+  degrees go into chunks of their own, and the others are parted at the
+  meridian 0 when they are together wider than 180 degrees (see
+  [Spatial chunks](./rendering.md#spatial-chunks)). Only a row wider than 180
+  degrees, such as a country written in two parts at the antimeridian, is held
+  coarsely across the line
 
 The center of linearization stays at the screen center, not at the chunk
 origin. The Mercator conversion of the offset path is a second-order
