@@ -14,6 +14,7 @@ import type { ProjectionData } from 'maplibre-gl';
 import type { FeatureStyleConfig } from '../shared/config/feature-style.js';
 import type { BoundingBox, Coordinate, Feature } from '../shared/types/model.js';
 import type { PixelRatioInput } from '../shared/utils/pixel-ratio.js';
+import type { ViewRange } from '../view/viewport.js';
 import type { DisplayBatchTarget, DisplayHitTestFn } from './dataset.js';
 import { DatasetImpl } from './dataset.js';
 import type { TriangulationScheduler } from './triangulation.js';
@@ -364,6 +365,7 @@ export class DatasetManager {
    *
    * @param bounds The bbox of the expanded viewport that the rendering loop computed once.
    *   When omitted it is looked up from deps at the point it becomes necessary
+   * @param range What the frame shows, the same for every copy of the world drawn
    */
   draw(
     order: DatasetOrder,
@@ -371,13 +373,14 @@ export class DatasetManager {
     projectionData: ProjectionData,
     zoom: number,
     bounds?: BoundingBox,
+    range?: ViewRange,
   ): void {
     if (this.ordered.length === 0) return;
 
     let resolved: BoundingBox | undefined = bounds;
     for (let i = this.sideStart(order); i < this.sideEnd(order); i++) {
       if (resolved === undefined) resolved = this.deps.getViewportBounds();
-      this.ordered[i].draw(target, projectionData, zoom, resolved);
+      this.ordered[i].draw(target, projectionData, zoom, resolved, range);
     }
   }
 
@@ -395,11 +398,12 @@ export class DatasetManager {
     projectionData: ProjectionData,
     zoom: number,
     bounds?: BoundingBox,
+    range?: ViewRange,
   ): boolean {
     const dataset = this.datasets.get(id);
     if (dataset?.order !== 'layerOrder') return false;
 
-    dataset.draw(target, projectionData, zoom, bounds ?? this.deps.getViewportBounds());
+    dataset.draw(target, projectionData, zoom, bounds ?? this.deps.getViewportBounds(), range);
     return true;
   }
 

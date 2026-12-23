@@ -24,7 +24,7 @@ import {
   FEATURES_KEPT,
 } from '../../store/document-access.js';
 import { isLocallyHidden } from '../../store/local-visibility.js';
-import type { Feature } from '../../store/types.js';
+import type { BoundingBox, Feature } from '../../store/types.js';
 import type { HighlightSets } from '../highlight-sets.js';
 import {
   calculateOffsetUniforms,
@@ -53,7 +53,7 @@ import {
   type SelectionDocument,
 } from '../ui/helper.js';
 import type { SelectionExtensionRegistry } from '../ui/selection-ui/index.js';
-import { featureInRanges } from '../viewport.js';
+import { featureInRanges, frameRangeOf, type ViewportFilter, type ViewRange } from '../viewport.js';
 import { applyDrawBlendState } from './blend.js';
 import type { DisplayListCache } from './display-list.js';
 import {
@@ -170,6 +170,8 @@ export interface FrameState {
   readonly baseCopy: CopyPass;
   /** The copies of the world in view (one, or two across the antimeridian) */
   readonly copies: readonly CopyPass[];
+  /** What the frame shows, the same for every copy */
+  readonly range?: ViewRange;
 }
 
 /**
@@ -523,7 +525,16 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     getProjectionData: renderOptions.getProjectionData,
   });
 
-  // The copies of the world in view
+  // The copies of the world in view, and what all of them show together
+  const transition = defaultProjectionData.projectionTransition ?? 0;
+  const filter = narrowingFilterOf(r);
+  const range = frameRangeOf(
+    filter?.getRange() ?? null,
+    // As the projection has it: the drawing measures its offsets from the rounded center
+    baseOffsetUniforms.centerLngLat[0],
+    transition,
+    filter && transition > 0 ? filter.getBounds() : WORLD_BOX,
+  );
   const baseCopy: CopyPass = {
     lngShift: 0,
     view: undefined,
@@ -543,7 +554,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     rows: useRows ? drawnRowsIn(store, input.drawn) : undefined,
     excluded,
     interleavedQuadIds,
-    transition: defaultProjectionData.projectionTransition ?? 0,
+    transition,
   });
 
   return {
@@ -585,6 +596,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     drapeFallbackQuads: drapeDraws.fallbackQuads,
     baseCopy,
     copies,
+    range,
   };
 }
 
@@ -725,6 +737,20 @@ export function readsDrawnShape(type: string, extensions: SelectionExtensionRegi
   );
 }
 
+/** Every stored longitude and latitude */
+const WORLD_BOX: BoundingBox = Object.freeze({ minX: -180, minY: -90, maxX: 180, maxY: 90 });
+
+/**
+ * The filter that narrows the drawing down to the view (undefined when there is none, or it does
+ * not tell the copies and the range of the view: a test stub, for example)
+ */
+function narrowingFilterOf(renderers: Renderers | null): ViewportFilter | undefined {
+  const filter = renderers?.viewportFilter;
+  return typeof filter?.getCopies === 'function' && typeof filter.getRange === 'function'
+    ? filter
+    : undefined;
+}
+
 /**
  * Plans the copies of the world drawn in this frame
  *
@@ -748,8 +774,8 @@ export function planCopies(
     transition: number;
   },
 ): CopyPass[] {
-  const filter = options.renderers?.viewportFilter;
-  if (!filter || typeof filter.getCopies !== 'function' || options.transition > 0) {
+  const filter = narrowingFilterOf(options.renderers);
+  if (!filter || options.transition > 0) {
     return [baseCopy];
   }
   const viewCopies = filter.getCopies();

@@ -27,6 +27,7 @@ import type { TerrainContext } from '../view/terrain/context.js';
 import { isTerrainCameraMoving, reportTerrainCoarsening } from '../view/terrain/state.js';
 import { mercatorX, mercatorY, type TessellationStep } from '../view/terrain/tessellation.js';
 import { tilingSignature } from '../view/terrain/tiling.js';
+import type { ViewRange } from '../view/viewport.js';
 import { boundsIntersect, type DisplayChunk } from './chunk.js';
 import {
   type ChunkBuildJob,
@@ -241,6 +242,8 @@ export interface DisplayChunkFrame {
   projectionData: ProjectionData;
   zoom: number;
   bounds: BoundingBox;
+  /** What the frame shows, the same for every copy of the world drawn */
+  range?: ViewRange;
   /** The zoom-dependent drawing factors of this frame */
   factors: RetainedDrawFactors;
 }

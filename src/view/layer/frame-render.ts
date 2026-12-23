@@ -292,6 +292,7 @@ export function renderSegment(deps: FrameRenderDeps, f: FrameState, index: numbe
       { from: segment.from, to: segment.to, first, last },
       copy.view,
       f.useRows ? (deps.tableRetained ?? undefined) : undefined,
+      f.range && { range: f.range, shift: copy.lngShift },
     );
   }
   applyCopy(deps, f.baseCopy);

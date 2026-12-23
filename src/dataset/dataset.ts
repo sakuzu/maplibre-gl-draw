@@ -34,6 +34,7 @@ import type { PreparedTable, Table } from '../table/types.js';
 import { type RetainedDrawFactors, sanitizeDrawFactors } from '../view/renderers/draw-factors.js';
 import type { PointStyle } from '../view/renderers/point/point-shape.js';
 import { TerrainContext } from '../view/terrain/context.js';
+import type { ViewRange } from '../view/viewport.js';
 import { DisplayChunkSet } from './chunk-set.js';
 import { DisplayProviderLoader } from './provider.js';
 import type { CollectOptions } from './retained.js';
@@ -588,12 +589,15 @@ export class DatasetImpl implements Dataset {
    * The zoom-dependent factors are evaluated once per frame and the same values are passed to
    * every batch of that frame. At a zoom where the opacity becomes 0, the drawing itself is
    * skipped.
+   *
+   * @param range What the frame shows, the same for every copy of the world drawn
    */
   draw(
     target: DisplayBatchTarget,
     projectionData: ProjectionData,
     zoom: number,
     bounds: BoundingBox,
+    range?: ViewRange,
   ): void {
     if (!this.isVisible) return;
 
@@ -611,7 +615,16 @@ export class DatasetImpl implements Dataset {
     const terrain = target.getTerrain?.() ?? this.flatTerrain;
     const renderers = target.getRetainedRenderers?.();
     if (renderers) {
-      this.chunks.draw({ target, renderers, terrain, projectionData, zoom, bounds, factors });
+      this.chunks.draw({
+        target,
+        renderers,
+        terrain,
+        projectionData,
+        zoom,
+        bounds,
+        range,
+        factors,
+      });
     } else {
       this.drawImmediate(target, projectionData, zoom, bounds, factors);
     }

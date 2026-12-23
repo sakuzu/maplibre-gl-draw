@@ -19,6 +19,7 @@ import type { BoundingBox, Feature, Layer } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';
 import { drawFeatureCompanionsInFrame } from '../feature-companion.js';
 import { layerDrawFactors } from '../renderers/draw-factors.js';
+import type { ViewPassFields } from '../viewport.js';
 import type { Renderers } from './renderers.js';
 import { customRendererOf } from './table-partition.js';
 import type { TableLayerRenderer } from './table-retained.js';
@@ -69,6 +70,8 @@ import type { TableLayerRenderer } from './table-retained.js';
  *   copy, each with its own range
  * @param tableLayers The drawing of the layers from their rows: when given, the layers are drawn
  *   from their rows (immediate mode when omitted)
+ * @param pass What the frame shows and the shift of the copy drawn, handed to the drawing of the
+ *   rows and of the datasets
  */
 export function renderLayers(
   r: Renderers,
@@ -87,6 +90,7 @@ export function renderLayers(
   range?: RenderLayersRange,
   view?: RenderLayersView,
   tableLayers?: TableLayerRenderer,
+  pass?: ViewPassFields,
 ): void {
   const fullOrder = store.getLayerOrder();
   // When a segment (slot) is given, only the entries of that segment are drawn. The datasets
@@ -127,7 +131,14 @@ export function renderLayers(
 
   // Insertion point 1: behind every layer of the Store
   if (drawBelow) {
-    datasets?.draw('belowLayers', r.batchManager, defaultProjectionData, zoom, viewportBounds);
+    datasets?.draw(
+      'belowLayers',
+      r.batchManager,
+      defaultProjectionData,
+      zoom,
+      viewportBounds,
+      pass?.range,
+    );
   }
 
   // Group the features by layer id (immediate mode only)
@@ -149,7 +160,14 @@ export function renderLayers(
     // stacking order. If it is not a dataset either, it is skipped (the order is the single
     // source of truth, and an id that is not on it is not drawn).
     if (!layer) {
-      datasets?.drawOne(layerId, r.batchManager, defaultProjectionData, zoom, viewportBounds);
+      datasets?.drawOne(
+        layerId,
+        r.batchManager,
+        defaultProjectionData,
+        zoom,
+        viewportBounds,
+        pass?.range,
+      );
       continue;
     }
 
@@ -170,6 +188,7 @@ export function renderLayers(
             viewportBounds.maxY,
           ],
           ranges: viewportRanges,
+          ...pass,
         },
         {
           renderers: retainedRenderers,
@@ -239,7 +258,14 @@ export function renderLayers(
   // Insertion point 2: in front of every layer of the Store (behind the selection UI and
   // tentative)
   if (drawAbove) {
-    datasets?.draw('aboveLayers', r.batchManager, defaultProjectionData, zoom, viewportBounds);
+    datasets?.draw(
+      'aboveLayers',
+      r.batchManager,
+      defaultProjectionData,
+      zoom,
+      viewportBounds,
+      pass?.range,
+    );
   }
 }
 

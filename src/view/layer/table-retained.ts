@@ -131,7 +131,7 @@ import { getAnchorElevationGeneration } from '../terrain/anchor.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
-import { rowInRanges } from '../viewport.js';
+import { rowInRanges, type ViewPassFields } from '../viewport.js';
 import {
   type ClientState,
   emptyClientState,
@@ -242,7 +242,7 @@ export interface TableWorkStats {
  *
  * @internal
  */
-export interface TableLayerFrame {
+export interface TableLayerFrame extends ViewPassFields {
   readonly projectionData: ProjectionData;
   readonly zoom: number;
   /** The range to draw, on one copy of the world (everything when undefined) */
