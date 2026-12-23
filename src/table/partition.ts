@@ -138,18 +138,30 @@ export function partitionRows(
 
   const centerX = new Float64Array(rowCount);
   const centerY = new Float64Array(rowCount);
+  /** How many rows, put first in `order`, are wider than 180 degrees */
+  let wide = 0;
+  // The longitudes the other rows reach
+  let westmost = Number.POSITIVE_INFINITY;
+  let eastmost = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < count; i++) {
-    const at = order[i] * 4;
-    centerX[order[i]] = (bounds[at] + bounds[at + 2]) / 2;
-    centerY[order[i]] = (bounds[at + 1] + bounds[at + 3]) / 2;
+    const row = order[i];
+    const at = row * 4;
+    const from = bounds[at];
+    const to = bounds[at + 2];
+    centerX[row] = (from + to) / 2;
+    centerY[row] = (bounds[at + 1] + bounds[at + 3]) / 2;
+    if (to - from > 180) {
+      order[i] = order[wide];
+      order[wide++] = row;
+    } else {
+      if (from < westmost) westmost = from;
+      if (to > eastmost) eastmost = to;
+    }
   }
 
   /** The ranges of `order` that became chunks */
   const ranges: Array<[number, number]> = [];
-  const wide = gather(0, count, (row) => widthOf(row) > 180);
-  const west = spansHalfTheWorld(wide, count)
-    ? gather(wide, count, (row) => centerX[row] < 0)
-    : wide;
+  const west = eastmost - westmost > 180 ? gatherWest(wide, count) : wide;
   if (wide > 0) splitRange(0, wide);
   if (west > wide) splitRange(wide, west);
   if (count > west) splitRange(west, count);
@@ -186,33 +198,16 @@ export function partitionRows(
   offsets[ranges.length] = written;
   return { rows, offsets, bounds: chunkBounds };
 
-  /** The width of a row in degrees of longitude */
-  function widthOf(row: number): number {
-    return bounds[row * 4 + 2] - bounds[row * 4];
-  }
-
-  /** Whether the rows of the range [from, to) are together wider than 180 degrees of longitude */
-  function spansHalfTheWorld(from: number, to: number): boolean {
-    let minX = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    for (let i = from; i < to; i++) {
-      const at = order[i] * 4;
-      if (bounds[at] < minX) minX = bounds[at];
-      if (bounds[at + 2] > maxX) maxX = bounds[at + 2];
-    }
-    return maxX - minX > 180;
-  }
-
   /**
-   * Brings the rows of the range [from, to) that pass a test to its front
+   * Brings the rows of the range [from, to) whose center is west of the meridian 0 to its front
    *
    * @returns Where the others start
    */
-  function gather(from: number, to: number, test: (row: number) => boolean): number {
+  function gatherWest(from: number, to: number): number {
     let next = from;
     for (let i = from; i < to; i++) {
       const row = order[i];
-      if (!test(row)) continue;
+      if (!(centerX[row] < 0)) continue;
       order[i] = order[next];
       order[next++] = row;
     }
