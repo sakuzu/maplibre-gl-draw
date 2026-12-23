@@ -52,6 +52,8 @@ export interface SceneContext {
   makeDocument(): DrawDocument;
   /** Makes the document of `n` features with its polygons, lines and points one after another */
   makeInterleavedDocument(): DrawDocument;
+  /** Makes the interleaved document with the middle of its grid on the antimeridian */
+  makeAntimeridianDocument(): DrawDocument;
   /** Makes the `n` features as the text of a GeoJSON file */
   makeGeoJsonText(): string;
   /** Puts the camera back where every scene starts: the whole grid in view */
@@ -126,6 +128,9 @@ const PAN_STEP_PX = 6;
  * paints the polygons and the lines at
  */
 const TERRAIN_CAMERA = { zoom: 13, pitch: 60, bearing: 0 } as const;
+
+/** The zoom of the pan across the antimeridian: two copies of the world in view all along it */
+const ANTIMERIDIAN_ZOOM = 14;
 
 /** Notes whether the drape paints the frame, and why not when it does not */
 function noteDrape(ctx: SceneContext, key: string): void {
@@ -1243,6 +1248,36 @@ export const SCENES: readonly Scene[] = [
         await ctx.frame();
       }
       noteDrape(ctx, 'drapeAfter');
+      await ctx.settle();
+    },
+  }),
+  scene({
+    name: 'panAntimeridian',
+    label:
+      'Pan the map left, right and back about the antimeridian, a step per frame, over a layer ' +
+      'of polygons, lines and points one after another on both sides of it',
+    async prepare(ctx) {
+      // The document across the antimeridian is not the one the other scenes open
+      ctx.markChanged();
+      await ctx.draw.document.load(ctx.makeAntimeridianDocument());
+      ctx.draw.selection.clear();
+      const grid = gridOf(ctx.n);
+      ctx.map.jumpTo({
+        center: [180, (grid.south + grid.north) / 2],
+        zoom: ANTIMERIDIAN_ZOOM,
+        pitch: 0,
+        bearing: 0,
+      });
+      await ctx.settle();
+    },
+    async run(ctx) {
+      const { map } = ctx;
+      for (let i = 0; i < PAN_FRAMES * 2; i++) {
+        if (ctx.expired()) break;
+        const right = i >= PAN_FRAMES / 2 && i < (PAN_FRAMES * 3) / 2;
+        map.panBy([right ? PAN_STEP_PX : -PAN_STEP_PX, 0], { animate: false });
+        await ctx.frame();
+      }
       await ctx.settle();
     },
   }),

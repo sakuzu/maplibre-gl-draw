@@ -260,6 +260,47 @@ export function makeDocument(n: number, interleaved = false): DrawDocument {
   };
 }
 
+/** A geometry of the documents with each of its positions moved */
+function movedGeometry(geometry: Geometry, move: (position: Position) => Position): Geometry {
+  switch (geometry.type) {
+    case 'Point':
+      return { ...geometry, coordinates: move(geometry.coordinates) };
+    case 'LineString':
+      return { ...geometry, coordinates: geometry.coordinates.map(move) };
+    case 'Polygon':
+      return { ...geometry, coordinates: geometry.coordinates.map((ring) => ring.map(move)) };
+    default:
+      throw new Error(`the documents hold no ${geometry.type}`);
+  }
+}
+
+/**
+ * The interleaved document of `n` features with the middle of its grid moved to the antimeridian
+ *
+ * A feature whose middle is past 180 degrees is stored on the other side of the antimeridian, all
+ * of its positions a whole turn back (each position on its own would send a feature across the
+ * antimeridian around the world). So a row of the grid runs from the west of the antimeridian to
+ * the east of it, and the chunks of rows hold features of both sides.
+ */
+export function makeAntimeridianDocument(n: number): DrawDocument {
+  const document = makeDocument(n, true);
+  const grid = gridOf(n);
+  const shift = 180 - (grid.west + grid.east) / 2;
+  const features = document.features.map((feature): DrawFeature => {
+    let west = Number.POSITIVE_INFINITY;
+    let east = Number.NEGATIVE_INFINITY;
+    const geometry = movedGeometry(feature.geometry as Geometry, ([x, y]) => {
+      west = Math.min(west, x + shift);
+      east = Math.max(east, x + shift);
+      return [x + shift, y];
+    });
+    const stored =
+      (west + east) / 2 > 180 ? movedGeometry(geometry, ([x, y]) => [x - 360, y]) : geometry;
+    return { ...feature, geometry: stored as DrawFeature['geometry'] };
+  });
+  return { ...document, features };
+}
+
 /** A document of the library with the one layer and no features */
 export function makeEmptyDocument(): DrawDocument {
   return makeDocument(0);

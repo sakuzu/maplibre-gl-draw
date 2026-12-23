@@ -100,6 +100,7 @@ first part and is stopped at the next.
 | `panWithSketch` | `pan` while a sketch moves the layer 100 m east |
 | `panInterleaved` | The same, over polygons, lines and points interleaved |
 | `panTerrain` | The same over the terrain (`terrain=1`), pitched |
+| `panAntimeridian` | `panInterleaved` across the antimeridian, at zoom 14 |
 | `selectAll` | Selects every feature with `draw.selection.set` |
 | `boxSelect` | Draws a box over the view with Shift, a move a frame |
 | `drag` | Drags every feature selected, a move a frame |
@@ -134,6 +135,11 @@ camera over the middle of the grid at zoom 13, pitched 60 degrees, where
 the drape paints the polygons and the lines, and notes whether the drape
 painted the frames before and after the pan (`drapeBefore`,
 `drapeAfter`).
+
+`panAntimeridian` opens the interleaved document with the middle of its
+grid on the antimeridian, so that the chunks hold rows of both sides. It
+pans 45 frames left, 90 right and 45 back left about it, with two copies of
+the world in view all along.
 
 The scenes that move the layer (`dragLayer`, `rotateLayer`,
 `scaleLayer` and `dragUnoutlined`) and those that move features by a

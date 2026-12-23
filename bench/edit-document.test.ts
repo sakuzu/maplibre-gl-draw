@@ -11,8 +11,10 @@ import {
   dashedFromSearch,
   EDIT_COUNTS,
   featureIdsOf,
+  gridOf,
   LAYER_ID,
   MAX_COUNT,
+  makeAntimeridianDocument,
   makeDocument,
   makeEmptyDocument,
   makeFeatureCollection,
@@ -43,6 +45,7 @@ describe('the scenes', () => {
       'panWithSketch',
       'panInterleaved',
       'panTerrain',
+      'panAntimeridian',
       'selectAll',
       'selectOne',
       'hideOne',
@@ -131,6 +134,51 @@ describe('the documents', () => {
     const document = makeEmptyDocument();
     expect(document.features).toHaveLength(0);
     expect(document.layerOrder).toEqual([LAYER_ID]);
+  });
+});
+
+describe('the document across the antimeridian', () => {
+  const n = 1_000;
+  /** The longitudes of the positions of a feature */
+  const longitudesOf = (feature: { geometry: unknown }): number[] => {
+    const { coordinates } = feature.geometry as { coordinates: unknown[] };
+    return (coordinates.flat(2) as number[]).filter((_, i) => i % 2 === 0);
+  };
+
+  it('has features on both sides of it in every full row of the grid', () => {
+    const { features } = makeAntimeridianDocument(n);
+    const { columns } = gridOf(n);
+    expect(features).toHaveLength(n);
+    const full = Math.floor(n / columns);
+    expect(full).toBe(31);
+    const inRow = (row: number) => features.slice(row * columns, (row + 1) * columns);
+    for (let row = 0; row < full; row++) {
+      const west = inRow(row).filter((f) => longitudesOf(f).every((x) => x >= 0));
+      const east = inRow(row).filter((f) => longitudesOf(f).every((x) => x < 0));
+      expect(west.length, `row ${row}`).toBeGreaterThan(0);
+      expect(east.length, `row ${row}`).toBeGreaterThan(0);
+    }
+    // The last row holds 8 features, all of them west of it
+    expect(inRow(full)).toHaveLength(8);
+    for (const f of inRow(full)) expect(Math.min(...longitudesOf(f)), f.id).toBeGreaterThan(0);
+  });
+
+  it('holds the features of the interleaved document, each moved whole', () => {
+    const moved = makeAntimeridianDocument(n);
+    const from = makeDocument(n, true);
+    const grid = gridOf(n);
+    const shift = 180 - (grid.west + grid.east) / 2;
+    moved.features.forEach((feature, i) => {
+      const before = from.features[i];
+      const longitudes = longitudesOf(feature);
+      const middle = (Math.min(...longitudes) + Math.max(...longitudes)) / 2;
+      expect(Math.abs(middle), feature.id).toBeLessThanOrEqual(180);
+      expect({ ...feature, geometry: null }).toEqual({ ...before, geometry: null });
+      longitudesOf(before).forEach((x, j) => {
+        const turns = (x + shift - longitudes[j]) / 360;
+        expect(turns, feature.id).toBeCloseTo(middle < 0 ? 1 : 0, 9);
+      });
+    });
   });
 });
 

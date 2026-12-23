@@ -35,6 +35,7 @@ import {
   featureIdsOf,
   GRID_CENTER,
   gridOf,
+  makeAntimeridianDocument,
   makeDocument,
   makeEmptyDocument,
   makeFeatureCollection,
@@ -258,6 +259,7 @@ async function runScene(scene: Scene): Promise<SceneResult> {
     },
     makeDocument: () => makeDocument(n),
     makeInterleavedDocument: () => makeDocument(n, true),
+    makeAntimeridianDocument: () => makeAntimeridianDocument(n),
     makeGeoJsonText: () => JSON.stringify(makeFeatureCollection(n)),
     home() {
       map.fitBounds(
