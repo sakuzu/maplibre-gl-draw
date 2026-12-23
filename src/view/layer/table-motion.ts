@@ -67,7 +67,7 @@ import {
   ExtentMotions,
   type ExtentSetMotion,
 } from '../motion-extents/extent-motions.js';
-import { MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
+import { lngShiftOf, MOTION_SETS, MotionUniformValues } from '../renderers/row-motion.js';
 import {
   DASH_SLIDE_SHARE,
   dashSlidePixels,
@@ -89,7 +89,6 @@ import type { TableRowState } from './table-row-state.js';
 import {
   boxesMeet,
   listTurns,
-  lngShiftOf,
   type MovedViews,
   type RegionVisit,
   type TableTurnFrame,
@@ -979,7 +978,7 @@ export class TableMotion {
   /**
    * Calls `visit` with a view written back by the inverse of the motion of each of some sets, and
    * how much more it is widened for boxes of a size (`widthOf`), or with null when it has no answer,
-   * and the shift of its operation
+   * and the shift of its operation and of the moves stacked under it
    *
    * @returns Whether a call returned true (none is made after it)
    */
@@ -988,9 +987,10 @@ export class TableMotion {
     for (let set = 1; set <= MOTION_SETS; set++) {
       const operation = this.operations[set];
       if (((mask >> set) & 1) === 0 || !operation) continue;
-      // Moves stacked under its operation: its rows are drawn wherever they are
+      const shift = lngShiftOf(operation, this.unders[set]);
+      // Moves stacked under its operation: the view is not written back through them
       if (this.unders[set].length > 0) {
-        if (visit(null, 0, null)) return true;
+        if (visit(null, 0, shift)) return true;
         continue;
       }
       for (const variant of variantsOf(operation)) {
@@ -1003,7 +1003,7 @@ export class TableMotion {
         }
         const width = region && widthOf(operation, query, region.box, uniform, size);
         const found = width === null ? null : region;
-        if (visit(found, width ?? 0, lngShiftOf(operation))) return true;
+        if (visit(found, width ?? 0, shift)) return true;
       }
     }
     return false;

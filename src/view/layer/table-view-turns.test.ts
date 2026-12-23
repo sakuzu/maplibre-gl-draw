@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BBox } from '../../geometry/types.js';
 import type { TransformOperation } from '../../shared/types/model.js';
+import { lngShiftOf } from '../renderers/row-motion.js';
 import { inverseRegion, movedFeatures } from '../sketch/drawn-inverse.js';
 import { copyShares, turnReach, type ViewRange } from '../viewport.js';
 import {
@@ -16,7 +17,6 @@ import {
   addRegionTurns,
   addUnboundedTurns,
   listTurns,
-  lngShiftOf,
   orderTurns,
 } from './table-view-turns.js';
 
@@ -269,7 +269,7 @@ describe('the turns of a region on another turn than its rows', () => {
 
 describe('the turns of a box whose rows have no region', () => {
   const range = viewOf(10, 12);
-  const turnsOf = (box: BBox, moved: number | null): number[] => {
+  const turnsOf = (box: BBox, moved: number): number[] => {
     const out: number[] = [];
     addUnboundedTurns(box, range, moved, turnReach(range, 0), out);
     return out;
@@ -292,11 +292,22 @@ describe('the turns of a box whose rows have no region', () => {
     expect(turnsOf([11, 0, 11, 0], -200)).toEqual([1]);
   });
 
-  it('are those of the view widened by a turn each way under stacked moves', () => {
-    // The view widened is -350 to 372
-    expect(turnsOf([11, 50, 11, 50], null)).toEqual([-1, 0, 1]);
-    expect(turnsOf([100, 0, 101, 0], null)).toEqual([-1, 0]);
-    expect(turnsOf([-100, 0, -99, 0], null)).toEqual([0, 1]);
+  it('are those of the view moved back by the sum of the shifts of moves stacked', () => {
+    const eastBy = (degrees: number): TransformOperation => ({
+      kind: 'translate',
+      from: [20, 0],
+      to: [20 + degrees, 0],
+    });
+    const turned: TransformOperation = {
+      kind: 'rotate',
+      center: [100, 0],
+      counterclockwiseDegrees: 90,
+    };
+    expect(lngShiftOf(eastBy(185), [eastBy(185), turned])).toBe(370);
+    expect(lngShiftOf(turned, [eastBy(185), eastBy(-5)])).toBe(180);
+    // Moved back by 370 degrees and widened, the view is -540 to -178
+    expect(turnsOf([-359, 0, -359, 0], 370)).toEqual([0]);
+    expect(turnsOf([1, 0, 1, 0], 370)).toEqual([-1]);
   });
 });
 

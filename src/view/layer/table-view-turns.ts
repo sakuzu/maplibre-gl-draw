@@ -13,7 +13,6 @@
  */
 
 import type { BBox } from '../../geometry/types.js';
-import type { TransformOperation } from '../../shared/types/model.js';
 import { type InverseRegion, regionMeets } from '../sketch/drawn-inverse.js';
 import {
   ANTIMERIDIAN_MARGIN,
@@ -136,22 +135,6 @@ export function addBoxTurns(
 const HALF_TURN = 180;
 
 /**
- * How far moves stacked under the operation of a set may take its rows from where they are packed,
- * in degrees of longitude
- */
-const STACKED_DEGREES = 360;
-
-/**
- * The longitude an operation adds to the one of a position, before the position moved is taken on
- * the turn nearest to it (`MotionFrame.turnsFrom`)
- *
- * @internal
- */
-export function lngShiftOf(operation: TransformOperation): number {
-  return operation.kind === 'translate' ? operation.to[0] - operation.from[0] : 0;
-}
-
-/**
  * Adds the turns on which a box meets the view of a copy written back by the inverse of the motion
  * of a set, widened as `regionMeets` widens it
  *
@@ -161,7 +144,7 @@ export function lngShiftOf(operation: TransformOperation): number {
  * each way: the region is taken on every turn that meets those longitudes, and cut to them.
  *
  * @param width How much more the region is widened (`widthOf`)
- * @param moved The shift of the operation (`lngShiftOf`)
+ * @param moved The shift of the operation (`lngShiftOf` of `row-motion.ts`)
  * @param bounds The view on the copy, in stored longitudes (`copyBounds`)
  * @param shift The shift of the copy (the turns are those of the view, whichever pass draws them)
  * @param reach The turns the pass may draw on
@@ -198,19 +181,18 @@ export function addRegionTurns(
  * Adds the turns of a box whose rows have no region: those on which it meets the longitudes its rows
  * may be moved into the view from (the latitudes are not compared)
  *
- * @param moved The shift of the operation (`lngShiftOf`), or null with moves stacked under it
+ * @param moved The shift of the operation and of the moves stacked under it (`lngShiftOf`)
  * @internal
  */
 export function addUnboundedTurns(
   box: ArrayLike<number>,
   range: ViewRange,
-  moved: number | null,
+  moved: number,
   reach: readonly [number, number],
   out: number[],
 ): void {
-  const width = moved === null ? STACKED_DEGREES : HALF_TURN;
-  const west = range.west - (moved ?? 0) - width;
-  addTurns(turnRange(box, west, range.east - (moved ?? 0) + width, 'both'), 0, reach, out);
+  const west = range.west - moved - HALF_TURN;
+  addTurns(turnRange(box, west, range.east - moved + HALF_TURN, 'both'), 0, reach, out);
 }
 
 /**
@@ -228,16 +210,12 @@ export function orderTurns(out: number[]): void {
 
 /**
  * Takes the region a view is written back to by the motion of a set (null for rows without one), how
- * much more it is widened (`widthOf`), and the shift of the operation (`lngShiftOf`; null with moves
- * stacked under it); true ends the walk of the sets
+ * much more it is widened (`widthOf`), and the shift of the operation and of the moves stacked under
+ * it (`lngShiftOf`); true ends the walk of the sets
  *
  * @internal
  */
-export type RegionVisit = (
-  region: InverseRegion | null,
-  width: number,
-  moved: number | null,
-) => boolean;
+export type RegionVisit = (region: InverseRegion | null, width: number, moved: number) => boolean;
 
 /**
  * Calls `visit` for the motions of the rows of a chunk, for the size of a box and a view on a copy
@@ -292,7 +270,7 @@ function listChunkTurns(
     for (const copy of copies) {
       const view = copyBounds(range, copy.shift);
       moved(box, view, (region, width, by) => {
-        if (region) addRegionTurns(region, width, by ?? 0, view, box, copy.shift, reach, out);
+        if (region) addRegionTurns(region, width, by, view, box, copy.shift, reach, out);
         else addUnboundedTurns(box, range, by, reach, out);
         return false;
       });

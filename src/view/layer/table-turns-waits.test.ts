@@ -183,7 +183,7 @@ describe('a wide chunk with one of its rows moved, far from the antimeridian', (
     });
   }
 
-  it('is drawn on the turns of the view widened by a turn each way under stacked moves', () => {
+  it('is drawn once under stacked moves too', () => {
     const { instance, ids } = sceneOf(
       points([139.7, 139.7 - 22], 35),
       [139.6, 139.8],
@@ -192,7 +192,17 @@ describe('a wide chunk with one of its rows moved, far from the antimeridian', (
     );
     stack(instance, ids, 0.01, 0.01);
     expect(stackedSet(instance)).toBeGreaterThan(0);
-    expect(drawsOf(instance).map(({ turn }) => turn)).toEqual([-1, 0, 1]);
+    expect(drawsOf(instance).map(({ turn }) => turn)).toEqual([0]);
+  });
+
+  it('is drawn where stacked moves of more than a turn together bring its row into the view', () => {
+    const { instance, ids } = sceneOf(points([-370]), [-1, 1], 8);
+    stack(instance, ids, 185, 185);
+    expect(stackedSet(instance)).toBeGreaterThan(0);
+    const [{ gpu, turn }, ...others] = drawsOf(instance);
+    expect(others).toHaveLength(0);
+    // Moved by 370 degrees from where it is packed, it comes to the view on the turn drawn on
+    expect(gpu.data.packedBounds[0] + 370 + 360 * turn).toBeCloseTo(0, 5);
   });
 
   it('is drawn on the turns of its other sets too, after those of a set with stacked moves', () => {

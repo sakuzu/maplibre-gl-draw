@@ -625,6 +625,20 @@ export interface MotionFrame {
 }
 
 /**
+ * The longitude an operation, and those applied before it, add to the one of a position, before the
+ * position moved is taken on the turn nearest to it (`MotionFrame.turnsFrom`)
+ *
+ * @internal
+ */
+export function lngShiftOf(
+  operation: TransformOperation,
+  under: readonly TransformOperation[] = NO_OPERATIONS,
+): number {
+  const own = operation.kind === 'translate' ? operation.to[0] - operation.from[0] : 0;
+  return under.reduce((shift, each) => shift + lngShiftOf(each), 0) + own;
+}
+
+/**
  * The values of the motion of an operation for a center of the camera (null when the operation
  * moves no position: the rows are drawn where they are)
  *
@@ -649,11 +663,7 @@ export function motionFrameOf(
       : composedAffineOf([...under, operation], uniform);
   if (!affine) return null;
   const reference = referenceOf(affine.L, affine.t, center) ?? fallback;
-  let shift = 0;
-  for (const each of [...under, operation]) {
-    if (each.kind === 'translate') shift += (each.to[0] as number) - (each.from[0] as number);
-  }
-  return motionFrameAt(affine.L, affine.t, center, reference, shift);
+  return motionFrameAt(affine.L, affine.t, center, reference, lngShiftOf(operation, under));
 }
 
 /**
