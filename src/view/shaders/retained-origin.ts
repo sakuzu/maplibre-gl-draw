@@ -71,43 +71,6 @@ export function retainedOriginErrorPx(
 }
 
 /**
- * The origin a batch should be built with again for the current view (null = keep it)
- *
- * The region on screen is the extent of the batch clipped to the view. When the current origin
- * leaves more than the tolerance there, the center of that region is proposed, provided it at
- * least halves the error (so that a region that is large on screen, where no origin can do
- * better, does not rebuild every frame).
- *
- * @param origin The origin the batch was built with
- * @param extent The extent of the batch (null when unknown: kept)
- * @param view The view (null when unknown: the whole extent is taken as on screen)
- * @param zoom The zoom of the camera
- */
-export function rebasedRetainedOrigin(
-  origin: readonly [number, number],
-  extent: BoundingBox | null,
-  view: BoundingBox | null,
-  zoom: number,
-): [number, number] | null {
-  if (!extent) return null;
-  const region: BoundingBox = view
-    ? {
-        minX: Math.max(extent.minX, view.minX),
-        minY: Math.max(extent.minY, view.minY),
-        maxX: Math.min(extent.maxX, view.maxX),
-        maxY: Math.min(extent.maxY, view.maxY),
-      }
-    : extent;
-  if (!(region.minX <= region.maxX && region.minY <= region.maxY)) return null;
-
-  const error = retainedOriginErrorPx(origin, region, zoom);
-  if (!(error > RETAINED_ORIGIN_TOLERANCE_PX)) return null;
-
-  const candidate = boundsCenter(region);
-  return retainedOriginErrorPx(candidate, region, zoom) < error / 2 ? candidate : null;
-}
-
-/**
  * Where the rows of a chunk lie as they are packed
  *
  * Each part of a row (a point, a line, a polygon) is packed on the turn that brings its middle

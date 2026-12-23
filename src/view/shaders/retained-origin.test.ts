@@ -11,11 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { BoundingBox } from '../../store/types.js';
-import {
-  RETAINED_ORIGIN_TOLERANCE_PX,
-  rebasedRetainedOrigin,
-  retainedOriginErrorPx,
-} from './retained-origin.js';
+import { RETAINED_ORIGIN_TOLERANCE_PX, retainedOriginErrorPx } from './retained-origin.js';
 
 /** CSS px per degree of longitude at a zoom */
 function pxPerDegree(zoom: number): number {
@@ -68,7 +64,6 @@ function worstInRegion(origin: [number, number], region: BoundingBox, zoom: numb
 const TOKYO: [number, number] = [139.7671, 35.6812];
 /** About 1000 px around Osaka at zoom 22 */
 const OSAKA_VIEW: BoundingBox = { minX: 135.4959, minY: 34.7024, maxX: 135.4961, maxY: 34.7026 };
-const TOKYO_OSAKA: BoundingBox = { minX: 135.4959, minY: 34.7024, maxX: 139.7671, maxY: 35.6812 };
 
 describe('the precision of a retained batch', () => {
   it('an origin in Tokyo leaves more than 0.1 px in Osaka at zoom 22 (the defect)', () => {
@@ -87,30 +82,5 @@ describe('the precision of a retained batch', () => {
         worstInRegion(origin, region, zoom),
       );
     }
-  });
-
-  it('the origin chosen for the view keeps the error within 0.1 px at zoom 22', () => {
-    const origin = rebasedRetainedOrigin(TOKYO, TOKYO_OSAKA, OSAKA_VIEW, 22);
-    expect(origin).not.toBeNull();
-    expect(worstInRegion(origin as [number, number], OSAKA_VIEW, 22)).toBeLessThanOrEqual(
-      RETAINED_ORIGIN_TOLERANCE_PX,
-    );
-  });
-
-  it('keeps the origin when the error is already within the tolerance', () => {
-    expect(rebasedRetainedOrigin(TOKYO, TOKYO_OSAKA, OSAKA_VIEW, 14)).toBeNull();
-    expect(rebasedRetainedOrigin([135.496, 34.7025], TOKYO_OSAKA, OSAKA_VIEW, 22)).toBeNull();
-  });
-
-  it('keeps the origin when no origin can do much better (the region is large on screen)', () => {
-    // The whole extent in view: its center is already the best origin
-    const center: [number, number] = [137.6315, 35.1918];
-    expect(rebasedRetainedOrigin(center, TOKYO_OSAKA, null, 22)).toBeNull();
-  });
-
-  it('keeps the origin when the extent is not in view', () => {
-    const away: BoundingBox = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
-    expect(rebasedRetainedOrigin(TOKYO, TOKYO_OSAKA, away, 22)).toBeNull();
-    expect(rebasedRetainedOrigin(TOKYO, null, OSAKA_VIEW, 22)).toBeNull();
   });
 });

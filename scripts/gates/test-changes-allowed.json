@@ -1500,6 +1500,11 @@
       "path": "ui/test/reveal.test.ts",
       "change": "the stand-in gives the box of many features selected",
       "unit": "the standard interface over any number of features selected"
+    },
+    {
+      "path": "src/view/shaders/retained-origin.test.ts",
+      "change": "the origin of a chunk is chosen from the range of the view, not from the box of each copy, so the four tests of the function that goes away are removed (its import and the extent only they use too)",
+      "unit": "the chunks that hold rows on both sides of the antimeridian"
     }
   ]
 }
