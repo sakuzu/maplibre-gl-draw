@@ -134,8 +134,8 @@ export const EXTENT_PASS_VERTEX_SOURCE = `#version 300 es
 precision highp float;
 precision highp int;
 ${ROW_STATE_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${EXTENT_MAP_GLSL}
-// The tag (the kind and the row) and the coordinates of the instance, as the program of the rows
-// reads them
+// The tag (the turn, the kind and the row) and the coordinates of the instance, as the program of
+// the rows reads them
 layout(location = 1) in uint a_tag;
 layout(location = 2) in vec3 a_head;
 layout(location = 3) in vec4 a_tail;

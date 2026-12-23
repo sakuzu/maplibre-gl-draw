@@ -1038,7 +1038,7 @@ function centersOf(data: RowsChunkData): Float32Array | null {
  */
 function pointInstanceAttribs(gl: WebGL2RenderingContext, first: number, setup: boolean): void {
   const base = first * ROWS_INSTANCE_BYTES;
-  // The tag (the kind and the row): an integer attribute, read as the integer it is
+  // The tag (the turn, the kind and the row): an integer attribute, read as the integer it is
   if (setup) gl.enableVertexAttribArray(1);
   gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, ROWS_INSTANCE_BYTES, base);
   if (setup) gl.vertexAttribDivisor(1, 1);

@@ -116,8 +116,9 @@ ${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${TERRAIN_SHADE_VER
 // The vertex of the strip: a corner (0 to 3) for every kind, and for a segment the side (its
 // lowest bit) and the station along it (the rest)
 layout(location = 0) in float a_corner;
-// The tag: the kind above bit ${ROWS_KIND_SHIFT} and the number of the row in its group below it,
-// taken apart with a shift and a mask (exact on every GPU)
+// The tag: the number of the row in its group below bit ${ROWS_KIND_SHIFT}, the kind in the 3 bits
+// from there, and above them the turn its part of the row is packed on, taken apart with shifts and
+// masks (exact on every GPU)
 layout(location = 1) in uint a_tag;
 // xyz: coordinates 0 to 2
 layout(location = 2) in vec3 a_head;
