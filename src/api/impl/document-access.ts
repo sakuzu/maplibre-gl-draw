@@ -57,7 +57,7 @@ import type {
   UpdateSource,
   VertexSelection,
 } from '../../store/types.js';
-import type { IdSet } from '../model.js';
+import type { IdSet, ItemFilter } from '../model.js';
 import { createChangeReading } from './document-access/change-reading.js';
 import { createColumnWrites } from './document-access/column-writes.js';
 import { createDocumentWrites } from './document-access/document-writes.js';
@@ -290,12 +290,13 @@ export function createDocumentAccess(
     withoutWrites: <T>(fn: () => T): T => notify.withoutWrites(fn),
 
     // The reads by position
-    countItems: (layerId: string) => order.countItems(layerId),
-    listItemIds: (layerId: string, start: number, end: number) =>
-      order.itemIdsOf(layerId, start, end),
-    countGroupFeatures: (groupId: string) => order.countMembers(groupId),
-    listGroupFeatureIds: (groupId: string, start: number, end: number) =>
-      order.memberIdsOf(groupId, start, end),
+    countItems: (layerId: string, filter?: ItemFilter) => order.countItems(layerId, filter),
+    listItemIds: (layerId: string, start: number, end: number, filter?: ItemFilter) =>
+      order.itemIdsOf(layerId, start, end, filter),
+    countGroupFeatures: (groupId: string, filter?: ItemFilter) =>
+      order.countMembers(groupId, filter),
+    listGroupFeatureIds: (groupId: string, start: number, end: number, filter?: ItemFilter) =>
+      order.memberIdsOf(groupId, start, end, filter),
     hasFeature: (id: string) => features.hasFeature(id),
     getFeatureProperty: (id: string, key: string) => places.getFeatureProperty(id, key),
     getFeaturePlace: (id: string) => places.getFeaturePlace(id),
@@ -308,7 +309,7 @@ export function createDocumentAccess(
     holdFeatures: <T>(fn: () => T): T => features.holdFeatures(fn),
     sortInStackingOrder: (ids: readonly string[]) => order.sortInStackingOrder(ids),
     sortGroupsInStackingOrder: (ids: readonly string[]) => order.sortGroupsInStackingOrder(ids),
-    getItemPosition: (id: string) => order.getItemPosition(id),
+    getItemPosition: (id: string, filter?: ItemFilter) => order.getItemPosition(id, filter),
     countFeatures: (match?: FeatureMatch) => matching.countMatching(match),
     boxOfFeatures: (match?: FeatureMatch) => matching.boxOfMatching(match),
     boxOfFeatureSet: (ids: IdSet) => matching.boxOfRows(sets.rowsOfFeatureSet(ids)),

@@ -7,12 +7,19 @@
 
 import { startLayerDeletion } from '../../operations/bulk-deletion.js';
 import type { BulkEditStarter } from '../../operations/bulk-work.js';
-import type { DocumentAccess } from '../../store/document-access.js';
+import type { DocumentAccess, DocumentPlaces } from '../../store/document-access.js';
 import type { Layer as StoredLayer, StyleRule } from '../../store/types.js';
 import { DrawError } from '../errors.js';
 import type { EditOptions } from '../features.js';
 import type { LayersCollection } from '../layers.js';
-import type { Layer, LayerFilter, LayerInput, LayerPatch } from '../model.js';
+import type {
+  ContainerPosition,
+  ItemFilter,
+  Layer,
+  LayerFilter,
+  LayerInput,
+  LayerPatch,
+} from '../model.js';
 import { requireAccepted } from './accepted-ids.js';
 import type { ResourceDeps } from './shared.js';
 import {
@@ -76,6 +83,36 @@ export function requireRange(range: unknown): { start: number; end: number } {
     );
   }
   return { start, end };
+}
+
+/**
+ * Checks what the reads of the items of a container keep (`ItemFilter`): nothing, or
+ * `{ visible: true }`
+ *
+ * @throws `DrawError` with the code `invalidInput` for any other value
+ * @internal
+ */
+export function requireItemFilter(filter: unknown): ItemFilter | undefined {
+  if (filter === undefined) return undefined;
+  if (!isRecord(filter) || filter.visible !== true || Object.keys(filter).length !== 1) {
+    throw invalidInput('The filter must be { visible: true }');
+  }
+  return filter as unknown as ItemFilter;
+}
+
+/**
+ * Where an item is, as `features.positionOf` and `groups.positionOf` give it (null when it is not
+ * there or the filter leaves it out)
+ *
+ * @internal
+ */
+export function containerPositionOf(
+  store: Pick<DocumentPlaces, 'getItemPosition'>,
+  id: string,
+  filter: ItemFilter | undefined,
+): ContainerPosition | null {
+  const at = store.getItemPosition(id, filter);
+  return at ? Object.freeze({ containerId: at.containerId, index: at.index }) : null;
 }
 
 /**
@@ -149,13 +186,14 @@ export function createLayers(
     list,
     count: (filter) => list(filter).length,
     has: (id) => store.getLayer(id) !== undefined,
-    countItems(id) {
-      return store.countItems(require(id).id);
+    countItems(id, filter) {
+      const layer = require(id);
+      return store.countItems(layer.id, requireItemFilter(filter));
     },
-    listItemIds(id, range) {
+    listItemIds(id, range, filter) {
       const layer = require(id);
       const { start, end } = requireRange(range);
-      return store.listItemIds(layer.id, start, end);
+      return store.listItemIds(layer.id, start, end, requireItemFilter(filter));
     },
 
     create(input) {

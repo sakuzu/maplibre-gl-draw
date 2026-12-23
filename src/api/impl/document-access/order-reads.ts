@@ -5,14 +5,23 @@
  * The reads of the order of the items of the containers (layers and groups): the items and the
  * features of a group by position, the keys of the items, where an item is, the keys around a
  * place, and features and groups sorted in stacking order
+ *
+ * The items, the features of a group and where an item is are read as well as a viewer sees them
+ * (`ItemFilter`): what is hidden for everyone left out, the positions counted among what is kept.
+ * The tables of the built-in Store hold that order (`TableReads.listed`); those of another Store
+ * do not, and it is read there from the whole order of the layer or the group each time.
  */
 
+import { type ListedItems, tableReadsOf } from '../../../store/built-in/feature-tables.js';
 import type {
   FeatureTables,
+  ItemRefs,
+  LayerTableView,
   Store as RowStore,
   StoreGroup,
 } from '../../../store/built-in/types.js';
 import type { ItemPosition } from '../../../store/document-access.js';
+import type { ItemFilter } from '../../model.js';
 import { comparePlaced, keysBetween, type Placed, ROW_ITEM } from './order.js';
 import type { PendingWrites } from './pending.js';
 import type { PlaceReads } from './place-reads.js';
@@ -25,16 +34,99 @@ export function createOrderReads(
   pending: Pick<PendingWrites, 'flush' | 'fieldOf' | 'rowBeingCreated'>,
 ) {
   const { parentOfRow, layerIdsInOrder } = places;
+  /** The reads of many rows at once of the tables of a built-in Store (none for another Store) */
+  const reads = tableReadsOf(tables);
   /** Writes the places taken by a write of many places, before the order is read */
   const writePendingPlaces = (): void => pending.flush();
 
-  /** The IDs of the items of a layer at the positions `[start, end)` */
-  const itemIdsOf = (layerId: string, start = 0, end = Number.POSITIVE_INFINITY): string[] => {
-    writePendingPlaces();
+  /** Whether a group is visible, by its reference in the tables */
+  const isGroupVisible = (groupRef: number): boolean => {
+    const id = tables.getGroupId(groupRef);
+    return id !== undefined && store.getGroup(id)?.visible !== false;
+  };
+
+  /** Of rows of one layer, those that are visible themselves */
+  const visibleRowsOf = (refs: Int32Array): Int32Array => {
+    if (refs.length === 0) return refs;
+    const visible = tables.readValues(refs, ['visible']).fields.get('visible') ?? [];
+    return refs.filter((_, i) => visible[i] !== false);
+  };
+
+  /**
+   * The order of a layer as a viewer sees it, read from its whole order: for the tables of another
+   * Store, which do not hold it. The object is made for one read, once the pending places are
+   * written: it reads every item of the layer, and every row of a group, once at the most
+   */
+  const listedByReading = (view: LayerTableView): ListedItems => {
+    let itemsRead: ItemRefs | undefined;
+    const membersRead = new Map<number, Int32Array>();
+    const readItems = (): ItemRefs => {
+      const all = view.listItemRefs(0, view.itemCount);
+      const rowsVisible = new Set(
+        visibleRowsOf(all.refs.filter((_, i) => all.kinds[i] === ROW_ITEM)),
+      );
+      const kept = all.refs.map((ref, i) =>
+        (all.kinds[i] === ROW_ITEM ? rowsVisible.has(ref) : isGroupVisible(ref)) ? 1 : 0,
+      );
+      return {
+        kinds: all.kinds.filter((_, i) => kept[i] === 1),
+        refs: all.refs.filter((_, i) => kept[i] === 1),
+      };
+    };
+    const items = (): ItemRefs => {
+      itemsRead ??= readItems();
+      return itemsRead;
+    };
+    const members = (groupRef: number): Int32Array => {
+      let out = membersRead.get(groupRef);
+      if (!out) {
+        out = isGroupVisible(groupRef)
+          ? visibleRowsOf(view.listGroupMembers(groupRef, 0, view.countGroupMembers(groupRef)))
+          : new Int32Array(0);
+        membersRead.set(groupRef, out);
+      }
+      return out;
+    };
+    return {
+      get itemCount() {
+        return items().refs.length;
+      },
+      listItemRefs: (start, count) => {
+        const { kinds, refs } = items();
+        return {
+          kinds: kinds.slice(start, start + count),
+          refs: refs.slice(start, start + count),
+        };
+      },
+      countGroupMembers: (groupRef) => members(groupRef).length,
+      listGroupMembers: (groupRef, start, count) => members(groupRef).slice(start, start + count),
+    };
+  };
+
+  /**
+   * The order of the items of a layer and of the rows of its groups: as the tables hold it, or
+   * with a filter as a viewer sees it (undefined for a layer that holds no rows)
+   */
+  const itemsOfLayer = (layerId: string, filter?: ItemFilter): ListedItems | undefined => {
+    if (!filter) return tables.get(layerId);
+    if (reads) return reads.listed(layerId);
     const view = tables.get(layerId);
+    return view && listedByReading(view);
+  };
+
+  /** The IDs of the items of a layer at the positions `[start, end)` */
+  const itemIdsOf = (
+    layerId: string,
+    start = 0,
+    end = Number.POSITIVE_INFINITY,
+    filter?: ItemFilter,
+  ): string[] => {
+    writePendingPlaces();
+    const view = itemsOfLayer(layerId, filter);
     if (!view) return [];
-    const from = Math.max(0, Math.min(start, view.itemCount));
-    const to = Math.max(from, Math.min(end, view.itemCount));
+    const total = view.itemCount;
+    const from = Math.max(0, Math.min(start, total));
+    const to = Math.max(from, Math.min(end, total));
     if (to === from) return [];
     const { kinds, refs } = view.listItemRefs(from, to - from);
     const out = new Array<string>(refs.length);
@@ -45,12 +137,17 @@ export function createOrderReads(
     return out;
   };
 
-  /** The references of the rows of a group, and its layer's rows */
-  const memberRefsOf = (groupId: string, start = 0, end = Number.POSITIVE_INFINITY) => {
+  /** The references of the rows of a group at the positions `[start, end)` */
+  const memberRefsOf = (
+    groupId: string,
+    start = 0,
+    end = Number.POSITIVE_INFINITY,
+    filter?: ItemFilter,
+  ): Int32Array => {
     writePendingPlaces();
     const group = store.getGroup(groupId);
     const groupRef = tables.findGroup(groupId);
-    const view = group ? tables.get(group.layerId) : undefined;
+    const view = group ? itemsOfLayer(group.layerId, filter) : undefined;
     if (!group || groupRef === undefined || !view) return new Int32Array(0);
     const count = view.countGroupMembers(groupRef);
     const from = Math.max(0, Math.min(start, count));
@@ -59,14 +156,19 @@ export function createOrderReads(
     return view.listGroupMembers(groupRef, from, to - from);
   };
 
-  const memberIdsOf = (groupId: string, start?: number, end?: number): string[] =>
-    Array.from(memberRefsOf(groupId, start, end), (ref) => tables.getRowId(ref) ?? '');
+  const memberIdsOf = (
+    groupId: string,
+    start?: number,
+    end?: number,
+    filter?: ItemFilter,
+  ): string[] =>
+    Array.from(memberRefsOf(groupId, start, end, filter), (ref) => tables.getRowId(ref) ?? '');
 
-  const countMembers = (groupId: string): number => {
+  const countMembers = (groupId: string, filter?: ItemFilter): number => {
     writePendingPlaces();
     const group = store.getGroup(groupId);
     const groupRef = tables.findGroup(groupId);
-    const view = group ? tables.get(group.layerId) : undefined;
+    const view = group ? itemsOfLayer(group.layerId, filter) : undefined;
     if (!group || groupRef === undefined || !view) return 0;
     return view.countGroupMembers(groupRef);
   };
@@ -98,9 +200,14 @@ export function createOrderReads(
   };
 
   /** The items of a container at positions, as placed items */
-  const placedOf = (container: string, start: number, end: number): Placed[] => {
+  const placedOf = (
+    container: string,
+    start: number,
+    end: number,
+    filter?: ItemFilter,
+  ): Placed[] => {
     if (store.getGroup(container)) {
-      const refs = memberRefsOf(container, start, end);
+      const refs = memberRefsOf(container, start, end, filter);
       if (refs.length === 0) return [];
       const keys = tables.readValues(refs, ['orderKey']).fields.get('orderKey') ?? [];
       return Array.from(refs, (ref, i) => ({
@@ -108,24 +215,27 @@ export function createOrderReads(
         key: keys[i] as string,
       }));
     }
-    const ids = itemIdsOf(container, start, end);
+    const ids = itemIdsOf(container, start, end, filter);
     return ids.map((id) => ({ id, key: itemKeyOf(id) ?? '' }));
   };
 
-  const countOf = (container: string): number => {
+  const countOf = (container: string, filter?: ItemFilter): number => {
     writePendingPlaces();
     return store.getGroup(container)
-      ? countMembers(container)
-      : (tables.get(container)?.itemCount ?? 0);
+      ? countMembers(container, filter)
+      : (itemsOfLayer(container, filter)?.itemCount ?? 0);
   };
 
-  /** The position of an item in its container, by its key (-1 when it is not there) */
-  const positionOf = (container: string, item: Placed): number => {
+  /**
+   * The position of an item in its container, by its key (-1 when it is not there): the order
+   * with a filter keeps the order of the keys, so it is searched alike
+   */
+  const positionOf = (container: string, item: Placed, filter?: ItemFilter): number => {
     let lo = 0;
-    let hi = countOf(container);
+    let hi = countOf(container, filter);
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      const at = placedOf(container, mid, mid + 1)[0];
+      const at = placedOf(container, mid, mid + 1, filter)[0];
       if (!at) return -1;
       const order = comparePlaced(at, item);
       if (order === 0) return mid;
@@ -135,20 +245,32 @@ export function createOrderReads(
     return -1;
   };
 
-  /** Where an item is now, by its key (see `DocumentPlaces.getItemPosition`) */
-  const getItemPosition = (id: string): ItemPosition | undefined => {
+  /**
+   * Where an item is now, by its key (see `DocumentPlaces.getItemPosition`). With a filter, an
+   * item it leaves out is told by its own visibility and its group's, before its key is searched
+   */
+  const getItemPosition = (id: string, filter?: ItemFilter): ItemPosition | undefined => {
     if (typeof id !== 'string') return undefined;
     writePendingPlaces();
     const group = store.getGroup(id);
     if (group) {
-      const index = positionOf(group.layerId, { id, key: group.orderKey });
+      if (filter && group.visible === false) return undefined;
+      const index = positionOf(group.layerId, { id, key: group.orderKey }, filter);
       return index < 0 ? undefined : { containerId: group.layerId, index };
     }
     const ref = tables.getRowRef(id);
     if (ref === undefined) return undefined;
-    const fields = tables.readValues(Int32Array.of(ref), ['parent', 'orderKey']).fields;
+    const fields = tables.readValues(
+      Int32Array.of(ref),
+      filter ? ['parent', 'orderKey', 'visible'] : ['parent', 'orderKey'],
+    ).fields;
     const containerId = String(fields.get('parent')?.[0]);
-    const index = positionOf(containerId, { id, key: String(fields.get('orderKey')?.[0] ?? '') });
+    if (filter) {
+      if (fields.get('visible')?.[0] === false) return undefined;
+      if (store.getGroup(containerId)?.visible === false) return undefined;
+    }
+    const key = String(fields.get('orderKey')?.[0] ?? '');
+    const index = positionOf(containerId, { id, key }, filter);
     return index < 0 ? undefined : { containerId, index };
   };
 
@@ -288,7 +410,10 @@ export function createOrderReads(
 
   return {
     /** The number of the items of a layer (its rows outside a group, and its groups that hold one) */
-    countItems: (layerId: string): number => tables.get(layerId)?.itemCount ?? 0,
+    countItems: (layerId: string, filter?: ItemFilter): number => {
+      writePendingPlaces();
+      return itemsOfLayer(layerId, filter)?.itemCount ?? 0;
+    },
     itemIdsOf,
     memberRefsOf,
     memberIdsOf,

@@ -109,6 +109,7 @@ export { DRAW_PROPERTY_PREFIX, isDrawProperty } from './api/model.js';
 
 // Inputs, patches and filters
 export type {
+  ContainerPosition,
   FeatureFilter,
   FeatureInput,
   FeaturePatch,
@@ -119,6 +120,7 @@ export type {
   GroupInput,
   GroupPatch,
   IndexRange,
+  ItemFilter,
   LayerFilter,
   LayerInput,
   LayerPatch,

@@ -91,7 +91,26 @@ export interface TableReads {
    * once; otherwise as `FeatureTables.readValues` reads them
    */
   readAnyLayer(refs: Int32Array, fields: readonly FeatureRowField[]): RowValues;
+  /**
+   * The items of a layer and the rows of its groups as a viewer sees them, what is hidden for
+   * everyone left out (the order listed of the tables), read as the view of the layer reads them;
+   * undefined for a layer that holds no rows
+   */
+  listed(layerId: string): ListedItems | undefined;
 }
+
+/**
+ * The items of a layer and the rows of its groups with the hidden rows and groups left out, their
+ * positions counted among those kept: a hidden row is no item and no row of its group, a hidden
+ * group is no item and holds no row, and a group whose rows are all hidden stays an item that
+ * holds no row (`TableReads.listed`)
+ *
+ * @internal
+ */
+export type ListedItems = Pick<
+  LayerTableView,
+  'itemCount' | 'listItemRefs' | 'countGroupMembers' | 'listGroupMembers'
+>;
 
 /**
  * The reads of many rows of the tables of a built-in Store, or undefined for the tables of
@@ -326,6 +345,18 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
   const { rows, rowWrites, counts } = document;
   const { kept } = document.changes;
   const views = new WeakMap<TableView, LayerTableView>();
+  const listedViews = new WeakMap<TableView, ListedItems>();
+  /** Counts the rows a read hands out */
+  const touched = (refs: Int32Array): Int32Array => {
+    countWork(counts, 'rowsTouched', refs.length);
+    return refs;
+  };
+  /** The items of a table read as the view of a layer reads them, counted alike */
+  const listItemRefsOf = (items: { types: Uint8Array; refs: Int32Array }): ItemRefs => {
+    countWork(counts, 'rowsTouched', items.refs.length);
+    countWork(counts, 'objectsCreated');
+    return { kinds: items.types, refs: items.refs };
+  };
 
   /** Whether a row read with its deletion is there: not deleted, or deleted and kept */
   const isThere = (ref: RowRef, deleted: Uint8Array | undefined): boolean =>
@@ -351,10 +382,6 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
 
   const viewOf = (view: TableView): LayerTableView => {
     const layerId = view.tableId;
-    const touched = (refs: Int32Array): Int32Array => {
-      countWork(counts, 'rowsTouched', refs.length);
-      return refs;
-    };
     /**
      * `count` rows from the `start`-th one, the deleted rows left out: the references the tables
      * hold, read a batch at a time from the first one to leave out the deleted rows among them,
@@ -432,15 +459,25 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
         }),
       listRowRefs: (start, count) => read(() => listRowRefs(view, start, count)),
       listItemRefs: (start, count): ItemRefs =>
-        read(() => {
-          const items = view.listItems(start, count);
-          countWork(counts, 'rowsTouched', items.refs.length);
-          countWork(counts, 'objectsCreated');
-          return { kinds: items.types, refs: items.refs };
-        }),
+        read(() => listItemRefsOf(view.listItems(start, count))),
       countGroupMembers: (groupRef) => read(() => view.countGroupMembers(groupRef)),
       listGroupMembers: (groupRef, start, count) =>
         read(() => touched(view.listGroupMembers(groupRef, start, count))),
+    };
+  };
+
+  /** The order listed of the table of a layer (see `TableReads.listed`) */
+  const listedOf = (view: TableView): ListedItems => {
+    const { listed } = view;
+    return {
+      get itemCount() {
+        return read(() => listed.itemCount);
+      },
+      listItemRefs: (start, count): ItemRefs =>
+        read(() => listItemRefsOf(listed.listItems(start, count))),
+      countGroupMembers: (groupRef) => read(() => listed.countGroupMembers(groupRef)),
+      listGroupMembers: (groupRef, start, count) =>
+        read(() => touched(listed.listGroupMembers(groupRef, start, count))),
     };
   };
 
@@ -499,6 +536,17 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
       read(() =>
         readRowValues(document, refs, fields, { anyLayer: true, deleted: true }, [counts]),
       ),
+    listed: (layerId) =>
+      read(() => {
+        const view = rows.get(layerId);
+        if (!view) return undefined;
+        let out = listedViews.get(view);
+        if (!out) {
+          out = listedOf(view);
+          listedViews.set(view, out);
+        }
+        return out;
+      }),
   };
 
   const out: FeatureTables = {

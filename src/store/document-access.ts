@@ -15,7 +15,7 @@
  * only for what it needs.
  */
 
-import type { IdSet } from '../api/model.js';
+import type { IdSet, ItemFilter } from '../api/model.js';
 import type {
   FeatureRowField,
   FeatureTables,
@@ -400,14 +400,23 @@ export type MoveDestination =
  * ID per item of the document
  */
 export interface DocumentPlaces {
-  /** The number of items of a layer: its groups and the features in no group (0 for none) */
-  countItems(layerId: string): number;
-  /** The IDs of the items of a layer at the positions `[start, end)`, from the back */
-  listItemIds(layerId: string, start: number, end: number): string[];
-  /** The number of the features of a group (0 for none) */
-  countGroupFeatures(groupId: string): number;
-  /** The IDs of the features of a group at the positions `[start, end)`, from the back */
-  listGroupFeatureIds(groupId: string, start: number, end: number): string[];
+  /**
+   * The number of items of a layer: its groups and the features in no group (0 for none). With a
+   * filter, only those it keeps (`ItemFilter`)
+   */
+  countItems(layerId: string, filter?: ItemFilter): number;
+  /**
+   * The IDs of the items of a layer at the positions `[start, end)`, from the back. With a
+   * filter, the positions are those among the items it keeps
+   */
+  listItemIds(layerId: string, start: number, end: number, filter?: ItemFilter): string[];
+  /** The number of the features of a group (0 for none). With a filter, only those it keeps */
+  countGroupFeatures(groupId: string, filter?: ItemFilter): number;
+  /**
+   * The IDs of the features of a group at the positions `[start, end)`, from the back. With a
+   * filter, the positions are those among the features it keeps
+   */
+  listGroupFeatureIds(groupId: string, start: number, end: number, filter?: ItemFilter): string[];
   /** Whether a feature with this ID exists, told without the feature being made */
   hasFeature(id: string): boolean;
   /** One attribute of a feature, read without the feature being made (undefined for none) */
@@ -492,9 +501,10 @@ export interface DocumentPlaces {
    * Where an item is now: a feature in its group, or in its layer when it is in no group, and a
    * group in its layer, read from its key without the other items of the container being read.
    * Undefined for an ID that names neither, and for a group with no feature (no item of its
-   * layer)
+   * layer). With a filter, the position is the one among the items it keeps, and undefined for an
+   * item it leaves out
    */
-  getItemPosition(id: string): ItemPosition | undefined;
+  getItemPosition(id: string, filter?: ItemFilter): ItemPosition | undefined;
   /** Counts the features that match */
   countFeatures(match?: FeatureMatch): number;
   /**

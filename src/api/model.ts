@@ -595,6 +595,26 @@ export interface IndexRange {
   end: number;
 }
 
+/**
+ * What the reads of the items of a layer or of the features of a group keep, as a viewer of the
+ * document sees them. `{ visible: true }` leaves out what is hidden for everyone (`visible:
+ * false`): a hidden feature, and a hidden group with its features. A group whose features are all
+ * hidden stays an item of its layer, with no feature. The visibility of the layer itself is not
+ * looked at. The positions of a read with it are those among what it keeps.
+ */
+export interface ItemFilter {
+  /** Only what is visible */
+  readonly visible: true;
+}
+
+/** Where an item is: the layer or the group it is in, and its position there. */
+export interface ContainerPosition {
+  /** The layer, or the group, the item is in */
+  readonly containerId: string;
+  /** Its position there, 0 at the back */
+  readonly index: number;
+}
+
 // ============================================================================
 // Loading
 // ============================================================================
