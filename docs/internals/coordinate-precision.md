@@ -207,6 +207,34 @@ visible region as the origin (`rebasedRetainedOrigin` in
 degrees wide stays within the tolerance, and the origin chosen for the
 view is kept across rebuilds caused by data changes.
 
+The chunks of rows of the tables (`RowsRenderer`) go further, because the
+rows of one chunk may lie on both sides of the antimeridian, or anywhere in
+the world:
+
+- Each part of a row (a point, a line, a polygon) is packed on the turn of
+  360 degrees that brings its middle nearest to the origin, as
+  `vertex + 360 k - origin`. The rows at 179.9 and at -179.9 degrees are so
+  0.2 degrees apart in a chunk whose origin is near either, and both are held
+  finely. The turn `k` (from -4 to 3) is in the tag of the instances of the
+  part (`rows-format.ts`), and the box of the parts as packed is kept with the
+  chunk (`PackedExtent`)
+- The new origin is chosen from what the whole frame shows, in longitudes that
+  are not wrapped, and not from the view of one copy
+  (`rangeRebasedOrigin`). The part of the chunk in view nearest to the center
+  of the camera is measured, with the same tolerance, and its center is the
+  candidate. Every copy gets the same answer, so a chunk seen on two copies
+  settles on one origin
+- 180 degrees from the origin is a seam: parts packed on different turns lie
+  next to each other there. With the seam in view a copy draws the chunk on
+  two turns, and its rows out of their order. The chunk is then built about the
+  center of its extent, with which every part keeps its stored longitudes, when
+  the extent is no wider than the world and the tolerance allows it, or else
+  about the center of its part in view. When
+  neither takes the seam out of the view, the origin stays (a chunk with a part
+  that goes around the world, for example)
+
+A part wider than 180 degrees is still held coarsely on the far side of it.
+
 The center of linearization stays at the screen center, not at the chunk
 origin. The Mercator conversion of the offset path is a second-order
 approximation around its center, and its error grows with the cube of the
@@ -323,6 +351,18 @@ part of the view it shows (its range thins the chunks and the features), so
 a feature is drawn once, on the copy the view shows it on. The selection UI
 and the overlays are drawn per copy as well.
 
+The chunks of rows are not drawn through the virtual camera. They are drawn
+with the camera of the stored copy in both passes, moved by a turn `t` of the
+draw instead: the shift is `origin + 360 t - center`, worked out in 64 bits and
+rounded once. A chunk is drawn for each `t` that brings its packed box into the
+part of the view the pass draws: up to the antimeridian for the copy west of
+it, and from there on for the copy east of it (`copyShares`). A vertex comes
+out bit for bit the same in the two passes, and so does its distance from the
+antimeridian, by which each pass discards the fragments on the side of the
+other (`src/view/renderers/rows/rows-turns.ts`). No pixel on the line is drawn
+twice or left out, but for the one frame in which a chunk built again is ready
+between the two passes.
+
 The offset is not normalized vertex by vertex into ±180. That would tear
 every feature that straddles the meridian opposite the camera: its vertices
 would land on both ends of the range, and the edges between them would run
@@ -331,7 +371,12 @@ turn.
 
 The world copies that maplibre renders at low zoom (`renderWorldCopies`)
 are not replicated: when the view is 360 degrees wide or more, a feature is
-drawn once, on the stored copy.
+drawn once, on the stored copy. A chunk of rows is then drawn with `t = 0`,
+and the turn of each part is taken back (the shader picks
+`origin - 360 k - center` by the `k` of the part), so that every row is at its
+stored longitudes whatever origin the chunk was built about. The shift is up to
+360 degrees there, and its rounding stays below a fifth of a pixel at the zooms
+that show the whole world.
 
 ### Hit testing, handles and snapping
 

@@ -314,6 +314,30 @@ too, except the box selection, which is drawn on the base copy only. After
 the copies the base copy is applied again. The precision side of this is in
 [Coordinate precision](./coordinate-precision.md).
 
+The chunks of rows of the tables (`RowsRenderer`) are drawn in the passes of
+the copies too, but not from their virtual cameras. Every pass projects them
+from the camera of the base copy, on its terrain (`RowsPass.baseCamera`), so
+that the two passes put a vertex on the same place, bit for bit:
+
+- A pass draws the part of the view from its side of the antimeridian
+  (`copyShares`, `view/viewport.ts`), and draws a chunk once for each turn of
+  360 degrees on which the box of its packed rows meets that part
+  (`TableMotion.turnsOf`, counted in `view/layer/table-view-turns.ts`). Most
+  chunks are drawn on one turn. The rows a sketch moves count with where they
+  are moved from
+- A chunk with rows on both sides is drawn in both passes. The shader works
+  out how far a fragment is from the antimeridian, and each pass discards
+  those on the side of the other (`view/renderers/rows/rows-turns.ts`). A
+  translucent area across the antimeridian is so drawn once on every pixel,
+  and in the order of the layers on both sides. A stroke or a marker that
+  reaches over the line belongs to the side its center line or its center is on
+- With one copy in view nothing is discarded
+
+When the whole world is in view and on the globe, a chunk is drawn once
+(`ViewRange.mode` is `once`). Its parts may be packed on different turns, and
+the shader takes the turn of each back, so that every row is drawn at its
+stored longitudes.
+
 ## renderLayers
 
 `renderLayers()` (`view/layer/render.ts`) is the loop over the stacking
@@ -387,6 +411,7 @@ class ViewportFilter {
     expansionFactor = DEFAULT_VIEWPORT_EXPANSION_FACTOR);
   getVisibleIds(): Set<string>; // ids in the expanded view
   getCopies(): ViewportCopy[]; // world copies the view covers
+  getRange(): ViewSpan; // the expanded view, not split into copies
   getRanges(): BoundingBox[]; // ranges of the expanded view
   getVisibleIdsIn(bounds: BoundingBox): Set<string>;
   getBounds(): BoundingBox; // bbox of the expanded view
@@ -408,6 +433,12 @@ class ViewportFilter {
   draws each copy with its own range. `getRanges()` returns the ranges of
   every copy, and `getBounds()` returns one bbox that then covers every
   stored longitude
+- `getRange()` returns the view before it is split, with its longitudes not
+  wrapped (170 to 190 across the antimeridian). The frame makes one
+  `ViewRange` from it (`frameRangeOf`), with the center of the camera and
+  whether the world is drawn in copies or once. It is the same for every copy,
+  so what is decided from it alone, such as the origin of a chunk of rows, is
+  the same in every pass
 - When the expanded view is 360 degrees wide or more, the longitudes of the
   view itself are used, but the latitudes keep the expansion. On the globe
   the whole sphere is often in view, and the bounds maplibre reports fall
@@ -953,7 +984,13 @@ The vertices of a batch are baked as Float32 offsets from an origin, the
 center of the chunk's bbox. When the error this leaves on screen would
 exceed a tenth of a pixel at high zoom, the chunk is rebuilt around the
 view (`view/shaders/retained-origin.ts`, at most once per frame per chunk).
-The details are in [Coordinate precision](./coordinate-precision.md).
+For a chunk of rows of a table this is decided from what the whole frame
+shows, not from the view of one copy of the world (`rangeRebasedOrigin`), so
+the two copies across the antimeridian agree and a chunk seen in both is not
+built again for each in turn. Such a chunk is also built again when the
+longitude opposite its origin comes into view, where its rows would be drawn
+out of their order, if another origin puts it out of the view. The details are
+in [Coordinate precision](./coordinate-precision.md).
 
 ### Fixed widths in shared batches
 
@@ -1277,13 +1314,12 @@ shape. These are:
 - The rows whose chunk no frame has drawn yet (off the screen), and those of a
   chunk in the frame it is built in
 - Zoomed in past zoom 4.9 (3.9 at two device pixels per CSS pixel, 3.3 at
-  three), the rows with a position more than 180 degrees of longitude from A,
-  and those of a chunk wider than that: their extents would be held too
-  coarsely for a pixel there. A is put on the copy of the world nearest the
-  rows moved, so these are rows written on both sides of the antimeridian,
-  features as wide as half of the world seen from near, and any row whose chunk
-  holds rows that far apart, moved or not. At the zooms that show the world
-  they have their extents as any other (`farPositionsHeld`)
+  three), the rows with a position more than 180 degrees of longitude from A:
+  their extents would be held too coarsely for a pixel there. A is put on the
+  copy of the world nearest the rows moved, so these are rows written on both
+  sides of the antimeridian, and features as wide as half of the world seen
+  from near. The other rows of their chunk have their extents. At the zooms
+  that show the world they have theirs as any other (`farPositionsHeld`)
 - Under a rotation stacked over a scaling, the rows the CPU moves (dashed
   lines, Circles drawn again, and every row on a terrain or a globe): their
   chunk holds them moved by the whole stack, not by the part before
