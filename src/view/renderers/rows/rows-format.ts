@@ -6,9 +6,10 @@
  *
  * Every point, segment of a line, edge of the outline of a polygon and pair of triangles of its
  * fill is one instance of 32 bytes, drawn as a strip of 4 vertices by one program. An instance
- * holds no style and no position: it holds its kind and the number of its row in its row group
- * (one unsigned integer, its tag, read by the shader as an integer attribute) and the numbers of
- * its coordinates, and the vertex shader reads the rest from textures:
+ * holds no style and no position: it holds its kind, the number of its row in its row group and
+ * the turn its part of the row is packed on (one unsigned integer, its tag, read by the shader as
+ * an integer attribute) and the numbers of its coordinates, and the vertex shader reads the rest
+ * from textures:
  *
  * - the coordinates of the chunk (`RG32F`, offsets from the origin of the chunk), by number
  * - the style of each row of the chunk (`RGBA32F`, one texel per row): the number of its
@@ -26,6 +27,7 @@
  * (`rows-writes.ts`), never with a division.
  */
 
+import type { PackedExtent } from '../../shaders/retained-origin.js';
 import { texelLine, widthShift } from './rows-writes.js';
 
 /** The floats of an instance */
@@ -51,9 +53,10 @@ export const ROWS_KIND = {
 export type RowsKind = (typeof ROWS_KIND)[keyof typeof ROWS_KIND];
 
 /**
- * The bits of the number of the row in the tag of an instance (`kind << ROWS_KIND_SHIFT | row`):
- * a row group of up to 2^21 rows, whatever number of rows a host builds its groups with, and the
- * kind above them
+ * The bits of the number of the row in the tag of an instance
+ * (`(k & ROWS_TURN_MASK) << ROWS_TURN_SHIFT | kind << ROWS_KIND_SHIFT | row`): a row group of up
+ * to 2^21 rows, whatever number of rows a host builds its groups with, the kind above them, and
+ * the turn k above the kind
  *
  * The tag is the first word of an instance, an unsigned integer the shader reads as an integer
  * attribute and takes apart with a shift and a mask, which are exact on every GPU. A kind and a
@@ -64,32 +67,49 @@ export type RowsKind = (typeof ROWS_KIND)[keyof typeof ROWS_KIND];
 export const ROWS_KIND_SHIFT = 21;
 /** The mask of the number of the row in the tag of an instance */
 export const ROWS_ROW_MASK = (1 << ROWS_KIND_SHIFT) - 1;
+/** The mask of the kind in the tag of an instance, once shifted down (3 bits) */
+export const ROWS_KIND_MASK = 7;
+/**
+ * The bits below the turn in the tag of an instance: the number k of turns of 360 degrees its part
+ * of the row is packed on, from -4 to 3, in 3 bits of two's complement
+ */
+export const ROWS_TURN_SHIFT = 24;
+/** The mask of the turn in the tag of an instance, once shifted down (3 bits) */
+export const ROWS_TURN_MASK = 7;
+
+/** What `RowsChunkLayout.turns` holds for a row whose parts are not all packed on one turn */
+export const ROWS_TURNS_MIXED = -128;
 
 /**
  * The tag as the float whose bits it is, and back: the instances are written into float arrays,
- * and the tag is the bits of their first word. A tag is below 2^24, so its float is a subnormal
- * or a small normal number (never a NaN) whose value is the tag times 2^-149 exactly, which a
- * copy through a number keeps bit for bit
+ * and the tag is the bits of their first word, copied as they are through two views of one word. A
+ * tag is below 2^27, so the exponent of its float is 15 at most: it is never a NaN nor an infinity,
+ * and a copy through a number keeps it bit for bit
  */
-const TAG_UNIT = 2 ** -149;
+const TAG_WORDS = new Uint32Array(1);
+const TAG_FLOATS = new Float32Array(TAG_WORDS.buffer);
 
-/** The float whose bits are the tag of a kind and a row */
-function tagAsFloat(kind: RowsKind, row: number): number {
-  return ((kind << ROWS_KIND_SHIFT) | row) * TAG_UNIT;
+/** The float whose bits are the tag of a kind, a row and a turn */
+function tagAsFloat(kind: RowsKind, row: number, k: number): number {
+  TAG_WORDS[0] = ((k & ROWS_TURN_MASK) << ROWS_TURN_SHIFT) | (kind << ROWS_KIND_SHIFT) | row;
+  return TAG_FLOATS[0] as number;
 }
 
 /** The tag whose bits a float is */
 function tagOfFloat(value: number): number {
-  return Math.round(value / TAG_UNIT);
+  TAG_FLOATS[0] = value;
+  return TAG_WORDS[0] as number;
 }
 
 /**
- * The number of the row of the instance at a float of an array of instances (its first word)
+ * The turn an instance is packed on (-4 to 3)
  *
+ * @param word The first word of the instance, as the float the arrays of instances hold
  * @internal
  */
-export function rowOfInstanceWord(value: number): number {
-  return tagOfFloat(value) & ROWS_ROW_MASK;
+export function turnOfTag(word: number): number {
+  const turn = (tagOfFloat(word) >>> ROWS_TURN_SHIFT) & ROWS_TURN_MASK;
+  return turn > 3 ? turn - 8 : turn;
 }
 
 /** The texels of the values of one resolved style */
@@ -123,6 +143,7 @@ export const ROWS_STYLE_WIDTH = 1_024;
  * @param at The instance written
  * @param kind The kind ({@link ROWS_KIND})
  * @param row The number of the row in its row group
+ * @param k The turn its part of the row is packed on (-4 to 3; `RowsDraft.part`)
  * @param i0 The first coordinate (-1 for none)
  * @param extra The length of the line before a dashed segment, in CSS px at zoom 0; for a point
  *   packed for the terrain, the elevation of the ground under it in meters (0 otherwise)
@@ -135,6 +156,7 @@ export function writeRowsInstance(
   at: number,
   kind: RowsKind,
   row: number,
+  k: number,
   i0: number,
   i1: number,
   i2: number,
@@ -144,7 +166,7 @@ export function writeRowsInstance(
   t1 = 1,
 ): void {
   const base = at * ROWS_INSTANCE_FLOATS;
-  target[base] = tagAsFloat(kind, row);
+  target[base] = tagAsFloat(kind, row, k);
   target[base + 1] = i0;
   target[base + 2] = i1;
   target[base + 3] = i2;
@@ -162,14 +184,16 @@ export function writeRowsInstance(
  * so the row keeps its place in the chunk and draws only what it has
  *
  * @param coord A coordinate of the row (any: the instance has no area)
+ * @param k The turn written in its tag
  */
 export function writeCollapsedInstance(
   target: Float32Array,
   at: number,
   row: number,
   coord: number,
+  k: number,
 ): void {
-  writeRowsInstance(target, at, ROWS_KIND.fill, row, coord, coord, coord, coord);
+  writeRowsInstance(target, at, ROWS_KIND.fill, row, k, coord, coord, coord, coord);
 }
 
 /**
@@ -180,6 +204,8 @@ export function writeCollapsedInstance(
 export interface RowsInstance {
   readonly kind: RowsKind;
   readonly row: number;
+  /** The turn its part of the row is packed on */
+  readonly k: number;
   readonly indices: readonly [number, number, number, number];
   readonly t0: number;
   readonly t1: number;
@@ -193,10 +219,12 @@ export interface RowsInstance {
  */
 export function readRowsInstance(source: Float32Array, at: number): RowsInstance {
   const base = at * ROWS_INSTANCE_FLOATS;
-  const tag = tagOfFloat(source[base] as number);
+  const word = source[base] as number;
+  const tag = tagOfFloat(word);
   return {
-    kind: (tag >>> ROWS_KIND_SHIFT) as RowsKind,
+    kind: ((tag >>> ROWS_KIND_SHIFT) & ROWS_KIND_MASK) as RowsKind,
     row: tag & ROWS_ROW_MASK,
+    k: turnOfTag(word),
     indices: [source[base + 1], source[base + 2], source[base + 3], source[base + 4]],
     t0: source[base + 5],
     t1: source[base + 6],
@@ -403,14 +431,31 @@ export function widenLineMetrics(lines: RowsLineMetrics, by: RowsLineMetrics): v
 }
 
 /**
+ * Widens where the rows of a chunk lie as they are packed by the box of parts written into it
+ *
+ * @param box The box of the parts on the turns they are packed on (west, south, east, north; an
+ *   empty one, Infinity to -Infinity, widens nothing)
+ * @param halfWidth Half of the width of the widest of the parts, in degrees of longitude
+ * @internal
+ */
+export function widenPacked(target: PackedExtent, box: ArrayLike<number>, halfWidth: number): void {
+  const bounds = target.packedBounds;
+  bounds[0] = Math.min(bounds[0] as number, box[0] as number);
+  bounds[1] = Math.min(bounds[1] as number, box[1] as number);
+  bounds[2] = Math.max(bounds[2] as number, box[2] as number);
+  bounds[3] = Math.max(bounds[3] as number, box[3] as number);
+  target.partHalfWidth = Math.max(target.partHalfWidth, halfWidth);
+}
+
+/**
  * What a chunk of rows keeps once it is on the GPU: where each row is in it (its place: its
- * instances and its coordinates) and the style of each row, the
- * counts and what it is drawn with. A place is as large as what its row was packed with, and a
- * row written in place fills it or less (`RowsRenderer.patchRows`)
+ * instances and its coordinates), the style of each row and the turn it is packed on, the box of
+ * its parts as they are packed, the counts and what it is drawn with. A place is as large as what
+ * its row was packed with, and a row written in place fills it or less (`RowsRenderer.patchRows`)
  *
  * @internal
  */
-export interface RowsChunkLayout {
+export interface RowsChunkLayout extends PackedExtent {
   /** The origin the coordinates are offsets from (rounded to Float32) */
   readonly origin: [number, number];
   /** The first row of the chunk in its row group */
@@ -428,6 +473,11 @@ export interface RowsChunkLayout {
    * counts in its palette
    */
   readonly rowStyle: Int32Array;
+  /**
+   * The turn the parts of each row are packed on (0 for a row without instances), or
+   * {@link ROWS_TURNS_MIXED} for a row whose parts are on more than one
+   */
+  readonly turns: Int8Array;
   /** The values of the styles the rows name */
   readonly palette: RowsPalette;
   /** What the stations of its segments are decided from (a row written in place widens it) */

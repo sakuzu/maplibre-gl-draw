@@ -77,6 +77,7 @@ import {
 import {
   ROWS_INSTANCE_BYTES,
   ROWS_KIND,
+  ROWS_KIND_MASK,
   ROWS_KIND_SHIFT,
   ROWS_ROW_MASK,
   ROWS_STYLE_TEXELS,
@@ -187,7 +188,7 @@ void main() {
     gl_PointSize = 1.0;
     gl_Position = ${ROW_HIDDEN_POSITION_GLSL};
     int side = gl_VertexID & ${SIDES - 1};
-    int kind = int(a_tag >> ${ROWS_KIND_SHIFT}u);
+    int kind = int((a_tag >> ${ROWS_KIND_SHIFT}u) & ${ROWS_KIND_MASK}u);
     int row = int(a_tag & ${ROWS_ROW_MASK}u);
     float coord = extentCoord(kind, gl_VertexID >> 2);
     if (coord < 0.0 || rowStateHidden(rowMotionState(row))) return;

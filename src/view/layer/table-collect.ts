@@ -788,6 +788,7 @@ function collectPointRow(
   for (let v = first; v < end; v++) {
     const x = coords[v * stride];
     const y = coords[v * stride + 1];
+    draft.part(0, null);
     const index = draft.coord(x - origin[0], y - origin[1], v - first);
     // On the surface, the elevation of the ground the hit testing projects the point with
     const elevation = terrain ? anchorElevationMeters(terrain, x, y) : 0;
@@ -853,6 +854,7 @@ function collectLineRow(
   for (let k = 0; k < parts.length; k += 2) {
     const start = parts[k];
     const end = parts[k + 1];
+    draft.part(0, null);
     const base = draft.coordCount;
     for (let v = start; v < end; v++) {
       draft.coord(coords[v * stride] - origin[0], coords[v * stride + 1] - origin[1], v - rowFirst);
@@ -900,7 +902,12 @@ function collectPolygonRow(
   if (polygons.length === 0) return;
   const style = context.rowsStyles.polygon(styleNumber, type, ruleColor);
   writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));
-  if (type === 'Circle') packCircleCenter(context.rows, group, row, draft, styleAt, origin);
+  // A Circle is one part, its center (packed before its ring) included
+  const circle = type === 'Circle';
+  if (circle) {
+    draft.part(0, null);
+    packCircleCenter(context.rows, group, row, draft, styleAt, origin);
+  }
   if ((context.rowsStyles.layoutOf(style) & ROWS_LAYOUT.dashed) !== 0) draft.dashed = true;
   const solidOutline = slot.hasStroke && !slot.dashedStroke;
   const dashedOutline = slot.hasStroke && slot.dashedStroke;
@@ -918,6 +925,7 @@ function collectPolygonRow(
       source += count;
       continue;
     }
+    if (!circle) draft.part(0, null);
     // The coordinates of the rings kept, read by the fill and the outline alike
     const base = draft.coordCount;
     for (let c = 0; c < flatCoords.length; c += 2) {
@@ -1004,7 +1012,7 @@ function collectPolygonRow(
         before += dashSegmentLength(a[0], a[1], b[0], b[1]);
       }
       // The pattern of the outline of a Circle does not slide (`row-motion-dash.ts`)
-      const pattern = type === 'Circle' || !dashedOutline ? 'solid' : slot.lineStyle;
+      const pattern = circle || !dashedOutline ? 'solid' : slot.lineStyle;
       noteDashedRow(draft.lines, before, slot.strokeWidth, rowCreatedZoom(group, row), pattern);
       ringBase += n;
     }

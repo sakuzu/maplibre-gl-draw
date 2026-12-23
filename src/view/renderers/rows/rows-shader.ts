@@ -73,6 +73,7 @@ import { ROW_HIDDEN_POSITION_GLSL, ROW_STATE_GLSL, ROW_STATE_MOTION_GLSL } from 
 import { FAR, ROWS_DASH_VERTEX_GLSL } from './rows-dash.js';
 import {
   ROWS_KIND,
+  ROWS_KIND_MASK,
   ROWS_KIND_SHIFT,
   ROWS_ROW_MASK,
   ROWS_STYLE_TEXELS,
@@ -521,7 +522,7 @@ void drawFill(int style) {
 }
 
 void main() {
-    int kind = int(a_tag >> ${ROWS_KIND_SHIFT}u);
+    int kind = int((a_tag >> ${ROWS_KIND_SHIFT}u) & ${ROWS_KIND_MASK}u);
     int row = int(a_tag & ${ROWS_ROW_MASK}u);
     g_vertex = int(a_corner + 0.5);
     // A kind drawn as a quad repeats its last corner past the fourth vertex (no area)

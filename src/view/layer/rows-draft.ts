@@ -7,14 +7,17 @@
  * starts in them
  */
 
+import type { BBox } from '../../geometry/types.js';
 import {
   ROWS_INSTANCE_FLOATS,
   ROWS_KIND,
   ROWS_ROW_STYLE_FLOATS,
+  ROWS_TURNS_MIXED,
   type RowsChunkData,
   type RowsKind,
   type RowsLineMetrics,
   type RowsPalette,
+  widenPacked,
   writeRowsInstance,
 } from '../renderers/rows/rows-format.js';
 
@@ -46,6 +49,17 @@ export class RowsDraft {
   readonly runMeters: Float32Array;
   /** On the surface, the longest segment of each line, then of its run, on the Mercator plane */
   readonly runMercator: Float32Array;
+  /**
+   * The turn the parts of each row are packed on (0 for a row without instances, or
+   * `ROWS_TURNS_MIXED`)
+   */
+  readonly turns: Int8Array;
+  /** The box of the parts on the turns they are packed on (west, south, east, north) */
+  readonly packedBounds = new Float64Array([Infinity, Infinity, -Infinity, -Infinity]);
+  /** Half of the width of the widest part, in degrees of longitude */
+  partHalfWidth = 0;
+  /** The turn of the part packed now (`part`), which its instances carry */
+  private turn = 0;
   /** What the stations of the segments are decided from */
   readonly lines: RowsLineMetrics = { surface: false, maxSegmentMeters: 0, maxSegmentMercator: 0 };
   /** Whether a row packed is dashed or dotted (by the layout of its resolved style) */
@@ -76,6 +90,7 @@ export class RowsDraft {
     this.rowStyle = new Int32Array(rows).fill(-1);
     this.rowFirst = new Int32Array(rows + 1);
     this.coordFirst = new Int32Array(rows + 1);
+    this.turns = new Int8Array(rows);
     this.keys = new Int32Array(rows);
     this.runKinds = new Uint8Array(rows);
     this.runMeters = new Float32Array(rows);
@@ -98,6 +113,19 @@ export class RowsDraft {
   }
 
   /**
+   * Starts a part of a row (a point, a line, a polygon), before its coordinates and its instances:
+   * the instances added from here to the next part carry its turn
+   *
+   * @param k The number of turns of 360 degrees the part is packed on (-4 to 3)
+   * @param box The box of the part on that turn, which widens the box of the parts (null: it is
+   *   not widened)
+   */
+  part(k: number, box: BBox | null): void {
+    this.turn = k;
+    if (box) widenPacked(this, box, (box[2] - box[0]) / 2);
+  }
+
+  /**
    * Adds a coordinate (an offset from the origin) and returns its number
    *
    * @param _source The place of the coordinate among the coordinates of its row (-1 for none)
@@ -110,7 +138,7 @@ export class RowsDraft {
     return this.coordCount++;
   }
 
-  /** Adds an instance */
+  /** Adds an instance, on the turn of the part packed now */
   instance(
     kind: RowsKind,
     row: number,
@@ -131,6 +159,7 @@ export class RowsDraft {
       this.instanceCount++,
       kind,
       row,
+      this.turn,
       i0,
       i1,
       i2,
@@ -142,14 +171,18 @@ export class RowsDraft {
   }
 
   /**
-   * Follows the fills and the outlines of the row an instance is added to (the instances of a row
-   * are added one after the other), and marks the draft when a row before it had fills only
+   * Follows the turns, the fills and the outlines of the row an instance is added to (the instances
+   * of a row are added one after the other), and marks the draft when a row before it had fills only
    */
   private mark(kind: RowsKind, row: number): void {
     const marking = this.marking;
+    const at = row - this.rowBase;
     if (row !== marking.row) {
       this.settleMark();
       marking.row = row;
+      this.turns[at] = this.turn;
+    } else if (this.turns[at] !== this.turn) {
+      this.turns[at] = ROWS_TURNS_MIXED;
     }
     if (kind === ROWS_KIND.fill) marking.fill = true;
     else if (kind === ROWS_KIND.outline || kind === ROWS_KIND.dashedOutline) marking.outline = true;
@@ -178,6 +211,9 @@ export class RowsDraft {
       rowStyle: this.rowStyle,
       rowFirst: this.rowFirst,
       coordFirst: this.coordFirst,
+      turns: this.turns,
+      packedBounds: this.packedBounds,
+      partHalfWidth: this.partHalfWidth,
       palette,
       lines: this.lines,
       dashed: this.dashed,
@@ -240,25 +276,41 @@ export class RowsDraft {
  * write of the positions of a row that keeps its shape writes (the coordinates are numbered as
  * the packing of the row numbers them, from its first)
  *
+ * The instances of the row stay as they are, and carry the turns its parts were packed on. A part
+ * on another turn is therefore refused: no coordinate is handed on from there, and the whole row is
+ * to be written. The coordinates handed on before lie as the instances take them
+ *
  * @internal
  */
 export class RowCoordsDraft extends RowsDraft {
+  /** Whether a part was refused */
+  refused = false;
+
   /**
    * @param from The first coordinate of the row handed on (counted as `coord` counts it)
    * @param to The end of the coordinates handed on
    * @param emit Receives the number of each coordinate in the packing of the row and its values
+   * @param turnHeld The turn the row is packed on now (`RowsChunkLayout.turns`): a part on another
+   *   one, and every part of a row on more than one, is refused (none is when left out)
    */
   constructor(
     private readonly from: number,
     private readonly to: number,
     private readonly emit: (coord: number, x: number, y: number) => void,
+    private readonly turnHeld?: number,
   ) {
     super(1, 0, 4, null);
   }
 
+  override part(k: number, box: BBox | null): void {
+    super.part(k, box);
+    // (a row on more than one turn holds ROWS_TURNS_MIXED, which no part is on)
+    if (this.turnHeld !== undefined && k !== this.turnHeld) this.refused = true;
+  }
+
   override coord(x: number, y: number, source = -1): number {
     const number = this.coordCount++;
-    if (source >= this.from && source < this.to) this.emit(number, x, y);
+    if (!this.refused && source >= this.from && source < this.to) this.emit(number, x, y);
     return number;
   }
 

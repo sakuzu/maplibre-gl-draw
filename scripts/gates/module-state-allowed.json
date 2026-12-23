@@ -164,6 +164,18 @@
       "reason": "scratch"
     },
     {
+      "file": "src/view/renderers/rows/rows-format.ts",
+      "name": "TAG_WORDS",
+      "kind": "new Uint32Array",
+      "reason": "scratch"
+    },
+    {
+      "file": "src/view/renderers/rows/rows-format.ts",
+      "name": "TAG_FLOATS",
+      "kind": "new Float32Array",
+      "reason": "scratch"
+    },
+    {
       "file": "src/view/shaders/frame.ts",
       "name": "renderFrame",
       "kind": "let",

@@ -70,7 +70,9 @@ import {
   type RowsChunkData,
   type RowsChunkLayout,
   type RowsPalette,
+  turnOfTag,
   widenLineMetrics,
+  widenPacked,
   writeCollapsedInstance,
 } from './rows-format.js';
 import { TerrainOcclusionUniforms } from './rows-occlusion.js';
@@ -387,7 +389,8 @@ export class RowsRenderer {
    * more of each than its place holds: its instances are written over the ones of its place, the
    * rest of the place is filled with instances that draw nothing, and its coordinates and its style
    * are written. The write reaches the GPU with the next `flushUploads`. A row written with
-   * dashes marks the chunk as dashed (the mark stays until the chunk is made again)
+   * dashes marks the chunk as dashed (the mark stays until the chunk is made again). The chunk
+   * takes the turns the rows are packed on, and the box of its parts is widened by theirs
    *
    * @param fromRow The first row written, in the chunk
    * @param patch The rows packed again on their own, with the palette of the chunk (the chunk takes
@@ -413,6 +416,7 @@ export class RowsRenderer {
     // The longest segment of the rows written may be longer than the ones of the chunk
     // (and its dashed rows longer, or narrower)
     widenLineMetrics(data.lines, patch.lines);
+    widenPacked(data, patch.packedBounds, patch.partHalfWidth);
     const scratch = this.scratch;
     for (let r = 0; r < patch.rows; r++) {
       const row = fromRow + r;
@@ -420,6 +424,7 @@ export class RowsRenderer {
       const shift = coordBase - patch.coordFirst[r];
       const from = patch.rowFirst[r];
       const to = patch.rowFirst[r + 1];
+      const turn = from < to ? turnOfTag(patch.instances[from * ROWS_INSTANCE_FLOATS]) : 0;
       for (let i = data.rowFirst[row]; i < data.rowFirst[row + 1]; i++) {
         const source = from + i - data.rowFirst[row];
         if (source < to) {
@@ -433,7 +438,7 @@ export class RowsRenderer {
           scratch[6] = patch.instances[at + 6];
           scratch[7] = patch.instances[at + 7];
         } else {
-          writeCollapsedInstance(scratch, 0, data.rowBase + row, coordBase);
+          writeCollapsedInstance(scratch, 0, data.rowBase + row, coordBase, turn);
         }
         this.writeTexel(chunk, 'instances', i, scratch);
       }
@@ -445,6 +450,7 @@ export class RowsRenderer {
       const old = data.rowStyle[row];
       if (old >= 0) data.palette.release(old);
       data.rowStyle[row] = patch.rowStyle[r];
+      data.turns[row] = patch.turns[r];
     }
     if (patch.dashed) chunk.dashed = true;
     if (patch.fillsWithoutOutline) chunk.fillsWithoutOutline = true;
@@ -1005,6 +1011,9 @@ function layoutOf(data: RowsChunkData): RowsChunkLayout {
     rowFirst: data.rowFirst,
     coordFirst: data.coordFirst,
     rowStyle: data.rowStyle,
+    turns: data.turns,
+    packedBounds: data.packedBounds,
+    partHalfWidth: data.partHalfWidth,
     palette: data.palette,
     lines: { ...data.lines },
     centers: centersOf(data),
