@@ -3,10 +3,12 @@
 
 /**
  * The tag of an instance of the rows: the kind, the row and the turn it holds are read back from
- * its bits, as the shaders take them out of it
+ * its bits, as the shaders take them out of it, and the shaders mask the kind they shift down (the
+ * turn is above it)
  */
 
 import { describe, expect, it } from 'vitest';
+import { EXTENT_PASS_VERTEX_SOURCE } from '../../motion-extents/extent-pass.js';
 import {
   ROWS_INSTANCE_FLOATS,
   ROWS_KIND,
@@ -17,6 +19,7 @@ import {
   writeCollapsedInstance,
   writeRowsInstance,
 } from './rows-format.js';
+import { buildRowsVertexSource } from './rows-shader.js';
 
 const KINDS = Object.values(ROWS_KIND) as RowsKind[];
 /** Rows whose lowest bit is set, up to the last one a tag holds, and the first row */
@@ -86,4 +89,20 @@ describe('the tag of an instance', () => {
       }
     }
   });
+});
+
+describe('the shaders that read the tag of an instance', () => {
+  for (const [name, source] of Object.entries({
+    'the rows, with the dashes': buildRowsVertexSource('', ''),
+    'the rows, without the dashes': buildRowsVertexSource('', '', false),
+    'the edge pass of the extents': EXTENT_PASS_VERTEX_SOURCE,
+  })) {
+    it(`mask the kind wherever they shift it down: ${name}`, () => {
+      const code = source.replace(/\/\/.*$/gm, '');
+      const shifted = code.match(/a_tag\s*>>\s*21u?\b/g) ?? [];
+      const masked = code.match(/\(\s*a_tag\s*>>\s*21u\s*\)\s*&\s*7u\b/g) ?? [];
+      expect(shifted.length).toBeGreaterThan(0);
+      expect(masked).toHaveLength(shifted.length);
+    });
+  }
 });

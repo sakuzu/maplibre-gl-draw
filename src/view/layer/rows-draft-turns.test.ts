@@ -145,7 +145,7 @@ describe('a row written into a chunk', () => {
     /** Writes the row 7, or the row of the number given */
     const write = (parts: ReadonlyArray<{ k: number; box: BBox | null }>, row = 7) =>
       rows.patchRows(chunk, row - 7, draftOf(row, [parts], palette).finish([0, 0], palette));
-    return { data, chunk, write };
+    return { data, chunk, write, rows, palette };
   }
 
   it('starts from what the rows were packed with', () => {
@@ -175,6 +175,21 @@ describe('a row written into a chunk', () => {
     expect([...chunk.data.turns]).toEqual([1, 2, -1]);
     expect([...bounds]).toEqual([10, -3, 190, 1]);
     expect(chunk.data.partHalfWidth).toBe(5);
+  });
+
+  it('gives the chunk the turn of each row when more than one is written at once', () => {
+    const { chunk, data, rows, palette } = chunkOfRows();
+    // The rows 7 (with one point fewer than its place holds) and 8
+    const patch = draftOf(
+      7,
+      [[{ k: 2, box: [700, 0, 704, 1] }], [{ k: -4, box: [-1_440, -8, -1_438, 0] }]],
+      palette,
+    ).finish([0, 0], palette);
+    expect(rows.patchRows(chunk, 0, patch)).toBe(true);
+    expect([...chunk.data.turns]).toEqual([2, -4, -1]);
+    expect(turnsOfInstances(data)).toEqual([2, 2, -4, -1]);
+    expect([...chunk.data.packedBounds]).toEqual([-1_440, -8, 704, 1]);
+    expect(chunk.data.partHalfWidth).toBe(2);
   });
 
   it('marks a row whose parts are on more than one turn', () => {
