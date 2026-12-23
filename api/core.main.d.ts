@@ -2847,19 +2847,18 @@ export interface VertexRef {
  *   not on the screen yet; zoomed in past the zooms that show the world (past zoom 4.9 at one
  *   device pixel per CSS pixel, 3.9 at two, 3.3 at three), those wider than 180 degrees of
  *   longitude or farther than that from the others (as features on both sides of the antimeridian
- *   are), and those of a layer drawn together with features that far from them, moved or not; and,
- *   while a rotation follows a scaling that is not written yet, dashed lines, circles, and the
- *   features on a terrain or a globe. The features a small sketch of an extension turns (one that
- *   names 64 features or fewer with 512 positions or fewer, or one added while the five places the
- *   engine keeps for the sketches of extensions are taken) are framed by the level box around their
- *   shapes as they are drawn, which does not lean, and so is the box of them all; so is a feature
- *   that another sketch draws in another shape (`update`, `placeVertices`) while a move turns it.
- *   Images and the features of custom types are no part of this: they are framed as told above.
- *   What is read of the boxes without drawing them (the hits of the handles, the box a drag starts
- *   from, {@link HighlightsCollection.getBox}) comes back from the GPU: while the features move, it
- *   is the newest box read back, which can be some frames behind the one drawn, and from the time a
- *   sketch is added until its first box comes back, it is the box from before the sketch. After
- *   that, under a move that only turns, it is not behind.
+ *   are); and, while a rotation follows a scaling that is not written yet, dashed lines, circles,
+ *   and the features on a terrain or a globe. The features a small sketch of an extension turns
+ *   (one that names 64 features or fewer with 512 positions or fewer, or one added while the five
+ *   places the engine keeps for the sketches of extensions are taken) are framed by the level box
+ *   around their shapes as they are drawn, which does not lean, and so is the box of them all; so
+ *   is a feature that another sketch draws in another shape (`update`, `placeVertices`) while a
+ *   move turns it. Images and the features of custom types are no part of this: they are framed as
+ *   told above. What is read of the boxes without drawing them (the hits of the handles, the box a
+ *   drag starts from, {@link HighlightsCollection.getBox}) comes back from the GPU: while the
+ *   features move, it is the newest box read back, which can be some frames behind the one drawn,
+ *   and from the time a sketch is added until its first box comes back, it is the box from before
+ *   the sketch. After that, under a move that only turns, it is not behind.
  *
  * The select mode shows its own drags so, under an ID that starts with {@link DRAW_PROPERTY_PREFIX}
  * (`maplibre-gl-draw:`): a drag of the selection adds a sketch that moves the features dragged, and
