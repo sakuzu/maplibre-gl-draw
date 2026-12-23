@@ -273,6 +273,8 @@ export function renderSegment(deps: FrameRenderDeps, f: FrameState, index: numbe
 
   // Per-layer rendering (only the segment of this slot), once per copy of the world in view
   if (f.useRows) deps.tableRetained?.setSurface(f.tableSurface);
+  const { projectionData, offsetUniforms, terrainState } = f.baseCopy;
+  const baseCamera = { projectionData, offsetUniforms, terrainState };
   for (const copy of f.copies) {
     applyCopy(deps, copy);
     renderLayers(
@@ -292,7 +294,7 @@ export function renderSegment(deps: FrameRenderDeps, f: FrameState, index: numbe
       { from: segment.from, to: segment.to, first, last },
       copy.view,
       f.useRows ? (deps.tableRetained ?? undefined) : undefined,
-      f.range && { range: f.range, shift: copy.lngShift },
+      f.range && { range: f.range, shift: copy.lngShift, baseCamera },
     );
   }
   applyCopy(deps, f.baseCopy);

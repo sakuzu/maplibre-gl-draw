@@ -19,6 +19,7 @@ import {
   type MotionUniformValues,
 } from '../row-motion.js';
 import type { RowsChunk } from './rows-renderer.js';
+import type { RowsPass } from './rows-turns.js';
 
 /** A texture of a chunk written to the GPU */
 type RowsChunkTexture = NonNullable<RowsChunk['coords']>;
@@ -65,6 +66,9 @@ export interface RowsUniformLocations {
   readonly motionOffsets: WebGLUniformLocation | null;
   readonly motionFrom: WebGLUniformLocation | null;
   readonly motionTo: WebGLUniformLocation | null;
+  readonly originShifts: WebGLUniformLocation | null;
+  readonly turnPass: WebGLUniformLocation | null;
+  readonly turnSide: WebGLUniformLocation | null;
 }
 
 /**
@@ -126,6 +130,7 @@ export const NO_ROWS_MOTION: RowsMotion = Object.freeze({
  * Writes the uniforms of a draw into a variant of the program (those of the frame once per frame,
  * the others when changed, from the values the variant last had)
  *
+ * @param origin The origin the draw takes the chunk from (the one it is packed from when omitted)
  * @internal
  */
 export function writeRowsUniforms(
@@ -138,6 +143,7 @@ export function writeRowsUniforms(
   stations: number,
   pointsOnly: boolean,
   motion: RowsMotion = NO_ROWS_MOTION,
+  origin: readonly [number, number] = chunk.data.origin,
 ): void {
   const locations = program.locations;
   const memo = program.memo;
@@ -218,7 +224,29 @@ export function writeRowsUniforms(
       memo[key] = value;
     }
   }
-  writeRowsMotion(gl, program, chunk.data.origin, motion, stale);
+  writeRowsMotion(gl, program, origin, motion, stale);
+}
+
+/**
+ * Writes where a draw puts the turns of the parts and the side of the antimeridian it keeps, for
+ * every draw: nothing of the pass drawn before is left (without a pass the turns are not taken
+ * back, and nothing is dropped)
+ *
+ * @param originShifts The shift of the origin of each turn (`writeOriginShifts`)
+ * @internal
+ */
+export function writeRowsTurns(
+  gl: WebGL2RenderingContext,
+  locations: RowsUniformLocations,
+  originShifts: Float32Array,
+  pass: RowsPass | undefined,
+): void {
+  if (locations.originShifts) gl.uniform4fv(locations.originShifts, originShifts);
+  if (locations.turnPass) {
+    const back = pass?.mode === 'once' ? 1 : 0;
+    gl.uniform4f(locations.turnPass, pass?.b ?? 0, pass?.kMinusB ?? 0, back, 0);
+  }
+  if (locations.turnSide) gl.uniform1f(locations.turnSide, pass?.side ?? 0);
 }
 
 /**
@@ -322,5 +350,8 @@ export function locationsOf(
     motionOffsets: at('u_motion_offsets'),
     motionFrom: at('u_motion_from'),
     motionTo: at('u_motion_to'),
+    originShifts: at('u_origin_shifts'),
+    turnPass: at('u_turn_pass'),
+    turnSide: at('u_turn_side'),
   };
 }

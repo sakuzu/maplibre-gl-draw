@@ -3,9 +3,9 @@
 
 /**
  * The projection of the rows moved by a set of motion (`ROW_MOTION_PROJECT_GLSL`) is a copy of the
- * projection the other drawings use, with the shift of the origin multiplied by
- * `g_origin_shift_on`: an unmoved row projects as the others only while the copy matches its
- * original. Each copied function, with that multiplication taken out and the names of the copy
+ * projection the other drawings use, with the shift of the origin of the turn of the instance
+ * (`g_origin_shift`) in place of `u_origin_shift`, multiplied by `g_origin_shift_on`: an unmoved row
+ * projects as the others only while the copy matches its original. Each copied function, with that multiplication taken out and the names of the copy
  * given back, is the original, but for comments and spaces
  */
 
@@ -58,6 +58,7 @@ describe('the projection of the rows moved by a set of motion', () => {
       original(OFFSET_MODE_GLSL, 'project_position_to_clipspace_from_offset', {
         project_position_to_clipspace_from_offset: 'rowMotionProject',
         lngLatOffset: 'offset',
+        u_origin_shift: 'g_origin_shift',
       }),
     );
   });
@@ -67,7 +68,16 @@ describe('the projection of the rows moved by a set of motion', () => {
       original(OFFSET_MODE_GLSL, 'shade_mercator_offset', {
         shade_mercator_offset: 'rowMotionShade',
         lngLatOffset: 'offset',
+        u_origin_shift: 'g_origin_shift',
       }),
+    );
+  });
+
+  it('gives an offset the shift of the turn 0 makes the one of its turn, or of a moved row', () => {
+    expect(normalized(functionOf(ROW_MOTION_PROJECT_GLSL, 'rowMotionFromOrigin'))).toBe(
+      'vec2 rowMotionFromOrigin(vec2 offset) { return offset + ' +
+        '(g_origin_shift - u_origin_shift) * g_origin_shift_on - ' +
+        'u_origin_shift * (1.0 - g_origin_shift_on); }',
     );
   });
 

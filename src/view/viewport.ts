@@ -16,6 +16,7 @@ import { LngLatBounds as LngLatBoundsClass } from 'maplibre-gl';
 import type { DrawnRows, RowGroup } from '../store/built-in/drawn-rows.js';
 import type { SpatialIndex } from '../store/spatial/spatial-index.js';
 import type { BoundingBox, Feature } from '../store/types.js';
+import type { RowsBaseCamera } from './renderers/rows/rows-turns.js';
 
 /**
  * The factor by which the render loop widens the viewport for rendering and culling: 2.
@@ -187,6 +188,8 @@ export interface ViewPassFields {
   readonly range?: ViewRange;
   /** How far the stored longitudes are moved on the copy the pass draws (`lngShift`) */
   readonly shift?: number;
+  /** The camera of the stored copy, which the rows are projected from on every copy */
+  readonly baseCamera?: RowsBaseCamera;
 }
 
 /** The part of the view one copy of the world draws */

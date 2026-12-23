@@ -70,8 +70,8 @@ import type { TableLayerRenderer } from './table-retained.js';
  *   copy, each with its own range
  * @param tableLayers The drawing of the layers from their rows: when given, the layers are drawn
  *   from their rows (immediate mode when omitted)
- * @param pass What the frame shows and the shift of the copy drawn, handed to the drawing of the
- *   rows and of the datasets
+ * @param pass What the frame shows, the shift of the copy drawn and the camera of the stored copy,
+ *   handed to the drawing of the rows; the datasets are given what the frame shows
  */
 export function renderLayers(
   r: Renderers,

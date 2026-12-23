@@ -56,6 +56,7 @@ import {
 } from '../../shaders/helpers.js';
 import { ProjectionUniformManager } from '../../shaders/projection.js';
 import { TerrainContext } from '../../terrain/context.js';
+import { setTerrainRenderState } from '../../terrain/state.js';
 import { NEUTRAL_DRAW_FACTORS, type RetainedDrawFactors } from '../draw-factors.js';
 import { MAX_LINE_STATIONS, resolveLineStations } from '../line/line-geometry.js';
 import { type RowStateTexture, RowStateUniforms } from '../row-state.js';
@@ -77,6 +78,7 @@ import {
 } from './rows-format.js';
 import { TerrainOcclusionUniforms } from './rows-occlusion.js';
 import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
+import { ORIGIN_SHIFT_FLOATS, type RowsPass, writeOriginShifts } from './rows-turns.js';
 import {
   emptyMemo,
   locationsOf,
@@ -87,6 +89,7 @@ import {
   UNIT_COORDS,
   UNIT_ROW_STYLES,
   UNIT_STYLES,
+  writeRowsTurns,
   writeRowsUniforms,
 } from './rows-uniforms.js';
 import { TexelWrites, widthShift } from './rows-writes.js';
@@ -216,6 +219,8 @@ export class RowsRenderer {
   /** The palettes of the chunks alive */
   private readonly palettes = new Set<RowsPalette>();
   private readonly originShift: [number, number] = [0, 0];
+  /** The shift of the origin of each turn, for the chunk drawn */
+  private readonly originShifts = new Float32Array(ORIGIN_SHIFT_FLOATS);
   /** One instance (or texel) being written */
   private readonly scratch = new Float32Array(ROWS_INSTANCE_FLOATS);
   /** The bytes written to the GPU by the uploads so far (buffers and textures) */
@@ -617,6 +622,10 @@ export class RowsRenderer {
    *   frame the drape paints, which paints the rest of it)
    * @param motion The motions of the sets of motion the drawing reads for it (none when omitted:
    *   every row is drawn where it is)
+   * @param pass Where the draw puts the turns of its parts, and the part of the view it keeps: the
+   *   chunk is projected from the base camera of the pass then, on the terrain of that camera, and
+   *   not from the camera of the copy of the world being drawn (when omitted, from that one, where
+   *   it is packed)
    * The chunk is drawn with the variant of the program that cuts the dashes when it is marked
    * dashed, with the one without them otherwise
    *
@@ -633,6 +642,7 @@ export class RowsRenderer {
     ghosts = false,
     pointsOnly = false,
     motion: RowsMotion = NO_ROWS_MOTION,
+    pass?: RowsPass,
   ): boolean {
     const program = chunk.dashed ? this.dashedProgram : this.program;
     if (!chunk.uploaded || !program) return false;
@@ -649,20 +659,26 @@ export class RowsRenderer {
       this.programSwitches++;
       this.lastUsed = program;
     }
-    const camera = this.offsetUniforms;
+    // The terrain is that of the camera projected from while the uniforms are written
+    const copyTerrain = this.terrain.renderState;
+    if (pass) setTerrainRenderState(this.terrain, pass.baseCamera.terrainState);
+    const projection = pass?.baseCamera.projectionData ?? projectionData;
+    const camera = this.offsetUniforms && (pass?.baseCamera.offsetUniforms ?? this.offsetUniforms);
+    const origin = pass?.origin ?? data.origin;
+    const mode = pass?.mode ?? 'copies';
     let center: OffsetUniforms;
     if (camera) {
       center = camera;
-      this.originShift[0] = data.origin[0] - camera.centerLngLat[0];
-      this.originShift[1] = data.origin[1] - camera.centerLngLat[1];
-      program.projection.setUniforms(projectionData, zoom, camera, this.originShift);
+      this.originShift[0] = origin[0] - camera.centerLngLat[0];
+      this.originShift[1] = origin[1] - camera.centerLngLat[1];
+      program.projection.setUniforms(projection, zoom, camera, this.originShift);
+      writeOriginShifts(this.originShifts, origin, camera.centerLngLat, mode);
     } else {
-      center = calculateOffsetUniforms(
-        data.origin,
-        projectionData.mainMatrix as unknown as Float32Array,
-      );
-      program.projection.setUniforms(projectionData, zoom, center);
+      center = calculateOffsetUniforms(origin, projection.mainMatrix as unknown as Float32Array);
+      program.projection.setUniforms(projection, zoom, center);
+      writeOriginShifts(this.originShifts, origin, origin, mode);
     }
+    writeRowsTurns(gl, program.locations, this.originShifts, pass);
     const stations = this.stationsOf(chunk);
     writeRowsUniforms(
       gl,
@@ -674,6 +690,7 @@ export class RowsRenderer {
       stations,
       pointsOnly,
       motion,
+      pass?.origin,
     );
     program.ghosts.write(ghosts && data.lines.surface, this.terrain, center);
     program.rowState.bind(rowState);
@@ -693,6 +710,7 @@ export class RowsRenderer {
     this.draws++;
     if (program === this.dashedProgram) this.dashedDraws++;
     gl.bindVertexArray(null);
+    if (pass) setTerrainRenderState(this.terrain, copyTerrain);
     return true;
   }
 

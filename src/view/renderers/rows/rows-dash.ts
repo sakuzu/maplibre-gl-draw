@@ -26,15 +26,15 @@ function glslFloat(value: number): string {
 export const FAR = 1e6;
 
 /**
- * The GLSL of the functions of the dashes of the vertex stage, after the projection and
- * `g_origin_shift_on` (`row-motion.ts`)
+ * The GLSL of the functions of the dashes of the vertex stage, after the projection,
+ * `g_origin_shift_on` (`row-motion.ts`) and `g_origin_shift` (`rows-turns.ts`)
  *
  * @internal
  */
 export const ROWS_DASH_VERTEX_GLSL = `#ifdef ROWS_DASHED
 // The length of a segment as the lines dashed on the CPU measure it, in CSS px at zoom 0
 float dashLength0(vec2 a, vec2 b) {
-    vec2 base = u_origin_shift * g_origin_shift_on + u_center_lnglat;
+    vec2 base = g_origin_shift * g_origin_shift_on + u_center_lnglat;
     float latitude = (a.y + b.y) * 0.5 + base.y;
     float cosLatitude = max(cos(latitude * PI / 180.0), 1e-6);
     float perDegree = ${glslFloat(DEFAULT_TILE_SIZE)} / 360.0;

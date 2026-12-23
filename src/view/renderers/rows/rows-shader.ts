@@ -48,6 +48,9 @@
  * it times the factor of the lengths of its motion (`g_motion_length`): a rotation, a scaling of
  * other factors along the east and the north and a long move slide the pattern along the line.
  *
+ * An instance is projected with the shift of the origin of the turn its part is packed on, and the
+ * fragments on the side of the antimeridian another pass draws are dropped (`rows-turns.ts`).
+ *
  * The blending is the one of the layer, so the branches differ only in what they emit. The
  * shaders never read `gl_InstanceID`: a range of rows is drawn by pointing the instance
  * attributes at its first instance, so the place of an instance in a draw means nothing.
@@ -80,6 +83,7 @@ import {
   ROWS_STYLE_WIDTH,
 } from './rows-format.js';
 import { TERRAIN_OCCLUSION_GLSL } from './rows-occlusion.js';
+import { ROWS_TURNS_FRAGMENT_GLSL, ROWS_TURNS_VERTEX_GLSL } from './rows-turns.js';
 import { texelPlaceGlsl, widthShift } from './rows-writes.js';
 
 /** A float literal of GLSL */
@@ -111,7 +115,7 @@ export function buildRowsVertexSource(prelude: string, define: string, withDashe
   return `#version 300 es
 ${dashedDefine(withDashes)}${prelude}
 ${define}
-${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${TERRAIN_SHADE_VERTEX_GLSL}${ROW_STATE_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${TERRAIN_OCCLUSION_GLSL}${ROW_MOTION_PROJECT_GLSL}
+${getProjectionTransitionUniform(prelude)}${OFFSET_MODE_GLSL}${TERRAIN_SHADE_VERTEX_GLSL}${ROW_STATE_GLSL}${ROW_STATE_MOTION_GLSL}${ROW_MOTION_GLSL}${TERRAIN_OCCLUSION_GLSL}${ROWS_TURNS_VERTEX_GLSL}${ROW_MOTION_PROJECT_GLSL}
 
 // The vertex of the strip: a corner (0 to 3) for every kind, and for a segment the side (its
 // lowest bit) and the station along it (the rest)
@@ -162,6 +166,9 @@ uniform float u_surfaces_flat;
 // 1 when only the points of the rows are drawn (the drape paints the rest of the chunk)
 uniform float u_points_only;
 
+// The two passes of a frame across the antimeridian draw the same vertices at the same places
+invariant gl_Position;
+
 flat out int v_kind;
 // The color (the fill of a point)
 flat out vec4 v_color;
@@ -195,8 +202,9 @@ flat out vec3 v_dash_miter1;
 #endif
 // A point: the offset in device pixels. A segment: the signed distance from its center line, the
 // position along it, and for a dashed one its position on the line (CSS px). An edge of an
-// outline: the signed distance
-out vec4 v_geom;
+// outline: the signed distance. w: its longitude from the antimeridian in view (of its position
+// before it is widened on the screen)
+invariant out vec4 v_geom;
 
 int g_corner = 0;
 // The vertex of the strip (for a segment, its side and its station)
@@ -216,7 +224,7 @@ vec2 stationMercatorToLngLat(vec2 mercator) {
 // the straight line of the Mercator plane on the globe (the path maplibre draws an edge along)
 vec2 stationOffset(vec2 a, vec2 b, float t) {
     if (u_station_mercator < 0.5) return mix(a, b, t);
-    vec2 base = u_origin_shift * g_origin_shift_on + u_center_lnglat;
+    vec2 base = g_origin_shift * g_origin_shift_on + u_center_lnglat;
     vec2 la = a + base;
     vec2 lb = b + base;
     la.y = clamp(la.y, -STATION_MAX_LAT, STATION_MAX_LAT);
@@ -231,7 +239,9 @@ vec2 rowsTexel(float index) {
     return texelFetch(u_coords, ${texelPlaceGlsl('i', 'u_coord_mask', 'u_coord_shift')}, 0).xy;
 }
 
-vec2 rowsCoord(float index) { return rowMotionOffset(g_motion_state, rowsTexel(index)); }
+vec2 rowsCoord(float index) {
+    return rowsTurnedBack(rowMotionOffset(g_motion_state, rowsTexel(index)));
+}
 
 vec4 rowsStyle(int style, int texel) {
     int i = style * ${ROWS_STYLE_TEXELS} + texel;
@@ -293,6 +303,7 @@ void drawPoint(int style) {
     }
     v_params = vec4(radius, outer, ink, size.z);
     v_geom = vec4(offsetPx, 0.0, 0.0);
+    v_geom.w = rowsFromLine(offset.x);
 }
 
 // The miter at an end of a segment where the line goes on: its normal and the factor of its
@@ -420,6 +431,7 @@ void drawSegment(int kind, int style, float createdZoom, bool hasCreatedZoom) {
     v_color = color * ink;
     v_params = vec4(halfWidth, screenSegmentLength, 0.0, 0.0);
     v_geom = vec4(side * expandedHalfWidth, linePos, 0.0, 0.0);
+    v_geom.w = rowsFromLine(currentOffset.x);
 
 #ifdef ROWS_DASHED
     int pattern = int(widths.w + 0.5);
@@ -512,11 +524,13 @@ void drawOutline(int style, float createdZoom, bool hasCreatedZoom) {
     v_color = vec4(color.rgb, color.a * ink);
     v_params = vec4(halfWidth, 0.0, 0.0, 0.0);
     v_geom = vec4(side * expandedHalfWidth, 0.0, 0.0, 0.0);
+    v_geom.w = rowsFromLine(pos.x);
 }
 
 void drawFill(int style) {
     float index = g_corner == 0 ? a_head.x : (g_corner == 1 ? a_head.y : (g_corner == 2 ? a_head.z : a_tail.x));
     vec2 pos = rowsCoord(index);
+    v_geom.w = rowsFromLine(pos.x);
     rowMotionEmitShade(pos);
     gl_Position = rowsProject(pos);
     v_color = rowsStyle(style, 0);
@@ -525,6 +539,7 @@ void drawFill(int style) {
 void main() {
     int kind = int((a_tag >> ${ROWS_KIND_SHIFT}u) & ${ROWS_KIND_MASK}u);
     int row = int(a_tag & ${ROWS_ROW_MASK}u);
+    rowsTurn(a_tag);
     g_vertex = int(a_corner + 0.5);
     // A kind drawn as a quad repeats its last corner past the fourth vertex (no area)
     g_corner = min(g_vertex, 3);
@@ -646,6 +661,7 @@ vec3 dashPlace() {
     return vec3(first + g * whole, perPx > 0.0 ? perPx : v_dash.z, d);
 }
 #endif
+${ROWS_TURNS_FRAGMENT_GLSL}
 ${POINT_SDF_GLSL}
 ${TERRAIN_SHADE_FRAGMENT_GLSL}
 
@@ -882,6 +898,7 @@ vec4 shadeFill() {
 }
 
 void main() {
+    if (rowsOtherSide(v_geom.w)) discard;
     if (v_kind == ${ROWS_KIND.point}) {
         fragColor = shadePoint();
     } else if (v_kind == ${ROWS_KIND.segment} || v_kind == ${ROWS_KIND.dashedOutline}) {
