@@ -224,6 +224,31 @@ describe('where the new origin lies', () => {
     expect(rangeRebasedOrigin([10, 0], packedIn(369, 371, 1), [9, -5, 11, 5], view, 18)).toBeNull();
   });
 
+  it('is not proposed when it does not halve the error (the part is large on screen)', () => {
+    // The part seen is 0 to 40: its center is 20 degrees from its ends
+    const bounds: BBox = [0, -5, 40, 5];
+    const view = showing(-10, 50, 20);
+    const seen = { minX: 0, minY: -1, maxX: 40, maxY: 1 };
+    for (const packed of [packedIn(0, 40, 20), null]) {
+      // The farther end is 26 degrees from the origin 14, and 70 degrees from the origin -30
+      expect(retainedOriginErrorPx([14, 0], seen, 18)).toBeGreaterThan(
+        RETAINED_ORIGIN_TOLERANCE_PX,
+      );
+      expect(rangeRebasedOrigin([14, 0], packed, bounds, view, 18)).toBeNull();
+      expect(rangeRebasedOrigin([-30, 0], packed, bounds, view, 18)).toEqual([20, 0]);
+    }
+  });
+
+  it('is the center of the part in the box of the frame when the frame is drawn once', () => {
+    // On the globe the box is wider than the view
+    const box = { minX: 0, minY: -3, maxX: 30, maxY: 3 };
+    const globe = frameRangeOf({ west: 5, east: 15, south: -1, north: 2 }, 10, 1, box);
+    const bounds: BBox = [-20, -5, 40, 5];
+    for (const packed of [packedIn(-20, 40, 0), null]) {
+      expect(rangeRebasedOrigin([-100, 0], packed, bounds, globe, 18)).toEqual([15, 0]);
+    }
+  });
+
   it('is not proposed when no part of the chunk is in view', () => {
     const bounds: BBox = [10, -5, 20, 5];
     const packed = packedIn(10, 20, 0);
@@ -254,6 +279,13 @@ describe('the seam of a chunk in view', () => {
       rangeRebasedOrigin([179, 0], packedIn(-1, 359, 1), [-191, -5, 191, 5], WIDE, 5),
     );
     expect(origin[0]).toBeCloseTo(14.5, 9);
+  });
+
+  it('is not moved to the center of an extent that would be seen on two turns as well', () => {
+    // An extent 360 degrees wide, whose ends (170 and -190) both lie in the view of one copy
+    const bounds: BBox = [-190, -5, 170, 5];
+    const view = showing(160, 175);
+    expect(rangeRebasedOrigin([100, 0], packedIn(-190, 170, 180), bounds, view, 7)).toBeNull();
   });
 
   it('measures the center of the extent on the part seen after the chunk is built about it', () => {

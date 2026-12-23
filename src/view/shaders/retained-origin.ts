@@ -211,8 +211,10 @@ function drawnOnTwoTurns(box: ArrayLike<number>, shares: readonly CopyShare[]): 
  *   extent of the chunk, with which every part keeps its stored longitudes (when the error allows
  *   it), or else the center of the part in view. When neither does, the origin is kept.
  *
- * The new origin is on the turn nearest to the center of the extent, so it stays near the stored
- * longitudes of the rows wherever the camera is.
+ * The new origin stays near the stored longitudes of the rows wherever the camera is. For a chunk
+ * whose parts are packed on turns it is on the turn nearest to the center of the extent. For one
+ * packed at its stored longitudes it is where the part in view is stored, as the turn nearest to the
+ * center can be another one when the extent is wider than the world.
  *
  * @param origin The origin the chunk was built with
  * @param packed Where the rows are packed (null when the chunk packs every row at its stored
