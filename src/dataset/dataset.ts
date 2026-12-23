@@ -122,6 +122,8 @@ export class DatasetImpl implements Dataset {
   private frameZoom: number | null = null;
   /** Whether this dataset was drawn in the most recent frame */
   private drawnInFrame = false;
+  /** Whether a pass of the most recent frame (one for each copy of the world) left a chunk unbuilt */
+  private leftInFrame = false;
   /**
    * Revision number of the style
    *
@@ -540,10 +542,8 @@ export class DatasetImpl implements Dataset {
   }
 
   /**
-   * Whether the most recent draw left a chunk unbuilt
-   *
-   * It turns false at the first frame that leaves nothing unbuilt (a measurement reads it to know
-   * when everything in view is drawn).
+   * Whether the most recent draw left a chunk unbuilt, on the copy of the world it drew
+   * (`hasPendingWork` tells it of the whole frame)
    */
   get hasPendingBuild(): boolean {
     return this.chunks.hasPendingBuild;
@@ -557,7 +557,9 @@ export class DatasetImpl implements Dataset {
    */
   get hasPendingWork(): boolean {
     if (!this.isVisible) return false;
-    return this.loader?.busy === true || (this.drawnInFrame && this.chunks.hasPendingBuild);
+    if (this.loader?.busy === true) return true;
+    // The chunks are read too: contents replaced since the frame are not built
+    return this.drawnInFrame && (this.leftInFrame || this.chunks.hasPendingBuild);
   }
 
   /**
@@ -572,6 +574,7 @@ export class DatasetImpl implements Dataset {
   beginFrame(zoom: number): void {
     this.frameZoom = zoom;
     this.drawnInFrame = false;
+    this.leftInFrame = false;
     if (this.isVisible && !this.removed) this.syncThinning('frame');
   }
 
@@ -625,6 +628,7 @@ export class DatasetImpl implements Dataset {
         range,
         factors,
       });
+      if (this.chunks.hasPendingBuild) this.leftInFrame = true;
     } else {
       this.drawImmediate(target, projectionData, zoom, bounds, factors);
     }
