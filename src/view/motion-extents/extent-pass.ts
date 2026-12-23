@@ -215,7 +215,8 @@ void main() {
     }
     vec2 d = rowMotionOffset(g_motion_state, rowsTexel(coord)) + u_extent_origin * g_origin_shift_on;
     // From the turn the part is packed on to its stored longitudes (a part near A is packed on the
-    // turn the origin was moved back by: nothing is taken from it)
+    // turn the origin was moved back by, and nothing is taken from it, unless the origin is about
+    // half a turn from A)
     int turn = int((a_tag >> ${ROWS_TURN_SHIFT}u) & ${ROWS_TURN_MASK}u);
     if (turn > ${ROWS_TURN_MASK >> 1}) turn -= ${ROWS_TURN_MASK + 1};
     d.x -= 360.0 * (float(turn) - u_extent_turn);

@@ -220,9 +220,10 @@ export class TableWrittenRows {
   }
 
   /**
-   * Whether the chunk of a row is out of the view of a frame, moved by the sets of its rows too: the batches it
-   * kept are dropped then (it is built again when it comes into view, with the row as written). A
-   * group that draws its cut before keeps it (the cut is dropped once the new one is built in view)
+   * Whether the chunk of a row is out of the view of a frame, moved by the sets of its rows too: the
+   * batches it kept are dropped then (it is built again when it comes into view, with the row as
+   * written). A group that draws its cut before keeps it (the cut is dropped once the new one is
+   * built in view)
    */
   private dropOutOfView(
     groupCache: GroupCache,
