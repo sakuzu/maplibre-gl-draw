@@ -8,20 +8,23 @@
  *   from the base camera to the origin of the pass where the chunk is drawn as it is packed, and
  *   the turn of the part taken back on a frame drawn once; with no camera, the origin of the pass
  *   is the center
- * - A pass is drawn from its base camera: its matrix, its center, and its terrain while the uniforms
- *   are written (the one of the copy is back after the draw); the motions are taken from the origin
- *   of the pass
+ * - A pass is drawn from its base camera: its matrix, its center, and its terrain while the
+ *   uniforms are written (the one of the copy is back after the draw); the motions are taken from
+ *   the origin of the pass
  * - The precision alone of a row on another turn that a set of motion moves on a frame drawn once:
- *   the steps of the shader, written again here and each rounded to float32, stay within a tenth of a
- *   pixel of where the built-in computation writes it. That the shader takes these steps is shown by
- *   what it draws (`rows-turns-drawn.test.ts`)
+ *   the steps of the shader, written again here and each rounded to float32, stay within a tenth of
+ *   a pixel of where the built-in computation writes it. That the shader takes these steps is shown
+ *   by what it draws (`rows-turns-drawn.test.ts`)
  * - A draw without a pass leaves nothing of the pass drawn before it
- * - Each of the four drawings of the vertex shader gives the longitude its fragments are kept by
+ * - Each of the four drawings of the vertex shader gives the longitude its fragments are kept by,
+ *   and the fragment shader drops those of the other side before anything else
  * - What no drawing shows is read in the text of the source: the outputs that are invariant (the
- *   software GL of the tests computes both passes alike without it), and that no function of the rows
- *   reads the shift of the turn 0 for the one of the turn of the instance (the length of a dash reads
- *   its latitude alone, and the longitude of a station takes away what it added, so another turn
- *   gives the same but for its rounding)
+ *   software GL of the tests computes both passes alike without it), and that no function of the
+ *   rows takes the shift of the turn 0 for the one of the turn of the instance, neither by itself
+ *   (the length of a dash reads its latitude alone, and the longitude of a station takes away what
+ *   it added, so another turn gives the same but for its rounding) nor through the shared GLSL (the
+ *   terrain is off where the rows are drawn)
+ * - The text is read of both programs, the one with dashes and the one without them
  */
 
 import type { ProjectionData } from 'maplibre-gl';
@@ -40,7 +43,7 @@ import { MotionUniformValues, motionFrameOf, moveOffsetFloat32 } from '../row-mo
 import type { RowStateTexture } from '../row-state.js';
 import { ROWS_KIND, ROWS_STYLE_FLOATS, RowsPalette } from './rows-format.js';
 import { RowsRenderer } from './rows-renderer.js';
-import { buildRowsVertexSource } from './rows-shader.js';
+import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
 import { ROWS_TURNS_VERTEX_GLSL, type RowsPass } from './rows-turns.js';
 import { NO_ROWS_MOTION, type RowsMotion } from './rows-uniforms.js';
 
@@ -331,8 +334,20 @@ describe('the precision of a row on another turn moved on a frame drawn once', (
   }
 });
 
-describe('the vertex shader of the rows', () => {
-  const source = buildRowsVertexSource('', '').replace(/\/\/.*$/gm, '');
+/** The text a program compiles: no comments, and what only the one with dashes holds left out */
+function compiled(text: string, withDashes: boolean): string {
+  const code = text.replace(/\/\/.*$/gm, '');
+  return withDashes ? code : code.replace(/^#ifdef ROWS_DASHED\n[^#]*^#endif\n/gm, '');
+}
+
+describe.each([
+  ['with dashes', true],
+  ['without dashes', false],
+])('the shaders of the rows %s', (_name, withDashes) => {
+  const whole = buildRowsVertexSource('', '', withDashes);
+  const source = compiled(whole, withDashes);
+  /** What follows the GLSL of the turns: the projection of the rows, and the rows themselves */
+  const afterTurns = compiled(whole.split(ROWS_TURNS_VERTEX_GLSL)[1], withDashes);
 
   /** The body of a function of the source */
   function bodyOf(name: string): string {
@@ -356,6 +371,11 @@ describe('the vertex shader of the rows', () => {
     expect(body.indexOf(given)).toBeGreaterThan(body.indexOf(after));
   });
 
+  it('holds what cuts the dashes only with dashes', () => {
+    expect(source.includes('#ifdef ROWS_DASHED')).toBe(withDashes);
+    expect(source.includes('v_dash_range')).toBe(withDashes);
+  });
+
   it('gives it nowhere else', () => {
     expect(source.split('v_geom.w =')).toHaveLength(5);
   });
@@ -366,13 +386,30 @@ describe('the vertex shader of the rows', () => {
   });
 
   it('reads the shift of the turn 0 only where the shared GLSL adds it again', () => {
-    const whole = buildRowsVertexSource('', '');
-    const [, after] = whole.split(ROWS_TURNS_VERTEX_GLSL);
-    const readers = after
-      .replace(/\/\/.*$/gm, '')
+    const readers = afterTurns
       .split(/^}$/m)
       .filter((part) => /\bu_origin_shift\b/.test(part))
       .map((part) => /(\w+)\([^)]*\) \{/.exec(part)?.[1]);
     expect(readers).toEqual(['rowMotionFromOrigin']);
+  });
+
+  it('calls the shared GLSL that adds it for nothing but a hidden row and the occlusion', () => {
+    const calls = afterTurns.match(
+      /\b(project_position_to_clipspace_from_offset|shade_mercator_offset|emitShadeOffset|terrain_occlusion_opacity)\(.*$/gm,
+    );
+    expect(calls).toEqual([
+      'terrain_occlusion_opacity(offset, a_tail.w);',
+      'emitShadeOffset(vec2(0.0));',
+    ]);
+    // The occlusion is given the offset the shift of the turn 0 is added to again
+    expect(afterTurns).toMatch(
+      /vec2 offset = rowMotionFromOrigin\(offset\);\s*float ghost = terrain_occlusion_opacity\(/,
+    );
+  });
+
+  it('drops the fragments of the other side first', () => {
+    expect(compiled(buildRowsFragmentSource(withDashes), withDashes)).toMatch(
+      /^void main\(\) \{\s*if \(rowsOtherSide\(v_geom\.w\)\) discard;$/m,
+    );
   });
 });

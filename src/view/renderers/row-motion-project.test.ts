@@ -4,10 +4,10 @@
 /**
  * The projection of the rows moved by a set of motion (`ROW_MOTION_PROJECT_GLSL`) is a copy of the
  * projection the other drawings use, with the shift of the origin of the turn of the instance
- * (`g_origin_shift`) in place of `u_origin_shift`, multiplied by `g_origin_shift_on`: an unmoved row
- * projects as the others only while the copy matches its original. Each copied function, with that
- * multiplication taken out and the names of the copy given back, is the original, but for comments
- * and spaces
+ * (`g_origin_shift`) in place of `u_origin_shift`, multiplied by `g_origin_shift_on`: an unmoved
+ * row projects as the others only while the copy matches its original. Each copied function, with
+ * that multiplication taken out and the names of the copy given back, is the original, but for
+ * comments and spaces
  */
 
 import { describe, expect, it } from 'vitest';

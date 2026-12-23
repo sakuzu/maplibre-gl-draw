@@ -14,8 +14,9 @@
  * - On a frame drawn once, the rows packed on every turn a tag holds are drawn as on the turn 0,
  *   still and moved, solid, dashed and in stations
  *
- * Every chunk is drawn by the program with dashes, which holds all the other one does: the software
- * GL takes seconds to compile each.
+ * The chunks are drawn by the program with dashes, but for one scene of the two sides drawn by the
+ * one without them: the software GL takes seconds to compile each. `rows-turns.test.ts` reads the
+ * text of both.
  *
  * The projection of the page is a matrix over the Mercator plane, in place of the prelude of
  * maplibre (`rows-uniform-count.test.ts` links the program with those). The browser is the one
@@ -49,6 +50,8 @@ interface Shot {
   draws: Array<{ t: number; mode: 'copies' | 'once'; side: -1 | 0 | 1; shift: number } | null>;
   /** The operation the set of motion of every row has (none when omitted) */
   operation?: TransformOperation;
+  /** Whether the chunk is drawn by the program without dashes (it has no dashed row) */
+  plain?: boolean;
   /** Whether the segments are drawn in stations along the Mercator plane */
   stations?: boolean;
 }
@@ -174,7 +177,7 @@ vec4 projectTileWithElevation(vec2 p, float z) { return u_projection_matrix * ve
   w.shoot = (shot) => {
     const palette = new M.RowsPalette();
     const draft = new M.RowsDraft(shot.rows.length, 0, undefined, palette);
-    draft.dashed = true;
+    draft.dashed = !shot.plain;
     if (shot.stations) draft.lines.surface = true;
     shot.rows.forEach(({ kind, points, k }, row) => {
       const values = new Float32Array(16);
@@ -321,40 +324,32 @@ function pixelsApart(a: Buffer, b: Buffer, levels: number): number {
   return count;
 }
 
-/** Expects two pictures to hold something, in the same place but for a pixel */
-function expectSamePlace(a: Buffer, b: Buffer): void {
-  const [inkA, inkB] = [inkOf(a), inkOf(b)];
-  expect(inkA.count).toBeGreaterThan(500);
-  inkA.box.forEach((edge, i) => {
-    expect(Math.abs(edge - inkB.box[i]), JSON.stringify([inkA, inkB])).toBeLessThanOrEqual(1);
-  });
-  expect(Math.abs(inkA.count - inkB.count) / inkB.count).toBeLessThan(0.02);
-}
-
 beforeAll(async () => {
-  let script: string;
   try {
-    [browser, script] = await Promise.all([
-      chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] }),
-      bundle(),
-    ]);
+    browser = await chromium.launch({
+      args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+    });
   } catch (error) {
     throw new Error(
-      `The page could not be started. Install headless Chromium with ` +
+      `Headless Chromium could not be started. Install it with ` +
         `\`npx playwright-core install chromium-headless-shell\`.\n${String(error)}`,
     );
   }
+  const script = await bundle();
   page = await browser.newPage();
   await page.addScriptTag({ content: script });
   await page.evaluate(setUp, SIZE);
-  // The first draw compiles the program, which takes the software GL seconds
-  await shoot({
-    rows: [{ kind: 'point', points: [[0, 0]], k: 0 }],
-    origin: [0, 0],
-    center: [0, 0],
-    zoom: 2,
-    draws: [null],
-  });
+  // The first draw of each program compiles it, which takes the software GL seconds
+  for (const plain of [false, true]) {
+    await shoot({
+      rows: [{ kind: 'point', points: [[0, 0]], k: 0 }],
+      origin: [0, 0],
+      center: [0, 0],
+      zoom: 2,
+      draws: [null],
+      plain,
+    });
+  }
 }, browserTimeout(60_000));
 
 afterAll(async () => {
@@ -410,6 +405,7 @@ describe('the two passes across the antimeridian', () => {
     draws: Shot['draws'],
     moved: boolean,
     rows: typeof SEEN = SEEN,
+    plain = false,
   ): Promise<Buffer> =>
     shoot({
       rows: packed(rows),
@@ -418,6 +414,7 @@ describe('the two passes across the antimeridian', () => {
       zoom: ZOOM,
       draws,
       operation: moved ? operation : undefined,
+      plain,
     });
 
   for (const moved of [false, true]) {
@@ -449,7 +446,10 @@ describe('the two passes across the antimeridian', () => {
         zoom: ZOOM,
         draws: [null],
       });
-      expectSamePlace(await shotOf([WEST, EAST], moved), seen);
+      expect(inkOf(seen).count).toBeGreaterThan(5_000);
+      // (written there, the longitudes of moved rows round otherwise: a few pixels at their edges)
+      const drawn = await shotOf([WEST, EAST], moved);
+      expect(pixelsApart(drawn, seen, 2)).toBeLessThanOrEqual(20);
     });
 
     it(`part at the line: ${name}`, async () => {
@@ -463,6 +463,14 @@ describe('the two passes across the antimeridian', () => {
       expect(inkOf(east).count).toBeGreaterThan(1_000);
     });
   }
+
+  it('draw what one pass draws with the program without dashes too', async () => {
+    const rows = SEEN.filter(({ kind }) => kind !== 'dash');
+    const whole = await shotOf([WHOLE], false, rows, true);
+    expect(inkOf(whole).count).toBeGreaterThan(5_000);
+    expect(mostApart(whole, await shotOf([WEST, EAST], false, rows, true))).toBeLessThanOrEqual(1);
+    expect(mostApart(whole, await shotOf([WHOLE], false, rows))).toBe(0);
+  });
 
   it('draw a point on the line in the eastern one alone, whole', async () => {
     const point = SEEN.slice(-1);
