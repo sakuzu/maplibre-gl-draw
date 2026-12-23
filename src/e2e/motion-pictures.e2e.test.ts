@@ -46,6 +46,15 @@
  * longitude of each row is taken as the write takes it, nearest the one it had, not nearest that
  * plus how far the center of the camera is moved.
  *
+ * And the pictures of the whole world after the antimeridian: a layer of rows on both sides of it is
+ * opened on it at zoom 14, so that its chunk is built again about an origin just past 180 degrees and
+ * the rows at 175 degrees west are packed a turn from their longitudes, then seen whole at zoom 0.
+ * It draws the picture of the same document opened there, whose chunk is packed about
+ * another origin, still and moved by a set. And the frames of its rows moved, drawn around the
+ * extents the edge pass writes from that origin, hold the rows where the write puts them, on both
+ * sides, those packed on another turn than the origin is read on included: past half a turn from the
+ * center of the camera a position is written only on a view this far (`farPositionsHeld`).
+ *
  * With `DRAW_PICTURES_OUT` set to a folder, the pictures are written there
  * (`compare-pictures.ts`), as `motion/<operation>/<path>`.
  */
@@ -65,7 +74,17 @@ import { applyBuiltInTransform } from '../shared/math/enu-transform.js';
 import { browserTimeout } from '../test-utils.js';
 import { type Picture, unmatchedBetweenNeighbours, writePicture } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
+import {
+  type Box,
+  boxOf,
+  diamond,
+  edgesApart,
+  frameMask,
+  type Position,
+  pixelsApart,
+} from './motion-scenes.js';
 import { MAP_SETUPS } from './picture-scenes.js';
+import { type RowsDraw, rowsDraws, watchRowsDraws } from './rows-draws.js';
 
 /** The frames the page draws at most before a picture, waiting for the drawing to finish */
 const SETTLE_FRAMES = 300;
@@ -757,5 +776,295 @@ describe('the pictures of rows moved far from the center of the camera on the fl
     expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
     expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
     expect(unmatchedWithinOnePixel(current, done)).toBe(0);
+  });
+});
+
+/** The camera on the antimeridian the layer is opened from: just east of it */
+const ACROSS = { center: [-179.995, 0] as [number, number], zoom: 14 };
+
+/** The points of the layer out of the view: with them more than 1,024 features are selected */
+const ACROSS_PADS = 1_080;
+
+/**
+ * The color of the frames of the rows moved (green), and their width and margin (CSS pixels): of a
+ * width of 1, a line that lies half on each of two pixels is at the least color `frameMask` takes
+ */
+const FRAME = { width: 2, margin: 2, color: '#00c800' } as const;
+
+/**
+ * The document of a layer of rows on both sides of the antimeridian: lines held from 172 to 188
+ * degrees, areas and points at 175 degrees east (`e...`) and west (`w...`), and points at 179 degrees
+ * west. These put the middle of the layer, which its chunk is packed about when it is built first,
+ * within half a turn of the rows at 175 degrees west: they are packed on their longitudes then, and
+ * a turn on once the chunk is built about the antimeridian. And points out of the view of the
+ * whole world, to the south
+ */
+function acrossDocument(): DrawDocument {
+  const features: Feature[] = [];
+  const add = (id: string, geometry: Feature['geometry'], style: Feature['style']) =>
+    features.push({
+      id,
+      type: geometry.type,
+      geometry,
+      layerId: 'many',
+      groupId: undefined,
+      visible: true,
+      locked: false,
+      properties: { 'maplibre-gl-draw:createdZoom': WORLD.zoom },
+      style,
+    });
+  const area = { fillColor: '#3a86ff', fillOpacity: 0.6, strokeColor: '#1b1b3a', strokeWidth: 1 };
+  const point = { pointColor: '#fb5607', pointRadius: 3 };
+  for (let i = 0; i < 6; i++) {
+    const lat = -60 + i * 22;
+    for (const [side, lng] of [
+      ['e', 175],
+      ['w', -175],
+    ] as const) {
+      add(`${side}a${i}`, diamond([lng, lat], 3), area);
+      add(`${side}p${i}`, { type: 'Point', coordinates: [lng, lat + 8] }, point);
+    }
+    const line: Position[] = [
+      [172, lat + 13],
+      [180, lat + 16],
+      [188, lat + 13],
+    ];
+    add(
+      `l${i}`,
+      { type: 'LineString', coordinates: line },
+      { strokeColor: '#ff006e', strokeWidth: 2 },
+    );
+    add(`x${i}`, { type: 'Point', coordinates: [-179, lat + 8] }, point);
+  }
+  for (let i = 0; i < ACROSS_PADS; i++) {
+    const at: Position = [-20 + (i % 40), -84.9 + Math.floor(i / 40) * 0.01];
+    add(`q${i}`, { type: 'Point', coordinates: at }, { pointRadius: 2 });
+  }
+  return {
+    version: '3.0.0',
+    metadata: { title: 'both sides of the antimeridian' },
+    layerOrder: ['many'],
+    layers: [
+      {
+        id: 'many',
+        name: 'many',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        styleRule: undefined,
+        metadata: undefined,
+        items: features.map((f) => f.id),
+      },
+    ],
+    features,
+  };
+}
+
+/** The positions of a feature of the layer on both sides of the antimeridian */
+function positionsOf({ geometry }: Feature): number[][] {
+  if (geometry.type === 'Point') return [geometry.coordinates];
+  if (geometry.type === 'LineString') return geometry.coordinates;
+  return (geometry as GeoJSON.Polygon).coordinates.flat();
+}
+
+describe('the pictures of the whole world after the antimeridian', () => {
+  const document = acrossDocument();
+  /** The rows in view, by their IDs: the first rows of the layer */
+  const shapes = document.features.filter(({ id }) => !id.startsWith('q'));
+  const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [6, -2] };
+  const { move } = sketchesOf(operation);
+
+  /** Moves the camera, as in one step */
+  const jump = (camera: { center: [number, number]; zoom: number }) =>
+    page.evaluate((to) => (window as unknown as E2EWindow).map.jumpTo(to), camera);
+
+  /** Adds the sketch that moves the layer */
+  const add = () =>
+    page.evaluate((sketch) => {
+      (window as unknown as E2EWindow).draw.sketches.add(sketch as SketchInput);
+    }, move);
+
+  /** Selects the features of the layer (none), the frames of each in a color of their own */
+  const select = (ids: readonly string[]) =>
+    page.evaluate(
+      ({ ids, style: { width, margin, color } }) => {
+        const { draw } = window as unknown as E2EWindow;
+        draw.options.update({
+          selectionStyle: {
+            ...draw.options.get().selectionStyle,
+            boundingBox: { stroke: { width, color, opacity: 1, lineStyle: 'solid' }, margin },
+          },
+        });
+        draw.selection.set('feature', [...ids]);
+      },
+      { ids, style: FRAME },
+    );
+
+  /** The picture of the page, and the draws of the rows of its last frames */
+  const drawn = async (): Promise<{ picture: Picture; draws: RowsDraw[] }> => {
+    await capture();
+    await watchRowsDraws(page);
+    const picture = await capture();
+    return { picture, draws: await rowsDraws(page) };
+  };
+
+  /** The turn each row in view is packed on, by its ID */
+  const turnsOf = ({ turns }: RowsDraw): Map<string, number> =>
+    new Map(shapes.map(({ id }, i) => [id, turns[i] as number]));
+
+  /**
+   * Checks the draws of a picture: one chunk of every row, drawn once for the whole world, about an
+   * origin and with the turns of the areas and the points at 175 degrees given
+   */
+  function expectPacked(
+    draws: readonly RowsDraw[],
+    moved: boolean,
+    origin: readonly [number, number],
+    turns: { readonly e: number; readonly w: number },
+  ): void {
+    expect(draws.length).toBeGreaterThan(0);
+    for (const draw of draws) {
+      expect(draw).toMatchObject({ rows: document.features.length, mode: 'once', side: 0, moved });
+      expect(draw.origin).toBeGreaterThan(origin[0]);
+      expect(draw.origin).toBeLessThan(origin[1]);
+      for (const [id, turn] of turnsOf(draw)) {
+        const side = id[0];
+        if (side === 'e' || side === 'w') expect(turn, id).toBe(turns[side]);
+      }
+    }
+  }
+
+  /** Just past 180 degrees: an origin at 180 or west of it is read on the turn of the camera at 0 */
+  const PAST: [number, number] = [180, 180.02];
+
+  /**
+   * Opens the document on the antimeridian, with features selected, until its chunk is built about
+   * an origin there and drawn on both sides. The camera moved before that would leave the chunk
+   * about the middle of the layer, where it is packed first
+   */
+  async function open(ids: readonly string[] = []): Promise<void> {
+    await jump(ACROSS);
+    await take(document, []);
+    await select(ids);
+    const { draws } = await drawn();
+    expect(new Set(draws.map(({ side }) => side))).toEqual(new Set([-1, 1]));
+    for (const { mode, origin } of draws) {
+      expect(mode).toBe('copies');
+      expect(origin).toBeGreaterThan(PAST[0]);
+      expect(origin).toBeLessThan(PAST[1]);
+    }
+  }
+
+  beforeAll(async () => {
+    // The instance of the page is made again with the engine kept, to read the extents from
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        draw: { destroy(): void };
+        map: unknown;
+        e2e: {
+          internals: {
+            createDrawWithEngine: (map: unknown) => {
+              draw: { destroy(): void };
+              readMotionExtents: unknown;
+            };
+          };
+        };
+        readMotionExtents: unknown;
+      };
+      w.draw.destroy();
+      const made = w.e2e.internals.createDrawWithEngine(w.map);
+      w.draw = made.draw;
+      w.readMotionExtents = made.readMotionExtents;
+    });
+  });
+
+  it('are those of the document opened on the whole world, still and moved by a set', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    await jump(WORLD);
+    await take(document, []);
+    const world = await drawn();
+    await add();
+    const worldMoved = await drawn();
+
+    await open();
+    await jump(WORLD);
+    const out = await drawn();
+    await add();
+    const outMoved = await drawn();
+    if (OUT) {
+      await writePicture(OUT, 'motion/across-out/still', out.picture);
+      await writePicture(OUT, 'motion/across-out/moved', outMoved.picture);
+      await writePicture(OUT, 'motion/across-world/still', world.picture);
+      await writePicture(OUT, 'motion/across-world/moved', worldMoved.picture);
+    }
+    // Opened on the whole world, the rows at 175 degrees are packed on their longitudes, about the
+    // middle of the layer. Opened on the antimeridian, those west of it are packed a turn on
+    expectPacked(world.draws, false, [0, 10], { e: 0, w: 0 });
+    expectPacked(worldMoved.draws, true, [0, 10], { e: 0, w: 0 });
+    expectPacked(out.draws, false, PAST, { e: 0, w: 1 });
+    expectPacked(outMoved.draws, true, PAST, { e: 0, w: 1 });
+    // The comparison tells the move apart
+    expect(unmatchedBetweenNeighbours(world.picture, worldMoved.picture)).toBeGreaterThan(1_000);
+    expect(unmatchedBetweenNeighbours(out.picture, world.picture)).toBe(0);
+    expect(unmatchedBetweenNeighbours(outMoved.picture, worldMoved.picture)).toBe(0);
+  });
+
+  it('frame the rows moved where the write puts them, on both sides of it', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const ids = document.features.map((f) => f.id);
+    await jump(WORLD);
+    await written(document, operation);
+    await select(ids);
+    const framed = await drawn();
+
+    await open(ids);
+    await jump(WORLD);
+    await capture();
+    await add();
+    const { picture, draws } = await drawn();
+    const extents = await page.evaluate(() =>
+      (
+        window as unknown as {
+          readMotionExtents: (layerId: string) => {
+            anchor: [number, number] | null;
+            rows: Record<string, Box | null>;
+            far: string[];
+          } | null;
+        }
+      ).readMotionExtents('many'),
+    );
+    await select([]);
+    if (OUT) {
+      await writePicture(OUT, 'motion/across-frames/moved', picture);
+      await writePicture(OUT, 'motion/across-frames/written', framed.picture);
+    }
+    expectPacked(draws, true, PAST, { e: 0, w: 1 });
+    if (!extents?.anchor) throw new Error('the instance has no extents');
+    // The origin is read a turn back, near A at 0 degrees: the turn (j) of the rows at 175 degrees
+    // west, and not that of those at 175 degrees east nor that of the lines
+    const read = Math.round(((draws[0] as RowsDraw).origin - extents.anchor[0]) / 360);
+    expect(extents.anchor[0]).toBeCloseTo(0, 9);
+    expect(read).toBe(1);
+    const others = [...turnsOf(draws[0] as RowsDraw)].filter(([, turn]) => turn !== read);
+    expect(others.map(([id]) => id[0]).sort()).toEqual([
+      ...Array.from({ length: 12 }, () => 'e'),
+      ...Array.from({ length: 6 }, () => 'l'),
+    ]);
+    // Every row in view has the extents of its positions moved, on its stored longitudes
+    const off = shapes.flatMap((feature) => {
+      const box = extents.rows[feature.id];
+      if (!box) return [`${feature.id}: no extents`];
+      const expected = boxOf(movedBy(positionsOf(feature as Feature), operation) as Position[]);
+      const apart = edgesApart(box, expected, WORLD.zoom);
+      return apart <= 1 ? [] : [`${feature.id}: ${apart} pixels`];
+    });
+    expect(off).toEqual([]);
+    expect(extents.far).toEqual([]);
+    // And its frame is drawn around them
+    const compared = pixelsApart(frameMask(picture), frameMask(framed.picture));
+    expect(compared.drawn).toBeGreaterThan(1_000);
+    expect(compared.apart).toBe(0);
   });
 });
