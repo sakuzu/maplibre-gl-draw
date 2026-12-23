@@ -30,3 +30,15 @@ export function nearestLongitude(lng: number, reference: number): number {
   if (delta >= -180 && delta <= 180) return lng;
   return lng - 360 * Math.round(delta / 360);
 }
+
+/**
+ * The whole turns that bring a longitude nearest to a reference longitude
+ *
+ * The rule of `nearestLongitude`, as a number of turns: `nearestLongitude(lng, reference)` is
+ * `lng + 360 * turnOf(lng, reference)`. A longitude exactly 180 degrees away is not moved.
+ */
+export function turnOf(lng: number, reference: number): number {
+  const delta = lng - reference;
+  if (delta >= -180 && delta <= 180) return 0;
+  return -Math.round(delta / 360);
+}

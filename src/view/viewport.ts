@@ -145,6 +145,151 @@ export interface ViewportCopy {
 }
 
 /**
+ * The part of the world a view shows, as one range in degrees
+ *
+ * The longitudes are not wrapped: a view across the antimeridian runs from 170 to 190, for
+ * example (or from -190 to -170).
+ */
+export interface ViewSpan {
+  readonly west: number;
+  readonly east: number;
+  readonly south: number;
+  readonly north: number;
+}
+
+/**
+ * What one frame shows, the same for every copy of the world drawn in it
+ */
+export interface ViewRange extends ViewSpan {
+  /**
+   * The longitude of the center of the camera of the stored copy, rounded to Float32 as the
+   * projection has it, on the same turn as `west` and `east`
+   */
+  readonly center: number;
+  /**
+   * How the frame draws the world: `copies` on the flat map with a view less than 360 degrees
+   * wide, one pass for each copy in view (one or two); `once` when the whole world is in view and
+   * on the globe, one pass
+   */
+  readonly mode: 'copies' | 'once';
+  /**
+   * The box the drawing is culled with in the mode `once`, in stored longitudes. In the mode
+   * `copies` it is the span, and each copy is culled with its own box (`getViewportCopies`)
+   */
+  readonly box: BoundingBox;
+}
+
+/**
+ * What a pass over the layers tells their drawing of the frame it belongs to
+ */
+export interface ViewPassFields {
+  /** What the frame shows */
+  readonly range?: ViewRange;
+  /** How far the stored longitudes are moved on the copy the pass draws (`lngShift`) */
+  readonly shift?: number;
+}
+
+/** The part of the view one copy of the world draws */
+export interface CopyShare {
+  /** How far the stored longitudes are moved on the copy (`lngShift`) */
+  readonly shift: number;
+  /** The west edge of the part, in the longitudes of the view */
+  readonly west: number;
+  /** The east edge of the part, in the longitudes of the view */
+  readonly east: number;
+  /**
+   * The side of the antimeridian the copy keeps: -1 is west of it, 1 is from it to the east, and
+   * 0 is everything (the copy is alone)
+   */
+  readonly side: -1 | 0 | 1;
+}
+
+/**
+ * Splits a view into the parts its copies of the world draw, from the westmost
+ *
+ * The copies are those of `splitLongitudeCopies`. When there are two, the antimeridian between
+ * them (the east edge of the western part) parts the view. A copy alone draws the whole view.
+ */
+export function copyShares(range: ViewSpan): readonly CopyShare[] {
+  const { west, east } = range;
+  const copies = splitLongitudeCopies(west, east);
+  if (copies.length === 1) return [{ shift: copies[0].lngShift, west, east, side: 0 }];
+  // (a view less than 360 degrees wide holds one antimeridian at most)
+  const antimeridian = copies[0].lngShift + 180;
+  return [
+    { shift: copies[0].lngShift, west, east: antimeridian, side: -1 },
+    { shift: copies[1].lngShift, west: antimeridian, east, side: 1 },
+  ];
+}
+
+/**
+ * The turns `t` for which a box moved by `360 * t` degrees meets a range of longitudes, from the
+ * first to the last (null when there is none)
+ *
+ * @param box The box (west, south, east, north); its latitudes are not read
+ * @param west The west edge of the range
+ * @param east The east edge of the range
+ * @param touch The edges of the range at which a box that only touches it counts: both, the west
+ *   edge alone, or none (the box and the range share a width then)
+ */
+export function turnRange(
+  box: ArrayLike<number>,
+  west: number,
+  east: number,
+  touch: 'both' | 'west' | 'none',
+): readonly [number, number] | null {
+  const first = (west - box[2]) / 360;
+  const last = (east - box[0]) / 360;
+  // (+ 0 turns the -0 of Math.ceil into 0)
+  const from = (touch === 'none' ? Math.floor(first) + 1 : Math.ceil(first)) + 0;
+  const to = (touch === 'both' ? Math.floor(last) : Math.ceil(last) - 1) + 0;
+  return from <= to ? [from, to] : null;
+}
+
+/**
+ * The range of a frame drawn once, over one box
+ *
+ * @param box The box the drawing is culled with
+ * @param center The longitude of the center of the camera
+ */
+export function onceRangeOf(box: BoundingBox, center: number): ViewRange {
+  return {
+    west: box.minX,
+    east: box.maxX,
+    south: box.minY,
+    north: box.maxY,
+    center,
+    mode: 'once',
+    box,
+  };
+}
+
+/**
+ * The range of a frame
+ *
+ * @param span What the view shows (`getViewportRange`; null when the drawing is not narrowed down
+ *   to the view, and the range is then the whole world)
+ * @param center The longitude of the center of the camera, rounded to Float32 as the projection
+ *   has it
+ * @param transition `projectionTransition` of the projection of the frame (0 = the flat map)
+ * @param globeBox The box the drawing is culled with on the globe
+ */
+export function frameRangeOf(
+  span: ViewSpan | null,
+  center: number,
+  transition: number,
+  globeBox: BoundingBox,
+): ViewRange {
+  if (!span) return onceRangeOf({ minX: -180, minY: -90, maxX: 180, maxY: 90 }, center);
+  const { west, east, south, north } = span;
+  const view = { west, east, south, north, center };
+  if (transition > 0) return { ...view, mode: 'once', box: globeBox };
+  return east - west < 360
+    ? { ...view, mode: 'copies', box: { minX: west, minY: south, maxX: east, maxY: north } }
+    : { ...view, mode: 'once', box: { minX: -180, minY: south, maxX: 180, maxY: north } };
+}
+
+/**
  * Computes the copies of the world the current viewport covers, expanded
  *
  * Away from the antimeridian this is the stored copy alone. A view across it gives two:
@@ -173,6 +318,27 @@ export function getViewportCopies(map: MapLibreMap, expansionFactor: number): Vi
     lngShift: copy.lngShift,
     bounds: { minX: copy.minX, minY, maxX: copy.maxX, maxY },
   }));
+}
+
+/**
+ * Computes the current viewport, expanded, before it is split into the copies of the world
+ *
+ * The span `getViewportCopies` splits: the longitudes of the view itself when the expanded view
+ * is 360 degrees wide or more, and the expanded latitudes in every case.
+ *
+ * @param map The MapLibre Map
+ * @param expansionFactor The expansion factor
+ */
+export function getViewportRange(map: MapLibreMap, expansionFactor: number): ViewSpan {
+  const view = map.getBounds();
+  const expanded = expandBounds(view, expansionFactor);
+  const widest = expanded.getEast() - expanded.getWest() < 360 ? expanded : view;
+  return {
+    west: widest.getWest(),
+    east: widest.getEast(),
+    south: expanded.getSouth(),
+    north: expanded.getNorth(),
+  };
 }
 
 /**
@@ -310,6 +476,14 @@ export class ViewportFilter {
    */
   getCopies(): ViewportCopy[] {
     return getViewportCopies(this.map, this.expansionFactor);
+  }
+
+  /**
+   * Gets the current expanded viewport before it is split into the copies of the world
+   * (see getViewportRange)
+   */
+  getRange(): ViewSpan {
+    return getViewportRange(this.map, this.expansionFactor);
   }
 
   /**
