@@ -112,6 +112,31 @@ export function lookAt(
   });
 }
 
+/**
+ * Puts a map on a terrain: the four tiles at zoom 7 about the place where the antimeridian crosses
+ * the equator, over a ground that rises to the north and away from the meridian 0
+ */
+export function onTerrain(instance: TurnsInstance): void {
+  const tiles = ['7/127/63', '7/0/63', '7/127/64', '7/0/64'].map((key) => {
+    const [z, x, y] = key.split('/').map(Number);
+    return { tileID: { canonical: { x, y, z }, key, wrap: x === 0 ? 1 : 0 } };
+  });
+  Object.assign(instance.map.map as object, {
+    terrain: {
+      exaggeration: 1,
+      meshSize: 32,
+      tileManager: { getRenderableTiles: () => tiles },
+      getTerrainData: () => ({
+        texture: tiles,
+        u_terrain_matrix: new Float64Array(16).fill(1),
+        u_terrain_unpack: [6553.6, 25.6, 0.1, 10000],
+        u_terrain_dim: 512,
+      }),
+    },
+    queryTerrainElevation: ([lng, lat]: [number, number]) => 100 + 4 * Math.abs(lng) + lat,
+  });
+}
+
 /** Draws frames until the drawing has no work left */
 export function settle(
   instance: TurnsInstance,
