@@ -55,6 +55,14 @@
  * chunk, seen from just west of the antimeridian at zoom 10, then zoomed in to 18 about the same
  * center and built again about the view: the new origin runs the pass once, and the diamonds of the
  * side of A have extents before and after, those of the other side none.
+ *
+ * And the rows packed a turn from their stored longitudes: a layer of points just west of the
+ * antimeridian and of diamonds 1 degree east of it, opened on the antimeridian, so that its chunk is
+ * built about an origin there, then looked at where the diamonds are. They are packed past 180
+ * degrees, and their extents and their frames are where the write puts them. And a layer of two rows
+ * only, one in Tokyo and one in Hawaii (one chunk, wider than half the world), the one in Tokyo
+ * selected and scaled at zoom 10: the frame of the selection lies within a pixel of the frame
+ * written, where the box of the corners moved lies more than 2 pixels outside.
  */
 
 import type { Browser, Page } from 'playwright-core';
@@ -65,6 +73,7 @@ import { applyBuiltInTransform } from '../shared/math/enu-transform.js';
 import { browserTimeout } from '../test-utils.js';
 import { type Picture, writePicture } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
+import { rowsDraws, watchRowsDraws } from './rows-draws.js';
 
 /** The camera of the scenes: zoom 18 */
 const CAMERA = { center: [139.7, 35.68] as [number, number], zoom: 18 };
@@ -740,6 +749,8 @@ interface FrameScene {
   readonly ids: readonly string[];
   /** The layers scaled */
   readonly layerIds: readonly string[];
+  /** The features scaled, in place of whole layers */
+  readonly scaled?: readonly string[];
   readonly scaling: Scaling;
 }
 
@@ -775,8 +786,9 @@ async function framesOf(
   how: 'sketch' | 'written',
 ): Promise<{ picture: Picture; many: boolean }> {
   const many = await page.evaluate(
-    async ({ document, center, zoom, ids, layerIds, color, scaling, how }) => {
+    async ({ document, center, zoom, ids, layerIds, scaled, color, scaling, how }) => {
       const { draw, map } = window as unknown as E2EWindow;
+      const target = scaled ? [...scaled] : { layerIds: [...layerIds] };
       map.jumpTo({ center, zoom });
       for (const sketch of draw.sketches.list()) {
         if (!sketch.id.startsWith('maplibre-gl-draw:')) draw.sketches.remove(sketch.id);
@@ -792,7 +804,7 @@ async function framesOf(
       if (!(await draw.document.load(document as DrawDocument))) {
         throw new Error('the document of the scene was not loaded');
       }
-      if (how === 'written' && !(await draw.features.scale({ layerIds: [...layerIds] }, scaling))) {
+      if (how === 'written' && !(await draw.features.scale(target, scaling))) {
         throw new Error('the scaling of the scene was not written');
       }
       draw.selection.set('feature', ids);
@@ -801,7 +813,7 @@ async function framesOf(
           id: 'scale',
           edit: {
             kind: 'transform',
-            target: { layerIds },
+            target,
             operation: { kind: 'scale', ...scaling },
           },
         } as SketchInput);
@@ -1564,4 +1576,185 @@ describe('the extents of the rows moved across the antimeridian', () => {
       expect(anchor).toBeCloseTo(scene.center[0], 9);
     });
   }
+});
+
+describe('the extents of the rows of a chunk that holds rows far apart', () => {
+  it('of rows packed a turn from their stored longitudes are where the write puts them', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    // Opened on the antimeridian at zoom 14, the chunk is built again about it. Zoomed in to 18 on
+    // the diamonds, 1 degree east of it, it keeps that origin (a degree from it, a position is held
+    // within a tenth of a pixel), and the diamonds are packed past 180 degrees
+    const center: [number, number] = [-179, EDGE_LAT];
+    const scaling: Scaling = { center, eastFactor: 1.5, northFactor: 1.5, sizeFactor: 1.5 };
+    const diamonds = edgeDiamonds('d', center);
+    const scene = edgeScene(
+      center,
+      [
+        {
+          id: 'turned',
+          diamonds,
+          pads: edgePads(EDGE_PADS, [179.99, 179.9999], false),
+          surround: edgeSurround(center, 0.002, 0.002),
+        },
+      ],
+      scaling,
+    );
+    const operation: TransformOperation = { kind: 'scale', ...scaling };
+    const written = await framesOf(scene, 'written');
+    await framesOf({ ...scene, center: [-179.995, EDGE_LAT], zoom: 14 }, 'sketch');
+    await page.evaluate(
+      ({ center, zoom }) => (window as unknown as E2EWindow).map.jumpTo({ center, zoom }),
+      { center, zoom: EDGE_ZOOM },
+    );
+    await capture(page);
+    await watchRowsDraws(page);
+    const sketched = await capture(page);
+    const draws = await rowsDraws(page);
+    const extents = await extentsOf(scene.layerIds);
+    if (PICTURES_OUT) {
+      await writePicture(PICTURES_OUT, 'extents/turned-sketched', sketched);
+      await writePicture(PICTURES_OUT, 'extents/turned-written', written.picture);
+    }
+    if (!extents?.anchor) throw new Error('the instance has no extents');
+    if (process.env.RECORD_EXTENTS) {
+      const drawn = draws.map(({ origin, turn, side }) => ({ origin, turn, side }));
+      process.stdout.write(
+        `packed a turn on: A at ${extents.anchor[0]}, draws ${JSON.stringify(drawn)}\n`,
+      );
+    }
+    // The chunk is packed about the antimeridian, the diamonds (its first rows) on the turn past it,
+    // and moved by the program of the rows
+    expect(draws.length).toBeGreaterThan(0);
+    for (const { rows, origin, turns, moved } of draws) {
+      expect(rows).toBe(scene.ids.length);
+      expect(Math.abs(origin - 180)).toBeLessThan(0.1);
+      expect(turns.slice(0, diamonds.size)).toEqual([...diamonds].map(() => 1));
+      expect(moved).toBe(true);
+    }
+    expect(extents.anchor[0]).toBeCloseTo(center[0], 9);
+    expect(edgeRowsOff(extents, diamonds, operation)).toEqual([]);
+    const compared = framePixelsApart(sketched, written.picture);
+    expect(compared.drawn).toBeGreaterThan(1_000);
+    expect(compared.apart).toBe(0);
+  });
+
+  it('of a row in Tokyo in a layer with one in Hawaii frame it where it is drawn', {
+    timeout: browserTimeout(180_000),
+  }, async () => {
+    const zoom = 10;
+    const pixel = 360 / (512 * 2 ** zoom);
+    // A diamond of more positions than an extension moves without a set (`EXTENSION_VERTICES`)
+    const half = 0.08;
+    const diamond = ([x, y]: [number, number], steps: number): [number, number][] =>
+      [
+        [-1, 0],
+        [0, 1],
+        [1, 0],
+        [0, -1],
+      ].flatMap(([dx, dy], i, corners) => {
+        const [nx, ny] = corners[(i + 1) % corners.length] as [number, number];
+        return Array.from({ length: steps }, (_, k): [number, number] => {
+          const t = k / steps;
+          return [x + half * (dx + (nx - dx) * t), y + half * (dy + (ny - dy) * t)];
+        });
+      });
+    const tokyo = diamond([139.7, 35.68], 200);
+    const scaling: Scaling = {
+      center: [135, 31.5],
+      eastFactor: 1.5,
+      northFactor: 1.5,
+      sizeFactor: 1.5,
+    };
+    const operation: TransformOperation = { kind: 'scale', ...scaling };
+    const expected = boxOf(movedBy(tokyo, operation));
+    const center: [number, number] = [
+      (expected[0] + expected[2]) / 2,
+      (expected[1] + expected[3]) / 2,
+    ];
+    const pixelLat = pixel * Math.cos((center[1] * Math.PI) / 180);
+    const apart = (box: Box): number =>
+      Math.max(
+        ...box.map((side, k) => Math.abs(side - expected[k]) / (k % 2 === 0 ? pixel : pixelLat)),
+      );
+    // The box of the corners moved, which a row without extents is framed by, lies outside
+    const [west, south, east, north] = boxOf(tokyo);
+    const corners = [
+      [west, south],
+      [east, south],
+      [east, north],
+      [west, north],
+    ];
+    expect(apart(boxOf(movedBy(corners, operation)))).toBeGreaterThan(2);
+
+    const features = [
+      ['tokyo', tokyo],
+      ['hawaii', diamond([-157.86, 21.31], 1)],
+    ].map(
+      ([id, ring]): Feature => ({
+        id: id as string,
+        type: 'Polygon',
+        geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]] as [number, number][]] },
+        layerId: 'two',
+        groupId: undefined,
+        visible: true,
+        locked: false,
+        properties: { 'maplibre-gl-draw:createdZoom': zoom },
+        style: { fillColor: '#2050ff', fillOpacity: 0.5, strokeColor: '#2050ff', strokeWidth: 1 },
+      }),
+    );
+    const scene: FrameScene = {
+      document: {
+        version: '3.0.0',
+        metadata: { title: 'Tokyo and Hawaii' },
+        layerOrder: ['two'],
+        layers: [
+          {
+            id: 'two',
+            name: 'two',
+            visible: true,
+            locked: false,
+            opacity: 1,
+            styleRule: undefined,
+            metadata: undefined,
+            items: features.map((f) => f.id),
+          },
+        ],
+        features,
+      },
+      center,
+      zoom,
+      ids: ['tokyo'],
+      layerIds: ['two'],
+      scaled: ['tokyo'],
+      scaling,
+    };
+    const written = await framesOf(scene, 'written');
+    await framesOf(scene, 'sketch');
+    await watchRowsDraws(page);
+    const sketched = await capture(page);
+    const draws = await rowsDraws(page);
+    const extents = await extentsOf(scene.layerIds);
+    if (PICTURES_OUT) {
+      await writePicture(PICTURES_OUT, 'extents/tokyo-sketched', sketched);
+      await writePicture(PICTURES_OUT, 'extents/tokyo-written', written.picture);
+    }
+    // One chunk holds the two rows, and the program of the rows moves the one in Tokyo
+    expect(draws.length).toBeGreaterThan(0);
+    for (const { rows, moved } of draws) {
+      expect(rows).toBe(2);
+      expect(moved).toBe(true);
+    }
+    const box = extents?.rows.tokyo;
+    if (!box) throw new Error('the row in Tokyo has no extents');
+    expect(apart(box)).toBeLessThanOrEqual(1);
+    const compared = framePixelsApart(sketched, written.picture);
+    if (process.env.RECORD_EXTENTS) {
+      process.stdout.write(
+        `Tokyo: origin ${draws[0].origin}, ${apart(box)} pixels, ${compared.drawn} drawn, ${compared.apart} apart\n`,
+      );
+    }
+    expect(compared.drawn).toBeGreaterThan(1_000);
+    expect(compared.apart).toBe(0);
+  });
 });
