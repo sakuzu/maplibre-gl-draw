@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Tests for the range a frame is built with, and for what each pass of the frame hands on of it
+ * Tests for the range a frame is built with, and for what each pass of the frame hands on of it and
+ * of the camera of the stored copy
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
@@ -150,6 +151,20 @@ describe('the passes of a frame', () => {
     expect(given.map((pass) => pass?.shift)).toEqual([0, 360]);
     expect(frame.range).toBeDefined();
     for (const pass of given) expect(pass?.range).toBe(frame.range);
+  });
+
+  it('are given the camera of the stored copy, whichever copy each draws', () => {
+    const { frame } = frameOf();
+    const { projectionData, offsetUniforms, terrainState } = frame.baseCopy;
+    expect(frame.copies).toHaveLength(2);
+    expect(frame.copies[1].offsetUniforms).not.toEqual(offsetUniforms);
+    const given = passesOf(frame);
+    expect(given).toHaveLength(2);
+    for (const pass of given) {
+      expect(pass?.baseCamera?.projectionData).toBe(projectionData);
+      expect(pass?.baseCamera?.offsetUniforms).toBe(offsetUniforms);
+      expect(pass?.baseCamera?.terrainState).toBe(terrainState);
+    }
   });
 
   it('are given nothing when the frame has no range', () => {

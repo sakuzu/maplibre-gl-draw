@@ -8,11 +8,20 @@
  *   from the base camera to the origin of the pass where the chunk is drawn as it is packed, and
  *   the turn of the part taken back on a frame drawn once; with no camera, the origin of the pass
  *   is the center
- * - A row on another turn that a set of motion moves is drawn, on a frame drawn once, within a tenth
- *   of a pixel of where the built-in computation writes it (the formulas of the shader, each step
- *   rounded to float32)
+ * - A pass is drawn from its base camera: its matrix, its center, and its terrain while the uniforms
+ *   are written (the one of the copy is back after the draw); the motions are taken from the origin
+ *   of the pass
+ * - The precision alone of a row on another turn that a set of motion moves on a frame drawn once:
+ *   the steps of the shader, written again here and each rounded to float32, stay within a tenth of a
+ *   pixel of where the built-in computation writes it. That the shader takes these steps is shown by
+ *   what it draws (`rows-turns-drawn.test.ts`)
  * - A draw without a pass leaves nothing of the pass drawn before it
  * - Each of the four drawings of the vertex shader gives the longitude its fragments are kept by
+ * - What no drawing shows is read in the text of the source: the outputs that are invariant (the
+ *   software GL of the tests computes both passes alike without it), and that no function of the rows
+ *   reads the shift of the turn 0 for the one of the turn of the instance (the length of a dash reads
+ *   its latitude alone, and the longitude of a station takes away what it added, so another turn
+ *   gives the same but for its rounding)
  */
 
 import type { ProjectionData } from 'maplibre-gl';
@@ -24,6 +33,7 @@ import { createCountingGL } from '../../../test-utils.js';
 import { GpuLedger } from '../../gpu-ledger.js';
 import { RowsDraft } from '../../layer/rows-draft.js';
 import { calculateOffsetUniforms } from '../../shaders/helpers.js';
+import { TerrainContext, type TerrainRenderState } from '../../terrain/context.js';
 import { INACTIVE_TERRAIN_STATE } from '../../terrain/state.js';
 import { NEUTRAL_DRAW_FACTORS } from '../draw-factors.js';
 import { MotionUniformValues, motionFrameOf, moveOffsetFloat32 } from '../row-motion.js';
@@ -31,8 +41,8 @@ import type { RowStateTexture } from '../row-state.js';
 import { ROWS_KIND, ROWS_STYLE_FLOATS, RowsPalette } from './rows-format.js';
 import { RowsRenderer } from './rows-renderer.js';
 import { buildRowsVertexSource } from './rows-shader.js';
-import type { RowsPass } from './rows-turns.js';
-import { NO_ROWS_MOTION } from './rows-uniforms.js';
+import { ROWS_TURNS_VERTEX_GLSL, type RowsPass } from './rows-turns.js';
+import { NO_ROWS_MOTION, type RowsMotion } from './rows-uniforms.js';
 
 type LngLat = [number, number];
 
@@ -53,6 +63,8 @@ const PROJECTION = {
 const ORIGIN: LngLat = [-179.9, 35.25];
 const CENTER: LngLat = [180.1, 35.5];
 const COPY_CENTER: LngLat = [CENTER[0] - 360, CENTER[1]];
+/** The matrix of the stored copy, not the one of the copy drawn (`PROJECTION`) */
+const BASE_MATRIX = new Float32Array([2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0.5, 0, 0, 1]);
 
 /** A pass drawn from the camera of the stored copy */
 function passOf(fields: Partial<RowsPass> = {}): RowsPass {
@@ -60,11 +72,11 @@ function passOf(fields: Partial<RowsPass> = {}): RowsPass {
     origin: [ORIGIN[0] + 360, ORIGIN[1]],
     mode: 'copies',
     b: 0.1,
-    kMinusB: 0.1,
+    kMinusB: 0.25,
     side: 1,
     baseCamera: {
-      projectionData: PROJECTION,
-      offsetUniforms: calculateOffsetUniforms(CENTER, MATRIX),
+      projectionData: { ...PROJECTION, mainMatrix: BASE_MATRIX } as unknown as ProjectionData,
+      offsetUniforms: calculateOffsetUniforms(CENTER, BASE_MATRIX),
       terrainState: INACTIVE_TERRAIN_STATE,
     },
     ...fields,
@@ -85,6 +97,11 @@ function drawing(camera = true) {
     {
       get(_target, prop) {
         if (prop === 'getUniformLocation') return (_program: unknown, name: string) => ({ name });
+        if (prop === 'uniformMatrix4fv') {
+          return (location: { name: string }, _transpose: boolean, values: ArrayLike<number>) => {
+            written.set(location.name, Array.from(values));
+          };
+        }
         if (typeof prop === 'string' && /^uniform\d/.test(prop)) {
           return (location: { name: string }, ...values: unknown[]) => {
             written.set(
@@ -99,7 +116,8 @@ function drawing(camera = true) {
       },
     },
   ) as unknown as WebGL2RenderingContext;
-  const rows = new RowsRenderer(gl, new GpuLedger());
+  const terrain = new TerrainContext();
+  const rows = new RowsRenderer(gl, new GpuLedger(), terrain);
   rows.ensureShader({ variantName: 'mercator', vertexShaderPrelude: '', define: '' });
   if (camera) rows.setOffsetUniforms(calculateOffsetUniforms(COPY_CENTER, MATRIX));
   const palette = new RowsPalette();
@@ -112,7 +130,7 @@ function drawing(camera = true) {
   rows.flushUploads();
   const state = { texture: {} } as unknown as RowStateTexture;
   /** Draws the chunk, and gives the uniforms as they are after it */
-  const draw = (pass?: RowsPass): Map<string, number[]> => {
+  const draw = (pass?: RowsPass, motion: RowsMotion = NO_ROWS_MOTION): Map<string, number[]> => {
     expect(
       rows.drawRange(
         chunk,
@@ -124,13 +142,13 @@ function drawing(camera = true) {
         NEUTRAL_DRAW_FACTORS,
         false,
         false,
-        NO_ROWS_MOTION,
+        motion,
         pass,
       ),
     ).toBe(true);
     return written;
   };
-  return { draw };
+  return { draw, terrain };
 }
 
 /** The shifts of the origin written for every turn, the longitudes and the latitudes */
@@ -183,6 +201,50 @@ describe('the shifts of the origin of the turns', () => {
   });
 });
 
+describe('a draw of a pass', () => {
+  it('is given the side it keeps, and takes no turn back on a copy of the world', () => {
+    const written = drawing().draw(passOf());
+    expect(written.get('u_turn_pass')).toEqual([0.1, 0.25, 0, 0]);
+    expect(written.get('u_turn_side')).toEqual([1]);
+  });
+
+  it('is projected with the matrix of the base camera', () => {
+    const { draw } = drawing();
+    expect(draw(passOf()).get('u_projection_matrix')).toEqual([...BASE_MATRIX]);
+    expect(draw().get('u_projection_matrix')).toEqual([...MATRIX]);
+  });
+
+  it('moves its rows from the origin of the pass', () => {
+    const values = new MotionUniformValues();
+    values.writeSet(1, { kind: 'translate', from: [0, 0], to: [1, 2] }, CENTER, ORIGIN);
+    const motion: RowsMotion = { sets: 2, shapes: 2, dashed: 2, values };
+    const { draw } = drawing();
+    const pass = passOf();
+    const moved = draw(pass, motion).get('u_motion_offsets');
+    values.writeOrigin(pass.origin);
+    expect(moved).toEqual([...values.offsets]);
+    values.writeOrigin(ORIGIN);
+    expect(moved).not.toEqual([...values.offsets]);
+    expect(draw(undefined, motion).get('u_motion_offsets')).toEqual([...values.offsets]);
+  });
+
+  it('is on the terrain of the base camera, and leaves the one of the copy', () => {
+    const { draw, terrain } = drawing();
+    const stored: TerrainRenderState = {
+      ...INACTIVE_TERRAIN_STATE,
+      active: true,
+      atlasRect: [1, 0.25, 8, 8],
+    };
+    const copy: TerrainRenderState = { ...stored, atlasRect: [0, 0.25, 8, 8] };
+    terrain.renderState = copy;
+    const pass = passOf();
+    pass.baseCamera = { ...pass.baseCamera, terrainState: stored };
+    const [x, y] = pass.baseCamera.offsetUniforms.centerMercator;
+    expect(draw(pass).get('u_dem_atlas_rect')).toEqual([1 - x, 0.25 - y, 8, 8]);
+    expect(terrain.renderState).toBe(copy);
+  });
+});
+
 describe('a draw without a pass', () => {
   it('leaves nothing of the pass drawn before it', () => {
     const { draw } = drawing();
@@ -227,7 +289,7 @@ function world([lng, lat]: LngLat): LngLat {
   return [(lng + 180) / 360, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)];
 }
 
-describe('a row on another turn moved on a frame drawn once', () => {
+describe('the precision of a row on another turn moved on a frame drawn once', () => {
   /** A zoom at which the whole world is in view of a screen 2,048 pixels wide */
   const zoom = 2;
   const center: LngLat = [f(12.3), f(20.7)];
@@ -240,7 +302,7 @@ describe('a row on another turn moved on a frame drawn once', () => {
       [1, [f(170), f(10)], -179.7],
       [-1, [f(-170), f(10)], 160.3],
     ] as Array<[number, LngLat, number]>) {
-      it(`is drawn where it is written: ${name}, the turn ${k}`, () => {
+      it(`is within a tenth of a pixel of where it is written: ${name}, the turn ${k}`, () => {
         const values = new MotionUniformValues();
         const frame = motionFrameOf(operation, false, center, origin);
         if (!frame) throw new Error('no motion');
@@ -256,7 +318,7 @@ describe('a row on another turn moved on a frame drawn once', () => {
             f(point[1] - (origin[1] as number)),
           ];
           const moved = moveOffsetFloat32(values, 0, offset);
-          // `rowsTurnedBack`, for a moved row and turns taken back
+          // The steps of `rowsTurnedBack`, for a moved row and turns taken back
           const back = f(f(f(360 * f(k)) * 1) * f(1 - 0));
           const drawn = world([center[0] + f(moved[0] - back), center[1] + moved[1]]);
           const wanted = world(writtenAt(point, operation));
@@ -296,5 +358,21 @@ describe('the vertex shader of the rows', () => {
 
   it('gives it nowhere else', () => {
     expect(source.split('v_geom.w =')).toHaveLength(5);
+  });
+
+  it('computes the position and that longitude alike in every pass', () => {
+    expect(source).toMatch(/^invariant gl_Position;$/m);
+    expect(source).toMatch(/^invariant out vec4 v_geom;$/m);
+  });
+
+  it('reads the shift of the turn 0 only where the shared GLSL adds it again', () => {
+    const whole = buildRowsVertexSource('', '');
+    const [, after] = whole.split(ROWS_TURNS_VERTEX_GLSL);
+    const readers = after
+      .replace(/\/\/.*$/gm, '')
+      .split(/^}$/m)
+      .filter((part) => /\bu_origin_shift\b/.test(part))
+      .map((part) => /(\w+)\([^)]*\) \{/.exec(part)?.[1]);
+    expect(readers).toEqual(['rowMotionFromOrigin']);
   });
 });
