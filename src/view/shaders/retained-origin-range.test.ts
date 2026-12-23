@@ -345,6 +345,24 @@ describe('the seam of a chunk in view', () => {
 });
 
 describe('a chunk packed at its stored longitudes', () => {
+  it('has no seam: its origin stays where one packed on turns is built again for its seam', () => {
+    const world: BBox = [-180, -5, 180, 5];
+    const view = showing(-30, 30, 0);
+    expect(rangeRebasedOrigin([179, 0], packedIn(-1, 359, 1), world, view, 5)).toEqual([0, 0]);
+    expect(rangeRebasedOrigin([179, 0], null, world, view, 5)).toBeNull();
+  });
+
+  it('is measured where its extent is seen on the copies, on either side of the antimeridian', () => {
+    const bounds: BBox = [-179.9998, -5, 179.9999, 5];
+    // The center is east of the line, then west of it: the origin is on the stored turn of each
+    const east = moved(rangeRebasedOrigin([0, 0], null, bounds, showing(179.997, 180.005), 18));
+    expect(east[0]).toBeCloseTo((-179.9998 - 179.995) / 2, 9);
+    const west = moved(rangeRebasedOrigin([0, 0], null, bounds, showing(179.995, 180.003), 18));
+    expect(west[0]).toBeCloseTo((179.995 + 179.9999) / 2, 9);
+    // In the gap of its extent alone, nothing of it is seen
+    expect(rangeRebasedOrigin([0, 0], null, bounds, showing(179.99995, 180.0001), 18)).toBeNull();
+  });
+
   it('moves its origin on the turn its rows are drawn on, with an extent wider than the world', () => {
     const bounds: BBox = [-178, -5, 190, 5];
     const view = showing(-175.1, -174.9);

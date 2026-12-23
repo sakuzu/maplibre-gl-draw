@@ -15,19 +15,20 @@
  */
 
 import type { ProjectionData } from 'maplibre-gl';
+import type { BBox } from '../geometry/types.js';
 import type { BoundingBox, Feature } from '../shared/types/model.js';
 import type { PixelRatioInput } from '../shared/utils/pixel-ratio.js';
 import { resolvePixelRatio } from '../shared/utils/pixel-ratio.js';
 import { getSurfaceTessellationStep } from '../view/globe-subdivision.js';
 import type { RetainedDrawFactors } from '../view/renderers/draw-factors.js';
 import type { RetainedRendererSet } from '../view/renderers/retained.js';
-import { boundsCenter, rebasedRetainedOrigin } from '../view/shaders/retained-origin.js';
+import { boundsCenter, rangeRebasedOrigin } from '../view/shaders/retained-origin.js';
 import { getAnchorElevationGeneration } from '../view/terrain/anchor.js';
 import type { TerrainContext } from '../view/terrain/context.js';
 import { isTerrainCameraMoving, reportTerrainCoarsening } from '../view/terrain/state.js';
 import { mercatorX, mercatorY, type TessellationStep } from '../view/terrain/tessellation.js';
 import { tilingSignature } from '../view/terrain/tiling.js';
-import type { ViewRange } from '../view/viewport.js';
+import { onceRangeOf, type ViewRange } from '../view/viewport.js';
 import { boundsIntersect, type DisplayChunk } from './chunk.js';
 import {
   type ChunkBuildJob,
@@ -131,6 +132,8 @@ function nowMs(): number {
  */
 interface DisplayChunkState {
   readonly chunk: DisplayChunk;
+  /** The bounds of the chunk as a box (what the choice of the origin reads in every frame) */
+  readonly extent: BBox;
   batches: DisplayChunkBatches | null;
   /**
    * The step of the terrain subdivision when this chunk was baked (mercator; 0 = baked without
@@ -242,7 +245,7 @@ export interface DisplayChunkFrame {
   projectionData: ProjectionData;
   zoom: number;
   bounds: BoundingBox;
-  /** What the frame shows, the same for every copy of the world drawn */
+  /** What the frame shows, the same for every copy of the world drawn (`bounds` when omitted) */
   range?: ViewRange;
   /** The zoom-dependent drawing factors of this frame */
   factors: RetainedDrawFactors;
@@ -311,6 +314,7 @@ export class DisplayChunkSet {
     this.lastPending = chunks.length > 0;
     this.chunks = chunks.map((chunk) => ({
       chunk,
+      extent: [chunk.bounds.minX, chunk.bounds.minY, chunk.bounds.maxX, chunk.bounds.maxY],
       batches: null,
       job: null,
       jobGrid: 0,
@@ -337,6 +341,7 @@ export class DisplayChunkSet {
    */
   draw(frame: DisplayChunkFrame): void {
     const { target, renderers, terrain, projectionData, zoom, bounds, factors } = frame;
+    const range = frame.range ?? onceRangeOf(bounds, (bounds.minX + bounds.maxX) / 2);
     this.renderers = renderers;
     this.syncDevicePixelRatio();
     this.syncAnchorElevationGeneration(terrain);
@@ -372,9 +377,7 @@ export class DisplayChunkSet {
       // A chunk seen far from its origin at high zoom is built again around the view (the batches
       // it has keep being drawn until then)
       const rebased =
-        state.batches !== null && !state.job
-          ? rebasedRetainedOrigin(chunkOrigin(state), state.chunk.bounds, bounds, zoom)
-          : null;
+        state.batches !== null && !state.job ? rebasedOrigin(state, range, zoom) : null;
       if (rebased) state.viewOrigin = rebased;
       const stale =
         state.batches !== null &&
@@ -430,6 +433,9 @@ export class DisplayChunkSet {
               state.builtTilingKey = state.jobTilingKey;
               state.builtDraped = state.jobDraped;
               state.pointsMask = state.jobMask;
+              // The origin was the center of the bounds, or chosen for the view the build started
+              // in. Where it is too far from this view, a next frame builds the chunk again
+              if (rebasedOrigin(state, range, zoom)) pending = true;
             }
             // When it could not be built (the shaders are not initialized) it is rebuilt on the
             // next frame
@@ -703,4 +709,16 @@ export class DisplayChunkSet {
  */
 function chunkOrigin(state: DisplayChunkState): [number, number] {
   return state.origin ?? boundsCenter(state.chunk.bounds);
+}
+
+/**
+ * The origin a built chunk is to be built again with (null = keep it), chosen from what the whole
+ * frame shows, so that a chunk seen on two copies of the world is not built again for each
+ */
+function rebasedOrigin(
+  state: DisplayChunkState,
+  range: ViewRange,
+  zoom: number,
+): [number, number] | null {
+  return rangeRebasedOrigin(chunkOrigin(state), null, state.extent, range, zoom);
 }

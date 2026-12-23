@@ -24,13 +24,8 @@
 
 import type { BBox } from '../../geometry/types.js';
 import type { BoundingBox } from '../../store/types.js';
-import {
-  boundsCenter,
-  type PackedExtent,
-  rangeRebasedOrigin,
-  rebasedRetainedOrigin,
-} from '../shaders/retained-origin.js';
-import type { ViewRange } from '../viewport.js';
+import { boundsCenter, type PackedExtent, rangeRebasedOrigin } from '../shaders/retained-origin.js';
+import { onceRangeOf, type ViewRange } from '../viewport.js';
 
 /** A box `[minX, minY, maxX, maxY]` as a bounding box */
 function boundingBoxOf(box: BBox): BoundingBox {
@@ -204,7 +199,7 @@ export interface ChunkSchedulerHost<S extends RetainedChunkState<B>, B> {
 export interface ChunkSchedulerFrame {
   /** The view, in longitudes and latitudes (a chunk outside it is skipped) */
   readonly bounds: BBox;
-  /** What the whole frame shows (for the choice of the origin of a chunk packed on turns) */
+  /** What the whole frame shows (for the choice of the origin; the view above when omitted) */
   readonly range?: ViewRange;
   /** How far the stored longitudes are moved on the copy of the world of the pass */
   readonly shift?: number;
@@ -300,6 +295,9 @@ export function advanceChunkBuild<S extends RetainedChunkState<B>, B>(
           state.origin = state.jobOrigin;
           state.stale = false;
           host.adoptJob(state);
+          // The origin was the center of the extent, or chosen for the view the build started in.
+          // Where it is too far from this view, a next frame is needed to build the chunk again
+          if (rebasedOrigin(state, frame, host)) pending = true;
         }
         // When it could not be built (the shaders are not ready) it is built on a later frame
       } else {
@@ -316,18 +314,21 @@ export function advanceChunkBuild<S extends RetainedChunkState<B>, B>(
 }
 
 /**
- * The origin a chunk built is to be built again with (null = keep it): for one packed on turns, from
- * what the whole frame shows, so that every copy of the world gives the same one
+ * The origin a chunk built is to be built again with (null = keep it), chosen from what the whole
+ * frame shows, so that every copy of the world gives the same one
  */
 function rebasedOrigin<S extends RetainedChunkState<B>, B>(
   state: S,
   { bounds, range, zoom }: ChunkSchedulerFrame,
   host: ChunkSchedulerHost<S, B>,
 ): [number, number] | null {
-  const origin = chunkOrigin(state);
-  const packed = host.packedOf?.(state) ?? null;
-  if (packed && range) return rangeRebasedOrigin(origin, packed, state.bounds, range, zoom);
-  return rebasedRetainedOrigin(origin, boundingBoxOf(state.bounds), boundingBoxOf(bounds), zoom);
+  return rangeRebasedOrigin(
+    chunkOrigin(state),
+    host.packedOf?.(state) ?? null,
+    state.bounds,
+    range ?? onceRangeOf(boundingBoxOf(bounds), (bounds[0] + bounds[2]) / 2),
+    zoom,
+  );
 }
 
 /**
