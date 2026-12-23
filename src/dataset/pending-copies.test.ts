@@ -76,7 +76,7 @@ describe('the work left by a frame drawn on two copies of the world', () => {
         onViewportChange: () => () => {},
         requestRepaint: () => {},
       });
-      manager.add({
+      const dataset = manager.add({
         id: 'c1',
         rows: [...points(179.5, west, 'west'), ...points(-179.5, east, 'east')],
       });
@@ -105,6 +105,12 @@ describe('the work left by a frame drawn on two copies of the world', () => {
       expect(built).toBeGreaterThan(3);
       frame();
       expect(counts.built).toBe(built);
+
+      // Rows replaced since the frame are not built, though the frame left nothing
+      dataset.setRows([...points(179.5, 2, 'west'), ...points(-179.5, 2, 'east')]);
+      expect(manager.hasPendingWork()).toBe(true);
+      frame();
+      expect(manager.hasPendingWork()).toBe(false);
     });
   }
 });

@@ -296,8 +296,8 @@ export class DisplayChunkSet {
   /**
    * Whether the most recent draw left a chunk unbuilt (a later frame builds it)
    *
-   * It stays true while the chunks are being built over several frames and turns false at the
-   * first frame that leaves nothing unbuilt, so a caller can tell when everything is drawn.
+   * It is of one copy of the world: across the antimeridian a frame draws once for each, and what
+   * the frame left is what any of those draws left (`Dataset.hasPendingWork`).
    */
   get hasPendingBuild(): boolean {
     return this.lastPending;
