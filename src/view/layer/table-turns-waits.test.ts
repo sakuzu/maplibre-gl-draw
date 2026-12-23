@@ -313,8 +313,10 @@ describe('a group with rows on one side of the antimeridian only, both copies in
         undefined,
         onTerrain,
       );
-      // Moved out of the view: its chunk is seen where it is stored, not by the motion of its set
-      sketch(instance, ids, 5);
+      // Moved out of the view: its chunk is seen where it is stored, not by the motion of its set.
+      // Away from the antimeridian, as the extent of the chunk holds the rows moved too: the other
+      // copy does not see it
+      sketch(instance, ids, lng > 0 ? -5 : 5);
       settle(instance);
       instance.engine.sketches.markBeingWritten(`${DRAW_PROPERTY_PREFIX}move`);
       const gate = holdBuilds(instance);
