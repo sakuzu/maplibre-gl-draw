@@ -13,7 +13,8 @@
  */
 
 import type { BBox } from '../../geometry/types.js';
-import type { InverseRegion } from '../sketch/drawn-inverse.js';
+import type { TransformOperation } from '../../shared/types/model.js';
+import { type InverseRegion, regionMeets } from '../sketch/drawn-inverse.js';
 import {
   ANTIMERIDIAN_MARGIN,
   copyShares,
@@ -53,17 +54,19 @@ function copyBounds({ west, south, east, north }: ViewRange, shift: number): BBo
  *
  * @param rows Whether the chunk is one of rows
  */
-export function storedViews(frame: TableTurnFrame, rows: boolean): readonly BBox[] {
+function storedViews(frame: TableTurnFrame, rows: boolean): readonly BBox[] {
   const { bounds, range, shift } = frame;
   if (!range || (!rows && shift !== undefined)) return [bounds];
-  if (range.mode === 'copies')
+  if (range.mode === 'copies') {
     return copyShares(range).map((copy) => copyBounds(range, copy.shift));
+  }
   const { minX, minY, maxX, maxY } = range.box;
   return [[minX, minY, maxX, maxY]];
 }
 
 /** What the turns of a chunk of rows are counted from */
 interface PackedChunk {
+  readonly type: 'rows';
   /** The extent of the rows as written, at their stored longitudes */
   readonly bounds: BBox;
   readonly batches: {
@@ -73,6 +76,12 @@ interface PackedChunk {
   readonly stale: boolean;
   readonly written: ReadonlySet<number> | null;
 }
+
+/** What the turns of a chunk are counted from: one of rows, one drawn by kind, or one drawn at once */
+type TurnedChunk =
+  | PackedChunk
+  | { readonly type: 'retained'; readonly bounds: BBox }
+  | { readonly type: 'immediate' };
 
 /**
  * The boxes the turns of a chunk of rows are counted from: the one of its parts as they are packed,
@@ -100,8 +109,7 @@ function addTurns(
 }
 
 /**
- * Adds the turns on which a box meets the part of the view a copy of the world draws (the whole
- * view without a shift)
+ * Adds the turns on which a box meets the part of the view a copy of the world draws
  *
  * A box that ends on the antimeridian, or just west of it, is drawn by the copy east of it too: its
  * rows on the line are kept there (`ANTIMERIDIAN_MARGIN`).
@@ -112,15 +120,11 @@ function addTurns(
 export function addBoxTurns(
   box: ArrayLike<number>,
   range: ViewRange,
-  shift: number | undefined,
+  shift: number,
   reach: readonly [number, number],
   out: number[],
 ): void {
   if (!(box[1] <= range.north && box[3] >= range.south)) return;
-  if (shift === undefined) {
-    addTurns(turnRange(box, range.west, range.east, 'both'), 0, reach, out);
-    return;
-  }
   const share = copyShares(range).find((copy) => copy.shift === shift);
   if (!share) return;
   const { side, east } = share;
@@ -128,11 +132,36 @@ export function addBoxTurns(
   addTurns(turnRange(box, west, east, side < 0 ? 'west' : 'both'), 0, reach, out);
 }
 
+/** The most a position moved may be from where it was plus the shift of its operation, in degrees */
+const HALF_TURN = 180;
+
+/**
+ * How far moves stacked under the operation of a set may take its rows from where they are packed,
+ * in degrees of longitude
+ */
+const STACKED_DEGREES = 360;
+
+/**
+ * The longitude an operation adds to the one of a position, before the position moved is taken on
+ * the turn nearest to it (`MotionFrame.turnsFrom`)
+ *
+ * @internal
+ */
+export function lngShiftOf(operation: TransformOperation): number {
+  return operation.kind === 'translate' ? operation.to[0] - operation.from[0] : 0;
+}
+
 /**
  * Adds the turns on which a box meets the view of a copy written back by the inverse of the motion
  * of a set, widened as `regionMeets` widens it
  *
+ * The inverse gives the region on a turn of its own, one or more from the one its rows are on. A
+ * position moved is on the turn nearest to where it was plus the shift of the operation, so what
+ * is moved into the view was within the view moved back by that shift and widened by half a turn
+ * each way: the region is taken on every turn that meets those longitudes, and cut to them.
+ *
  * @param width How much more the region is widened (`widthOf`)
+ * @param moved The shift of the operation (`lngShiftOf`)
  * @param bounds The view on the copy, in stored longitudes (`copyBounds`)
  * @param shift The shift of the copy (the turns are those of the view, whichever pass draws them)
  * @param reach The turns the pass may draw on
@@ -141,6 +170,7 @@ export function addBoxTurns(
 export function addRegionTurns(
   region: InverseRegion,
   width: number,
+  moved: number,
   bounds: BBox,
   box: ArrayLike<number>,
   shift: number,
@@ -148,34 +178,39 @@ export function addRegionTurns(
   out: number[],
 ): void {
   const grown = region.margin + 2 * width;
-  const { minX, minY, maxX, maxY } = region.box;
-  if (!(box[1] <= maxY + grown && box[3] >= minY - grown)) return;
-  const add = (turns: number): void => {
-    const west = minX - grown + 360 * turns;
-    addTurns(turnRange(box, west, maxX + grown + 360 * turns, 'both'), shift / 360, reach, out);
-  };
-  add(0);
-  // A motion near half a turn long: the drawing takes each position moved on the turn nearest to
-  // where it was, which may be another one than that of the region
-  if (maxX - bounds[0] >= 180 || bounds[2] - minX >= 180) {
-    add(-1);
-    add(1);
+  const south = region.box.minY - grown;
+  const north = region.box.maxY + grown;
+  if (!(box[1] <= north && box[3] >= south)) return;
+  const from = bounds[0] - moved - HALF_TURN;
+  const to = bounds[2] - moved + HALF_TURN;
+  const minX = region.box.minX - grown;
+  const maxX = region.box.maxX + grown;
+  const met = turnRange([minX, south, maxX, north], from, to, 'both');
+  if (!met) return;
+  for (let turn = met[0]; turn <= met[1]; turn++) {
+    const west = Math.max(minX + 360 * turn, from);
+    const east = Math.min(maxX + 360 * turn, to);
+    addTurns(turnRange(box, west, east, 'both'), shift / 360, reach, out);
   }
 }
 
 /**
- * Adds the turns of a box whose rows may be moved anywhere: those on which it meets the view
- * widened by a turn to the west and to the east (the latitudes are not compared)
+ * Adds the turns of a box whose rows have no region: those on which it meets the longitudes its rows
+ * may be moved into the view from (the latitudes are not compared)
  *
+ * @param moved The shift of the operation (`lngShiftOf`), or null with moves stacked under it
  * @internal
  */
 export function addUnboundedTurns(
   box: ArrayLike<number>,
   range: ViewRange,
+  moved: number | null,
   reach: readonly [number, number],
   out: number[],
 ): void {
-  addTurns(turnRange(box, range.west - 360, range.east + 360, 'both'), 0, reach, out);
+  const width = moved === null ? STACKED_DEGREES : HALF_TURN;
+  const west = range.west - (moved ?? 0) - width;
+  addTurns(turnRange(box, west, range.east - (moved ?? 0) + width, 'both'), 0, reach, out);
 }
 
 /**
@@ -192,12 +227,17 @@ export function orderTurns(out: number[]): void {
 }
 
 /**
- * Takes the region a view is written back to by the motion of a set, and how much more it is widened
- * (`widthOf`), or null for rows that may be moved anywhere; true ends the walk of the sets
+ * Takes the region a view is written back to by the motion of a set (null for rows without one), how
+ * much more it is widened (`widthOf`), and the shift of the operation (`lngShiftOf`; null with moves
+ * stacked under it); true ends the walk of the sets
  *
  * @internal
  */
-export type RegionVisit = (region: InverseRegion | null, width: number) => boolean;
+export type RegionVisit = (
+  region: InverseRegion | null,
+  width: number,
+  moved: number | null,
+) => boolean;
 
 /**
  * Calls `visit` for the motions of the rows of a chunk, for the size of a box and a view on a copy
@@ -209,34 +249,76 @@ export type RegionVisit = (region: InverseRegion | null, width: number) => boole
 export type MovedViews = (box: ArrayLike<number>, view: BBox, visit: RegionVisit) => boolean;
 
 /**
+ * Whether the extent of a chunk not drawn by turns, or its rows where the sets of motion move them,
+ * meets a view of a frame
+ */
+function meetsStored(
+  chunk: Exclude<TurnedChunk, { type: 'immediate' }>,
+  frame: TableTurnFrame,
+  moved: MovedViews | null,
+): boolean {
+  const views = storedViews(frame, chunk.type === 'rows');
+  if (views.some((view) => boxesMeet(chunk.bounds, view))) return true;
+  if (!moved) return false;
+  const held = Float64Array.from(chunk.bounds);
+  const met: RegionVisit = (region, width) => !region || regionMeets(region, held, width);
+  return views.some((view) => moved(held, view, met));
+}
+
+/**
  * Lists the turns a chunk of rows is drawn on in a view narrower than the world: where its rows are,
  * and where the sets of motion move them
  *
- * @param shift The shift of the copy of the pass (undefined before the passes: the whole view)
- * @param moved The views written back by the motions of its rows (null when none moves)
- * @param out Takes the turns, in ascending order, each once
- * @internal
+ * Without a shift they are those of every copy, each within the turns that copy may draw on: a turn
+ * none of the passes draws is not one of them, so a chunk is in view before the passes only when one
+ * of them is to build it.
  */
-export function listChunkTurns(
+function listChunkTurns(
   chunk: PackedChunk,
   range: ViewRange,
   shift: number | undefined,
   moved: MovedViews | null,
   out: number[],
 ): void {
+  const copies = copyShares(range);
   const reach = turnReach(range, shift);
   for (const box of chunkBoxes(chunk)) {
-    addBoxTurns(box, range, shift, reach, out);
+    for (const copy of copies) {
+      if (shift !== undefined && copy.shift !== shift) continue;
+      addBoxTurns(box, range, copy.shift, turnReach(range, copy.shift), out);
+    }
     if (!moved) continue;
     // The views of every copy, whichever the pass draws: no two passes read the turns differently
-    for (const copy of copyShares(range)) {
+    for (const copy of copies) {
       const view = copyBounds(range, copy.shift);
-      moved(box, view, (region, width) => {
-        if (region) addRegionTurns(region, width, view, box, copy.shift, reach, out);
-        else addUnboundedTurns(box, range, reach, out);
+      moved(box, view, (region, width, by) => {
+        if (region) addRegionTurns(region, width, by ?? 0, view, box, copy.shift, reach, out);
+        else addUnboundedTurns(box, range, by, reach, out);
         return false;
       });
     }
   }
   orderTurns(out);
+}
+
+/**
+ * Lists the turns a chunk is drawn on in a frame (`TableMotion.turnsOf`): a chunk of rows in a view
+ * narrower than the world on each turn that brings it there, any other on the turn 0 or on none
+ *
+ * @param moved The views written back by the motions of its rows (null when none moves)
+ * @param out Takes the turns, in ascending order, each once
+ * @internal
+ */
+export function listTurns(
+  chunk: TurnedChunk,
+  frame: TableTurnFrame,
+  moved: MovedViews | null,
+  out: number[],
+): void {
+  const { range, shift } = frame;
+  if (chunk.type === 'rows' && range?.mode === 'copies') {
+    listChunkTurns(chunk, range, shift, moved, out);
+  } else if (chunk.type === 'immediate' || meetsStored(chunk, frame, moved)) {
+    out.push(0);
+  }
 }

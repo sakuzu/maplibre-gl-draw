@@ -82,16 +82,16 @@ import {
 import { NO_ROWS_MOTION, type RowsMotion } from '../renderers/rows/rows-uniforms.js';
 import { sizeOf, widthOf } from '../sketch/drawn-bend.js';
 import { variantsOf } from '../sketch/drawn-hits.js';
-import { type InverseRegion, inverseRegion, regionMeets } from '../sketch/drawn-inverse.js';
+import { type InverseRegion, inverseRegion } from '../sketch/drawn-inverse.js';
 import type { PlacedRows, SetMotion } from '../sketch/drawn-shapes.js';
 import type { GroupCache, LayerCache, TableChunk, TableLayerSurface } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
 import {
   boxesMeet,
-  listChunkTurns,
+  listTurns,
+  lngShiftOf,
   type MovedViews,
   type RegionVisit,
-  storedViews,
   type TableTurnFrame,
 } from './table-view-turns.js';
 import { TableWrittenRows, type WaitingOf, type WaitingRows } from './table-written-rows.js';
@@ -934,36 +934,17 @@ export class TableMotion {
   turnsOf(groupCache: GroupCache, chunk: TableChunk, frame: TableTurnFrame): readonly number[] {
     const out = this.turns;
     out.length = 0;
-    const { range, shift } = frame;
-    if (chunk.type !== 'rows' || range?.mode !== 'copies') {
-      if (chunk.type === 'immediate' || this.meets(groupCache, chunk, frame)) out.push(0);
-      return out;
-    }
     const mask = this.movingIn(groupCache, chunk);
     const moved: MovedViews = (box, view, visit) => this.eachMoved(mask, sizeOf(box), view, visit);
-    listChunkTurns(chunk, range, shift, mask === 0 ? null : moved, out);
+    listTurns(chunk, frame, mask === 0 ? null : moved, out);
     return out;
-  }
-
-  /** Whether the extent of a chunk, or its rows moved by their sets, meets a view of a frame */
-  private meets(
-    groupCache: GroupCache,
-    chunk: Exclude<TableChunk, { type: 'immediate' }>,
-    frame: TableTurnFrame,
-  ): boolean {
-    const views = storedViews(frame, chunk.type === 'rows');
-    if (views.some((view) => boxesMeet(chunk.bounds, view))) return true;
-    const mask = this.movingIn(groupCache, chunk);
-    if (mask === 0) return false;
-    const held = Float64Array.from(chunk.bounds);
-    const met: RegionVisit = (region, width) => !region || regionMeets(region, held, width);
-    return views.some((view) => this.eachMoved(mask, sizeOf(held), view, met));
   }
 
   /** The sets with a motion the rows of a chunk are in (bit s for set s) */
   private movingIn(groupCache: GroupCache, chunk: TableChunk): number {
     const { moving } = this.values;
-    return this.placed && moving !== 0 ? this.maskOf(groupCache, chunk) & moving : 0;
+    if (!this.placed || moving === 0 || chunk.type === 'immediate') return 0;
+    return this.maskOf(groupCache, chunk) & moving;
   }
 
   /** Whether the chunks of a group in the view of a frame are built */
@@ -989,14 +970,16 @@ export class TableMotion {
     if (chunk.type === 'immediate' || this.values.moving === 0) return frame;
     if (chunk.type === 'rows' && frame.range) return frame;
     const box = chunk.bounds;
-    if (boxesMeet(box, frame.bounds) || !this.meets(groupCache, chunk, frame)) return frame;
+    if (boxesMeet(box, frame.bounds) || this.turnsOf(groupCache, chunk, frame).length === 0) {
+      return frame;
+    }
     return { ...frame, bounds: box };
   }
 
   /**
    * Calls `visit` with a view written back by the inverse of the motion of each of some sets, and
-   * how much more it is widened for boxes of a size (`widthOf`), or with null when it has no answer:
-   * the rows of the set may be drawn wherever they are
+   * how much more it is widened for boxes of a size (`widthOf`), or with null when it has no answer,
+   * and the shift of its operation
    *
    * @returns Whether a call returned true (none is made after it)
    */
@@ -1007,7 +990,7 @@ export class TableMotion {
       if (((mask >> set) & 1) === 0 || !operation) continue;
       // Moves stacked under its operation: its rows are drawn wherever they are
       if (this.unders[set].length > 0) {
-        if (visit(null, 0)) return true;
+        if (visit(null, 0, null)) return true;
         continue;
       }
       for (const variant of variantsOf(operation)) {
@@ -1019,7 +1002,8 @@ export class TableMotion {
           this.regions.set(key, region);
         }
         const width = region && widthOf(operation, query, region.box, uniform, size);
-        if (visit(width === null ? null : region, width ?? 0)) return true;
+        const found = width === null ? null : region;
+        if (visit(found, width ?? 0, lngShiftOf(operation))) return true;
       }
     }
     return false;

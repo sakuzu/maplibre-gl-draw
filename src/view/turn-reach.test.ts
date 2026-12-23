@@ -87,11 +87,11 @@ describe('a box that is many turns wide', () => {
         addBoxTurns(box, range, shift, reach, counted);
         expect(counted).toEqual(all);
         const moved: number[] = [];
-        addRegionTurns(region, 0, [west, -1, east, 1], box, shift, reach, moved);
+        addRegionTurns(region, 0, 0, [west, -1, east, 1], box, shift, reach, moved);
         orderTurns(moved);
         expect(moved).toEqual(all);
         const anywhere: number[] = [];
-        addUnboundedTurns(box, range, reach, anywhere);
+        addUnboundedTurns(box, range, 0, reach, anywhere);
         expect(anywhere).toEqual(all);
       }
     });
