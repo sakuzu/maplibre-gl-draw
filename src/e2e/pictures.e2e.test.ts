@@ -38,10 +38,13 @@ import {
   describeComparison,
   difference,
   type Picture,
+  unmatchedBetweenNeighbours,
   writePicture,
 } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
 import {
+  ACROSS_NAMES,
+  ACROSS_SCENES,
   type Call,
   CIRCLE_PART,
   CIRCLES_SCENES,
@@ -81,6 +84,7 @@ import {
   VERTEX_DRAG_MAPS,
   VERTEX_DRAG_SCENES,
 } from './picture-scenes.js';
+import { rowsDraws, watchRowsDraws } from './rows-draws.js';
 
 /** The frames the page draws at most before a picture, waiting for the drawing to finish */
 const SETTLE_FRAMES = 300;
@@ -668,6 +672,63 @@ describe('the pictures of a selection of many features across the antimeridian',
     expect(x1 - x0).toBeLessThanOrEqual(40);
     expect(y1 - y0).toBeLessThanOrEqual(40);
   });
+});
+
+// ============================================================================
+// Shapes across the antimeridian
+// ============================================================================
+
+/** The sides of the antimeridian the draws of the rows of a picture keep, each once, in order */
+async function sidesDrawn(page: Page): Promise<number[]> {
+  return [...new Set((await rowsDraws(page)).map(({ side }) => side))].sort((a, b) => a - b);
+}
+
+/** Whether a pixel of a picture is drawn, `dx` pixels east of its middle and `dy` south of it */
+function drawnAt(picture: Picture, dx: number, dy: number): boolean {
+  const x = picture.width / 2 + dx;
+  const y = picture.height / 2 - dy;
+  return picture.pixels[(y * picture.width + x) * 4 + 3] > 0;
+}
+
+describe('the pictures of shapes across the antimeridian', () => {
+  let page: Page;
+
+  beforeAll(async () => {
+    page = await openMapPage(browser, bundle, ACROSS_SCENES[0].camera);
+  }, browserTimeout(90_000));
+
+  afterAll(async () => {
+    await page?.close();
+  });
+
+  for (const name of ACROSS_NAMES) {
+    it(`across/${name}: are those of the same shapes at 0 degrees`, {
+      timeout: browserTimeout(60_000),
+    }, async () => {
+      const taken = new Map<string, Picture>();
+      for (const scene of ACROSS_SCENES.filter((each) => each.scene === name)) {
+        await page.evaluate(
+          (camera) => (window as unknown as E2EWindow).map.jumpTo(camera),
+          scene.camera,
+        );
+        await watchRowsDraws(page);
+        const picture = await take(page, { document: scene.document, calls: [] });
+        if (OUT) await writePicture(OUT, scene.name, picture);
+        taken.set(scene.place, picture);
+        // The rows are drawn in a pass for each side of the antimeridian, in one pass at 0 degrees
+        expect(await sidesDrawn(page), scene.name).toEqual(
+          scene.place === 'antimeridian' ? [-1, 1] : [0],
+        );
+        // The shapes are drawn on both sides of the line, up to it
+        for (const dx of [-100, -1, 0, 100]) {
+          expect(drawnAt(picture, dx, 0), `${scene.name} ${dx}`).toBe(true);
+        }
+      }
+      const [across, zero] = [taken.get('antimeridian'), taken.get('zero')];
+      if (!across || !zero) throw new Error('the pictures of the two places were not taken');
+      expect(unmatchedBetweenNeighbours(across, zero)).toBe(0);
+    });
+  }
 });
 
 // ============================================================================

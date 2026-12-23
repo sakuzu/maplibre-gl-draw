@@ -776,6 +776,147 @@ export const DATELINE_SCENES: readonly ManyScene[] = MANY_COUNTS.map((count) =>
 );
 
 // ============================================================================
+// The scenes of shapes across the antimeridian
+// ============================================================================
+
+/** The latitude of the scenes of shapes across the antimeridian */
+const ACROSS_LAT = 35.68;
+
+/** Where a shape of a scene of shapes across the antimeridian is drawn: on it, or at 0 degrees */
+export const ACROSS_PLACES = ['antimeridian', 'zero'] as const;
+
+export type AcrossPlaceName = (typeof ACROSS_PLACES)[number];
+
+/** The names of the scenes of shapes across the antimeridian */
+export const ACROSS_NAMES = ['area-8', 'area-14', 'layers', 'split'] as const;
+
+/**
+ * A scene of shapes across the antimeridian, drawn on the antimeridian and at 0 degrees: the same
+ * shapes half a turn apart, each seen from a camera on the line. The Mercator map draws the two the
+ * same, so what a pass over a copy of the world draws twice, leaves out or stacks in another order
+ * tells the two apart
+ *
+ * - `across/area-8/<place>` and `across/area-14/<place>`: a translucent area, stored past 180
+ *   degrees, at zoom 8 and at zoom 14
+ * - `across/layers/<place>`: an opaque area in the layer below and a translucent one above it
+ * - `across/split/<place>`: a translucent area with an outline, stored in two polygons cut at the
+ *   antimeridian (one feature), over an opaque area in the layer below
+ */
+export interface AcrossScene {
+  readonly name: string;
+  readonly scene: (typeof ACROSS_NAMES)[number];
+  readonly place: AcrossPlaceName;
+  readonly camera: Camera;
+  readonly document: DrawDocument;
+}
+
+/** The scene of shapes across the antimeridian of a name, at a place */
+function acrossSceneOf(scene: AcrossScene['scene'], place: AcrossPlaceName): AcrossScene {
+  const zoom = scene === 'area-14' ? 14 : 8;
+  // Half a turn from the stored longitudes: those of the west side end at 0 degrees, and those
+  // of the east side start there
+  const at = ([lng, dy]: readonly [number, number]): [number, number] => [
+    place === 'antimeridian' ? lng : lng >= 0 ? lng - 180 : lng + 180,
+    ACROSS_LAT + dy,
+  ];
+  const area = (
+    id: string,
+    style: FeatureStyle,
+    ...rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>
+  ): Feature => {
+    const polygons = rings.map((ring) => [[...ring, ring[0]].map(at)]);
+    const geometry: Feature['geometry'] =
+      polygons.length === 1
+        ? { type: 'Polygon', coordinates: polygons[0] }
+        : { type: 'MultiPolygon', coordinates: polygons };
+    return feature('flat', id, geometry.type, geometry, style, {
+      'maplibre-gl-draw:createdZoom': zoom,
+    });
+  };
+  const translucent = { fillColor: COLORS.a, fillOpacity: 0.5, strokeWidth: 0 };
+  const opaque = { fillColor: COLORS.b, fillOpacity: 1, strokeWidth: 0 };
+  // Edges that cross the antimeridian at a slant, so that one drawn off its place shows
+  const wide = [
+    [179.5, -0.2],
+    [180.5, -0.3],
+    [180.4, 0.25],
+    [179.6, 0.3],
+  ] as const;
+  const layers = ((): Array<{ id: string; features: Feature[] }> => {
+    switch (scene) {
+      case 'area-8':
+        return [{ id: LAYER, features: [area('area', translucent, wide)] }];
+      case 'area-14': {
+        const near = wide.map(([lng, dy]): [number, number] => [180 + (lng - 180) / 50, dy / 50]);
+        return [{ id: LAYER, features: [area('area', translucent, near)] }];
+      }
+      case 'layers':
+        return [
+          {
+            id: 'below',
+            features: [
+              area('below', opaque, [
+                [179.7, -0.4],
+                [180.2, -0.4],
+                [180.3, 0.1],
+                [179.8, 0.1],
+              ]),
+            ],
+          },
+          { id: 'above', features: [area('above', translucent, wide)] },
+        ];
+      case 'split':
+        return [
+          {
+            id: 'below',
+            features: [
+              area('below', opaque, [
+                [179.7, -0.4],
+                [180.2, -0.4],
+                [180.3, 0.1],
+                [179.8, 0.1],
+              ]),
+            ],
+          },
+          {
+            id: 'above',
+            features: [
+              area(
+                'above',
+                { ...translucent, strokeColor: '#1b1b3a', strokeWidth: 3 },
+                [
+                  [172, -0.3],
+                  [180, -0.3],
+                  [180, 0.3],
+                  [172, 0.3],
+                ],
+                [
+                  [-180, -0.3],
+                  [-170, -0.3],
+                  [-170, 0.3],
+                  [-180, 0.3],
+                ],
+              ),
+            ],
+          },
+        ];
+    }
+  })();
+  return {
+    name: `across/${scene}/${place}`,
+    scene,
+    place,
+    camera: { center: [place === 'antimeridian' ? 180 : 0, ACROSS_LAT], zoom },
+    document: layersDocument(layers),
+  };
+}
+
+/** The scenes of shapes across the antimeridian: every scene on it and at 0 degrees */
+export const ACROSS_SCENES: readonly AcrossScene[] = ACROSS_NAMES.flatMap((scene) =>
+  ACROSS_PLACES.map((place) => acrossSceneOf(scene, place)),
+);
+
+// ============================================================================
 // The scenes of the points behind the peak
 // ============================================================================
 
