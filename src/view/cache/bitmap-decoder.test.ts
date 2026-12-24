@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BitmapDecoder, DecoderEndedError } from './bitmap-decoder.js';
+import { BitmapDecoder } from './bitmap-decoder.js';
 
 interface Request {
   id: number;
@@ -130,7 +130,7 @@ describe('BitmapDecoder', () => {
     const waiting = decoder.decode(IMAGE, OPTIONS);
     workers[0].tell('ready');
     workers[0].crash('out of memory');
-    await expect(waiting).rejects.toThrow(DecoderEndedError);
+    await expect(waiting).rejects.toThrow('failed');
     expect(workers[0].terminated).toBe(true);
     expect(decodeHere).not.toHaveBeenCalled();
     const next = decoder.decode(IMAGE, OPTIONS);
@@ -139,6 +139,68 @@ describe('BitmapDecoder', () => {
     workers[1].tell('ready');
     workers[1].tell({ id: workers[1].asked[0].id, bitmap: made });
     expect(await next).toBe(made);
+  });
+
+  it('decodes the images of a Worker that failed one at a time, so that only the cause fails', async () => {
+    const images = ['a', 'b', 'bad', 'c'].map((name) => new Blob([name]));
+    const decoder = new BitmapDecoder();
+    const settled = Promise.allSettled(images.map((image) => decoder.decode(image, OPTIONS)));
+    workers[0].tell('ready');
+    workers[0].crash('out of memory');
+    // An image given meanwhile is in none of their Workers
+    const other = decoder.decode(IMAGE, OPTIONS);
+    const shared = workers[2];
+    expect(shared.asked.map(({ blob }) => blob)).toEqual([IMAGE]);
+    shared.tell('ready');
+    shared.tell({ id: shared.asked[0].id, bitmap: HERE });
+    expect(await other).toBe(HERE);
+    for (const image of images) {
+      const running = workers.filter((worker) => !worker.terminated && worker !== shared);
+      expect(running).toHaveLength(1);
+      const [worker] = running;
+      expect(worker.asked.map(({ blob }) => blob)).toEqual([image]);
+      worker.tell('ready');
+      if (image === images[2]) worker.crash('out of memory');
+      else worker.tell({ id: worker.asked[0].id, bitmap: HERE });
+    }
+    expect((await settled).map(({ status }) => status)).toEqual([
+      'fulfilled',
+      'fulfilled',
+      'rejected',
+      'fulfilled',
+    ]);
+    decoder.stop();
+    expect(workers).toHaveLength(6);
+    expect(workers.every(({ terminated }) => terminated)).toBe(true);
+    expect(decodeHere).not.toHaveBeenCalled();
+  });
+
+  it('fails for the images to be decoded one at a time when it is stopped', async () => {
+    const decoder = new BitmapDecoder();
+    const settled = Promise.allSettled([1, 2, 3].map(() => decoder.decode(IMAGE, OPTIONS)));
+    workers[0].tell('ready');
+    workers[0].crash('out of memory');
+    decoder.stop();
+    expect((await settled).map(({ status }) => status)).toEqual(Array(3).fill('rejected'));
+    expect(workers).toHaveLength(2);
+    expect(workers[1].terminated).toBe(true);
+  });
+
+  it('goes on with Workers after one that did not start, when one ran before', async () => {
+    const photo = { size: 32_000_000 } as Blob;
+    const decoder = new BitmapDecoder();
+    const first = decoder.decode(photo, OPTIONS);
+    workers[0].tell('ready');
+    workers[0].tell({ id: workers[0].asked[0].id, bitmap: bitmap('first') });
+    await first;
+    const second = decoder.decode(IMAGE, OPTIONS);
+    workers[1].crash('no memory');
+    expect(await second).toBe(HERE);
+    const third = decoder.decode(IMAGE, OPTIONS);
+    expect(workers).toHaveLength(3);
+    workers[2].tell({ id: workers[2].asked[0].id, bitmap: HERE });
+    await third;
+    decoder.stop();
   });
 
   it('gives a Worker 32,000,000 bytes at most, and ends it once it has decoded them', async () => {
@@ -197,7 +259,7 @@ describe('BitmapDecoder', () => {
     const waiting = new BitmapDecoder().decode(IMAGE, OPTIONS);
     workers[0].tell('ready');
     workers[0].onmessageerror?.();
-    await expect(waiting).rejects.toThrow(DecoderEndedError);
+    await expect(waiting).rejects.toThrow('failed');
     expect(workers[0].terminated).toBe(true);
   });
 

@@ -26,7 +26,7 @@ import {
 import { readOrientation } from '../../shared/utils/image-orientation.js';
 import type { ExternalFile, ExternalFiles, FileNeed } from '../external-files.js';
 import { GpuLedger, giveStorage, mipmappedTextureBytes } from '../gpu-ledger.js';
-import { BitmapDecoder, DecoderEndedError } from './bitmap-decoder.js';
+import { BitmapDecoder } from './bitmap-decoder.js';
 import {
   bytesAtLevel,
   type ImageSize,
@@ -74,7 +74,7 @@ interface ImageContent {
   readonly size: ImageSize;
 }
 
-/** How many times in a row a level is tried, when its failure may be no fault of the image */
+/** How many times in a row a level of an image that was decoded before is tried */
 const MAX_ATTEMPTS = 3;
 
 /** An image decoded at a level */
@@ -431,8 +431,8 @@ export class TextureCache {
 
   /**
    * Counts a failure to make a level of an image that was decoded before (for want of memory, for
-   * one), or whose Worker ended. The level is tried again until it is given up, which lasts while
-   * it is the one needed and the image is on the screen
+   * one). The level is tried again until it is given up, which lasts while it is the one needed
+   * and the image is on the screen
    */
   private failLevel(entry: ImageEntry, level: number, error: unknown): void {
     const count = entry.failure?.level === level ? entry.failure.count + 1 : 1;
@@ -587,8 +587,7 @@ export class TextureCache {
     } catch (error) {
       entry.decoding = null;
       if (!this.isHeld(entry)) return;
-      const mayBeRead = entry.readable || error instanceof DecoderEndedError;
-      if (mayBeRead) this.failLevel(entry, level, error);
+      if (entry.readable) this.failLevel(entry, level, error);
       else this.fail(entry, error);
     }
   }

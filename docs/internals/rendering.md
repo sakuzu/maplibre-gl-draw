@@ -938,8 +938,8 @@ the limit of the GPU memory.
   second, and the next image makes another one. Where it cannot be made or
   its script is not let run (the Content-Security-Policy of the page), the
   images are decoded on the thread of the page. When it fails while it
-  runs, the images it had not decoded are tried again in another one, three
-  times at most
+  runs, the images it had not decoded are tried again one at a time, each in
+  a Worker of its own, and only the one that ends its own Worker fails
 - Uploads happen only while rendering, never when a decode finishes: the
   context is shared with maplibre, which caches its GL state and resets that
   cache only after a custom layer's `render`. A frame uploads 4,194,304

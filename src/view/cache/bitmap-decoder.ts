@@ -13,6 +13,10 @@
  * them ({@link MAX_WORKER_BYTES}), and ends once it has decoded them; the next image makes another
  * one. It also ends when no image has come for a while.
  *
+ * A Worker that fails while it runs (for want of memory, say) takes every image it was decoding with
+ * it, and does not tell which one was the cause. Those are decoded again one at a time, each in a
+ * Worker of its own, so that only the image that ends its own Worker fails.
+ *
  * The library is not bundled and cannot name a file a Worker would load, so the script is given as
  * a `blob:` URL. A page whose Content-Security-Policy does not allow it (`worker-src blob:`), and a
  * place with no Worker, decode on the thread that asks, as before.
@@ -60,16 +64,6 @@ interface Running {
   isReady: boolean;
 }
 
-/**
- * The Worker ended before it decoded an image, which may be no fault of the image: another one
- * may have taken the memory
- *
- * @internal
- */
-export class DecoderEndedError extends Error {
-  override readonly name = 'DecoderEndedError';
-}
-
 /** @internal */
 export class BitmapDecoder {
   /** The Worker the next image is given to */
@@ -78,14 +72,16 @@ export class BitmapDecoder {
   private readonly workers = new Set<Running>();
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastId = 0;
+  /** The images of a Worker that failed, to be decoded one at a time */
+  private suspects: Job[] = [];
+  /** The Worker that decodes one of them */
+  private alone: Running | null = null;
+  /** Whether a Worker ran here once: a later one that cannot start is not refused by the page */
+  private hasRun = false;
   /** Whether a Worker cannot be used here */
   private isRefused = typeof Worker !== 'function' || typeof URL.createObjectURL !== 'function';
 
-  /**
-   * Decodes an image, as `createImageBitmap` does
-   *
-   * @throws {@link DecoderEndedError} (the promise rejects) when the Worker ended before
-   */
+  /** Decodes an image, as `createImageBitmap` does */
   decode(blob: Blob, options: ImageBitmapOptions): Promise<ImageBitmap> {
     this.current ??= this.isRefused ? null : this.start();
     const running = this.current;
@@ -94,18 +90,25 @@ export class BitmapDecoder {
     running.bytes += blob.size;
     if (running.bytes >= MAX_WORKER_BYTES) this.current = null;
     return new Promise((resolve, reject) => {
-      const id = ++this.lastId;
-      running.jobs.set(id, { blob, options, resolve, reject });
-      running.worker.postMessage({ id, blob, options });
+      this.give(running, { blob, options, resolve, reject });
     });
   }
 
   /** Ends the Workers, and what they have not decoded yet fails. A later image makes another one */
   stop(): void {
     this.stopIdleTimer();
+    const waiting = this.suspects.splice(0);
     for (const running of [...this.workers]) {
-      this.end(running, new DecoderEndedError('The decoding of the image was stopped'));
+      waiting.push(...takeAll(running.jobs));
+      this.end(running);
     }
+    for (const { reject } of waiting) reject(new Error('The decoding of the image was stopped'));
+  }
+
+  private give(running: Running, job: Job): void {
+    const id = ++this.lastId;
+    running.jobs.set(id, job);
+    running.worker.postMessage({ id, blob: job.blob, options: job.options });
   }
 
   private start(): Running | null {
@@ -117,6 +120,7 @@ export class BitmapDecoder {
       worker.onmessage = ({ data }: MessageEvent<Answer>) => {
         if (data === 'ready') {
           running.isReady = true;
+          this.hasRun = true;
           URL.revokeObjectURL(url);
         } else this.answer(running, data);
       };
@@ -128,9 +132,9 @@ export class BitmapDecoder {
       this.workers.add(running);
       return running;
     } catch {
-      // Refused by the policy of the page
+      // Refused by the policy of the page, unless one ran before
       URL.revokeObjectURL(url);
-      this.isRefused = true;
+      this.isRefused = !this.hasRun;
       return null;
     }
   }
@@ -146,6 +150,7 @@ export class BitmapDecoder {
     if (jobs.size > 0 || !this.workers.has(running)) return;
     if (running !== this.current) {
       this.end(running);
+      this.decodeSuspect();
       return;
     }
     this.stopIdleTimer();
@@ -155,27 +160,40 @@ export class BitmapDecoder {
   /** A Worker failed: for want of memory, say, or because its script was not let run */
   private fail(running: Running, message: string): void {
     if (!this.workers.has(running)) return;
-    if (running.isReady) {
-      const text = `The Worker that decodes the images failed: ${message}`;
-      this.end(running, new DecoderEndedError(text));
-      return;
+    const jobs = takeAll(running.jobs);
+    if (running === this.alone || (running.isReady && jobs.length === 1)) {
+      const error = new Error(`The Worker that decodes the image failed: ${message}`);
+      for (const { reject } of jobs) reject(error);
+    } else if (running.isReady) {
+      this.suspects.push(...jobs);
+    } else {
+      this.isRefused = !this.hasRun;
+      for (const { blob, options, resolve } of jobs) resolve(createImageBitmap(blob, options));
     }
-    this.isRefused = true;
-    const waiting = takeAll(running.jobs);
     this.end(running);
-    for (const { blob, options, resolve } of waiting) resolve(createImageBitmap(blob, options));
+    this.decodeSuspect();
   }
 
-  /** Ends a Worker; `error` is what the images it has not decoded fail with */
-  private end(running: Running, error?: Error): void {
+  /** Decodes the next image of a Worker that failed, once the one before is done */
+  private decodeSuspect(): void {
+    while (!this.alone) {
+      const job = this.suspects.shift();
+      if (!job) return;
+      this.alone = this.start();
+      if (this.alone) this.give(this.alone, job);
+      else job.reject(new Error('No Worker could be made to decode the image'));
+    }
+  }
+
+  private end(running: Running): void {
     this.workers.delete(running);
     if (this.current === running) {
       this.current = null;
       this.stopIdleTimer();
     }
+    if (this.alone === running) this.alone = null;
     running.worker.terminate();
     if (!running.isReady) URL.revokeObjectURL(running.url);
-    if (error) for (const { reject } of takeAll(running.jobs)) reject(error);
   }
 
   private stopIdleTimer(): void {
