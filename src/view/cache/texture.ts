@@ -26,6 +26,7 @@ import {
 import { readOrientation } from '../../shared/utils/image-orientation.js';
 import type { ExternalFile, ExternalFiles, FileNeed } from '../external-files.js';
 import { GpuLedger, giveStorage, mipmappedTextureBytes } from '../gpu-ledger.js';
+import { BitmapDecoder } from './bitmap-decoder.js';
 import {
   bytesAtLevel,
   type ImageSize,
@@ -150,6 +151,7 @@ export type ImageScaleFn = (size: Readonly<ImageSize>) => number;
  */
 export class TextureCache {
   private readonly entries = new Map<ImageSource, ImageEntry>();
+  private readonly decoder = new BitmapDecoder();
   private openings = 0;
   private decodes = 0;
   private decodingPixels = 0;
@@ -338,6 +340,7 @@ export class TextureCache {
     this.disposed = true;
     for (const entry of this.entries.values()) this.release(entry);
     this.entries.clear();
+    this.decoder.stop();
     if (this.frameTexture) this.deleteTexture(this.frameTexture);
     this.frameTexture = null;
   }
@@ -353,6 +356,7 @@ export class TextureCache {
       // The failure of an image that cannot be read is remembered: it is not read again
       if (!entry.error) this.entries.delete(entry.src);
     }
+    if (this.entries.size === 0) this.decoder.stop();
   }
 
   private addEntry(src: ImageSource): ImageEntry {
@@ -566,7 +570,7 @@ export class TextureCache {
   ): Promise<void> {
     entry.decoding = level;
     try {
-      const bitmap = await decodeAtLevel(blob, size, level, entry.turnKnown);
+      const bitmap = await this.decoder.decode(blob, optionsAtLevel(size, level, entry.turnKnown));
       entry.decoding = null;
       entry.readable = true;
       const wanted =
@@ -719,26 +723,21 @@ function hasContent(entry: ImageEntry): entry is ImageEntry & { content: ImageCo
 }
 
 /**
- * Decodes an image at a level, with straight alpha and turned as its EXIF orientation says
+ * How an image is decoded at a level: with straight alpha and turned as its EXIF orientation says
  *
  * @param turnKnown - Whether the size is the one of the image as it is turned. Otherwise only the
  *   shorter side is given, and the browser finds the other: an image turned comes out smaller than
  *   its level, never larger
  */
-function decodeAtLevel(
-  blob: Blob,
-  size: ImageSize,
-  level: number,
-  turnKnown: boolean,
-): Promise<ImageBitmap> {
+function optionsAtLevel(size: ImageSize, level: number, turnKnown: boolean): ImageBitmapOptions {
   const { width, height } = sizeAtLevel(size, level);
   const shorter = width < height ? { resizeWidth: width } : { resizeHeight: height };
   const scaled = turnKnown ? { resizeWidth: width, resizeHeight: height } : shorter;
-  return createImageBitmap(blob, {
+  return {
     premultiplyAlpha: 'none',
     imageOrientation: 'from-image',
     ...(level > 0 ? { ...scaled, resizeQuality: 'high' } : {}),
-  });
+  };
 }
 
 /**

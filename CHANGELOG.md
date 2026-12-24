@@ -35,7 +35,8 @@ features, groups, files and layers without writing it.
 - `normalizeImage(image)` makes an image ready to be kept as
   `document.load` does with an image file: at most 4,096 pixels on its
   longer side, encoded as WebP (JPEG or PNG in a browser that cannot
-  encode WebP). It takes and gives a `Blob`, and works in a Worker.
+  encode WebP). It takes and gives a `Blob`, and works in a Worker, where
+  Safari does not hold the page while it encodes.
 - `document.stringify` takes `getFile`, which gives the content of an
   image the document does not hold, so that it is written into the file.
 - `draw.extensions.fileProviders` takes providers of the images the
@@ -153,8 +154,14 @@ features, groups, files and layers without writing it.
   very coarse, or not at all. Now an image takes the memory of the size it
   is drawn at, and when the images on the screen do not fit together, all
   of them are drawn a little coarser.
+- Safari no longer holds the page for a tenth of a second and more for
+  each large image it draws: the images are decoded in a Worker, made with
+  the first of them from a `blob:` URL. Where the Content-Security-Policy
+  of the page does not allow it (`worker-src blob:`), they are decoded on
+  the thread of the page, as before.
 - `document.load`, `parseNative` and `parseGeoJSON` convert an image
-  without holding the thread while the browser encodes it, and an
+  without holding the thread while the browser encodes it (Safari still
+  holds it), and an
   embedded image over 4,096 pixels read in a Worker is scaled down and
   kept. It was left out with its feature.
 - A write of a few features (`update`, `updateMany` and the others) made
