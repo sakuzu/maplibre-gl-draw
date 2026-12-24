@@ -374,6 +374,17 @@ export function surfaceFillStep(
 }
 
 /**
+ * Whether a row has a geometry of a type with fills, cut with the step of the surface
+ *
+ * @internal
+ */
+export function hasFillType<G extends object>(rows: RowsToDraw<G>, group: G, row: number): boolean {
+  if (!rows.hasGeometry(group, row)) return false;
+  const type = rows.typeOf(group, row);
+  return type === 'Polygon' || type === 'MultiPolygon' || type === 'Circle';
+}
+
+/**
  * The cells of the step of the surface the fills of a row cover (the outer ring of each of its
  * polygons drawn), which the coarsening of its chunk is decided from
  *
@@ -386,9 +397,8 @@ export function rowFillCells<G extends object>(
   base: TessellationStep,
 ): number {
   const { rows } = context;
-  if (!rows.hasGeometry(group, row)) return 0;
+  if (!hasFillType(rows, group, row)) return 0;
   const type = rows.typeOf(group, row);
-  if (type !== 'Polygon' && type !== 'MultiPolygon' && type !== 'Circle') return 0;
   const slot = context.slots.polygon(
     rows.styleNumberOf(group, row),
     type,

@@ -67,7 +67,6 @@ import type {
 import { normalizeDisplayFeature } from './types.js';
 
 // The importers of these moved names keep their path (the definitions live in the parts)
-export { needsRetessellation } from './chunk-set.js';
 export type { DisplayBatchTarget, DisplayHitTestFn } from './types.js';
 
 /**

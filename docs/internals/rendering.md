@@ -1347,17 +1347,23 @@ document holds its rows in, moved, stand for them
 ## Retained mode for datasets
 
 The data of a dataset never enters the Store, so it is not part of the Store's
-retained batches. `Dataset` (`dataset/`) has its own retained
-mode. The data is assumed never to be edited and never to change order, so
-chunks are cut by space rather than by draw order.
+retained batches. Its rows are drawn by the same parts as the rows of the
+layers, from chunks of consecutive rows (`RowChunks`,
+`view/layer/row-chunks.ts`), each drawn in one draw whatever the types of its
+rows (`RowsRenderer`). So every row is drawn over the rows before it, inside a
+chunk and between chunks. The exception is a frame the terrain drape paints,
+where the points are drawn after the polygons and the lines (see
+[Analytic drape](#analytic-drape)). The data is assumed never to be edited, so
+the ranges of rows of the chunks are decided once, when the contents are
+replaced.
 
 `DatasetImpl` (`dataset/dataset.ts`) is a thin surface holding
 the public API, the events and the contents, and delegates to:
 
 - `DisplaySource` (`source.ts`): the contents, whatever form they were
   given in (see [Contents and their forms](#contents-and-their-forms))
-- `DisplayChunkSet` (`chunk-set.ts`): building, drawing and invalidating
-  the chunks
+- `DatasetRowsDrawing` (`rows-drawing.ts`): the drawing of the rows, with
+  `DatasetRows` (`rows.ts`), which reads them for the packing
 - `DisplayProviderLoader` (`provider.ts`): debounce, tile cache and order
   of provider responses
 - `CollisionThinningState` (`thinning.ts`): the winners
@@ -1371,30 +1377,26 @@ testing is in [Hit testing](./hit-testing.md).
 ### Contents and their forms
 
 The dataset reads its contents only through the `DisplaySource`
-contract: rows numbered in draw order, the bbox of each row, the spatial
-chunks and the spatial index over them, the id and the feature of a row,
-what the collision thinning reads, and a collector that walks the rows of a
-chunk into the intermediate data of its build. The drawing, the hit test,
+contract: rows numbered in draw order, the bbox of each row, the chunks of
+the rows and the spatial index over them, the id and the feature of a row,
+and what the collision thinning reads. The drawing, the hit test,
 the selection, the thinning and the terrain drape are written against it,
-so a new input form is one more implementation.
+so a new input form is one more implementation. `DatasetRows` reads the
+geometry, the style and the attributes of a row from either form through
+`RowsToDraw` (`view/layer/rows-to-draw.ts`), the interface the rows of the
+layers are packed through too.
 
 - `FeatureArraySource` (`source.ts`) holds an array of features
-  (`rows`, `setRows`, a provider). Its collector resolves the style
-  of each feature as the Store path does
+  (`rows`, `setRows`, a provider). The coordinates of a feature are laid out
+  in one work array while its row is packed
 - `TableSource` (`table-source.ts`) holds a table
-  (`table`, `setTable`). Its collector reads the coordinates from the
-  typed arrays of the table and packs points and lines straight into the
-  arrays of the GPU (`buildRetainedPacked` of the point renderer,
-  `buildRetainedPackedBatch` of the line renderer), with no object per row.
-  Polygons are handed to the polygon renderer as rings, as on the feature
-  path. A row has no individual style, so the style is resolved once per
-  rule color: the collector evaluates the rule on the column it reads
-  (once per code for a dictionary column) and asks the resolver of the
-  renderers with a feature that carries only that color. The packed arrays
-  hold the same values as the arrays of objects, so both forms draw the
-  same picture (`view/renderers/packed.test.ts`,
-  `dataset/table-dataset.test.ts` and `e2e/table.e2e.test.ts`
-  compare them)
+  (`table`, `setTable`). Its rows are packed from the typed arrays of the
+  table, with no feature per row (the rings of a polygon are made as arrays
+  while it is packed)
+- A style is resolved once per type and rule color (`RowStyleSlots`), and
+  per different `style` of the features, not per row. Both forms draw the
+  same picture (`dataset/table-dataset.test.ts` and
+  `e2e/table.e2e.test.ts` compare them)
 - The bboxes, the chunks and the spatial index of a table come from
   `prepareTable` (`table/prepare.ts`), a pure function that runs in a
   Worker. The public subpath `@sakuzu/maplibre-gl-draw/table` exports it
@@ -1405,8 +1407,9 @@ so a new input form is one more implementation.
 - A table builds a feature for a row only when one is asked for: a hit,
   the selection, `getFeatures`, `collectVisible`, `getRow`, the
   predicate of `externalPointRender` (for the point rows), a row drawn in
-  immediate mode (a dashed line or outline, a point shape without
-  instancing), and the lines and polygons handed to the terrain drape.
+  immediate mode (a point shape without instancing; on the terrain or the
+  globe, a dashed line or outline too), the lines and polygons handed
+  to the terrain drape, and every row of a chunk drawn by kind.
   `collectDrawnRows` and the other `getRow*` reads build none: they read
   the thinning mask, the spatial index and the bbox array
   (`DisplaySpatialIndex.searchWhere` filters the rows before it sorts
@@ -1414,112 +1417,101 @@ so a new input form is one more implementation.
   (`DisplaySource.rowOfId`; a table without an ids column parses the
   number instead)
 
-### Spatial chunks
+### Chunks in row order
 
-`partitionRows()` (`table/partition.ts`) splits the rows at the median
-of the centers of their bboxes along the axis of the larger extent, the way
-a k-d tree is built, until a range is small enough. It reads only typed
-arrays (the bboxes and the vertex counts), so the same function splits an
-array of features and, in a Worker, a table. A chunk holds the
-numbers of its rows, not the features.
+`partitionRows()` (`table/partition.ts`) cuts the rows into chunks from the
+first row to the last. It reads only typed arrays (the bboxes and the vertex
+counts), so the same function cuts an array of features and, in a Worker, a
+table.
 
-- A range stops when it has at most `CHUNK_TARGET_SIZE` (96) features and
-  at most `CHUNK_TARGET_VERTICES` (40,000) vertices. A single feature above
+- A chunk ends where one more row would take it over `CHUNK_TARGET_SIZE`
+  (96) rows or `CHUNK_TARGET_VERTICES` (40,000) vertices. A single row above
   the vertex target becomes a chunk of its own
-- Datasets of more than 50,000 features use a target of 4,096 features
-  (`chunkTargetSizeFor()`). A chunk is also the unit of drawing, and each
-  one costs a program switch and uniform setup per frame. Culling gets
-  coarser, but off-screen vertices are dropped by clipping, so the GPU
-  processes the same number of vertices
-- Cutting at the median evens out the counts whatever the distribution
-- Two cuts come before the median, however few the rows are, so that a chunk
-  does not reach both sides of the antimeridian. The rows whose bbox is wider
-  than 180 degrees of longitude (a country written in two parts at the
-  antimeridian) are parted from the others. When the others are together wider
-  than 180 degrees, those whose center is west of the meridian 0 are parted
-  from the rest
-- Inside a chunk the original order (draw order) is kept. Chunks are
-  ordered by their first row, so the overall draw order is roughly kept: of
-  two rows that overlap in different chunks, the later one may be drawn under
-  the earlier one. The two cuts above bring this to datasets small enough for
-  one chunk too, for the rows that overlap a wide row and those about the
-  meridian 0
-- A row without a geometry (its bbox is NaN) is left out of the chunks and
-  of the spatial index
+- Datasets of more than 50,000 rows with a geometry use a target of 4,096
+  rows (`chunkTargetSizeFor()`). A chunk is also the unit of drawing, and
+  each one costs a program switch and uniform setup per frame. Culling gets
+  coarser, but off-screen vertices are dropped by clipping
+- No chunk holds rows of two segments of 2^20 rows (`DATASET_SEGMENT_ROWS`).
+  An instance on the GPU carries the number of its row within its segment
+- A row without a geometry (its bbox is NaN) stays in the chunk of its
+  place, where it draws nothing. It is left out of the spatial index
 - Culling at draw time is an AABB test between the chunk bbox and the view.
-  Hit testing uses the spatial index of the rows instead, a static R-tree
+  Chunks are not cut by place, so rows whose neighbors in the order lie far
+  apart make wide chunks, and a small view draws more of them. Rows sorted by
+  place keep them small
+- Hit testing uses the spatial index of the rows instead, a static R-tree
   packed into typed arrays (`table/packed-rtree.ts`), built in one pass
   when the contents are replaced
 
-### Chunk batches
+### What a chunk holds
 
-`buildChunkBatches()` (`dataset/retained.ts`) builds the GPU resources of
-one chunk: polygon, line and point retained batches, plus the features that
-cannot be retained, drawn in immediate mode.
+A chunk is packed as a chunk of the rows of a layer is
+(`view/layer/table-collect.ts`): its points, lines and polygons in one
+instance buffer, in the order of the rows.
 
 - Vertices are baked relative to an origin. Only the projection uniforms
   and the zoom change per frame. A chunk that spreads widely is rebuilt
-  around the view at high zoom, as on the Store path
-- Line widths and point sizes are baked in physical pixels. Features
-  without a `createdZoom` are built with a width zoom of 0 and drawn with
-  0, which keeps their width constant on screen. Fixed-width and
-  zoom-scaled polygons and lines go into separate batches
-- Within a chunk the order is polygons, lines, points, then the immediate
-  features, then the immediate points. The exact original order within a
-  chunk is the price of batching
-- Dashed or dotted outlines and lines, images and point shapes without
-  instancing are drawn immediately after the chunk's batches
-- The point batches and the immediate points form the point part of the
-  chunk. `rebuildChunkPoints` rebuilds it alone, without touching the
-  polygons and the lines: the anchor elevations of the terrain and the
-  collision thinning change only the points
+  around the view at high zoom, and one with rows on both sides of the
+  antimeridian packs each part on the turn nearest to its origin (see
+  [Coordinate precision](./coordinate-precision.md))
+- The kinds of the rows of a chunk are looked at when the chunk first comes
+  into view, not when the contents are given
+- Point shapes without instancing cannot be packed: they end a chunk and are
+  drawn one at a time, in their place in the order. So are dashed or dotted
+  lines and outlines on the terrain and on the globe
+- Where the program of the drawing in one draw cannot be made, a chunk is a
+  run of rows of one kind, in the order of the rows as well (`by-kind` of
+  `RowsDrawing`). Dashed or dotted rows are drawn one at a time there, on a
+  flat map too
 
 ### Building across frames
 
-A chunk is built only when it first intersects the view, and building is
-sliced by time: at most `CHUNK_BUILD_BUDGET_MS` (12 ms) per frame, always at
-least one chunk. Chunks not built yet appear over the next frames, much
-like tiles arriving. Polygons are built in bundles of about 2,000 vertices,
-so one large surface does not stall a frame, and a chunk that is being
-rebuilt keeps drawing its previous batches until the new ones are ready.
+A chunk is built only when it first comes into view while the camera is
+still, and building is sliced by time: the datasets share one budget of
+`DATASET_BUILD_BUDGET_MS` (12 ms) per frame, and at least one step is done.
+Chunks not built yet appear over the next frames, much like tiles arriving. A chunk
+that is being rebuilt keeps drawing its previous batches until the new ones
+are ready. Nothing is built while the camera moves: zooming out brings many
+chunks into view at once, and building them would make the gesture stutter.
 With `timeSlicing: false` in the rendering settings the budget is
 infinite, and every chunk in view is built in the frame (see
 [Complete frames](#complete-frames)).
 
-A build has two phases, and the budget covers both. The first walks the
-rows of the chunk, applies the rule colors and resolves the styles into
-the intermediate data (`ChunkCollector`, in slices of
-`COLLECT_SLICE_ROWS`, 512 rows); the second builds the GPU resources from
-it. Starting a build does no work, so a first frame with hundreds of
-visible chunks walks only the chunks it has the budget for, instead of
-resolving the styles of the whole view at once.
+A build packs the rows a slice at a time (`RowChunks`, on the scheduling of
+`view/retained/chunk-scheduler.ts`), and the budget covers the look at the
+kinds of the rows too.
 
-With terrain, a chunk is also re-baked when the tile composition that
-covers it changes (`needsRetessellation`, a fingerprint from
-`tilingSignature` in `view/terrain/tiling.ts`), and only then. A chunk
-baked flat before terrain was active is re-baked once terrain is live.
+With terrain and on the globe, a chunk is packed for the surface. When the
+surface or the elevations change, a chunk in view checks its rows and packs
+again only those whose cut changed (`RowChunkCuts`,
+`view/layer/row-chunk-cuts.ts`), written into their places at once when all of
+them are checked. When one no longer fits its place, the chunk is built again.
+This waits for the camera to stop, so a chunk with fills cut for a coarser
+step tells the depth bias its ratio while it is drawn. Between a flat map, the
+terrain and the globe the chunks are built again, the ones before drawn until
+then.
 
 ### Rebuilding and disposal
 
-The batches of a chunk are discarded and rebuilt only when something baked
-into them changes:
+Besides a change of the surface (above) and an origin moved for the view, a
+chunk is built again only when something baked into it changes:
 
-- `setRows()`, `setTable()` or a provider response (the chunking
-  starts over)
-- `setStyleRule()`, `setBaseStyle()` (colors change; chunks are kept)
-- `setExternalPointRender()` (see
+- `setRows()`, `setTable()` or a provider response: the chunks go at once,
+  and the cutting starts over
+- `setStyleRule()`, `setBaseStyle()`: the chunks with the style before are
+  drawn until the new ones are built
+- `setExternalPointRender()`: the chunks go at once (see
   [Delegating point rendering](#delegating-point-rendering))
-- A change of the rendering pixel ratio, since widths are baked in physical
-  pixels. A `pixelRatio` passed in the options is fixed and never triggers
-  this
 - The hand-over of polygons and lines to the terrain drape starting or
-  stopping (see [Terrain](#terrain))
+  stopping (see [Terrain](#terrain)). A dataset keeps the chunks of one side
+  only, and those before are drawn until the new ones are built
 - The triangulation of a huge polygon finishing (only that chunk)
 
-A change of the rows the collision thinning draws discards nothing. Each
-chunk records the mask of drawn rows its point part was built with, and
-the draw rebuilds the point part of a chunk whose mask differs before it
-draws the chunk (see [Collision thinning](#collision-thinning)).
+The rendering pixel ratio is in the palette of the styles, not in the chunks,
+so a change of it writes the palette again. A `pixelRatio` passed in the
+options is fixed. A change of the rows the collision thinning draws builds
+nothing either (see [Collision thinning](#collision-thinning)). The chunks by
+kind have both baked in and are built again.
 
 `onRemove()` of the custom layer releases only the GPU resources. The
 dataset itself survives and is rebuilt on the next draw once the layer
@@ -1556,10 +1548,12 @@ when it is complete. Two things answer it.
 
 `timeSlicing` (rendering settings, true by default) is the one switch of
 the work that is spread over frames. With false, every frame is complete
-while the camera is still:
+while the camera is still (after the terrain changes, a chunk with a row
+that no longer fits its place is built in the next frame, and
+`hasPendingWork()` is true until then):
 
 - the chunks of the datasets in view are built in the frame
-  (`buildBudgetMs` of the chunk set is infinite)
+  (the budget of the builds is infinite)
 - every polygon is triangulated on the spot (the threshold of
   `TriangulationScheduler` is infinite)
 - the tile index of the analytic drape is built in the frame
@@ -1753,9 +1747,10 @@ type DatasetZoomScale = (zoom: number) => { scale: number; opacity: number };
 - It applies per dataset, never to the Store, and multiplies with the
   render scale
 - Every path of the dataset gets the same factors. The features drawn in
-  immediate mode (dashed lines and outlines, the point shape `icon`, every
-  feature when the retained renderers are missing) and the selection
-  highlight, with the feature it redraws over it, take them through the
+  immediate mode (the point shape `icon`, dashed lines and outlines on the
+  terrain and the globe, or on every surface when the rows are drawn by
+  kind, every feature when the retained renderers are missing) and the
+  selection highlight, with the feature it redraws over it, take them through the
   optional `factors` of `BatchManager.beginFrame`, which combines them with
   the factors of the layer (`combineDrawFactors`)
 - Dashes are cut from the width with the factor, so a dash and a gap scale
@@ -1793,8 +1788,9 @@ The winners are held as one byte per row (`selectCollisionWinnerRows`),
 whatever the form of the contents; the set of ids that
 `getVisibleFeatureIds` returns is built from it on the first request.
 
-Chunk batches are built from the winners only, and losers are removed
-from hit testing and from snapping to display data
+The chunks hold every point, and the losers are marked as not drawn on the
+GPU ([Drawing the new rows](#drawing-the-new-rows)). They are removed from
+hit testing and from snapping to display data
 (`snapping/providers/display.ts`), so nothing invisible can be grabbed.
 
 ### Hit radius of thinned points
@@ -1862,24 +1858,24 @@ selection sliced this way gives the same winners as one run in one go.
 
 ### Drawing the new rows
 
-A change of the drawn rows discards no batch and does not advance the
+A change of the drawn rows builds no chunk and does not advance the
 revision of the drape (the drape draws polygons and lines, which the
-thinning never removes; `drapeFeatures` ignores the drawn rows). A mask
-is never modified once it is in use, so its identity names it:
+thinning never removes; `drapeFeatures` ignores the drawn rows). The chunks
+hold the points of every band, and a texture holds the state of each row
+(`RowStateTexture`, `view/renderers/row-state.ts`):
 
-- A build of a chunk collects the mask of the moment it starts, and the
-  chunk records it with its batches (`pointsMask`)
-- Before a chunk is drawn, a chunk whose mask differs from the current
-  one has its point part rebuilt (`rebuildChunkPoints`). When its rows are
-  drawn alike in both masks (it has no point, or none of its points
-  changed) it only records the new mask
-- This rebuild runs in every frame, while the camera moves as well: until
-  it does, the points of another band would be drawn at this scale (after
-  a large zoom out, piled up into a solid patch). It costs a walk over the
-  rows of the chunk plus the packing of the points it draws, which the
-  thinning bounds by what fits on screen: about 2 ms to bring the whole of
-  260,000 points in view to a band with a few thousand winners, on the
-  CPU. The other rebuilds keep waiting for the camera to stop
+- `DatasetRowsDrawing` compares the mask of the drawn rows with the one the
+  state was written for, at the start of a frame and before it draws. A mask
+  is never modified once it is in use, so its identity names it
+- When it differs, the rows left out are marked `ROW_STATE_HIDDEN` and the
+  texture is written again. The shader drops the instances of those rows
+- This runs in every frame, while the camera moves as well, so the points of
+  another band are never drawn at this scale
+- The cost is GPU memory: the points left out stay in the chunks. A dataset
+  that is never thinned has the texture, but never writes it
+- The chunks by kind cannot hide a row. Those with a changed row are built
+  again once the camera is still, and draw the points of the band before
+  until then
 
 So the frame that switches the rows draws exactly those rows, and the
 queries (`collectDrawnRows`, `getVisibleFeatureIds`, `getThinningStats`)
@@ -1911,14 +1907,16 @@ externalPointRender?: (feature: Feature) => boolean;
   same reason as in collision thinning
 - Without a predicate the test is never reached and rendering is unchanged
 - `setExternalPointRender(predicate | undefined)` replaces or removes it.
-  The result is baked into the chunk batches, so a replacement discards as
-  many batches as `setStyleRule` does
+  The result is baked into the chunks, so a replacement releases them at
+  once: the pictures of the new renderer would lie over the points drawn
+  before
 
 The test is one helper, `isExternallyRenderedPoint` on
 `DatasetImpl`, and every path that can draw a point calls it:
 
-- The retained path (`collectPoint` in `dataset/retained.ts`) neither
-  batches the point nor sends it to the immediate list
+- The retained path (`DatasetRows`) reads the point as a row without a
+  geometry, so it is neither packed nor drawn one at a time. The predicate is
+  asked once for a row, when the row is first read
 - The immediate path (`drawImmediate`) removes it from the targets
 - The selection path (`dataset/selection.ts`) still draws the halo (the
   key color, radius plus 3 pixels) and skips only the redraw of the point
@@ -2003,8 +2001,7 @@ the path of maplibre's layers.
   lies on the Mercator map. An image inside one cell keeps its four corners
 - The retained batches of the Store rebuild when `globeGeneration`
   changes (`RetainedInvalidationWatch`), and the chunks of the
-  datasets when the fill cell differs from the one they were baked with
-  (`needsRetessellation`)
+  datasets check their rows against the new cells (`RowChunkCuts`)
 - On a flat map the cells are 0: nothing is cut, one station is drawn per
   segment and the vertex data is exactly what it was
 - While the terrain is drawn its step takes precedence and the globe adds
@@ -2102,7 +2099,7 @@ pixel is inside a polygon or how far it is from a line.
   Store (`collectDrapeElements`, `drape/pass.ts`). Once the drape has been
   usable for `DRAPE_STABLE_FRAMES` frames, the planner hands their
   polygons and lines over (`setDrapedDatasets`), and those datasets
-  stop baking them into their chunk batches. The hand-over is released at
+  cut chunks of their points alone. The hand-over is released at
   once when the drape stops being usable for a lasting reason, and kept
   through transient ones, so batches are not re-baked back and forth
 - Dashed and dotted lines and outlines are elements too. Their style
@@ -2297,8 +2294,9 @@ to physical pixels when drawn. All reads of the ratio go through
   (default 1). A host that shows the map scaled down uses it to shrink what
   is fixed in screen pixels by the same ratio
 - Retained batches bake the ratio and are rebuilt when it changes: the
-  Store path compares `builtPixelRatio`, datasets use
-  `syncDevicePixelRatio()`
+  Store path compares `builtPixelRatio`. The chunks of the datasets drawn
+  in one draw take it from the palette of their styles, which is written
+  again (`RowsStyles.setPixelRatio`)
 
 The render scale applies only to dimensions fixed in screen pixels, and a
 dimension that already scales with the zoom must not get it twice:

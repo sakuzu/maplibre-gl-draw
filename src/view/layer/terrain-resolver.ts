@@ -97,8 +97,8 @@ export class TerrainResolver {
     let stepChanged = false;
     // The ratio by which the step got finer. The shapes already baked are coarse by that ratio,
     // so it is used as the initial value of the depth bias (this keeps a hole from appearing for
-    // one frame before the re-bake; the retained batch side also reports its own ratio on every
-    // draw)
+    // one frame before the re-bake; a chunk of rows cut for an older step also reports its
+    // own ratio on every draw, `RowChunkCuts.reportCoarsening`)
     let staleRatio = 1;
     if (stepGrid !== terrainContext.stepGrid) {
       if (terrainContext.stepGrid > stepGrid && stepGrid > 0) {

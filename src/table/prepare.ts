@@ -52,7 +52,6 @@ export function prepareTable(table: Table): PreparedTable {
     length: reader.length,
     bounds: extentOf(rowBounds),
     rowBounds,
-    chunkRows: Int32Array.from({ length: reader.length }, (_, row) => row),
     chunkOffsets: chunks.offsets,
     chunkBounds: chunks.bounds,
     indexNodeSize: index.nodeSize,
@@ -136,7 +135,6 @@ export function transferList(table: Table | PreparedTable): ArrayBuffer[] {
 
   if (prepared) {
     add(prepared.rowBounds);
-    add(prepared.chunkRows);
     add(prepared.chunkOffsets);
     add(prepared.chunkBounds);
     add(prepared.indexBoxes);

@@ -114,6 +114,17 @@ features, groups, files and layers without writing it.
   that give a patch (the radius of a circle, the handles of a feature type
   or of a handle provider).
 
+- The rows of a dataset are drawn in their order, whatever their types: a
+  row covers every row before it. Rows close together used to be drawn as
+  polygons, then lines, then points, and the order between rows further
+  apart was kept only roughly. When a dataset relied on that to show its
+  points above its polygons, put the points after the polygons. What
+  an extension draws for `externalPointRender` still lies above every
+  row, and with the terrain on the points can lie above the lines and
+  the polygons.
+- The pieces a dataset is drawn in follow the order of its rows, not their
+  place. Rows sorted by place draw fastest when a small area is in view.
+  The points that thinning hides are held on the GPU too.
 - Reading the box of a layer or a group (`features.getBBox`) is faster
   for many features: the rows are read a batch at a time instead of one at
   a time. `createIdSet` keeps one copy of the IDs.

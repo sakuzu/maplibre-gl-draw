@@ -250,12 +250,6 @@ export interface PreparedTable {
    */
   readonly rowBounds: Float64Array;
   /**
-   * The rows of every chunk, chunk after chunk
-   *
-   * @internal
-   */
-  readonly chunkRows: Int32Array;
-  /**
    * The first row of each chunk, then the number of rows (the chunk count + 1 entries)
    *
    * @internal

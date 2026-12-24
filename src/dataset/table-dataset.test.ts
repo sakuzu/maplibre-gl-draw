@@ -7,8 +7,7 @@
  * The same rows are given once as features and once as columns, and the two datasets are
  * compared: what goes onto the retained batches (the polygons, the lines and the points with
  * their resolved styles, in draw order), what goes to immediate mode, what a hit returns, the
- * selection, the thinning and `getFeatures`. The mock renderers record what they are handed; the
- * packed arrays are compared with the arrays of objects in `packed.test.ts`.
+ * selection, the thinning and `getFeatures`. The mock renderers record what they are handed.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -38,7 +37,6 @@ import { toLineInstanceColor } from '../view/renderers/line/line-geometry.js';
 import type { LineBatchItem, RetainedLineBatch } from '../view/renderers/line/line-types.js';
 import type { SDFLineRenderer } from '../view/renderers/line/sdf-line.js';
 import type {
-  PackedPointInstances,
   PointInstanceDataFull,
   RetainedPointBatch,
 } from '../view/renderers/point/point-instance.js';
@@ -72,11 +70,10 @@ interface Recorded {
   lines: unknown[];
   points: unknown[];
   immediate: Feature[];
-  packedPointBuilds: number;
 }
 
 /** A draw target whose renderers record what they are handed (as plain values) */
-function createProbe(options: { packed?: boolean } = {}): {
+function createProbe(): {
   target: DisplayBatchTarget;
   recorded: Recorded;
 } {
@@ -85,7 +82,6 @@ function createProbe(options: { packed?: boolean } = {}): {
     lines: [],
     points: [],
     immediate: [],
-    packedPointBuilds: 0,
   };
   const pointValues = (points: PointInstanceDataFull[]): unknown =>
     points.map((p) => ({
@@ -137,15 +133,6 @@ function createProbe(options: { packed?: boolean } = {}): {
       },
       drawRetained: (): void => {},
       disposeRetained: (): void => {},
-      ...(options.packed
-        ? {
-            buildRetainedPacked: (packed: PackedPointInstances): RetainedPointBatch => {
-              recorded.packedPointBuilds++;
-              recorded.points.push({ packedCount: packed.count });
-              return {} as RetainedPointBatch;
-            },
-          }
-        : {}),
     },
     styles: new FeatureDrawer({
       gl: createStubGL(),
@@ -368,13 +355,10 @@ const RULE: StyleRule = {
 };
 
 /** Draws one dataset and returns what the renderers were handed */
-function drawDataset(
-  options: DatasetOptions,
-  probeOptions: { packed?: boolean } = {},
-): { recorded: Recorded; manager: DatasetManager } {
+function drawDataset(options: DatasetOptions): { recorded: Recorded; manager: DatasetManager } {
   const manager = createManager();
   manager.add(options);
-  const { target, recorded } = createProbe(probeOptions);
+  const { target, recorded } = createProbe();
   drawAll(manager, target);
   return { recorded, manager };
 }

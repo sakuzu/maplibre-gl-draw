@@ -20,6 +20,7 @@ import { RowsDraft } from './rows-draft.js';
 import type { RowsToDraw } from './rows-to-draw.js';
 import {
   collectRow,
+  hasFillType,
   isPackedKey,
   ROWS_LAYOUT,
   type RowsPackContext,
@@ -47,6 +48,8 @@ export interface PendingWrite {
 
 /** What a chunk of rows cut for the surface holds of each row (none on a flat map) */
 interface RowCut {
+  /** Whether a row of the chunk has fills cut with the step of the surface */
+  filled: boolean;
   readonly keys: Int32Array;
   readonly runMeters: Float32Array;
   readonly runMercator: Float32Array;
@@ -133,7 +136,10 @@ export function packRowInPlace(
     draft.writeRun(0, meters, mercator);
   }
   if (rows.patchRows(gpu, local, draft.finish(gpu.data.origin, gpu.data.palette))) {
-    if (cut) cut.keys[local] = draft.keys[0];
+    if (cut) {
+      cut.keys[local] = draft.keys[0];
+      cut.filled ||= hasFillType(context.rows, group, row);
+    }
     return 'written';
   }
   draft.releaseStyles();

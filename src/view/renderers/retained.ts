@@ -10,9 +10,6 @@
  * entry points, so that the drawing side does not depend on the internal
  * structure of BatchManager.
  *
- * The builders from packed typed arrays (`buildRetainedPacked` and `buildRetainedPackedBatch`)
- * are optional: a set without them gets the same data as arrays of objects.
- *
  * The immediate-mode API (drawAll / drawBatch) is not part of this type. A
  * retained-mode batch does not share resources with the shared buffers and
  * shared textures of immediate mode.
@@ -27,8 +24,7 @@ import type { SDFPolygonRenderer } from './polygon/sdf-polygon.js';
 export type RetainedLineRenderer = Pick<
   SDFLineRenderer,
   'buildRetainedBatch' | 'drawRetainedBatch' | 'disposeRetainedBatch'
-> &
-  Partial<Pick<SDFLineRenderer, 'buildRetainedPackedBatch'>>;
+>;
 
 /** Retained-mode API for polygons */
 export type RetainedPolygonRenderer = Pick<
@@ -40,8 +36,7 @@ export type RetainedPolygonRenderer = Pick<
 export type RetainedPointRenderer = Pick<
   PointInstanceRenderer,
   'buildRetained' | 'drawRetained' | 'disposeRetained'
-> &
-  Partial<Pick<PointInstanceRenderer, 'buildRetainedPacked'>>;
+>;
 
 /** Style resolution (used only once, at build time) */
 export type RetainedStyleResolver = Pick<

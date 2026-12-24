@@ -29,7 +29,7 @@ import { type RowsChunk, RowsRenderer } from '../view/renderers/rows/rows-render
 import { createChunkBuildBudget } from '../view/retained/chunk-scheduler.js';
 import { calculateOffsetUniforms } from '../view/shaders/helpers.js';
 import { TerrainContext } from '../view/terrain/context.js';
-import { INACTIVE_TERRAIN_STATE } from '../view/terrain/state.js';
+import { INACTIVE_TERRAIN_STATE, type TerrainRenderState } from '../view/terrain/state.js';
 import type { ViewRange } from '../view/viewport.js';
 import { DatasetRowsDrawing, type DatasetRowsDrawingHost, rangesIn } from './rows-drawing.js';
 import { FeatureArraySource } from './source.js';
@@ -69,6 +69,15 @@ const ring = (x: number, count = 4): TestRowInput => {
   });
   return { type: 'Polygon', coordinates: [[...positions, positions[0]]] };
 };
+
+/** The state of a terrain cut with a step (no terrain with the step 0) */
+const stepped = (stepGrid: number, generation: number): TerrainRenderState => ({
+  ...INACTIVE_TERRAIN_STATE,
+  active: stepGrid > 0,
+  stepGrid,
+  stepMeters: stepGrid * 40_000_000,
+  generation,
+});
 
 /** The rows in runs of `size`, with the box of each run */
 function rangesOf(source: FeatureArraySource, size: number): PreparedRanges {
@@ -412,6 +421,51 @@ describe('the builds', () => {
     frame([drawing], { surface: DRAPED });
     expect(chunks[0]).not.toBe(second);
     expect(second.disposed).toBe(true);
+  });
+
+  it('follow the terrain and the globe that come and go, the chunks before drawn until then', () => {
+    const { add, frame, chunks, terrain } = scene();
+    const { drawing } = add([point(0), ring(0)]);
+    frame([drawing]);
+    let [before] = chunks;
+    const surfaces: TableLayerSurface[] = [
+      { kind: 'terrain', draped: false },
+      { kind: 'globe', draped: false },
+      FLAT,
+    ];
+    for (const surface of surfaces) {
+      terrain.renderState = surface.kind === 'terrain' ? stepped(1 / 4096, 1) : stepped(0, 0);
+      expect(frame([drawing], { settled: false, surface })).toEqual(['rows 0-2']);
+      expect(chunks[0]).toBe(before);
+      frame([drawing], { surface });
+      expect(chunks[0]).not.toBe(before);
+      expect(before.disposed).toBe(true);
+      [before] = chunks;
+      expect(before.data.lines.surface).toBe(surface.kind !== 'flat');
+    }
+  });
+
+  it('cut for a coarser terrain tell the bias of the depth so while the camera moves', () => {
+    const { add, frame, terrain } = scene();
+    const { drawing } = add([ring(0)]);
+    const { drawing: unfilled } = add([point(0), line(0)], { id: 'unfilled' });
+    const surface: TableLayerSurface = { kind: 'terrain', draped: false };
+    terrain.renderState = stepped(1 / 1024, 1);
+    frame([drawing, unfilled], { surface });
+    // The step gets finer twice, and the resolver tells the ratio of the last one only
+    terrain.renderState = stepped(1 / 4096, 3);
+    terrain.tessellationCoarsening = 2;
+    // Without fills there is nothing the bias would keep out of the terrain
+    expect(frame([unfilled], { surface, settled: false })).toEqual(['rows 0-2']);
+    expect(terrain.tessellationCoarsening).toBe(2);
+    frame([drawing], { surface, settled: false });
+    expect(terrain.tessellationCoarsening).toBe(4);
+    // Cut for the new step once the camera is still (built again: it takes more room)
+    for (let i = 0; i < 3; i++) frame([drawing], { surface });
+    expect(drawing.hasPendingBuild).toBe(false);
+    terrain.tessellationCoarsening = 1;
+    frame([drawing], { surface, settled: false });
+    expect(terrain.tessellationCoarsening).toBe(1);
   });
 
   it('of new contents, or of other points drawn elsewhere, leave nothing drawn before', () => {

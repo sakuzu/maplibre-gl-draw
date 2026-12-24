@@ -321,7 +321,7 @@ export interface Dataset {
    *
    * The arrays are kept and read as they are, not copied. The rows are packed straight into the
    * GPU arrays, and a row becomes a feature only when it is asked for (a hit, the selection,
-   * `getFeatures`, `collectVisible`). The bboxes, the spatial chunks and the spatial index of the
+   * `getFeatures`, `collectVisible`). The bboxes, the chunks of the rows and the spatial index of the
    * hit testing are computed here, unless the table was prepared with `prepareTable`.
    *
    * @param table The table, or the result of `prepareTable` (from
@@ -339,7 +339,7 @@ export interface Dataset {
    * The factors are only multiplied in at draw time, so the retained batches are not rebuilt
    * (they take effect from the next frame). With the collision thinning on, the footprints of
    * the points change with the scale: the winners are picked again at once and, when they
-   * changed, the next frame rebuilds the points alone.
+   * changed, the next frame draws them, without building the chunks again.
    */
   setZoomScale(zoomScale: DatasetZoomScale | null): void;
   /** The zoom-dependent drawing factors in effect (null when not set) */
@@ -491,7 +491,7 @@ export interface Dataset {
    * draws with, during a zoom or pitch gesture as well, so there is nothing to call when the
    * camera moves or before drawing once at a given camera (a snapshot, a print). Changing the
    * settings picks the winners at once, for the band of the most recent frame, and the next
-   * frame draws them (only the points are rebuilt).
+   * frame draws them (the chunks are not built again).
    */
   setCollisionThinning(options: DatasetCollisionThinning | null): void;
   /** The collision thinning in effect (null when not set) */

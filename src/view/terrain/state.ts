@@ -160,21 +160,6 @@ export function isTerrainTessellationActive(context: TerrainContext): boolean {
 }
 
 /**
- * Whether the camera is in the middle of moving (used to decide to defer rebaking the
- * retained batches)
- */
-export function isTerrainCameraMoving(context: TerrainContext): boolean {
-  return context.cameraMoving;
-}
-
-/**
- * Records the movement of the camera (custom-layer calls this every frame)
- */
-export function setTerrainCameraMoving(context: TerrainContext, moving: boolean): void {
-  context.cameraMoving = moving;
-}
-
-/**
  * Reports the coarseness of the step that was used (the polygon renderer calls this when
  * building a batch)
  *

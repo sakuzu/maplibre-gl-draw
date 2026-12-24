@@ -16,6 +16,7 @@ import { createDrawOnEngine } from '../../api/impl/create-draw.js';
 import { createEngine } from '../../api/impl/engine.js';
 import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
 import { createStore } from '../../store/built-in/create-store.js';
+import { GEOMETRY_TYPES } from '../../store/built-in/types.js';
 import {
   createCountedInstance,
   createCountingGL,
@@ -148,6 +149,7 @@ interface Internals {
       kind: string;
       generation: number;
       anchor: number;
+      filled: boolean;
       keys: Int32Array;
       check: unknown;
     }
@@ -469,6 +471,50 @@ describe('the rows on the terrain and on the globe', () => {
     expect(after[1].gpu).toBe(before[1].gpu);
     expect(after[1].cut?.generation).toBe(after[0].cut?.generation);
     expect(renderer.stats.chunksBuilt - built).toBe(1);
+  });
+
+  it('know that a chunk holds a fill once a line in it is written as a polygon', () => {
+    const instance = instanceOf();
+    putTerrain(instance.map);
+    const line = (y: number, style?: object) => ({
+      type: 'LineString',
+      geometry: {
+        type: 'LineString',
+        coordinates: Array.from({ length: 30 }, (_, i) => [-0.5 + i * 0.03, y + (i % 2) * 0.01]),
+      },
+      style,
+    });
+    // The dashed line ends the chunk of the line: the polygon is in the chunk after it
+    const [written] = instance.draw.features.createMany([
+      line(0),
+      line(0.5, { lineStyle: 'dashed' }),
+      {
+        type: 'Polygon',
+        geometry: { type: 'Polygon', coordinates: [square(0, -0.5, 0.0001)] },
+      },
+    ] as never) as { id: string }[];
+    settle(instance);
+    const before = rowsChunks(rendererOf(instance));
+    expect(before.map(({ cut }) => cut?.filled)).toEqual([false, true]);
+
+    // Smaller than the line, the polygon is written into its place
+    const { store } = instance;
+    store.writeRows({
+      rows: Int32Array.of(store.tables.getRowRef(written.id) as number),
+      fields: new Map([['type', ['Polygon']]]),
+      geometry: {
+        types: Uint8Array.of(GEOMETRY_TYPES.indexOf('Polygon')),
+        coordinates: Float64Array.from(square(0, 0, 0.0001).flat()),
+        valuesPerPosition: 2,
+        partStarts: Int32Array.of(0, 1),
+        ringStarts: Int32Array.of(0, 1),
+        positionStarts: Int32Array.of(0, 5),
+      },
+    });
+    settle(instance);
+    const after = rowsChunks(rendererOf(instance));
+    expect(after[0].gpu).toBe(before[0].gpu);
+    expect(after[0].cut?.filled).toBe(true);
   });
 
   it('draw the chunks of the drawing before until the new ones are built in view, when the terrain comes and goes', () => {

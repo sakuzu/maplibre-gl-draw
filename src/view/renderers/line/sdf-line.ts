@@ -28,10 +28,8 @@ import { calculateOffsetUniforms, createProgram } from '../../shaders/helpers.js
 import { ProjectionUniformManager } from '../../shaders/projection.js';
 import { TerrainContext } from '../../terrain/context.js';
 import { NEUTRAL_DRAW_FACTORS, type RetainedDrawFactors } from '../draw-factors.js';
-import type { PackedLineItems } from './line-geometry.js';
 import {
   buildLineBatchArrays,
-  buildPackedLineBatchArrays,
   defaultLineOrigin,
   growFloat32,
   INSTANCE_STRIDE,
@@ -553,47 +551,6 @@ export class SDFLineRenderer {
     const origin = normalizeOrigin(options.origin ?? defaultLineOrigin(items));
 
     const arrays = buildLineBatchArrays(items, options.distanceZoom ?? 0, origin, this.pixelRatio);
-    if (!arrays) return null;
-
-    return createRetainedLineBatch(
-      this.gl,
-      arrays,
-      shape,
-      origin,
-      options.widthZoom ?? null,
-      this.textureSizeLimit(),
-      this.ledger,
-    );
-  }
-
-  /**
-   * Builds a retained-mode line batch from packed lines
-   *
-   * The same batch as `buildRetainedBatch` builds for the same lines, without an array per line.
-   *
-   * @returns The built batch, or null when the shader is not initialized or there are not
-   *   enough coordinates
-   *
-   * @internal
-   */
-  buildRetainedPackedBatch(
-    lines: PackedLineItems,
-    shape: LineBatchShape,
-    options: RetainedLineBuildOptions = {},
-  ): RetainedLineBatch | null {
-    if (!this.program || lines.count === 0) return null;
-
-    const first = lines.start[0] * lines.stride;
-    const origin = normalizeOrigin(
-      options.origin ?? [lines.coords[first] ?? 0, lines.coords[first + 1] ?? 0],
-    );
-
-    const arrays = buildPackedLineBatchArrays(
-      lines,
-      options.distanceZoom ?? 0,
-      origin,
-      this.pixelRatio,
-    );
     if (!arrays) return null;
 
     return createRetainedLineBatch(
