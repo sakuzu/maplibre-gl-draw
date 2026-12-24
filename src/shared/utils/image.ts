@@ -12,11 +12,7 @@
  * that it works in a Worker, and does not hold the thread while the browser encodes.
  */
 
-import {
-  EMBEDDED_IMAGE_MIME_TYPES,
-  type EmbeddedImageMimeType,
-  imageTypeOfBytes,
-} from './embedded-image.js';
+import { EMBEDDED_IMAGE_MIME_TYPES, type EmbeddedImageMimeType } from './embedded-image.js';
 
 /** An image made ready to be kept: at most 4,096 pixels on its longer side. */
 export interface NormalizedImage {
@@ -74,10 +70,10 @@ function calculateResizedDimensions(
 
   if (width > height) {
     newWidth = maxSize;
-    newHeight = Math.round(maxSize / aspectRatio);
+    newHeight = Math.max(1, Math.round(maxSize / aspectRatio));
   } else {
     newHeight = maxSize;
-    newWidth = Math.round(maxSize * aspectRatio);
+    newWidth = Math.max(1, Math.round(maxSize * aspectRatio));
   }
 
   return { width: newWidth, height: newHeight, needsResize: true };
@@ -202,14 +198,6 @@ async function hasTransparentPixel(
     }
   }
   return false;
-}
-
-/**
- * The type of an image read from its first bytes, whatever its `type` says; undefined when it is
- * not a PNG, JPEG, WebP or GIF
- */
-export async function readImageBlobType(image: Blob): Promise<EmbeddedImageMimeType | undefined> {
-  return imageTypeOfBytes(new Uint8Array(await image.slice(0, 12).arrayBuffer()));
 }
 
 /**

@@ -27,7 +27,8 @@
  *   shown and the hidden ones in that order, each with the values it has when it is reached
  */
 
-import { blobToDataUrl, readImageBlobType } from '../../../shared/utils/image.js';
+import { readImageBlob } from '../../../shared/utils/embedded-image.js';
+import { blobToDataUrl } from '../../../shared/utils/image.js';
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import type { InstanceDocument } from '../../../store/document-access.js';
 import { shownCheck } from '../../../store/local-visibility.js';
@@ -87,7 +88,7 @@ export function stringifyDocument(
   if (format !== 'native' && format !== 'geojson') {
     throw invalidInput(`The format must be native or geojson, not ${String(format)}`);
   }
-  const { perPart, readExternal } = readOptions(options);
+  const { perPart, readExternal } = readOptions(store, options);
   return writeParts(clock, () =>
     format === 'native'
       ? nativePieces(store, perPart, readExternal)
@@ -96,7 +97,10 @@ export function stringifyDocument(
 }
 
 /** The options, checked: the number of features of a part and the files read from outside */
-function readOptions(options: unknown): {
+function readOptions(
+  store: InstanceDocument,
+  options: unknown,
+): {
   readonly perPart: number;
   readonly readExternal: ReadExternalFile | undefined;
 } {
@@ -117,26 +121,33 @@ function readOptions(options: unknown): {
   }
   return {
     perPart,
-    readExternal: getFile && externalReader(getFile as (id: string) => Promise<unknown>),
+    readExternal: getFile && externalReader(store, getFile as (id: string) => Promise<unknown>),
   };
 }
 
 /** Reads the files `getFile` gives in the form the document holds its files in */
-function externalReader(getFile: (id: string) => Promise<unknown>): ReadExternalFile {
+function externalReader(
+  store: InstanceDocument,
+  getFile: (id: string) => Promise<unknown>,
+): ReadExternalFile {
   return async (id) => {
+    // The document may have taken the file in while another was read, or while this one is
+    const held = store.getFile(id);
+    if (held) return held;
     const content = await getFile(id);
-    if (content === undefined) return undefined;
+    if (content === undefined) return store.getFile(id);
     if (!(content instanceof Blob)) {
       throw invalidInput(`getFile must give a Blob or undefined for the file "${id}"`);
     }
-    // The type of the bytes: a load refuses a document with a file of another type
-    const mimeType = await readImageBlobType(content);
-    if (mimeType === undefined) {
+    // Checked as a load checks it: a load refuses a whole document for one file it cannot read
+    const info = await readImageBlob(content);
+    if (!info) {
       throw new DrawError(
         'unsupportedFormat',
         `getFile gave something else than a PNG, JPEG, WebP or GIF for the file "${id}"`,
       );
     }
+    const { mimeType } = info;
     const typed = content.type === mimeType ? content : content.slice(0, content.size, mimeType);
     return { id, mimeType, dataURL: await blobToDataUrl(typed) };
   };

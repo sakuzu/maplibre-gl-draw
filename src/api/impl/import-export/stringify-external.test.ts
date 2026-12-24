@@ -152,6 +152,27 @@ describe.each(FORMATS)('stringify(%s) with getFile', (format) => {
     ).rejects.toMatchObject({ name: 'DrawError', code: 'invalidInput' });
   });
 
+  it('fails for an image cut short, which a load would refuse the document for', async () => {
+    const { document } = instance(['a']);
+    const cut = png(2).slice(0, 8, 'image/png');
+    await expect(
+      textOf(document.stringify(format, { getFile: async () => cut })),
+    ).rejects.toMatchObject({ name: 'DrawError', code: 'unsupportedFormat' });
+  });
+
+  it('writes a file the document takes in while files are read', async () => {
+    const { document, store } = instance(['a', 'b']);
+    const [a, b] = await Promise.all([png(2), png(3)].map(dataUrlOf));
+    const getFile = vi.fn(async () => {
+      store.createFile({ id: 'a', mimeType: 'image/png', dataURL: a });
+      store.createFile({ id: 'b', mimeType: 'image/png', dataURL: b });
+      return undefined;
+    });
+    const parsed = await parse(format, await textOf(document.stringify(format, { getFile })));
+    expect(getFile.mock.calls).toEqual([['a']]);
+    expect(parsed.files.map((file) => file.dataURL).sort()).toEqual([a, b].sort());
+  });
+
   it('stops when the instance is destroyed while a file is read', async () => {
     const { document, edits } = instance(['a']);
     const getFile = async () => {
@@ -172,9 +193,12 @@ describe.each(FORMATS)('stringify(%s) with getFile', (format) => {
   });
 });
 
-it('asks for a file several images name once in native', async () => {
+it.each([
+  ['once', 'native', 1],
+  ['once for each', 'geojson', 2],
+] as const)('asks %s for a file several images name in %s', async (_name, format, times) => {
   const { document } = instance(['a', 'a']);
   const getFile = vi.fn(async () => png(2));
-  await textOf(document.stringify('native', { getFile }));
-  expect(getFile).toHaveBeenCalledTimes(1);
+  await textOf(document.stringify(format, { getFile }));
+  expect(getFile).toHaveBeenCalledTimes(times);
 });

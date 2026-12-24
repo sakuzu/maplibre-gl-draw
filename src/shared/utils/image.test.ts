@@ -12,8 +12,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeImage } from '../../api/normalize-image.js';
-import { StubFileReader } from '../../test-support/images.js';
-import { normalizeImageBlob, readImageBlobType, UnsupportedImageTypeError } from './image.js';
+import { pngHeader, StubFileReader } from '../../test-support/images.js';
+import { readImageBlob } from './embedded-image.js';
+import { normalizeImageBlob, UnsupportedImageTypeError } from './image.js';
 
 /** The type the stubbed canvas returns when WebP is requested, and when JPEG is */
 let webpComesBackAs = '';
@@ -90,6 +91,8 @@ describe('normalizeImageBlob', () => {
     [4000, 6000, 2731, 4096],
     [8192, 8192, 4096, 4096],
     [4096, 4096, 4096, 4096],
+    [10000, 1, 4096, 1],
+    [1, 10000, 1, 4096],
   ])('makes %i x %i pixels %i x %i', async (width, height, newWidth, newHeight) => {
     decodedSize = { width, height };
     expect(await normalizeImageBlob(image)).toMatchObject({ width: newWidth, height: newHeight });
@@ -183,6 +186,25 @@ describe('normalizeImage', () => {
     await expect(normalizeImage(image)).rejects.toMatchObject({ code: 'unsupportedFormat' });
   });
 
+  it('throws unsupportedFormat for what an Image cannot decode either', async () => {
+    createImageBitmap.mockRejectedValueOnce(new Error('The source image could not be decoded'));
+    vi.stubGlobal('document', {});
+    vi.stubGlobal('FileReader', StubFileReader);
+    vi.stubGlobal(
+      'Image',
+      class {
+        onerror: (() => void) | null = null;
+        set src(_value: string) {
+          queueMicrotask(() => this.onerror?.());
+        }
+      },
+    );
+    await expect(normalizeImage(new Blob(['text']))).rejects.toMatchObject({
+      name: 'DrawError',
+      code: 'unsupportedFormat',
+    });
+  });
+
   it('throws invalidInput for what is not a Blob', async () => {
     await expect(normalizeImage('data:image/png;base64,AAAA' as never)).rejects.toMatchObject({
       name: 'DrawError',
@@ -191,16 +213,32 @@ describe('normalizeImage', () => {
   });
 });
 
-describe('readImageBlobType', () => {
+describe('readImageBlob', () => {
+  /** A JPEG of 7 by 5 pixels, after segments of metadata of the length given */
+  const jpeg = (metadata: number): Uint8Array<ArrayBuffer> => {
+    const segments: number[] = [];
+    for (let left = metadata; left > 0; left -= 65_000) {
+      segments.push(0xff, 0xe1, 65_000 >> 8, 65_000 & 0xff, ...new Array(64_998).fill(0));
+    }
+    return new Uint8Array([0xff, 0xd8, ...segments, 0xff, 0xc0, 0, 17, 8, 0, 5, 0, 7, 3, 0]);
+  };
+
   it.each([
-    ['image/png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
-    ['image/jpeg', [0xff, 0xd8, 0xff, 0xe0]],
-    ['image/gif', [...Buffer.from('GIF89a')]],
-    ['image/webp', [...Buffer.from('RIFF\x04\0\0\0WEBPVP8 ')]],
-    [undefined, [...Buffer.from('<svg xmlns=')]],
-    [undefined, []],
-  ])('reads %s from the bytes, whatever the type of the Blob', async (type, bytes) => {
-    const blob = new Blob([new Uint8Array(bytes)], { type: 'image/svg+xml' });
-    expect(await readImageBlobType(blob)).toBe(type);
+    ['a PNG', pngHeader(30, 20), { mimeType: 'image/png', width: 30, height: 20 }],
+    ['a JPEG', jpeg(0), { mimeType: 'image/jpeg', width: 7, height: 5 }],
+    ['a JPEG after long metadata', jpeg(300_000), { mimeType: 'image/jpeg', width: 7, height: 5 }],
+    ['a GIF', new Uint8Array([...Buffer.from('GIF89a'), 4, 0, 3, 0]), { width: 4, height: 3 }],
+  ])('reads %s from the bytes, whatever the type of the Blob', async (_name, bytes, info) => {
+    expect(await readImageBlob(new Blob([bytes], { type: 'image/svg+xml' }))).toMatchObject(info);
+  });
+
+  it.each([
+    ['an SVG', new Uint8Array(Buffer.from('<svg/>'))],
+    ['nothing', new Uint8Array()],
+    ['a JPEG cut before its size', new Uint8Array([0xff, 0xd8])],
+    ['a PNG cut before its size', pngHeader(30, 20).slice(0, 8)],
+    ['a PNG of no pixels', pngHeader(0, 20)],
+  ])('gives null for %s', async (_name, bytes) => {
+    expect(await readImageBlob(new Blob([bytes], { type: 'image/png' }))).toBeNull();
   });
 });

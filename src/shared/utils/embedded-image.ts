@@ -84,12 +84,29 @@ export function embeddedImageToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: dataUrl.slice('data:'.length, dataUrl.indexOf(';')) });
 }
 
+/** The bytes read first by {@link readImageBlob}: the headers of nearly every image are in them */
+const HEAD_BYTES = 256 * 1024;
+
 /**
- * The type of an image read from its first 12 bytes; undefined when they are not those of a PNG,
- * JPEG, WebP or GIF
+ * Reads the type and the pixel size of an image from its bytes, whatever its `type` says, as
+ * {@link readEmbeddedImage} reads those of a data URL
+ *
+ * @returns null when it is not a PNG / JPEG / WebP / GIF, or its size cannot be read
  */
-export function imageTypeOfBytes(head: Uint8Array): EmbeddedImageMimeType | undefined {
-  return imageTypeOf(String.fromCharCode(...head.subarray(0, 12)));
+export async function readImageBlob(image: Blob): Promise<EmbeddedImageInfo | null> {
+  const info = await readHeaderOf(image.slice(0, HEAD_BYTES));
+  // The metadata before the size of a JPEG can be longer than the bytes read first
+  return info ?? (image.size > HEAD_BYTES ? readHeaderOf(image) : null);
+}
+
+async function readHeaderOf(image: Blob): Promise<EmbeddedImageInfo | null> {
+  const bytes = new Uint8Array(await image.arrayBuffer());
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  const info = readImageHeader(text);
+  return info && info.width > 0 && info.height > 0 ? info : null;
 }
 
 // ============================================================================
@@ -116,27 +133,12 @@ function u32be(b: string, i: number): number {
   return ((u8(b, i) << 24) >>> 0) + (u8(b, i + 1) << 16) + (u8(b, i + 2) << 8) + u8(b, i + 3);
 }
 
-function imageTypeOf(b: string): EmbeddedImageMimeType | undefined {
-  if (b.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
-  if (b.startsWith('GIF87a') || b.startsWith('GIF89a')) return 'image/gif';
-  if (b.startsWith('RIFF') && b.slice(8, 12) === 'WEBP') return 'image/webp';
-  if (u8(b, 0) === 0xff && u8(b, 1) === 0xd8) return 'image/jpeg';
-  return undefined;
-}
-
 function readImageHeader(b: string): EmbeddedImageInfo | null {
-  switch (imageTypeOf(b)) {
-    case 'image/png':
-      return readPng(b);
-    case 'image/gif':
-      return readGif(b);
-    case 'image/webp':
-      return readWebp(b);
-    case 'image/jpeg':
-      return readJpeg(b);
-    default:
-      return null;
-  }
+  if (b.startsWith('\x89PNG\r\n\x1a\n')) return readPng(b);
+  if (b.startsWith('GIF87a') || b.startsWith('GIF89a')) return readGif(b);
+  if (b.startsWith('RIFF') && b.slice(8, 12) === 'WEBP') return readWebp(b);
+  if (u8(b, 0) === 0xff && u8(b, 1) === 0xd8) return readJpeg(b);
+  return null;
 }
 
 function readPng(b: string): EmbeddedImageInfo | null {
