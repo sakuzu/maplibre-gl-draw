@@ -56,7 +56,6 @@ export interface FeatureDrawerDeps {
  * @internal
  */
 export class FeatureDrawer {
-  private map: MapLibreMap;
   /** Evaluated style rules of the draw instance, keyed by feature id */
   private readonly styleRules: StyleRuleCache;
   private sdfLineRenderer: SDFLineRenderer;
@@ -66,7 +65,6 @@ export class FeatureDrawer {
   private fillShaderManager: FillShaderManager;
 
   constructor(deps: FeatureDrawerDeps) {
-    this.map = deps.map;
     this.sdfLineRenderer = deps.sdfLineRenderer;
     this.pointShapeRenderer = deps.pointShapeRenderer;
     this.imageRenderer = deps.imageRenderer;
@@ -167,13 +165,7 @@ export class FeatureDrawer {
       // An image without an opacity of its own takes the one of the instance
       const imageOpacity =
         feature.style.imageOpacity === undefined ? (this.featureStyle.image?.opacity ?? 1) : 1;
-      this.imageRenderer.draw(
-        feature,
-        projectionData,
-        zoom,
-        () => this.map.triggerRepaint(),
-        opacity * imageOpacity,
-      );
+      this.imageRenderer.draw(feature, projectionData, zoom, opacity * imageOpacity);
     } else if (feature.type === 'Circle') {
       this.drawCircle(feature, projectionData, zoom, layer, opacity);
     } else if (feature.type === 'Freehand') {

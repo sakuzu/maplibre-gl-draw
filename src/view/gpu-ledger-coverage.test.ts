@@ -20,9 +20,8 @@
  *
  * Then the limit: after every allocation, the bytes held outside the rows stay under it, each part
  * that is always held within its ceiling and the parts that give way within their share (the
- * images give up what is not on the screen, draw smaller and wait, keeping their decoded image;
- * the drape draws without its tables, its meshes or its glyphs), the rows are not held under it,
- * and what is held outside the rows does not grow with the features.
+ * images give up what is not on the screen, draw smaller or are left out; the drape draws without
+ * its tables, its meshes or its glyphs), the rows are not held under it, and what is held outside the rows does not grow with the features.
  */
 
 import { readdir, readFile } from 'node:fs/promises';
@@ -38,6 +37,12 @@ import { DEFAULT_RENDERING_CONFIG } from '../shared/config/rendering.js';
 import { DEFAULT_SELECTION_CONFIG } from '../shared/config/selection.js';
 import { createStore } from '../store/built-in/create-store.js';
 import { RBushSpatialIndex } from '../store/spatial/spatial-index.js';
+import {
+  createFakeDecoder,
+  type FakeDecoder,
+  pngDataUrl,
+  settle,
+} from '../test-support/image-decoder.js';
 import {
   createDrawingMapStub,
   createSyntheticInput,
@@ -467,37 +472,18 @@ function countingAllocations(mock: StorageGL): () => number {
 // What the instances draw
 // ---------------------------------------------------------------------------
 
-/** A PNG of one pixel (the decode is the one of FakeImage) */
-const PNG =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+/** The image of the document `fillDocument` makes */
+const PNG = pngDataUrl(300, 100);
 
-/** The images decoded so far; a test finishes their decode */
-let images: FakeImage[] = [];
+/** Decodes the images of the test */
+let decoder: FakeDecoder = createFakeDecoder();
 
-/** The images made since the test began, each a decode */
-let imagesMade = 0;
-
-/** The size of the images the next decodes give */
-let imageSize = { width: 300, height: 100 };
-
-class FakeImage {
-  width = imageSize.width;
-  height = imageSize.height;
-  crossOrigin = '';
-  onload: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  src = '';
-  constructor() {
-    images.push(this);
-    imagesMade++;
+/** Draws frames until the images drawn are decoded and uploaded, or have no room */
+async function decodeImages(map: LedgerInstance['map'], input?: CustomRenderMethodInput) {
+  for (let frame = 0; frame < 6; frame++) {
+    map.render(input);
+    await decoder.finishAll();
   }
-}
-
-/** Finishes the decode of every image started, and lets the promises of the decodes settle */
-async function decodeImages(): Promise<void> {
-  for (const image of images.splice(0)) image.onload?.();
-  await Promise.resolve();
-  await Promise.resolve();
 }
 
 /** A terrain of four DEM tiles over the area the map stub shows */
@@ -675,12 +661,12 @@ function fillDocument(instance: LedgerInstance): string[] {
   );
 }
 
-/** Puts images on the map, each of an image of its own */
-function placeImages(instance: LedgerInstance, count: number): void {
+/** Puts square images on the map, drawn at their own size, each of an image of its own */
+function placeImages(instance: LedgerInstance, count: number, side: number): void {
   const { draw, store } = instance;
   for (let i = 0; i < count; i++) {
     // Another image for each: the cache keeps the textures by their data
-    const dataURL = PNG.replace('base64,', `base64,${'A'.repeat(4 * (i + 1))}`);
+    const dataURL = pngDataUrl(side, side, i);
     store.createFile({ id: `image-${i}`, mimeType: 'image/png', dataURL });
   }
   draw.features.createMany(
@@ -689,8 +675,8 @@ function placeImages(instance: LedgerInstance, count: number): void {
       geometry: { type: 'Point', coordinates: [-0.6 + 0.3 * i, 0.2] },
       properties: {
         'maplibre-gl-draw:imageFileId': `image-${i}`,
-        'maplibre-gl-draw:imageWidth': 300,
-        'maplibre-gl-draw:imageHeight': 100,
+        'maplibre-gl-draw:imageWidth': side,
+        'maplibre-gl-draw:imageHeight': side,
       },
     })) as never,
   );
@@ -749,17 +735,8 @@ function textSurface(key: string): QuadDrapeSurface {
 }
 
 beforeEach(() => {
-  images = [];
-  imagesMade = 0;
-  imageSize = { width: 300, height: 100 };
-  vi.stubGlobal('Image', FakeImage);
-  vi.stubGlobal('document', {
-    createElement: () => ({
-      width: 0,
-      height: 0,
-      getContext: () => ({ drawImage: () => undefined }),
-    }),
-  });
+  decoder = createFakeDecoder();
+  vi.stubGlobal('createImageBitmap', decoder.createImageBitmap);
 });
 
 afterEach(() => {
@@ -783,7 +760,7 @@ describe('the ledger of an instance holds everything its drawing allocates', () 
 
     const ids = fillDocument(instance);
     map.render();
-    await decodeImages();
+    await decodeImages(map);
     map.render();
     expect(ledger.snapshot().byPart.images ?? 0).toBeGreaterThan(0);
     expectLedgerMatches(mock, ledger);
@@ -820,7 +797,7 @@ describe('the ledger of an instance holds everything its drawing allocates', () 
     const { mock, map, ledger } = instance;
     fillDocument(instance);
     map.render(globeInput());
-    await decodeImages();
+    await decodeImages(map, globeInput());
     map.render(globeInput());
     map.render(globeInput());
     expectLedgerMatches(mock, ledger);
@@ -834,7 +811,7 @@ describe('the ledger of an instance holds everything its drawing allocates', () 
     const { mock, map, ledger } = instance;
     fillDocument(instance);
     for (let frame = 0; frame < 4; frame++) map.render();
-    await decodeImages();
+    await decodeImages(map);
     for (let frame = 0; frame < 4; frame++) map.render();
     expect(ledger.snapshot().byPart.demAtlas ?? 0).toBeGreaterThan(0);
     expect(getTerrainDrapeDebug(instance.engine.customLayer.getTerrainContext()).used).toBe(true);
@@ -875,7 +852,7 @@ describe('the points of the frames the drape paints', () => {
     fillDocument(instance);
     draw.features.createMany(gridPoints(500) as never);
     for (let frame = 0; frame < 4; frame++) map.render();
-    await decodeImages();
+    await decodeImages(map);
     renderSettled(instance);
     expect(getTerrainDrapeDebug(instance.engine.customLayer.getTerrainContext()).used).toBe(true);
     const draped = made.filter((chunk) => chunk.part === DRAPED_ROWS_PART && chunk.uploaded);
@@ -905,7 +882,7 @@ describe('the GPU side of an instance gives everything back', () => {
     const { mock, map, draw, ledger } = instance;
     const ids = fillDocument(instance);
     map.render();
-    await decodeImages();
+    await decodeImages(map);
     draw.selection.set('feature', ids);
     map.render();
     expect(ledger.snapshot().bytes).toBeGreaterThan(0);
@@ -919,7 +896,7 @@ describe('the GPU side of an instance gives everything back', () => {
     const { mock, map, fire, ledger } = instance;
     fillDocument(instance);
     map.render();
-    await decodeImages();
+    await decodeImages(map);
     map.render();
     mock.state.lost = true;
     fire('webglcontextlost');
@@ -940,7 +917,7 @@ describe('the GPU side of an instance gives everything back', () => {
     const { mock, map, engine, ledger } = instance;
     fillDocument(instance);
     map.render();
-    await decodeImages();
+    await decodeImages(map);
     map.render();
     const layers = engine.customLayer.getSlotLayers();
     const stub = map.map as unknown as {
@@ -1001,9 +978,11 @@ describe('the GPU side of an instance gives everything back', () => {
     const { mock, map, draw, ledger } = instance;
     fillDocument(instance);
     map.render();
-    expect(images.length).toBeGreaterThan(0);
+    await settle();
+    map.render();
+    expect(decoder.pending.length).toBeGreaterThan(0);
     draw.destroy();
-    await decodeImages();
+    await decoder.finishAll();
     map.render();
     expectNothingHeld(mock, ledger);
   });
@@ -1143,8 +1122,8 @@ describe('the drawing of the rows', () => {
     ledger.limitBytes = GPU_FLOOR_BYTES + 1;
     const watch = watchLimits(mock, ledger);
     fillDocument(instance);
+    await decodeImages(map);
     fillRows(instance);
-    await decodeImages();
     expect(() => renderSettled(instance)).not.toThrow();
     expect(() => map.render()).not.toThrow();
     const snapshot = ledger.snapshot();
@@ -1264,27 +1243,19 @@ describe('a build of the GPU side that fails', () => {
 });
 
 describe('the limit of what is held outside the rows', () => {
-  /** An image decoded, of a size */
-  const decoded = (width: number, height: number) =>
-    ({ width, height }) as unknown as HTMLImageElement;
-
-  /** The texture a cache holds for an image, or null */
-  const held = (cache: TextureCache, src: string): object | null =>
-    (cache as unknown as { imageCache: Map<string, object> }).imageCache.get(src) ?? null;
-
-  /** A cache with images waiting for their upload */
-  function cacheOf(mock: StorageGL, ledger: GpuLedger, sources: Record<string, HTMLImageElement>) {
-    const cache = new TextureCache(mock.gl, ledger);
-    const internals = cache as unknown as {
-      decodedImages: Map<string, HTMLImageElement>;
-      uploadImage(src: string, img: HTMLImageElement): { texture: object } | null;
-    };
-    for (const [src, img] of Object.entries(sources)) internals.decodedImages.set(src, img);
-    return {
-      cache,
-      upload: (src: string) => internals.uploadImage(src, sources[src] as never),
-    };
+  /** Draws frames of images, each at its own size, until nothing is left to do */
+  async function drawImages(cache: TextureCache, sources: string[]): Promise<(object | null)[]> {
+    for (let frame = 0; frame < 50; frame++) {
+      cache.beginFrame();
+      const infos = sources.map((src) => cache.acquireImageTexture(src, () => 1));
+      cache.endFrame(Date.now());
+      if (!cache.hasPendingWork) return infos;
+      await decoder.finishAll();
+    }
+    throw new Error('the images still have work after 50 frames');
   }
+
+  const [A, B] = [pngDataUrl(1000, 1000, 1), pngDataUrl(1000, 1000, 2)];
 
   it('is 64,000,000 bytes, more than the floor', () => {
     expect(new GpuLedger().limitBytes).toBe(64_000_000);
@@ -1293,60 +1264,50 @@ describe('the limit of what is held outside the rows', () => {
     expect(() => new GpuLedger(GPU_FLOOR_BYTES - 1)).toThrow();
   });
 
-  it('makes the texture of an image whole while it fits', () => {
+  it('makes the texture of an image whole while it fits', async () => {
     const mock = storageGL();
     const ledger = new GpuLedger(GPU_FLOOR_BYTES + 10_000_000);
-    const { upload } = cacheOf(mock, ledger, { a: decoded(1000, 1000) });
-    upload('a');
+    await drawImages(new TextureCache(mock.gl, ledger), [A]);
     expect(mock.textureBytes()).toBe(mipmappedTextureBytes(1000, 1000, 4));
     expect(ledger.outsideRowBytes).toBe(mock.textureBytes());
     expectLedgerMatches(mock, ledger);
   });
 
-  it('gives up the images not on the screen first, for one that does not fit', () => {
+  it('gives up the images not on the screen first, for one that does not fit', async () => {
     const mock = storageGL();
     const ledger = new GpuLedger(GPU_FLOOR_BYTES + 6_000_000);
-    const sources = { a: decoded(1000, 1000), b: decoded(1000, 1000) };
-    const { cache, upload } = cacheOf(mock, ledger, sources);
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
-    upload('a');
-    // a was drawn ten seconds ago: it is not on the screen
-    now.mockReturnValue(1_010_000);
-    upload('b');
-    expect(ledger.outsideRowBytes).toBeLessThanOrEqual(6_000_000);
-    expect(held(cache, 'a')).toBeNull();
-    expect(held(cache, 'b')).not.toBeNull();
+    const watch = watchLimits(mock, ledger);
+    const cache = new TextureCache(mock.gl, ledger);
+    await drawImages(cache, [A]);
+    // a is no longer on the screen: b takes its room, whole
+    await drawImages(cache, [B]);
+    expect(watch.broken).toEqual([]);
     expect(mock.textureBytes()).toBe(mipmappedTextureBytes(1000, 1000, 4));
     expectLedgerMatches(mock, ledger);
   });
 
-  it('draws an image on the screen from a smaller picture past the limit, and whole again', () => {
+  it('draws the images on the screen from smaller pictures past the limit, and whole again', async () => {
     const mock = storageGL();
     const ledger = new GpuLedger(GPU_FLOOR_BYTES + 6_000_000);
-    const sources = { a: decoded(1000, 1000), b: decoded(1000, 1000) };
-    const { cache, upload } = cacheOf(mock, ledger, sources);
-    upload('a');
-    // a is on the screen: b is drawn from a smaller picture
-    const reduced = upload('b');
-    expect(reduced).not.toBeNull();
-    expect(held(cache, 'a')).not.toBeNull();
-    expect(ledger.outsideRowBytes).toBeLessThanOrEqual(6_000_000);
-    expect(mock.textureBytes()).toBeLessThan(2 * mipmappedTextureBytes(1000, 1000, 4));
+    const watch = watchLimits(mock, ledger);
+    const cache = new TextureCache(mock.gl, ledger);
+    await drawImages(cache, [A]);
+    // a is on the screen too: both are drawn from a smaller picture
+    expect(await drawImages(cache, [A, B])).not.toContain(null);
+    expect(watch.broken).toEqual([]);
+    expect(mock.textureBytes()).toBe(2 * mipmappedTextureBytes(500, 500, 4));
     expectLedgerMatches(mock, ledger);
-    // The room comes back: its whole picture is made again
+    // The room comes back: their whole pictures are made again
     ledger.limitBytes = GPU_FLOOR_BYTES + 20_000_000;
-    cache.sweep(Date.now());
-    expect(held(cache, 'b')).toBeNull();
-    expect(upload('b')).not.toBeNull();
+    await drawImages(cache, [A, B]);
     expect(mock.textureBytes()).toBe(2 * mipmappedTextureBytes(1000, 1000, 4));
     expectLedgerMatches(mock, ledger);
   });
 
-  it('waits with an image when next to nothing is left', () => {
+  it('leaves out an image when next to nothing is left', async () => {
     const mock = storageGL();
     const ledger = new GpuLedger(GPU_FLOOR_BYTES + 100);
-    const { upload } = cacheOf(mock, ledger, { a: decoded(1000, 1000) });
-    expect(upload('a')).toBeNull();
+    expect(await drawImages(new TextureCache(mock.gl, ledger), [A])).toEqual([null]);
     expectNothingHeld(mock, ledger);
   });
 
@@ -1395,42 +1356,36 @@ describe('the limit of what is held outside the rows', () => {
     expect(ledger.snapshot().byPart.rows ?? 0).toBeGreaterThan(500 * 40);
   });
 
-  it('keeps an image waiting past it, and the frames still draw', async () => {
+  it('leaves an image out past it, and the frames still draw', async () => {
     const instance = tracked();
     const { mock, map, ledger } = instance;
-    ledger.limitBytes = GPU_FLOOR_BYTES + 1_000;
+    ledger.limitBytes = GPU_FLOOR_BYTES + 500;
     fillDocument(instance);
     map.render();
-    await decodeImages();
+    await decodeImages(map);
     expect(() => map.render()).not.toThrow();
-    expect(ledger.snapshot().byPart.images ?? 0).toBeLessThan(1_000);
+    expect(ledger.snapshot().byPart.images ?? 0).toBe(0);
     expect(ledger.snapshot().rowBytes).toBeGreaterThan(0);
     expectLedgerMatches(mock, ledger);
   });
 
-  it('keeps an image that waits decoded, asks for no frame, and draws it once there is room', async () => {
+  it('asks for no frame and no decode for an image with no room, and draws it once there is', async () => {
     const instance = tracked();
     const { mock, map, ledger } = instance;
     const repaint = (map.map as unknown as { triggerRepaint: ReturnType<typeof vi.fn> })
       .triggerRepaint;
-    ledger.limitBytes = GPU_FLOOR_BYTES + 1_000;
+    ledger.limitBytes = GPU_FLOOR_BYTES + 500;
     fillDocument(instance);
-    map.render();
-    await decodeImages();
-    expect(imagesMade).toBe(1);
+    await decodeImages(map);
     const asked = repaint.mock.calls.length;
-    for (let frame = 0; frame < 5; frame++) {
-      map.render();
-      await decodeImages();
-    }
-    // The image is not decoded again, and no frame is asked for while it waits
-    expect(imagesMade).toBe(1);
+    await decodeImages(map);
+    expect(decoder.started).toBe(0);
     expect(repaint.mock.calls.length).toBe(asked);
     expect(ledger.snapshot().byPart.images ?? 0).toBe(0);
-    // The room comes back: the next frame draws it, from the image kept decoded
+    // The room comes back
     ledger.limitBytes = DEFAULT_GPU_LIMIT_BYTES;
-    map.render();
-    expect(imagesMade).toBe(1);
+    await decodeImages(map);
+    expect(decoder.started).toBe(1);
     expect(ledger.snapshot().byPart.images ?? 0).toBe(mipmappedTextureBytes(300, 100, 4));
     expectLedgerMatches(mock, ledger);
   });
@@ -1439,8 +1394,7 @@ describe('the limit of what is held outside the rows', () => {
 /** Draws the frames of a scene with its images decoded */
 async function drawScene(instance: LedgerInstance, input?: () => CustomRenderMethodInput) {
   const { map } = instance;
-  for (let frame = 0; frame < 3; frame++) map.render(input?.());
-  await decodeImages();
+  await decodeImages(map, input?.());
   for (let frame = 0; frame < 3; frame++) map.render(input?.());
 }
 
@@ -1462,13 +1416,12 @@ describe('after every allocation, what is held outside the rows', () => {
 
   for (const scene of scenes) {
     it(`stays within the limit, the share and the ceilings, ${scene.name}`, async () => {
-      if (scene.largeImages) imageSize = { width: 2048, height: 2048 };
       const instance = tracked({ terrain: scene.terrain });
       const { mock, draw, ledger } = instance;
       if (scene.share !== undefined) ledger.limitBytes = GPU_FLOOR_BYTES + scene.share;
       const watch = watchLimits(mock, ledger);
       const ids = fillDocument(instance);
-      if (scene.largeImages) placeImages(instance, scene.largeImages);
+      if (scene.largeImages) placeImages(instance, scene.largeImages, 1400);
       await drawScene(instance, scene.globe ? globeInput : undefined);
       draw.selection.set('feature', ids);
       await drawScene(instance, scene.globe ? globeInput : undefined);
@@ -1484,11 +1437,10 @@ describe('after every allocation, what is held outside the rows', () => {
   }
 
   it('stays within the limit when the terrain comes after images that took their share', async () => {
-    imageSize = { width: 2048, height: 2048 };
     const instance = tracked();
     const { mock, map, draw, ledger } = instance;
     const watch = watchLimits(mock, ledger);
-    placeImages(instance, 3);
+    placeImages(instance, 3, 1667);
     await drawScene(instance);
     // Next to nothing is left of the share
     expect(ledger.roomBytes).toBeLessThan(ledger.shareBytes / 100);
@@ -1619,10 +1571,10 @@ describe('the drape past the share of the parts that give way', () => {
   it('draws an image on the terrain without the drape when its mesh does not fit', async () => {
     const instance = tracked({ terrain: true });
     const { mock, map, ledger } = instance;
-    // Room for the whole picture of the image, and not for a mesh of the drape
-    ledger.limitBytes = GPU_FLOOR_BYTES + mipmappedTextureBytes(300, 100, 4) + 1_000;
+    // Room for a small picture of the image, and not for a mesh of the drape
+    ledger.limitBytes = GPU_FLOOR_BYTES + mipmappedTextureBytes(38, 38, 4) + 100;
     const watch = watchLimits(mock, ledger);
-    placeImages(instance, 1);
+    placeImages(instance, 1, 300);
     await drawScene(instance);
     expect(ledger.snapshot().byPart.images ?? 0).toBeGreaterThan(0);
     expect(ledger.roomBytes).toBeLessThan(terrainMeshBytes(32));

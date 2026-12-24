@@ -453,8 +453,8 @@ describe('FeatureDrawer#drawFeature and the opacity of the layer', () => {
     drawer.drawFeature(image as Feature, {} as never, 14, layer);
     drawer.drawFeature(image as Feature, {} as never, 14);
 
-    expect(draw.mock.calls[0][4]).toBe(0.25);
-    expect(draw.mock.calls[1][4]).toBe(1);
+    expect(draw.mock.calls[0][3]).toBe(0.25);
+    expect(draw.mock.calls[1][3]).toBe(1);
   });
 });
 

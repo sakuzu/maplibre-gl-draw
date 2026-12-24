@@ -823,9 +823,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     // Declare the switch to a new frame (this invalidates the memoized uniforms held by each
     // renderer; see shaders/frame.ts)
     beginRenderFrame();
-    // The textures of the images not drawn for a while go, and an image drawn from a smaller
-    // picture takes its whole picture again once there is room for it
-    r.textureCache.sweep(Date.now());
+    r.textureCache.beginFrame();
 
     // While the camera is moving, nothing of the datasets is built
     const cameraBusy = map?.isMoving?.() === true || map?.isZooming?.() === true;
@@ -1053,6 +1051,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     if (index === frame.segments.length - 1) {
       renderForeground(renderDeps, frame);
       engine.tableRetained?.endFrame();
+      r.textureCache.endFrame(Date.now());
       // What the extents read changed while the frame was drawn: the next frame runs the pass
       if (engine.rowExtents && extentsStale()) engine.mapInstance?.triggerRepaint();
       engine.frame = null;
@@ -1257,6 +1256,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       // The extents of the rows moved wait for the next frame to be written
       if (engine.rowExtents && extentsStale()) return true;
       if (datasets?.hasPendingWork()) return true;
+      if (engine.renderers?.textureCache.hasPendingWork) return true;
       for (const renderer of dynamicOverlayRenderers) {
         if (renderer.hasPendingWork?.()) return true;
       }

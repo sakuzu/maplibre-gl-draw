@@ -106,7 +106,7 @@ export function initRenderers(deps: InitRenderersDeps): Renderers {
     onImageError,
   } = deps;
   const gpu = scope.gpu;
-  const textureCache = new TextureCache(gl, gpu);
+  const textureCache = new TextureCache(gl, gpu, () => mapInstance.triggerRepaint());
   const terrain = scope.terrain;
   const quadShader = new QuadShader(gl).useLedger(gpu).useTerrainState(terrain);
   const imageRenderer = new ImageRenderer(
@@ -116,6 +116,7 @@ export function initRenderers(deps: InitRenderersDeps): Renderers {
     quadShader,
     (fileId) => store.getFile(fileId),
     onImageError,
+    pixelRatio,
   );
 
   const strokeRenderer = new StrokeRenderer(mapInstance, gl, pixelRatio, terrain, gpu);

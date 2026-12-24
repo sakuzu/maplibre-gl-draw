@@ -909,25 +909,44 @@ only that vertex is drawn.
 ### ImageRenderer
 
 `ImageRenderer` (`view/renderers/image.ts`) draws Image features as
-textured quads; `draw()` takes an `onNeedRedraw` callback that fires when
-the image becomes ready.
+textured quads, from the textures of the `TextureCache`
+(`view/cache/texture.ts`). An image takes the memory of what it covers on the
+screen, not of its size, so that large photos are drawn side by side within
+the limit of the GPU memory.
 
-- It asks the `TextureCache` (`view/cache/texture.ts`) for the texture of
-  the image's data URL (`acquireImageTexture`). The first call starts the
-  decode (one per data URL, shared by every caller) and returns null;
-  nothing is drawn until the decode finishes and requests a redraw
-- The next frame that asks uploads the decoded image. Uploads happen only
-  while rendering, never from `img.onload`: the context is shared with
-  maplibre, which caches its GL state and resets that cache only after a
-  custom layer's `render`. The upload sets `UNPACK_FLIP_Y_WEBGL` and
-  `UNPACK_PREMULTIPLY_ALPHA_WEBGL` to false (the shaders expect straight
-  alpha) and restores the values and the texture binding it found
-- An image larger than `MAX_TEXTURE_SIZE` is scaled down to fit, and image
-  textures get mipmaps, since images are often drawn smaller than their
-  size. The display size still comes from the image's own size
-- A failed decode is not retried every frame (only after
-  `invalidateImage`), and a decode that finishes after the layer is removed
-  is dropped
+- A texture is made at a level: the size of the image halved some number of
+  times. The level is the smallest that covers what the image takes on the
+  screen, in physical pixels (`image-levels.ts`). `ImageRenderer` tells that
+  size with each draw (`acquireImageTexture`), from the corners projected
+  when the map is pitched, and the largest of the draws of a frame counts
+- `endFrame` chooses the levels of the images drawn in the frame together.
+  When they do not fit in what is left of the share of the parts that give
+  way (`GpuLedger`), all of them take a coarser level by the same steps, down
+  to 16 pixels on the longer side. An image with no room even then has no
+  texture. An image keeps a texture one level finer than it needs, so a small
+  change of the zoom makes nothing again
+- An image is kept as its encoded content, a `Blob`, and decoded and scaled
+  by `createImageBitmap` each time it is made at another level. The decoded
+  image is closed when it is uploaded. Until then the image is drawn from the
+  texture it has. Few images are decoded at once, those that give memory back
+  first
+- Uploads happen only while rendering, never when a decode finishes: the
+  context is shared with maplibre, which caches its GL state and resets that
+  cache only after a custom layer's `render`. A frame uploads 4,194,304
+  pixels at most (a larger image goes alone), and the next frame goes on.
+  The upload sets `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL`
+  to false (the shaders expect straight alpha) and restores the values and
+  the texture binding it found
+- While an image has no texture (it is not in the document, is being decoded,
+  has failed or has no room), a frame filled with `#cccccc` is drawn in its
+  place, from a texture of one texel. It has the place, the size, the
+  rotation and the opacity of the image. A feature without `imageWidth` or
+  `imageHeight` has no frame, since its size is not known
+- `draw.hasPendingWork()` is true until every image drawn has the texture of
+  its level. An image that failed or has no room is not waited for
+- A failed decode is not retried, and a decode that finishes after the layer
+  is removed is dropped. An image not drawn for 30 seconds is forgotten, and
+  read again when it is drawn
 - The quad is drawn with the `QuadShader`, scaled with the zoom relative to
   `createdZoom`
 

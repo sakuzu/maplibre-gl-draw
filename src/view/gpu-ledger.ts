@@ -87,10 +87,11 @@ const IMAGE_GRID_MAX_VERTICES = QUAD_GRID_MAX_CELLS + 2 * QUAD_GRID_MAX_DIVISION
 /**
  * The most bytes the quads and the grids of the images hold: the four corners and their texture
  * coordinates (4 corners of 2 floats each), and the largest grid (its vertices of 2 floats, their
- * texture coordinates of 2 floats and 6 indices of 2 bytes per cell)
+ * texture coordinates of 2 floats and 6 indices of 2 bytes per cell), and the texture of one texel
+ * the frames in the place of images are drawn from
  */
 const IMAGE_QUADS_CEILING_BYTES =
-  2 * (4 * 2 * 4) + IMAGE_GRID_MAX_VERTICES * 2 * 4 * 2 + QUAD_GRID_MAX_CELLS * 6 * 2;
+  2 * (4 * 2 * 4) + IMAGE_GRID_MAX_VERTICES * 2 * 4 * 2 + QUAD_GRID_MAX_CELLS * 6 * 2 + 4;
 
 /**
  * The most bytes the extents of the aggregates (the selection, and the sets framed in a color)

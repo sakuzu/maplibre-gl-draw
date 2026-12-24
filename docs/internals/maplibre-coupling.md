@@ -798,15 +798,15 @@ Each item has the same five parts.
   resets the cache when a custom layer touches the context outside those
   calls.
 - What we rely on — avoidance + assumption. Every texture is uploaded
-  during rendering: an image decoded in `img.onload` is only kept, and the
-  next frame that needs it uploads it (`TextureCache.acquireImageTexture`
-  in `src/view/cache/texture.ts`). `uploadRgbaTexture` sets
+  during rendering: an image decoded between two frames is only kept, and
+  the next frame that needs it uploads it (`TextureCache.acquireImageTexture`
+  in `src/view/cache/texture.ts`). `makeTexture` sets
   `UNPACK_FLIP_Y_WEBGL` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL` to false
   explicitly (the shaders expect straight alpha, first row at the top) and
   restores the previous values and the texture binding afterwards, so it
   borrows the state rather than relying on `setDirty`. A decode that
-  finishes after the layer is removed is dropped. Images are scaled down to
-  `MAX_TEXTURE_SIZE` and get mipmaps.
+  finishes after the layer is removed is dropped. Images are never
+  larger than `MAX_TEXTURE_SIZE` and get mipmaps.
 - Symptoms when it breaks — an upload outside `render` would desynchronize
   maplibre's cache, and a later upstream upload could skip a pixel store
   call: a raster or icon premultiplied twice (dark halos) or flipped.

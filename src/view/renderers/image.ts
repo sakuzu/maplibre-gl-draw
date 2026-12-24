@@ -6,7 +6,8 @@
  *
  * A renderer that draws image features.
  * It draws images using TextureCache and QuadShader.
- * The image data is obtained from the FileData of the Store.
+ * The image data is obtained from the FileData of the Store. While an image has no texture to be
+ * drawn from, a gray frame is drawn in its place.
  */
 
 import type { Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
@@ -15,12 +16,20 @@ import {
   metersToDegreesLat,
   metersToDegreesLng,
 } from '../../shared/math/index.js';
+import type { ImageProperties } from '../../shared/types/model.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import { getTileSize } from '../../shared/utils/map.js';
+import { type PixelRatioInput, resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
 import { getImageProperties } from '../../shared/utils/property.js';
 import type { Coordinate, Feature, FileData } from '../../store/types.js';
-import type { TextureCache } from '../cache/texture.js';
-import { computeQuadVertices, type QuadShader } from '../shaders/quad.js';
+import type { ImageScaleFn, TextureCache } from '../cache/texture.js';
+import { computeQuadVertices, type QuadShader, type QuadVertices } from '../shaders/quad.js';
+
+/**
+ * The most a side of an image is taken to be longer on a pitched map than on a flat one: a corner
+ * near the camera, or behind it, is projected without a bound
+ */
+const MAX_PITCH_ENLARGEMENT = 4;
 
 /**
  * The type of the function that obtains file data
@@ -51,10 +60,11 @@ export class ImageRenderer {
   private quadShader: QuadShader;
   private getFileData: GetFileDataFn;
   private onError: ImageErrorFn | undefined;
-  /** Features drawn while their image was decoding, by dataURL (reported if it fails) */
-  private waitingFeatures = new Map<string, Set<string>>();
+  private pixelRatio: PixelRatioInput | undefined;
   /** The dataURL each feature was last reported for, by feature ID */
   private reportedFailures = new Map<string, string>();
+  /** The dataURLs whose failure was logged */
+  private loggedFailures = new Set<string>();
 
   constructor(
     map: MapLibreMap,
@@ -63,12 +73,14 @@ export class ImageRenderer {
     quadShader: QuadShader,
     getFileData: GetFileDataFn,
     onError?: ImageErrorFn,
+    pixelRatio?: PixelRatioInput,
   ) {
     this.map = map;
     this.textureCache = textureCache;
     this.quadShader = quadShader;
     this.getFileData = getFileData;
     this.onError = onError;
+    this.pixelRatio = pixelRatio;
   }
 
   /**
@@ -84,53 +96,48 @@ export class ImageRenderer {
    * @param feature The image feature
    * @param projectionData MapLibre's ProjectionData
    * @param zoom The current zoom level
-   * @param onNeedRedraw Callback for when a redraw is needed
    * @param opacityFactor Multiplied into the opacity of the image (the opacity of its layer)
    */
-  draw(
-    feature: Feature,
-    projectionData: ProjectionData,
-    zoom: number,
-    onNeedRedraw?: () => void,
-    opacityFactor = 1,
-  ): void {
+  draw(feature: Feature, projectionData: ProjectionData, zoom: number, opacityFactor = 1): void {
     if (feature.type !== 'Image') return;
 
     const properties = getImageProperties(feature);
     if (!properties.imageFileId) return;
 
-    // Obtain the FileData from the Store
-    const fileData = this.getFileData(properties.imageFileId);
-    // No FileData yet: a transient state (in a shared document the feature can arrive before
-    // its file), so the feature is drawn without its image and nothing is logged.
-    if (!fileData) return;
-
     const coord = coordinatesOf(feature) as Coordinate;
+    // No FileData is a transient state (in a shared document the feature can arrive before its
+    // file), so nothing is logged
+    const src = this.getFileData(properties.imageFileId)?.dataURL;
+    const image =
+      src === undefined
+        ? null
+        : this.textureCache.acquireImageTexture(src, this.scaleOf(coord, properties, zoom));
+    if (src !== undefined && !image) this.reportFailure(feature.id, properties.imageFileId, src);
+
+    // The size in pixels at the created zoom: the size of the feature, or else of the image. The
+    // frame of an image with neither is not drawn
+    const width = properties.imageWidth || image?.width;
+    const height = properties.imageHeight || image?.height;
+    if (!width || !height) return;
+    const texture = image?.texture ?? this.textureCache.acquireFrameTexture();
+    if (!texture) return;
+
+    const vertices = this.computeVertices(coord, properties, width, height, zoom);
+    const opacity = (feature.style.imageOpacity ?? 1.0) * opacityFactor;
+    this.quadShader.draw(vertices, texture, opacity, projectionData, zoom);
+  }
+
+  /**
+   * The corners of an image of a size in pixels at its created zoom
+   */
+  private computeVertices(
+    coord: Coordinate,
+    properties: ImageProperties,
+    width: number,
+    height: number,
+    zoom: number,
+  ): QuadVertices {
     const latitude = coord[1];
-
-    // The texture is keyed by the dataURL. While the image is decoding nothing is drawn; the
-    // decode (shared per dataURL) requests a redraw when it finishes, and that frame uploads it
-    const imageFileId = properties.imageFileId;
-    const src = fileData.dataURL;
-    const textureInfo = this.textureCache.acquireImageTexture(
-      src,
-      () => {
-        this.waitingFeatures.delete(src);
-        onNeedRedraw?.();
-      },
-      (error) => {
-        console.error(`Failed to load image: ${imageFileId}`, error);
-        this.reportFailure(src, error);
-      },
-    );
-    if (!textureInfo) {
-      this.noteMissingImage(feature.id, src);
-      return;
-    }
-
-    // The size in pixels at the created zoom: the size of the feature, or else of the image
-    const displayWidth = properties.imageWidth || textureInfo.width;
-    const displayHeight = properties.imageHeight || textureInfo.height;
 
     // Scale relative to how it is displayed at createdZoom
     // At createdZoom the image is displayed at its original pixel size
@@ -138,56 +145,57 @@ export class ImageRenderer {
     const scale = properties.scale || 1;
 
     // Pixel -> meter conversion at createdZoom
-    const tileSize = this.getMapTileSize();
-    const metersPerPixel = getMetersPerPixel(latitude, createdZoom, tileSize);
-    const widthMeters = displayWidth * scale * metersPerPixel;
-    const heightMeters = displayHeight * scale * metersPerPixel;
+    const metersPerPixel = getMetersPerPixel(latitude, createdZoom, this.getMapTileSize());
 
     // Convert meters -> degrees
-    const widthDeg = metersToDegreesLng(widthMeters, latitude);
-    const heightDeg = metersToDegreesLat(heightMeters);
+    const widthDeg = metersToDegreesLng(width * scale * metersPerPixel, latitude);
+    const heightDeg = metersToDegreesLat(height * scale * metersPerPixel);
 
     // Rotation angle (degrees -> radians)
     const rotationRad = ((properties.rotation || 0) * Math.PI) / 180;
-
-    // Compute the quad vertices
-    const vertices = computeQuadVertices(coord[0], coord[1], widthDeg, heightDeg, rotationRad);
-
-    // Draw
-    const opacity = (feature.style.imageOpacity ?? 1.0) * opacityFactor;
-    this.quadShader.draw(vertices, textureInfo.texture, opacity, projectionData, zoom);
+    return computeQuadVertices(coord[0], coord[1], widthDeg, heightDeg, rotationRad);
   }
 
   /**
-   * Records a feature whose image is not drawn: reports it at once when the image has failed,
-   * otherwise waits for the decode (the cache tells only the caller that started it)
+   * How large an image is drawn, in pixels of the screen per pixel of the image
    */
-  private noteMissingImage(featureId: string, src: string): void {
+  private scaleOf(coord: Coordinate, properties: ImageProperties, zoom: number): ImageScaleFn {
+    return (size) => {
+      const width = properties.imageWidth || size.width;
+      const height = properties.imageHeight || size.height;
+      const enlargement = (properties.scale || 1) * 2 ** (zoom - (properties.createdZoom || zoom));
+      let shownWidth = width * enlargement;
+      let shownHeight = height * enlargement;
+      if (this.map.getPitch?.() > 0) {
+        // On a pitched map an image is larger near the camera, and smaller far from it
+        const corners = this.computeVertices(coord, properties, width, height, zoom);
+        const [topLeft, topRight, bottomLeft, bottomRight] = [
+          corners.topLeft,
+          corners.topRight,
+          corners.bottomLeft,
+          corners.bottomRight,
+        ].map((corner) => this.map.project(corner));
+        const longer = (flat: number, one: number, other: number) =>
+          Math.min(Math.max(one, other), flat * MAX_PITCH_ENLARGEMENT);
+        shownWidth = longer(shownWidth, topLeft.dist(topRight), bottomLeft.dist(bottomRight));
+        shownHeight = longer(shownHeight, topLeft.dist(bottomLeft), topRight.dist(bottomRight));
+      }
+      const pixelRatio = resolvePixelRatio(this.pixelRatio);
+      return Math.max(shownWidth / size.width, shownHeight / size.height) * pixelRatio;
+    };
+  }
+
+  /** Reports a feature whose image has failed, once per image */
+  private reportFailure(featureId: string, fileId: string, src: string): void {
     const error = this.textureCache.getImageError(src);
-    if (error) {
-      this.reportFeature(featureId, src, error);
-      return;
-    }
-    let waiting = this.waitingFeatures.get(src);
-    if (!waiting) {
-      waiting = new Set();
-      this.waitingFeatures.set(src, waiting);
-    }
-    waiting.add(featureId);
-  }
-
-  /** Reports every feature that was waiting for an image that failed */
-  private reportFailure(src: string, error: Error): void {
-    const waiting = this.waitingFeatures.get(src);
-    this.waitingFeatures.delete(src);
-    for (const featureId of waiting ?? []) this.reportFeature(featureId, src, error);
-  }
-
-  /** Reports a feature once per image */
-  private reportFeature(featureId: string, src: string, error: Error): void {
-    if (this.reportedFailures.get(featureId) === src) return;
+    if (!error || this.reportedFailures.get(featureId) === src) return;
     this.reportedFailures.set(featureId, src);
-    this.onError?.(featureId, error);
+    if (!this.loggedFailures.has(src)) {
+      this.loggedFailures.add(src);
+      console.error(`Failed to load image: ${fileId}`, error);
+    }
+    // Told after the frame: what the application does then does not run while it is drawn
+    queueMicrotask(() => this.onError?.(featureId, error));
   }
 
   /**
@@ -207,31 +215,8 @@ export class ImageRenderer {
     if (!properties.imageFileId) return null;
 
     const coord = coordinatesOf(feature) as Coordinate;
-    const latitude = coord[1];
-
-    // The size in pixels at the created zoom
-    const displayWidth = properties.imageWidth;
-    const displayHeight = properties.imageHeight;
-
-    // Scale relative to how it is displayed at createdZoom
-    const createdZoom = properties.createdZoom || zoom;
-    const scale = properties.scale || 1;
-
-    // Pixel -> meter conversion at createdZoom
-    const tileSize = this.getMapTileSize();
-    const metersPerPixel = getMetersPerPixel(latitude, createdZoom, tileSize);
-    const widthMeters = displayWidth * scale * metersPerPixel;
-    const heightMeters = displayHeight * scale * metersPerPixel;
-
-    // Convert meters -> degrees
-    const widthDeg = metersToDegreesLng(widthMeters, latitude);
-    const heightDeg = metersToDegreesLat(heightMeters);
-
-    // Rotation angle
-    const rotationRad = ((properties.rotation || 0) * Math.PI) / 180;
-
-    // Compute the quad vertices
-    const vertices = computeQuadVertices(coord[0], coord[1], widthDeg, heightDeg, rotationRad);
+    const { imageWidth, imageHeight } = properties;
+    const vertices = this.computeVertices(coord, properties, imageWidth, imageHeight, zoom);
 
     // Compute the bounding box
     const lngs = [

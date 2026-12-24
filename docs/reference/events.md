@@ -460,7 +460,7 @@ own MapLibre layers between the divisions places them again here (see
 The image of an Image feature could not be decoded. `source` is `image`,
 `featureId` names the feature, and `error` is a `DrawError` with the code
 `unsupportedFormat` whose `details` holds what was thrown. It fires once
-per image, and the feature is drawn without it.
+per feature and image, and a gray box is drawn in the place of the image.
 
 A failure of `draw.document.load()` rejects its promise instead.
 

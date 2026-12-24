@@ -114,6 +114,11 @@ features, groups, files and layers without writing it.
   that give a patch (the radius of a circle, the handles of a feature type
   or of a handle provider).
 
+- An image that cannot be drawn yet, or at all, is drawn as a gray box
+  (`#cccccc`) of its place, size, rotation and opacity: while it is being
+  decoded, when it is not in the document, and when its decoding failed.
+  Nothing was drawn before. `draw.hasPendingWork()` is true until the
+  images on the screen are drawn at their size.
 - Reading the box of a layer or a group (`features.getBBox`) is faster
   for many features: the rows are read a batch at a time instead of one at
   a time. `createIdSet` keeps one copy of the IDs.
@@ -126,6 +131,11 @@ features, groups, files and layers without writing it.
 
 ### Fixed in 2.3.0
 
+- Several large images on the screen are all drawn. An image took the GPU
+  memory of its whole size, so the second photo of 4,096 pixels was drawn
+  very coarse, or not at all. Now an image takes the memory of the size it
+  is drawn at, and when the images on the screen do not fit together, all
+  of them are drawn a little coarser.
 - `document.load`, `parseNative` and `parseGeoJSON` convert an image
   without holding the thread while the browser encodes it, and an
   embedded image over 4,096 pixels read in a Worker is scaled down and

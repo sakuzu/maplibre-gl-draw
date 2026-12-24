@@ -351,8 +351,11 @@ describe('the options, the datasets, the images and the stacking order', () => {
     return observeParity(t, async () => {
       await t.draw.document.load(NATIVE, { mode: 'replace' });
       t.map.render();
-      await vi.advanceTimersByTimeAsync(1000);
-      t.map.render();
+      // The frames the drawing asks for: its size is read, it is decoded, and its failure is told
+      for (let frame = 0; frame < 4; frame++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        t.map.render();
+      }
     });
   });
 });

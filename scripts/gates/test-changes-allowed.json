@@ -1550,6 +1550,31 @@
       "path": "src/api/impl/load-errors.test.ts",
       "change": "the stub of the image conversion follows the function that takes a Blob",
       "unit": "normalizeImage and the getFile of stringify"
+    },
+    {
+      "path": "src/view/cache/texture.test.ts",
+      "change": "rewritten: an image is decoded from a Blob by createImageBitmap at a level, chosen at the end of a frame",
+      "unit": "the images drawn at their size on the screen"
+    },
+    {
+      "path": "src/view/gpu-ledger-coverage.test.ts",
+      "change": "the images are decoded by a stub of createImageBitmap, and past the limit all of them are drawn smaller instead of the last one",
+      "unit": "the images drawn at their size on the screen"
+    },
+    {
+      "path": "src/view/gpu-ledger.test.ts",
+      "change": "the ceiling of the quads of the images counts the texel of the frame drawn in the place of an image",
+      "unit": "the images drawn at their size on the screen"
+    },
+    {
+      "path": "src/view/renderers/drawer.test.ts",
+      "change": "the image renderer no longer takes a callback for a redraw",
+      "unit": "the images drawn at their size on the screen"
+    },
+    {
+      "path": "src/parity/events.test.ts",
+      "change": "an image that cannot be decoded is told in a frame the drawing asks for, so its scene draws the frames asked for",
+      "unit": "the images drawn at their size on the screen"
     }
   ]
 }
