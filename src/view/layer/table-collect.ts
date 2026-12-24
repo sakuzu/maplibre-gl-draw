@@ -14,8 +14,8 @@
  * neither a fill nor an outline draws nothing; a width without a created zoom is fixed on screen
  * (negative).
  *
- * What is packed of a row reads its geometry through one function (`rowGeometryOf`), so that the
- * shapes drawn are read in one place.
+ * The rows are read through one interface (`RowsToDraw`), whatever holds them, and their geometries
+ * through one function (`rowGeometryOf`), so that the shapes drawn are read in one place.
  *
  * On the terrain and on the globe a chunk is packed for the surface (`RowsSurface`), with the
  * formulas the renderers of the features use there: a fill is cut with the step of the surface,
@@ -34,12 +34,7 @@ import type { FeatureStyle, FeatureType, StyleRule } from '../../shared/types/mo
 import type { Color } from '../../shared/types/style.js';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolveContentPixelRatio, resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
-import {
-  type DrawnRows,
-  type RowGroup,
-  rowNumber,
-  rowValue,
-} from '../../store/built-in/drawn-rows.js';
+import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Coordinate, Feature } from '../../store/types.js';
 import { tessellateSurfaceFill } from '../globe-subdivision.js';
 import { toPackedPointStyle } from '../renderers/batch-manager.js';
@@ -62,7 +57,7 @@ import {
   ROWS_STYLE_FLOATS,
   type RowsPalette,
 } from '../renderers/rows/rows-format.js';
-import { applyRuleColor, evaluateStyleRuleValue, type StyleRuleChannel } from '../style-rule.js';
+import { evaluateStyleRuleValue, type StyleRuleChannel } from '../style-rule.js';
 import { anchorElevationMeters } from '../terrain/anchor.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { TERRAIN_MAX_TILED_COARSEN } from '../terrain/metrics.js';
@@ -76,6 +71,7 @@ import {
 import { reportTerrainCoarsening } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
 import type { RowsDraft } from './rows-draft.js';
+import type { DrawnGeometry, RowsToDraw } from './rows-to-draw.js';
 import { dashSegmentLength, packCircleCenter, writeRowStyle } from './table-collect-circle.js';
 import { coordsBox, ringBox, rowPartBox, startPart } from './table-collect-turns.js';
 
@@ -144,12 +140,24 @@ function slotKey(type: string, ruleColor: string | null): string {
 }
 
 /**
+ * Decides the style a row is drawn with, from its own style (undefined for none) and the color the
+ * style rule gives it (null without a rule) on the channel its type is colored on
+ *
+ * @internal
+ */
+export type RowStyleDecision = (
+  own: Readonly<FeatureStyle> | undefined,
+  ruleColor: string | null,
+  channel: StyleRuleChannel,
+) => Readonly<FeatureStyle> | undefined;
+
+/**
  * The styles of the rows of a layer, resolved once per number of style, type of feature and
  * color of the style rule
  *
  * @internal
  */
-export class RowStyleSlots {
+export class RowStyleSlots<G extends object = RowGroup> {
   private readonly byStyle = new Map<number, StyleSlots>();
   /** The rule color of each value of the attribute the rule reads */
   private readonly ruleColors = new Map<unknown, string>();
@@ -158,21 +166,24 @@ export class RowStyleSlots {
    * @param resolver The resolution of the styles of the features
    * @param rows The rows the styles are numbers of
    * @param rule The style rule of the layer (none when undefined)
+   * @param decide Decides the style of a row from its own and the color of the rule
    */
   constructor(
     readonly resolver: RetainedStyleResolver,
-    private readonly rows: DrawnRows,
+    private readonly rows: Pick<RowsToDraw<G>, 'attributeOf' | 'styleOf' | 'styleEpochOf'>,
     readonly rule: StyleRule | undefined,
+    private readonly decide: RowStyleDecision,
   ) {}
 
   /**
    * The color the style rule of the layer gives a row (null without a rule), read from the
    * column of the attribute the rule reads
    */
-  ruleColorOf(group: RowGroup, row: number): string | null {
+  ruleColorOf(group: G, row: number): string | null {
     const rule = this.rule;
     if (!rule) return null;
-    const value = rule.kind === 'single' ? undefined : rowValue(group, row, rule.property);
+    const value =
+      rule.kind === 'single' ? undefined : this.rows.attributeOf(group, row, rule.property);
     const cacheable = value === null || typeof value !== 'object';
     if (cacheable) {
       const cached = this.ruleColors.get(value);
@@ -252,8 +263,9 @@ export class RowStyleSlots {
   }
 
   /**
-   * A feature that carries the style a row gets: its own style with the color of the rule on the
-   * channel the resolution reads (the resolver is given no layer, so it applies no rule of its own)
+   * A feature that carries the style a row gets: the one decided from its own and the color of the
+   * rule on the channel the resolution reads (the resolver is given no layer, so it applies no rule
+   * of its own)
    */
   private probe(
     style: number,
@@ -261,7 +273,6 @@ export class RowStyleSlots {
     ruleColor: string | null,
     channel: StyleRuleChannel,
   ): Feature {
-    const own = this.rows.styleOf(style) as FeatureStyle | undefined;
     return {
       id: '',
       type: type as FeatureType,
@@ -269,7 +280,7 @@ export class RowStyleSlots {
       layerId: '',
       groupId: undefined,
       properties: {},
-      style: applyRuleColor(own, ruleColor, channel) ?? {},
+      style: this.decide(this.rows.styleOf(style), ruleColor, channel) ?? {},
       locked: false,
       visible: true,
     };
@@ -323,10 +334,10 @@ export class RowsStyles {
   contentRatio: number;
 
   constructor(
-    public slots: RowStyleSlots,
+    public slots: Pick<RowStyleSlots, 'resolver' | 'point' | 'line' | 'polygon'>,
     readonly palette: RowsPalette,
     pixelRatio: PixelRatioInput | undefined,
-    private readonly rows: DrawnRows,
+    private readonly rows: Pick<RowsToDraw<RowGroup>, 'styleEpochOf'>,
   ) {
     this.screenRatio = resolvePixelRatio(pixelRatio);
     this.contentRatio = resolveContentPixelRatio(pixelRatio);
@@ -480,9 +491,9 @@ export class RowsStyles {
  *
  * @internal
  */
-export interface RowsPackContext {
-  readonly rows: DrawnRows;
-  readonly slots: RowStyleSlots;
+export interface RowsPackContext<G extends object = RowGroup> {
+  readonly rows: RowsToDraw<G>;
+  readonly slots: RowStyleSlots<G>;
   /** The styles of the layer as the values of a palette */
   readonly rowsStyles: RowsStyles;
   /** The surface the rows are packed for (none on a flat map) */
@@ -531,10 +542,10 @@ export function surfaceFillStep(
  *
  * @internal
  */
-export function rowFillCells(
-  group: RowGroup,
+export function rowFillCells<G extends object>(
+  group: G,
   row: number,
-  context: Pick<RowsPackContext, 'rows' | 'slots'>,
+  context: Pick<RowsPackContext<G>, 'rows' | 'slots'>,
   base: TessellationStep,
 ): number {
   const { rows } = context;
@@ -562,7 +573,11 @@ export function rowFillCells(
  *
  * @internal
  */
-export function rowSurfaceKey(group: RowGroup, row: number, context: RowsPackContext): number {
+export function rowSurfaceKey<G extends object>(
+  group: G,
+  row: number,
+  context: RowsPackContext<G>,
+): number {
   const surface = context.surface;
   const { rows } = context;
   if (!surface || !rows.hasGeometry(group, row)) return 0;
@@ -614,20 +629,26 @@ function keyOfText(text: string): number {
  *
  * @internal
  */
-export function rowGeometryOf(rows: RowShapes, group: RowGroup, row: number) {
+export function rowGeometryOf<G extends object>(
+  rows: Pick<RowsToDraw<G>, 'geometryOf'>,
+  group: G,
+  row: number,
+): DrawnGeometry | undefined {
   return rows.geometryOf(group, row);
 }
-
-/** What the shapes of the rows are read from: the reader of the rows as drawn */
-type RowShapes = Pick<DrawnRows, 'geometryOf' | 'numberOf'>;
 
 /**
  * The created zoom of a row (undefined when its width is fixed on screen)
  *
  * @internal
  */
-export function rowCreatedZoom(group: RowGroup, row: number): number | undefined {
-  return rowNumber(group, row, CREATED_ZOOM_KEY);
+export function rowCreatedZoom<G extends object>(
+  rows: Pick<RowsToDraw<G>, 'attributeOf'>,
+  group: G,
+  row: number,
+): number | undefined {
+  const value = rows.attributeOf(group, row, CREATED_ZOOM_KEY);
+  return typeof value === 'number' ? value : undefined;
 }
 
 /**
@@ -635,7 +656,11 @@ export function rowCreatedZoom(group: RowGroup, row: number): number | undefined
  *
  * @internal
  */
-export function rowRadius(rows: RowShapes, group: RowGroup, row: number): number | undefined {
+export function rowRadius<G extends object>(
+  rows: Pick<RowsToDraw<G>, 'numberOf'>,
+  group: G,
+  row: number,
+): number | undefined {
   return rows.numberOf(group, row, RADIUS_KEY);
 }
 
@@ -651,7 +676,12 @@ function isLineType(type: string): boolean {
  *
  * @internal
  */
-export function rowPolygonsOf(rows: RowShapes, group: RowGroup, row: number, type: string) {
+export function rowPolygonsOf<G extends object>(
+  rows: Pick<RowsToDraw<G>, 'geometryOf' | 'numberOf'>,
+  group: G,
+  row: number,
+  type: string,
+): Coordinate[][][] {
   const geometry = rowGeometryOf(rows, group, row);
   if (!geometry) return [];
   const { reader, at } = geometry;
@@ -673,7 +703,11 @@ export function rowPolygonsOf(rows: RowShapes, group: RowGroup, row: number, typ
  *
  * @internal
  */
-export function resolveRowStyle(group: RowGroup, row: number, context: RowsPackContext): number {
+export function resolveRowStyle<G extends object>(
+  group: G,
+  row: number,
+  context: RowsPackContext<G>,
+): number {
   const { rows } = context;
   if (!rows.hasGeometry(group, row)) return -1;
   const type = rows.typeOf(group, row);
@@ -716,13 +750,13 @@ export function resolveRowStyle(group: RowGroup, row: number, context: RowsPackC
  *   nearest (`startPart`)
  * @internal
  */
-export function collectRow(
-  group: RowGroup,
+export function collectRow<G extends object>(
+  group: G,
   row: number,
   i: number,
   draft: RowsDraft,
   origin: readonly [number, number],
-  context: RowsPackContext,
+  context: RowsPackContext<G>,
 ): void {
   const { rows } = context;
   const styleAt = i * ROWS_ROW_STYLE_FLOATS;
@@ -760,14 +794,14 @@ export function collectRow(
   draft.coordFirst[i + 1] = draft.coordCount;
 }
 
-function collectPointRow(
-  group: RowGroup,
+function collectPointRow<G extends object>(
+  group: G,
   row: number,
   type: string,
   styleAt: number,
   draft: RowsDraft,
   origin: readonly [number, number],
-  context: RowsPackContext,
+  context: RowsPackContext<G>,
 ): void {
   const geometry = rowGeometryOf(context.rows, group, row);
   if (!geometry || (geometry.reader.type !== 'Point' && geometry.reader.type !== 'MultiPoint')) {
@@ -798,14 +832,14 @@ function collectPointRow(
   }
 }
 
-function collectLineRow(
-  group: RowGroup,
+function collectLineRow<G extends object>(
+  group: G,
   row: number,
   type: string,
   styleAt: number,
   draft: RowsDraft,
   origin: readonly [number, number],
-  context: RowsPackContext,
+  context: RowsPackContext<G>,
 ): void {
   const geometry = rowGeometryOf(context.rows, group, row);
   if (!geometry) return;
@@ -825,7 +859,7 @@ function collectLineRow(
   const styleNumber = context.rows.styleNumberOf(group, row);
   const ruleColor = context.slots.ruleColorOf(group, row);
   const style = context.rowsStyles.line(styleNumber, type, ruleColor);
-  writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));
+  writeRowStyle(draft, styleAt, style, rowCreatedZoom(context.rows, group, row));
   if ((context.rowsStyles.layoutOf(style) & ROWS_LAYOUT.dashed) !== 0) draft.dashed = true;
   const stroke = context.slots.line(styleNumber, type, ruleColor).stroke;
   const dashed = stroke.lineStyle !== 'solid';
@@ -886,19 +920,19 @@ function collectLineRow(
         before += dashSegmentLength(coords[a], coords[a + 1], coords[b], coords[b + 1]);
       }
     }
-    const zoom = rowCreatedZoom(group, row);
+    const zoom = rowCreatedZoom(context.rows, group, row);
     if (dashed) noteDashedRow(draft.lines, before, stroke.width, zoom, stroke.lineStyle);
   }
 }
 
-function collectPolygonRow(
-  group: RowGroup,
+function collectPolygonRow<G extends object>(
+  group: G,
   row: number,
   type: string,
   styleAt: number,
   draft: RowsDraft,
   origin: readonly [number, number],
-  context: RowsPackContext,
+  context: RowsPackContext<G>,
 ): void {
   const styleNumber = context.rows.styleNumberOf(group, row);
   const ruleColor = context.slots.ruleColorOf(group, row);
@@ -907,7 +941,7 @@ function collectPolygonRow(
   const polygons = rowPolygonsOf(context.rows, group, row, type);
   if (polygons.length === 0) return;
   const style = context.rowsStyles.polygon(styleNumber, type, ruleColor);
-  writeRowStyle(draft, styleAt, style, rowCreatedZoom(group, row));
+  writeRowStyle(draft, styleAt, style, rowCreatedZoom(context.rows, group, row));
   // A Circle is one part, its center (packed before its ring) included
   const circle = type === 'Circle';
   let from = origin;
@@ -920,7 +954,7 @@ function collectPolygonRow(
   const dashedOutline = slot.hasStroke && slot.dashedStroke;
   const surface = context.surface;
   const step = surface?.fill ?? null;
-  const id = step ? context.rows.idOf(context.rows.refOf(group, row)) : undefined;
+  const id = step ? context.rows.featureIdOf(group, row) : undefined;
   let source = 0;
   let partIndex = -1;
   for (const polygon of polygons) {
@@ -1028,7 +1062,13 @@ function collectPolygonRow(
       }
       // The pattern of the outline of a Circle does not slide (`row-motion-dash.ts`)
       const pattern = circle || !dashedOutline ? 'solid' : slot.lineStyle;
-      noteDashedRow(draft.lines, before, slot.strokeWidth, rowCreatedZoom(group, row), pattern);
+      noteDashedRow(
+        draft.lines,
+        before,
+        slot.strokeWidth,
+        rowCreatedZoom(context.rows, group, row),
+        pattern,
+      );
       ringBase += n;
     }
   }

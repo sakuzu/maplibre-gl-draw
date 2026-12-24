@@ -127,6 +127,7 @@ import {
   type RetainedChunkState,
 } from '../retained/chunk-scheduler.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
+import { applyRuleColor } from '../style-rule.js';
 import { getAnchorElevationGeneration } from '../terrain/anchor.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
@@ -141,6 +142,7 @@ import {
   type SelectionRead,
 } from './row-highlights.js';
 import { RowsDraft } from './rows-draft.js';
+import { type RowsToDraw, rowsToDrawOf } from './rows-to-draw.js';
 import { AtOnceFeatures } from './table-at-once.js';
 import {
   collectRow,
@@ -150,7 +152,6 @@ import {
   RowsStyles,
   type RowsSurface,
   resolveRowStyle,
-  rowCreatedZoom,
   rowFillCells,
   rowSurfaceKey,
   surfaceFillStep,
@@ -162,6 +163,7 @@ import {
   packedKeyWritten,
   packRowInPlace,
   ruleKeyWritten,
+  styleCreatedZoom,
   writeAgain,
 } from './table-in-place.js';
 import { buildKindBatch, disposeKindBatch, drawKindBatch, type KindBatch } from './table-kinds.js';
@@ -564,8 +566,10 @@ export class TableLayerRenderer {
    * from its rows again): the frames of a selection of many features read them again
    */
   private atOnceRevision = 0;
+  /** The rows as the chunks are packed from them */
+  private readonly packedRows: RowsToDraw<RowGroup>;
   /** The rows as the chunks of the frames the drape paints are packed from them */
-  private readonly drapedRows: DrawnRows;
+  private readonly drapedRows: RowsToDraw<RowGroup>;
   /**
    * The layers whose parts of the delta are to be packed or released: a part came or left, or the
    * rows are to be packed again (a new classification, new styles, a row written that did not fit)
@@ -646,7 +650,8 @@ export class TableLayerRenderer {
       builtInView: (...asked) => this.motion.builtInView(...asked),
       motion: () => this.motion,
     });
-    this.drapedRows = withoutDrapedRows(reader);
+    this.packedRows = rowsToDrawOf(reader);
+    this.drapedRows = rowsToDrawOf(withoutDrapedRows(reader));
     this.detach.push(reader.attachReceiver(this.receiver));
     this.detach.push(reader.onPendingWork(() => options.requestRepaint()));
     this.detach.push(reader.onRowsWritten((layerId, writes) => this.rowsWritten(layerId, writes)));
@@ -1171,7 +1176,7 @@ export class TableLayerRenderer {
       cache.rule !== layer.styleRule ||
       cache.companionsGeneration !== deps.companions.generation()
     ) {
-      cache.slots = new RowStyleSlots(resolver, this.reader, layer.styleRule);
+      cache.slots = new RowStyleSlots(resolver, this.packedRows, layer.styleRule, applyRuleColor);
       cache.resolver = resolver;
       cache.rule = layer.styleRule;
       cache.companionsGeneration = deps.companions.generation();
@@ -1199,7 +1204,7 @@ export class TableLayerRenderer {
         cache.slots,
         new RowsPalette(),
         this.options.pixelRatio,
-        this.reader,
+        this.packedRows,
       );
     } else {
       rowsStyles.slots = cache.slots;
@@ -1233,7 +1238,7 @@ export class TableLayerRenderer {
     draped = false,
   ): RowsPackContext {
     return {
-      rows: draped ? this.drapedRows : this.reader,
+      rows: draped ? this.drapedRows : this.packedRows,
       slots: cache.slots as RowStyleSlots,
       rowsStyles: cache.rowsStyles as RowsStyles,
       surface,
@@ -1411,7 +1416,7 @@ export class TableLayerRenderer {
     const deps = cache.deps as TableDrawDeps;
     const classify = (oneDraw: boolean): TableRunKind | null =>
       classifyRow(group, row, {
-        rows: reader,
+        rows: this.packedRows,
         slots: cache.slots as RowStyleSlots,
         customTypes: deps.customRenderers,
         companions: deps.companions,
@@ -1436,7 +1441,7 @@ export class TableLayerRenderer {
     const group = groupCache.group;
     const drawing = cache.drawing;
     const surfaceKind = cache.surfaceKind;
-    const ranges = partitionRowGroup(this.reader, group, (row) =>
+    const ranges = partitionRowGroup(this.packedRows, group, (row) =>
       this.kindOfRow(cache, drawing, surfaceKind, group, row),
     );
     // Which rows are drawn at once may change with the cut of a group drawn (a group of a next
@@ -2350,7 +2355,12 @@ export class TableLayerRenderer {
       if (style === held) return true;
       if (style >= 0 && held >= 0 && rowsStyles.layoutOf(style) === rowsStyles.layoutOf(held)) {
         rowsStyles.palette.retain(style);
-        rows.patchRowStyle(gpu, local, style, styleCreatedZoom(group, row, rowsStyles, style));
+        rows.patchRowStyle(
+          gpu,
+          local,
+          style,
+          styleCreatedZoom(this.packedRows, group, row, rowsStyles, style),
+        );
         return true;
       }
     }
@@ -2433,19 +2443,6 @@ function newGroupCache(
 /** The origin of a chunk built at once: the center of its extent */
 function chunkOriginOf(bounds: BBox): [number, number] {
   return [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
-}
-
-/**
- * The created zoom a row writes with its style (none for a point, whose size is fixed on screen)
- */
-function styleCreatedZoom(
-  group: RowGroup,
-  row: number,
-  styles: RowsStyles,
-  style: number,
-): number | undefined {
-  const kind = styles.layoutOf(style) & 7;
-  return kind === ROWS_LAYOUT.point ? undefined : rowCreatedZoom(group, row);
 }
 
 /**

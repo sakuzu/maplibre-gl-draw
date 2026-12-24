@@ -17,7 +17,15 @@ import type { FeatureTypeRenderer } from '../../extension/renderers.js';
 import { ROW_WRITE_STATE, type RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import { RowsDraft } from './rows-draft.js';
-import { collectRow, isPackedKey, type RowsPackContext } from './table-collect.js';
+import type { RowsToDraw } from './rows-to-draw.js';
+import {
+  collectRow,
+  isPackedKey,
+  ROWS_LAYOUT,
+  type RowsPackContext,
+  type RowsStyles,
+  rowCreatedZoom,
+} from './table-collect.js';
 import type { LayerCache } from './table-retained.js';
 
 /**
@@ -55,6 +63,20 @@ export function packedKeyWritten(keys: ReadonlySet<string> | null): boolean {
   if (!keys) return false;
   for (const key of keys) if (isPackedKey(key)) return true;
   return false;
+}
+
+/**
+ * The created zoom a row writes with its style (none for a point, whose size is fixed on screen)
+ */
+export function styleCreatedZoom(
+  rows: Pick<RowsToDraw<RowGroup>, 'attributeOf'>,
+  group: RowGroup,
+  row: number,
+  styles: RowsStyles,
+  style: number,
+): number | undefined {
+  const kind = styles.layoutOf(style) & 7;
+  return kind === ROWS_LAYOUT.point ? undefined : rowCreatedZoom(rows, group, row);
 }
 
 /** Whether an attribute the style rule of the layer reads is among the keys written */

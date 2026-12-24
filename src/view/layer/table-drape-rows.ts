@@ -17,7 +17,9 @@
 import type { DeltaInsert, DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
+import { applyRuleColor } from '../style-rule.js';
 import type { DrapeStoreRow, DrapeStoreRows } from '../terrain/drape/pass.js';
+import { rowsToDrawOf } from './rows-to-draw.js';
 import { RowStyleSlots, rowCreatedZoom, rowGeometryOf } from './table-collect.js';
 
 /**
@@ -35,13 +37,14 @@ export function drapeRowsOf(
 ): DrapeStoreRows {
   // What this client hides, read once for the collection
   const hidden = new Set(store.listHidden());
+  const rows = rowsToDrawOf(reader);
   return {
     forEachRow(layerId, visit) {
       const layer = store.getLayer(layerId);
       if (!layer || layer.visible === false || hidden.has(layerId)) return;
       const table = reader.table(layerId);
       if (!table) return;
-      const slots = new RowStyleSlots(resolver, reader, layer.styleRule);
+      const slots = new RowStyleSlots(resolver, rows, layer.styleRule, applyRuleColor);
       const inserts = new Map<number, DeltaInsert[]>();
       for (const insert of reader.deltaInserts(table)) {
         let list = inserts.get(insert.group);
@@ -57,7 +60,7 @@ export function drapeRowsOf(
         if (id === undefined || hidden.has(id)) return;
         const groupId = reader.groupIdOf(group, row);
         if (groupId !== undefined && hidden.has(groupId)) return;
-        const geometry = rowGeometryOf(reader, group, row);
+        const geometry = rowGeometryOf(rows, group, row);
         if (!geometry) return;
         const type = reader.typeOf(group, row);
         const style = reader.styleNumberOf(group, row);
@@ -69,7 +72,7 @@ export function drapeRowsOf(
           // The coordinates are read anew for each collection: they are the key of what is kept
           key: coordinates as object,
           coordinates,
-          createdZoom: rowCreatedZoom(group, row),
+          createdZoom: rowCreatedZoom(rows, group, row),
           polygonStyles: () => slots.polygon(style, type, ruleColor()).resolved,
           lineStyle: () => slots.line(style, type, ruleColor()).stroke,
         };
