@@ -173,7 +173,8 @@ export class ImageRenderer {
         const factor = Math.min(Math.max(larger, 1), MAX_ENLARGEMENT);
         shownWidth *= factor;
         shownHeight *= factor;
-      } else if (this.map.getPitch?.() > 0) {
+      }
+      if (this.map.getPitch?.() > 0) {
         // On a pitched map an image is larger near the camera, and smaller far from it
         const corners = this.computeVertices(coord, properties, width, height, zoom);
         const [topLeft, topRight, bottomLeft, bottomRight] = [

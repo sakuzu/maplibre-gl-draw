@@ -99,18 +99,6 @@ export async function readImageBlob(image: Blob): Promise<EmbeddedImageInfo | nu
   return info ?? (image.size > HEAD_BYTES ? readHeaderOf(image) : null);
 }
 
-/**
- * Whether an image may be turned by its EXIF orientation when it is decoded, so that its sides are
- * not the ones {@link readImageBlob} reads
- *
- * It tells only that the image holds EXIF data (in a JPEG, a PNG or a WebP), which can come after
- * the pixels.
- */
-export async function mayBeTurned(image: Blob): Promise<boolean> {
-  const text = new TextDecoder('latin1').decode(await image.arrayBuffer());
-  return text.includes('Exif\0') || text.includes('eXIf') || text.includes('EXIF');
-}
-
 async function readHeaderOf(image: Blob): Promise<EmbeddedImageInfo | null> {
   const bytes = new Uint8Array(await image.arrayBuffer());
   let text = '';

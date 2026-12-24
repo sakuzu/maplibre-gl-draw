@@ -381,20 +381,86 @@ describe('TextureCache images', () => {
     expect(cache.getImageError(PNG)?.message).toBe('broken');
   });
 
-  it('keeps the texture of an image when a decode at another level fails, and tries again', async () => {
+  /** Fails the decodes asked for until none is asked for any more */
+  async function failAll(): Promise<void> {
+    await settle();
+    while (decoder.pending.length > 0) {
+      for (const decode of decoder.pending.splice(0)) decode.fail(new Error('no memory'));
+      await settle();
+    }
+  }
+
+  it('tries a level again when an image decoded before fails, then keeps the texture it has', async () => {
     const cache = new TextureCache(createGl().gl);
     const src = pngDataUrl(1024, 1024);
     await drawSettled(cache, { [src]: 0.25 });
     drawFrame(cache, { [src]: 1 });
+    await failAll();
+    expect(decoder.started).toBe(1 + 3);
+    expect(drawFrame(cache, { [src]: 1 })).not.toContain(null);
+    expect(cache.hasPendingWork).toBe(false);
+    expect(cache.getImageError(src)).toBeNull();
+    // Another level is tried
+    await drawSettled(cache, { [src]: 0.5 });
+    expect(decoder.started).toBe(5);
+    await drawSettled(cache, { [src]: 1 });
+    expect(decoder.started).toBe(6);
+  });
+
+  it('tells an image with no texture whose level is given up, and tries when it comes back', async () => {
+    const ledger = new GpuLedger(GPU_FLOOR_BYTES + mipmappedTextureBytes(1024, 1024, 4));
+    const cache = new TextureCache(createGl().gl, ledger);
+    const [src, other] = [pngDataUrl(1024, 1024, 1), pngDataUrl(1024, 1024, 2)];
+    await drawSettled(cache, { [src]: 1 });
+    // Its texture goes for the other image
+    await drawSettled(cache, { [other]: 1 });
+    drawFrame(cache, { [src]: 1 });
+    // One failure is not the end
     decoder.pending.splice(0)[0].fail(new Error('no memory'));
     await settle();
-    // Drawn from the texture it has, with nothing to wait for
+    expect(await drawSettled(cache, { [src]: 1 })).not.toContain(null);
+
+    await drawSettled(cache, { [other]: 1 });
+    drawFrame(cache, { [src]: 1 });
+    await failAll();
+    expect(drawFrame(cache, { [src]: 1 })).toEqual([null]);
+    expect(cache.hasPendingWork).toBe(false);
+    expect(cache.getImageError(src)?.message).toBe('no memory');
+    // Away from the screen, and back
+    drawFrame(cache, {});
     expect(await drawSettled(cache, { [src]: 1 })).not.toContain(null);
     expect(cache.getImageError(src)).toBeNull();
-    expect(decoder.started).toBe(2);
-    // The size changes: it is decoded
-    await drawSettled(cache, { [src]: 0.9 });
-    expect(decoder.started).toBe(3);
+  });
+
+  it('does not let an image that cannot be made smaller take the room of the others', async () => {
+    const ledger = new GpuLedger(GPU_FLOOR_BYTES + mipmappedTextureBytes(1024, 1024, 4));
+    let asked = false;
+    const g = createGl();
+    const cache = new TextureCache(g.gl, ledger, () => {
+      asked = true;
+    });
+    const [a, b] = [pngDataUrl(1024, 1024, 1), pngDataUrl(1024, 1024, 2)];
+    await drawSettled(cache, { [a]: 1 });
+    drawFrame(cache, { [a]: 1, [b]: 1 });
+    await settle();
+    // Only the decodes of b end well
+    for (asked = true; asked; ) {
+      asked = false;
+      drawFrame(cache, { [a]: 1, [b]: 1 });
+      for (let turn = 0; turn < 8; turn++) {
+        for (const decode of decoder.pending.splice(0)) {
+          if (await decode.isOf(a)) decode.fail(new Error('no memory'));
+          else await decode.finish();
+        }
+        await settle();
+      }
+    }
+    expect(cache.hasPendingWork).toBe(false);
+    const infos = drawFrame(cache, { [a]: 1, [b]: 1 });
+    expect(infos[0]).toBeNull();
+    expect(infos[1]).not.toBeNull();
+    expect(g.uploads.at(-1)?.width).toBe(512);
+    expect(decoder.open).toBe(0);
   });
 
   it('draws every frame it needs by asking for it', async () => {
@@ -413,6 +479,57 @@ describe('TextureCache images', () => {
     expect(frames).toBeLessThan(200);
     expect(cache.hasPendingWork).toBe(false);
     expect(drawFrame(cache, drawn)).not.toContain(null);
+  });
+
+  it('settles within the limit, with frames only when it asks for them, whatever decode fails', async () => {
+    let seed = 1;
+    const random = () => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (let run = 0; run < 25; run++) {
+      useDecoder(createFakeDecoder(run % 3 === 0));
+      const ledger = new GpuLedger(GPU_FLOOR_BYTES + 2_000 + Math.floor(random() * 6_000_000));
+      let asked = false;
+      const cache = new TextureCache(createGl().gl, ledger, () => {
+        asked = true;
+      });
+      const images = Array.from({ length: 8 }, (_, i) =>
+        pngDataUrl(
+          20 + Math.floor(random() * 3000),
+          20 + Math.floor(random() * 3000),
+          i,
+          i % 2 === 0,
+        ),
+      );
+      const turn = async (failures: number) => {
+        for (const decode of decoder.pending.splice(0)) {
+          if (random() < failures) decode.fail(new Error('no memory'));
+          else await decode.finish();
+        }
+        await settle();
+      };
+      let drawn: Record<string, number> = {};
+      for (let view = 0; view < 6; view++) {
+        drawn = {};
+        for (const src of images) if (random() < 0.6) drawn[src] = random() ** 3 * 2;
+        // The view changes before all is done, but for the last time
+        asked = true;
+        for (let frame = 0; asked && frame < (view === 5 ? 400 : 3); frame++) {
+          asked = false;
+          drawFrame(cache, drawn);
+          expect(ledger.outsideRowBytes).toBeLessThanOrEqual(ledger.shareBytes);
+          await turn(0.4);
+          while (!asked && decoder.pending.length > 0) await turn(0.4);
+        }
+      }
+      expect({ run, asked, pending: cache.hasPendingWork, open: decoder.open }).toEqual({
+        run,
+        asked: false,
+        pending: false,
+        open: 0,
+      });
+    }
   });
 
   it('refuses a src that is not an embedded image', async () => {

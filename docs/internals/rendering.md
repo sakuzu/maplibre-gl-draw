@@ -944,9 +944,10 @@ the limit of the GPU memory.
   `imageHeight` has no frame, since its size is not known
 - `draw.hasPendingWork()` is true until every image drawn has the texture of
   its level. An image that failed or has no room is not waited for
-- An image that cannot be decoded is not retried. When a decode at another
-  level fails, the image stays drawn from the texture it has until its size
-  on the screen changes. A decode that finishes after the layer is removed
+- An image that cannot be decoded is not retried. When an image that was
+  decoded before fails at another level, that level is tried three times and
+  then given up while it is the one needed: the image stays drawn from the
+  texture it has, unless the others have no room beside it. A decode that finishes after the layer is removed
   is dropped. An image not drawn for 30 seconds is forgotten, and
   read again when it is drawn
 - The quad is drawn with the `QuadShader`, scaled with the zoom relative to

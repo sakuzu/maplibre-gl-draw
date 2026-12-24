@@ -8,15 +8,39 @@
 import { readImageBlob } from '../shared/utils/embedded-image.js';
 import { pngHeader } from './images.js';
 
+/** The EXIF data of an image to be turned a quarter clockwise: a directory of one entry */
+export const TURNED_EXIF = [
+  ...[0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8],
+  ...[0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0],
+];
+
+const EXIF_CHUNK = [
+  0,
+  0,
+  0,
+  TURNED_EXIF.length,
+  0x65,
+  0x58,
+  0x49,
+  0x66,
+  ...TURNED_EXIF,
+  0,
+  0,
+  0,
+  0,
+];
+
 /**
  * A PNG of a size, as a data URL: its header only
  *
  * @param salt - Tells images of the same size apart
- * @param exif - Whether it says it holds EXIF data, which can turn it
+ * @param turned - Whether its EXIF orientation says to turn it a quarter
  */
-export function pngDataUrl(width: number, height: number, salt = 0, exif = false): string {
-  const chunk = exif ? [0x65, 0x58, 0x49, 0x66] : [];
-  const bytes = [...pngHeader(width, height), salt >> 8, salt & 0xff, ...chunk];
+export function pngDataUrl(width: number, height: number, salt = 0, turned = false): string {
+  const header = [...pngHeader(width, height)];
+  // The bit depth to the interlace and the checksum, then a chunk of EXIF data (its orientation 6)
+  const rest = turned ? [8, 6, 0, 0, 0, 0, 0, 0, 0, ...EXIF_CHUNK] : [];
+  const bytes = [...header, ...rest, salt >> 8, salt & 0xff];
   return `data:image/png;base64,${btoa(String.fromCharCode(...bytes))}`;
 }
 
@@ -28,6 +52,8 @@ export async function settle(): Promise<void> {
 /** A decode asked for, and not finished */
 interface Decode {
   readonly options: ImageBitmapOptions;
+  /** Whether it is the decode of an image given as a data URL */
+  isOf(dataUrl: string): Promise<boolean>;
   finish(): Promise<void>;
   fail(error: Error): void;
 }
@@ -82,6 +108,9 @@ export function createFakeDecoder(turned = false): FakeDecoder {
       return new Promise<ImageBitmap>((resolve, reject) => {
         pending.push({
           options,
+          isOf: async (dataUrl) =>
+            btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer()))) ===
+            dataUrl.slice(dataUrl.indexOf(',') + 1),
           finish: () => make(blob, options).then(resolve, reject),
           fail: reject,
         });

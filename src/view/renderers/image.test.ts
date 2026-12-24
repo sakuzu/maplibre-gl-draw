@@ -187,6 +187,14 @@ describe('how large an image is on the screen', () => {
     expect(scaleOf?.(SIZE)).toBeCloseTo((flat * Math.cos((35.7 * Math.PI) / 180)) / 0.5);
     centerLatitude = 0;
     expect(scaleOf?.(SIZE)).toBeCloseTo(flat);
+    // Pitched, it is read from its corners as on the flat map
+    pitch = 60;
+    const { topLeft, topRight, bottomLeft } = quads[0].vertices;
+    pixelsPerDegree = 1;
+    const side = (corner: [number, number]) =>
+      Math.hypot(corner[0] - topLeft[0], corner[1] - topLeft[1]);
+    const expected = Math.max(side(topRight) / 400, side(bottomLeft) / 200);
+    expect(scaleOf?.(SIZE)).toBeCloseTo(expected, 6);
   });
 
   it('does not take the factor of a pulled back camera twice', () => {
