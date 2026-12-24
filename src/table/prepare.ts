@@ -19,7 +19,7 @@ import { isDictionaryColumn, TableReader } from './table.js';
 import type { Column, PreparedTable, Table, TableGeometry } from './types.js';
 
 /**
- * Computes the bboxes, the spatial chunks and the spatial index of a table, and returns them
+ * Computes the bboxes, the chunks of rows and the spatial index of a table, and returns them
  * with the table.
  *
  * It is the work that the dataset would otherwise do on the main thread when it is given the
@@ -52,7 +52,6 @@ export function prepareTable(table: Table): PreparedTable {
     length: reader.length,
     bounds: extentOf(rowBounds),
     rowBounds,
-    chunkRows: Int32Array.from({ length: reader.length }, (_, row) => row),
     chunkOffsets: chunks.offsets,
     chunkBounds: chunks.bounds,
     indexNodeSize: index.nodeSize,
@@ -136,7 +135,6 @@ export function transferList(table: Table | PreparedTable): ArrayBuffer[] {
 
   if (prepared) {
     add(prepared.rowBounds);
-    add(prepared.chunkRows);
     add(prepared.chunkOffsets);
     add(prepared.chunkBounds);
     add(prepared.indexBoxes);

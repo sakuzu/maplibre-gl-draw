@@ -6,9 +6,9 @@
  *
  * The dataset reads its contents only through this contract: rows numbered in draw order,
  * the bbox of each row, the chunks of the rows and the spatial index over them, the id and the feature
- * of a row, what the collision thinning reads, and how the rows of a chunk are collected into the
- * GPU arrays. The drawing, the hit testing, the selection, the thinning and the analytic drape
- * are written against it, so a new input form is one more implementation of this contract.
+ * of a row, and what the collision thinning reads. The drawing (`rows.ts` packs the rows), the hit
+ * testing, the selection, the thinning and the analytic drape are written against it, so a new
+ * input form is one more implementation of this contract.
  *
  * - `FeatureArraySource` (here): an array of features (`rows`, `setRows`, a provider)
  * - `TableSource` (`table-source.ts`): a table (`table`, `setTable`)
@@ -18,29 +18,9 @@ import type { Feature } from '../shared/types/model.js';
 import { coordinatesOf } from '../shared/utils/coordinates.js';
 import { type PartitionedRows, partitionRows } from '../table/partition.js';
 import { computeFeatureBounds, countVertices } from './chunk.js';
-import type { ChunkCollector, CollectOptions } from './retained.js';
-import { collectFeatures } from './retained.js';
 import { maxStylePointRadiusOf } from './selection.js';
 import { DisplaySpatialIndex } from './spatial.js';
-import type { DisplayFeatureStyler } from './style.js';
 import { featureThinningRole, type ThinningRole, type ThinningRows } from './thinning.js';
-
-/**
- * What the dataset hands to a source to collect the rows of a chunk
- *
- * @internal
- */
-export interface SourceCollectContext extends CollectOptions {
-  /** The rule colors and the base style of the dataset */
-  styler: DisplayFeatureStyler;
-  /** Whether a row survived the thinning */
-  isDrawn(row: number): boolean;
-  /**
-   * A key that changes whenever what the styler resolves may have changed (the style revision
-   * of the dataset). A source that caches resolved styles drops them when it changes
-   */
-  styleKey: number;
-}
 
 /**
  * The contents of a dataset
@@ -78,8 +58,6 @@ export interface DisplaySource extends ThinningRows {
   pointOf(row: number): readonly [number, number];
   /** The point radius of the individual style of a row (undefined for none) */
   styleRadiusOf(row: number): number | undefined;
-  /** Walks the rows of a chunk into the intermediate data of its build */
-  collector(rows: Int32Array, context: SourceCollectContext): ChunkCollector;
 }
 
 /**
@@ -163,17 +141,5 @@ export class FeatureArraySource implements DisplaySource {
 
   styleRadiusOf(row: number): number | undefined {
     return this.list[row].style?.pointRadius;
-  }
-
-  collector(rows: Int32Array, context: SourceCollectContext): ChunkCollector {
-    const list = this.list;
-    return collectFeatures(
-      rows.length,
-      (index) => {
-        const row = rows[index];
-        return context.isDrawn(row) ? context.styler.prepareIfStyled(list[row]) : null;
-      },
-      context,
-    );
   }
 }

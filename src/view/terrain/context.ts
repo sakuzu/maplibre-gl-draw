@@ -421,17 +421,6 @@ export class TerrainContext {
   }
 
   /**
-   * Whether the camera is in motion (custom-layer writes it every frame)
-   *
-   * While it is moving, re-baking of retained batches is deferred. Re-baking during a gesture
-   * makes that one frame take several hundred milliseconds and the gesture catch, and it would
-   * have to be redone once the motion ends anyway.
-   *
-   * @internal
-   */
-  cameraMoving = false;
-
-  /**
    * The cache of occlusion tests within a single frame
    *
    * The same anchor is looked up many times in one frame (rendering and collision testing).

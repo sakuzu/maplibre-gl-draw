@@ -190,8 +190,9 @@ Only the projection uniforms change per frame.
 
 - A Store chunk takes the center of its extent. Runs are cut in draw order,
   so the contents of a chunk are not necessarily close together in space
-- A dataset chunk takes the center of the bounding box of
-  its spatial chunk
+- A dataset chunk takes the center of the bounding box of its rows. Its rows
+  are consecutive in the order of the dataset, so they are not necessarily
+  close together either
 
 Both are rounded to Float32. The baked `vertex - origin` and the uniform
 `u_origin_shift` (origin minus screen center) are both rounded to 24 bits
@@ -219,7 +220,8 @@ and the camera may have moved while a build ran over several frames. When the
 origin would move, another frame is asked for. A still view needs two builds
 at most after the first one, so the frames asked for come to an end.
 
-The chunks of rows of the tables (`RowsRenderer`) go further, because the
+The chunks of rows of the layers and of the datasets (`RowsRenderer`) go
+further, because the
 rows of one chunk may lie on both sides of the antimeridian, or anywhere in
 the world:
 
@@ -242,17 +244,9 @@ the world:
 A part wider than 180 degrees is still held coarsely on the far side of it.
 
 The chunks of rows drawn by kind (the fallback of the program of the rows)
-and the chunks of the datasets pack every row at its stored longitudes, and
-have no seam:
-
-- A chunk by kind with rows on both sides of the antimeridian holds those
-  beside the center of the camera finely, and those across the line coarsely
-- A dataset splits its rows so that this does not happen: those wider than 180
-  degrees go into chunks of their own, and the others are parted at the
-  meridian 0 when they are together wider than 180 degrees (see
-  [Spatial chunks](./rendering.md#spatial-chunks)). Only a row wider than 180
-  degrees, such as a country written in two parts at the antimeridian, is held
-  coarsely across the line
+pack every row at its stored longitudes, and have no seam. One with rows on
+both sides of the antimeridian holds those beside the center of the camera
+finely, and those across the line coarsely.
 
 The center of linearization stays at the screen center, not at the chunk
 origin. The Mercator conversion of the offset path is a second-order

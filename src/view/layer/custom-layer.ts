@@ -76,11 +76,7 @@ import {
   type TerrainRenderState,
 } from '../terrain/context.js';
 import { getCameraMercator } from '../terrain/detect.js';
-import {
-  setQuadDrapeFrame,
-  setTerrainCameraMoving,
-  setTerrainRenderState,
-} from '../terrain/state.js';
+import { setQuadDrapeFrame, setTerrainRenderState } from '../terrain/state.js';
 import { boxedByFeature } from '../ui/bulk-frames.js';
 import type { ManySelection } from '../ui/bulk-selection.js';
 import type { SelectionDocument } from '../ui/helper.js';
@@ -822,9 +818,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     beginRenderFrame();
     r.textureCache.beginFrame();
 
-    // While the camera is moving, nothing of the datasets is built
     const cameraBusy = map?.isMoving?.() === true || map?.isZooming?.() === true;
-    setTerrainCameraMoving(terrainContext, cameraBusy);
 
     // The zoom that the rendering reads is the style zoom (a value that absorbs the steps of the
     // elevation settlement; frame-state.ts). The position of the camera (the altitude in meters)

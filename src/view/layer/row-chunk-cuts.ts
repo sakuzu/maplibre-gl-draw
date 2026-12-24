@@ -20,6 +20,7 @@ import type { RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js
 import type { ChunkBuildBudget } from '../retained/chunk-scheduler.js';
 import { getAnchorElevationGeneration } from '../terrain/anchor.js';
 import type { TerrainContext } from '../terrain/context.js';
+import { reportTerrainCoarsening } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
 import { RowsDraft } from './rows-draft.js';
 import type { RowsToDraw } from './rows-to-draw.js';
@@ -60,6 +61,8 @@ export interface ChunkCut {
   generation: number;
   anchor: number;
   step: TessellationStep | null;
+  /** Whether it holds, or held since it was built, a row whose fills are cut with the step */
+  filled: boolean;
   readonly keys: Int32Array;
   /** The longest segment of the run of lines of each line (`RowsDraft.spreadRuns`) */
   readonly runMeters: Float32Array;
@@ -169,12 +172,19 @@ export class RowChunkCuts {
   }
 
   /** Keeps what the rows of a chunk built were cut with */
-  keep(gpu: RowsChunk, start: SurfaceAtStart, step: TessellationStep | null, draft: RowsDraft) {
+  keep(
+    gpu: RowsChunk,
+    start: SurfaceAtStart,
+    step: TessellationStep | null,
+    filled: boolean,
+    draft: RowsDraft,
+  ) {
     this.held.set(gpu, {
       kind: start.kind,
       generation: start.generation,
       anchor: start.anchor,
       step,
+      filled,
       keys: draft.keys,
       runMeters: draft.runMeters,
       runMercator: draft.runMercator,
@@ -188,6 +198,22 @@ export class RowChunkCuts {
     if (!cut || cut.kind !== this.surface.kind) return false;
     const anchor = getAnchorElevationGeneration(this.terrain as TerrainContext);
     return cut.generation !== this.generation || cut.anchor !== anchor;
+  }
+
+  /**
+   * Tells the bias of the depth how coarse the fills of a chunk being drawn are for the surface of
+   * the frame: one cut for an older surface is drawn as it was until its rows are checked, which
+   * waits for the camera to stop. A chunk without fills tells nothing: the bias would only let
+   * other drawings show through the terrain
+   */
+  reportCoarsening(gpu: RowsChunk): void {
+    const cut = this.held.get(gpu);
+    if (!cut?.step || !cut.filled || cut.generation === this.generation) return;
+    if (cut.kind !== this.surface.kind) return;
+    const base = this.baseFillStep();
+    if (!base || !(base.grid > 0)) return;
+    const factor = (cut.step.grid * (cut.step.coarsen ?? 1)) / base.grid;
+    reportTerrainCoarsening(this.terrain as TerrainContext, factor);
   }
 
   /**

@@ -82,10 +82,11 @@ and the drawing follows each part ([save and load](save-load.md)).
 
 The geometry of a feature that does not change is kept on the GPU
 between drawings, per layer, so it is not built again when the map moves.
-A dataset keeps its geometry per area of the map and draws only the
-areas in view. `cacheGeometry: false` builds the geometry of the document
-again on every drawing. The picture is the same; use it only to rule out
-the kept geometry when you look into a drawing problem.
+A dataset keeps its geometry in pieces of consecutive rows and draws only
+the pieces in view, so it draws fastest when its rows are sorted by place.
+`cacheGeometry: false` builds the geometry of the document again on every
+drawing. The picture is the same; use it only to rule out the kept
+geometry when you look into a drawing problem.
 
 Work that does not fit in one frame is spread over the following
 frames, so the page never stalls while the picture fills in, much like

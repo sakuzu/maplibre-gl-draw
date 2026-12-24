@@ -103,7 +103,7 @@ export function toPointInstanceData(coord: Coordinate, style: PointStyle): Point
 }
 
 /**
- * Convert a Point style into the packed style of `PackedPointInstances`
+ * Convert a Point style into the values a row of points is packed with
  *
  * The same values as `toPointInstanceData` puts on a point, in the order fillColor, strokeColor,
  * fillSize, strokeWidth.
@@ -637,7 +637,7 @@ export class BatchManager {
 
     const { fillColor, strokeStyle } = this.featureDrawer.getPolygonStyles(feature, this.layer);
     // The outline of a feature that has no createdZoom uses a negative fixed width (the same
-    // convention as withFixedWidth; collectPolygons in retained mode does the same).
+    // convention as withFixedWidth; the rows packed in chunks have the same).
     const fixedWidth = getCreatedZoom(feature) === undefined;
     const createdZoom = getCreatedZoom(feature) ?? this.zoom;
     // The drawn width of the outline (with the size factor of the frame; the dashes follow it)

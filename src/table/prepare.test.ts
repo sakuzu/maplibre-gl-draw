@@ -101,8 +101,8 @@ describe('prepareTable', () => {
     expect(buffers).toContain(table.geometry.coords.buffer);
     expect(buffers).toContain(shared.buffer);
     expect(buffers).toContain(prepared.indexBoxes.buffer);
-    // coords, the shared column buffer, the codes of the ids, and 7 prepared arrays
-    expect(buffers).toHaveLength(3 + 7);
+    // coords, the shared column buffer, the codes of the ids, and 6 prepared arrays
+    expect(buffers).toHaveLength(3 + 6);
   });
 
   it('lists the arrays of a mixed geometry column and of every child', () => {

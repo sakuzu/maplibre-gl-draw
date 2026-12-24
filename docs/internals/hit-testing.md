@@ -179,11 +179,17 @@ separators themselves are described in [Rendering](./rendering.md).
 
 ### Order inside a dataset
 
-Rendering inside a dataset is bundled per chunk as polygons, then
-lines, then points, so it does not keep the exact insertion order. Hit
-testing judges the candidates of the dataset's spatial index from the
-back of the insertion order. The two can disagree only between features of
-one dataset, and this is accepted.
+The rows of a dataset are drawn in their order, whatever their types. Hit
+testing judges the candidates of the dataset's spatial index from the last
+row to the first, so a hit takes the row seen in front. The two can disagree
+in a few places only, and this is accepted:
+
+- On a frame the terrain drape paints, the points are drawn after every
+  polygon and line
+- The points an external renderer draws are in front of the rows
+- The selected rows are highlighted in front of the others
+- Near the seam of the antimeridian, in rare cases such as rows stored
+  outside -180 to 180 degrees
 
 ## The two-stage hit test on the Store
 

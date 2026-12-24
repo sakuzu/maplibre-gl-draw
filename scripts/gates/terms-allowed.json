@@ -214,7 +214,7 @@
       "where": "docs/internals/rendering.md",
       "term": "\\bsync(ed|ing|s)?\\b",
       "reason": "sync in the sense of bringing a state in line (the GL state, the drawn rows, the pixel ratio, the slots, the coverage of the terrain); not a sync of the document",
-      "hits": 3
+      "hits": 2
     },
     {
       "where": "docs/internals/test-design.md",
@@ -287,12 +287,6 @@
       "term": "\\b(undo|redo)\\b(?! vertex)",
       "reason": "the published version describes an undo kept by an application or an extension here",
       "hits": 2
-    },
-    {
-      "where": "src/dataset/chunk-set.ts",
-      "term": "\\bsync(ed|ing|s)?\\b",
-      "reason": "sync in the sense of bringing a state in line (the GL state, the drawn rows, the pixel ratio, the slots, the coverage of the terrain); not a sync of the document",
-      "hits": 5
     },
     {
       "where": "src/dataset/dataset.ts",

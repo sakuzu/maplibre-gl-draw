@@ -37,7 +37,6 @@ import type { DisplayBatchTarget } from './dataset.js';
 import { createDatasetManager } from './manager.js';
 import {
   ASYNC_TRIANGULATION_VERTEX_THRESHOLD,
-  createChunkTriangulator,
   polygonSignature,
   TRIANGULATION_SLICE_MS,
   TriangulationScheduler,
@@ -260,30 +259,6 @@ describe('the time slicing', () => {
     scheduler.forget(first);
 
     expect(scheduler.pendingCount).toBe(1);
-  });
-});
-
-describe('the receiver for a chunk', () => {
-  it('it remembers whether there was anything waiting for triangulation', () => {
-    const { scheduler, runAll } = createRuntime({ vertexThreshold: 10 });
-    const small = starCoords(5);
-    const big = starCoords(300);
-    const onReady = vi.fn();
-    const triangulator = createChunkTriangulator(onReady, scheduler);
-
-    expect(triangulator.triangulate(request('small', small))).not.toBeNull();
-    expect(triangulator.hasDeferred()).toBe(false);
-
-    expect(triangulator.triangulate(request('big', big))).toBeNull();
-    expect(triangulator.hasDeferred()).toBe(true);
-
-    runAll();
-    expect(onReady).toHaveBeenCalledTimes(1);
-
-    // After the triangulation is finished the receiver returns without waiting
-    const next = createChunkTriangulator(vi.fn(), scheduler);
-    expect(next.triangulate(request('big', big))).toEqual(earcut(big, []));
-    expect(next.hasDeferred()).toBe(false);
   });
 });
 

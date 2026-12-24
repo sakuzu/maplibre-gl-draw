@@ -1048,17 +1048,3 @@ export function sameMask(a: DrawnRowMask, b: DrawnRowMask): boolean {
   }
   return true;
 }
-
-/**
- * Whether the rows `rows` are drawn alike in two masks (null = every row)
- *
- * @internal
- */
-export function sameRowsInMasks(a: DrawnRowMask, b: DrawnRowMask, rows: Int32Array): boolean {
-  if (a === b) return true;
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    if ((a === null ? 1 : a[row]) !== (b === null ? 1 : b[row])) return false;
-  }
-  return true;
-}

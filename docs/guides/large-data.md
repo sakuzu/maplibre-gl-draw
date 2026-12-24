@@ -52,12 +52,12 @@ if (row?.geometry) {
 A dataset is fast because it skips everything that editing needs and
 is drawn its own way:
 
-- The rows are split into pieces by area. The pieces are sent to the GPU
-  a few at a time, so a large dataset fills in like tiles arriving and
+- The rows are cut into pieces in their order. The pieces are sent to the
+  GPU a few at a time, so a large dataset fills in like tiles arriving and
   the page does not stop
 - Only the pieces in view are drawn
-- A table goes from its typed arrays straight to the GPU, without an
-  object per row. The work before drawing (the extents of the rows, the
+- A table goes from its typed arrays straight to the GPU, without a
+  feature object per row. The work before drawing (the extents of the rows, the
   pieces and the index for clicks) can be done in a Worker
 - With a provider, only the rows of the part in view are held, so the
   total size of the source does not matter
@@ -275,7 +275,7 @@ draw.datasets.add({
 ### Reading the table in a Worker
 
 Before it can draw, the dataset computes the extent of every row, splits
-the rows into pieces by area and builds the index for clicks. For a
+the rows into pieces in their order and builds the index for clicks. For a
 large table this takes long enough to stop the page, so do it where the
 table is read. `prepareTable` from the subpath
 `@sakuzu/maplibre-gl-draw/table` does this work and returns the table
@@ -430,7 +430,12 @@ dataset goes back to its own order.
 
 Datasets on the same side are drawn in the order they were added, the
 later one in front. Inside a dataset, the end of the array (or the last
-row of the table) is in front. `draw.datasets.list()` returns every
+row of the table) is in front, whatever the types of the rows: a polygon
+after a point covers the point. (With the terrain on, points can still be
+drawn above the polygons and lines.) To keep points above polygons, put them
+after the polygons. When the order does not matter, sort the rows by place:
+the pieces are then small on the map, and a view of a small area draws fewer
+of them. `draw.datasets.list()` returns every
 dataset from the back to the front, and `draw.datasets.move` changes the
 side, the position within the side, or both. Moving never rebuilds
 anything. A move that changes the order or the side fires

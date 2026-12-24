@@ -405,10 +405,10 @@ function collectStoreRow(
 /**
  * Puts a single dataset on
  *
- * So that the retained batch side does not draw the same features that were put on, the caller
- * tells the dataset "the polygons and lines are drawn by the drape"
- * (`drapedDatasets`). The test here and `collectFeature` in `dataset/retained.ts` form a
- * pair, so the condition must never be changed on only one side.
+ * So that the chunks of the dataset do not draw the same rows that were put on, the caller tells
+ * the dataset "the polygons and lines are drawn by the drape" (`drapedDatasets`). The types of rows
+ * put on here are those `DRAPED_TYPES` of `view/layer/row-chunks.ts` leaves out of the chunks, so
+ * they must never be changed on only one side.
  */
 function collectDataset(
   context: CollectContext,

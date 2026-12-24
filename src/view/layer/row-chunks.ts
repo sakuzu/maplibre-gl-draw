@@ -75,6 +75,7 @@ import { RowsDraft } from './rows-draft.js';
 import type { RowsToDraw } from './rows-to-draw.js';
 import {
   collectRow,
+  hasFillType,
   type RowsPackContext,
   type RowsStyles,
   type RowsSurface,
@@ -814,6 +815,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     const start = this.cuts.start();
     const base = start?.base ?? null;
     let cells = 0;
+    let filled = false;
     let counted = !base;
     const styles = this.host.stylesOf(set);
     const { palette } = styles;
@@ -832,6 +834,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
           const end = Math.min(range.to, at + SLICE_ROWS);
           for (; at < end; at++) {
             cells += rowFillCells(group, at, context, base as TessellationStep);
+            filled ||= hasFillType(context.rows, group, at);
           }
           if (at >= range.to) {
             counted = true;
@@ -857,7 +860,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
         // The other side of a set draws the points of a chunk that gives way
         const part = draped && this.env.bothSides ? DRAPED_ROWS_PART : undefined;
         result = rows.createChunk(draft.finish(roundedOrigin, palette), part);
-        if (start) this.cuts.keep(result, start, context.surface?.fill ?? null, draft);
+        if (start) this.cuts.keep(result, start, context.surface?.fill ?? null, filled, draft);
         if (!this.host.built(set, chunk, result)) {
           rows.disposeChunk(result);
           result = null;
@@ -948,6 +951,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
       return;
     }
     if (chunk.type === 'rows') {
+      this.cuts.reportCoarsening(chunk.batches);
       this.turns.drawRows(set, chunk, from, to, pass, texture);
       return;
     }

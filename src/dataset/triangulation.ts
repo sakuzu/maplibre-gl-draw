@@ -26,10 +26,7 @@
 import earcut from 'earcut';
 import { EarcutCache } from '../view/cache/earcut.js';
 import { EARCUT_SLICE_ITERATIONS, SlicedEarcut } from '../view/renderers/polygon/earcut-sliced.js';
-import type {
-  PolygonTriangulator,
-  TriangulationRequest,
-} from '../view/renderers/polygon/triangulator.js';
+import type { TriangulationRequest } from '../view/renderers/polygon/triangulator.js';
 
 /**
  * Threshold of the vertex count that goes to the asynchronous path
@@ -328,44 +325,3 @@ export class TriangulationScheduler {
  * @internal
  */
 export const globalTriangulationScheduler = new TriangulationScheduler();
-
-/**
- * The receiver of the triangulation for a single chunk
- *
- * It is thrown away after the build of the retained batches. It remembers whether there was even
- * one polygon whose triangulation did not make it in time, so the building side does not mistake
- * a result of "not a single triangle to fill" for a failure (the shaders not being initialized).
- *
- * @internal
- */
-export interface ChunkTriangulator extends PolygonTriangulator {
-  /** Whether there was a polygon waiting for triangulation */
-  hasDeferred(): boolean;
-}
-
-/**
- * Creates the receiver for a chunk
- *
- * @param onReady Called when the triangulation is finished (the signal to rebuild the retained
- *   batches)
- * @param scheduler The scheduler to use (the global one by default)
- *
- * @internal
- */
-export function createChunkTriangulator(
-  onReady: () => void,
-  scheduler: TriangulationScheduler = globalTriangulationScheduler,
-): ChunkTriangulator {
-  let deferred = false;
-
-  return {
-    triangulate(request: TriangulationRequest): number[] | null {
-      const indices = scheduler.request(request, onReady);
-      if (indices === null) deferred = true;
-      return indices;
-    },
-    hasDeferred(): boolean {
-      return deferred;
-    },
-  };
-}

@@ -301,75 +301,6 @@ export function buildPointInstanceData(
 }
 
 /**
- * The number of values of the style of one point in {@link PackedPointInstances}
- *
- * fill color (4, the opacity already folded into the alpha) + stroke color (4, likewise) + radius
- * of the fill (CSS pixels) + stroke width (CSS pixels)
- *
- * @internal
- */
-export const PACKED_POINT_STYLE_STRIDE = 10;
-
-/**
- * Points packed by the caller into typed arrays (the counterpart of an array of
- * `PointInstanceDataFull` without an object per point)
- *
- * @internal
- */
-export interface PackedPointInstances {
-  /** The number of points */
-  count: number;
-  /** `[lng, lat]` per point */
-  lngLat: Float64Array;
-  /**
-   * The style of each point, {@link PACKED_POINT_STYLE_STRIDE} values per point, in the order of
-   * `PointInstanceDataFull`: fillColor, strokeColor, fillSize, strokeWidth
-   */
-  style: Float64Array;
-}
-
-/**
- * Builds the instance array from packed points
- *
- * It writes exactly what `buildPointInstanceData` writes for the same points (the same arithmetic
- * in the same order), so the two paths draw the same picture.
- *
- * @internal
- */
-export function buildPackedPointInstanceData(
-  points: PackedPointInstances,
-  origin: [number, number],
-  pixelRatio?: PixelRatioInput,
-  terrain?: TerrainContext,
-): Float32Array {
-  const dpr = resolvePixelRatio(pixelRatio);
-  const { count, lngLat, style } = points;
-  const data = new Float32Array(count * INSTANCE_STRIDE);
-
-  for (let i = 0; i < count; i++) {
-    const offset = i * INSTANCE_STRIDE;
-    const lng = lngLat[i * 2];
-    const lat = lngLat[i * 2 + 1];
-    const s = i * PACKED_POINT_STYLE_STRIDE;
-    data[offset] = lng - origin[0];
-    data[offset + 1] = lat - origin[1];
-    data[offset + 2] = style[s];
-    data[offset + 3] = style[s + 1];
-    data[offset + 4] = style[s + 2];
-    data[offset + 5] = style[s + 3];
-    data[offset + 6] = style[s + 4];
-    data[offset + 7] = style[s + 5];
-    data[offset + 8] = style[s + 6];
-    data[offset + 9] = style[s + 7];
-    data[offset + 10] = style[s + 8] * dpr;
-    data[offset + 11] = style[s + 9] * dpr;
-    data[offset + 12] = terrain ? anchorElevationMeters(terrain, lng, lat) : 0;
-  }
-
-  return data;
-}
-
-/**
  * Generates the vertices of the billboard (quad) (for TRIANGLE_STRIP)
  *
  * The difference between shapes (circle, square, triangle, star) is absorbed by the distance
@@ -935,45 +866,6 @@ void main() {
       shapeBuffer,
       instanceBuffer,
       instanceCount: points.length,
-      origin,
-    };
-  }
-
-  /**
-   * Builds a point batch of the retained mode from packed points
-   *
-   * The same batch as `buildRetained` builds for the same points, without an object per point.
-   *
-   * @returns The built batch, or null when the shader is not initialized or there are no points
-   *
-   * @internal
-   */
-  buildRetainedPacked(
-    points: PackedPointInstances,
-    shape: PointShape,
-    options: RetainedPointBuildOptions = {},
-  ): RetainedPointBatch | null {
-    if (!this.program) return null;
-    if (points.count === 0) return null;
-
-    const gl = this.gl;
-    const origin = normalizeOrigin(options.origin ?? [points.lngLat[0], points.lngLat[1]]);
-
-    const instanceBuffer = gl.createBuffer()!;
-    this.ledger.record(instanceBuffer, POINTS_PART, 'buffer');
-    gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
-    const data = buildPackedPointInstanceData(points, origin, this.pixelRatio, this.terrain);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    this.ledger.record(instanceBuffer, POINTS_PART, 'buffer', data.byteLength);
-
-    const { vao, shapeBuffer } = this.createVAOWith(instanceBuffer);
-
-    return {
-      shape,
-      vao,
-      shapeBuffer,
-      instanceBuffer,
-      instanceCount: points.count,
       origin,
     };
   }
