@@ -213,9 +213,14 @@ function settle(fp: Map<string, FP>, before: Snap, after: Snap): void {
   }
 }
 
-/** Whether a feature can go back to a place: its group is there, or the layer it was in */
-function isPlaceThere(place: NonNullable<FP['place']>, now: Snap): boolean {
-  if (!place.orderOnly && place.group !== null && now.g.has(place.group)) return true;
+/**
+ * Whether a feature can go back to a place: its group is there (and holds it, for a position alone),
+ * or the layer it was in
+ */
+function isPlaceThere(place: NonNullable<FP['place']>, now: Snap, id: string): boolean {
+  if (place.group !== null && now.g.has(place.group)) {
+    if (!place.orderOnly || now.f.get(id)?.group === place.group) return true;
+  }
   return now.order.has(place.layer);
 }
 
@@ -307,7 +312,7 @@ function predict(rec: Rec, now: Snap, except: ReadonlySet<string>): { exp: Snap;
     if (change.place?.orderOnly) {
       // Only the position was written: the feature stays in its layer or group
       own.place = { layer: orig.layer, group: orig.group, orderOnly: true };
-    } else if (change.place && isPlaceThere(change.place, exp)) {
+    } else if (change.place && isPlaceThere(change.place, exp, id)) {
       own.place = { layer: orig.layer, group: orig.group };
       const { layer, group } = change.place;
       if (group !== null && exp.g.has(group)) {
@@ -981,7 +986,7 @@ async function sweep(seed: number, deletesLayers = false): Promise<SweepResult> 
     // The order of the features the writing back did not place
     const placed = new Set<string>();
     for (const [id, w] of rec.fp) {
-      if (w.created || w.deleted || (w.place && isPlaceThere(w.place, p.exp))) placed.add(id);
+      if (w.created || w.deleted || (w.place && isPlaceThere(w.place, p.exp, id))) placed.add(id);
     }
     for (const g of rec.groups.created) placed.add(g);
     for (const g of [...rec.groups.deleted, ...rec.groups.moved]) placed.add(g.id);

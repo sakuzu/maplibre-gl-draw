@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
-import type { FeatureRowField } from '../../store/built-in/types.js';
+import type { FeatureRowField, Store } from '../../store/built-in/types.js';
 import { createMapStub } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { DocumentChange } from '../events.js';
@@ -306,6 +306,29 @@ describe('values of features of a layer deleted since', () => {
     expect(itemsOf(third)).toEqual(['y', 't', 'u']);
   });
 
+  it('puts back a feature reordered in a group that went to another layer since', async () => {
+    draw.groups.create({ id: 'h', featureIds: ['x', 'y'] });
+    const values = record();
+    draw.features.move('y', { groupId: 'h', index: 0 });
+    expect(membersOf('h')).toEqual(['y', 'x']);
+    const own = values();
+    draw.groups.move('h', { layerId: third });
+    await draw.layers.delete(other);
+    expect((await draw.features.restore(own, writingBack))?.changedCount).toBe(1);
+    expect(membersOf('h')).toEqual(['x', 'y']);
+  });
+
+  it('keeps the place of a feature reordered in a group and moved out of it since', async () => {
+    draw.groups.create({ id: 'h', featureIds: ['x', 'y'] });
+    const values = record();
+    draw.features.move('y', { groupId: 'h', index: 0 });
+    const own = values();
+    draw.features.move('y', { layerId: third, index: 1 });
+    await draw.layers.delete(other);
+    expect((await draw.features.restore(own, writingBack))?.changedCount).toBe(0);
+    expect(itemsOf(third)).toEqual(['t', 'y', 'u']);
+  });
+
   it('keeps a feature moved twice in its last layer when the first one is gone', async () => {
     const values = record();
     draw.features.move('x', { layerId: first });
@@ -382,10 +405,12 @@ describe('values of features of a layer deleted since', () => {
   });
 });
 
-describe('a feature moved from a layer of three values per position, gone since', () => {
-  it('keeps its geometry, and takes back its other values', async () => {
+describe('a feature moved between layers of other numbers of values per position', () => {
+  let store: Store;
+
+  beforeEach(() => {
     draw.destroy();
-    const store = createStore();
+    store = createStore();
     draw = createDraw(createMapStub().map, { store });
     first = draw.layers.list()[0].id;
     const { id: _, ...values } = draw.layers.list()[0];
@@ -393,36 +418,132 @@ describe('a feature moved from a layer of three values per position, gone since'
       { ...values, id: 'z', name: 'z' },
       { valuesPerPosition: 3, thirdValue: 'height' },
     );
-    draw.features.create({
-      ...point('p', 0, { layerId: 'z', properties: { n: 1 } }),
-      geometry: { type: 'Point', coordinates: [1, 2, 3] },
+  });
+
+  const refOf = (id: string): number => store.tables.findRow(id)?.ref as number;
+
+  /** Moves points to a layer with new positions, and gives them `n: 2` in the same change */
+  function moveTo(ids: string[], layerId: string, positions: number[][], writes: number): void {
+    const rows = Int32Array.from(ids, refOf);
+    const starts = Int32Array.from({ length: ids.length + 1 }, (_, i) => i);
+    const parent: [FeatureRowField, unknown[]] = ['parent', ids.map(() => layerId)];
+    const n: [FeatureRowField, unknown[]] = ['properties:n', ids.map(() => 2)];
+    store.transact(() => {
+      store.writeRows({
+        rows,
+        fields: new Map(writes === 1 ? [parent, n] : [parent]),
+        geometry: {
+          types: new Uint8Array(ids.length),
+          coordinates: Float64Array.from(positions.flat()),
+          valuesPerPosition: positions[0].length,
+          partStarts: starts,
+          ringStarts: starts,
+          positionStarts: starts,
+        },
+      });
+      if (writes === 2) store.writeRows({ rows, fields: new Map([n]) });
+    }, 'local');
+  }
+
+  const at = (coordinates: number[]) => ({ type: 'Point' as const, coordinates });
+
+  const HIGH = [
+    [1, 2, 3],
+    [4, 5, 6],
+  ];
+  const FLAT = [
+    [1, 2],
+    [4, 5],
+  ];
+
+  /** p and q in the layer given, with `n: 1` */
+  const create = (layerId: string, positions: number[][]): void => {
+    draw.features.createMany(
+      ['p', 'q'].map((id, i) => ({
+        ...point(id, 0, { layerId, properties: { n: 1 } }),
+        geometry: at(positions[i]),
+      })),
+    );
+  };
+
+  const expectBoth = (layerId: string, positions: number[][]): void => {
+    ['p', 'q'].forEach((id, i) => {
+      expect(draw.features.get(id)).toEqual(
+        expect.objectContaining({ layerId, properties: { n: 1 }, geometry: at(positions[i]) }),
+      );
     });
-    const told = record();
-    const starts = Int32Array.of(0, 1);
-    store.writeRows({
-      rows: Int32Array.of(store.tables.findRow('p')?.ref as number),
+  };
+
+  const MOVED = [
+    [7, 8],
+    [9, 9],
+  ];
+
+  it('goes back with its geometry to a layer of three values that is there', async () => {
+    create('z', HIGH);
+    const values = record();
+    moveTo(['p', 'q'], first, MOVED, 1);
+    await draw.features.restore(values());
+    expectBoth('z', HIGH);
+  });
+
+  it('keeps its geometry and takes back its other values when that layer is gone', async () => {
+    create('z', HIGH);
+    const values = record();
+    moveTo(['p', 'q'], first, MOVED, 1);
+    const own = values();
+    await draw.layers.delete('z');
+    expect((await draw.features.restore(own))?.changedCount).toBe(2);
+    expectBoth(first, MOVED);
+  });
+
+  it('does so in a layer of three values, when its layer of two is gone', async () => {
+    create(first, FLAT);
+    const values = record();
+    moveTo(['p', 'q'], 'z', HIGH, 1);
+    const own = values();
+    await draw.layers.delete(first);
+    expect((await draw.features.restore(own))?.changedCount).toBe(2);
+    expectBoth('z', HIGH);
+  });
+
+  it.each([1, 2])(
+    'goes back to a layer of two values, moved in a change of %i writes',
+    async (writes) => {
+      create(first, FLAT);
+      const values = record();
+      moveTo(['p', 'q'], 'z', HIGH, writes);
+      expect((await draw.features.restore(values()))?.changedCount).toBe(2);
+      expectBoth(first, FLAT);
+    },
+  );
+
+  it('takes the geometry off a feature that had none in a layer of three values', async () => {
+    const none = Int32Array.of(0);
+    draw.features.create({ ...point('o', 0, { layerId: 'z' }), geometry: at([1, 2, 3]) });
+    store.createRows({
+      ids: ['p'],
       fields: new Map<FeatureRowField, unknown[]>([
-        ['parent', [first]],
-        ['properties:n', [2]],
+        ['type', ['Point']],
+        ['parent', ['z']],
+        ['orderKey', ['a5']],
       ]),
       geometry: {
-        types: new Uint8Array(1),
-        coordinates: Float64Array.of(7, 8),
-        valuesPerPosition: 2,
-        partStarts: starts,
-        ringStarts: starts,
-        positionStarts: starts,
+        types: Uint8Array.of(255),
+        coordinates: new Float64Array(0),
+        valuesPerPosition: 3,
+        partStarts: Int32Array.of(0, 0),
+        ringStarts: none,
+        positionStarts: none,
       },
     });
-    const own = told();
-    await draw.layers.delete('z');
-    await draw.features.restore(own);
-    expect(draw.features.get('p')).toEqual(
-      expect.objectContaining({
-        layerId: first,
-        properties: { n: 1 },
-        geometry: { type: 'Point', coordinates: [7, 8] },
-      }),
-    );
+    const typeOf = () =>
+      store.tables.readValues(Int32Array.of(refOf('p')), ['geometry']).geometry?.types[0];
+    expect(typeOf()).toBe(255);
+    const values = record();
+    draw.features.update('p', { geometry: at([4, 5, 6]) });
+    expect(typeOf()).toBe(0);
+    await draw.features.restore(values());
+    expect(typeOf()).toBe(255);
   });
 });

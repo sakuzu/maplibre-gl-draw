@@ -136,4 +136,44 @@ describe('a restore of features moved to another layer, in parts', () => {
     expect(draw.features.list().length).toBe(count / 2);
     expect(draw.features.list().every(({ id }) => isBack(id))).toBe(true);
   });
+
+  it('leaves a group deleted when its layer is made again between a stop and the rest', async () => {
+    const first = draw.layers.list()[0].id;
+    const other = draw.layers.create({ name: 'other' })?.id as string;
+    const count = 3000;
+    const ids = Array.from({ length: count }, (_, i) => `p${i}`);
+    draw.features.createMany(
+      ids.map((id, i) => ({
+        id,
+        type: 'Point' as const,
+        geometry: { type: 'Point' as const, coordinates: [i * 0.001, 0] },
+        // The rows of the layer that goes are the last ones written back
+        layerId: i < count - 2 ? first : other,
+      })),
+    );
+    draw.groups.create({ id: 'g', featureIds: ids.slice(-2) });
+    const changes: DocumentChange[] = [];
+    draw.document.subscribe((change) => changes.push(change), { previousValues: true });
+    const edit = settled(draw.features.deleteMany(ids));
+    await vi.runAllTimersAsync();
+    expect(edit.done).toBe(true);
+    const values = changes.flatMap((change) =>
+      change.previousValues ? [change.previousValues] : [],
+    ) as FeatureValues[];
+    const removal = settled(draw.layers.delete(other));
+    await vi.runAllTimersAsync();
+    expect(removal.done).toBe(true);
+    const run = settled(draw.features.restore(values));
+    await vi.advanceTimersToNextTimerAsync();
+    draw.setReadOnly(true);
+    await vi.runAllTimersAsync();
+    expect(run.value).toEqual(expect.objectContaining({ stopped: true }));
+    draw.setReadOnly(false);
+    draw.layers.create({ id: other });
+    const rest = settled(draw.features.restore(values));
+    await vi.runAllTimersAsync();
+    expect(rest.value).toEqual(expect.objectContaining({ stopped: false }));
+    expect(draw.layers.listItemIds(first, { start: 0, end: count }).length).toBe(count - 2);
+    expect(draw.groups.has('g')).toBe(false);
+  });
 });

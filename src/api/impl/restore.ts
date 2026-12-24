@@ -20,8 +20,9 @@
  *   of that layer).
  * - A layer that is gone is made again by nobody here. A row deleted in it stays deleted, as does a
  *   group; a row in another layer now stays at its place there when the layer it would go back
- *   into is gone, and takes back its other values (the geometry too, when it has as many values
- *   per position as those of the layer it is in).
+ *   into is gone, and takes back its other values (a whole geometry when it has as many values per
+ *   position as those of the layer it is in). A position in a group is written back while the
+ *   row is in that group, wherever the group is now.
  * - The groups are written back the first time the edit writes (or at its end when it has no
  *   row), for every value from the last to the first: the groups deleted come back where they
  *   were, those moved go back, and those whose values changed take them back. The groups the
@@ -139,9 +140,15 @@ class GeometryBuilder {
     return out;
   }
 
-  /** Adds a geometry: the rows of a column read in place, or one of its own */
+  /**
+   * Adds a geometry: the rows of a column read in place, or one of its own. A position of another
+   * number of values keeps those both have, and holds no value (NaN) for the others, as the Store
+   * reads the values before into the layer a row is in
+   */
   add(g: VertexGeometry, type: number): void {
     const n = this.valuesPerPosition;
+    const stride = g.valuesPerPosition;
+    const width = Math.min(stride, n);
     const parts = g.ringStarts.length - 1;
     const firstRing = parts >= 0 ? g.ringStarts[0] : 0;
     const ringCount = parts >= 0 ? g.ringStarts[parts] - firstRing : 0;
@@ -164,9 +171,12 @@ class GeometryBuilder {
       out.set(this.coordinates);
       this.coordinates = out;
     }
-    const from = firstPosition * n;
-    for (let k = 0; k < positionCount * n; k++) {
-      this.coordinates[this.positions * n + k] = g.coordinates[from + k];
+    for (let q = 0; q < positionCount; q++) {
+      const from = (firstPosition + q) * stride;
+      const to = (this.positions + q) * n;
+      for (let v = 0; v < n; v++) {
+        this.coordinates[to + v] = v < width ? g.coordinates[from + v] : Number.NaN;
+      }
     }
     this.parts += Math.max(parts, 0);
     this.rings += ringCount;
@@ -328,6 +338,8 @@ function emptiedGroupsOf(given: readonly Given[]): Map<string, GroupPlace> {
     const { shared, marks } = given[v];
     if (!marks.groupsWritten) continue;
     for (const place of shared.groups.deleted) {
+      // One whose layer was gone stays deleted, also when its layer is there again
+      if (marks.groupsPassedOver.has(place.group.id)) continue;
       if (!out.has(place.group.id)) out.set(place.group.id, place);
     }
     for (const { id, layerId, key } of shared.groups.moved) moveEmptied(out, id, layerId, key);
@@ -397,6 +409,7 @@ function restoreWork(
       for (const { group, layerId, key } of groups.deleted) {
         if (layer.getGroup(group.id)) continue;
         const target = layer.getLayer(layerId);
+        if (!target) marks.groupsPassedOver.add(group.id);
         if (!target || layerLocked(layer, target)) continue;
         layer.placeGroup(group, layerId, key);
       }
@@ -429,6 +442,12 @@ function restoreWork(
       }
     }
   };
+
+  /** Whether a row is in a group now */
+  const isInGroup = (ref: number, group: string | undefined): boolean =>
+    group !== undefined &&
+    layer.getGroup(group) !== undefined &&
+    tables.readValues(Int32Array.of(ref), ['parent']).fields.get('parent')?.[0] === group;
 
   /** The layer of rows there, found from the layer of the values first */
   let lastLayer: string | undefined;
@@ -548,6 +567,8 @@ function restoreWork(
     }
     /** The rows whose layer before is gone: their place is not written, and they stay in theirs */
     const staysInPlace = new Uint8Array(rows.length);
+    /** The rows that go back to a place they had before: a geometry before goes back with it */
+    const goesBack = new Uint8Array(rows.length);
     // A row written back with a parent goes into the layer of that parent, whichever layer it is
     // in now; the others stay in theirs
     for (let k = 0; k < rows.length; k++) {
@@ -563,6 +584,7 @@ function restoreWork(
       bringGroupBack(parent, broughtBack);
       const target = layerOfParent(layer, parent, part);
       if (target !== undefined && !layer.getLayer(target)) staysInPlace[k] = 1;
+      else goesBack[k] = 1;
       targetOf[k] =
         target === undefined || staysInPlace[k] === 1 ? layerOf[k] : indexOf(layers, target);
     }
@@ -674,13 +696,18 @@ function restoreWork(
             if (leaves && except.has(field)) continue;
             if ((field === 'parent' || field === 'orderKey') && staysInPlace[k] === 1) continue;
             // A position among the items of a layer that is gone says nothing in another one
-            if (field === 'orderKey' && !givesParent(part, at) && !layer.getLayer(part.layerId)) {
+            if (
+              field === 'orderKey' &&
+              !givesParent(part, at) &&
+              !layer.getLayer(part.layerId) &&
+              !isInGroup(rows[k], part.groupsOf?.[at])
+            ) {
               continue;
             }
             fieldGiven = true;
             give(field, k, column[at]);
           }
-          const kind = geometryKindOf(part, at, n);
+          const kind = geometryKindOf(k, part, at);
           if (kind === GEOMETRY_WHOLE || kind === GEOMETRY_VERTICES) geometryWritten = true;
           if (kind === GEOMETRY_VERTICES) byVertices[k] = 1;
         }
@@ -707,6 +734,18 @@ function restoreWork(
       }
       if (withGeometry.length > 0) writeGeometries(withGeometry);
       if (others.length > 0) writeRows(layerId, others, fieldValues, deletedAfter, undefined);
+
+      /**
+       * How the geometry of a row is written back. A whole one whose positions have another number
+       * of values than the layer the row stays in is left as it is
+       */
+      function geometryKindOf(k: number, part: ValueRows, at: number): number | undefined {
+        const kind = part.geometryKinds?.[at];
+        const column = part.before?.geometry;
+        if (kind !== GEOMETRY_WHOLE || goesBack[k] === 1 || column === undefined) return kind;
+        const fits = column.valuesPerPosition === n || column.types[at] === NO_GEOMETRY_TYPE;
+        return fits ? kind : undefined;
+      }
 
       /** The style now of the rows some value holds the whole style of, read at once */
       function wholeStylesNow(list: readonly number[]): Map<number, unknown> {
@@ -766,7 +805,7 @@ function restoreWork(
             const shared = given[v].shared;
             const part = shared.rowsOf(slot);
             const at = slot - part.start;
-            const kind = geometryKindOf(part, at, n);
+            const kind = geometryKindOf(k, part, at);
             const column = part.before?.geometry;
             if (!column) continue;
             if (kind === GEOMETRY_WHOLE) {
@@ -901,14 +940,6 @@ function restoreWork(
 function givesParent({ before }: ValueRows, at: number): boolean {
   if (before?.written?.get('parent')?.[at] === 0) return false;
   return typeof before?.fields.get('parent')?.[at] === 'string';
-}
-
-/**
- * How the geometry of a row is written back into a layer whose positions have `n` values: it is
- * left as it is (undefined) when the geometry before has another number of them
- */
-function geometryKindOf(part: ValueRows, at: number, n: number): number | undefined {
-  return part.before?.geometry?.valuesPerPosition === n ? part.geometryKinds?.[at] : undefined;
 }
 
 /** The index of a layer in a list, added when it is not there */

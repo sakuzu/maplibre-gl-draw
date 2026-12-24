@@ -78,6 +78,12 @@ export interface ValueRows {
    * rows; a group whose layer could not be read then (one with no row in it) has none
    */
   readonly placesBefore: ReadonlyMap<string, string | undefined> | undefined;
+  /**
+   * The group of each row whose position alone the change wrote, not its parent (undefined for the
+   * others, and for a row directly in its layer): the position says something in that group only.
+   * Undefined when the change wrote no such row
+   */
+  readonly groupsOf: ReadonlyArray<string | undefined> | undefined;
 }
 
 /**
@@ -133,6 +139,8 @@ export interface RestoreMarks {
   written: Uint8Array | null;
   /** Whether the groups the change deleted, moved and changed were written back */
   groupsWritten: boolean;
+  /** The groups the change deleted that did not come back, as their layer was gone */
+  readonly groupsPassedOver: Set<string>;
   /** Whether the values were written back whole: given again, `restore` refuses them */
   usedUp: boolean;
 }
@@ -285,6 +293,7 @@ class HeldValues {
   readonly #marks: RestoreMarks = {
     written: null,
     groupsWritten: false,
+    groupsPassedOver: new Set(),
     usedUp: false,
   };
 
@@ -516,7 +525,16 @@ export function valuesOfChange(input: {
       input.made?.(3);
     }
     const placesBefore = placesBeforeOf(before, input);
-    rows.push({ layerId, rows: before.rows, before, start, geometryKinds, placesBefore });
+    const groupsOf = groupsOfReordered(before, input);
+    rows.push({
+      layerId,
+      rows: before.rows,
+      before,
+      start,
+      geometryKinds,
+      placesBefore,
+      groupsOf,
+    });
   }
   // The rows created, by the layer they are in
   if (input.created.length > 0) {
@@ -547,6 +565,7 @@ export function valuesOfChange(input: {
         start,
         geometryKinds: undefined,
         placesBefore: undefined,
+        groupsOf: undefined,
       });
     }
     input.made?.(2 * byLayer.size + 1);
@@ -736,4 +755,43 @@ export function groupChangesOf(
     return NO_GROUP_CHANGES;
   }
   return { created: createdLeft, deleted, moved: movedList, updated };
+}
+
+/**
+ * The groups of the rows a change wrote the position of and not the parent, read as the change is
+ * told; undefined when it wrote no such row of a group
+ */
+function groupsOfReordered(
+  before: RowValues,
+  input: { readonly tables: FeatureTables; readonly made?: (count: number) => void },
+): ReadonlyArray<string | undefined> | undefined {
+  const { fields, written } = before;
+  if (!fields.has('orderKey')) return undefined;
+  const { tables } = input;
+  const keys = written?.get('orderKey');
+  const parents = written?.get('parent');
+  const wroteEveryParent = fields.has('parent') && !parents;
+  if (wroteEveryParent) return undefined;
+  const alone: number[] = [];
+  for (let i = 0; i < before.rows.length; i++) {
+    if (keys?.[i] === 0 || (parents && parents[i] !== 0)) continue;
+    const ref = before.rows[i];
+    if (tables.getRowRef(tables.getRowId(ref) ?? '') === ref) alone.push(i);
+  }
+  if (alone.length === 0) return undefined;
+  const now = tables
+    .readValues(
+      Int32Array.from(alone, (i) => before.rows[i]),
+      ['parent'],
+    )
+    .fields.get('parent');
+  let out: Array<string | undefined> | undefined;
+  alone.forEach((i, j) => {
+    const parent = now?.[j];
+    if (typeof parent !== 'string' || tables.findGroup(parent) === undefined) return;
+    out ??= new Array<string | undefined>(before.rows.length).fill(undefined);
+    out[i] = parent;
+  });
+  input.made?.(out ? 3 : 2);
+  return out;
 }

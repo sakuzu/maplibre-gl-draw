@@ -534,10 +534,10 @@ export interface FeaturesCollection {
    * again) is passed over, and the rest is written back. A feature or a group deleted in it stays
    * deleted, and is counted nowhere (a locked feature is counted as locked first, unless
    * `ignoreLocks` is given). A feature or a group that would go back into it from another layer
-   * stays where it is, and takes back its other values; its geometry stays too when its positions
-   * have another number of values in the layer it is in. When several values moved a feature, the
-   * first of them says where it goes back. The values passed over are used up with the rest:
-   * creating the layer again later does not bring them back.
+   * stays where it is, and takes back its other values (not a geometry whose positions have
+   * another number of values than those of the layer it is in). When several values moved a
+   * feature, the first of them says where it goes back. The values passed over are used up with
+   * the rest: creating the layer again later does not bring them back.
    *
    * It is an edit of the document like any other: read-only refuses it, and a lock of a
    * feature, its group or its layer leaves the feature as it is unless `ignoreLocks` is given,
