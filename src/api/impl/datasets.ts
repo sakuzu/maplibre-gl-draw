@@ -16,6 +16,7 @@ import type {
   DatasetHoverPayload,
   Dataset as EngineDataset,
   DatasetOptions as EngineDatasetOptions,
+  DatasetPointPictures as EngineDatasetPointPictures,
   DatasetRow as EngineDatasetRow,
 } from '../../dataset/types.js';
 import type { BBox } from '../../geometry/types.js';
@@ -28,6 +29,7 @@ import type {
   DatasetEvents,
   DatasetOptions,
   DatasetPlacement,
+  DatasetPointPictures,
   DatasetRow,
   DatasetsCollection,
 } from '../datasets.js';
@@ -76,6 +78,7 @@ const OPTION_KEYS = [
   'zoomScale',
   'collisionThinning',
   'externalPointRender',
+  'pointPictures',
 ] as const;
 
 /** The names of the events of a dataset of the engine for those of the API */
@@ -121,6 +124,17 @@ function checkFunction(value: unknown, what: string): void {
   }
 }
 
+function checkPointPictures(value: unknown): void {
+  if (value === undefined) return;
+  if (!isRecord(value)) throw invalidInput('pointPictures must be an object');
+  if (typeof value.pictureOf !== 'function') {
+    throw invalidInput('pointPictures.pictureOf must be a function');
+  }
+  if (!isRecord(value.source) || typeof value.source.resolve !== 'function') {
+    throw invalidInput('pointPictures.source must have the function resolve');
+  }
+}
+
 function checkRows(value: unknown): void {
   if (!Array.isArray(value) || value.some((row) => !isRecord(row))) {
     throw invalidInput('The rows must be an array of GeoJSON features');
@@ -158,6 +172,7 @@ function checkOptions(options: unknown): asserts options is DatasetOptions {
   checkFunction(options.zoomScale, 'zoomScale');
   checkThinning(options.collisionThinning);
   checkFunction(options.externalPointRender, 'externalPointRender');
+  checkPointPictures(options.pointPictures);
 }
 
 /** Checks where a dataset goes */
@@ -182,6 +197,17 @@ function onFeatures(
   return predicate ? (feature) => predicate(toDatasetRow(feature)) : undefined;
 }
 
+/** The pictures of the points asked for with rows as asked for with the features of the engine */
+function onFeaturePictures(
+  pictures: DatasetPointPictures | undefined,
+): EngineDatasetPointPictures | undefined {
+  if (!pictures) return undefined;
+  return {
+    pictureOf: (feature) => pictures.pictureOf(toDatasetRow(feature)),
+    source: pictures.source,
+  };
+}
+
 /** The options of the engine for the options of the API */
 function toEngineOptions(options: DatasetOptions): EngineDatasetOptions {
   const result: EngineDatasetOptions = { id: options.id };
@@ -204,6 +230,9 @@ function toEngineOptions(options: DatasetOptions): EngineDatasetOptions {
   }
   if (options.externalPointRender !== undefined) {
     result.externalPointRender = onFeatures(options.externalPointRender);
+  }
+  if (options.pointPictures !== undefined) {
+    result.pointPictures = onFeaturePictures(options.pointPictures);
   }
   return result;
 }
@@ -325,6 +354,10 @@ export function wrapDataset(dataset: EngineDataset): Dataset {
     setExternalPointRender(predicate) {
       checkFunction(predicate, 'The predicate');
       dataset.setExternalPointRender(onFeatures(predicate));
+    },
+    setPointPictures(pictures) {
+      checkPointPictures(pictures);
+      dataset.setPointPictures(onFeaturePictures(pictures));
     },
     getBaseStyle: () => dataset.getBaseStyle(),
     listRows: () => dataset.getFeatures().map(toDatasetRow),

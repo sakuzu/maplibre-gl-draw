@@ -69,6 +69,8 @@ are points made in the page.
 | `data` | Address of a GeoJSON file, or `points` | `points` |
 | `n` | Number of points made in the page | `10000` |
 | `order` | `file`, `hilbert` or `shuffled` | `file` |
+| `pictures` | Number of pictures the points are drawn with, of a radius of 12 px (0: none) | `0` |
+| `there` | `0` leaves the pictures out of their texture (the points stay circles) | `1` |
 | `split` | Number of datasets the rows are dealt to | `1` |
 | `thinning` | `1` thins the points that overlap | `0` |
 | `terrain` | `1` puts hills made in the page under the rows | `0` |

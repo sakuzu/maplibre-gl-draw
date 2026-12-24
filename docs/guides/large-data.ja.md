@@ -204,7 +204,8 @@ const places = draw.datasets.add({
   `listDrawnRows(bbox)` は何も作りません
   ([行の番号で読む](#行の番号で読む) を参照)。データセットへの吸着も
   行を作ります
-- `externalPointRender` は、点の行ごとに呼ばれます
+- `externalPointRender` と `pointPictures.pictureOf` は、点の行ごとに
+  呼ばれます
 - 地形のある地図では、地形に沿わせる線と多角形 (縁が実線でも破線でも)
   を地物として作ります
 
@@ -678,6 +679,68 @@ draw.on('dataset.removed', ({ datasetId }) => {
 
 同じ ID で取り除いて追加し直したデータセットは別のオブジェクトなので、
 取り除かれたイベントの後に追加されたイベントとして届きます。
+
+## 点を絵で描く
+
+`pointPictures` は、`Point` の行を、絵文字や地図記号などの絵で、行の順に
+描きます。点より後の多角形は絵を覆い、前の多角形は絵の下になります。
+絵の高さは、縁を除いた点の直径と同じです。間引き、クリックの判定、
+選択は、丸の点と同じように働きます。
+
+`pictureOf` は、行の絵の名前か、点の形で描く行なら null を返します。1 つの
+行に 1 度だけ聞き、`setPointPictures`、`setBaseStyle`、`setStyleRule` の後に
+聞き直します。`source` は絵を 1 つの texture に持ち、描くたびに、`resolve` で
+絵の場所を聞かれます。まだ用意できていない絵は、5 つの値の最後を 0 に
+します。その点は、`source` が絵を用意して地図に描き直しを頼むまで、点の形で
+描かれます。
+
+次の `source` は、1 枚の画像に横に並べた、2 つの正方形の絵を持ちます。
+
+<!-- docs-check: with datasets -->
+
+```ts
+const names = ['station', 'port'];
+let texture: WebGLTexture | null = null;
+
+function makeTexture(gl: WebGL2RenderingContext, sheet: ImageBitmap): WebGLTexture {
+  const made = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, made);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  return made;
+}
+
+function sourceOf(sheet: ImageBitmap): PointPictureSource {
+  return {
+    resolve({ gl, pictures }) {
+      texture ??= makeTexture(gl, sheet);
+      // u0、v0、u1、v1、幅 ÷ 高さ
+      const places = pictures.flatMap((name) => {
+        const at = names.indexOf(name);
+        return at < 0 ? [0, 0, 0, 0, 0] : [at / 2, 0, (at + 1) / 2, 1, 1];
+      });
+      return { texture, places: new Float32Array(places) };
+    },
+  };
+}
+
+const image = await fetch('/symbols.png');
+draw.datasets.add({
+  id: 'places',
+  rows,
+  pointPictures: {
+    pictureOf: (row) => row.properties?.kind ?? null,
+    source: sourceOf(await createImageBitmap(await image.blob())),
+  },
+});
+```
+
+texture の色は、不透明度を掛けた物にします。`resolve` は描画の途中で
+呼ばれます。使っている texture unit の `TEXTURE_2D` のほかに WebGL の状態を
+変えたら、元に戻してください。行を 1 回で描く program の用意ができるまでの
+間と、その program を作れない環境では、点は点の形で描かれます。
 
 ## 点を自分で描く
 

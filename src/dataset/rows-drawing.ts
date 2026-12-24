@@ -18,6 +18,9 @@
  * - The polygons of very many vertices are triangulated over the frames (`triangulation.ts`): their
  *   outline is drawn until their triangles are there and their chunk is built again
  *
+ * The points drawn with a picture are packed with the number of it, and where the pictures in view
+ * are in the atlas is asked before the chunks are drawn (`pictures.ts`).
+ *
  * A new style is drawn once the chunks with it are built, and the chunks before until then. The
  * chunks go at once when the contents are replaced, or when what an external renderer draws
  * changes: its pictures would lie over the points drawn before.
@@ -25,6 +28,7 @@
 
 import type { Feature } from '../shared/types/model.js';
 import { type PixelRatioInput, resolvePixelRatio } from '../shared/utils/pixel-ratio.js';
+import { DATASET_SEGMENT_ROWS } from '../table/partition.js';
 import {
   type CompanionDocument,
   createFeatureCompanionRegistry,
@@ -56,12 +60,13 @@ import { RowsPalette } from '../view/renderers/rows/rows-format.js';
 import type { ChunkBuildBudget } from '../view/retained/chunk-scheduler.js';
 import { getAnchorElevationGeneration } from '../view/terrain/anchor.js';
 import type { TerrainContext } from '../view/terrain/context.js';
+import { DatasetPictures } from './pictures.js';
 import { DatasetRows, type DatasetSegment } from './rows.js';
 import type { DisplaySource } from './source.js';
 import type { DisplayFeatureStyler } from './style.js';
 import type { DrawnRowMask } from './thinning.js';
 import { globalTriangulationScheduler, type TriangulationScheduler } from './triangulation.js';
-import type { DatasetFrame, DatasetPass } from './types.js';
+import type { DatasetFrame, DatasetPass, DatasetPointPictures } from './types.js';
 
 /**
  * What the drawing of the rows reads of its dataset, and tells it
@@ -150,8 +155,16 @@ export class DatasetRowsDrawing {
   private readonly customTypes: ReadonlyMap<string, unknown> = new Map();
   /** The features of the rows drawn one at a time, by their numbers */
   private readonly atOnce = new AtOnceFeatures((row) => this.styledFeature(Number(row)));
+  private readonly pictures: DatasetPictures;
 
-  constructor(private readonly host: DatasetRowsDrawingHost) {}
+  constructor(private readonly host: DatasetRowsDrawingHost) {
+    this.pictures = new DatasetPictures(host.datasetId);
+  }
+
+  /** Whether the points are drawn with pictures (`setPointPictures`) */
+  get pictured(): boolean {
+    return this.pictures.on;
+  }
 
   /** Whether the last frame drawn left a chunk unbuilt, or the contents were replaced since */
   get hasPendingBuild(): boolean {
@@ -178,6 +191,7 @@ export class DatasetRowsDrawing {
       (row) => host.externalPointFilter()?.(this.styledFeature(row)) === true,
     );
     this.rows = rows;
+    this.askPictures();
     this.sets = rows.segments.map((segment) => ({
       ...newRowSetSide(),
       group: segment,
@@ -202,6 +216,21 @@ export class DatasetRowsDrawing {
     this.atOnce.clear();
     this.restyled = true;
     if (!keepDrawing) for (const set of this.sets) this.chunks?.release(set);
+  }
+
+  /**
+   * Takes what the pictures of the points come from (null for none), and asks every row again. The
+   * chunks before are drawn until the new ones are built
+   */
+  setPointPictures(pictures: DatasetPointPictures | null): void {
+    this.pictures.give(pictures);
+    this.askPictures();
+    this.restyle(true);
+  }
+
+  private askPictures(): void {
+    const { pictures } = this;
+    this.rows?.askPictures(pictures.on ? (row) => pictures.nameOf(this.styledFeature(row)) : null);
   }
 
   /** Releases what is on the GPU (it is made again when the dataset is next drawn) */
@@ -236,6 +265,7 @@ export class DatasetRowsDrawing {
     }
     if (this.styles) frame?.rows.retirePalette(this.styles.palette);
     this.styles = null;
+    this.pictures.release();
   }
 
   // === The frame ===
@@ -286,13 +316,61 @@ export class DatasetRowsDrawing {
     });
     // A run of rows drawn one at a time that threw does not go on in this frame
     this.begun = false;
+    for (const set of this.sets) chunks.advance(set);
+    if (this.pictures.on) this.resolvePictures(frame, chunks, factors);
     for (const set of this.sets) {
-      chunks.advance(set);
       for (const chunk of chunks.drawnChunks(set)) {
         chunks.drawRange(set, chunk, chunk.range.from, chunk.range.to);
       }
     }
     if (chunks.pending) this.host.requestRepaint();
+  }
+
+  /** Asks where the pictures of the chunks about to be drawn are */
+  private resolvePictures(
+    frame: DatasetFrame,
+    chunks: RowChunks<DatasetSegment, SegmentSet>,
+    { scale }: RetainedDrawFactors,
+  ): void {
+    const rows = this.rows as DatasetRows;
+    this.pictures.resolve(
+      this.sets.flatMap((set) => chunks.chunksInView(set)),
+      {
+        frame,
+        pixelRatio: resolvePixelRatio(this.host.pixelRatio),
+        scale,
+        nameOf: (number) => rows.pictureNameOf(number),
+      },
+    );
+  }
+
+  // === The selected rows ===
+
+  /**
+   * Whether a row is a point drawn with a picture in a chunk of rows drawn in one draw: `redrawRow`
+   * then draws it over the highlight of the selection, as the chunk drew it
+   */
+  redrawsRow(row: number): boolean {
+    const at = this.placeOf(row);
+    if (at?.chunk.type !== 'rows') return false;
+    return (this.rows as DatasetRows).pictureNumberOf(at.set.group, at.row) > 0;
+  }
+
+  /** Draws one row again from its chunk, in the pass drawn last (nothing while it is not built) */
+  redrawRow(row: number): void {
+    const at = this.placeOf(row);
+    if (at) this.chunks?.drawRange(at.set, at.chunk, at.row, at.row + 1);
+  }
+
+  /** The set and the chunk that draw a row, and its number in the set */
+  private placeOf(row: number): { set: SegmentSet; chunk: RowChunk; row: number } | null {
+    const set = this.sets[Math.floor(row / DATASET_SEGMENT_ROWS)];
+    if (!set) return null;
+    const at = row - set.group.from;
+    const chunk = this.chunks
+      ?.drawnChunks(set)
+      .find(({ range }) => range.from <= at && at < range.to);
+    return chunk ? { set, chunk, row: at } : null;
   }
 
   private makeChunks(
@@ -315,6 +393,7 @@ export class DatasetRowsDrawing {
         hidden: (set, row) => this.drawn !== null && this.drawn[set.group.from + row] === 0,
         inView: (set, row) => this.inView(set.group.from + row),
         textureOf: (set) => this.textureOf(set),
+        picturesOf: () => this.pictures.drawn,
         turnsOf: (_set, chunk, view) => {
           const turns: number[] = [];
           listTurns(chunk, view, null, turns);

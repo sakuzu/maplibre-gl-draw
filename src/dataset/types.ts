@@ -199,6 +199,52 @@ export interface DatasetOptions {
    * core only reads whether the result is true.
    */
   externalPointRender?: (feature: Feature) => boolean;
+  /**
+   * The pictures the `Point` rows are drawn with, in the order of the rows (every point is drawn in
+   * its shape when omitted). While it is given, `externalPointRender` is not read
+   */
+  pointPictures?: DatasetPointPictures;
+}
+
+/**
+ * What the pictures of the points of a dataset come from
+ *
+ * `pictureOf` is asked once for a row, when it is packed, with its style resolved.
+ */
+export interface DatasetPointPictures {
+  /** The name of the picture of a `Point` (null for a point drawn in its shape) */
+  pictureOf(feature: Feature): string | null;
+  /** What holds the pictures */
+  readonly source: PointPictureSource;
+}
+
+/** Holds pictures in one texture, and tells where they are in it */
+export interface PointPictureSource {
+  /** Gives the places of the pictures about to be drawn (null while there is no texture) */
+  resolve(request: PointPictureRequest): PointPictureResult | null;
+}
+
+/** The pictures about to be drawn */
+export interface PointPictureRequest {
+  readonly gl: WebGL2RenderingContext;
+  readonly pixelRatio: number;
+  /** Whether the camera is still */
+  readonly settled: boolean;
+  /** The names of the pictures, each once */
+  readonly pictures: readonly string[];
+  /** The largest height each is drawn at (CSS px) */
+  readonly heights: Float32Array;
+}
+
+/** Where pictures are in a texture */
+export interface PointPictureResult {
+  /** RGBA, the colors multiplied by the alpha */
+  readonly texture: WebGLTexture;
+  /**
+   * Five values a picture: u0, v0, u1, v1 (v0 is its upper edge), then its width by its height (0
+   * for a picture that cannot be drawn yet)
+   */
+  readonly places: Float32Array;
 }
 
 // The payload of draw.dataset.click is defined in shared/ with the other event payloads
@@ -356,6 +402,14 @@ export interface Dataset {
    * appear).
    */
   setExternalPointRender(predicate: ((feature: Feature) => boolean) | undefined): void;
+  /**
+   * Replaces the pictures the points are drawn with (undefined clears them)
+   *
+   * Every row is asked for its picture again, the same value given again too. What was drawn is
+   * drawn until the chunks are built with the answers; the points of it lose their pictures at once
+   * when the source is another one, or none.
+   */
+  setPointPictures(pictures: DatasetPointPictures | undefined): void;
   /**
    * The base style in effect (undefined when not set)
    *

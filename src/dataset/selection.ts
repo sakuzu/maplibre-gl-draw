@@ -65,6 +65,21 @@ export interface SelectionHighlightInput {
   prepare(feature: Feature): Feature;
   /** Whether it is a point drawn by an external renderer (core does not draw it) */
   isExternalPoint(feature: Feature): boolean;
+  /** The points of the selection drawn with a picture (none when omitted) */
+  pictures?: SelectedPictures;
+}
+
+/**
+ * Draws the selected points that have a picture again, over the highlight
+ *
+ * @internal
+ */
+export interface SelectedPictures {
+  /** The rows of the selected features, in the same order */
+  readonly rows: readonly number[];
+  /** Whether a row is a point drawn with a picture, which `redraw` draws */
+  has(row: number): boolean;
+  redraw(row: number): void;
 }
 
 /**
@@ -76,7 +91,7 @@ export interface SelectionHighlightInput {
  *
  * A point is drawn as "a point of the key color slightly larger than the original → the
  * original point", so that the difference shows as a ring. Lines and polygons are painted over
- * in the key color.
+ * in the key color. A point with a picture is drawn with it, once the whole highlight is.
  *
  * While the polygons and lines are handed to the analytic drape, however, their highlight is
  * not drawn here (the drape draws it as ground pixels; `isHandedToDrape`). The immediate-mode
@@ -90,12 +105,17 @@ export interface SelectionHighlightInput {
  * @internal
  */
 export function drawSelectionHighlight(input: SelectionHighlightInput): void {
-  const { target, projectionData, zoom, bounds, styles } = input;
+  const { target, projectionData, zoom, bounds, styles, pictures } = input;
   if (input.selected.length === 0) return;
 
-  const visible = input.selected.filter(
-    (feature) => feature.visible && boundsIntersect(getBoundingBox(feature), bounds),
-  );
+  const visible: Feature[] = [];
+  /** The features among them drawn with a picture, and their rows */
+  const pictured = new Map<Feature, number>();
+  input.selected.forEach((feature, i) => {
+    if (!feature.visible || !boundsIntersect(getBoundingBox(feature), bounds)) return;
+    visible.push(feature);
+    if (pictures?.has(pictures.rows[i])) pictured.set(feature, pictures.rows[i]);
+  });
   if (visible.length === 0) return;
 
   target.beginFrame(projectionData, zoom, undefined, input.factors);
@@ -111,6 +131,7 @@ export function drawSelectionHighlight(input: SelectionHighlightInput): void {
       continue;
     }
     target.processFeature(highlightFeature(prepared), false);
+    if (pictured.has(feature)) continue;
     // To make a point look like a ring, the original point is drawn again over the highlight.
     // For a point drawn by an external renderer the overpaint is skipped and only the halo
     // underneath is left (the picture of the external renderer is drawn above core, so the
@@ -120,6 +141,7 @@ export function drawSelectionHighlight(input: SelectionHighlightInput): void {
     }
   }
   target.endFrame();
+  for (const row of pictured.values()) pictures?.redraw(row);
 }
 
 /**

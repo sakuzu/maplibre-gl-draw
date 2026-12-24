@@ -9,7 +9,8 @@
  * when they are asked for, those of the last row asked only.
  *
  * A row left out (one that is not visible, or a point an external renderer draws) reads as a row
- * without a geometry. That is decided once for a row, when it is first read.
+ * without a geometry. That is decided once for a row, when it is first read; so is the picture a
+ * point is drawn with.
  */
 
 import type { Coordinate, Feature, FeatureStyle } from '../shared/types/model.js';
@@ -48,6 +49,9 @@ const UNDECIDED = 0;
 const DRAWN = 1;
 const LEFT_OUT = 2;
 
+/** What is kept of a row asked for its picture that has none (0: not asked yet) */
+const NO_PICTURE = -1;
+
 /**
  * The rows of a dataset as they are packed and classified
  *
@@ -58,6 +62,16 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
   readonly segments: readonly DatasetSegment[];
   private readonly reader: RowReader;
   private readonly decided: Uint8Array;
+  /** Asks for the name of the picture of a point (null while the points have none) */
+  private pictureOf: ((row: number) => string | null) | null = null;
+  /** The number of the picture of each row asked (null until the first is) */
+  private pictures: Int32Array | null = null;
+  /**
+   * The names of the pictures, in the order of their numbers. A number keeps its name as long as
+   * the contents are the same: chunks packed before are drawn with those packed after
+   */
+  private readonly pictureNames: string[] = [];
+  private readonly pictureNumbers = new Map<string, number>();
 
   /**
    * @param source The contents of the dataset
@@ -79,9 +93,24 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
     this.decided = new Uint8Array(source.length);
   }
 
-  /** Decides again which rows are left out (what the external renderer draws may have changed) */
+  /**
+   * Decides again which rows are left out (what the external renderer draws may have changed), and
+   * asks again for the pictures
+   */
   decideAgain(): void {
     this.decided.fill(UNDECIDED);
+    this.pictures?.fill(0);
+  }
+
+  /** Takes what gives the name of the picture of a point (null for points without pictures) */
+  askPictures(pictureOf: ((row: number) => string | null) | null): void {
+    this.pictureOf = pictureOf;
+    this.pictures = null;
+  }
+
+  /** The name of a picture by its number */
+  pictureNameOf(number: number): string {
+    return this.pictureNames[number - 1];
   }
 
   lengthOf(segment: DatasetSegment): number {
@@ -132,13 +161,28 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
     return 0;
   }
 
-  /** The points drawn with a picture are left to an external renderer (`drawnElsewhere`) */
-  pictureNumberOf(): number {
-    return 0;
+  pictureNumberOf(segment: DatasetSegment, row: number): number {
+    if (!this.pictureOf) return 0;
+    this.pictures ??= new Int32Array(this.source.length);
+    const at = segment.from + row;
+    if (this.pictures[at] === 0) {
+      const name = this.reader.typeOf(at) === 'Point' ? this.pictureOf(at) : null;
+      this.pictures[at] = name === null ? NO_PICTURE : this.numberOfPicture(name);
+    }
+    return Math.max(this.pictures[at], 0);
   }
 
   featureIdOf(segment: DatasetSegment, row: number): string {
     return `${this.datasetId}/${this.source.idOf(segment.from + row)}`;
+  }
+
+  private numberOfPicture(name: string): number {
+    let number = this.pictureNumbers.get(name);
+    if (number === undefined) {
+      number = this.pictureNames.push(name);
+      this.pictureNumbers.set(name, number);
+    }
+    return number;
   }
 
   private isDrawn(row: number): boolean {

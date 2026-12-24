@@ -12,7 +12,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { DatasetOptions, DatasetRow, DrawOptions } from '../index.js';
+import type { DatasetOptions, DatasetRow, DrawOptions, PointPictureSource } from '../index.js';
 import type { Table } from '../table/index.js';
 import { browserTimeout } from '../test-utils.js';
 import {
@@ -171,8 +171,20 @@ function lookOf(rows: readonly DatasetRow[], opacity = 1): Partial<DatasetOption
   };
 }
 
+/** Options of a dataset for the page, which may draw its points with pictures */
+type PageOptions = DatasetOptions & {
+  /**
+   * The points drawn with a picture: every one, or every other. The picture is a square of the
+   * color the style rule gives the row, of the opacity `alpha`
+   */
+  pictured?: 'all' | 'half';
+  alpha?: number;
+};
+
 /** What the page keeps of the pictures */
 interface OrderWindow extends E2EWindow {
+  /** Pictures of one color (`#rrggbbaa`), made when they are first asked for */
+  squares: PointPictureSource;
   pictures: Record<string, Uint8Array>;
   readPicture(): Promise<Uint8Array>;
   e2e: {
@@ -204,6 +216,54 @@ async function openPage(camera: Camera, options?: DrawOptions): Promise<Page> {
       w.draw = w.e2e.createDraw(w.map, options);
     }
     w.pictures = {};
+    // Cells of 8 texels in a grid, each read a texel inside its edge
+    const side = 512;
+    const cells = new Map<string, number>();
+    let atlas: WebGLTexture | null = null;
+    w.squares = {
+      resolve({ gl, pictures }) {
+        const flags = [gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, gl.UNPACK_FLIP_Y_WEBGL];
+        const before = flags.map((flag) => gl.getParameter(flag));
+        for (const flag of flags) gl.pixelStorei(flag, false);
+        if (!atlas) {
+          atlas = gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, atlas);
+          gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, side, side);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        }
+        gl.bindTexture(gl.TEXTURE_2D, atlas);
+        const places = pictures.flatMap((name) => {
+          let cell = cells.get(name);
+          if (cell === undefined) {
+            cell = cells.size;
+            cells.set(name, cell);
+            const color = [1, 3, 5, 7].map((at) => Number.parseInt(name.slice(at, at + 2), 16));
+            const alpha = color[3] as number;
+            const texel = color.map((value, i) =>
+              i < 3 ? Math.round((value * alpha) / 255) : value,
+            );
+            gl.texSubImage2D(
+              gl.TEXTURE_2D,
+              0,
+              (cell % (side / 8)) * 8,
+              Math.floor(cell / (side / 8)) * 8,
+              8,
+              8,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              Uint8Array.from({ length: 256 }, (_, i) => texel[i % 4] as number),
+            );
+          }
+          const x = (cell % (side / 8)) * 8;
+          const y = Math.floor(cell / (side / 8)) * 8;
+          return [(x + 1) / side, (y + 1) / side, (x + 7) / side, (y + 7) / side, 1];
+        });
+        flags.forEach((flag, i) => {
+          gl.pixelStorei(flag, before[i]);
+        });
+        return { texture: atlas as WebGLTexture, places: Float32Array.from(places) };
+      },
+    };
     w.readPicture = () =>
       new Promise((resolve) => {
         w.map.once('render', () => {
@@ -228,13 +288,32 @@ async function openPage(camera: Camera, options?: DrawOptions): Promise<Page> {
 }
 
 /** Replaces the datasets of the page and keeps the picture of them once everything is built */
-async function take(page: Page, name: string, datasets: readonly DatasetOptions[]): Promise<void> {
+async function take(page: Page, name: string, datasets: readonly PageOptions[]): Promise<void> {
   await page.evaluate(
     async ({ name, datasets }) => {
       const w = window as unknown as OrderWindow;
       const { draw, map } = w;
       draw.datasets.removeMany(draw.datasets.list().map((dataset) => dataset.id));
-      draw.datasets.addMany(datasets as DatasetOptions[]);
+      draw.datasets.addMany(
+        (datasets as PageOptions[]).map(({ pictured, alpha = 1, ...options }) => {
+          if (!pictured) return options as DatasetOptions;
+          const { map: colors } = options.styleRule as { map: Record<string, string> };
+          const opacity = Math.round(alpha * 255)
+            .toString(16)
+            .padStart(2, '0');
+          return {
+            ...options,
+            pointPictures: {
+              pictureOf: (row) => {
+                const number = String(row.properties?.row);
+                if (pictured === 'half' && Number(number) % 2 === 1) return null;
+                return `${colors[number]}${opacity}`;
+              },
+              source: w.squares,
+            },
+          } as DatasetOptions;
+        }),
+      );
       // Enough frames for the drape to decide, then until everything is in and built
       for (let i = 0; i < 12; i++) await w.readPicture();
       for (let i = 0; draw.hasPendingWork() || !map.areTilesLoaded(); i++) {
@@ -247,10 +326,15 @@ async function take(page: Page, name: string, datasets: readonly DatasetOptions[
   );
 }
 
-/** The pixels drawn in a picture, and those that differ from another by more than 8 levels */
-async function compare(page: Page, a: string, b: string): Promise<{ drawn: number; off: number }> {
+/** The pixels drawn in a picture, and those that differ from another by more than `levels` */
+async function compare(
+  page: Page,
+  a: string,
+  b: string,
+  levels = 8,
+): Promise<{ drawn: number; off: number }> {
   return page.evaluate(
-    ({ a, b }) => {
+    ({ a, b, levels }) => {
       const { pictures } = window as unknown as OrderWindow;
       const pa = pictures[a] as Uint8Array;
       const pb = pictures[b] as Uint8Array;
@@ -259,7 +343,7 @@ async function compare(page: Page, a: string, b: string): Promise<{ drawn: numbe
       for (let i = 0; i < pa.length; i += 4) {
         if (pa[i + 3] || pb[i + 3]) drawn++;
         for (let c = i; c < i + 4; c++) {
-          if (Math.abs((pa[c] as number) - (pb[c] as number)) > 8) {
+          if (Math.abs((pa[c] as number) - (pb[c] as number)) > levels) {
             off++;
             break;
           }
@@ -267,7 +351,7 @@ async function compare(page: Page, a: string, b: string): Promise<{ drawn: numbe
       }
       return { drawn, off };
     },
-    { a, b },
+    { a, b, levels },
   );
 }
 
@@ -285,49 +369,59 @@ async function colorAt(page: Page, name: string, dx: number, dy: number): Promis
 }
 
 /** A dataset for each row, stacked in the order of the rows */
-function oneByOne(rows: readonly DatasetRow[], look: Partial<DatasetOptions>): DatasetOptions[] {
-  return rows.map((row, i) => ({ ...look, id: `one-${i}`, rows: [row] }) as DatasetOptions);
+function oneByOne(rows: readonly DatasetRow[], look: Partial<PageOptions>): PageOptions[] {
+  return rows.map((row, i) => ({ ...look, id: `one-${i}`, rows: [row] }) as PageOptions);
 }
 
 describe('the order of the rows of a dataset', () => {
-  it('draws the last of a point, a line and an area on top, in every order of the three', {
-    timeout: browserTimeout(120_000),
-  }, async () => {
-    const page = await openPage(FLAT);
-    const at = placeOf(FLAT);
-    const orders: ReadonlyArray<readonly Kind[]> = [
-      ['point', 'line', 'area'],
-      ['point', 'area', 'line'],
-      ['line', 'point', 'area'],
-      ['line', 'area', 'point'],
-      ['area', 'point', 'line'],
-      ['area', 'line', 'point'],
-    ];
-    const seen: Record<string, string> = {};
-    const expected: Record<string, string> = {};
-    for (const kinds of orders) {
-      const rows = kinds.map((kind, i) => rowOf(i, kind, at, [0, 0], 60));
-      for (const form of ['rows', 'table'] as const) {
-        const name = `${form}: ${kinds.join(', ')}`;
-        const content = form === 'rows' ? { rows } : { table: tableOf(rows) };
-        await take(page, name, [{ ...lookOf(rows), id: 'data', ...content } as DatasetOptions]);
-        // The center, where the three overlap
-        seen[name] = await colorAt(page, name, 0, 0);
-        expected[name] = colorOf(2);
+  it.each([
+    ['a point', undefined],
+    ['a point with a picture', 'all'],
+  ] as const)(
+    'draws the last of %s, a line and an area on top, in every order of the three',
+    {
+      timeout: browserTimeout(120_000),
+    },
+    async (_name, pictured) => {
+      const page = await openPage(FLAT);
+      const at = placeOf(FLAT);
+      const orders: ReadonlyArray<readonly Kind[]> = [
+        ['point', 'line', 'area'],
+        ['point', 'area', 'line'],
+        ['line', 'point', 'area'],
+        ['line', 'area', 'point'],
+        ['area', 'point', 'line'],
+        ['area', 'line', 'point'],
+      ];
+      const seen: Record<string, string> = {};
+      const expected: Record<string, string> = {};
+      for (const kinds of orders) {
+        const rows = kinds.map((kind, i) => rowOf(i, kind, at, [0, 0], 60));
+        for (const form of ['rows', 'table'] as const) {
+          const name = `${form}: ${kinds.join(', ')}`;
+          const content = form === 'rows' ? { rows } : { table: tableOf(rows) };
+          const options = { ...lookOf(rows), id: 'data', pictured, ...content } as PageOptions;
+          await take(page, name, [options]);
+          // The center, where the three overlap
+          seen[name] = await colorAt(page, name, 0, 0);
+          expected[name] = colorOf(2);
+        }
       }
-    }
-    expect(seen).toEqual(expected);
-    await page.close();
-  });
+      expect(seen).toEqual(expected);
+      await page.close();
+    },
+  );
 
-  const surfaces: ReadonlyArray<{
-    name: string;
-    camera: Camera;
-    globe?: boolean;
-    terrain?: boolean;
+  interface Surface {
+    readonly name: string;
+    readonly camera: Camera;
+    readonly globe?: boolean;
+    readonly terrain?: boolean;
     /** Whether the rows east of the antimeridian are given on the turn of the west */
-    wrapped?: boolean;
-  }> = [
+    readonly wrapped?: boolean;
+  }
+
+  const surfaces: readonly Surface[] = [
     { name: 'a flat map', camera: FLAT },
     { name: 'the globe', camera: { center: [0, 20], zoom: 1.5 }, globe: true },
     {
@@ -338,50 +432,63 @@ describe('the order of the rows of a dataset', () => {
     { name: 'the antimeridian', camera: { center: [180, 35.68], zoom: 14 }, wrapped: true },
   ];
 
-  for (const { name, camera, globe, terrain, wrapped } of surfaces) {
+  /** A page of a surface, and the mixed rows in its view */
+  async function openSurface({
+    camera,
+    globe,
+    terrain,
+    wrapped,
+  }: Surface): Promise<{ page: Page; rows: DatasetRow[] }> {
+    const page = await openPage(camera);
+    await page.evaluate(
+      async ({ globe, terrain, exaggeration, center }) => {
+        const w = window as unknown as OrderWindow;
+        if (globe) w.map.setProjection({ type: 'globe' });
+        if (!terrain) return;
+        await w.e2e.terrain.addTestTerrain(w.map, exaggeration);
+        // A ring of more edges than the drape takes, out of the view, keeps the drape off
+        const ring = Array.from({ length: 24_001 }, (_, i) => {
+          const angle = (2 * Math.PI * (i % 24_000)) / 24_000;
+          return [
+            (center[0] as number) + 3 + 0.5 * Math.cos(angle),
+            (center[1] as number) + 3 + 0.5 * Math.sin(angle),
+          ];
+        });
+        w.draw.features.create({
+          type: 'Polygon',
+          geometry: { type: 'Polygon', coordinates: [ring] },
+        } as Parameters<typeof w.draw.features.create>[0]);
+      },
+      { globe, terrain, exaggeration: TERRAIN_EXAGGERATION, center: camera.center },
+    );
+    const place = placeOf(camera);
+    const rows = mixedRows(place);
+    if (wrapped) {
+      rows.forEach((row, i) => {
+        // The rows east of it wholly are given from -180 on, every other one
+        const positions = JSON.stringify(row.geometry).match(/\[\d[^\]]*\]/g) ?? [];
+        const east = positions.every((p) => (JSON.parse(p) as number[])[0]! > 180);
+        if (!east || i % 2 === 0) return;
+        const shift = (value: unknown): unknown =>
+          Array.isArray(value)
+            ? typeof value[0] === 'number'
+              ? [value[0] - 360, value[1]]
+              : value.map(shift)
+            : value;
+        const geometry = row.geometry as { coordinates: unknown };
+        geometry.coordinates = shift(geometry.coordinates);
+      });
+    }
+    return { page, rows };
+  }
+
+  for (const surface of surfaces) {
+    const { name, terrain } = surface;
+
     it(`draws 400 mixed rows as the same rows drawn one at a time: ${name}`, {
       timeout: browserTimeout(300_000),
     }, async () => {
-      const page = await openPage(camera);
-      await page.evaluate(
-        async ({ globe, terrain, exaggeration, center }) => {
-          const w = window as unknown as OrderWindow;
-          if (globe) w.map.setProjection({ type: 'globe' });
-          if (!terrain) return;
-          await w.e2e.terrain.addTestTerrain(w.map, exaggeration);
-          // A ring of more edges than the drape takes, out of the view, keeps the drape off
-          const ring = Array.from({ length: 24_001 }, (_, i) => {
-            const angle = (2 * Math.PI * (i % 24_000)) / 24_000;
-            return [
-              (center[0] as number) + 3 + 0.5 * Math.cos(angle),
-              (center[1] as number) + 3 + 0.5 * Math.sin(angle),
-            ];
-          });
-          w.draw.features.create({
-            type: 'Polygon',
-            geometry: { type: 'Polygon', coordinates: [ring] },
-          } as Parameters<typeof w.draw.features.create>[0]);
-        },
-        { globe, terrain, exaggeration: TERRAIN_EXAGGERATION, center: camera.center },
-      );
-      const place = placeOf(camera);
-      const rows = mixedRows(place);
-      if (wrapped) {
-        rows.forEach((row, i) => {
-          // The rows east of it wholly are given from -180 on, every other one
-          const positions = JSON.stringify(row.geometry).match(/\[\d[^\]]*\]/g) ?? [];
-          const east = positions.every((p) => (JSON.parse(p) as number[])[0]! > 180);
-          if (!east || i % 2 === 0) return;
-          const shift = (value: unknown): unknown =>
-            Array.isArray(value)
-              ? typeof value[0] === 'number'
-                ? [value[0] - 360, value[1]]
-                : value.map(shift)
-              : value;
-          const geometry = row.geometry as { coordinates: unknown };
-          geometry.coordinates = shift(geometry.coordinates);
-        });
-      }
+      const { page, rows } = await openSurface(surface);
       const look = lookOf(rows, 0.7);
       await take(page, 'reference', oneByOne(rows, look));
       await take(page, 'rows', [{ ...look, id: 'data', rows } as DatasetOptions]);
@@ -407,6 +514,26 @@ describe('the order of the rows of a dataset', () => {
       expect(otherOrder.off / otherOrder.drawn).toBeGreaterThan(0.1);
       expect(byRow.off / byRow.drawn).toBeLessThan(0.001);
       expect(byTable.off / byTable.drawn).toBeLessThan(0.001);
+      await page.close();
+    });
+
+    it(`draws the pictures of every other point as the same rows drawn one at a time: ${name}`, {
+      timeout: browserTimeout(300_000),
+    }, async () => {
+      const { page, rows } = await openSurface(surface);
+      const look: Partial<PageOptions> = { ...lookOf(rows, 0.7), pictured: 'half', alpha: 0.7 };
+      await take(page, 'reference', oneByOne(rows, look));
+      await take(page, 'table', [{ ...look, id: 'data', table: tableOf(rows) } as PageOptions]);
+      const shapes = { ...look, pictured: undefined, id: 'data', rows } as PageOptions;
+      await take(page, 'shapes', [shapes]);
+      // On the globe the edges of the areas of a chunk are cut elsewhere than those of one area
+      const levels = surface.globe ? 8 : 2;
+      const { drawn, off } = await compare(page, 'reference', 'table', levels);
+      const pictures = await compare(page, 'shapes', 'table');
+      console.log(name, 'pictures', { drawn, off }, pictures);
+      expect(drawn).toBeGreaterThan((MAP_SIZE.width * MAP_SIZE.height) / 10);
+      expect(off / drawn).toBeLessThan(0.001);
+      expect(pictures.off / pictures.drawn).toBeGreaterThan(0.01);
       await page.close();
     });
   }
@@ -447,61 +574,196 @@ describe('the order of the rows of a dataset', () => {
     await page.close();
   });
 
-  it('gives a click to the row that is seen', { timeout: browserTimeout(180_000) }, async () => {
+  it('covers the pictures with the areas of a dataset and of a layer above', {
+    timeout: browserTimeout(120_000),
+  }, async () => {
     const page = await openPage(FLAT);
     const at = placeOf(FLAT);
-    const rows = mixedRows(at);
-    await take(page, 'rows', [
-      { ...lookOf(rows), id: 'data', rows, interactive: true } as DatasetOptions,
-    ]);
-    // The places with nothing but the color of one row around them, one for each color: a click
-    // takes a row a few pixels away too
-    const places = await page.evaluate(
-      ({ width, height, around }) => {
-        const pixels = (window as unknown as OrderWindow).pictures.rows as Uint8Array;
-        const words = new Uint32Array(pixels.buffer);
-        const found = new Map<number, { x: number; y: number; color: string }>();
-        for (let y = around; y < height - around; y += 2) {
-          for (let x = around; x < width - around; x += 2) {
-            const word = words[y * width + x] as number;
-            if (word === 0 || found.has(word)) continue;
-            let same = true;
-            for (let dy = -around; same && dy <= around; dy++) {
-              for (let dx = -around; same && dx <= around; dx++) {
-                same = words[(y + dy) * width + x + dx] === word;
-              }
-            }
-            if (!same) continue;
-            const o = (y * width + x) * 4;
-            const color = [...pixels.subarray(o, o + 3)].map((v) =>
-              v.toString(16).padStart(2, '0'),
-            );
-            found.set(word, { x, y, color: `#${color.join('')}` });
-          }
-        }
-        return [...found.values()];
-      },
-      { ...MAP_SIZE, around: 7 },
-    );
-    expect(places.length).toBeGreaterThan(20);
-    const byColor = new Map(rows.map((_, i) => [colorOf(i), i]));
-    await page.evaluate(() => {
-      const w = window as unknown as OrderWindow & { clicked: number[] };
-      w.clicked = [];
-      w.draw.datasets.get('data')?.on('clicked', ({ rowIndex }) => w.clicked.push(rowIndex));
-    });
-    const seen: Array<number | undefined> = [];
-    for (const { x, y, color } of places) {
-      seen.push(byColor.get(color));
-      const place = at(x - MAP_SIZE.width / 2, y - MAP_SIZE.height / 2);
-      await click(page, await pageOf(page, place));
-    }
-    const clicked = await page.evaluate(() => (window as unknown as { clicked: number[] }).clicked);
-    expect(clicked).toEqual(seen);
-    const kinds = new Set(seen.map((row) => rows[row as number]?.geometry?.type));
-    expect(kinds.size).toBeGreaterThan(1);
+    const point = rowOf(0, 'point', at, [0, 0], 0);
+    const area = rowOf(1, 'area', at, [0, 0], 20);
+    const look = lookOf([point, area]);
+    const below = { ...look, id: 'below', rows: [point], pictured: 'all' } as PageOptions;
+    await take(page, 'dataset', [below, { ...look, id: 'above', rows: [area] } as PageOptions]);
+    expect(await colorAt(page, 'dataset', 0, 0)).toBe(colorOf(1));
+    // The square out of the circle of the point, and of the area
+    expect(await colorAt(page, 'dataset', 12, 12)).toBe(colorOf(0));
+
+    await page.evaluate((geometry) => {
+      const { draw } = window as unknown as OrderWindow;
+      draw.features.create({
+        type: 'Polygon',
+        geometry,
+        style: { fillColor: '#123456', fillOpacity: 1, strokeWidth: 0 },
+      } as Parameters<typeof draw.features.create>[0]);
+    }, area.geometry);
+    await take(page, 'layer', [below]);
+    expect(await colorAt(page, 'layer', 0, 0)).toBe('#123456');
+    expect(await colorAt(page, 'layer', 12, 12)).toBe(colorOf(0));
     await page.close();
   });
+
+  it('shows the picture of a selected point over its highlight', {
+    timeout: browserTimeout(120_000),
+  }, async () => {
+    const page = await openPage(FLAT);
+    const at = placeOf(FLAT);
+    const rows = [
+      rowOf(0, 'point', at, [0, 0], 0),
+      rowOf(1, 'point', at, [100, 0], 0),
+      rowOf(2, 'area', at, [0, 0], 60),
+    ];
+    await take(page, 'before', [
+      { ...lookOf(rows), id: 'data', rows, pictured: 'half' } as PageOptions,
+    ]);
+    expect(await colorAt(page, 'before', 0, 0)).toBe(colorOf(2));
+    await page.evaluate(async () => {
+      const w = window as unknown as OrderWindow;
+      w.draw.datasets.get('data')?.setSelectedRowIds(['r0', 'r1']);
+      w.pictures.selected = await w.readPicture();
+    });
+    const colors = await Promise.all([0, 12, 15].map((dx) => colorAt(page, 'selected', dx, 0)));
+    // The picture to its edge, 14 px from the place, then the ring
+    expect(colors).toEqual([colorOf(0), colorOf(0), colors[2]]);
+    expect([colorOf(0), colorOf(2)]).not.toContain(colors[2]);
+    expect(await colorAt(page, 'selected', 12, 12)).toBe(colorOf(0));
+    // The point without a picture has the same ring around its circle
+    expect(await colorAt(page, 'selected', 100, 0)).toBe(colorOf(1));
+    expect(await colorAt(page, 'selected', 115, 0)).toBe(colors[2]);
+    await page.close();
+  });
+
+  it('draws the pictures on a frame the drape paints, as faint behind the terrain as the points', {
+    timeout: browserTimeout(300_000),
+  }, async () => {
+    // From a low place south of the peak, whose north side is out of sight
+    const camera: Camera = { center: [138.728, 35.33], zoom: 12.6, pitch: 70, bearing: 10 };
+    const page = await openPage(camera);
+    await page.evaluate(async (exaggeration) => {
+      const w = window as unknown as OrderWindow;
+      await w.e2e.terrain.addTestTerrain(w.map, exaggeration);
+    }, TERRAIN_EXAGGERATION);
+    const at = placeOf(camera);
+    // An area under the points, for the drape to paint
+    const area = rowOf(399, 'area', at, [0, 0], 40);
+    const points = Array.from({ length: 380 }, (_, i) =>
+      rowOf(i, 'point', at, [((i % 20) - 10) * 45, (Math.floor(i / 20) - 2) * 50], 0),
+    );
+    const rows = [area, ...points];
+    const look = { ...lookOf(rows) };
+    look.baseStyle = {
+      ...look.baseStyle,
+      point: { ...look.baseStyle?.point, pointRadius: 5, pointShape: 'square' },
+    };
+    await take(page, 'points', [{ ...look, id: 'data', rows } as PageOptions]);
+    await take(page, 'pictures', [{ ...look, id: 'data', rows, pictured: 'all' } as PageOptions]);
+    const read = await page.evaluate(
+      (places) => {
+        const w = window as unknown as OrderWindow;
+        const { width, height } = w.map.getCanvas();
+        const colorsAt = (x: number, y: number) =>
+          ['points', 'pictures'].map((name) => {
+            const o = (y * width + x) * 4;
+            return Array.from((w.pictures[name] as Uint8Array).subarray(o, o + 4));
+          });
+        const centers = places
+          .map((place) => w.map.project(place as [number, number]))
+          .map(({ x, y }) => [Math.floor(x), height - 1 - Math.floor(y)] as const)
+          .filter(([x, y]) => x > 5 && y > 5 && x < width - 5 && y < height - 5);
+        return {
+          used: w.draw.debug.terrain().drape.used,
+          centers: centers.map(([x, y]) => colorsAt(x, y)),
+        };
+      },
+      points.map(({ geometry }) => (geometry as { coordinates: number[] }).coordinates),
+    );
+    expect(read.used).toBe(true);
+    const alphaOf = (color: number[] | undefined) => color?.[3] as number;
+    // Behind the terrain, and under no other point: the faintest. The far points lie over each
+    // other in places, and the pictures, smaller there, do not
+    const drawnAt = read.centers.filter(([point]) => alphaOf(point) > 0);
+    const faintest = Math.min(...drawnAt.map(([point]) => alphaOf(point)));
+    const hidden = drawnAt.filter(([point]) => alphaOf(point) <= faintest + 2);
+    const same = (centers: typeof hidden) =>
+      centers.filter(([point, picture]) =>
+        point?.every((value, i) => Math.abs(value - (picture?.[i] as number)) <= 2),
+      ).length;
+    console.log('drape', drawnAt.length, faintest, hidden.length, same(hidden), same(drawnAt));
+    expect(faintest).toBeLessThan(200);
+    expect(hidden.length).toBeGreaterThan(20);
+    expect(same(hidden)).toBe(hidden.length);
+    expect(same(drawnAt) / drawnAt.length).toBeGreaterThan(0.8);
+    const { drawn, off } = await compare(page, 'points', 'pictures');
+    // Smaller the farther they are: not the same pictures
+    expect(off / drawn).toBeGreaterThan(0);
+    await page.close();
+  });
+
+  it.each([
+    ['the row', undefined],
+    ['the row, with pictures', 'half'],
+  ] as const)(
+    'gives a click to %s that is seen',
+    {
+      timeout: browserTimeout(180_000),
+    },
+    async (_name, pictured) => {
+      const page = await openPage(FLAT);
+      const at = placeOf(FLAT);
+      const rows = mixedRows(at);
+      await take(page, 'rows', [
+        { ...lookOf(rows), id: 'data', rows, interactive: true, pictured } as PageOptions,
+      ]);
+      // The places with nothing but the color of one row around them, one for each color: a click
+      // takes a row a few pixels away too
+      const places = await page.evaluate(
+        ({ width, height, around }) => {
+          const pixels = (window as unknown as OrderWindow).pictures.rows as Uint8Array;
+          const words = new Uint32Array(pixels.buffer);
+          const found = new Map<number, { x: number; y: number; color: string }>();
+          for (let y = around; y < height - around; y += 2) {
+            for (let x = around; x < width - around; x += 2) {
+              const word = words[y * width + x] as number;
+              if (word === 0 || found.has(word)) continue;
+              let same = true;
+              for (let dy = -around; same && dy <= around; dy++) {
+                for (let dx = -around; same && dx <= around; dx++) {
+                  same = words[(y + dy) * width + x + dx] === word;
+                }
+              }
+              if (!same) continue;
+              const o = (y * width + x) * 4;
+              const color = [...pixels.subarray(o, o + 3)].map((v) =>
+                v.toString(16).padStart(2, '0'),
+              );
+              found.set(word, { x, y, color: `#${color.join('')}` });
+            }
+          }
+          return [...found.values()];
+        },
+        { ...MAP_SIZE, around: 7 },
+      );
+      expect(places.length).toBeGreaterThan(20);
+      const byColor = new Map(rows.map((_, i) => [colorOf(i), i]));
+      await page.evaluate(() => {
+        const w = window as unknown as OrderWindow & { clicked: number[] };
+        w.clicked = [];
+        w.draw.datasets.get('data')?.on('clicked', ({ rowIndex }) => w.clicked.push(rowIndex));
+      });
+      const seen: Array<number | undefined> = [];
+      for (const { x, y, color } of places) {
+        seen.push(byColor.get(color));
+        const place = at(x - MAP_SIZE.width / 2, y - MAP_SIZE.height / 2);
+        await click(page, await pageOf(page, place));
+      }
+      const clicked = await page.evaluate(
+        () => (window as unknown as { clicked: number[] }).clicked,
+      );
+      expect(clicked).toEqual(seen);
+      const kinds = new Set(seen.map((row) => rows[row as number]?.geometry?.type));
+      expect(kinds.size).toBeGreaterThan(1);
+      await page.close();
+    },
+  );
 
   it('draws the points of the new zoom band on the very frame that enters it', {
     timeout: browserTimeout(180_000),

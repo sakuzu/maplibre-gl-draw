@@ -13,8 +13,11 @@
  * hand does, with an animation, while which nothing is built.
  *
  * Address parameters:
- *   - `data`: the address of a GeoJSON file, or `points` for points made in the page (default)
- *   - `n`: the number of the points made in the page (default 10000)
+ *   - `data`: the address of a GeoJSON file, `points` for points made in the page (default), or
+ *     `mixed` for points and small polygons made in the page, in turn
+ *   - `n`: the number of the rows made in the page (default 10000)
+ *   - `pictures`: draws the points, of a radius of 12 px, with this many pictures, in turn (default
+ *     0: none). `there=0` leaves the pictures out of their texture, so that the points stay circles
  *   - `order`: `file` (default), `hilbert` (along a Hilbert curve) or `shuffled`
  *   - `split`: the number of datasets the rows are dealt to, in runs (default 1)
  *   - `thinning`: `1` thins the points that overlap
@@ -27,7 +30,12 @@
  *   - `window.runDatasetBench(name)`: runs one scene and returns its result
  */
 
-import { createDraw, type DatasetOptions, type DatasetRow } from '@sakuzu/maplibre-gl-draw';
+import {
+  createDraw,
+  type DatasetOptions,
+  type DatasetRow,
+  type PointPictureSource,
+} from '@sakuzu/maplibre-gl-draw';
 import { type PreparedTable, prepareTable } from '@sakuzu/maplibre-gl-draw/table';
 import * as maplibregl from 'maplibre-gl';
 import { nextFrame, type Spread, spreadOf } from './edit-measure';
@@ -79,6 +87,8 @@ const split = Number(params.get('split') ?? 1);
 const thinning = params.get('thinning') === '1';
 const terrain = params.get('terrain') === '1';
 const wait = params.get('wait') === '1';
+const pictures = Number(params.get('pictures') ?? 0);
+const there = params.get('there') !== '0';
 
 const statusEl = document.getElementById('status') as HTMLElement;
 const resultsEl = document.getElementById('results') as HTMLElement;
@@ -106,6 +116,72 @@ function makePoints(count: number): Geometry[] {
       coordinates: [x + spread * Math.cos(angle), y + spread * Math.sin(angle)],
     };
   });
+}
+
+/** Points, and a square of about 200 m around every other one */
+function makeMixed(count: number): Geometry[] {
+  const h = 0.001;
+  return makePoints(count).map((geometry, i) => {
+    if (i % 2 === 0 || geometry.type !== 'Point') return geometry;
+    const [x, y] = geometry.coordinates;
+    const ring = [
+      [x - h, y - h],
+      [x + h, y - h],
+      [x + h, y + h],
+      [x - h, y + h],
+      [x - h, y - h],
+    ];
+    return { type: 'Polygon', coordinates: [ring] };
+  });
+}
+
+/** Disks of a color each, of 48 texels, in one texture */
+function makePictures(count: number): PointPictureSource {
+  const cell = 48;
+  const across = Math.ceil(Math.sqrt(count));
+  const side = across * cell;
+  let texture: WebGLTexture | null = null;
+  const make = (context: WebGL2RenderingContext): WebGLTexture => {
+    const canvas = document.createElement('canvas');
+    canvas.width = side;
+    canvas.height = side;
+    const pen = canvas.getContext('2d') as CanvasRenderingContext2D;
+    for (let i = 0; i < count; i++) {
+      pen.fillStyle = `hsl(${(i * 137) % 360} 80% 45%)`;
+      pen.beginPath();
+      pen.arc(((i % across) + 0.5) * cell, (Math.floor(i / across) + 0.5) * cell, 22, 0, 7);
+      pen.fill();
+    }
+    const made = context.createTexture();
+    const premultiply = context.UNPACK_PREMULTIPLY_ALPHA_WEBGL;
+    const before = context.getParameter(premultiply) as boolean;
+    context.bindTexture(context.TEXTURE_2D, made);
+    context.pixelStorei(premultiply, true);
+    context.texImage2D(
+      context.TEXTURE_2D,
+      0,
+      context.RGBA,
+      context.RGBA,
+      context.UNSIGNED_BYTE,
+      canvas,
+    );
+    context.pixelStorei(premultiply, before);
+    context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MIN_FILTER, context.LINEAR);
+    return made;
+  };
+  return {
+    resolve: (request) => {
+      texture ??= make(request.gl);
+      const places = new Float32Array(request.pictures.length * 5);
+      request.pictures.forEach((name, at) => {
+        const x = Number(name) % across;
+        const y = Math.floor(Number(name) / across);
+        const place = [x / across, y / across, (x + 1) / across, (y + 1) / across, there ? 1 : 0];
+        places.set(place, at * 5);
+      });
+      return { texture, places };
+    },
+  };
 }
 
 function boxOf(geometry: Geometry): Box {
@@ -300,6 +376,8 @@ function clear(): void {
   draw.datasets.removeMany(draw.datasets.list().map((dataset) => dataset.id));
 }
 
+const source = pictures > 0 ? makePictures(pictures) : null;
+
 function add(): void {
   draw.datasets.addMany(
     tables.map(
@@ -314,6 +392,15 @@ function add(): void {
           other: '#868e96',
         },
         ...(thinning ? { collisionThinning: { enabled: true } } : {}),
+        ...(source
+          ? {
+              baseStyle: { point: { pointRadius: 12 } },
+              pointPictures: {
+                pictureOf: (row) => String(Number(String(row.id).slice(1)) % pictures),
+                source,
+              },
+            }
+          : {}),
       }),
     ),
   );
@@ -455,12 +542,12 @@ window.datasetReady = (async () => {
     map.once('load', () => resolve());
   });
   if (terrain) addHillTerrain(map);
-  const read =
-    data === 'points'
-      ? makePoints(Number(params.get('n') ?? 10_000))
-      : ((await (await fetch(data)).json()) as { features: DatasetRow[] }).features.flatMap(
-          ({ geometry }) => (geometry ? [geometry] : []),
-        );
+  const made = { points: makePoints, mixed: makeMixed }[data];
+  const read = made
+    ? made(Number(params.get('n') ?? 10_000))
+    : ((await (await fetch(data)).json()) as { features: DatasetRow[] }).features.flatMap(
+        ({ geometry }) => (geometry ? [geometry] : []),
+      );
   const geometries = ordered(read);
   const boxes = geometries.map(boxOf);
   extent = unionOf(boxes);

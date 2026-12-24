@@ -60,6 +60,7 @@ import type {
   DatasetOptions,
   DatasetOrder,
   DatasetPass,
+  DatasetPointPictures,
   DatasetRow,
   DatasetZoomScale,
   DisplayHitTestFn,
@@ -140,6 +141,8 @@ export class DatasetImpl implements Dataset {
 
   /** The features of the selected rows (in draw order; only the ids that exist are held) */
   private selected: Feature[] = [];
+  /** The rows of them, in the same order */
+  private selectedRows: number[] = [];
 
   private removed = false;
   /** Whether the 'change' of a band followed by a frame is waiting to be sent */
@@ -158,10 +161,13 @@ export class DatasetImpl implements Dataset {
    * across each path would produce a disagreement such as "the circle comes back only when it is
    * selected" the moment one of them is forgotten. The line that puts `MultiPoint` out of scope
    * is also closed in here (when one feature has several points far apart, the unit to delegate
-   * to the external renderer is undefined; it is the same line as the collision thinning).
+   * to the external renderer is undefined; it is the same line as the collision thinning). With
+   * pictures given (`setPointPictures`) no point is left to an external renderer.
    */
   private readonly isExternallyRenderedPoint = (feature: Feature): boolean =>
-    feature.type === 'Point' && this.externalPointRender?.(feature) === true;
+    feature.type === 'Point' &&
+    !this.drawing.pictured &&
+    this.externalPointRender?.(feature) === true;
 
   constructor(options: DatasetOptions, deps: DatasetDeps) {
     const given = [options.rows, options.table, options.provider].filter(
@@ -185,7 +191,9 @@ export class DatasetImpl implements Dataset {
       drawnRows: () => this.thinning.mask,
       // Not passed when it is not injected (no feature is made to ask)
       externalPointFilter: () =>
-        this.externalPointRender ? this.isExternallyRenderedPoint : undefined,
+        this.externalPointRender && !this.drawing.pictured
+          ? this.isExternallyRenderedPoint
+          : undefined,
       drapedFills: () => this.drapedFills,
       requestRepaint: () => this.deps.requestRepaint(),
       onPixelRatioChange: () => {
@@ -194,6 +202,7 @@ export class DatasetImpl implements Dataset {
       pixelRatio: deps.pixelRatio,
       triangulationScheduler: deps.triangulationScheduler,
     });
+    if (options.pointPictures) this.drawing.setPointPictures(options.pointPictures);
     this.thinning = new CollisionThinningState(
       {
         rows: () => this.source,
@@ -294,6 +303,14 @@ export class DatasetImpl implements Dataset {
     this.restyle(false);
   }
 
+  setPointPictures(pictures: DatasetPointPictures | undefined): void {
+    if (!pictures && !this.drawing.pictured) return;
+    // Neither the footprint of the thinning nor what the drape draws comes from the pictures
+    this.drawing.setPointPictures(pictures ?? null);
+    this.emit('change', { reason: 'style' });
+    this.deps.requestRepaint();
+  }
+
   setZoomScale(zoomScale: DatasetZoomScale | null): void {
     // The factors are only multiplied in at draw time, so the chunks are untouched
     this.zoomScale = zoomScale;
@@ -328,6 +345,7 @@ export class DatasetImpl implements Dataset {
     if (sameFeatureIds(this.selected, next)) return;
 
     this.selected = next;
+    this.selectedRows = rows;
     this.emit('change', { reason: 'selection' });
     this.deps.requestRepaint();
   }
@@ -611,6 +629,13 @@ export class DatasetImpl implements Dataset {
       drapedFills: this.drapedFills,
       prepare: (feature) => this.styler.prepareIfStyled(feature),
       isExternalPoint: this.isExternallyRenderedPoint,
+      pictures: this.drawing.pictured
+        ? {
+            rows: this.selectedRows,
+            has: (row) => this.drawing.redrawsRow(row),
+            redraw: (row) => this.drawing.redrawRow(row),
+          }
+        : undefined,
     });
   }
 
@@ -682,6 +707,7 @@ export class DatasetImpl implements Dataset {
     this.drawing.dispose();
     this.source = new FeatureArraySource([]);
     this.selected = [];
+    this.selectedRows = [];
     this.thinning.clear();
     this.styler.clear();
     this.listeners.clear();
@@ -748,7 +774,8 @@ export class DatasetImpl implements Dataset {
     // remained points at the row of the new contents)
     if (this.selected.length > 0) {
       const selectedIds = new Set(this.selected.map((feature) => feature.id));
-      this.selected = source.rowsOfIds(selectedIds).map((row) => source.featureAt(row));
+      this.selectedRows = source.rowsOfIds(selectedIds);
+      this.selected = this.selectedRows.map((row) => source.featureAt(row));
     }
 
     this.contentsGeneration++;

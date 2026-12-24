@@ -111,6 +111,11 @@ features, groups, files and layers without writing it.
   features are all hidden stays an item, with no feature. The built-in
   Store keeps that order beside the whole one, so a range is read without
   the items before it.
+- `DatasetOptions.pointPictures` and `Dataset.setPointPictures` draw the
+  `Point` rows of a dataset with pictures (emoji, map symbols) in the
+  order of the rows, in the same draw as the other rows. `pictureOf`
+  names the picture of a row, and a `PointPictureSource` tells where the
+  pictures are in the texture that holds them.
 
 ### Changed in 2.3.0
 

@@ -1,6 +1,10 @@
 {
   "description": "The rows of the table whose result a decided change of the public API changes. For each row, the changes by their numbers in the list of the changes of the specification of 3.0 (CHANGES.md), the decided changes made after that list by their names in decisions, and the value after them, in words. decisions is the one list in this repository of the decided changes made after that list, from which the notes of 3.0 are written: each with a summary and the heading of the docs that states it. A row without a mark keeps its recorded result after every rework of the internals. scripts/gates/parity-records.mjs checks the shape of the marks.",
   "decisions": {
+    "dataset-point-pictures": {
+      "doc": "docs/guides/large-data.md#drawing-points-with-pictures",
+      "summary": "A dataset draws its point rows with pictures in the order of the rows: DatasetOptions has pointPictures, and Dataset has setPointPictures."
+    },
     "features-without-a-geometry": {
       "doc": "docs/reference/data-format.md#features-without-a-geometry",
       "summary": "A feature of the geometry null that a load reads is a feature without a geometry: it is created, not skipped."
@@ -2201,6 +2205,10 @@
       "an image whose file cannot be decoded, drawn | order": {
         "changes": [51],
         "after": "51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded."
+      },
+      "datasets.add of rows | returned": {
+        "decisions": ["dataset-point-pictures"],
+        "after": "dataset-point-pictures: The dataset has setPointPictures."
       },
       "document.load a GeoJSON collection into a layer, flattened | changes": {
         "changes": [30, 36, 51, 54, 63, 64],
