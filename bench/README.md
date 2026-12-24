@@ -103,6 +103,7 @@ layer.
 | `run` | Time a scene may run once it is prepared (ms) | none |
 | `terrain` | `1` puts hills made in the page under the features | `0` |
 | `dash` | `1` dashes one polygon in ten and one line in ten | `0` |
+| `heights` | `all` features have heights, `some` (1 in 100), `none` | `none` |
 
 With `dash=1` the polygons and the lines are counted apart, each kind in
 the order of the document from 0, and those whose number is a multiple of
@@ -131,6 +132,7 @@ first part and is stopped at the next.
 | `panInterleaved` | The same, over polygons, lines and points interleaved |
 | `panTerrain` | The same over the terrain (`terrain=1`), pitched |
 | `panAntimeridian` | `panInterleaved` across the antimeridian, at zoom 14 |
+| `addHigh` | Adds one line with heights |
 | `selectAll` | Selects every feature with `draw.selection.set` |
 | `boxSelect` | Draws a box over the view with Shift, a move a frame |
 | `drag` | Drags every feature selected, a move a frame |

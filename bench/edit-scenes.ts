@@ -25,7 +25,7 @@ import {
   type Store,
 } from '@sakuzu/maplibre-gl-draw/store';
 import type * as maplibregl from 'maplibre-gl';
-import { gridOf, LAYER_ID } from './edit-document';
+import { GRID_CENTER, gridOf, LAYER_ID, withHeights } from './edit-document';
 import type { StorePageAnswer, StorePageAsk, StorePageRequest } from './store-page-worker';
 
 /** What a scene is given */
@@ -1400,6 +1400,28 @@ export const SCENES: readonly Scene[] = [
       ctx.input(() => draw.features.update(id, { properties: { edited: true } }));
       stop();
       ctx.note('updated', updated);
+      await ctx.settle();
+    },
+  }),
+  scene({
+    name: 'addHigh',
+    label: 'Add one line with heights to the document',
+    async prepare(ctx) {
+      await ctx.openDocument();
+      await rest(ctx);
+      const [x, y] = GRID_CENTER;
+      const coordinates = [
+        [x, y],
+        [x + 0.001, y + 0.001],
+      ];
+      return withHeights({ type: 'LineString', coordinates }, 10);
+    },
+    async run(ctx, line) {
+      ctx.markChanged();
+      const made = ctx.input(() =>
+        ctx.draw.features.create({ ...line, type: 'LineString', layerId: LAYER_ID }),
+      );
+      ctx.note('created', made === null ? 0 : 1);
       await ctx.settle();
     },
   }),

@@ -11,7 +11,8 @@
  * (to open) and as GeoJSON (to import).
  *
  * With `dash=1` in the address of the page, one polygon in ten and one line in ten of the
- * document of the library are dashed (`dashedFromSearch`).
+ * document of the library are dashed (`dashedFromSearch`). With `heights` in the address, its
+ * features have heights: all of them, or one in a hundred (`heightsFromSearch`).
  */
 
 import type { DocumentLayer, DrawDocument, Feature as DrawFeature } from '@sakuzu/maplibre-gl-draw';
@@ -91,6 +92,21 @@ export function terrainFromSearch(search: string): { terrain: boolean } | { erro
  */
 export function dashedFromSearch(search: string): boolean {
   return new URLSearchParams(search).get('dash') === '1';
+}
+
+/** The features of the document with heights: none, one in a hundred (some in each page), or all */
+export type Heights = 'none' | 'some' | 'all';
+
+/**
+ * Reads from the address which features of the document of the library have heights (`heights`)
+ *
+ * @returns Which, or an error to show for another value
+ */
+export function heightsFromSearch(search: string): { heights: Heights } | { error: string } {
+  const value = new URLSearchParams(search).get('heights');
+  if (value === null || value === '') return { heights: 'none' };
+  if (value === 'none' || value === 'some' || value === 'all') return { heights: value };
+  return { error: `heights=${value} is not none, some or all` };
 }
 
 /** The extent of the grid of `n` features */
@@ -232,14 +248,23 @@ function layerOf(items: readonly string[]): DocumentLayer {
  * dashed; the points are not. In the document of polygons, lines and points one kind after the
  * other, with a number of features that is a multiple of 20, those are the features that are not
  * points whose number in the document is a multiple of 10.
+ *
+ * With `heights=all`, every feature has a height at each of its positions, and with
+ * `heights=some`, those whose number in the document is a multiple of 100.
  */
 export function makeDocument(n: number, interleaved = false): DrawDocument {
-  const dashed = dashedFromSearch(globalThis.location?.search ?? '');
+  const search = globalThis.location?.search ?? '';
+  const dashed = dashedFromSearch(search);
+  const asked = heightsFromSearch(search);
+  const heights = 'error' in asked ? 'none' : asked.heights;
+  const step = heights === 'all' ? 1 : 100;
   const seen = { Polygon: 0, LineString: 0, Point: 0 };
-  const features: DrawFeature[] = makeShapes(n, interleaved).map((shape) => ({
+  const features: DrawFeature[] = makeShapes(n, interleaved).map((shape, i) => ({
     id: shape.id,
     type: shape.type,
-    geometry: shape.geometry,
+    ...(heights !== 'none' && i % step === 0
+      ? withHeights(shape.geometry, i)
+      : { geometry: shape.geometry }),
     layerId: LAYER_ID,
     groupId: undefined,
     properties: {},
@@ -274,6 +299,15 @@ function movedGeometry(geometry: Geometry, move: (position: Position) => Positio
   }
 }
 
+/** A geometry of the documents with the same height at each of its positions, and its axes */
+export function withHeights(
+  geometry: Geometry,
+  height: number,
+): Pick<DrawFeature, 'geometry' | 'axes'> {
+  const raised = movedGeometry(geometry, ([x, y]) => [x, y, height]);
+  return { geometry: raised as DrawFeature['geometry'], axes: { z: 'unknown' } };
+}
+
 /**
  * The interleaved document of `n` features with the middle of its grid moved to the antimeridian
  *
@@ -289,13 +323,15 @@ export function makeAntimeridianDocument(n: number): DrawDocument {
   const features = document.features.map((feature): DrawFeature => {
     let west = Number.POSITIVE_INFINITY;
     let east = Number.NEGATIVE_INFINITY;
-    const geometry = movedGeometry(feature.geometry as Geometry, ([x, y]) => {
+    const geometry = movedGeometry(feature.geometry as Geometry, ([x, y, ...past]) => {
       west = Math.min(west, x + shift);
       east = Math.max(east, x + shift);
-      return [x + shift, y];
+      return [x + shift, y, ...past];
     });
     const stored =
-      (west + east) / 2 > 180 ? movedGeometry(geometry, ([x, y]) => [x - 360, y]) : geometry;
+      (west + east) / 2 > 180
+        ? movedGeometry(geometry, ([x, y, ...past]) => [x - 360, y, ...past])
+        : geometry;
     return { ...feature, geometry: stored as DrawFeature['geometry'] };
   });
   return { ...document, features };

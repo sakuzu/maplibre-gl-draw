@@ -35,6 +35,7 @@ import {
   featureIdsOf,
   GRID_CENTER,
   gridOf,
+  heightsFromSearch,
   makeAntimeridianDocument,
   makeDocument,
   makeEmptyDocument,
@@ -130,6 +131,8 @@ const runRequested = runLimitFromSearch(location.search);
 /** The time a scene may run once it is prepared (null: the limit of the page, preparation included) */
 const runLimitMs = 'runMs' in runRequested ? runRequested.runMs : null;
 const terrainRequested = terrainFromSearch(location.search);
+/** Read by `makeDocument`; here for the error of another value */
+const heightsRequested = heightsFromSearch(location.search);
 /** Whether the map has the terrain of the page */
 const terrain = 'terrain' in terrainRequested && terrainRequested.terrain;
 if (terrain) installHillTerrain(maplibregl);
@@ -417,6 +420,7 @@ window.editReady = (async (): Promise<EditInfo> => {
   if ('error' in requested) throw new Error(requested.error);
   if ('error' in runRequested) throw new Error(runRequested.error);
   if ('error' in terrainRequested) throw new Error(terrainRequested.error);
+  if ('error' in heightsRequested) throw new Error(heightsRequested.error);
   await new Promise<void>((resolve) => {
     if (map.loaded()) resolve();
     else map.once('load', () => resolve());

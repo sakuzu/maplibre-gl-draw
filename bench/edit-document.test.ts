@@ -12,6 +12,7 @@ import {
   EDIT_COUNTS,
   featureIdsOf,
   gridOf,
+  heightsFromSearch,
   LAYER_ID,
   MAX_COUNT,
   makeAntimeridianDocument,
@@ -52,6 +53,7 @@ describe('the scenes', () => {
       'clickOne',
       'boxSelect',
       'updateOne',
+      'addHigh',
       'updateAll',
       'drag',
       'dragLayer',
@@ -196,6 +198,37 @@ describe('the number of features from the address', () => {
     for (const value of ['0', '-5', '1.5', 'abc', String(MAX_COUNT + 1)]) {
       expect(countFromSearch(`?n=${value}`)).toHaveProperty('error');
     }
+  });
+});
+
+describe('the documents with heights in the address', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('are read from the address', () => {
+    expect(heightsFromSearch('')).toEqual({ heights: 'none' });
+    expect(heightsFromSearch('?n=10&heights=some')).toEqual({ heights: 'some' });
+    expect(heightsFromSearch('?heights=1')).toHaveProperty('error');
+  });
+
+  it.each([
+    ['all', 1],
+    ['some', 100],
+  ])('have one at each position of the features asked for (%s)', (heights, step) => {
+    const flat = makeDocument(1_000);
+    vi.stubGlobal('location', { search: `?heights=${heights}` });
+    for (const make of [makeDocument, makeAntimeridianDocument]) {
+      make(1_000).features.forEach((feature, i) => {
+        const high = i % step === 0;
+        expect(feature.axes, feature.id).toEqual(high ? { z: 'unknown' } : undefined);
+        const text = JSON.stringify(feature.geometry);
+        const positions = text.match(/\[[-\d.e]+(,[-\d.e]+)+\]/g) ?? [];
+        expect(positions.length).toBeGreaterThan(0);
+        for (const p of positions) expect(JSON.parse(p)).toHaveLength(high ? 3 : 2);
+      });
+    }
+    expect(makeDocument(1_000).features[1].id).toBe(flat.features[1].id);
   });
 });
 
