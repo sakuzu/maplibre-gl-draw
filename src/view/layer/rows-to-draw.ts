@@ -85,6 +85,11 @@ export interface RowsToDraw<G extends object> {
   styleOf(number: number): Readonly<FeatureStyle> | undefined;
   /** The times a number of style was given to another style (what is kept of it is read again) */
   styleEpochOf(number: number): number;
+  /**
+   * The number of the picture a point is drawn with (from 1), whose place its drawing finds in a
+   * table (`rows-pictures.ts`); 0 for a row without one
+   */
+  pictureNumberOf(group: G, row: number): number;
   /** The id of the feature of a row (undefined for none) */
   featureIdOf(group: G, row: number): string | undefined;
 }
@@ -108,6 +113,8 @@ export function rowsToDrawOf(rows: DrawnRows): RowsToDraw<RowGroup> {
     styleNumberOf: (group, row) => rows.styleNumberOf(group, row),
     styleOf: (number) => rows.styleOf(number),
     styleEpochOf: (number) => rows.styleEpochOf(number),
+    // The pictures of the features of a layer are drawn one at a time
+    pictureNumberOf: () => 0,
     featureIdOf: (group, row) => rows.idOf(rows.refOf(group, row)),
   };
 }

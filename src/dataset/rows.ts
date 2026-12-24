@@ -132,6 +132,11 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
     return 0;
   }
 
+  /** The points drawn with a picture are left to an external renderer (`drawnElsewhere`) */
+  pictureNumberOf(): number {
+    return 0;
+  }
+
   featureIdOf(segment: DatasetSegment, row: number): string {
     return `${this.datasetId}/${this.source.idOf(segment.from + row)}`;
   }

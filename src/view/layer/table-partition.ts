@@ -111,6 +111,8 @@ export function classifyRow<G extends object>(
   switch (type) {
     case 'Point':
     case 'MultiPoint': {
+      // A point with a picture is in a chunk whatever its shape (a circle while it is not there)
+      if (context.oneDraw && rows.pictureNumberOf(group, row) > 0) return 'rows';
       const shape = context.slots.point(style, type, ruleColor).shape;
       if (!shape) return 'immediate';
       return context.oneDraw ? 'rows' : `point-${shape}`;

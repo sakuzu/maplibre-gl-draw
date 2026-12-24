@@ -69,6 +69,8 @@ export class RowsDraft {
    * extents takes the positions of the fills of the chunk then (`motion-extents/extent-pass.ts`)
    */
   fillsWithoutOutline = false;
+  /** The pictures of the points packed, and the radius (CSS px) of the largest point of each */
+  private readonly pictures = new Map<number, number>();
   /** The row whose instances are added now, and whether it has a fill and an outline so far */
   private readonly marking = { row: -1, fill: false, outline: false };
 
@@ -123,6 +125,11 @@ export class RowsDraft {
   part(k: number, box: BBox | null): void {
     this.turn = k;
     if (box) widenPacked(this, box, (box[2] - box[0]) / 2);
+  }
+
+  /** Notes the picture a point packed is drawn with, and the radius of the point (CSS px) */
+  picture(number: number, radius: number): void {
+    this.pictures.set(number, Math.max(this.pictures.get(number) ?? 0, radius));
   }
 
   /**
@@ -199,6 +206,7 @@ export class RowsDraft {
   /** The packed arrays of the chunk */
   finish(origin: [number, number], palette: RowsPalette): RowsChunkData {
     this.settleMark();
+    const { pictures } = this;
     return {
       origin,
       rowBase: this.rowBase,
@@ -218,6 +226,13 @@ export class RowsDraft {
       lines: this.lines,
       dashed: this.dashed,
       fillsWithoutOutline: this.fillsWithoutOutline,
+      pictures:
+        pictures.size > 0
+          ? {
+              numbers: Int32Array.from(pictures.keys()),
+              radii: Float32Array.from(pictures.values()),
+            }
+          : null,
     };
   }
 
