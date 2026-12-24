@@ -8,6 +8,7 @@
 
 import type { Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPixelRatioSource, type PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import type { Feature, FileData } from '../../store/types.js';
 import type { ImageScaleFn, TextureCache, TextureInfo } from '../cache/texture.js';
 import type { QuadShader, QuadVertices } from '../shaders/quad.js';
@@ -23,6 +24,10 @@ let scaleOf: ImageScaleFn | null;
 let file: FileData | undefined;
 let quads: { vertices: QuadVertices; texture: WebGLTexture; opacity: number }[];
 let pitch: number;
+let globe: boolean;
+let centerLatitude: number;
+/** The size of the view */
+let view: { clientWidth: number; clientHeight: number };
 /** Pixels of the screen per degree, on a pitched map */
 let pixelsPerDegree: number;
 const onError = vi.fn();
@@ -34,12 +39,15 @@ beforeEach(() => {
   file = { id: 'file', mimeType: 'image/png', dataURL: 'data:image/png;base64,AAAA' };
   quads = [];
   pitch = 0;
+  globe = false;
+  centerLatitude = 0;
+  view = { clientWidth: 1e9, clientHeight: 1e9 };
   pixelsPerDegree = 1;
   onError.mockClear();
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
-function makeRenderer(pixelRatio = 1): ImageRenderer {
+function makeRenderer(pixelRatio: PixelRatioInput = 1): ImageRenderer {
   const cache = {
     acquireImageTexture: (_src: string, fn: ImageScaleFn) => {
       scaleOf = fn;
@@ -54,6 +62,9 @@ function makeRenderer(pixelRatio = 1): ImageRenderer {
   } as unknown as QuadShader;
   const map = {
     getPitch: () => pitch,
+    getCenter: () => ({ lng: 0, lat: centerLatitude }),
+    getProjection: () => ({ type: globe ? 'globe' : 'mercator' }),
+    getCanvas: () => view,
     transform: { tileSize: 512 },
     project: ([lng, lat]: [number, number]) => ({
       x: lng * pixelsPerDegree,
@@ -162,5 +173,26 @@ describe('how large an image is on the screen', () => {
     expect(scaleOf?.(SIZE)).toBeCloseTo(flat / 10);
     pixelsPerDegree *= 1e6;
     expect(scaleOf?.(SIZE)).toBeCloseTo(flat * 4);
+    // Its corners brought near the view: it is no smaller than on the flat map
+    pixelsPerDegree /= 1e7;
+    view = { clientWidth: 1, clientHeight: 1 };
+    expect(scaleOf?.(SIZE)).toBeCloseTo(flat);
+  });
+
+  it('is larger than on the flat map away from the pole of a globe', () => {
+    draw(makeRenderer(), imageFeature());
+    const flat = scaleOf?.(SIZE) ?? 0;
+    globe = true;
+    centerLatitude = 60;
+    expect(scaleOf?.(SIZE)).toBeCloseTo((flat * Math.cos((35.7 * Math.PI) / 180)) / 0.5);
+    centerLatitude = 0;
+    expect(scaleOf?.(SIZE)).toBeCloseTo(flat);
+  });
+
+  it('does not take the factor of a pulled back camera twice', () => {
+    const source = createPixelRatioSource(2);
+    source.setScaleFactor(0.25);
+    draw(makeRenderer(source), imageFeature(), 10);
+    expect(scaleOf?.(SIZE)).toBeCloseTo((1.5 * 2) / 4);
   });
 });

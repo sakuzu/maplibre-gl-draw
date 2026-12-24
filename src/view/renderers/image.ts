@@ -18,18 +18,18 @@ import {
 } from '../../shared/math/index.js';
 import type { ImageProperties } from '../../shared/types/model.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
-import { getTileSize } from '../../shared/utils/map.js';
-import { type PixelRatioInput, resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
+import { getTileSize, isGlobeProjection } from '../../shared/utils/map.js';
+import { type PixelRatioInput, resolveContentPixelRatio } from '../../shared/utils/pixel-ratio.js';
 import { getImageProperties } from '../../shared/utils/property.js';
 import type { Coordinate, Feature, FileData } from '../../store/types.js';
 import type { ImageScaleFn, TextureCache } from '../cache/texture.js';
 import { computeQuadVertices, type QuadShader, type QuadVertices } from '../shaders/quad.js';
 
 /**
- * The most a side of an image is taken to be longer on a pitched map than on a flat one: a corner
- * near the camera, or behind it, is projected without a bound
+ * The most an image is taken to be larger than on a flat map seen from above: near the camera of a
+ * pitched map, and near the poles of a globe, it grows without a bound
  */
-const MAX_PITCH_ENLARGEMENT = 4;
+const MAX_ENLARGEMENT = 4;
 
 /**
  * The type of the function that obtains file data
@@ -166,7 +166,14 @@ export class ImageRenderer {
       const enlargement = (properties.scale || 1) * 2 ** (zoom - (properties.createdZoom || zoom));
       let shownWidth = width * enlargement;
       let shownHeight = height * enlargement;
-      if (this.map.getPitch?.() > 0) {
+      if (isGlobeProjection(this.map)) {
+        // The globe has the scale of the flat map at the latitude of its center only
+        const cosine = (latitude: number) => Math.cos((latitude * Math.PI) / 180);
+        const larger = cosine(coord[1]) / Math.max(cosine(this.map.getCenter().lat), 1e-6);
+        const factor = Math.min(Math.max(larger, 1), MAX_ENLARGEMENT);
+        shownWidth *= factor;
+        shownHeight *= factor;
+      } else if (this.map.getPitch?.() > 0) {
         // On a pitched map an image is larger near the camera, and smaller far from it
         const corners = this.computeVertices(coord, properties, width, height, zoom);
         const [topLeft, topRight, bottomLeft, bottomRight] = [
@@ -175,12 +182,19 @@ export class ImageRenderer {
           corners.bottomLeft,
           corners.bottomRight,
         ].map((corner) => this.map.project(corner));
+        // maplibre brings a corner behind the camera near the view, which shortens the sides. An
+        // image that reaches out of the view is taken to be no smaller than on the flat map
+        const { clientWidth, clientHeight } = this.map.getCanvas();
+        const inView = [topLeft, topRight, bottomLeft, bottomRight].every(
+          ({ x, y }) => x >= 0 && y >= 0 && x <= clientWidth && y <= clientHeight,
+        );
         const longer = (flat: number, one: number, other: number) =>
-          Math.min(Math.max(one, other), flat * MAX_PITCH_ENLARGEMENT);
+          Math.min(Math.max(one, other, inView ? 0 : flat), flat * MAX_ENLARGEMENT);
         shownWidth = longer(shownWidth, topLeft.dist(topRight), bottomLeft.dist(bottomRight));
         shownHeight = longer(shownHeight, topLeft.dist(bottomLeft), topRight.dist(bottomRight));
       }
-      const pixelRatio = resolvePixelRatio(this.pixelRatio);
+      // The size follows the zoom: the factor of a pulled back camera is in it already
+      const pixelRatio = resolveContentPixelRatio(this.pixelRatio);
       return Math.max(shownWidth / size.width, shownHeight / size.height) * pixelRatio;
     };
   }

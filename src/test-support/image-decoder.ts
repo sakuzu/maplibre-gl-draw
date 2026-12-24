@@ -12,9 +12,11 @@ import { pngHeader } from './images.js';
  * A PNG of a size, as a data URL: its header only
  *
  * @param salt - Tells images of the same size apart
+ * @param exif - Whether it says it holds EXIF data, which can turn it
  */
-export function pngDataUrl(width: number, height: number, salt = 0): string {
-  const bytes = [...pngHeader(width, height), salt >> 8, salt & 0xff];
+export function pngDataUrl(width: number, height: number, salt = 0, exif = false): string {
+  const chunk = exif ? [0x65, 0x58, 0x49, 0x66] : [];
+  const bytes = [...pngHeader(width, height), salt >> 8, salt & 0xff, ...chunk];
   return `data:image/png;base64,${btoa(String.fromCharCode(...bytes))}`;
 }
 

@@ -944,8 +944,10 @@ the limit of the GPU memory.
   `imageHeight` has no frame, since its size is not known
 - `draw.hasPendingWork()` is true until every image drawn has the texture of
   its level. An image that failed or has no room is not waited for
-- A failed decode is not retried, and a decode that finishes after the layer
-  is removed is dropped. An image not drawn for 30 seconds is forgotten, and
+- An image that cannot be decoded is not retried. When a decode at another
+  level fails, the image stays drawn from the texture it has until its size
+  on the screen changes. A decode that finishes after the layer is removed
+  is dropped. An image not drawn for 30 seconds is forgotten, and
   read again when it is drawn
 - The quad is drawn with the `QuadShader`, scaled with the zoom relative to
   `createdZoom`
@@ -1599,6 +1601,8 @@ which asks:
   a chunk the most recent frame left unbuilt, for a visible dataset that
   frame drew (a hidden one, or one on no side of the frame, has no work);
   a provider call waiting for its debounce or its response
+- the images (`TextureCache.hasPendingWork`): one drawn in the last frame
+  that is still being read, decoded or uploaded at its level
 - the overlay renderers, through the optional
   `EngineOverlayRenderer.hasPendingWork` (`OverlayRenderer.hasPendingWork`
   of the extension contract)

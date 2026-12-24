@@ -178,6 +178,7 @@ describe('TextureCache images', () => {
       premultiplyAlpha: 'none',
       imageOrientation: 'from-image',
       resizeWidth: 32,
+      resizeHeight: 16,
     });
   });
 
@@ -255,7 +256,7 @@ describe('TextureCache images', () => {
     useDecoder(createFakeDecoder(true));
     const g = createGl();
     const cache = new TextureCache(g.gl);
-    const [info] = await drawSettled(cache, { [pngDataUrl(400, 200)]: 0.5 });
+    const [info] = await drawSettled(cache, { [pngDataUrl(400, 200, 0, true)]: 0.5 });
     expect(info).toMatchObject({ width: 200, height: 400 });
     expect(g.uploads).toEqual([{ width: 100, height: 200 }]);
     expect(decoder.open).toBe(0);
@@ -378,6 +379,40 @@ describe('TextureCache images', () => {
     await settle();
     expect(decoder.started).toBe(1);
     expect(cache.getImageError(PNG)?.message).toBe('broken');
+  });
+
+  it('keeps the texture of an image when a decode at another level fails, and tries again', async () => {
+    const cache = new TextureCache(createGl().gl);
+    const src = pngDataUrl(1024, 1024);
+    await drawSettled(cache, { [src]: 0.25 });
+    drawFrame(cache, { [src]: 1 });
+    decoder.pending.splice(0)[0].fail(new Error('no memory'));
+    await settle();
+    // Drawn from the texture it has, with nothing to wait for
+    expect(await drawSettled(cache, { [src]: 1 })).not.toContain(null);
+    expect(cache.getImageError(src)).toBeNull();
+    expect(decoder.started).toBe(2);
+    // The size changes: it is decoded
+    await drawSettled(cache, { [src]: 0.9 });
+    expect(decoder.started).toBe(3);
+  });
+
+  it('draws every frame it needs by asking for it', async () => {
+    const drawn: Record<string, number> = {};
+    for (let i = 0; i < 12; i++) drawn[pngDataUrl(1500, 1000 + i, i, i % 3 === 0)] = 1;
+    let asked = true;
+    const cache = new TextureCache(createGl().gl, new GpuLedger(), () => {
+      asked = true;
+    });
+    let frames = 0;
+    for (; asked && frames < 200; frames++) {
+      asked = false;
+      drawFrame(cache, drawn);
+      await decoder.finishAll();
+    }
+    expect(frames).toBeLessThan(200);
+    expect(cache.hasPendingWork).toBe(false);
+    expect(drawFrame(cache, drawn)).not.toContain(null);
   });
 
   it('refuses a src that is not an embedded image', async () => {

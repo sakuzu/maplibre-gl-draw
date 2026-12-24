@@ -4,10 +4,10 @@
 /**
  * Embedded image data URLs
  *
- * Image features reference their pixels through a data URL held in FileData. Such a URL is
- * handed to `new Image().src`, so anything other than an embedded raster image (an http(s)
- * URL, a blob URL, SVG and so on) would make every viewer of the data send a request to an
- * outside host or run a decoder the library does not expect. The only accepted form is
+ * Image features reference their pixels through a data URL held in FileData. The data may come
+ * from another participant, so anything other than an embedded raster image is refused: an http(s)
+ * URL or a blob URL would make every viewer of the data send a request to an outside host, and an
+ * SVG would run a decoder the library does not expect. The only accepted form is
  * `data:image/(png|jpeg|webp|gif);base64,…`, and the pixel size is read from the header of the
  * decoded bytes so that an oversized image can be scaled down before it reaches the GPU.
  */
@@ -97,6 +97,18 @@ export async function readImageBlob(image: Blob): Promise<EmbeddedImageInfo | nu
   const info = await readHeaderOf(image.slice(0, HEAD_BYTES));
   // The metadata before the size of a JPEG can be longer than the bytes read first
   return info ?? (image.size > HEAD_BYTES ? readHeaderOf(image) : null);
+}
+
+/**
+ * Whether an image may be turned by its EXIF orientation when it is decoded, so that its sides are
+ * not the ones {@link readImageBlob} reads
+ *
+ * It tells only that the image holds EXIF data (in a JPEG, a PNG or a WebP), which can come after
+ * the pixels.
+ */
+export async function mayBeTurned(image: Blob): Promise<boolean> {
+  const text = new TextDecoder('latin1').decode(await image.arrayBuffer());
+  return text.includes('Exif\0') || text.includes('eXIf') || text.includes('EXIF');
 }
 
 async function readHeaderOf(image: Blob): Promise<EmbeddedImageInfo | null> {

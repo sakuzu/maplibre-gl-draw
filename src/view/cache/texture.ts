@@ -19,6 +19,7 @@
 import {
   embeddedImageToBlob,
   isEmbeddedImageDataUrl,
+  mayBeTurned,
   readImageBlob,
 } from '../../shared/utils/embedded-image.js';
 import { GpuLedger, giveStorage, mipmappedTextureBytes } from '../gpu-ledger.js';
@@ -74,9 +75,14 @@ interface ImageEntry {
   content: ImageContent | null;
   /** Whether the content is being read */
   opening: boolean;
-  /** Whether a decode has told which way the image is turned (`checkOrientation`) */
+  /** Whether the size is known to be the one of the image as it is turned (`checkSize`) */
   turnKnown: boolean;
+  /** Whether it was decoded once: a decode that fails later is not a fault of the image */
+  readable: boolean;
+  /** Why it cannot be drawn. An image that failed holds nothing else */
   error: Error | null;
+  /** The scale a decode failed at while there was a texture, kept until the scale changes */
+  failedScale: number | null;
   texture: TextureLevel | null;
   /** Decoded, waiting for its upload */
   decoded: DecodedLevel | null;
@@ -216,9 +222,14 @@ export class TextureCache {
     let heldBytes = 0;
     for (const entry of this.entries.values()) {
       const onScreen = entry.frame === this.frame;
-      // An image that failed at another level keeps the texture it is drawn from
-      if (!onScreen || !entry.error) heldBytes += entry.texture?.bytes ?? 0;
-      if (onScreen && isReadable(entry)) {
+      if (onScreen && entry.texture && entry.failedScale === entry.scale) {
+        // It stays drawn from the texture it has, whose bytes the others cannot take
+        entry.target = entry.texture.level;
+        continue;
+      }
+      entry.failedScale = null;
+      heldBytes += entry.texture?.bytes ?? 0;
+      if (onScreen && hasContent(entry)) {
         drawn.push(entry);
       } else {
         entry.target = undefined;
@@ -285,8 +296,8 @@ export class TextureCache {
     for (const entry of this.entries.values()) {
       if (entry.frame === this.frame || now - entry.lastUsed < IMAGE_RETENTION_MS) continue;
       this.release(entry);
-      // A failure is remembered, so that the image is not read again
-      if (!entry.error) this.entries.delete(entry.src);
+      // The failure of an image that cannot be read is remembered: it is not read again
+      if (!entry.error || entry.readable) this.entries.delete(entry.src);
     }
   }
 
@@ -296,6 +307,8 @@ export class TextureCache {
       content: null,
       opening: false,
       turnKnown: false,
+      readable: false,
+      failedScale: null,
       // Only embedded raster images are decoded. Any other URL would make every viewer of the
       // data send a request to an outside host (the data may come from another participant).
       // The start tells: the rest, which can be long, is checked as it is read.
@@ -321,6 +334,8 @@ export class TextureCache {
 
   private fail(entry: ImageEntry, error: unknown): void {
     entry.error = error instanceof Error ? error : new Error(String(error));
+    this.release(entry);
+    entry.content = null;
     this.requestFrame();
   }
 
@@ -351,7 +366,11 @@ export class TextureCache {
       const size = await readImageBlob(blob);
       if (!this.isHeld(entry)) return;
       if (!size) throw new Error('The size of the image cannot be read');
-      entry.content = { blob, size: { width: size.width, height: size.height } };
+      const { width, height } = size;
+      const turnKnown = width === height || !(await mayBeTurned(blob));
+      if (!this.isHeld(entry)) return;
+      entry.turnKnown = turnKnown;
+      entry.content = { blob, size: { width, height } };
       this.requestFrame();
     } catch (error) {
       if (this.isHeld(entry)) this.fail(entry, error);
@@ -374,6 +393,7 @@ export class TextureCache {
       if (entry.decoding !== null || target === texture?.level || target === decoded?.level) {
         continue;
       }
+      if (texture && entry.failedScale === entry.scale) continue;
       const grows = bytesAtLevel(content.size, target) - (texture?.bytes ?? 0);
       wanted.push({ entry, content, level: target, grows });
     }
@@ -402,11 +422,12 @@ export class TextureCache {
   ): Promise<void> {
     entry.decoding = level;
     try {
-      const bitmap = await decodeAtLevel(blob, size, level);
+      const bitmap = await decodeAtLevel(blob, size, level, entry.turnKnown);
       entry.decoding = null;
+      entry.readable = true;
       const wanted =
         this.isHeld(entry) &&
-        this.checkOrientation(entry, bitmap, level) &&
+        this.checkSize(entry, bitmap, level) &&
         typeof entry.target === 'number' &&
         (level === entry.target || !(entry.texture || entry.decoded));
       if (!wanted) {
@@ -418,23 +439,33 @@ export class TextureCache {
       this.requestFrame();
     } catch (error) {
       entry.decoding = null;
-      if (this.isHeld(entry)) this.fail(entry, error);
+      if (!this.isHeld(entry)) return;
+      if (entry.texture) {
+        entry.failedScale = entry.scale;
+        this.requestFrame();
+      } else {
+        this.fail(entry, error);
+      }
     }
   }
 
   /**
-   * Whether an image decoded lies as its size says. The size is read from the header, which does
-   * not tell that the image is to be turned (its EXIF orientation), and the decode turns it: the
-   * size is then turned too, and the level chosen again.
+   * Whether an image decoded has the size of its level, which is what its room was counted with
+   *
+   * The size is read from the header, which does not tell that the image is to be turned (its EXIF
+   * orientation), and the decode turns it. The first decode of an image that may be turned tells:
+   * the size is then turned too, and the level chosen again.
    */
-  private checkOrientation(entry: ImageEntry, bitmap: ImageBitmap, level: number): boolean {
+  private checkSize(entry: ImageEntry, bitmap: ImageBitmap, level: number): boolean {
     const { content } = entry;
     if (entry.turnKnown || !content) return true;
     entry.turnKnown = true;
     const { width, height } = content.size;
-    if ((width - height) * (bitmap.width - bitmap.height) >= 0) return true;
-    entry.content = { blob: content.blob, size: { width: height, height: width } };
-    if (level === 0) return true;
+    if ((width - height) * (bitmap.width - bitmap.height) < 0) {
+      entry.content = { blob: content.blob, size: { width: height, height: width } };
+    }
+    const planned = sizeAtLevel(entry.content?.size ?? content.size, level);
+    if (bitmap.width === planned.width && bitmap.height === planned.height) return true;
     entry.target = undefined;
     this.requestFrame();
     return false;
@@ -526,18 +557,26 @@ export class TextureCache {
 }
 
 /** Whether an image has been read, and has not failed */
-function isReadable(entry: ImageEntry): entry is ImageEntry & { content: ImageContent } {
-  return entry.content !== null && entry.error === null;
+function hasContent(entry: ImageEntry): entry is ImageEntry & { content: ImageContent } {
+  return entry.content !== null;
 }
 
 /**
  * Decodes an image at a level, with straight alpha and turned as its EXIF orientation says
  *
- * Only one side is given: the browser finds the other from the image as it is turned.
+ * @param turnKnown - Whether the size is the one of the image as it is turned. Otherwise only the
+ *   shorter side is given, and the browser finds the other: an image turned comes out smaller than
+ *   its level, never larger
  */
-function decodeAtLevel(blob: Blob, size: ImageSize, level: number): Promise<ImageBitmap> {
+function decodeAtLevel(
+  blob: Blob,
+  size: ImageSize,
+  level: number,
+  turnKnown: boolean,
+): Promise<ImageBitmap> {
   const { width, height } = sizeAtLevel(size, level);
-  const scaled = width >= height ? { resizeWidth: width } : { resizeHeight: height };
+  const shorter = width < height ? { resizeWidth: width } : { resizeHeight: height };
+  const scaled = turnKnown ? { resizeWidth: width, resizeHeight: height } : shorter;
   return createImageBitmap(blob, {
     premultiplyAlpha: 'none',
     imageOrientation: 'from-image',
