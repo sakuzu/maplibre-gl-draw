@@ -25,6 +25,8 @@ interface Placed {
   height: number;
   /** The file, or null for one the document does not hold */
   dataURL: string | null;
+  /** Whether a file provider gives the file, and not the document */
+  isProvided?: boolean;
 }
 
 let browser: Browser;
@@ -53,7 +55,17 @@ async function drawImages(page: Page, images: Placed[]) {
     const failed: string[] = [];
     draw.on('image.failed', ({ featureId }) => failed.push(String(featureId)));
     const middle = map.project([0, 0]);
-    const held = placed.filter((image) => image.dataURL !== null);
+    const held = placed.filter((image) => image.dataURL !== null && !image.isProvided);
+    const provided = placed.filter((image) => image.isProvided);
+    if (provided.length > 0) {
+      draw.extensions.fileProviders.add({
+        name: 'storage',
+        async getFile(id) {
+          const image = provided.find((one) => `file-${one.id}` === id);
+          return image?.dataURL ? (await fetch(image.dataURL)).blob() : undefined;
+        },
+      });
+    }
     await draw.document.load({
       version: '3.0.0',
       metadata: { title: 'images' },
@@ -211,6 +223,21 @@ describe('the images, decoded by the browser', () => {
       expect(near(upper, [255, 0, 0]), `upper: ${upper}`).toBe(true);
       expect(near(lower, [0, 0, 255]), `lower: ${lower}`).toBe(true);
     }
+  });
+
+  it('come from a file provider when the document does not hold them', async () => {
+    const page = await openMapPage(browser, bundle, CAMERA);
+    const colorsOf = { left: '#FF0000', right: '#0000FF', type: 'image/webp' };
+    const dataURL = await twoColors(page, { width: 1600, height: 1200, ...colorsOf });
+    const place = { y: 0, width: 160, height: 120, isProvided: true };
+    const { failed, colors } = await drawImages(page, [
+      { id: 'given', x: -100, dataURL, ...place },
+      { id: 'nowhere', x: 100, dataURL: null, ...place },
+    ]);
+    await page.close();
+    expect(failed).toEqual(['nowhere']);
+    expect(near(colors.given.left, [255, 0, 0]), `${colors.given.left}`).toBe(true);
+    expect(colors.nowhere.left).toEqual([204, 204, 204]);
   });
 
   it('are gray boxes when the document has no file for them, and when they cannot be decoded', async () => {
