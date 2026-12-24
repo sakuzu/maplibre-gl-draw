@@ -160,7 +160,8 @@ export interface CompanionProvider {
  * 128,000,000 bytes (constants of the library), which count the files being asked for: past
  * them, those not on the screen are let go of first, and then those already drawn at the size
  * they need, which stay drawn. One let go of is asked for again when it is to be drawn at another
- * size. A file larger than the limit is refused.
+ * size. A file not drawn yet may be let go of too, for an image to be drawn smaller, and is asked
+ * for again. A file larger than the limit is refused.
  *
  * When none gives a file, the frame stays, and `image.failed` arrives with the code `notFound`
  * for each feature drawn from it, once until the file arrives. The file is asked for again after
