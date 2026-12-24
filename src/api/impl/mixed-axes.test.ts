@@ -11,6 +11,8 @@
  * - The copies, the features moved to another layer, and those brought back keep them too
  * - A change of the vertices of a feature is taken back vertex by vertex whatever the axes of the
  *   other features of the change, and not at all once its axes are others, their names included
+ * - Written to a file and read back, in both formats, they are the same; the axes a document of
+ *   the library names are checked before anything is written
  */
 
 import type { Geometry, LineString } from 'geojson';
@@ -265,15 +267,110 @@ describe('the vertices of a feature taken back', () => {
   });
 });
 
-describe('a document of the library with a key axes, which its format does not carry', () => {
-  it.each([[null], [5], [{}], [{ foo: 1 }], [{ z: 'h' }]])(
-    'is read without it (%j)',
-    async (axes) => {
-      const data = draw.document.toJSON() as unknown as { features: object[] };
-      const features = data.features.slice(0, 1).map((feature) => ({ ...feature, axes }));
-      await draw.document.load({ ...data, features } as never, { mode: 'replace' });
-      expect(draw.features.list().map(({ id }) => id)).toEqual(['flat']);
-      expect(draw.features.get('flat')).not.toHaveProperty('axes');
-    },
-  );
+describe('written and read back', () => {
+  /** The features of the document by their IDs, with what a round trip keeps */
+  const held = () =>
+    draw.features
+      .list()
+      .map(({ id, type, geometry, axes }) => ({ id, type, geometry, axes }))
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+
+  it.each(['native', 'geojson'] as const)('as %s, with every axes and value', async (format) => {
+    const before = held();
+    let text = '';
+    for await (const part of draw.document.stringify(format, { featuresPerPart: 2 })) text += part;
+    const whole = format === 'native' ? draw.document.toJSON() : draw.document.toGeoJSON();
+    expect(JSON.parse(text).features).toEqual(JSON.parse(JSON.stringify(whole)).features);
+    const result = await draw.document.load(text, { mode: 'replace' });
+    expect(result).toMatchObject({ changedCount: IDS.length, valuesLeftOutCount: 0 });
+    expect(held()).toEqual(before);
+  });
+
+  it('goes into a layer the features of which have other axes', async () => {
+    const { layerId } = draw.features.get('flat') as { layerId: string };
+    const line = lineAt([
+      [0, 0, 1],
+      [1, 1, 2],
+    ]);
+    const result = await draw.document.load(line, { layerId });
+    expect(result?.valuesLeftOutCount).toBe(0);
+    const [id] = result?.featureIds.toArray() ?? [];
+    expect(draw.features.get(id)).toMatchObject({
+      layerId,
+      geometry: line,
+      axes: { z: 'unknown' },
+    });
+  });
+});
+
+const lineAt = (coordinates: (number | null)[][]): LineString =>
+  ({ type: 'LineString', coordinates }) as LineString;
+
+describe('the axes of a document of the library', () => {
+  /** Loads the feature of heights alone, with its fields replaced */
+  const load = (fields: Record<string, unknown>) => {
+    const data = draw.document.toJSON();
+    const features = data.features
+      .filter(({ id }) => id === 'high')
+      .map((feature) => ({ ...feature, ...fields }));
+    return draw.document.load({ ...data, features } as never, { mode: 'replace' });
+  };
+
+  it.each([[null], [undefined]])('are read from its values when they are %j', async (axes) => {
+    expect(await load({ axes })).toMatchObject({ valuesLeftOutCount: 0 });
+    expect(draw.features.get('high')?.axes).toEqual({ z: 'unknown' });
+    expect(draw.features.get('high')?.geometry).toEqual(FEATURES[1].geometry);
+  });
+
+  it('are none when its positions have two values and it names none', async () => {
+    const geometry = lineAt([
+      [0, 0],
+      [1, 1],
+    ]);
+    await load({ axes: null, geometry });
+    expect(draw.features.get('high')).not.toHaveProperty('axes');
+  });
+
+  it('are not kept for a feature without a geometry', async () => {
+    await load({ geometry: null });
+    expect(draw.features.get('high')).not.toHaveProperty('axes');
+  });
+
+  it.each([
+    ['that are not an object', { axes: 5 }],
+    ['that name nothing', { axes: {} }],
+    ['of another key', { axes: { foo: 'x' } }],
+    ['of an empty name', { axes: { z: '' } }],
+    ['that take more values', { axes: { z: 'h', m: 'k' } }],
+    [
+      'that name no height where there is one',
+      {
+        axes: { m: 'k' },
+        geometry: lineAt([
+          [0, 0, 1, 2],
+          [1, 1, 1, 2],
+        ]),
+      },
+    ],
+  ] as const)('refuse the whole document when they are ones %s', async (_, fields) => {
+    const before = draw.document.toJSON().features;
+    await expect(load(fields)).rejects.toMatchObject({ code: 'invalidInput' });
+    expect(draw.document.toJSON().features).toEqual(before);
+  });
+
+  it('close a ring at the values it starts with, and count the feature', async () => {
+    const outer = [
+      [0, 0, 1],
+      [1, 0, 2],
+      [1, 1, 3],
+      [0, 0, 9],
+    ];
+    const fields = { type: 'Polygon', geometry: { type: 'Polygon', coordinates: [outer] } };
+    expect(await load(fields)).toMatchObject({ valuesLeftOutCount: 1 });
+    expect(draw.features.get('high')?.geometry).toEqual({
+      type: 'Polygon',
+      coordinates: [[...outer.slice(0, 3), [0, 0, 1]]],
+    });
+    expect(draw.features.get('high')?.axes).toEqual({ z: 'EPSG:6695' });
+  });
 });

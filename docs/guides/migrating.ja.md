@@ -720,6 +720,24 @@ for (const id of result?.featureIds.iterate() ?? []) console.log(id);
 部分と部分の間に起きうることは
 [保存と読み込み](save-load.ja.md#読み込みが書く間) にあります。
 
+### 高さと m の値
+
+2.x は、GeoJSON の位置の 3 つ目の値を落としていました。3.0 は、3 つ目を
+高さ、4 つ目を m の値として残し、何の値かの名前を `Feature.axes` に
+持ちます
+([Heights and measures](../reference/data-format.md#heights-and-measures))。
+
+- `Feature.geometry` の位置は、値を 3 つか 4 つ持つことがあります。その
+  位置が持たない値は `NaN` です。形状をほかのライブラリーに渡すコードと、
+  位置を 2 つの値の組とみなすコードは、初めの 2 つの値を読んでください
+- `features.update` に `geometry` だけを渡すと、`axes` はそのまま残り
+  ます。値の数が `axes` と合わない位置は受け付けません。高さを持つ地物に、
+  経度と緯度だけの形状を書くときは、`axes: null` も渡してください
+- `LoadResult` と `ParsedDocument` に、位置の値の一部を落とした地物の数
+  `valuesLeftOutCount` が加わりました
+- 読み込む前にファイルの高さを探し、利用者に聞いていたアプリでは、その
+  処理は要らなくなりました
+
 ## mapbox-gl-draw や terra-draw から
 
 モード、地物の store、イベント、独自のモードといった考え方は、

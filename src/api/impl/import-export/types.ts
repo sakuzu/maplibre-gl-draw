@@ -39,6 +39,8 @@ export interface LoadTally {
   readonly featureIds: string[];
   /** The features read that it did not write, with the reason, in no order */
   readonly skipped: SkippedFeature[];
+  /** The features of the input it wrote without a value, or the name of an axis, they had */
+  valuesLeftOutCount: number;
   /** The layer created from `LoadOptions.layer`, once written */
   layerId?: string;
   /** The group created from `LoadOptions.group`, once written */
@@ -145,6 +147,11 @@ export interface ConvertedFeatureResult {
   sourceId?: string;
   /** The ID of the file the input names for the embedded image, when it names one */
   sourceFileId?: string;
+  /**
+   * Whether a value, or the name of an axis, of the positions of the input was left out, on the
+   * first feature made from it
+   */
+  leavesValuesOut?: boolean;
 }
 
 /**

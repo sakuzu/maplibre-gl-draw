@@ -12,7 +12,9 @@
  * The output follows RFC 7946: every position is rounded to GEOJSON_COORDINATE_DECIMALS
  * decimal places, the rings of a polygon follow the right-hand rule (the outer ring
  * counter-clockwise, the holes clockwise) whatever orientation they were drawn in, every
- * longitude is brought into [-180, 180], and the FeatureCollection carries a bbox. The stored
+ * longitude is brought into [-180, 180], and the FeatureCollection carries a bbox. A height is
+ * written as the third value only when it is one above the ellipsoid of WGS 84, the one the format
+ * has a place for (see file-axes.ts for the others and the measures). The stored
  * features are not changed. A feature of a row without a geometry (`NO_GEOMETRY`) is written with
  * the geometry `null`, which RFC 7946 (section 3.2) gives an unlocated feature, and with its type
  * in the featureType marker; the bbox leaves it out.
@@ -33,11 +35,19 @@ import { DRAW_PROPERTY_PREFIX, getDrawProperty } from '../../../shared/propertie
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import type { DocumentAccess } from '../../../store/document-access.js';
 import { listShownFeatures } from '../../../store/local-visibility.js';
-import type { DocumentFeature, ExportOptions, FileData } from '../../../store/types.js';
+import type {
+  Coordinate,
+  DocumentFeature,
+  ExportOptions,
+  FileData,
+  PositionAxes,
+} from '../../../store/types.js';
 import { GEOJSON_COORDINATE_DECIMALS } from './constants.js';
+import { COORDINATES_WITH_AXES_KEY, coordinatesWithAxes, geoJSONCoordinates } from './file-axes.js';
 import { setOwnProperty } from './own-property.js';
 
-type Position = [number, number];
+/** A position: a longitude, a latitude, and the height and the measure its axes name */
+type Position = number[];
 
 /** Reads an embedded file by its ID (undefined when there is no such file) */
 export type ReadFile = (id: string) => FileData | undefined;
@@ -65,11 +75,15 @@ function wrapLongitude(lng: number): number {
 }
 
 function roundPosition(position: Position): Position {
-  return [roundValue(position[0]), roundValue(position[1])];
+  const lng = roundValue(position[0]);
+  const lat = roundValue(position[1]);
+  // The height and the measure stay as they are
+  return position.length > 2 ? [lng, lat, ...position.slice(2)] : [lng, lat];
 }
 
 function wrapPosition(position: Position): Position {
-  return [wrapLongitude(position[0]), position[1]];
+  const lng = wrapLongitude(position[0]);
+  return position.length > 2 ? [lng, ...position.slice(1)] : [lng, position[1]];
 }
 
 /** Rounds a position and brings its longitude into [-180, 180] */
@@ -95,13 +109,13 @@ function wrapRings(rings: Position[][]): Position[][] {
  * continuous ring)
  */
 function exportPolygon(rings: Position[][]): Position[][] {
-  return wrapRings(normalizePolygonOrientation(rings.map(roundLine)));
+  return wrapRings(normalizePolygonOrientation(rings.map(roundLine) as Coordinate[][]));
 }
 
 /**
- * The geometry as it is exported: the positions rounded, the rings oriented by the right-hand
- * rule and the longitudes brought into [-180, 180] (null for a GeometryCollection, which no
- * feature holds)
+ * The geometry with its positions as they are exported, each with every value it has: the
+ * longitudes and the latitudes rounded, the rings oriented by the right-hand rule and the
+ * longitudes brought into [-180, 180] (null for a GeometryCollection, which no feature holds)
  */
 function exportGeometry(geometry: GeoJSON.Geometry): GeoJSON.Geometry | null {
   switch (geometry.type) {
@@ -122,7 +136,9 @@ function exportGeometry(geometry: GeoJSON.Geometry): GeoJSON.Geometry | null {
       return {
         type: 'MultiPolygon',
         coordinates: normalizeMultiPolygonOrientation(
-          (geometry.coordinates as Position[][][]).map((rings) => rings.map(roundLine)),
+          (geometry.coordinates as Position[][][]).map(
+            (rings) => rings.map(roundLine) as Coordinate[][],
+          ),
         ).map(wrapRings),
       };
     default:
@@ -131,17 +147,40 @@ function exportGeometry(geometry: GeoJSON.Geometry): GeoJSON.Geometry | null {
 }
 
 /**
- * The geometry of a feature as it is exported (see `exportGeometry`): null for a feature without
- * one (null, or the one a row without one is read with), which is an unlocated feature, and
- * undefined for a geometry GeoJSON export does not hold, which leaves the feature out
- *
- * The one conversion of a geometry of the exports: `convertFeatureToGeoJSON` and the box of
- * `draw.document.stringify` go through it.
+ * The geometry of a feature as it is exported (see `exportGeometry`), with every value of its
+ * positions: null for a feature without one (null, or the one a row without one is read with),
+ * which is an unlocated feature, and undefined for a geometry GeoJSON export does not hold, which
+ * leaves the feature out
  */
-export function exportedGeometryOf(feature: DocumentFeature): GeoJSON.Geometry | null | undefined {
+function wholeGeometryOf(feature: DocumentFeature): GeoJSON.Geometry | null | undefined {
   const source = documentFeatureOf(feature).geometry;
   if (source === null) return null;
   return exportGeometry(source) ?? undefined;
+}
+
+/** A geometry of positions with every value of their axes, with those GeoJSON has a place for */
+function geoJSONGeometry(
+  whole: Exclude<GeoJSON.Geometry, GeoJSON.GeometryCollection>,
+  axes: PositionAxes,
+): GeoJSON.Geometry {
+  return {
+    type: whole.type,
+    coordinates: geoJSONCoordinates(whole.coordinates, axes),
+  } as GeoJSON.Geometry;
+}
+
+/**
+ * The geometry of a feature as GeoJSON writes it: null for a feature without one, and undefined
+ * for one GeoJSON export does not hold
+ *
+ * The one conversion of a geometry of the exports: `convertFeatureToGeoJSON` makes the same, and
+ * the box of `draw.document.stringify` goes through it.
+ */
+export function exportedGeometryOf(feature: DocumentFeature): GeoJSON.Geometry | null | undefined {
+  const whole = wholeGeometryOf(feature);
+  const { axes } = feature;
+  if (!whole || whole.type === 'GeometryCollection' || axes == null) return whole;
+  return geoJSONGeometry(whole, axes);
 }
 
 /**
@@ -153,6 +192,8 @@ export function exportedGeometryOf(feature: DocumentFeature): GeoJSON.Geometry |
  *   - the fields of the feature (id, layer, group, visibility, lock, style) are added to the
  *     properties with the maplibre-gl-draw: prefix
  *   - the positions are rounded and the rings oriented (see the top of this file)
+ *   - the positions of a feature with axes are written whole under the key of
+ *     `COORDINATES_WITH_AXES_KEY` too, as GeoJSON has no place for every height and measure
  *   - a type that is not the type of its geometry is identified by featureType
  *   - a feature without a geometry is written with the geometry null, its type in featureType
  *   - for an Image feature, the image data is embedded as Base64, when `readFile` is given
@@ -170,7 +211,8 @@ export function convertFeatureToGeoJSON(
   // They are defined as own properties so that a `__proto__` key is written out instead of
   // replacing the prototype of the output object.
   for (const [key, value] of Object.entries(feature.properties)) {
-    setOwnProperty(properties, key, value);
+    // Positions left in the properties are not those the feature has now
+    if (key !== COORDINATES_WITH_AXES_KEY) setOwnProperty(properties, key, value);
   }
 
   // Add the metadata
@@ -194,10 +236,16 @@ export function convertFeatureToGeoJSON(
 
   // A feature without a geometry (null, or the one a row without one is read with) is an
   // unlocated feature
-  const geometry = exportedGeometryOf(feature);
+  let geometry = wholeGeometryOf(feature);
   if (geometry === undefined) {
     console.warn(`Unsupported geometry for GeoJSON export: ${feature.geometry?.type}`);
     return null;
+  }
+
+  const { axes } = feature;
+  if (geometry !== null && geometry.type !== 'GeometryCollection' && axes != null) {
+    properties[COORDINATES_WITH_AXES_KEY] = coordinatesWithAxes(geometry.coordinates, axes);
+    geometry = geoJSONGeometry(geometry, axes);
   }
 
   // A type that GeoJSON has no geometry for (Image, Circle, Freehand and custom types) makes
@@ -283,7 +331,7 @@ export function convertFeaturesToGeoJSON(
 }
 
 /**
- * The bounding box of every exported position ([west, south, east, north])
+ * The bounding box of every exported position (see `BBoxBuilder`)
  *
  * null when no position was exported (a feature without a geometry has none).
  */
@@ -304,7 +352,10 @@ function featureCollectionBBox(
 export interface BBoxBuilder {
   /** Adds the positions of an exported geometry (none for null) */
   add(geometry: GeoJSON.Geometry | null): void;
-  /** [west, south, east, north] of the positions added; null when none was added */
+  /**
+   * [west, south, east, north] of the positions added, or [west, south, lowest, east, north,
+   * highest] when one of them has a height; null when none was added
+   */
   result(): GeoJSON.BBox | null;
 }
 
@@ -318,14 +369,18 @@ export function createBBoxBuilder(): BBoxBuilder {
   let south = Number.POSITIVE_INFINITY;
   let east = Number.NEGATIVE_INFINITY;
   let north = Number.NEGATIVE_INFINITY;
+  let lowest = Number.POSITIVE_INFINITY;
+  let highest = Number.NEGATIVE_INFINITY;
   const visit = (value: unknown): void => {
     if (!Array.isArray(value)) return;
     if (typeof value[0] === 'number') {
-      const [lng, lat] = value as Position;
+      const [lng, lat, height] = value as Position;
       if (lng < west) west = lng;
       if (lng > east) east = lng;
       if (lat < south) south = lat;
       if (lat > north) north = lat;
+      if (height < lowest) lowest = height;
+      if (height > highest) highest = height;
       return;
     }
     for (const item of value) visit(item);
@@ -334,6 +389,11 @@ export function createBBoxBuilder(): BBoxBuilder {
     add(geometry) {
       if (geometry !== null && geometry.type !== 'GeometryCollection') visit(geometry.coordinates);
     },
-    result: () => (west <= east ? [west, south, east, north] : null),
+    result() {
+      if (!(west <= east)) return null;
+      return lowest <= highest
+        ? [west, south, lowest, east, north, highest]
+        : [west, south, east, north];
+    },
   };
 }

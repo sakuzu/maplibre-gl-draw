@@ -27,11 +27,13 @@ import {
 import type { DrawErrorCode } from './errors.js';
 import type { EditCounts } from './features.js';
 import { makeIdSet } from './impl/id-set.js';
+import { writtenAxesProblem } from './impl/import-export/file-axes.js';
 import {
   convertFeaturesToGeoJSON,
   convertFeatureToGeoJSON,
 } from './impl/import-export/geojson-export.js';
 import { parseGeoJSONInput, parseNativeInput } from './impl/import-export/parse.js';
+import { invalidInput } from './impl/shared.js';
 
 // ============================================================================
 // Features
@@ -709,6 +711,14 @@ export interface LoadResult extends EditCounts {
   replaced: boolean;
   /** The GeoJSON features that were left out */
   skipped?: SkippedFeature[];
+  /**
+   * The number of features of the input written without something of their positions that cannot
+   * be held: a value past the fourth, or one that is neither a finite number nor `null`; the other
+   * height or measure of the last position of a ring; the names and the values of
+   * `maplibre-gl-draw:coordinatesWithAxes`, when the geometry is no longer the one they were
+   * written with. 0 for an image
+   */
+  valuesLeftOutCount: number;
   /** The ID of the layer created from `LoadOptions.layer` */
   layerId?: string;
   /** The ID of the group created from `LoadOptions.group`, when something was read */
@@ -776,6 +786,13 @@ export interface ToGeoJSONOptions {
   getFile?: (id: string) => FileData | undefined;
 }
 
+/** Checks that the positions of a feature given have the values its axes say */
+function requireWrittenAxes({ id, geometry, axes }: DocumentFeature): void {
+  if (geometry === null || geometry.type === 'GeometryCollection') return;
+  const problem = writtenAxesProblem(geometry.coordinates, axes);
+  if (problem !== null) throw invalidInput(`The feature "${id}" has ${problem}`);
+}
+
 /**
  * Writes features as a GeoJSON FeatureCollection, as `document.toGeoJSON` writes the
  * document, without a drawing: the features need not be in one.
@@ -784,7 +801,14 @@ export interface ToGeoJSONOptions {
  * the hidden features at the end). The rules of the output are those of `document.toGeoJSON`:
  * positions rounded to 7 decimal places, rings by the right-hand rule, longitudes brought into
  * -180 to 180, the values of the feature added to `properties` under the prefixed keys, and a
- * `bbox` unless no position was written. A feature without a geometry (the geometry `null` of a
+ * `bbox` unless no position was written, with the lowest and the highest height when one was
+ * written.
+ *
+ * RFC 7946 has a place for one height alone, above the ellipsoid of WGS 84: a height is the third
+ * value of its position when `axes.z` is `OGC:CRS84h`, and is not in the geometry otherwise,
+ * nor is a measure. Every value of a feature with axes, and the names of the axes, are in
+ * `maplibre-gl-draw:coordinatesWithAxes` of its `properties`, which this library reads back and
+ * other programs do not. A feature without a geometry (the geometry `null` of a
  * {@link DocumentFeature}, or the Point of no position of a {@link Feature}) is written with the
  * geometry `null`, its type in `maplibre-gl-draw:featureType`. A feature
  * whose geometry is a GeometryCollection is left out. The features given are not changed.
@@ -792,11 +816,14 @@ export interface ToGeoJSONOptions {
  * @param features - The features, in the order to write them
  * @param options - Where the files of the images are read from
  * @returns The FeatureCollection
+ * @throws `DrawError` with the code `invalidInput` when the positions of a feature do not have the
+ *   number of values its `axes` say: more than two and no axes, for example
  */
 export function featuresToGeoJSON(
   features: readonly DocumentFeature[],
   options?: ToGeoJSONOptions,
 ): GeoJSONFeatureCollection<Geometry | null> {
+  for (const feature of features) requireWrittenAxes(feature);
   return convertFeaturesToGeoJSON(features, options?.getFile);
 }
 
@@ -807,11 +834,14 @@ export function featuresToGeoJSON(
  * @param feature - The feature
  * @param options - Where the file of an image is read from
  * @returns The Feature, or `null` when its geometry is a GeometryCollection
+ * @throws `DrawError` with the code `invalidInput` when its positions do not have the number of
+ *   values its `axes` say: more than two and no axes, for example
  */
 export function featureToGeoJSON(
   feature: DocumentFeature,
   options?: ToGeoJSONOptions,
 ): GeoJSONFeature<Geometry | null> | null {
+  requireWrittenAxes(feature);
   return convertFeatureToGeoJSON(feature, options?.getFile);
 }
 
@@ -870,6 +900,11 @@ export interface ParsedDocument {
    */
   skipped: Array<{ index: number; reason: DrawErrorCode; detail?: string }>;
   /**
+   * The number of features of the input read without something of their positions that cannot be
+   * held, as `LoadResult.valuesLeftOutCount` counts them
+   */
+  valuesLeftOutCount: number;
+  /**
    * The new ID of each thing that had an ID in the input, by the ID of the input, one map per
    * kind (an ID of the input may name a feature and a file at once). A feature, group, file or
    * layer the input gave no ID, or that was left out, is not listed. When several features
@@ -909,6 +944,12 @@ export interface ParsedDocument {
  * and reported in `skipped`, with `invalidInput`; so is a feature whose embedded image is not
  * a PNG / JPEG / WebP / GIF data URL of its declared type or cannot be decoded, and one whose
  * image the browser cannot encode when it scales it down, with `unsupportedFormat`.
+ *
+ * The values of a position past the longitude and the latitude are read as a height and a measure
+ * nobody knows the meaning of (`axes` of the name `unknown`), as GeoJSON does not say what they
+ * are, unless the feature has `maplibre-gl-draw:coordinatesWithAxes` and its geometry is still the
+ * one written with it: the values and the names of the axes are then those of that key.
+ * `valuesLeftOutCount` counts the features something was left out of.
  *
  * @param input - A FeatureCollection, a Feature or a geometry
  * @param options - The generator of the IDs, the layer and the reading of Multi geometries

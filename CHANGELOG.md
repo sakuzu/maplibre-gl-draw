@@ -112,8 +112,21 @@ features, groups, files and layers without writing it.
   Store keeps that order beside the whole one, so a range is read without
   the items before it.
 
+- A feature keeps the heights and the measures of its positions, whatever
+  the other features of its layer have. `Feature.axes`, which
+  `features.create` and `features.update` take too, names what they are
+  (`{ z: 'EPSG:6695' }`), and a position has two, three or four values by
+  it. The native format writes them. GeoJSON writes a height above the
+  ellipsoid (`OGC:CRS84h`) as the third value, and every value and name in
+  `maplibre-gl-draw:coordinatesWithAxes`, which a load reads back.
+- `LoadResult.valuesLeftOutCount` and `ParsedDocument.valuesLeftOutCount`
+  give the number of features something of their positions was left out of,
+  such as a fifth value.
+
 ### Changed in 2.3.0
 
+- A load of GeoJSON keeps the third and the fourth value of a position, as
+  a height and a measure named `unknown`. They were dropped before.
 - The drags of the select mode that rotate or resize the selection are
   told with `kind: 'feature'` instead of `'handle'`, as a move is: they
   move the features by an operation alike. `handle` names the handles

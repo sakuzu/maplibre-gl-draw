@@ -10,6 +10,8 @@
  * native format described in docs/reference/data-format.md.
  */
 
+import type { Geometry } from 'geojson';
+import { geometryWithNaN } from '../../../shared/utils/position-axes.js';
 import type { Data, DocumentFeature, FileData, Layer } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, DocumentLayer } from '../../model.js';
@@ -17,6 +19,7 @@ import { atOnce, type CheckSlices, describeValuesProblem } from './check-slices.
 import { NATIVE_VERSION } from './constants.js';
 import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
+import { axesToCheck, nameAxes, type ReadCoordinates, readNativeCoordinates } from './file-axes.js';
 import { describeGeometryProblem } from './geometry-validation.js';
 import { NATIVE_MAJORS_READ } from './native-upgrade.js';
 import { sanitizeFeatureStyle } from './style-validation.js';
@@ -95,22 +98,39 @@ function validateVersion(version: unknown): void {
 
 /**
  * Validates a feature and returns it with its style reduced to the usable keys: its geometry is
- * a geometry of its type, or `null` for a feature without one
+ * a geometry of its type, with the values its axes name, or `null` for a feature without one,
+ * which has no axes
+ *
+ * @returns The feature, and whether a value, or the name of an axis, was left out of it
  */
 function validateFeature(
   feature: unknown,
   index: number,
   layerIds: ReadonlySet<string>,
   groupIds: ReadonlySet<string>,
-): DocumentFeature {
+): { readonly feature: DocumentFeature; readonly leavesValuesOut: boolean } {
   if (!isRecord(feature)) fail(`features[${index}] is not an object`);
   if (!isNonEmptyString(feature.id)) fail('feature without a valid string id');
   const where = `feature "${feature.id}"`;
   if (!isNonEmptyString(feature.type)) fail(`${where} has no string type`);
 
-  const geometryProblem =
-    feature.geometry === null ? null : describeGeometryProblem(feature.type, feature.geometry);
-  if (geometryProblem) fail(`${where} has ${geometryProblem}`);
+  const { axes: givenAxes, geometry: givenGeometry, ...known } = feature;
+  let geometry: unknown = givenGeometry;
+  let axes: ReadCoordinates['axes'];
+  let leavesValuesOut = false;
+  if (geometry !== null) {
+    if (isRecord(geometry)) {
+      const read = readNativeCoordinates(String(geometry.type), geometry.coordinates, givenAxes);
+      if (typeof read === 'string') fail(`${where} has axes that cannot be read: ${read}`);
+      ({ axes, leftOut: leavesValuesOut } = read);
+      if (read.coordinates !== geometry.coordinates) {
+        geometry = { ...geometry, coordinates: read.coordinates };
+      }
+    }
+    const problem = describeGeometryProblem(feature.type, geometry, axesToCheck({ axes }));
+    if (problem) fail(`${where} has ${problem}`);
+    geometry = geometryWithNaN(geometry as Geometry);
+  }
 
   if (typeof feature.layerId !== 'string' || !layerIds.has(feature.layerId)) {
     fail(`${where} refers to a layer that does not exist`);
@@ -132,9 +152,8 @@ function validateFeature(
   // store accepts any value through its API, so the library's own export can carry one. A
   // feature without a usable style gets the empty style
   const style = feature.style === undefined ? undefined : sanitizeFeatureStyle(feature.style);
-  // The format does not carry axes: a key of that name is not read, as any key it does not know
-  const { axes: _axes, ...known } = feature;
-  return { ...known, style: style ?? {} } as unknown as DocumentFeature;
+  const made = { ...known, geometry, style: style ?? {} } as unknown as DocumentFeature;
+  return { feature: nameAxes(made, axes), leavesValuesOut };
 }
 
 /**
@@ -197,6 +216,8 @@ export interface ValidatedNativeData {
   groups: DocumentGroup[];
   /** The features in data order, each style reduced to its usable keys */
   features: DocumentFeature[];
+  /** The features a value, or the name of an axis, was left out of, by their index in the data */
+  leavesValuesOut: ReadonlySet<number>;
   /** The files whose image could be imported, normalized */
   files: FileData[];
   /** The files whose image cannot be imported, by ID, with the reason */
@@ -276,8 +297,11 @@ async function validate(
   }
 
   const features: DocumentFeature[] = [];
+  const leavesValuesOut = new Set<number>();
   await slices.each(data.features, (entry, index) => {
-    const feature = validateFeature(entry, index, layerIds, groupIds);
+    const read = validateFeature(entry, index, layerIds, groupIds);
+    const { feature } = read;
+    if (read.leavesValuesOut) leavesValuesOut.add(index);
     if (itemIds.has(feature.id)) fail(`duplicate feature id "${feature.id}"`);
     itemIds.add(feature.id);
     if (checksValues) {
@@ -291,5 +315,5 @@ async function validate(
   });
 
   const { files, fileProblems } = await validateFiles(data.files, slices);
-  return { layers, layerOrder, groups, features, files, fileProblems };
+  return { layers, layerOrder, groups, features, leavesValuesOut, files, fileProblems };
 }

@@ -709,6 +709,25 @@ carries `reset: true`:
 See [Saving and loading](save-load.md#while-a-load-writes) for what can
 happen between two parts.
 
+### Heights and measures
+
+2.x dropped the third value of a GeoJSON position. 3.0 keeps it, as a
+height, and the fourth, as a measure, and `Feature.axes` names what they
+are ([Heights and measures](../reference/data-format.md#heights-and-measures)).
+
+- A position of `Feature.geometry` may have three or four values, and one
+  that a position does not have is `NaN`. Code that hands a geometry to
+  another library, or that takes a position for a pair, reads the first two
+  values
+- `features.update` with a `geometry` alone keeps the axes, and refuses
+  positions with another number of values than they take. To write a
+  geometry of longitudes and latitudes alone to a feature with heights,
+  give `axes: null` with it
+- `LoadResult` and `ParsedDocument` have `valuesLeftOutCount`, the number of
+  features something of their positions was left out of
+- An application that searched the file for heights before a load, to ask
+  the user, no longer needs to
+
 ## From mapbox-gl-draw or terra-draw
 
 The concepts carry over: modes, a store of features, events and custom

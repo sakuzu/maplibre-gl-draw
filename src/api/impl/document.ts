@@ -622,6 +622,7 @@ function resultOf(store: DocumentAccess, item: PreparedItem, counts: EditCounts)
     format: load.format,
     featureIds: makeIdSet(tally.featureIds),
     replaced: load.replace,
+    valuesLeftOutCount: tally.valuesLeftOutCount,
   };
   if (counts.createdIds) result.createdIds = counts.createdIds;
   // The features left out, in the order of the input, each once

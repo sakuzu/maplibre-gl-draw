@@ -24,7 +24,8 @@ await draw.document.load(geojson); // adds the features
   its `properties` are the GeoJSON properties. Both formats write them
   unchanged
 - One coordinate system. Every position is WGS84 `[longitude, latitude]` in
-  degrees. There is no elevation; a third element in the input is dropped
+  degrees. A feature may have heights and measures too, which are kept and
+  not drawn (see [Heights and measures](#heights-and-measures))
 - One prefix. The values of the library in `properties` are under keys that
   start with `maplibre-gl-draw:`. Every other key is an attribute of yours
 - Order is array order. At every level, the end of the array is the front.
@@ -51,7 +52,7 @@ groups
     featureIds[]: the last is the front
 
 features
-  Feature { id, type, geometry, layerId, groupId?,
+  Feature { id, type, geometry, axes?, layerId, groupId?,
             properties, style, visible, locked }
 ```
 
@@ -160,6 +161,40 @@ It keeps its type, its attributes and its place, and is not drawn nor hit.
 `features.create` does not take that Point. Both formats write such a
 feature with the geometry `null`, and read it back as one without a
 geometry.
+
+### Heights and measures
+
+A feature may have a height, a measure (a value along a line, such as a
+distance), or both, at its positions, whatever the other features of its
+layer have. `axes` names what they are: `z` what the heights are measured
+from, and `m` what the measures are.
+
+```json
+{
+  "type": "LineString",
+  "geometry": {
+    "type": "LineString",
+    "coordinates": [[139.76, 35.68, 41.2], [139.77, 35.69, null]]
+  },
+  "axes": { "z": "EPSG:6695" }
+}
+```
+
+- The place of a value says what it is: the third is a height and the
+  fourth a measure. A position has two values without `axes`, three with
+  `z` alone, and four with `m`; the third value of a feature with `m`
+  alone is not there
+- A value that is not there is `NaN` in `Feature.geometry`, and `null` in
+  JSON. `features.create` and `features.update` take both
+- A name is a string of 1 to 256 bytes in UTF-8, such as `EPSG:6695` for
+  heights above a mean sea level or `OGC:CRS84h` for heights above the
+  ellipsoid of WGS 84. The library keeps any name. `unknown` is the name
+  of values nobody has said the meaning of
+- Moves, rotations and changes of size keep the heights and the measures.
+  A vertex added between two others gets the mean of theirs. `union`,
+  `difference`, `intersection`, `split` and `buffer` give features
+  without them
+- A feature without a geometry has no `axes`
 
 ### Point
 
@@ -542,7 +577,14 @@ export.
   counter-clockwise and holes are clockwise, however they were drawn
 - Positions are rounded to 7 decimal places (about 1 cm)
 - The FeatureCollection has a `bbox` (`[west, south, east, north]`), except
-  when no position is written
+  when no position is written. When a height is written it is `[west,
+  south, lowest, east, north, highest]`
+- The third value of a position is written only for a height above the
+  ellipsoid of WGS 84 (`axes.z` is `OGC:CRS84h`), the one RFC 7946 has a
+  place for. A position without a height is written with two values. The
+  other heights, every measure and the names go into
+  `maplibre-gl-draw:coordinatesWithAxes`
+  ([Heights and measures in GeoJSON](#heights-and-measures-in-geojson))
 - A feature without a geometry is written with the geometry `null`, which
   RFC 7946 gives an unlocated feature, and with its type in
   `maplibre-gl-draw:featureType`
@@ -578,11 +620,59 @@ Besides the values of the library, the export adds these keys.
 | `maplibre-gl-draw:visible` | `false`, only when hidden |
 | `maplibre-gl-draw:locked` | `true`, only when locked |
 | `maplibre-gl-draw:featureType` | When the type is not its geometry kind |
+| `maplibre-gl-draw:coordinatesWithAxes` | When the feature has `axes` |
 | `maplibre-gl-draw:imageData` | Image: the pixels as a data URL |
 | `maplibre-gl-draw:imageMimeType` | Image: for example `image/webp` |
 
 A feature without a geometry has no geometry kind, so its
 `maplibre-gl-draw:featureType` is always written.
+
+### Heights and measures in GeoJSON
+
+A feature with `axes` is written with its positions whole, and the names of
+the axes, in `maplibre-gl-draw:coordinatesWithAxes`:
+
+```json
+{
+  "type": "Feature",
+  "geometry": {
+    "type": "LineString",
+    "coordinates": [[139.76, 35.68], [139.77, 35.69]]
+  },
+  "properties": {
+    "maplibre-gl-draw:coordinatesWithAxes": {
+      "axes": { "z": "unknown" },
+      "coordinates": [[139.76, 35.68, 41.2], [139.77, 35.69, null]]
+    }
+  }
+}
+```
+
+Other programs do not read this key. So the heights of a GeoJSON file that
+has a third value are not seen by other programs once the file is loaded
+and written again, unless the application names them `OGC:CRS84h`: a file
+does not say whether they are above the ellipsoid or above the sea.
+
+A load reads the key when `coordinates` is still, number by number, what
+the export wrote with it. When another program changed the geometry, the
+key is not used: the values of `coordinates` are read, and named `unknown`.
+The key is not kept as an attribute. A key of that name left in the
+attributes of a feature is not written.
+
+Without the key, the third value of a position is read as a height and the
+fourth as a measure, both named `unknown`. A position that lacks the value
+others have, or has `null` for it, has none there. An `axes` that a program
+put elsewhere in the file, in the geometry or in the properties, is not
+read as one.
+
+`LoadResult.valuesLeftOutCount` is the number of features of the file that
+something of their positions was left out of:
+
+- a value past the fourth, or one that is neither a finite number nor
+  `null`
+- the height or the measure of the last position of a ring, when the first
+  has another: the first counts
+- a key `maplibre-gl-draw:coordinatesWithAxes` that was not used
 
 ### Types that GeoJSON does not have
 
@@ -620,7 +710,9 @@ checked and converted before anything is written.
 - A feature of the geometry `null` is imported as a feature without a
   geometry (see
   [Features without a geometry](#features-without-a-geometry))
-- Positions are cut to two elements. Ring orientation is kept as given
+- The heights and the measures of the positions are read as in
+  [Heights and measures in GeoJSON](#heights-and-measures-in-geojson).
+  Ring orientation is kept as given
 - The ID is `maplibre-gl-draw:id`, else the `id` of the feature, else a new
   one. A numeric ID becomes a string. An ID already used in the document,
   or earlier in the same file, is replaced with a new one, so an export can
@@ -633,12 +725,9 @@ checked and converted before anything is written.
   earlier in `loadMany` removed the active layer, the first layer it
   creates stands for it (the `default-layer` it keeps, or else the first
   of its `layers`), and becomes the active layer, as when the items are
-  loaded one by one. When a layer so decided for a feature with
-  positions has positions of three values or more, the load is rejected
-  with `invalidInput` before anything is written. The layer is decided
-  as the document will be when the item is written, a layer an earlier
-  item keeps or writes again included. A feature without a geometry may
-  go into such a layer
+  loaded one by one. The layer is decided as the document will be when
+  the item is written, a layer an earlier item keeps or writes again
+  included
 - `groupId`, `visible`, `locked` and `style` are restored from their
   prefixed keys. A `groupId` naming a group the document does not have, or
   a group of another layer, is dropped, and so is every `groupId` with
@@ -709,8 +798,9 @@ Both formats check geometries with the same rules.
   `Point`, `LineString`, `Polygon`, `MultiPoint`, `MultiLineString` or
   `MultiPolygon`
 - A built-in type holds its own kind (see [Feature types](#feature-types))
-- Coordinates are nested arrays. A position is two finite numbers. No array
-  is empty, and the depth matches the kind
+- Coordinates are nested arrays. A position is two finite numbers, then the
+  height and the measure the axes of the feature name, each a finite number
+  or `null`. No array is empty, and the depth matches the kind
 - A line (a LineString, each part of a MultiLineString) has at least two
   positions
 - A ring (of a Polygon, of each part of a MultiPolygon) has at least four

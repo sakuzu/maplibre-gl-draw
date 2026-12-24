@@ -194,7 +194,12 @@ export async function prepareNative(
   const { groupPlaces, featureKeys } = await orderKeysOf(layers, groups, features, slices);
   const listed = new Set(layerOrder);
   const layerIds = layers.map((layer) => layer.id);
-  const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [] };
+  const tally: LoadTally = {
+    changedCount: 0,
+    featureIds: [],
+    skipped: [],
+    valuesLeftOutCount: 0,
+  };
 
   /** The IDs of the groups and the features, made when they are first asked for */
   let itemIds: Set<string> | undefined;
@@ -260,6 +265,7 @@ export async function prepareNative(
     writeFeatures(document, writes, from, count) {
       const batch: DocumentFeature[] = [];
       const places: CreatedPlace[] = [];
+      let leavingOut = 0;
       const layerThere = new Map<string, boolean>();
       const groupThere = new Map<string, boolean>();
       for (let i = from; i < from + count; i++) {
@@ -273,6 +279,7 @@ export async function prepareNative(
           tally.skipped.push({ index: i, reason: LAYER_DELETED });
           continue;
         }
+        if (validated.leavesValuesOut.has(i)) leavingOut++;
         const { groupId } = feature;
         if (groupId !== undefined) {
           let inLayer = groupThere.get(groupId);
@@ -294,6 +301,7 @@ export async function prepareNative(
       if (batch.length > 0 && writes.note(document.createFeaturesAt(batch, places))) {
         for (const feature of batch) tally.featureIds.push(feature.id);
         tally.changedCount += batch.length;
+        tally.valuesLeftOutCount += leavingOut;
       }
       return count;
     },

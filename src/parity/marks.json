@@ -12,6 +12,10 @@
     "transform-drags-are-feature-drags": {
       "doc": "docs/reference/events.md#drags",
       "summary": "A drag of the select mode that rotates or resizes the selection is told with kind feature, as a move is, instead of handle: they move the features by an operation alike, and handle names the handles that give a patch."
+    },
+    "heights-and-measures": {
+      "doc": "docs/reference/data-format.md#heights-and-measures-in-geojson",
+      "summary": "A load keeps the heights and the measures of the positions it reads, and its result has valuesLeftOutCount, the number of features of the input something of their positions was left out of."
     }
   },
   "marks": {
@@ -1275,7 +1279,8 @@
       },
       "document.load replace with a selection | events": {
         "changes": [30, 36, 51, 56, 65, 66, 73],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 73: The ids of hidden.changed are an IdSet; the reader reads them with toArray: the same ids."
+        "decisions": ["heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 73: The ids of hidden.changed are an IdSet; the reader reads them with toArray: the same ids. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load replace with a selection | order": {
         "changes": [51, 65, 66],
@@ -1283,7 +1288,8 @@
       },
       "document.load replace with a selection | returned": {
         "changes": [56],
-        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result."
+        "decisions": ["heights-and-measures"],
+        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "features.delete of a selected feature with selected vertices | changes": {
         "changes": [30, 36, 54, 63, 64],
@@ -2172,7 +2178,8 @@
       },
       "a load with an image gives the files | events": {
         "changes": [30, 36, 51, 56, 65, 66, 73],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 73: The ids of hidden.changed are an IdSet; the reader reads them with toArray: the same ids."
+        "decisions": ["heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 73: The ids of hidden.changed are an IdSet; the reader reads them with toArray: the same ids. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "a load with an image gives the files | order": {
         "changes": [51, 65, 66],
@@ -2180,7 +2187,8 @@
       },
       "a load with an image gives the files | returned": {
         "changes": [56],
-        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result."
+        "decisions": ["heights-and-measures"],
+        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "a load with an image gives the files | storeChanges": {
         "changes": [51, 126, 133, 173],
@@ -2196,7 +2204,8 @@
       },
       "an image whose file cannot be decoded, drawn | events": {
         "changes": [30, 36, 51, 56],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result."
+        "decisions": ["heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "an image whose file cannot be decoded, drawn | order": {
         "changes": [51],
@@ -2208,7 +2217,8 @@
       },
       "document.load a GeoJSON collection into a layer, flattened | events": {
         "changes": [30, 36, 51, 56, 65, 66],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given)."
+        "decisions": ["heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a GeoJSON collection into a layer, flattened | order": {
         "changes": [51, 65, 66],
@@ -2216,7 +2226,8 @@
       },
       "document.load a GeoJSON collection into a layer, flattened | returned": {
         "changes": [56],
-        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result."
+        "decisions": ["heights-and-measures"],
+        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a GeoJSON collection into a new layer and group | changes": {
         "changes": [30, 36, 51, 54, 63, 64, 146],
@@ -2225,8 +2236,8 @@
       },
       "document.load a GeoJSON collection into a new layer and group | events": {
         "changes": [30, 36, 51, 56, 65, 66],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position.",
-        "decisions": ["features-without-a-geometry"]
+        "decisions": ["features-without-a-geometry", "heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a GeoJSON collection into a new layer and group | order": {
         "changes": [51, 65, 66],
@@ -2235,8 +2246,8 @@
       },
       "document.load a GeoJSON collection into a new layer and group | returned": {
         "changes": [56],
-        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position.",
-        "decisions": ["features-without-a-geometry"]
+        "decisions": ["features-without-a-geometry", "heights-and-measures"],
+        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a GeoJSON collection | changes": {
         "changes": [30, 36, 51, 54, 63, 64],
@@ -2245,8 +2256,8 @@
       },
       "document.load a GeoJSON collection | events": {
         "changes": [30, 36, 51, 56, 65, 66],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position.",
-        "decisions": ["features-without-a-geometry"]
+        "decisions": ["features-without-a-geometry", "heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a GeoJSON collection | order": {
         "changes": [51, 65, 66],
@@ -2255,8 +2266,8 @@
       },
       "document.load a GeoJSON collection | returned": {
         "changes": [56],
-        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position.",
-        "decisions": ["features-without-a-geometry"]
+        "decisions": ["features-without-a-geometry", "heights-and-measures"],
+        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a geometry as text | changes": {
         "changes": [30, 36, 51, 54, 63, 64],
@@ -2264,7 +2275,8 @@
       },
       "document.load a geometry as text | events": {
         "changes": [30, 36, 51, 56, 65, 66],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given)."
+        "decisions": ["heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a geometry as text | order": {
         "changes": [51, 65, 66],
@@ -2272,7 +2284,8 @@
       },
       "document.load a geometry as text | returned": {
         "changes": [56],
-        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result."
+        "decisions": ["heights-and-measures"],
+        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a native document, merging | changes": {
         "changes": [51],
@@ -2292,7 +2305,8 @@
       },
       "document.load a native document, replacing | events": {
         "changes": [30, 36, 51, 56, 65, 66, 73],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 73: The ids of hidden.changed are an IdSet; the reader reads them with toArray: the same ids."
+        "decisions": ["heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). 73: The ids of hidden.changed are an IdSet; the reader reads them with toArray: the same ids. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load a native document, replacing | order": {
         "changes": [51, 65, 66],
@@ -2300,7 +2314,8 @@
       },
       "document.load a native document, replacing | returned": {
         "changes": [56],
-        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result."
+        "decisions": ["heights-and-measures"],
+        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.load an image file | changes": {
         "changes": [51],
@@ -2345,8 +2360,8 @@
       },
       "document.loadMany of two | events": {
         "changes": [30, 36, 51, 52, 56, 65, 66],
-        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 52: document.loadMany writes as one operation, in parts as document.load (51); the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position.",
-        "decisions": ["features-without-a-geometry"]
+        "decisions": ["features-without-a-geometry", "heights-and-measures"],
+        "after": "30: Layer has no items: a layer handed out (returned or in an event) carries no items; the reader reads the items of a layer it reads with layers.listItemIds (29), with the same ids. 36: Group has no featureIds: a group handed out (returned or in an event) carries none; the reader reads the members with groups.listFeatureIds (35), with the same ids. 51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded. 52: document.loadMany writes as one operation, in parts as document.load (51); the document after it is as recorded. 56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. 65: feature.moved is given for a change of the position inside a layer or a group too. 66: layer.updated and group.updated are given only when the values of the layer or the group change; a change of the order of their items is feature.moved or group.moved (and the layer.updated or group.updated that only changed items or featureIds is not given). features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "document.loadMany of two | order": {
         "changes": [51, 52, 65, 66],
@@ -2355,8 +2370,8 @@
       },
       "document.loadMany of two | returned": {
         "changes": [56],
-        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position.",
-        "decisions": ["features-without-a-geometry"]
+        "decisions": ["features-without-a-geometry", "heights-and-measures"],
+        "after": "56: LoadResult carries the fields of EditCounts and featureIds is an IdSet (read with toArray: the same ids); document.loaded carries the same result. features-without-a-geometry: A GeoJSON feature of the geometry null is loaded as a feature without a geometry (typed by maplibre-gl-draw:featureType, else a Point) instead of being skipped, so the load creates it, reports it in featureIds and skips nothing for it; the document holds it with the Point of no position. heights-and-measures: The result of the load has valuesLeftOutCount, 0 here."
       },
       "features.move inside a group gives the order of the group | changes": {
         "changes": [30, 36, 54, 63, 64],

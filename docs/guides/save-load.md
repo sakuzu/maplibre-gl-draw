@@ -64,6 +64,12 @@ URL.revokeObjectURL(link.href);
 - The GeoJSON follows RFC 7946: rings follow the right-hand rule,
   positions are rounded to 7 decimal places, and the `FeatureCollection`
   carries a `bbox`
+- GeoJSON has a place for one height alone, above the ellipsoid of WGS 84
+  (`axes.z` is `OGC:CRS84h`). The other heights, the measures and the names
+  of the axes are written as a property with the prefix, which loading the
+  file back reads and other programs do not. Tell the user when the file is
+  for another program
+  ([Heights and measures in GeoJSON](../reference/data-format.md#heights-and-measures-in-geojson))
 - Hidden features are written too, with their `visible: false` kept in
   their properties, so a round trip keeps them hidden
 - The fields of a feature that GeoJSON has no place for (its layer, group,
@@ -232,22 +238,13 @@ input?.addEventListener('change', async () => {
 - Multi geometries are kept as Multi features; `flattenMulti: true` splits
   them into single features. A `GeometryCollection` is folded into at most
   one Multi feature per geometry type
-- Positions have two values, longitude and latitude. A GeoJSON position
-  with a third value (an elevation) is loaded without it, and a document
-  of the library with such a position is rejected with `invalidInput`. An
-  application that must not lose the elevation looks for it before it
-  passes the file to `load`, and asks the user
-- The features with positions read have two values, so a load whose
-  features with positions would go into a layer whose positions have
-  three values or more is rejected with `invalidInput` before anything
-  is written. A feature without a geometry has no position and may go
-  into such a layer. For GeoJSON and an image that layer is decided as
-  above: the layer given, the one a feature names, or the active one, a
-  layer an earlier item of `loadMany` keeps or writes again included.
-  For a document of the library it is a kept `default-layer` a feature
-  names. The layers are read as they are when the load starts to write,
-  not when `load` is called, so a load that waits behind another sees
-  the changes made in between
+- Heights and measures are kept. A third value in GeoJSON is read as a
+  height and a fourth as a measure, with the name `unknown` in the `axes`
+  of the feature, as the file does not say what they are. GeoJSON written
+  by this library brings its own names back
+- `valuesLeftOutCount` is the number of features something of their
+  positions was left out of, such as a fifth value. Tell the user when it
+  is not 0
 
 Each load that reads something emits `document.loaded` with the same
 result, once its last part is written, and each feature it adds emits

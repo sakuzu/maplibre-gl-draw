@@ -42,7 +42,7 @@ export async function prepareImage(
   const { blob, width, height } = await normalizeImage(file);
   const dataURL = await blobToDataUrl(blob);
 
-  const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [] };
+  const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [], valuesLeftOutCount: 0 };
   /** The layer of the image, decided when the head is written */
   let layerId = '';
   /** The ID of the file of the image, taken when it is written */

@@ -328,6 +328,9 @@ export interface FeaturesCollection {
   /**
    * Joins areas into one feature and returns it; the result replaces the features given.
    *
+   * The result has no heights and no measures: they are not computed, and the key `axes` is not
+   * there.
+   *
    * @returns The new feature, or `null` when the operation is refused (read-only, a lock)
    * @throws `DrawError` with the code `notFound` when one of the IDs does not exist, or
    *   `invalidInput` when fewer than two areas are given or one of the features is not an
@@ -337,6 +340,9 @@ export interface FeaturesCollection {
   /**
    * Subtracts other areas from an area and returns the result; the result replaces the area
    * subtracted from, and the areas subtracted stay.
+   *
+   * The result has no heights and no measures: they are not computed, and the key `axes` is not
+   * there.
    *
    * @param id - The area to subtract from
    * @param subtractIds - The areas to subtract
@@ -348,6 +354,9 @@ export interface FeaturesCollection {
   /**
    * Keeps the part where areas overlap and returns it; the result replaces the features given.
    *
+   * The result has no heights and no measures: they are not computed, and the key `axes` is not
+   * there.
+   *
    * @returns The resulting feature, or `null` when the operation is refused (read-only, a lock)
    * @throws `DrawError` with the code `notFound` when one of the IDs does not exist, or
    *   `invalidInput` when fewer than two areas are given or one of the features is not an
@@ -356,6 +365,9 @@ export interface FeaturesCollection {
   intersection(ids: readonly string[]): Feature | null;
   /**
    * Splits an area along a line and returns the features it made.
+   *
+   * The results have no heights and no measures: they are not computed, and the key `axes` is not
+   * there.
    *
    * @param id - The area to split
    * @param lineId - The line to split along
@@ -366,6 +378,9 @@ export interface FeaturesCollection {
   split(id: string, lineId: string): Feature[] | null;
   /**
    * Creates the areas around features.
+   *
+   * The results have no heights and no measures: they are not computed, and the key `axes` is not
+   * there.
    *
    * @param ids - The features to surround
    * @param options - `distanceMeters` is the distance of the outline from the features, and

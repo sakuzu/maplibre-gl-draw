@@ -330,13 +330,16 @@ describe('loadGeoJSON', () => {
   });
 
   describe('normalization', () => {
-    it('drops the elevation and the extra elements of a position', async () => {
+    it('keeps the elevation of a position, of an unknown meaning', async () => {
       const result = await loadGeoJSON(
         featureCollection(feature({ type: 'Point', coordinates: [1, 2, 30] })),
         deps,
       );
 
-      expect(coordinatesOf(store.getFeature(result.featureIds[0]))).toEqual([1, 2]);
+      const read = store.getFeature(result.featureIds[0]);
+      expect(coordinatesOf(read)).toEqual([1, 2, 30]);
+      expect(read?.axes).toEqual({ z: 'unknown' });
+      expect(result.valuesLeftOutCount).toBe(0);
     });
 
     it('keeps the ring orientation as given', async () => {

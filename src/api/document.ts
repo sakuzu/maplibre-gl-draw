@@ -93,7 +93,8 @@ export interface DocumentResource {
   toJSON(): DrawDocument;
   /**
    * The whole document as GeoJSON, made at once. The values of the library are kept in
-   * `properties` under the prefixed keys. For a large document, see
+   * `properties` under the prefixed keys, the heights and the measures GeoJSON has no place for
+   * among them (see {@link featuresToGeoJSON}). For a large document, see
    * {@link DocumentResource.stringify}.
    */
   toGeoJSON(): FeatureCollection<Geometry | null>;

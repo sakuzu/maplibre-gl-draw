@@ -962,6 +962,7 @@ describe('the built-in modes written to the contract', () => {
           format: 'image',
           featureIds: createIdSet(featureIds),
           replaced: false,
+          valuesLeftOutCount: 0,
         },
         source: 'local',
       });

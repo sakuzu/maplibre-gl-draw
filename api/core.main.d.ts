@@ -1567,6 +1567,9 @@ export interface FeaturesCollection {
     /**
      * Joins areas into one feature and returns it; the result replaces the features given.
      *
+     * The result has no heights and no measures: they are not computed, and the key `axes` is not
+     * there.
+     *
      * @returns The new feature, or `null` when the operation is refused (read-only, a lock)
      * @throws `DrawError` with the code `notFound` when one of the IDs does not exist, or
      *   `invalidInput` when fewer than two areas are given or one of the features is not an
@@ -1576,6 +1579,9 @@ export interface FeaturesCollection {
     /**
      * Subtracts other areas from an area and returns the result; the result replaces the area
      * subtracted from, and the areas subtracted stay.
+     *
+     * The result has no heights and no measures: they are not computed, and the key `axes` is not
+     * there.
      *
      * @param id - The area to subtract from
      * @param subtractIds - The areas to subtract
@@ -1587,6 +1593,9 @@ export interface FeaturesCollection {
     /**
      * Keeps the part where areas overlap and returns it; the result replaces the features given.
      *
+     * The result has no heights and no measures: they are not computed, and the key `axes` is not
+     * there.
+     *
      * @returns The resulting feature, or `null` when the operation is refused (read-only, a lock)
      * @throws `DrawError` with the code `notFound` when one of the IDs does not exist, or
      *   `invalidInput` when fewer than two areas are given or one of the features is not an
@@ -1595,6 +1604,9 @@ export interface FeaturesCollection {
     intersection(ids: readonly string[]): Feature | null;
     /**
      * Splits an area along a line and returns the features it made.
+     *
+     * The results have no heights and no measures: they are not computed, and the key `axes` is not
+     * there.
      *
      * @param id - The area to split
      * @param lineId - The line to split along
@@ -1605,6 +1617,9 @@ export interface FeaturesCollection {
     split(id: string, lineId: string): Feature[] | null;
     /**
      * Creates the areas around features.
+     *
+     * The results have no heights and no measures: they are not computed, and the key `axes` is not
+     * there.
      *
      * @param ids - The features to surround
      * @param options - `distanceMeters` is the distance of the outline from the features, and
@@ -3374,7 +3389,8 @@ export interface DocumentResource {
     toJSON(): DrawDocument;
     /**
      * The whole document as GeoJSON, made at once. The values of the library are kept in
-     * `properties` under the prefixed keys. For a large document, see
+     * `properties` under the prefixed keys, the heights and the measures GeoJSON has no place for
+     * among them (see {@link featuresToGeoJSON}). For a large document, see
      * {@link DocumentResource.stringify}.
      */
     toGeoJSON(): FeatureCollection<Geometry | null>;
@@ -3528,6 +3544,14 @@ export interface LoadResult extends EditCounts {
     replaced: boolean;
     /** The GeoJSON features that were left out */
     skipped?: SkippedFeature[];
+    /**
+     * The number of features of the input written without something of their positions that cannot
+     * be held: a value past the fourth, or one that is neither a finite number nor `null`; the other
+     * height or measure of the last position of a ring; the names and the values of
+     * `maplibre-gl-draw:coordinatesWithAxes`, when the geometry is no longer the one they were
+     * written with. 0 for an image
+     */
+    valuesLeftOutCount: number;
     /** The ID of the layer created from `LoadOptions.layer` */
     layerId?: string;
     /** The ID of the group created from `LoadOptions.group`, when something was read */
@@ -3578,6 +3602,11 @@ export interface ParsedDocument {
         reason: DrawErrorCode;
         detail?: string;
     }>;
+    /**
+     * The number of features of the input read without something of their positions that cannot be
+     * held, as `LoadResult.valuesLeftOutCount` counts them
+     */
+    valuesLeftOutCount: number;
     /**
      * The new ID of each thing that had an ID in the input, by the ID of the input, one map per
      * kind (an ID of the input may name a feature and a file at once). A feature, group, file or
@@ -3657,6 +3686,12 @@ export declare function parseNative(input: DrawDocument, options?: ParseOptions)
  * a PNG / JPEG / WebP / GIF data URL of its declared type or cannot be decoded, and one whose
  * image the browser cannot encode when it scales it down, with `unsupportedFormat`.
  *
+ * The values of a position past the longitude and the latitude are read as a height and a measure
+ * nobody knows the meaning of (`axes` of the name `unknown`), as GeoJSON does not say what they
+ * are, unless the feature has `maplibre-gl-draw:coordinatesWithAxes` and its geometry is still the
+ * one written with it: the values and the names of the axes are then those of that key.
+ * `valuesLeftOutCount` counts the features something was left out of.
+ *
  * @param input - A FeatureCollection, a Feature or a geometry
  * @param options - The generator of the IDs, the layer and the reading of Multi geometries
  * @returns What was read
@@ -3704,6 +3739,8 @@ export interface ToGeoJSONOptions {
  * @param feature - The feature
  * @param options - Where the file of an image is read from
  * @returns The Feature, or `null` when its geometry is a GeometryCollection
+ * @throws `DrawError` with the code `invalidInput` when its positions do not have the number of
+ *   values its `axes` say: more than two and no axes, for example
  */
 export declare function featureToGeoJSON(feature: DocumentFeature, options?: ToGeoJSONOptions): GeoJSONFeature<Geometry | null> | null;
 
@@ -3715,7 +3752,14 @@ export declare function featureToGeoJSON(feature: DocumentFeature, options?: ToG
  * the hidden features at the end). The rules of the output are those of `document.toGeoJSON`:
  * positions rounded to 7 decimal places, rings by the right-hand rule, longitudes brought into
  * -180 to 180, the values of the feature added to `properties` under the prefixed keys, and a
- * `bbox` unless no position was written. A feature without a geometry (the geometry `null` of a
+ * `bbox` unless no position was written, with the lowest and the highest height when one was
+ * written.
+ *
+ * RFC 7946 has a place for one height alone, above the ellipsoid of WGS 84: a height is the third
+ * value of its position when `axes.z` is `OGC:CRS84h`, and is not in the geometry otherwise,
+ * nor is a measure. Every value of a feature with axes, and the names of the axes, are in
+ * `maplibre-gl-draw:coordinatesWithAxes` of its `properties`, which this library reads back and
+ * other programs do not. A feature without a geometry (the geometry `null` of a
  * {@link DocumentFeature}, or the Point of no position of a {@link Feature}) is written with the
  * geometry `null`, its type in `maplibre-gl-draw:featureType`. A feature whose geometry is a
  * GeometryCollection is left out. The features given are not changed.
@@ -3723,6 +3767,8 @@ export declare function featureToGeoJSON(feature: DocumentFeature, options?: ToG
  * @param features - The features, in the order to write them
  * @param options - Where the files of the images are read from
  * @returns The FeatureCollection
+ * @throws `DrawError` with the code `invalidInput` when the positions of a feature do not have the
+ *   number of values its `axes` say: more than two and no axes, for example
  */
 export declare function featuresToGeoJSON(features: readonly DocumentFeature[], options?: ToGeoJSONOptions): GeoJSONFeatureCollection<Geometry | null>;
 

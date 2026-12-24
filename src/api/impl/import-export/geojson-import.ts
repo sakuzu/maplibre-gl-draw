@@ -27,6 +27,13 @@ import { DrawError, type DrawErrorCode } from '../../errors.js';
 import { atOnce, type CheckSlices, describeValuesProblem } from './check-slices.js';
 import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
+import {
+  axesToCheck,
+  COORDINATES_WITH_AXES_KEY,
+  nameAxes,
+  type ReadCoordinates,
+  readGeoJSONCoordinates,
+} from './file-axes.js';
 import { COORDINATE_DEPTH, describeCoordinateProblem } from './geometry-validation.js';
 import { foldLegacyImageStyle } from './legacy-image-style.js';
 import { setOwnProperty } from './own-property.js';
@@ -213,7 +220,7 @@ function collectGeometryCollectionParts(
         collectGeometryCollectionParts(sub, buckets);
         break;
       default:
-        // Unreachable: normalizeGeometry rejects every other type before conversion
+        // Unreachable: readGeometry rejects every other type before conversion
         break;
     }
   }
@@ -339,28 +346,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * Truncates every GeoJSON position to the two elements [longitude, latitude]
- *
- * GeoJSON allows a third element and beyond (elevation and so on), but the Coordinate
- * of core has two elements. Letting a three-element position through misaligns the
- * coordinate packing of the rendering so that nothing can be drawn, so it is normalized
- * at the import boundary. A value that is not an array is returned as it is (the
- * validation that follows rejects it).
- */
-function truncatePositions(value: unknown): unknown {
-  if (!Array.isArray(value)) return value;
-  if (typeof value[0] === 'number') return value.length > 2 ? value.slice(0, 2) : value;
-  return value.map(truncatePositions);
+/** A geometry of the input, checked, with what is known of the axes of its positions */
+interface ReadGeometry extends Pick<ReadCoordinates, 'axes' | 'leftOut'> {
+  readonly geometry: GeoJSON.Geometry;
 }
 
 /**
- * Returns a copy of the geometry with every position truncated to two elements, or the
- * reason it cannot be imported
+ * Reads a geometry with the heights and the measures of its positions (`readGeoJSONCoordinates`),
+ * or gives the reason it cannot be imported
  *
  * Every geometry of a GeometryCollection must be valid for the GeometryCollection to be imported.
+ * The library writes no GeometryCollection, so that the whole positions of one are not read.
+ *
+ * @param whole - The whole positions the feature has besides its geometry (undefined for none)
  */
-function normalizeGeometry(geometry: unknown): GeoJSON.Geometry | string {
+function readGeometry(geometry: unknown, whole: unknown): ReadGeometry | string {
   if (geometry === null || geometry === undefined) return 'the geometry is missing';
   if (!isRecord(geometry)) return 'the geometry is not an object';
   const { type } = geometry;
@@ -369,22 +369,25 @@ function normalizeGeometry(geometry: unknown): GeoJSON.Geometry | string {
       return 'the GeometryCollection has no geometries array';
     }
     const geometries: GeoJSON.Geometry[] = [];
+    let axes: ReadGeometry['axes'];
+    let leftOut = whole !== undefined;
     for (const sub of geometry.geometries) {
-      const normalized = normalizeGeometry(sub);
-      if (typeof normalized === 'string') {
-        return `a geometry of the GeometryCollection: ${normalized}`;
-      }
-      geometries.push(normalized);
+      const read = readGeometry(sub, undefined);
+      if (typeof read === 'string') return `a geometry of the GeometryCollection: ${read}`;
+      geometries.push(read.geometry);
+      axes ??= read.axes;
+      leftOut ||= read.leftOut;
     }
-    return { type, geometries };
+    return { geometry: { type, geometries }, axes, leftOut };
   }
   if (typeof type !== 'string' || !SUPPORTED_GEOMETRY_TYPES.has(type)) {
     return `unsupported geometry type "${String(type)}"`;
   }
-  const coordinates = truncatePositions(geometry.coordinates);
-  const problem = describeCoordinateProblem(type, coordinates);
+  const read = readGeoJSONCoordinates(type, geometry.coordinates, whole);
+  const { coordinates, axes, leftOut } = read;
+  const problem = describeCoordinateProblem(type, coordinates, axesToCheck(read));
   if (problem) return `the ${type} has ${problem}`;
-  return { type, coordinates } as GeoJSON.Geometry;
+  return { geometry: { type, coordinates } as GeoJSON.Geometry, axes, leftOut };
 }
 
 /**
@@ -450,7 +453,7 @@ export interface GeoJSONConvertOptions {
 /**
  * Converts a GeoJSON Feature into the internal Feature format
  *
- * The geometry is validated and normalized first, and a feature that cannot be imported is
+ * The geometry is read and validated first, and a feature that cannot be imported is
  * returned as a reason instead of throwing. A Multi* geometry is kept as a Multi feature by
  * default (it is expanded into individual features only when `flattenMulti: true`). A
  * GeometryCollection is folded by type into at most three features. visible/locked/groupId
@@ -472,8 +475,13 @@ export function convertGeoJSONToFeature(
   const properties = (rawProperties ?? null) as GeoJSON.GeoJsonProperties;
   if (!('geometry' in geoFeature)) return { reason: 'the feature has no geometry member' };
   // A geometry null is a feature without one (see the head of the file)
-  const geometry = geoFeature.geometry === null ? null : normalizeGeometry(geoFeature.geometry);
-  if (typeof geometry === 'string') return { reason: geometry };
+  const whole: unknown = properties?.[COORDINATES_WITH_AXES_KEY];
+  const read =
+    geoFeature.geometry === null
+      ? { geometry: null, axes: undefined, leftOut: whole !== undefined }
+      : readGeometry(geoFeature.geometry, whole);
+  if (typeof read === 'string') return { reason: read };
+  const { geometry } = read;
 
   const flattenMulti = options.flattenMulti === true;
 
@@ -669,7 +677,7 @@ export function convertGeoJSONToFeature(
         return convertGeometryCollection(geometry, meta, userProperties, generateId);
 
       default:
-        // Unreachable: normalizeGeometry rejects every other type
+        // Unreachable: readGeometry rejects every other type
         return null;
     }
   };
@@ -677,7 +685,10 @@ export function convertGeoJSONToFeature(
   const results = convert();
   // Only a GeometryCollection without any member produces nothing
   if (!results) return { reason: 'the geometry has no parts' };
+  // Each feature has the axes its own positions have values of
+  for (const result of results) result.feature = nameAxes(result.feature, read.axes);
   const [first] = results;
+  if (read.leftOut) first.leavesValuesOut = true;
   if (sourceId !== undefined) first.sourceId = sourceId;
   if (sourceFileId !== undefined && first.fileData) first.sourceFileId = sourceFileId;
   return { results };
@@ -849,6 +860,7 @@ export async function prepareGeoJSON(
     changedCount: 0,
     featureIds: [],
     skipped: converted.skipped.map(({ index, detail }) => ({ index, reason: detail })),
+    valuesLeftOutCount: 0,
   };
   // A value the Store does not hold refuses the whole load, as the Store would refuse a part
   await slices.each(results, ({ feature }) => {
@@ -937,6 +949,7 @@ export async function prepareGeoJSON(
     featureCount: results.length,
     writeFeatures(document, writes, from, count) {
       const batch: Feature[] = [];
+      let leavingOut = 0;
       const groupThere = new Map<string, string | undefined>();
       const layerOf = (id: string): string | undefined => {
         if (!groupThere.has(id)) groupThere.set(id, document.getGroup(id)?.layerId);
@@ -944,7 +957,7 @@ export async function prepareGeoJSON(
       };
       const layerThere = new Map<string, boolean>();
       for (let i = from; i < from + count; i++) {
-        const { feature, index } = results[i];
+        const { feature, index, leavesValuesOut } = results[i];
         const layerId = target ?? (destinations.get(feature.layerId) as string);
         let there = layerThere.get(layerId);
         if (there === undefined) {
@@ -980,8 +993,9 @@ export async function prepareGeoJSON(
           if (autoName !== undefined) feature.properties.name = autoName;
         }
         batch.push(feature as Feature);
+        if (leavesValuesOut) leavingOut++;
       }
-      writeBatch(document, writes, batch);
+      writeBatch(document, writes, batch, leavingOut);
       return count;
     },
     indexOf: (i) => results[i].index,
@@ -989,14 +1003,19 @@ export async function prepareGeoJSON(
     end() {},
   };
 
-  /** Writes the features of a batch, in their order, and adds them to the tally */
+  /**
+   * Writes the features of a batch, in their order, and adds them to the tally, `leavingOut` of
+   * them first of a feature of the input that lost a value
+   */
   function writeBatch(
     document: InstanceDocument,
     writes: { note(applied: boolean): boolean },
     batch: Feature[],
+    leavingOut: number,
   ): void {
     if (batch.length === 0 || !writes.note(document.createFeatures(batch))) return;
     for (const feature of batch) tally.featureIds.push(feature.id);
     tally.changedCount += batch.length;
+    tally.valuesLeftOutCount += leavingOut;
   }
 }

@@ -126,7 +126,9 @@ export function parseGeoJSONInput(input: unknown, options?: unknown): Promise<Pa
     const features: DocumentFeature[] = [];
     const files: FileData[] = [];
     const idMap = createIdMap();
-    for (const { feature, fileData, sourceId, sourceFileId } of kept) {
+    let valuesLeftOutCount = 0;
+    for (const { feature, fileData, sourceId, sourceFileId, leavesValuesOut } of kept) {
+      if (leavesValuesOut) valuesLeftOutCount++;
       // The layer a feature names in the input is not one of the target document
       feature.layerId = target;
       if (feature.groupId !== undefined) {
@@ -154,6 +156,7 @@ export function parseGeoJSONInput(input: unknown, options?: unknown): Promise<Pa
       files,
       layers: [],
       skipped: byIndex(skipped),
+      valuesLeftOutCount,
       idMap,
     };
   });
@@ -179,6 +182,7 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
 
     // A feature whose image file cannot be imported is left out, and takes no new ID
     const kept: DocumentFeature[] = [];
+    let valuesLeftOutCount = 0;
     validated.features.forEach((feature, index) => {
       const fileId = readDrawProperty(feature.properties, 'imageFileId');
       const problem = fileId === undefined ? undefined : validated.fileProblems.get(fileId);
@@ -191,6 +195,7 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
         return;
       }
       kept.push(feature);
+      if (validated.leavesValuesOut.has(index)) valuesLeftOutCount++;
     });
     // The files the features kept name, in the order they are first named
     const fileById = new Map(validated.files.map((file) => [file.id, file]));
@@ -249,7 +254,7 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
     for (const [from, to] of renamed.layers) recordId(idMap.layers, from, to);
     const parsedFiles = [...parts.files];
 
-    return { features, groups, files: parsedFiles, layers, skipped, idMap };
+    return { features, groups, files: parsedFiles, layers, skipped, valuesLeftOutCount, idMap };
   });
 }
 
