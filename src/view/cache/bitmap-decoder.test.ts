@@ -175,6 +175,58 @@ describe('BitmapDecoder', () => {
     expect(decodeHere).not.toHaveBeenCalled();
   });
 
+  it('decodes here the images of a Worker that failed when no other one starts', async () => {
+    const start = () => {
+      const decoder = new BitmapDecoder();
+      const all = Promise.all([1, 2, 3].map(() => decoder.decode(IMAGE, OPTIONS)));
+      workers[0].tell('ready');
+      return all;
+    };
+    const all = start();
+    for (let i = 0; i < 4; i++) workers[i].crash('no memory');
+    expect(await all).toEqual([HERE, HERE, HERE]);
+    expect(workers).toHaveLength(4);
+    workers.length = 0;
+    const refused = start();
+    const [first] = workers;
+    vi.stubGlobal(
+      'Worker',
+      class {
+        constructor() {
+          throw new Error('no memory');
+        }
+      },
+    );
+    first.crash('no memory');
+    expect(await refused).toEqual([HERE, HERE, HERE]);
+  });
+
+  it('tries the last image of a Worker again when it was given others before', async () => {
+    const decoder = new BitmapDecoder();
+    const first = decoder.decode(IMAGE, OPTIONS);
+    const last = decoder.decode(IMAGE, OPTIONS);
+    workers[0].tell('ready');
+    workers[0].tell({ id: workers[0].asked[0].id, bitmap: HERE });
+    workers[0].crash('out of memory');
+    workers[1].tell('ready');
+    workers[1].tell({ id: workers[1].asked[0].id, bitmap: HERE });
+    expect(await Promise.all([first, last])).toEqual([HERE, HERE]);
+  });
+
+  it('uses Workers when one starts after another did not', async () => {
+    const photo = { size: 32_000_000 } as Blob;
+    const decoder = new BitmapDecoder();
+    const all = [decoder.decode(photo, OPTIONS), decoder.decode(photo, OPTIONS)];
+    workers[1].crash('no memory');
+    workers[0].tell('ready');
+    workers[0].tell({ id: workers[0].asked[0].id, bitmap: HERE });
+    await Promise.all(all);
+    const next = decoder.decode(photo, OPTIONS);
+    expect(workers).toHaveLength(3);
+    workers[2].tell({ id: workers[2].asked[0].id, bitmap: HERE });
+    await next;
+  });
+
   it('fails for the images to be decoded one at a time when it is stopped', async () => {
     const decoder = new BitmapDecoder();
     const settled = Promise.allSettled([1, 2, 3].map(() => decoder.decode(IMAGE, OPTIONS)));

@@ -58,7 +58,9 @@ interface Running {
   /** The URL of its script, until it runs */
   readonly url: string;
   readonly jobs: Map<number, Job>;
-  /** The bytes of the images given to it so far */
+  /** The number of images given to it so far */
+  given: number;
+  /** The bytes of them */
   bytes: number;
   /** Whether its script runs: a failure before it means that no Worker can be used here */
   isReady: boolean;
@@ -107,6 +109,7 @@ export class BitmapDecoder {
 
   private give(running: Running, job: Job): void {
     const id = ++this.lastId;
+    running.given += 1;
     running.jobs.set(id, job);
     running.worker.postMessage({ id, blob: job.blob, options: job.options });
   }
@@ -116,11 +119,12 @@ export class BitmapDecoder {
     try {
       url = URL.createObjectURL(new Blob([SCRIPT], { type: 'text/javascript' }));
       const worker = new Worker(url);
-      const running: Running = { worker, url, jobs: new Map(), bytes: 0, isReady: false };
+      const running: Running = { worker, url, jobs: new Map(), given: 0, bytes: 0, isReady: false };
       worker.onmessage = ({ data }: MessageEvent<Answer>) => {
         if (data === 'ready') {
           running.isReady = true;
           this.hasRun = true;
+          this.isRefused = false;
           URL.revokeObjectURL(url);
         } else this.answer(running, data);
       };
@@ -161,15 +165,13 @@ export class BitmapDecoder {
   private fail(running: Running, message: string): void {
     if (!this.workers.has(running)) return;
     const jobs = takeAll(running.jobs);
-    if (running === this.alone || (running.isReady && jobs.length === 1)) {
+    if (!running.isReady) {
+      this.isRefused = !this.hasRun;
+      for (const job of jobs) decodeHere(job);
+    } else if (running.given === 1) {
       const error = new Error(`The Worker that decodes the image failed: ${message}`);
       for (const { reject } of jobs) reject(error);
-    } else if (running.isReady) {
-      this.suspects.push(...jobs);
-    } else {
-      this.isRefused = !this.hasRun;
-      for (const { blob, options, resolve } of jobs) resolve(createImageBitmap(blob, options));
-    }
+    } else this.suspects.push(...jobs);
     this.end(running);
     this.decodeSuspect();
   }
@@ -181,7 +183,7 @@ export class BitmapDecoder {
       if (!job) return;
       this.alone = this.start();
       if (this.alone) this.give(this.alone, job);
-      else job.reject(new Error('No Worker could be made to decode the image'));
+      else decodeHere(job);
     }
   }
 
@@ -200,6 +202,11 @@ export class BitmapDecoder {
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     this.idleTimer = null;
   }
+}
+
+/** Decodes an image on the thread that asks */
+function decodeHere({ blob, options, resolve }: Job): void {
+  resolve(createImageBitmap(blob, options));
 }
 
 /** Takes the images out: an answer that still arrives is of none of them, and is let go of */
