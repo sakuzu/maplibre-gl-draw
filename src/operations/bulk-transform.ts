@@ -22,8 +22,8 @@
  *   positions, and it has none, so its fields of rotation, direction and size stay as they are.
  *
  * The rows are read per layer because the Store reads the rows of one layer at a time: the
- * features of one call of the computation are those of one layer, and its input gives the axes of
- * each. The types of the rows are read with their positions, and the fields their types declare in
+ * features of one call of the computation are those of one layer, and a height or a measure one of
+ * them does not have is NaN in its input. The types of the rows are read with their positions, and the fields their types declare in
  * a second read when there are any.
  */
 

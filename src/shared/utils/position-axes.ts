@@ -199,6 +199,7 @@ export function valuesOfCoordinates(coordinates: unknown): number {
 
 /** Whether a position of nested coordinates has a height that is there */
 function holdsHeight(positions: Positions): boolean {
+  if (!Array.isArray(positions)) return false;
   if (Array.isArray(positions[0])) return (positions as readonly Positions[]).some(holdsHeight);
   return Number.isFinite(positions[HEIGHT_AT]);
 }

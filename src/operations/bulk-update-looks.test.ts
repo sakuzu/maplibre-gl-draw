@@ -34,6 +34,7 @@ import type { DocumentChange } from '../api/events.js';
 import type { EditCounts } from '../api/features.js';
 import { createDrawOnEngine } from '../api/impl/create-draw.js';
 import { createEngine } from '../api/impl/engine.js';
+import { geometryColumnOf } from '../api/impl/feature-rows.js';
 import { toEngineOptions } from '../api/impl/options.js';
 import type { FeatureInput, FeaturePatch, FeatureStyleSample, PositionAxes } from '../api/model.js';
 import { createStore } from '../store/built-in/create-store.js';
@@ -520,6 +521,28 @@ describe('the geometry of the patch of updateAll', () => {
       expect(codeOf(error)).toBe('invalidInput');
     }
     expect(draw.features.list()).toEqual(before);
+  });
+
+  it.each([
+    ['given whole', false],
+    ['given by the function of the looks', true],
+  ])('%s is not written to a feature another user gave other axes meanwhile', async (_, ofLook) => {
+    const both = { z: 'h', m: 'k' };
+    const ids = [pointOf('a', 0, both, [10, 0.5]), pointOf('b', 1, both, [10, 0.5])];
+    const patch = { geometry: at([20, 1]) };
+    const edit = draw.features.updateAll(ids, ofLook ? () => patch : patch);
+    // As many values, and no height
+    const measured = { geometry: at([Number.NaN, 7]), axes: { m: 'k' } };
+    const row = store.tables.findRow('b')?.ref as number;
+    const read = geometryColumnOf([measured]);
+    store.transact(
+      () => store.writeRows({ rows: Int32Array.of(row), fields: new Map(), geometry: read }),
+      'remote',
+    );
+    // A function that gives a patch which does not fit a feature stops the edit there
+    if (ofLook) expect(codeOf(await rejected(edit))).toBe('invalidInput');
+    else expect(await finish(edit)).toMatchObject({ changedCount: 1 });
+    expect(draw.features.get('b')).toMatchObject(measured);
   });
 
   it('given with its axes fits features of any axes, and changes a feature of other names alone', async () => {

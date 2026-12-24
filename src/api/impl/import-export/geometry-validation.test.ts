@@ -82,7 +82,9 @@ describe('describeCoordinateProblem', () => {
       'positions of 4 values where its axes take 3',
     );
     // A height of a feature of a measure alone, an infinite one, and positions that differ
-    expect(describe({ m: 'k' }, [1, 2], [none, 2])).toBe('malformed coordinates');
+    expect(describe({ m: 'k' }, [1, 2], [none, 2])).toBe(
+      'positions with a height where its axes name none (z)',
+    );
     expect(describe({ z: 'h' }, [Number.POSITIVE_INFINITY], [1])).toBe('malformed coordinates');
     expect(describe({ z: 'h' }, [1], [1, 2])).toBe('malformed coordinates');
   });

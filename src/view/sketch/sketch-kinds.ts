@@ -44,7 +44,7 @@ import {
 import { builtInGeometryKind } from '../../shared/utils/coordinates.js';
 import { patchUpdates } from '../../shared/utils/feature-patch.js';
 import { idSetOfIds } from '../../shared/utils/id-set-view.js';
-import { axesField, valuesOfAxes, valuesOfCoordinates } from '../../shared/utils/position-axes.js';
+import { axesField, coordinatesFitAxes } from '../../shared/utils/position-axes.js';
 import {
   placeVertices,
   type VertexPlace,
@@ -61,7 +61,7 @@ import {
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
-import type { Feature, MadeFeature, TransformOperation } from '../../store/types.js';
+import type { Feature, MadeFeature, PositionAxes, TransformOperation } from '../../store/types.js';
 import type { DrawnEdit, Sketch, SketchEdit, SketchTarget } from './sketches.js';
 
 /**
@@ -249,23 +249,31 @@ function placedFeature(
 
 /**
  * Whether the geometry of a patch fits a feature as it is now: of the kind of geometry of its type
- * (any for a custom type), its positions of as many values as its axes take, unless the patch gives
- * its axes. A patch of a feature that was not there when its sketch was added was checked without
+ * (any for a custom type), its positions of the values its axes take, unless the patch gives its
+ * axes. A patch of a feature that was not there when its sketch was added was checked without
  * them, so its geometry is drawn only once it fits the feature that came
  *
- * @param values - The number of values of the positions of the feature
+ * @param axes - The axes of the feature
  */
-function patchGeometryFits(type: string, values: number, patch: FeaturePatch): boolean {
+function patchGeometryFits(
+  type: string,
+  axes: PositionAxes | undefined,
+  patch: FeaturePatch,
+): boolean {
   const geometry = patch.geometry as { type?: unknown; coordinates?: unknown } | undefined;
   if (!geometry) return true;
   const kind = builtInGeometryKind(type);
   if (kind !== undefined && geometry.type !== kind) return false;
-  return patch.axes !== undefined || valuesOfCoordinates(geometry.coordinates) === values;
+  return patch.axes !== undefined || coordinatesFitAxes(geometry.coordinates, axes);
 }
 
 /** A patch without its geometry when its geometry does not fit the feature (`patchGeometryFits`) */
-function fittingPatch(type: string, values: number, patch: FeaturePatch): FeaturePatch {
-  if (patchGeometryFits(type, values, patch)) return patch;
+function fittingPatch(
+  type: string,
+  axes: PositionAxes | undefined,
+  patch: FeaturePatch,
+): FeaturePatch {
+  if (patchGeometryFits(type, axes, patch)) return patch;
   const { geometry: _geometry, axes: _axes, ...rest } = patch;
   return rest;
 }
@@ -275,7 +283,7 @@ function fittingPatch(type: string, values: number, patch: FeaturePatch): Featur
  * (`shared/utils/feature-patch.ts`), the geometry of the patch left out when it does not fit it
  */
 function patchedFeature(feature: Feature, given: FeaturePatch, counts?: WorkCounts): Feature {
-  const patch = fittingPatch(feature.type, valuesOfAxes(feature.axes), given);
+  const patch = fittingPatch(feature.type, feature.axes, given);
   const updates = patchUpdates(feature, patch);
   // The feature, its values, and the records merged
   countWork(counts, 'objectsCreated', 4);
@@ -592,9 +600,9 @@ const UPDATE = Object.freeze<SketchKind<UpdateEdit, FeaturePatch>>({
   geometry({ reader, group, row }, geometry, patch, tools) {
     const patched = patch.geometry;
     if (!patched) return geometry;
-    // The values the row has, not those its page is read with (the rows beside it may have more)
-    const values = valuesOfAxes(reader.axesOf(group, row));
-    if (!patchGeometryFits(reader.typeOf(group, row), values, patch)) return geometry;
+    // The axes of the row, not those its page is read with (the rows beside it may have more)
+    const axes = reader.axesOf(group, row);
+    if (!patchGeometryFits(reader.typeOf(group, row), axes, patch)) return geometry;
     return patchedRowGeometry(geometry, patched, tools.counts);
   },
   // A key the patch gives, with the value it gives

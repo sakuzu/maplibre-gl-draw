@@ -14,6 +14,7 @@
 import { builtInGeometryKind } from '../../../shared/utils/coordinates.js';
 import { deepFreeze } from '../../../shared/utils/deep-freeze.js';
 import {
+  coordinatesFitAxes,
   HEIGHT_AT,
   hasValueAt,
   UNKNOWN_AXIS,
@@ -73,13 +74,18 @@ function coordinateDepth(value: unknown, axes: PositionAxes | undefined): number
 }
 
 /**
- * Why the first position has another number of values than the axes say, or null when it has that
- * number, or is no position
+ * Why the first position has another number of values than the axes say, or a position a height
+ * they do not name, or null when it is not so, or the first is no position
  */
 function valuesProblem(coordinates: unknown, axes: PositionAxes | undefined): string | null {
   const values = valuesOfCoordinates(coordinates);
   const expected = valuesOfAxes(axes);
-  if (values === expected || values < 2 || values > 4) return null;
+  if (values < 2 || values > 4) return null;
+  if (values === expected) {
+    return coordinatesFitAxes(coordinates, axes)
+      ? null
+      : 'positions with a height where its axes name none (z)';
+  }
   if (axes === undefined) {
     const given =
       values === 3 ? `{ z: '${UNKNOWN_AXIS}' }` : `{ z: '${UNKNOWN_AXIS}', m: '${UNKNOWN_AXIS}' }`;
