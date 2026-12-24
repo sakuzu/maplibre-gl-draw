@@ -3,12 +3,13 @@
 
 /**
  * Whether two values read from JSON are the same, key by key: the one comparison of the values of
- * the fields and the patches of the features
+ * the fields and the patches of the features. Two numbers that are not there (NaN: a height or a
+ * measure of a position) are the same
  *
  * @internal
  */
 export function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
+  if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) {

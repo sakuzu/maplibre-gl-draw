@@ -386,6 +386,8 @@ function geometryProblem(geometry: GeometryColumn, row: number): string | null {
       return `the positions have ${n} values, the axes of the row ${valuesOfAxes(axes)}`;
     }
   }
+  // The values of a position any finite number is one of: those before a height nobody named
+  const free = axes?.z === undefined ? HEIGHT_AT : valuesOfAxes(axes);
   const single = type === POINT || type === LINE_STRING || type === MULTI_POINT;
   const oneRing = single || type === MULTI_LINE_STRING;
   for (let part = firstPart; part < firstPart + parts; part++) {
@@ -401,7 +403,7 @@ function geometryProblem(geometry: GeometryColumn, row: number): string | null {
       for (let at = from * n; at < to * n; at += n) {
         for (let k = 0; k < n; k++) {
           const value = coordinates[at + k];
-          if (k < HEIGHT_AT && Number.isFinite(value)) continue;
+          if (k < free && Number.isFinite(value)) continue;
           const problem = positionValueProblem(value, k, axes);
           if (problem !== null) return problem;
         }

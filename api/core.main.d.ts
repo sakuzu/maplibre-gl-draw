@@ -1300,9 +1300,9 @@ export interface FeaturesCollection {
      * Writes the same patch to all the features of the target, as `update` writes it to one: a
      * bulk edit, in parts (see {@link FeaturesCollection}). A feature for which the patch changes
      * nothing is not counted as changed. As with `update`, a patch of `locked` and `visible`
-     * alone is written to the locked features too. A `geometry` in the patch has as many values
-     * per position as the positions of every layer the target has features in; otherwise the
-     * edit is refused (`invalidInput`) before it writes.
+     * alone is written to the locked features too. A `geometry` in the patch without `axes` has
+     * the values the axes of every feature of the target name; otherwise the edit is refused
+     * (`invalidInput`) before it writes.
      *
      * A function in place of the patch gives the features patches that depend on how they look
      * (a width given in pixels of the screen is another stored width for each zoom of creation).
@@ -1509,10 +1509,10 @@ export interface FeaturesCollection {
      * again) is passed over, and the rest is written back. A feature or a group deleted in it stays
      * deleted, and is counted nowhere (a locked feature is counted as locked first, unless
      * `ignoreLocks` is given). A feature or a group that would go back into it from another layer
-     * stays where it is, and takes back its other values (not a geometry whose positions have
-     * another number of values than those of the layer it is in). When several values moved a
-     * feature, the first of them says where it goes back. The values passed over are used up with
-     * the rest: creating the layer again later does not bring them back.
+     * stays where it is, and takes back its other values, its geometry and its axes among them.
+     * When several values moved a feature, the first of them says where it goes back. The values
+     * passed over are used up with the rest: creating the layer again later does not bring them
+     * back.
      *
      * It is an edit of the document like any other: read-only refuses it, and a lock of a
      * feature, its group or its layer leaves the feature as it is unless `ignoreLocks` is given,

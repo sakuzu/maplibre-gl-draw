@@ -20,9 +20,9 @@
  *   of that layer).
  * - A layer that is gone is made again by nobody here. A row deleted in it stays deleted, as does a
  *   group; a row in another layer now stays at its place there when the layer it would go back
- *   into is gone, and takes back its other values (a whole geometry when it has as many values per
- *   position as those of the layer it is in). A position in a group is written back while the
- *   row is in that group or goes back into it, wherever the group is now.
+ *   into is gone, and takes back its other values, its geometry and its axes among them. A
+ *   position in a group is written back while the row is in that group or goes back into it,
+ *   wherever the group is now.
  * - The groups are written back the first time the edit writes (or at its end when it has no
  *   row), for every value from the last to the first: the groups deleted come back where they
  *   were, those moved go back, and those whose values changed take them back. The groups the

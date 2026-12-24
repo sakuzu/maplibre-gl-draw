@@ -244,9 +244,13 @@ function selectionOf(
  * The axes of the rows of a column as the tables take them, those of the same names one object
  * (undefined for new rows that have none, which are not written any). A row without a geometry has
  * none, whatever the column gives it
+ *
+ * @param written - The rows the geometries are written to, non-zero each (every row when omitted):
+ *   the axes of the others are not read
  */
 function axesValuesOf(
   geometry: GeometryColumn,
+  written: Uint8Array | undefined,
   created: boolean,
   counts: WorkCounts,
 ): readonly unknown[] | undefined {
@@ -257,7 +261,7 @@ function axesValuesOf(
   if (!axes) return out;
   const shared = createSharedAxes();
   for (let i = 0; i < out.length; i++) {
-    if (types[i] !== NO_GEOMETRY_TYPE) out[i] = shared(axes[i]);
+    if (types[i] !== NO_GEOMETRY_TYPE && written?.[i] !== 0) out[i] = shared(axes[i]);
   }
   return out;
 }
@@ -297,7 +301,7 @@ export function tablesValuesOf(
   const shapes = geometry && shapeValuesOf(geometry, counts, marks?.get('geometry'));
   // The axes are written with the geometry, to every row written one: a row whose geometry has
   // none has those it had taken off
-  const axes = geometry && axesValuesOf(geometry, created, counts);
+  const axes = geometry && axesValuesOf(geometry, marks?.get('geometry'), created, counts);
   // The values and, with the shapes, their map
   countWork(counts, 'objectsCreated', shapes ? 2 : 1);
   return {

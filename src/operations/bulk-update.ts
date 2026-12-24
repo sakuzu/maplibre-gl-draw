@@ -25,10 +25,10 @@ import type { Geometry } from 'geojson';
 import type { FeatureStyleSample } from '../api/model.js';
 import { drawPropertyKey } from '../shared/properties.js';
 import {
+  coordinatesFitAxes,
   geometryWithNaN,
   isSameAxes,
-  valuesOfAxes,
-  valuesOfCoordinates,
+  kindOfAxes,
 } from '../shared/utils/position-axes.js';
 import type { FeatureRowField } from '../store/built-in/types.js';
 import type { InstanceDocument } from '../store/document-access.js';
@@ -99,8 +99,8 @@ interface KindWrite {
    */
   readonly writesLocked: boolean;
   /**
-   * The numbers of values per position of the features its geometry was checked for (a patch of a
-   * look with a geometry)
+   * The kinds of the axes of the features its geometry was checked for (`kindOfAxes`; a patch of
+   * a look with a geometry)
    */
   readonly checkedFor?: Set<number>;
 }
@@ -194,8 +194,13 @@ export function createUpdateAllWork(
   patchMade: () => void = () => {},
 ): BulkBatchWork {
   const ofLook = 'ask' in given ? (given as PatchOfLook) : null;
-  /** The number of values per position of the geometry of the same patch (0 for none) */
-  const valuesOfPatch = ofLook ? 0 : valuesOfCoordinates(coordinatesOfPatch(given as SamePatch));
+  /** Whether the geometry of the same patch fits the axes of each kind (looked at once a kind) */
+  const fitting: Array<boolean | undefined> = [];
+  const patchFits = (axes: PositionAxes | undefined): boolean => {
+    const kind = kindOfAxes(axes);
+    fitting[kind] ??= coordinatesFitAxes(coordinatesOfPatch(given as SamePatch), axes);
+    return fitting[kind] as boolean;
+  };
   /** The error the function of the looks met, after which nothing more is written */
   let failure: { readonly error: unknown } | undefined;
   /**
@@ -282,7 +287,7 @@ export function createUpdateAllWork(
     const { patch, checkedFor } = kind;
     if (!checkedFor || patch?.geometry === undefined) return true;
     if (patch.axes !== undefined) return checkedFor.size > 0;
-    return checkedFor.has(valuesOfAxes(layer.getFeature(id)?.axes));
+    return checkedFor.has(kindOfAxes(layer.getFeature(id)?.axes));
   };
 
   /**
@@ -303,7 +308,7 @@ export function createUpdateAllWork(
       if (kind.patch !== null && !isChecked(kind, id)) {
         const axes = layer.getFeature(id)?.axes;
         look.checkGeometry(type, axes, kind.patch);
-        kind.checkedFor?.add(valuesOfAxes(axes));
+        kind.checkedFor?.add(kindOfAxes(axes));
       }
       return true;
     } catch (error) {
@@ -404,10 +409,10 @@ export function createUpdateAllWork(
           }
           if (!changes) continue;
           if (patch.geometry !== undefined && patch.axes === undefined && !ofLook) {
-            // Its axes changed since the edit started, and take another number of values: the
+            // Its axes changed since the edit started, and the geometry does not fit them: the
             // feature is left as it is
             feature ??= layer.getFeature(id);
-            if (valuesOfAxes(feature?.axes) !== valuesOfPatch) continue;
+            if (!patchFits(feature?.axes)) continue;
           }
           let updates = kind.updates;
           if (patch.properties) {

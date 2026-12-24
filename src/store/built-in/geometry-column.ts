@@ -139,6 +139,13 @@ export function geometryColumnOf(
   let ring = 0;
   let position = 0;
   const copy = (points: Float64Array, from: number, to: number): void => {
+    if (stride === valuesPerPosition) {
+      const end = to * stride;
+      let at = position * stride;
+      for (let source = from * stride; source < end; source++) coordinates[at++] = points[source];
+      position += to - from;
+      return;
+    }
     for (let p = from; p < to; p++) {
       const at = position * valuesPerPosition;
       const source = p * stride;

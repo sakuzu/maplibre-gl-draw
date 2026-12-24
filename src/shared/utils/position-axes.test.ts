@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { PositionAxes } from '../types/model.js';
 import {
   axesProblem,
+  coordinatesFitAxes,
   createSharedAxes,
   geometryWithNaN,
   heldAxes,
@@ -44,6 +45,30 @@ describe('axesProblem', () => {
       { z: 'h', t: 'x' },
     ]) {
       expect(axesProblem(axes), JSON.stringify(axes)).toEqual(expect.any(String));
+    }
+  });
+});
+
+describe('coordinatesFitAxes', () => {
+  it('asks for the values the axes take, and for no height where they name none', () => {
+    const line = (past: number[]) => [
+      [0, 0, ...past.map(() => NONE)],
+      [1, 1, ...past],
+    ];
+    const cases: [number[], PositionAxes | undefined, boolean][] = [
+      [[], undefined, true],
+      [[5], undefined, false],
+      [[5], { z: 'h' }, true],
+      [[], { z: 'h' }, false],
+      [[5, 1], { z: 'h', m: 'k' }, true],
+      [[NONE, 1], { m: 'k' }, true],
+      [[5, 1], { m: 'k' }, false],
+      [[5], { m: 'k' }, false],
+    ];
+    for (const [past, axes, fits] of cases) {
+      const told = JSON.stringify([past, axes]);
+      expect(coordinatesFitAxes(line(past), axes), told).toBe(fits);
+      expect(coordinatesFitAxes(line(past)[1], axes), told).toBe(fits);
     }
   });
 });

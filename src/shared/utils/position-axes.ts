@@ -39,6 +39,15 @@ export function hasValueAt(axes: PositionAxes | undefined, place: number): boole
   return place === HEIGHT_AT ? axes?.z !== undefined : axes?.m !== undefined;
 }
 
+/**
+ * Which axes there are, as a number: 0 for none, 1 for a height, 2 for a measure, 3 for both.
+ * What a geometry is checked for depends on it, and not on the number of values alone: a measure
+ * takes four values with a height or without one
+ */
+export function kindOfAxes(axes: PositionAxes | undefined): number {
+  return (axes?.z !== undefined ? 1 : 0) | (axes?.m !== undefined ? 2 : 0);
+}
+
 /** Whether two axes are the same, their names included */
 export function isSameAxes(a: PositionAxes | undefined, b: PositionAxes | undefined): boolean {
   return a === b || (a?.z === b?.z && a?.m === b?.m);
@@ -155,6 +164,19 @@ export function axesField<T>(axes: T | undefined): { readonly axes: T | undefine
 }
 
 /**
+ * An object just made without the field `axes`, given it when there are some: what `axesField`
+ * does, for the features made one after another by the hundred thousand (spreading a field into
+ * each took a twentieth of the time of making the rows)
+ */
+export function withAxes<T extends { readonly axes: PositionAxes | undefined }>(
+  made: Omit<T, 'axes'>,
+  axes: PositionAxes | undefined,
+): T {
+  if (axes !== undefined) (made as { axes?: PositionAxes }).axes = axes;
+  return made as T;
+}
+
+/**
  * The axes a caller gave as a feature holds them: frozen, with no key left undefined (undefined
  * for `null`, and for none)
  */
@@ -173,6 +195,21 @@ export function valuesOfCoordinates(coordinates: unknown): number {
   let at = coordinates;
   while (Array.isArray(at) && Array.isArray(at[0])) at = at[0];
   return Array.isArray(at) ? at.length : 0;
+}
+
+/** Whether a position of nested coordinates has a height that is there */
+function holdsHeight(positions: Positions): boolean {
+  if (Array.isArray(positions[0])) return (positions as readonly Positions[]).some(holdsHeight);
+  return Number.isFinite(positions[HEIGHT_AT]);
+}
+
+/**
+ * Whether checked coordinates can be written to a feature of these axes: they have as many values,
+ * and no height for axes that name none
+ */
+export function coordinatesFitAxes(coordinates: unknown, axes: PositionAxes | undefined): boolean {
+  if (valuesOfCoordinates(coordinates) !== valuesOfAxes(axes)) return false;
+  return axes === undefined || axes.z !== undefined || !holdsHeight(coordinates as Positions);
 }
 
 /** Whether nested positions hold a `null` */

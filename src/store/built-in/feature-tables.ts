@@ -25,7 +25,7 @@
  * @internal
  */
 
-import { KasaneError, type RowField, type TableView } from '@sakuzu/kasane';
+import { KasaneError, type ReadValuesOptions, type RowField, type TableView } from '@sakuzu/kasane';
 import type { FeatureStyle, FeatureType } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
@@ -42,6 +42,12 @@ import type {
   RowValues,
   TableScanOptions,
 } from './types.js';
+
+/**
+ * How the geometries are read: as columns, and the axes as one object for the rows of a page that
+ * have the same ones (nothing is made per row)
+ */
+const GEOMETRY_READ: ReadValuesOptions = Object.freeze({ shapes: 'columns', objects: 'shared' });
 
 /** The fields of a row read as they are named in the tables, by their names here */
 const PLAIN_FIELDS: ReadonlyMap<string, string> = new Map([
@@ -210,7 +216,7 @@ export function readRowValues(
   const found = document.rows.readValues(
     refs,
     ['parent', ...asked, ...(geometry ? ['geometry', 'axes'] : []), 'deleted'],
-    geometry ? { shapes: 'columns' } : undefined,
+    geometry ? GEOMETRY_READ : undefined,
   );
   for (const list of counts) countWork(list, 'rowsTouched', refs.length);
   const deletion = found.deleted ?? new Uint8Array(refs.length);
@@ -366,7 +372,7 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
     const values = rows.readValues(
       Int32Array.of(ref),
       ['parent', ...fields, 'deleted'],
-      geometry ? { shapes: 'columns' } : undefined,
+      geometry ? GEOMETRY_READ : undefined,
     );
     countWork(counts, 'rowsTouched');
     const there = isThere(ref, values.deleted);

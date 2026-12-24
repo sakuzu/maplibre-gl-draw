@@ -21,9 +21,9 @@
  *   and a later bulk edit runs
  * - The function does not write to the document, nor change the selection or the mode: such a
  *   call throws `invalidState`; it reads the document
- * - A geometry in the patch has as many values per position as every layer of the target (three
- *   with heights, three with measures, four); one value fewer or more is refused before anything
- *   is written, and so is a target over two layers of different numbers of values
+ * - A geometry in the patch without axes has the values the axes of every feature of the target
+ *   name; one value fewer or more is refused before anything is written, and so is a target of
+ *   features whose axes take different numbers of values
  */
 
 import type { Geometry } from 'geojson';
@@ -494,6 +494,23 @@ describe('the geometry of the patch of updateAll', () => {
       expect(draw.features.get('b')).toMatchObject({ geometry: at(kind.extra), axes: kind.axes });
     });
   }
+
+  it('of heights and measures is checked for features of measures alone, which take as many values', async () => {
+    const ids = [
+      pointOf('a', 0, { z: 'h', m: 'k' }, [10, 0.5]),
+      pointOf('b', 1, { m: 'k' }, [Number.NaN, 0.5]),
+    ];
+    const before = draw.features.get('b');
+    const error = await rejected(draw.features.updateAll(ids, () => ({ geometry: at([20, 1]) })));
+    // The check of a patch, not the one of the Store
+    expect(codeOf(error)).toBe('invalidInput');
+    expect(String((error as Error).message)).not.toContain('writeRows');
+    expect(draw.features.get('b')).toEqual(before);
+    // One without a height fits both
+    expect(
+      await finish(draw.features.updateAll(ids, () => ({ geometry: at([Number.NaN, 1]) }))),
+    ).toMatchObject({ changedCount: 2 });
+  });
 
   it('is refused for features whose axes take other numbers of values, before anything is written', async () => {
     const ids = [pointOf('a', 0, { z: 'h' }, [10]), pointOf('b', 1, { z: 'h', m: 'k' }, [10, 0.5])];

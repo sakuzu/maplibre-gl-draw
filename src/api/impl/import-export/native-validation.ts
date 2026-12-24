@@ -132,7 +132,9 @@ function validateFeature(
   // store accepts any value through its API, so the library's own export can carry one. A
   // feature without a usable style gets the empty style
   const style = feature.style === undefined ? undefined : sanitizeFeatureStyle(feature.style);
-  return { ...feature, style: style ?? {} } as unknown as DocumentFeature;
+  // The format does not carry axes: a key of that name is not read, as any key it does not know
+  const { axes: _axes, ...known } = feature;
+  return { ...known, style: style ?? {} } as unknown as DocumentFeature;
 }
 
 /**

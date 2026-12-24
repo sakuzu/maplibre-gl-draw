@@ -95,8 +95,8 @@ function requirePlacements(value: unknown): VertexPlacement[] {
 
 /**
  * The edit of a sketch, checked: the operation read as `features.translate`, `rotate` and `scale`
- * read it, the placements, and the patch as `features.update` checks it (its geometry, with the
- * positions of the layer of its feature, when the feature is there)
+ * read it, the placements, and the patch as `features.update` checks it (its geometry, against the
+ * axes of its feature, when the feature is there)
  */
 function requireEdit(store: InstanceDocument, value: unknown): SketchEdit {
   requireRecord(value, 'The edit');

@@ -307,13 +307,9 @@ export async function prepareNative(
  * The data with new IDs for what it brings that cannot keep its ID, the references naming the new
  * ones (`renameNativeIds`), in the slices of the check:
  *
- * - A feature, group, layer or file whose ID `acceptsId` does not take. The ID of the
- *   `default-layer` is not asked: the document's is written again by a replacement, and the
- *   data's stands for it (asked, the data's would be another layer at each load)
- * - A layer whose ID is that of a layer of the document with three values or more to a
- *   position, `acceptsId` taking it or not: created again after the clear with the same ID, it
- *   would take the number of values of the layer cleared. A default-layer of the data is renamed
- *   so too, and still stands for the document's, which the replacement does not keep
+ * a feature, group, layer or file whose ID `acceptsId` does not take. The ID of the
+ * `default-layer` is not asked: the document's is written again by a replacement, and the data's
+ * stands for it (asked, the data's would be another layer at each load)
  *
  * A new ID is one `generateId` makes, not asked; one the data or the document already has is made
  * again, up to `MAX_ID_ATTEMPTS` times.

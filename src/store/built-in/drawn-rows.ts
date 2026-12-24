@@ -58,7 +58,7 @@ import {
   type TableWorkBudget,
 } from '@sakuzu/kasane/render';
 import type { Geometry } from 'geojson';
-import type { FeatureStyle } from '../../shared/types/model.js';
+import type { FeatureStyle, PositionAxes } from '../../shared/types/model.js';
 import { putAddedVertex, type VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
@@ -93,6 +93,8 @@ export {
 
 /** The place of the column of the type in the `value` columns of a page */
 const TYPE_AT = rowColumnLayoutOf(ROW_COLUMNS).wholes.indexOf('type');
+/** The place of the column of the axes in the `value` columns of a page */
+const AXES_AT = rowColumnLayoutOf(ROW_COLUMNS).wholes.indexOf('axes');
 /** The place of the column of the style in the `value` columns of a page */
 const STYLE_AT = rowColumnLayoutOf(ROW_COLUMNS).wholes.indexOf('style');
 /** The place of the column of the geometry in the `shape` columns of a page */
@@ -148,6 +150,11 @@ export interface DrawnRows {
   notDrawn(group: RowGroup, row: number): boolean;
   /** The type of a row */
   typeOf(group: RowGroup, row: number): string;
+  /**
+   * The axes of the positions of a row of the document (undefined for none): the rows of a page are
+   * read with the dimensions of all of them together, which are not those of each
+   */
+  axesOf(group: RowGroup, row: number): PositionAxes | undefined;
   /**
    * The number of the style of a row (the rows of one style share it; -1 for a row of no style,
    * the style `{}`)
@@ -351,6 +358,10 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
     table: (layerId) => pages.rowTable(layerId),
     notDrawn: (group, row) => (group.state[row] & NOT_DRAWN) !== 0,
     typeOf,
+    axesOf(group, row) {
+      const column = group.data.wholes[AXES_AT] as PageValues | null;
+      return column ? (pageValue(column, row) as PositionAxes | undefined) : undefined;
+    },
     // Every page holds the numbers of the styles; the number 0 is no style, the style {} (-1 here)
     styleNumberOf: (group, row) => {
       const number = (group.data.wholes[STYLE_AT] as PageDictionary).indexes[row];
@@ -684,7 +695,8 @@ export function patchedRowGeometry(
   const walk = (nested: NestedPositions, level: number): void => {
     if (level === depth) {
       const position = nested as readonly number[];
-      for (let k = 0; k < stride; k++) values.push(k < position.length ? position[k] : Number.NaN);
+      // A height or a measure that is not there may be given as null
+      for (let k = 0; k < stride; k++) values.push(position[k] ?? Number.NaN);
       return;
     }
     const list = nested as readonly NestedPositions[];

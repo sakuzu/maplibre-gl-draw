@@ -16,6 +16,7 @@ import {
   createSharedAxes,
   isSameAxes,
   valuesOfAxes,
+  withAxes,
 } from '../../shared/utils/position-axes.js';
 import { sameValue } from '../../shared/utils/same-value.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
@@ -380,18 +381,20 @@ export function featuresOfValues(
     }
     const { layerId, groupId } = placeOf(parents[i]);
     const shape = geometry ? geometryOfColumn(geometry, i) : null;
-    const feature: MadeFeature = {
-      id: ids[i],
-      type: types[i] as string,
-      geometry: shape ? frozenValue(shape) : NO_GEOMETRY,
-      ...axesField(shape ? geometry?.axes?.[i] : undefined),
-      layerId,
-      groupId,
-      properties: Object.freeze(own),
-      style: frozenValue(((styles[i] as FeatureStyle | undefined) ?? {}) as FeatureStyle),
-      visible: visible[i] !== false,
-      locked: locked[i] === true,
-    };
+    const feature = withAxes<MadeFeature>(
+      {
+        id: ids[i],
+        type: types[i] as string,
+        geometry: shape ? frozenValue(shape) : NO_GEOMETRY,
+        layerId,
+        groupId,
+        properties: Object.freeze(own),
+        style: frozenValue(((styles[i] as FeatureStyle | undefined) ?? {}) as FeatureStyle),
+        visible: visible[i] !== false,
+        locked: locked[i] === true,
+      },
+      shape ? geometry?.axes?.[i] : undefined,
+    );
     out.push(Object.freeze(feature) as Feature);
   }
   return out;

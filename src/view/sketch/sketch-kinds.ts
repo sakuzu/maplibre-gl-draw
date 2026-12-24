@@ -250,9 +250,8 @@ function placedFeature(
 /**
  * Whether the geometry of a patch fits a feature as it is now: of the kind of geometry of its type
  * (any for a custom type), its positions of as many values as its axes take, unless the patch gives
- * its axes. A patch of a
- * feature that was not there when its sketch was added was checked without them, so its geometry
- * is drawn only once it fits the feature that came
+ * its axes. A patch of a feature that was not there when its sketch was added was checked without
+ * them, so its geometry is drawn only once it fits the feature that came
  *
  * @param values - The number of values of the positions of the feature
  */
@@ -593,7 +592,8 @@ const UPDATE = Object.freeze<SketchKind<UpdateEdit, FeaturePatch>>({
   geometry({ reader, group, row }, geometry, patch, tools) {
     const patched = patch.geometry;
     if (!patched) return geometry;
-    const values = geometry.reader.dimensions.length;
+    // The values the row has, not those its page is read with (the rows beside it may have more)
+    const values = valuesOfAxes(reader.axesOf(group, row));
     if (!patchGeometryFits(reader.typeOf(group, row), values, patch)) return geometry;
     return patchedRowGeometry(geometry, patched, tools.counts);
   },

@@ -127,10 +127,10 @@ import type {
 export interface Store extends StoreView {
   /**
    * Creates rows: one feature per id, with the values given, in the layer or the group of its
-   * `parent`. The rows of one call are those of one layer, and the geometries of the rows that
-   * have one have the number of values per position of that layer (a column of rows of 255 alone
-   * may have any). The rows are given new references ({@link RowRef}),
-   * which the change lists (`rows`, as `created`).
+   * `parent`. The rows of one call are those of one layer. The positions of a row have the values
+   * its axes name (`axes` of {@link GeometryColumn}), whatever the rows beside it have, and NaN for
+   * the others of the column. The rows are given new references ({@link RowRef}), which the change
+   * lists (`rows`, as `created`).
    *
    * The fields `type`, `parent` and `orderKey` are needed, and the geometries; the others, and a
    * value `undefined` in a field given, take the values of a new feature (visible, not locked, the
@@ -143,8 +143,7 @@ export interface Store extends StoreView {
    * @returns False when an id is in use or the Store does not take the rows (none is created)
    * @throws `DrawError` with the code `invalidInput` when a needed field is missing, a field is
    *   not one of a row, a value is not one of its field, the rows are in more than one layer, or
-   *   a row of a geometry has another number of values per position than the layer; nothing is
-   *   created then
+   *   a position of a row has a height or a measure its axes do not name; nothing is created then
    */
   createRows(rows: NewRows): boolean;
   /**

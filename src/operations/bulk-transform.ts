@@ -21,10 +21,10 @@
  * - A row without a geometry (255) is not written: a move, a rotation and a scaling work from
  *   positions, and it has none, so its fields of rotation, direction and size stay as they are.
  *
- * The rows are read per layer because the Store reads the rows of one layer at a time (one
- * number of values per position): the features of one call of the computation are those of one
- * layer, and its input says what the third value of their positions is, as their layer has it. The types of the rows are read with their positions, and the
- * fields their types declare in a second read when there are any.
+ * The rows are read per layer because the Store reads the rows of one layer at a time: the
+ * features of one call of the computation are those of one layer, and its input gives the axes of
+ * each. The types of the rows are read with their positions, and the fields their types declare in
+ * a second read when there are any.
  */
 
 import type { Geometry, Position } from 'geojson';

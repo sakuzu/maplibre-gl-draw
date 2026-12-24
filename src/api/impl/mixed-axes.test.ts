@@ -264,3 +264,16 @@ describe('the vertices of a feature taken back', () => {
     expect(draw.features.get('high')?.axes).toEqual(FEATURES[1].axes);
   });
 });
+
+describe('a document of the library with a key axes, which its format does not carry', () => {
+  it.each([[null], [5], [{}], [{ foo: 1 }], [{ z: 'h' }]])(
+    'is read without it (%j)',
+    async (axes) => {
+      const data = draw.document.toJSON() as unknown as { features: object[] };
+      const features = data.features.slice(0, 1).map((feature) => ({ ...feature, axes }));
+      await draw.document.load({ ...data, features } as never, { mode: 'replace' });
+      expect(draw.features.list().map(({ id }) => id)).toEqual(['flat']);
+      expect(draw.features.get('flat')).not.toHaveProperty('axes');
+    },
+  );
+});

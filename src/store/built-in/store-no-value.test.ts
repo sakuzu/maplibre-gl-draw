@@ -190,6 +190,18 @@ describe('a write that marks the rows its geometry is written to', () => {
     expect(work.rowsWritten).toBe(1);
   });
 
+  it('does not read the axes of a row that is not marked', () => {
+    const { store, ref } = storeOfThree();
+    const geometry = { ...points([5, 6]), axes: [undefined, null] } as unknown as GeometryColumn;
+    store.writeRows({
+      rows: Int32Array.of(ref('a'), ref('b')),
+      fields: new Map(),
+      geometry,
+      written: new Map([['geometry', Uint8Array.of(1, 0)]]),
+    });
+    expect(xsOf(store, [ref('a'), ref('b')])).toEqual([5, 2]);
+  });
+
   it('writes every field and the shapes of the rows marked in one write of the tables', () => {
     const { store, writes, ref, counts } = storeOfThree();
     const rows = Int32Array.of(ref('a'), ref('b'), ref('c'));

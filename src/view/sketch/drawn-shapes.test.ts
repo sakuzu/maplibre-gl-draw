@@ -22,6 +22,7 @@ import {
   type GroupVersion,
   type GroupVersionReceiver,
   type InPlaceRowWrite,
+  type RowGeometryAt,
 } from '../../store/built-in/drawn-rows.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
@@ -260,6 +261,59 @@ describe('the shapes as they are drawn', () => {
     const feature = store.getFeature('ln');
     expect(shapes.over(feature)).toBe(feature);
     expect(shapes.rows(reader)).toBe(drawn);
+  });
+
+  it('draw a row with the geometry of a patch that fits its own axes, whatever those beside it', () => {
+    const { store, reader } = documentOf();
+    const sketches = documentSketches(store);
+    const shapes = testDrawnShapes(sketches);
+    const drawn = shapes.rows(reader);
+    const none = Number.NaN;
+    /** Puts a patch over a feature: whether the row and the feature are drawn with it */
+    const patched = (featureId: string, coordinates: (number | null)[][]) => {
+      const edit = {
+        kind: 'update' as const,
+        featureId,
+        patch: {
+          geometry: { type: 'LineString' as const, coordinates: coordinates as number[][] },
+        },
+      };
+      sketches.put({ id: 's', edit });
+      const ref = reader.refOfId(featureId) as number;
+      const { group, row } = reader.placeOf(ref) as NonNullable<ReturnType<DrawnRows['placeOf']>>;
+      const { reader: form, at } = drawn.geometryOf(group, row) as RowGeometryAt;
+      const line = form.fullCoordinatesOf(at) as number[][];
+      const feature = shapes.over(store.getFeature(featureId) as Feature);
+      return {
+        row: line.map((position) => position.slice(0, 2)),
+        feature: (feature.geometry as { coordinates: number[][] }).coordinates.map((position) =>
+          position.slice(0, 2),
+        ),
+        line,
+      };
+    };
+    const flat = [
+      [0, 0],
+      [9, 9],
+    ];
+    // Beside rows of heights and of measures, whose page is read with four values
+    const drawnFlat = patched('ln', flat);
+    expect(drawnFlat.row).toEqual(flat);
+    expect(drawnFlat.feature).toEqual(flat);
+    // Three values do not fit a row without axes
+    const refused = patched('ln', [
+      [0, 0, 1],
+      [9, 9, 1],
+    ]);
+    expect(refused.row).toEqual(refused.feature);
+    expect(refused.row).not.toEqual(flat);
+    // A height given as null is not there, and not 0
+    const high = patched('high', [
+      [0, 0, null],
+      [9, 9, 4],
+    ]);
+    expect(high.row).toEqual(flat);
+    expect(high.line.map((position) => position[2])).toEqual([none, 4]);
   });
 
   it('give the box of the positions of a row a sketch moves', async () => {
