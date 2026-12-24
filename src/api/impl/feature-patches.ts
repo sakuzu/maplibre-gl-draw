@@ -10,12 +10,9 @@
 
 import type { FeaturePatches } from '../../modes/handler.js';
 import { patchUpdates } from '../../shared/utils/feature-patch.js';
-import type {
-  DocumentAccess,
-  DocumentTables,
-  InstanceDocument,
-} from '../../store/document-access.js';
-import type { Feature as StoredFeature } from '../../store/types.js';
+import { axesProblem, UNKNOWN_AXIS } from '../../shared/utils/position-axes.js';
+import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
+import type { PositionAxes, Feature as StoredFeature } from '../../store/types.js';
 import type { FeaturePatch } from '../model.js';
 import { describeGeometryProblem } from './import-export/geometry-validation.js';
 import { describeStyleProblem } from './import-export/style-validation.js';
@@ -30,7 +27,19 @@ import {
 } from './shared.js';
 
 /** The keys a patch of a feature may give */
-const PATCH_KEYS = ['geometry', 'properties', 'style', 'visible', 'locked'] as const;
+const PATCH_KEYS = ['geometry', 'axes', 'properties', 'style', 'visible', 'locked'] as const;
+
+/**
+ * Checks the axes an input or a patch gives with a geometry (`null` and none are none); throws
+ * DrawError on wrong ones
+ *
+ * @internal
+ */
+export function checkAxes(axes: unknown): void {
+  if (axes === undefined || axes === null) return;
+  const problem = axesProblem(axes);
+  if (problem) throw invalidInput(`axes is wrong: ${problem}`);
+}
 
 /**
  * Checks the fields of a patch that do not depend on the feature it is written to (the geometry
@@ -44,6 +53,11 @@ export function checkPatchFields(patch: FeaturePatch): void {
   onlyKeys(record, PATCH_KEYS, 'The patch');
   optionalBoolean(record, 'visible');
   optionalBoolean(record, 'locked');
+  if (patch.axes !== undefined) {
+    // The axes say what the values of the positions are: they are written with them alone
+    if (patch.geometry === undefined) throw invalidInput('axes are given with a geometry alone');
+    checkAxes(patch.axes);
+  }
   if (patch.properties !== undefined && !isRecord(patch.properties)) {
     throw invalidInput('properties must be an object');
   }
@@ -54,37 +68,43 @@ export function checkPatchFields(patch: FeaturePatch): void {
 }
 
 /**
- * The number of values of the positions of a layer, which the geometries of its features have
- * (two for a layer that is not there)
+ * Checks the geometry of a patch for features of a type and axes; throws DrawError when it does
+ * not fit them. Its positions have the values the axes it gives say, or those of the feature
  *
  * @internal
  */
-export function valuesPerPositionOf(store: DocumentTables, layerId: string): number {
-  return store.getTables().getValuesPerPosition(layerId) ?? 2;
+export function checkPatchGeometry(
+  type: string,
+  axes: PositionAxes | undefined,
+  patch: Pick<FeaturePatch, 'geometry' | 'axes'>,
+): void {
+  if (patch.geometry === undefined) return;
+  const own = patch.axes === undefined ? axes : (patch.axes ?? undefined);
+  const problem = describeGeometryProblem(type, patch.geometry, own);
+  if (problem) throw invalidInput(`The patch has ${problem}`);
 }
 
 /**
- * Checks a patch for a feature, making nothing; throws DrawError on a wrong patch. Its geometry
- * has positions of as many values as those of the layer of the feature (`valuesPerPosition`)
+ * Checks a patch for a feature, making nothing; throws DrawError on a wrong patch
  *
  * @internal
  */
-export function checkPatch(
-  feature: StoredFeature,
-  patch: FeaturePatch,
-  valuesPerPosition: number,
-): void {
+export function checkPatch(feature: StoredFeature, patch: FeaturePatch): void {
   checkPatchFields(patch);
-  if (patch.geometry !== undefined) {
-    const problem = describeGeometryProblem(feature.type, patch.geometry, valuesPerPosition);
-    if (problem) throw invalidInput(`The patch has ${problem}`);
-  }
+  checkPatchGeometry(feature.type, feature.axes, patch);
 }
+
+/** The axes the positions of a patch without axes may have, of 2, 3 and 4 values */
+const ANY_AXES: readonly (PositionAxes | undefined)[] = Object.freeze([
+  undefined,
+  Object.freeze({ z: UNKNOWN_AXIS }),
+  Object.freeze({ z: UNKNOWN_AXIS, m: UNKNOWN_AXIS }),
+]);
 
 /**
  * Checks a patch for a feature that is not there, making nothing; throws DrawError on a wrong
- * patch. Its geometry is checked as a geometry of its own kind, with positions of 2, 3 or 4 values
- * (those a layer takes): its shape and its values, without the type and the layer of a feature
+ * patch. Its geometry is checked as a geometry of its own kind: its shape and its values, without
+ * the type of a feature, and with positions of 2, 3 or 4 values when the patch gives no axes
  *
  * @internal
  */
@@ -98,8 +118,8 @@ export function checkPatchOfNoFeature(patch: FeaturePatch): void {
       : undefined;
   const type = typeof kind === 'string' ? kind : '';
   let problem: string | null = null;
-  for (const values of [2, 3, 4]) {
-    problem = describeGeometryProblem(type, geometry, values);
+  for (const axes of patch.axes === undefined ? ANY_AXES : [patch.axes ?? undefined]) {
+    problem = describeGeometryProblem(type, geometry, axes);
     if (!problem) return;
   }
   throw invalidInput(`The patch has ${problem}`);
@@ -111,12 +131,8 @@ export function checkPatchOfNoFeature(patch: FeaturePatch): void {
  *
  * @internal
  */
-export function preparePatch(
-  feature: StoredFeature,
-  patch: FeaturePatch,
-  valuesPerPosition: number,
-): Partial<StoredFeature> {
-  checkPatch(feature, patch, valuesPerPosition);
+export function preparePatch(feature: StoredFeature, patch: FeaturePatch): Partial<StoredFeature> {
+  checkPatch(feature, patch);
   return patchUpdates(feature, patch);
 }
 
@@ -130,11 +146,11 @@ export function preparePatch(
  * @internal
  */
 export function writePatch(
-  store: DocumentAccess & DocumentTables,
+  store: DocumentAccess,
   feature: StoredFeature,
   patch: FeaturePatch,
 ): StoredFeature | null {
-  const updates = preparePatch(feature, patch, valuesPerPositionOf(store, feature.layerId));
+  const updates = preparePatch(feature, patch);
   if (store.isReadOnly()) return null;
   if (featureLocked(store, feature) && !onlyLockOrVisibility(patch)) return null;
   if (!store.updateFeature(feature.id, updates)) return null;
@@ -150,8 +166,7 @@ export function writePatch(
  */
 export function createFeaturePatches(store: InstanceDocument): FeaturePatches {
   return {
-    check: (feature, patch) =>
-      checkPatch(feature, patch, valuesPerPositionOf(store, feature.layerId)),
+    check: checkPatch,
     write(featureIds, patchOf, { operationId }) {
       // The edits are applied before the transaction opens, and each patch is made from (and checked
       // on) the feature they leave, before anything is written
@@ -162,7 +177,7 @@ export function createFeaturePatches(store: InstanceDocument): FeaturePatches {
         const feature = store.getFeature(id);
         const patch = feature ? patchOf(feature) : null;
         if (!feature || !patch) continue;
-        checkPatch(feature, patch, valuesPerPositionOf(store, feature.layerId));
+        checkPatch(feature, patch);
         writes.push({ feature, patch });
       }
       if (writes.length === 0) return 0;

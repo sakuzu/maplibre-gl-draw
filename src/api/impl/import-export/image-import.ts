@@ -8,7 +8,7 @@
 import { drawProperties } from '../../../shared/properties.js';
 import { blobToDataUrl } from '../../../shared/utils/image.js';
 import type { AutoNameGenerator } from '../../../shared/utils/name-generator.js';
-import type { Feature, LoadOptions } from '../../../store/types.js';
+import type { LoadOptions, MadeFeature } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import { normalizeImage } from '../../normalize-image.js';
 import { keepsOfDocument } from './geojson-import.js';
@@ -60,9 +60,6 @@ export async function prepareImage(
           : (currentLayerId ?? getCurrentLayerId());
     },
     targetLayerId: () => layerId,
-    targetsAt: (isThere, current) => [
-      options.layerId && isThere(options.layerId) ? options.layerId : current,
-    ],
     fileCount: 1,
     writeFiles(document, writes) {
       const id = generateFeatureId();
@@ -84,11 +81,12 @@ export async function prepareImage(
       // The group of the load, when it is there in the layer of the image
       const { groupId } = load;
       const inGroup = groupId !== undefined && document.getGroup(groupId)?.layerId === layerId;
-      const feature: Feature = {
+      const feature: MadeFeature = {
         groupId: inGroup ? groupId : undefined,
         id: featureId,
         type: 'Image',
         geometry: { type: 'Point', coordinates: coordinate },
+        axes: undefined,
         layerId,
         properties: {
           ...drawProperties({

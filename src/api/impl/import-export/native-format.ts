@@ -26,7 +26,7 @@ import { NATIVE_VERSION } from './constants.js';
 import { type NativeParts, renameNativeIds } from './native-renames.js';
 import { upgradeNativeDataSliced } from './native-upgrade.js';
 import { type ValidatedNativeData, validateNativeDataSliced } from './native-validation.js';
-import { type KeptLayer, LAYER_DELETED, type LoadTally, type PreparedLoad } from './types.js';
+import { LAYER_DELETED, type LoadTally, type PreparedLoad } from './types.js';
 
 /** The layer a replacement keeps when the data does not have it */
 const DEFAULT_LAYER_ID = 'default-layer';
@@ -183,11 +183,8 @@ export async function prepareNative(
       problem.cause === undefined ? undefined : { cause: problem.cause },
     );
   }
-  // Whether the data has a default-layer, read before its IDs are renamed: one renamed (a
-  // default-layer of the document has three values or more) still stands for the document's,
-  // which is then not kept
+  // Whether the data has a default-layer, which stands for the document's (it is never renamed)
   const hasDefaultLayer = validated.layers.some((layer) => layer.id === DEFAULT_LAYER_ID);
-  const onKeptLayer = hasDefaultLayer ? undefined : await featureOnDefaultLayer(validated, slices);
   const { layers, layerOrder, groups, features, files } = await renameRefused(
     validated,
     store,
@@ -212,12 +209,11 @@ export async function prepareNative(
     tally,
     brings: {
       layerIds,
-      onKeptLayer,
       hasItem,
     },
     keeps(document) {
       const kept = hasDefaultLayer ? undefined : document.getLayer(DEFAULT_LAYER_ID);
-      return { layers: kept ? [keptLayerOf(document, kept)] : [], files: [] };
+      return { layers: kept ? [kept] : [], files: [] };
     },
     head(document, writes) {
       for (const layer of layers) {
@@ -332,15 +328,7 @@ async function renameRefused(
   slices: CheckSlices,
 ): Promise<NativeParts> {
   const { acceptsId } = deps;
-  const tables = store.getTables();
-  const wide = new Set(
-    validated.layers
-      .map((layer) => layer.id)
-      .filter(
-        (id) => store.getLayer(id) !== undefined && (tables.getValuesPerPosition(id) ?? 2) >= 3,
-      ),
-  );
-  if (acceptsId === undefined && wide.size === 0) return validated;
+  if (acceptsId === undefined) return validated;
   const generateId = deps.generateId ?? createId;
   /** The IDs of the data, and the new ones made */
   const taken = new Set<string>();
@@ -369,33 +357,13 @@ async function renameRefused(
   const { parts } = await renameNativeIds(
     validated,
     (kind, id) => {
-      if (kind === 'layer' && wide.has(id)) return true;
       if (kind === 'layer' && id === DEFAULT_LAYER_ID) return false;
-      return acceptsId !== undefined && !acceptsId(id);
+      return !acceptsId(id);
     },
     newIds,
     slices,
   );
   return parts;
-}
-
-/**
- * The first feature with positions of data without a default-layer that names the default-layer
- * of the document, in the slices given. Whether that layer, kept by the replacement, takes them
- * is decided when the head of the load is about to be written (`checkBeforeHead`): the number of
- * values of its positions may change while the load waits
- */
-async function featureOnDefaultLayer(
-  validated: ValidatedNativeData,
-  slices: CheckSlices,
-): Promise<string | undefined> {
-  let found: string | undefined;
-  await slices.each(validated.features, (feature) => {
-    if (found === undefined && feature.layerId === DEFAULT_LAYER_ID && feature.geometry !== null) {
-      found = feature.id;
-    }
-  });
-  return found;
 }
 
 /**
@@ -415,20 +383,6 @@ async function idsOf(data: NativeParts, ids: Set<string>, slices: CheckSlices): 
 /** Whether the document has the ID: a feature, a group, a layer, an entry of its order or a file */
 function takenInDocument(store: InstanceDocument, order: ReadonlySet<string>, id: string): boolean {
   return isTaken(store, id) || store.getFile(id) !== undefined || order.has(id);
-}
-
-/** A layer of the document with the values of its positions, as a replacement keeps it */
-export function keptLayerOf(document: InstanceDocument, layer: Layer): KeptLayer {
-  const tables = document.getTables();
-  const valuesPerPosition = tables.getValuesPerPosition(layer.id);
-  const thirdValue = tables.getThirdValue(layer.id);
-  return {
-    layer,
-    options: {
-      ...(valuesPerPosition !== undefined && { valuesPerPosition }),
-      ...(thirdValue !== undefined && valuesPerPosition === 3 && { thirdValue }),
-    },
-  };
 }
 
 /**

@@ -3,13 +3,13 @@
 
 /**
  * The keys of the attributes, the keys of the style, the deleted rows found by their ids, and the
- * layers of 3 and 4 values per position, on the built-in Store and on a Store spread from it
+ * rows of heights and measures, on the built-in Store and on a Store spread from it
  *
  * - `listPropertyKeys` lists the keys of the attributes each once, of the rows given or of all
  * - `style:<key>` reads and writes one key of the style, leaving the other keys, and the change
  *   and the values before name the keys written
  * - `findRow` finds a deleted row while a token keeps it, and not once it is let go of
- * - A layer of 3 or 4 values per position keeps the heights and the measures of its rows
+ * - A layer keeps the heights and the measures of its rows, those of each row by its axes
  * - Every string, as a key or as a value, is well-formed, and no value nests more than 32 deep
  * - A deleted row nothing keeps is not there for any read, and a hidden layer draws no row
  * - The work of the keys of the style and of `findRow` does not grow with the rows
@@ -55,7 +55,11 @@ function point(...position: number[]): Geometry {
 }
 
 /** The geometries of rows as one column */
-function columnOf(geometries: readonly Geometry[], valuesPerPosition = 2): GeometryColumn {
+function columnOf(
+  geometries: readonly Geometry[],
+  valuesPerPosition = 2,
+  axes?: GeometryColumn['axes'],
+): GeometryColumn {
   const types = new Uint8Array(geometries.length);
   const values: number[] = [];
   const partStarts = [0];
@@ -75,6 +79,7 @@ function columnOf(geometries: readonly Geometry[], valuesPerPosition = 2): Geome
   });
   return {
     types,
+    ...(axes && { axes }),
     coordinates: Float64Array.from(values),
     valuesPerPosition,
     partStarts: Int32Array.from(partStarts),
@@ -340,7 +345,7 @@ describe.each(STORES)('%s', (_name, make) => {
         [['style', [{ dashed: () => true }]]],
       ] as Array<Array<[FeatureRowField, unknown[]]>>) {
         expectCode(() => store.writeRows(valuesOf([p], fields)), 'invalidInput');
-        expect(validateRowValues(valuesOf([p], fields), 2)).not.toBeNull();
+        expect(validateRowValues(valuesOf([p], fields))).not.toBeNull();
       }
       // The style is one value: 32 deep with the style itself, for one key and the whole style
       store.writeRows(valuesOf([p], [['style:dashed', [nested(31)]]]));
@@ -419,76 +424,128 @@ describe.each(STORES)('%s', (_name, make) => {
     });
   });
 
-  describe('the layers of 3 and 4 values per position', () => {
-    it('keep the heights and the measures of their rows', () => {
-      const store = make();
-      store.createLayer(layer('z'), { valuesPerPosition: 3 });
-      store.createLayer(layer('m'), { valuesPerPosition: 3, thirdValue: 'measure' });
-      store.createLayer(layer('zm'), { valuesPerPosition: 4 });
-      expect(store.tables.getValuesPerPosition('z')).toBe(3);
-      expect(store.tables.getThirdValue('z')).toBe('height');
-      expect(store.tables.getThirdValue('m')).toBe('measure');
-      expect(store.tables.getValuesPerPosition('zm')).toBe(4);
-      expect(store.tables.getThirdValue('zm')).toBe('height');
-      expect(store.tables.getValuesPerPosition('none')).toBeUndefined();
-      store.createRows(newRows(['z1'], 'z', [], columnOf([point(1, 2, 30)], 3)));
-      store.createRows(newRows(['m1'], 'm', [], columnOf([point(1, 2, 7)], 3)));
-      store.createRows(newRows(['zm1'], 'zm', [], columnOf([point(1, 2, 30, 7)], 4)));
-      const read = (id: string) =>
-        store.tables.readValues(Int32Array.of(refOf(store, id)), ['geometry']).geometry;
-      expect([...(read('z1')?.coordinates ?? [])]).toEqual([1, 2, 30]);
-      expect([...(read('m1')?.coordinates ?? [])]).toEqual([1, 2, 7]);
-      expect([...(read('zm1')?.coordinates ?? [])]).toEqual([1, 2, 30, 7]);
-      expect(read('zm1')?.valuesPerPosition).toBe(4);
-      // Written again, and moved between the two layers of 3 values
-      const z1 = refOf(store, 'z1');
-      store.writeRows(valuesOf([z1], [], { geometry: columnOf([point(5, 6, 40)], 3) }));
-      expect([...(read('z1')?.coordinates ?? [])]).toEqual([5, 6, 40]);
-      expect(store.tables.get('z')?.getPointPosition(z1)).toEqual([5, 6]);
-    });
-
-    it('refuse geometries of another number of values per position', () => {
+  describe('the heights and the measures of the rows of a layer', () => {
+    /** Four rows of one layer: no axes, a height, a measure, and both */
+    const IDS = ['xy', 'z', 'm', 'zm'];
+    const AXES = [undefined, { z: 'EPSG:6695' }, { m: 'km' }, { z: 'unknown', m: 'km' }];
+    const FOUR = [
+      point(1, 1, Number.NaN, Number.NaN),
+      point(2, 2, 20, Number.NaN),
+      point(3, 3, Number.NaN, 30),
+      point(4, 4, 40, 41),
+    ];
+    const withFour = () => {
       const store = make();
       store.createLayer(layer('a'));
-      store.createLayer(layer('z'), { valuesPerPosition: 3 });
-      expectCode(
-        () => store.createRows(newRows(['x'], 'z', [], columnOf([point(1, 2)], 2))),
-        'invalidInput',
-      );
-      expectCode(
-        () => store.createRows(newRows(['x'], 'a', [], columnOf([point(1, 2, 3)], 3))),
-        'invalidInput',
-      );
-      store.createRows(newRows(['z1'], 'z', [], columnOf([point(1, 2, 3)], 3)));
-      expectCode(
-        () =>
-          store.writeRows(
-            valuesOf([refOf(store, 'z1')], [], { geometry: columnOf([point(1, 2, 3, 4)], 4) }),
-          ),
-        'invalidInput',
-      );
+      store.createRows(newRows(IDS, 'a', [], columnOf(FOUR, 4, AXES)));
+      const read = (...ids: string[]) => {
+        const rows = Int32Array.from(ids, (id) => refOf(store, id));
+        const { geometry } = store.tables.readValues(rows, ['geometry']);
+        return {
+          axes: geometry?.axes,
+          values: geometry?.valuesPerPosition,
+          coordinates: [...(geometry?.coordinates ?? [])],
+        };
+      };
+      return { store, read };
+    };
+
+    it('are kept by the axes of each row, and read with the values the rows read need', () => {
+      const { store, read } = withFour();
+      expect(read(...IDS)).toEqual({
+        axes: AXES,
+        values: 4,
+        coordinates: FOUR.flatMap((g) => (g as { coordinates: number[] }).coordinates),
+      });
+      expect(read('xy')).toEqual({ axes: undefined, values: 2, coordinates: [1, 1] });
+      expect(read('xy', 'z')).toEqual({
+        axes: [undefined, { z: 'EPSG:6695' }],
+        values: 3,
+        coordinates: [1, 1, Number.NaN, 2, 2, 20],
+      });
+      // A measure is the fourth value, with a height or without one
+      expect(read('m')).toEqual({
+        axes: [{ m: 'km' }],
+        values: 4,
+        coordinates: [3, 3, Number.NaN, 30],
+      });
+      expect(store.tables.get('a')?.getPointPosition(refOf(store, 'zm'))).toEqual([4, 4]);
+    });
+
+    it('are written with the geometry, the axes of a row given and taken off', () => {
+      const { store, read } = withFour();
+      const [xy, z] = [refOf(store, 'xy'), refOf(store, 'z')];
+      const geometry = columnOf([point(5, 6, 50), point(7, 8, Number.NaN)], 3, [
+        { z: 'h' },
+        undefined,
+      ]);
+      const changes = record(store);
+      store.writeRows(valuesOf([xy, z], [], { geometry }));
+      expect(read('xy')).toEqual({ axes: [{ z: 'h' }], values: 3, coordinates: [5, 6, 50] });
+      expect(read('z')).toEqual({ axes: undefined, values: 2, coordinates: [7, 8] });
+      expect(changes[0].rows?.layers.get('a')?.fields).toEqual(new Set(['geometry']));
+      // A column without axes has none for any row
+      store.writeRows(valuesOf([xy], [], { geometry: columnOf([point(5, 6)]) }));
+      expect(read('xy')).toEqual({ axes: undefined, values: 2, coordinates: [5, 6] });
+    });
+
+    it('refuse a geometry its axes do not fit', () => {
+      const { store } = withFour();
+      const bad: GeometryColumn[] = [
+        columnOf([point(1, 2, 3)], 3),
+        columnOf([point(1, 2)], 2, [{ z: 'h' }]),
+        columnOf([point(1, 2, 3)], 3, [{ m: 'km' }]),
+        columnOf([point(1, 2, 3, 4)], 4, [{ z: 'h' }]),
+        columnOf([point(1, 2, 3)], 3, [{ z: '' }]),
+      ];
+      const xy = refOf(store, 'xy');
+      for (const geometry of bad) {
+        expectCode(() => store.createRows(newRows(['x'], 'a', [], geometry)), 'invalidInput');
+        expectCode(() => store.writeRows(valuesOf([xy], [], { geometry })), 'invalidInput');
+        expect(validateRowValues(valuesOf([xy], [], { geometry }))).toMatchObject({
+          row: 0,
+          field: 'geometry',
+        });
+      }
       expect(store.tables.getRowRef('x')).toBeUndefined();
     });
 
-    it('take the pages built for them, and refuse the pages of another third value', () => {
+    it('are taken from the pages built with them, rows of every axes in one page', () => {
       const store = make();
-      store.createLayer(layer('m'), { valuesPerPosition: 3, thirdValue: 'measure' });
-      store.createLayer(layer('z'), { valuesPerPosition: 3 });
-      const build = (thirdValue: 'height' | 'measure', id: string) => {
-        const builder = createRowPageBuilder({ valuesPerPosition: 3, thirdValue });
-        builder.addRow({ id, type: 'Point', geometry: point(1, 2, 9), orderKey: 'k1' });
-        return builder.finish();
-      };
-      expectCode(() => store.createRowsFromPages('m', build('height', 'h1')), 'invalidInput');
-      expectCode(() => store.createRowsFromPages('z', build('measure', 'm0')), 'invalidInput');
-      expect(store.createRowsFromPages('m', build('measure', 'm1'))).toBe(true);
-      expect(store.createRowsFromPages('z', build('height', 'z1'))).toBe(true);
-      const read = (id: string) => [
-        ...(store.tables.readValues(Int32Array.of(refOf(store, id)), ['geometry']).geometry
-          ?.coordinates ?? []),
+      store.createLayer(layer('a'));
+      const builder = createRowPageBuilder();
+      const given = [
+        point(1, 1),
+        point(2, 2, 20),
+        point(3, 3, Number.NaN, 30),
+        point(4, 4, 40, 41),
       ];
-      expect(read('m1')).toEqual([1, 2, 9]);
-      expect(read('z1')).toEqual([1, 2, 9]);
+      given.forEach((geometry, i) => {
+        const axes = AXES[i];
+        builder.addRow({
+          id: IDS[i],
+          type: 'Point',
+          geometry,
+          ...(axes && { axes }),
+          orderKey: `k${i}`,
+        });
+      });
+      // Heights without a name, and a name without heights
+      const row = { id: 'x', type: 'Point', orderKey: 'k9' };
+      expectCode(() => builder.addRow({ ...row, geometry: point(1, 2, 3) }), 'invalidInput');
+      expectCode(
+        () => builder.addRow({ ...row, geometry: point(1, 2), axes: { z: 'h' } }),
+        'invalidInput',
+      );
+      const pages = builder.finish();
+      expect(pages).toHaveLength(1);
+      expect(store.createRowsFromPages('a', pages)).toBe(true);
+      const rows = Int32Array.from(IDS, (id) => refOf(store, id));
+      const { geometry } = store.tables.readValues(rows, ['geometry']);
+      expect(geometry?.axes).toEqual(AXES);
+      expect([...(geometry?.coordinates ?? [])]).toEqual(
+        FOUR.flatMap((g) => (g as { coordinates: number[] }).coordinates),
+      );
     });
   });
 
@@ -509,7 +566,7 @@ describe.each(STORES)('%s', (_name, make) => {
         [['properties:name', [nested(33)]]],
       ] as Array<Array<[FeatureRowField, unknown[]]>>) {
         expectCode(() => store.writeRows(valuesOf([p], fields)), 'invalidInput');
-        expect(validateRowValues(valuesOf([p], fields), 2)).not.toBeNull();
+        expect(validateRowValues(valuesOf([p], fields))).not.toBeNull();
       }
       // 32 deep, and a pair of surrogates, are values
       store.writeRows(valuesOf([p], [['properties:name', [nested(32)]]]));

@@ -8,13 +8,19 @@
  * anything is written, so that malformed geometry never reaches the store, the spatial index
  * or the renderers. The rules follow docs/reference/data-format.md. The imports take positions
  * of two values; the writes of features (`features.create`, `features.update` and the writes of
- * the drags) take positions of as many values as those of the layer of the feature, the number
- * the rows of the layer take.
+ * the drags) take positions of the number of values the axes of the feature say.
  */
 
 import { builtInGeometryKind } from '../../../shared/utils/coordinates.js';
 import { deepFreeze } from '../../../shared/utils/deep-freeze.js';
-import type { Coordinate } from '../../../store/types.js';
+import {
+  HEIGHT_AT,
+  hasValueAt,
+  UNKNOWN_AXIS,
+  valuesOfAxes,
+  valuesOfCoordinates,
+} from '../../../shared/utils/position-axes.js';
+import type { Coordinate, PositionAxes } from '../../../store/types.js';
 
 /**
  * The nesting depth of the coordinates of each built-in feature type
@@ -33,12 +39,20 @@ export const COORDINATE_DEPTH: Readonly<Record<string, number>> = deepFreeze({
   MultiPolygon: 3,
 });
 
-/** Whether the value is a position of `n` finite numbers */
-function isPosition(value: unknown, n: number): value is Coordinate {
-  if (!Array.isArray(value) || value.length !== n) return false;
-  for (let k = 0; k < n; k++) {
-    const v = value[k];
-    if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+/** Whether a height or a measure is not there: NaN, or `null`, as `JSON.stringify` writes NaN */
+function isNotThere(value: unknown): boolean {
+  return value === null || Number.isNaN(value);
+}
+
+/**
+ * Whether the value is a position of a feature of these axes: a finite longitude and latitude,
+ * then a finite height and measure, or none (`isNotThere`) where the position has none
+ */
+function isPosition(value: unknown, axes: PositionAxes | undefined): value is Coordinate {
+  if (!Array.isArray(value) || value.length !== valuesOfAxes(axes)) return false;
+  for (let k = 0; k < value.length; k++) {
+    if (Number.isFinite(value[k]) && hasValueAt(axes, k)) continue;
+    if (k < HEIGHT_AT || !isNotThere(value[k])) return false;
   }
   return true;
 }
@@ -47,15 +61,31 @@ function isPosition(value: unknown, n: number): value is Coordinate {
  * Returns the nesting depth of well-formed coordinates, or -1 when they are malformed
  * (a non-finite number, an empty array or irregular nesting)
  */
-function coordinateDepth(value: unknown, n: number): number {
-  if (isPosition(value, n)) return 0;
+function coordinateDepth(value: unknown, axes: PositionAxes | undefined): number {
+  if (isPosition(value, axes)) return 0;
   if (!Array.isArray(value) || value.length === 0) return -1;
-  const depth = coordinateDepth(value[0], n);
+  const depth = coordinateDepth(value[0], axes);
   if (depth < 0) return -1;
   for (let i = 1; i < value.length; i++) {
-    if (coordinateDepth(value[i], n) !== depth) return -1;
+    if (coordinateDepth(value[i], axes) !== depth) return -1;
   }
   return depth + 1;
+}
+
+/**
+ * Why the first position has another number of values than the axes say, or null when it has that
+ * number, or is no position
+ */
+function valuesProblem(coordinates: unknown, axes: PositionAxes | undefined): string | null {
+  const values = valuesOfCoordinates(coordinates);
+  const expected = valuesOfAxes(axes);
+  if (values === expected || values < 2 || values > 4) return null;
+  if (axes === undefined) {
+    const given =
+      values === 3 ? `{ z: '${UNKNOWN_AXIS}' }` : `{ z: '${UNKNOWN_AXIS}', m: '${UNKNOWN_AXIS}' }`;
+    return `positions of ${values} values and no axes (heights and measures nobody knows the meaning of are given with axes: ${given})`;
+  }
+  return `positions of ${values} values where its axes take ${expected}`;
 }
 
 /** Why a line (a sequence of positions of depth 1) is unusable, or null */
@@ -70,6 +100,11 @@ function ringProblem(ring: Coordinate[]): string | null {
   const last = ring[ring.length - 1];
   if (first[0] !== last[0] || first[1] !== last[1]) {
     return 'a ring whose first and last positions differ';
+  }
+  for (let k = HEIGHT_AT; k < first.length; k++) {
+    if (first[k] !== last[k] && !(isNotThere(first[k]) && isNotThere(last[k]))) {
+      return 'a ring whose first and last positions differ in their heights or measures';
+    }
   }
   return null;
 }
@@ -91,24 +126,24 @@ function polygonProblem(rings: Coordinate[][]): string | null {
  * Returns why the coordinates cannot be used for a feature of the type, or null when they
  * can
  *
- * Every position must be `valuesPerPosition` finite numbers, and no array may be empty. A
+ * Every position must have the values the axes say (two finite numbers without axes, the
+ * heights and the measures finite or not there), and no array may be empty. A
  * built-in type must have its nesting depth, a line has at least two positions, and a ring at
  * least four with the first and the last equal. A custom type may use any regular depth.
  *
  * @param type - the feature type
  * @param coordinates - the coordinates to check
- * @param valuesPerPosition - the number of values of each position: two for the imports, that of
- *   the positions of the layer for the writes of features
+ * @param axes - the axes of the positions, checked (undefined for positions of two values)
  * @returns a short phrase that reads after "has" (for example "malformed coordinates"), or
  *   null
  */
 export function describeCoordinateProblem(
   type: string,
   coordinates: unknown,
-  valuesPerPosition = 2,
+  axes?: PositionAxes,
 ): string | null {
-  const depth = coordinateDepth(coordinates, valuesPerPosition);
-  if (depth < 0) return 'malformed coordinates';
+  const depth = coordinateDepth(coordinates, axes);
+  if (depth < 0) return valuesProblem(coordinates, axes) ?? 'malformed coordinates';
   const expected = COORDINATE_DEPTH[type];
   if (expected !== undefined && depth !== expected) {
     return `coordinates that do not match the type ${type}`;
@@ -150,14 +185,13 @@ const GEOMETRY_KINDS: ReadonlySet<string> = new Set([
  *
  * @param type - the feature type
  * @param geometry - the geometry to check
- * @param valuesPerPosition - the number of values of each position (see
- *   {@link describeCoordinateProblem})
+ * @param axes - the axes of the positions (see {@link describeCoordinateProblem})
  * @returns a short phrase that reads after "has", or null
  */
 export function describeGeometryProblem(
   type: string,
   geometry: unknown,
-  valuesPerPosition = 2,
+  axes?: PositionAxes,
 ): string | null {
   if (typeof geometry !== 'object' || geometry === null || Array.isArray(geometry)) {
     return 'no geometry object';
@@ -170,6 +204,6 @@ export function describeGeometryProblem(
   if (expected !== undefined && kind !== expected) {
     return `a ${kind} geometry that does not match the type ${type}`;
   }
-  const problem = describeCoordinateProblem(kind, coordinates, valuesPerPosition);
+  const problem = describeCoordinateProblem(kind, coordinates, axes);
   return problem ? `a ${kind} geometry with ${problem}` : null;
 }

@@ -29,7 +29,7 @@ import { KasaneError, type RowField, type TableView } from '@sakuzu/kasane';
 import type { FeatureStyle, FeatureType } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
-import { layerOfParent, positionsOf, type StoreDocument } from './document.js';
+import { layerOfParent, type StoreDocument } from './document.js';
 import { geometryColumnOf } from './geometry-column.js';
 import { isKept } from './kept-rows.js';
 import type {
@@ -169,8 +169,7 @@ export interface ReadRowsOptions {
   readonly unkept?: boolean;
   /**
    * Whether the rows may be in more than one layer, for the values before of a transaction: the
-   * rows its writes read, whose layers it may have moved them out of or deleted. The geometries
-   * are read with the values per position the tables hold them with
+   * rows its writes read, whose layers it may have moved them out of or deleted
    */
   readonly anyLayer?: boolean;
 }
@@ -210,7 +209,7 @@ export function readRowValues(
   // The deletion is read to leave out the deleted rows nothing keeps
   const found = document.rows.readValues(
     refs,
-    ['parent', ...asked, ...(geometry ? ['geometry'] : []), 'deleted'],
+    ['parent', ...asked, ...(geometry ? ['geometry', 'axes'] : []), 'deleted'],
     geometry ? { shapes: 'columns' } : undefined,
   );
   for (const list of counts) countWork(list, 'rowsTouched', refs.length);
@@ -267,22 +266,19 @@ export function readRowValues(
       out.set(field, found.fields.get(PLAIN_FIELDS.get(field) ?? field) ?? []);
     }
   }
-  const valuesPerPosition = options.anyLayer
-    ? (shapes?.dimensions.length ?? 2)
-    : layerId === undefined
-      ? 2
-      : positionsOf(document, layerId).valuesPerPosition;
+  const column = geometry
+    ? geometryColumnOf(shapes, refs.length, found.fields.get('axes'))
+    : undefined;
   const values: RowValues = {
     rows: found.rows,
     fields: out,
-    ...(geometry && {
-      geometry: geometryColumnOf(shapes, refs.length, valuesPerPosition),
-    }),
+    ...(column && { geometry: column }),
     ...(options.deleted && { deleted: deletion }),
   };
-  // The values, the map of the fields and an array per field; the geometry and its arrays
+  // The values, the map of the fields and an array per field; the geometry and its arrays, and its
+  // axes when a row has them
   for (const list of counts) {
-    countWork(list, 'objectsCreated', 2 + out.size + (geometry ? 6 : 0));
+    countWork(list, 'objectsCreated', 2 + out.size + (column ? (column.axes ? 7 : 6) : 0));
   }
   return values;
 }
@@ -573,14 +569,6 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
     getRowId: (ref) => read(() => rows.getRowId(ref)),
     findGroup: (id) => read(() => rows.getGroupRef(id)),
     getGroupId: (groupRef) => read(() => rows.getGroupId(groupRef)),
-    getValuesPerPosition: (layerId) =>
-      document.layers.has(layerId) ? positionsOf(document, layerId).valuesPerPosition : undefined,
-    getThirdValue: (layerId) => {
-      if (!document.layers.has(layerId)) return undefined;
-      const positions = positionsOf(document, layerId);
-      if (positions.valuesPerPosition === 2) return undefined;
-      return positions.valuesPerPosition === 4 ? 'height' : positions.thirdValue;
-    },
     scan: (options?: TableScanOptions): RowCursor =>
       read(() => {
         const batches = rows.scan({

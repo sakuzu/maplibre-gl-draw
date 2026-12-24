@@ -28,9 +28,8 @@ import { KasaneError } from '@sakuzu/kasane';
 import { DrawError } from '../../shared/errors.js';
 import { countWork } from '../../shared/work-counts.js';
 import { addOrigin, addRows, write } from './changes.js';
-import { dimensionsOfPositions, positionsOf, type StoreDocument } from './document.js';
+import type { StoreDocument } from './document.js';
 import { type BuiltPage, isBuiltPage, writeGroupPlaces, writeGroupRefs } from './pages.js';
-import { dimensionsOfValues } from './row-columns.js';
 import type { Store } from './types.js';
 
 /** Runs a call of the tables, throwing an error of the tables as a `DrawError` of the same code */
@@ -109,20 +108,12 @@ export function createRowsFromPagesOf(document: StoreDocument): Store['createRow
       }
       if (!Array.isArray(pages))
         throw new DrawError('invalidInput', `${what}: the pages are not an array`);
-      const positions = positionsOf(document, layerId);
-      const dimensions = dimensionsOfPositions(positions);
       let total = 0;
       for (const page of pages) {
         if (!isBuiltPage(page)) {
           throw new DrawError(
             'invalidInput',
             `${what}: a value is not a page built by createRowPageBuilder that no Store took in yet`,
-          );
-        }
-        if (dimensionsOfValues(page.valuesPerPosition, page.thirdValue) !== dimensions) {
-          throw new DrawError(
-            'invalidInput',
-            `${what}: a page was built for ${page.valuesPerPosition} values per position, the layer ${JSON.stringify(layerId)} has ${positions.valuesPerPosition}`,
           );
         }
         total += page.length;

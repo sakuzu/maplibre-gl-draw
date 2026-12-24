@@ -12,6 +12,7 @@
 
 import type { FeaturePatch } from '../../api/model.js';
 import type { Feature, FeatureStyle } from '../types/model.js';
+import { geometryWithNaN, heldAxes } from './position-axes.js';
 
 /** Sets a key as an own data property (`__proto__` is an ordinary key, as JSON.parse has it) */
 function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
@@ -43,13 +44,18 @@ export function mergedRecord(
 
 /**
  * The values a patch writes to a feature: the geometry given, the properties and the style merged
- * with those of the feature, the visibility and the lock given (the patch is not checked here)
+ * with those of the feature, the visibility and the lock given (the patch is not checked here).
+ * The axes are there when the patch gives them, undefined for `null`: a geometry given alone leaves
+ * the feature those it has
  *
  * @internal
  */
 export function patchUpdates(feature: Feature, patch: FeaturePatch): Partial<Feature> {
-  const updates: Partial<Feature> = {};
-  if (patch.geometry !== undefined) updates.geometry = patch.geometry as Feature['geometry'];
+  const updates: { -readonly [K in keyof Feature]?: Feature[K] } = {};
+  if (patch.geometry !== undefined) {
+    updates.geometry = geometryWithNaN(patch.geometry);
+    if (patch.axes !== undefined) updates.axes = heldAxes(patch.axes);
+  }
   if (patch.properties !== undefined) {
     updates.properties = mergedRecord(
       feature.properties,

@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import type { PositionAxes } from '../../model.js';
 import { describeCoordinateProblem } from './geometry-validation.js';
 
 const SQUARE = [
@@ -54,7 +55,8 @@ describe('describeCoordinateProblem', () => {
   it.each([
     ['Point', [], 'malformed coordinates'],
     ['Point', [0, Number.POSITIVE_INFINITY], 'malformed coordinates'],
-    ['Point', [0, 0, 0], 'malformed coordinates'],
+    ['Point', [0, 0, 0, 0, 0], 'malformed coordinates'],
+    ['Point', [0, null], 'malformed coordinates'],
     ['Polygon', [[0, 0]], 'coordinates that do not match the type Polygon'],
     ['Freehand', [[0, 0]], 'a line with fewer than two positions'],
     ['MultiLineString', [[[0, 0]]], 'a line with fewer than two positions'],
@@ -63,6 +65,45 @@ describe('describeCoordinateProblem', () => {
     ['MultiPolygon', [[SQUARE], [SQUARE.slice(2)]], 'a ring with fewer than four positions'],
   ])('rejects %s %j', (type, coordinates, problem) => {
     expect(describeCoordinateProblem(type, coordinates)).toBe(problem);
+  });
+
+  it('takes the values the axes name, a height or a measure that is not there as NaN or null', () => {
+    const line = (...past: unknown[][]) => past.map((values, i) => [i, 0, ...values]);
+    const none = Number.NaN;
+    const describe = (axes: PositionAxes | undefined, ...past: unknown[][]) =>
+      describeCoordinateProblem('LineString', line(...past), axes);
+    expect(describe({ z: 'h' }, [1], [none], [null])).toBeNull();
+    expect(describe({ m: 'k' }, [none, 1], [null, none])).toBeNull();
+    expect(describe({ z: 'h', m: 'k' }, [1, 2], [none, 3], [4, null])).toBeNull();
+    // Another number of values than the axes take, the error saying how to give a height
+    expect(describe(undefined, [1], [2])).toContain("{ z: 'unknown' }");
+    expect(describe({ z: 'h' }, [], [])).toBe('positions of 2 values where its axes take 3');
+    expect(describe({ z: 'h' }, [1, 2], [1, 2])).toBe(
+      'positions of 4 values where its axes take 3',
+    );
+    // A height of a feature of a measure alone, an infinite one, and positions that differ
+    expect(describe({ m: 'k' }, [1, 2], [none, 2])).toBe('malformed coordinates');
+    expect(describe({ z: 'h' }, [Number.POSITIVE_INFINITY], [1])).toBe('malformed coordinates');
+    expect(describe({ z: 'h' }, [1], [1, 2])).toBe('malformed coordinates');
+  });
+
+  it('refuses a ring whose first and last positions differ in their heights', () => {
+    const ring = (first: unknown, last: unknown) => [
+      SQUARE.map(([x, y], i) => [x, y, i === 0 ? first : i === 4 ? last : 5]),
+    ];
+    const problem = (first: unknown, last: unknown) =>
+      describeCoordinateProblem('Polygon', ring(first, last), { z: 'h' });
+    expect(problem(1, 1)).toBeNull();
+    expect(problem(Number.NaN, null)).toBeNull();
+    for (const [first, last] of [
+      [1, 2],
+      [Number.NaN, 2],
+      [1, null],
+    ]) {
+      expect(problem(first, last)).toBe(
+        'a ring whose first and last positions differ in their heights or measures',
+      );
+    }
   });
 
   it('accepts a custom type at any regular depth', () => {

@@ -39,7 +39,8 @@
  * These functions are internal, and no entry exports them.
  */
 
-import type { VertexRef } from '../types/model.js';
+import type { PositionAxes, VertexRef } from '../types/model.js';
+import { axesField, HEIGHT_AT, isSameAxes, isSamePosition } from './position-axes.js';
 
 /**
  * One geometry as flat arrays: parts made of rings made of positions, as `GeometryColumn` holds
@@ -47,10 +48,18 @@ import type { VertexRef } from '../types/model.js';
  * Polygon one part of its rings, a Multi geometry one part per member).
  */
 export interface VertexGeometry {
-  /** The positions, `valuesPerPosition` numbers each */
+  /** The positions, `valuesPerPosition` numbers each (NaN for a value that is not there) */
   readonly coordinates: ArrayLike<number>;
-  /** The number of values of a position: 2, 3 or 4 */
+  /**
+   * The number of values of a position: 2, 3 or 4. That of the rows the geometry was read with:
+   * two geometries of the same axes may hold their positions with other numbers of values
+   */
   readonly valuesPerPosition: number;
+  /**
+   * What the heights and the measures are, for a geometry whose vertices are taken back
+   * ({@link revertVertexDiff}); left out for none
+   */
+  readonly axes?: PositionAxes;
   /**
    * Where the rings of each part start, as indices into `positionStarts` (one more entry than
    * there are parts)
@@ -106,9 +115,9 @@ export interface RingSpans {
    */
   readonly remap: Int32Array;
   /**
-   * Whether the two have the same number of parts, the same number of rings in each part and the
-   * same number of values per position. When they do not, the spans are those of the matched
-   * rings only, and the change is one of the whole geometry for the caller.
+   * Whether the two have the same number of parts and the same number of rings in each part.
+   * When they do not, the spans are those of the matched rings only, and the change is one of the
+   * whole geometry for the caller.
    */
   readonly sameStructure: boolean;
 }
@@ -146,6 +155,8 @@ export interface VertexEntries {
 export interface VertexDiff {
   /** The number of values of the positions kept */
   readonly valuesPerPosition: number;
+  /** The axes of the geometry when the change was made (left out for none) */
+  readonly axes?: PositionAxes;
   /** The vertices moved, with their positions before the change */
   readonly moved: VertexEntries;
   /**
@@ -166,7 +177,7 @@ export interface RevertedGeometry {
   readonly geometry: VertexGeometry;
   /**
    * The vertices left as they are: those the diff could not follow along the later changes,
-   * and those that are not in the geometry
+   * those that are not in the geometry, and all of them when its axes are others
    */
   readonly skippedVertexCount: number;
 }
@@ -179,18 +190,11 @@ function ringCountOf(g: VertexGeometry, part: number): number {
   return g.ringStarts[part + 1] - g.ringStarts[part];
 }
 
-/** Whether position `a` of `ga` and position `b` of `gb` have every value equal */
+/** Whether position `a` of `ga` and position `b` of `gb` have every value the same */
 function samePosition(ga: VertexGeometry, a: number, gb: VertexGeometry, b: number): boolean {
   const n = ga.valuesPerPosition;
-  if (n !== gb.valuesPerPosition) return false;
-  const ca = ga.coordinates;
-  const cb = gb.coordinates;
-  const oa = a * n;
-  const ob = b * n;
-  for (let k = 0; k < n; k++) {
-    if (ca[oa + k] !== cb[ob + k]) return false;
-  }
-  return true;
+  const m = gb.valuesPerPosition;
+  return isSamePosition(ga.coordinates, a * n, n, gb.coordinates, b * m, m);
 }
 
 /** Whether a ring (its positions from `first` to `end`, the end not included) is closed */
@@ -219,7 +223,7 @@ export function compareRings(before: VertexGeometry, after: VertexGeometry): Rin
   const sameParts = sameType && partCountBefore === partCountAfter;
   const matchedParts = sameParts ? partCountBefore : 0;
   const matchedRingStarts = new Int32Array(matchedParts + 1);
-  let sameStructure = sameParts && before.valuesPerPosition === after.valuesPerPosition;
+  let sameStructure = sameParts;
   for (let p = 0; p < matchedParts; p++) {
     // A part with another number of rings: none of its rings is matched
     const sameRings = ringCountsBefore[p] === ringCountsAfter[p];
@@ -282,11 +286,14 @@ export function compareRings(before: VertexGeometry, after: VertexGeometry): Rin
   };
 }
 
-/** The key of a position, every value of it */
+/** The key of a position: every value of it that is there, with its place */
 function keyOf(g: VertexGeometry, at: number): string {
   const n = g.valuesPerPosition;
-  let key = '';
-  for (let k = 0; k < n; k++) key += `${g.coordinates[at * n + k]},`;
+  let key = `${g.coordinates[at * n]},${g.coordinates[at * n + 1]}`;
+  for (let k = HEIGHT_AT; k < n; k++) {
+    const value = g.coordinates[at * n + k];
+    if (!Number.isNaN(value)) key += `,${k}:${value}`;
+  }
   return key;
 }
 
@@ -510,6 +517,7 @@ export function diffVertices(
   }
   return {
     valuesPerPosition: n,
+    ...axesField(before.axes),
     moved: moved.build(),
     deleted: deleted.build(),
     added: added.build(),
@@ -576,6 +584,7 @@ export function followVertexDiff(diff: VertexDiff, spans: RingSpans): VertexDiff
   const added = followEntries(diff.added, spans, n, false, false);
   return {
     valuesPerPosition: n,
+    ...axesField(diff.axes),
     moved: moved.entries,
     deleted: deleted.entries,
     added: added.entries,
@@ -646,14 +655,21 @@ function inRing(c: Cursor, part: number, ring: number): boolean {
  * The diff is the one of the change, followed along every change since ({@link followVertexDiff}),
  * so that its indices are those of `current`.
  *
+ * When the geometry has other axes than when the change was made (another name of an axis alone
+ * included), no vertex is taken back: a height before would be written where heights are measured
+ * from something else now.
+ *
  * @param current - The geometry now
  * @param diff - The diff of the change, as the geometry is now
  * @returns The geometry with the change taken back, and the number of vertices left as they are
  */
 export function revertVertexDiff(current: VertexGeometry, diff: VertexDiff): RevertedGeometry {
   const total = diff.moved.indices.length + diff.deleted.indices.length + diff.added.indices.length;
-  const n = current.valuesPerPosition;
-  if (n !== diff.valuesPerPosition) {
+  // The values of the geometry now and those kept may be held with other numbers of values
+  const currentValues = current.valuesPerPosition;
+  const keptValues = diff.valuesPerPosition;
+  const n = Math.max(currentValues, keptValues);
+  if (!isSameAxes(current.axes, diff.axes)) {
     return { geometry: current, skippedVertexCount: diff.skippedVertexCount + total };
   }
 
@@ -678,8 +694,10 @@ export function revertVertexDiff(current: VertexGeometry, diff: VertexDiff): Rev
   let skipped = diff.skippedVertexCount;
   let written = 0;
 
-  const put = (from: ArrayLike<number>, at: number): void => {
-    for (let k = 0; k < n; k++) coordinates[written * n + k] = from[at * n + k];
+  const put = (from: ArrayLike<number>, at: number, values: number): void => {
+    for (let k = 0; k < n; k++) {
+      coordinates[written * n + k] = k < values ? from[at * values + k] : Number.NaN;
+    }
     written++;
   };
 
@@ -696,8 +714,9 @@ export function revertVertexDiff(current: VertexGeometry, diff: VertexDiff): Rev
 
       for (let i = 0; i <= length; i++) {
         while (inRing(deleted, p, r) && diff.deleted.indices[deleted.at] <= i) {
-          if (diff.deleted.indices[deleted.at] === i) put(diff.deleted.positions, deleted.at);
-          else skipped++;
+          if (diff.deleted.indices[deleted.at] === i) {
+            put(diff.deleted.positions, deleted.at, keptValues);
+          } else skipped++;
           deleted.at++;
         }
         if (i === length) break;
@@ -717,8 +736,8 @@ export function revertVertexDiff(current: VertexGeometry, diff: VertexDiff): Rev
           if (movedAt >= 0) skipped++;
           continue;
         }
-        if (movedAt >= 0) put(diff.moved.positions, movedAt);
-        else put(src, first + i);
+        if (movedAt >= 0) put(diff.moved.positions, movedAt, keptValues);
+        else put(src, first + i, currentValues);
       }
       // Entries past the end of the ring are not in the geometry
       while (inRing(deleted, p, r)) {
@@ -753,6 +772,7 @@ export function revertVertexDiff(current: VertexGeometry, diff: VertexDiff): Rev
     geometry: {
       coordinates: coordinates.slice(0, written * n),
       valuesPerPosition: n,
+      ...axesField(current.axes),
       ringStarts,
       positionStarts,
       closedRings: current.closedRings,

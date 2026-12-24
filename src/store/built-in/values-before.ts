@@ -14,9 +14,10 @@
  * moved with it) is read once the transaction ends: no write wrote its fields.
  *
  * The values are held as the columns they are read in: the geometries as the columns of their
- * positions (`GeometryColumn`), never an object per row. A transaction of one write gives the
- * values that write read as they are. A row that had no geometry has the type 255, which written
- * back takes off the geometry the transaction gave it, and a row of no style has the style `{}`.
+ * positions and their axes (`GeometryColumn`), never an object per row. A transaction of one write
+ * gives the values that write read as they are. A row that had no geometry has the type 255, which
+ * written back takes off the geometry the transaction gave it, and a row of no style has the style
+ * `{}`.
  *
  * Each read keeps the fields its write wrote, with the rows of each when the write marks them
  * (`RowValues.written`): the values before tell, by field, the rows the transaction wrote it of
@@ -28,8 +29,11 @@
  * @internal
  */
 
+import type { PositionAxes } from '../../shared/types/model.js';
+import { axesField, createSharedAxes, valuesOfAxes } from '../../shared/utils/position-axes.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import { NO_GEOMETRY_TYPE } from './geometry-column.js';
+import { copyRowPositions, type RowGeometries } from './row-geometries.js';
 import type { FeatureRowField, GeometryColumn, LayerRowsChange, RowValues } from './types.js';
 
 /**
@@ -140,17 +144,26 @@ function gatherGeometry(
   sources: readonly (GeometryColumn | undefined)[],
   from: Int32Array,
   at: Int32Array,
-  valuesPerPosition: number,
   counts: readonly WorkCounts[],
-): GeometryColumn {
+): RowGeometries {
   const n = from.length;
   let parts = 0;
   let rings = 0;
   let positions = 0;
-  // The first walk counts, the second copies
+  let axes: Array<PositionAxes | undefined> | undefined;
+  let valuesPerPosition: 2 | 3 | 4 = 2;
+  const shared = createSharedAxes();
+  // The first walk counts and reads the axes, the second copies
   for (let i = 0; i < n; i++) {
     const source = sources[from[i]];
     if (!source || source.types[at[i]] === NO_GEOMETRY_TYPE) continue;
+    const own = shared(source.axes?.[at[i]]);
+    if (own) {
+      axes ??= new Array<PositionAxes | undefined>(n).fill(undefined);
+      axes[i] = own;
+      const values = valuesOfAxes(own);
+      if (values > valuesPerPosition) valuesPerPosition = values;
+    }
     const p0 = source.partStarts[at[i]];
     const p1 = source.partStarts[at[i] + 1];
     parts += p1 - p0;
@@ -162,8 +175,8 @@ function gatherGeometry(
   const partStarts = new Int32Array(n + 1);
   const ringStarts = new Int32Array(parts + 1);
   const positionStarts = new Int32Array(rings + 1);
-  const coordinates = new Float64Array(positions * valuesPerPosition).fill(Number.NaN);
-  for (const list of counts) countWork(list, 'objectsCreated', 6);
+  const coordinates = new Float64Array(positions * valuesPerPosition);
+  for (const list of counts) countWork(list, 'objectsCreated', axes ? 7 : 6);
   let part = 0;
   let ring = 0;
   let position = 0;
@@ -171,16 +184,10 @@ function gatherGeometry(
     const source = sources[from[i]];
     if (source && source.types[at[i]] !== NO_GEOMETRY_TYPE) {
       types[i] = source.types[at[i]];
-      const stride = source.valuesPerPosition;
-      const width = Math.min(stride, valuesPerPosition);
+      copyRowPositions(source, at[i], valuesPerPosition, coordinates, position * valuesPerPosition);
       for (let p = source.partStarts[at[i]]; p < source.partStarts[at[i] + 1]; p++) {
         for (let r = source.ringStarts[p]; r < source.ringStarts[p + 1]; r++) {
-          for (let q = source.positionStarts[r]; q < source.positionStarts[r + 1]; q++) {
-            for (let v = 0; v < width; v++) {
-              coordinates[position * valuesPerPosition + v] = source.coordinates[q * stride + v];
-            }
-            position += 1;
-          }
+          position += source.positionStarts[r + 1] - source.positionStarts[r];
           ring += 1;
           positionStarts[ring] = position;
         }
@@ -190,7 +197,15 @@ function gatherGeometry(
     }
     partStarts[i + 1] = part;
   }
-  return { types, coordinates, valuesPerPosition, partStarts, ringStarts, positionStarts };
+  return {
+    types,
+    ...axesField(axes),
+    coordinates,
+    valuesPerPosition,
+    partStarts,
+    ringStarts,
+    positionStarts,
+  };
 }
 
 /**
@@ -199,7 +214,6 @@ function gatherGeometry(
  * when the layer has a row deleted or brought back
  *
  * @param rows - The rows the change lists, by layer
- * @param valuesPerPosition - The number of values of a position of a layer
  * @param counts - Where the work is counted
  * @returns The values before, by layer (empty when the change lists no row there was before)
  * @internal
@@ -208,7 +222,6 @@ export function valuesBeforeOf(
   before: ValuesBefore,
   read: ReadBefore,
   rows: ReadonlyMap<string, LayerRowsChange>,
-  valuesPerPosition: (layerId: string) => number,
   counts: readonly WorkCounts[],
 ): Map<string, RowValues> {
   const out = new Map<string, RowValues>();
@@ -336,7 +349,6 @@ export function valuesBeforeOf(
           sources,
           from.subarray(start, end),
           at.subarray(start, end),
-          valuesPerPosition(layer.id),
           counts,
         ),
       }),

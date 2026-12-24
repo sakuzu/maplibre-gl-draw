@@ -329,10 +329,7 @@ function writeRange(store: Store, doc: Doc, from: number, to: number): void {
       store.createRows({
         ids: features.map((f) => f.id),
         fields: newRowFields(features, doc.places.slice(from, to)),
-        geometry: geometryColumnOf(
-          features.map((f) => f.geometry),
-          2,
-        ),
+        geometry: geometryColumnOf(features),
       }),
     'remote',
   );

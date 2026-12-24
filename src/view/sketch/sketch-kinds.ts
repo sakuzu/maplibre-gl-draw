@@ -44,6 +44,7 @@ import {
 import { builtInGeometryKind } from '../../shared/utils/coordinates.js';
 import { patchUpdates } from '../../shared/utils/feature-patch.js';
 import { idSetOfIds } from '../../shared/utils/id-set-view.js';
+import { axesField, valuesOfAxes, valuesOfCoordinates } from '../../shared/utils/position-axes.js';
 import {
   placeVertices,
   type VertexPlace,
@@ -60,7 +61,7 @@ import {
   type RowGeometryAt,
   type RowGroup,
 } from '../../store/built-in/drawn-rows.js';
-import type { Feature, TransformOperation } from '../../store/types.js';
+import type { Feature, MadeFeature, TransformOperation } from '../../store/types.js';
 import type { DrawnEdit, Sketch, SketchEdit, SketchTarget } from './sketches.js';
 
 /**
@@ -246,33 +247,27 @@ function placedFeature(
   return { ...feature, geometry };
 }
 
-/** The number of values of the first position of nested positions (0 for none) */
-function valuesOfFirst(positions: unknown): number {
-  let at = positions;
-  while (Array.isArray(at) && Array.isArray(at[0])) at = at[0];
-  return Array.isArray(at) ? at.length : 0;
-}
-
 /**
  * Whether the geometry of a patch fits a feature as it is now: of the kind of geometry of its type
- * (any for a custom type), its positions of as many values as those of its layer. A patch of a
+ * (any for a custom type), its positions of as many values as its axes take, unless the patch gives
+ * its axes. A patch of a
  * feature that was not there when its sketch was added was checked without them, so its geometry
  * is drawn only once it fits the feature that came
  *
- * @param valuesPerPosition - The number of values of the positions of the feature's layer
+ * @param values - The number of values of the positions of the feature
  */
-function patchGeometryFits(type: string, valuesPerPosition: number, patch: FeaturePatch): boolean {
+function patchGeometryFits(type: string, values: number, patch: FeaturePatch): boolean {
   const geometry = patch.geometry as { type?: unknown; coordinates?: unknown } | undefined;
   if (!geometry) return true;
   const kind = builtInGeometryKind(type);
   if (kind !== undefined && geometry.type !== kind) return false;
-  return valuesOfFirst(geometry.coordinates) === valuesPerPosition;
+  return patch.axes !== undefined || valuesOfCoordinates(geometry.coordinates) === values;
 }
 
 /** A patch without its geometry when its geometry does not fit the feature (`patchGeometryFits`) */
-function fittingPatch(type: string, valuesPerPosition: number, patch: FeaturePatch): FeaturePatch {
-  if (patchGeometryFits(type, valuesPerPosition, patch)) return patch;
-  const { geometry: _geometry, ...rest } = patch;
+function fittingPatch(type: string, values: number, patch: FeaturePatch): FeaturePatch {
+  if (patchGeometryFits(type, values, patch)) return patch;
+  const { geometry: _geometry, axes: _axes, ...rest } = patch;
   return rest;
 }
 
@@ -281,12 +276,16 @@ function fittingPatch(type: string, valuesPerPosition: number, patch: FeaturePat
  * (`shared/utils/feature-patch.ts`), the geometry of the patch left out when it does not fit it
  */
 function patchedFeature(feature: Feature, given: FeaturePatch, counts?: WorkCounts): Feature {
-  const coordinates = (feature.geometry as { coordinates?: unknown }).coordinates;
-  const patch = fittingPatch(feature.type, valuesOfFirst(coordinates), given);
+  const patch = fittingPatch(feature.type, valuesOfAxes(feature.axes), given);
   const updates = patchUpdates(feature, patch);
   // The feature, its values, and the records merged
   countWork(counts, 'objectsCreated', 4);
-  return { ...feature, ...updates };
+  const { axes: _axes, ...rest } = { ...feature, ...updates };
+  const patched: MadeFeature = {
+    ...rest,
+    ...axesField('axes' in updates ? updates.axes : feature.axes),
+  };
+  return patched as Feature;
 }
 
 /**

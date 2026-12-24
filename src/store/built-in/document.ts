@@ -42,7 +42,7 @@ import { createWorkCounts } from '../../shared/work-counts.js';
 import { createChanges } from './changes.js';
 import { tablesWorkerOf } from './pages.js';
 import { createRowBoxesSlot, rowBoxesOfSlot } from './row-boxes.js';
-import { ROW_COLUMNS } from './row-columns.js';
+import { ROW_COLUMNS, ROW_DIMENSIONS } from './row-columns.js';
 import type { RowPageWorker, RowSpatialIndexing, StoreGroup } from './types.js';
 
 export { ROW_COLUMNS } from './row-columns.js';
@@ -60,34 +60,6 @@ const STATE_HIDDEN = 1 << 7;
 const STATE_GROUP_HIDDEN = 1 << 8;
 
 /**
- * How the positions of the rows of a layer are held: the number of values of a position, and
- * what the third one is when there are three
- *
- * @internal
- */
-export interface LayerPositions {
-  readonly valuesPerPosition: 2 | 3 | 4;
-  readonly thirdValue: 'height' | 'measure';
-}
-
-/** The positions of a layer given no options: longitude and latitude */
-const PLANE_POSITIONS: LayerPositions = Object.freeze({
-  valuesPerPosition: 2,
-  thirdValue: 'height',
-});
-
-/**
- * The dimensions of the table of a layer whose positions are held so
- *
- * @internal
- */
-export function dimensionsOfPositions(positions: LayerPositions): 'xy' | 'xyz' | 'xym' | 'xyzm' {
-  if (positions.valuesPerPosition === 2) return 'xy';
-  if (positions.valuesPerPosition === 4) return 'xyzm';
-  return positions.thirdValue === 'measure' ? 'xym' : 'xyz';
-}
-
-/**
  * Opens an empty document
  *
  * @param spatialIndexing - How the boxes of the rows and the order of their spatial index are
@@ -97,12 +69,11 @@ export function dimensionsOfPositions(positions: LayerPositions): 'xy' | 'xyz' |
  * @internal
  */
 export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowPageWorker) {
-  /** How the positions of each layer are held, by the id of the layer */
-  const layerPositions = new Map<string, LayerPositions>();
   /** The boxes of the rows of the types that give theirs: none until an instance sets them */
   const rowBoxes = createRowBoxesSlot();
   const { tables, writer: rowWrites } = createTables({
     columns: ROW_COLUMNS,
+    rowDimensions: ROW_DIMENSIONS,
     groupColumns: GROUP_COLUMNS,
     valueStates: Object.freeze({
       rowFlags: Object.freeze([Object.freeze({ column: 'hidden', states: STATE_HIDDEN })]),
@@ -111,8 +82,6 @@ export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowP
     hiddenMask: STATE_HIDDEN | STATE_GROUP_HIDDEN,
     // The order as a viewer reads it (`TableReads.listed`) leaves out the same rows and groups
     unlistedMask: STATE_HIDDEN | STATE_GROUP_HIDDEN,
-    dimensionsOf: (layerId) =>
-      dimensionsOfPositions(layerPositions.get(layerId) ?? PLANE_POSITIONS),
     ...(spatialIndexing && { coordinateSystem: spatialIndexing }),
     ...(worker && { worker: tablesWorkerOf(worker) }),
     rowBoxes: rowBoxesOfSlot(rowBoxes),
@@ -124,8 +93,6 @@ export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowP
     rows: tables,
     /** The writing side of the tables of the rows */
     rowWrites,
-    /** How the positions of each layer are held, by the id of the layer */
-    layerPositions,
     /** The boxes of the rows of the types that give theirs (`row-boxes.ts`) */
     rowBoxes,
     /** The layers, by id */
@@ -148,11 +115,7 @@ export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowP
     /** The amounts of work done */
     counts,
     /** The transactions, the listeners, and the deleted rows kept for them */
-    changes: createChanges(
-      counts,
-      rowWrites,
-      (layerId) => (layerPositions.get(layerId) ?? PLANE_POSITIONS).valuesPerPosition,
-    ),
+    changes: createChanges(counts, rowWrites),
   };
 }
 
@@ -162,28 +125,6 @@ export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowP
  * @internal
  */
 export type StoreDocument = ReturnType<typeof openDocument>;
-
-/**
- * How the positions of the rows of a layer are held (those of a layer given no options when it
- * is not there)
- *
- * @internal
- */
-export function positionsOf(document: StoreDocument, layerId: string): LayerPositions {
-  return document.layerPositions.get(layerId) ?? PLANE_POSITIONS;
-}
-
-/**
- * The dimensions of the table of a layer (those of a layer given no options when it is not there)
- *
- * @internal
- */
-export function dimensionsOfLayer(
-  document: StoreDocument,
-  layerId: string,
-): 'xy' | 'xyz' | 'xym' | 'xyzm' {
-  return dimensionsOfPositions(positionsOf(document, layerId));
-}
 
 /**
  * The layer of the parent of a row: the parent when it is a layer, the layer of the group it

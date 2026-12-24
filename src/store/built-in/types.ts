@@ -16,6 +16,7 @@ import type {
   Group,
   Layer,
   Metadata,
+  PositionAxes,
 } from '../../api/model.js';
 
 /**
@@ -73,8 +74,7 @@ import type {
  *   cannot apply (a row or an id that names nothing, a value of the wrong kind) may throw instead,
  *   storing nothing.
  * - A write of many rows or pages applies to all of them or to none. The rows of one write
- *   (`createRows`, `writeRows`) and of one read (`tables.readValues`) are those of one layer, so
- *   that their geometries have one number of values per position.
+ *   (`createRows`, `writeRows`) and of one read (`tables.readValues`) are those of one layer.
  * - The stacking order: `createLayer` adds the new layer at the front unless the order already
  *   holds it, `deleteLayer` takes it out, and no other write adds or removes entries. The change
  *   of a `createLayer` and of a `deleteLayer` always carries the change of the stacking order
@@ -195,11 +195,9 @@ export interface Store extends StoreView {
   /**
    * Creates a layer. It goes to the front of the stacking order unless the order holds its id.
    *
-   * @param options - The number of values of the positions of its rows, read once (2 when it is
-   *   left out): a layer of positions with a height or a measure keeps them
    * @returns False when the id is in use
    */
-  createLayer(layer: Layer, options?: LayerRowOptions): boolean;
+  createLayer(layer: Layer): boolean;
   /** Changes the fields given of a layer. */
   updateLayer(id: string, updates: Partial<Layer>): boolean;
   /**
@@ -268,18 +266,6 @@ export interface Store extends StoreView {
    * ```
    */
   newOperationId(): number;
-}
-
-/** The options of {@link Store.createLayer}. */
-export interface LayerRowOptions {
-  /**
-   * The number of values of each position of the rows of the layer: 2 (longitude, latitude), 3
-   * (and the height in meters, or a measure) or 4 (both). 2 when it is left out; it does not change
-   * afterwards. The rows of a layer of 3 or 4 values are drawn and hit by their first two
-   */
-  readonly valuesPerPosition?: 2 | 3 | 4;
-  /** What the third value is when there are 3: `height` (Z, the default) or `measure` (M) */
-  readonly thirdValue?: 'height' | 'measure';
 }
 
 /**
@@ -452,12 +438,14 @@ export type RowRef = number;
  *
  * - `type`: the type of the feature (`'Polygon'`, `'Circle'`, the name of a custom type), a
  *   non-empty string
- * - `geometry`: the positions; named so in the lists of fields (`LayerRowsChange.fields`,
- *   `readValues`), its values travel as a {@link GeometryColumn} (`RowValues.geometry`), never as
- *   values of `fields`. Its positions have the number of values of the layer
- *   (`tables.getValuesPerPosition`), every value a finite number, and the rings of its polygons
- *   are closed. A row may have none (255 in {@link GeometryColumn.types}), a new row included:
- *   it is held, read and counted as any other row, and is not drawn nor hit tested
+ * - `geometry`: the positions and their axes ({@link GeometryColumn.axes}); named so in the lists
+ *   of fields (`LayerRowsChange.fields`, `readValues`), its values travel as a
+ *   {@link GeometryColumn} (`RowValues.geometry`), never as values of `fields`. The longitudes and the
+ *   latitudes are finite numbers, the heights and the measures finite numbers or NaN (not there),
+ *   and NaN in a row whose axes do not name them; the rings of its polygons are closed. The axes
+ *   are written with the positions, and change with them alone. A row may have none (255 in
+ *   {@link GeometryColumn.types}), a new row included: it is held, read and counted as any other row, and
+ *   is not drawn nor hit tested
  * - `visible`: true for a feature that is visible itself, as `Feature.visible`; a boolean
  * - `locked`: true for a feature that is locked; a boolean
  * - `style`: the whole style of the feature, an object (`{}` for none) whose values are values
@@ -558,12 +546,25 @@ export interface GeometryColumn {
    */
   readonly types: Uint8Array;
   /**
+   * What the heights and the measures of the positions of each row are, one entry per row:
+   * undefined for a row that has neither. Left out when no row has any. The rows of the same axes
+   * share one frozen object
+   */
+  readonly axes?: readonly (PositionAxes | undefined)[];
+  /**
    * The positions of every row, one after the other, `valuesPerPosition` numbers each: the
-   * longitude and the latitude in degrees, then the height in meters or the measure when the layer
-   * has them; the rings closed
+   * longitude and the latitude in degrees, then the height in meters, then the measure; the rings
+   * closed. The place of a value says what it is: the third is a height, never a measure. A value a
+   * position does not have is NaN, as is every height or measure of a row whose axes do not name
+   * it
    */
   readonly coordinates: Float64Array;
-  /** The number of values of a position: 2, 3 or 4 */
+  /**
+   * The number of values of a position: 4 when a row of the column has a measure, 3 when one has
+   * a height and none a measure, 2 otherwise. The same row is read with another number beside
+   * other rows: compare rows of two columns with {@link isSameRowGeometry}, and copy them with
+   * {@link copyRowPositions}
+   */
   readonly valuesPerPosition: number;
   /** Where the parts of each row start, in parts (one more entry than there are rows) */
   readonly partStarts: Int32Array;
@@ -642,17 +643,6 @@ export interface FeatureTables {
   /** The id of the group of a reference (undefined for an unknown reference) */
   getGroupId(groupRef: number): string | undefined;
   /**
-   * The number of values of each position of the rows of a layer
-   * ({@link LayerRowOptions.valuesPerPosition}), or undefined for a layer that is not there
-   */
-  getValuesPerPosition(layerId: string): 2 | 3 | 4 | undefined;
-  /**
-   * What the third value of the positions of a layer is ({@link LayerRowOptions.thirdValue}):
-   * `height` or `measure` for a layer of 3 values, `height` for one of 4 (the fourth is the
-   * measure), or undefined for a layer of 2 values or one that is not there
-   */
-  getThirdValue(layerId: string): 'height' | 'measure' | undefined;
-  /**
    * Reads the references of the rows of layers, a batch at a time (the deleted rows left out);
    * read their values with `readValues` or {@link LayerTableView}.
    */
@@ -667,8 +657,8 @@ export interface FeatureTables {
    * main entry, `FeatureValues`) is read too, by its reference: its fields give the values it had
    * when it was deleted, and `deleted` gives 1. A row that nothing keeps any more is not there.
    *
-   * The rows are those of one layer, so that the geometries have one number of values per
-   * position.
+   * The rows are those of one layer. Their geometries are read with as many values per position
+   * as the row of the most has (see {@link GeometryColumn.valuesPerPosition}).
    *
    * @throws `DrawError` with the code `invalidInput` when the rows are in more than one layer
    */
@@ -809,18 +799,17 @@ export interface StoreChange {
   origins?: readonly unknown[];
   /**
    * The values the rows had before the transaction, by the id of the layer they are in (as `rows`
-   * lists them), so that the geometries of one layer have one number of values per position: for
-   * every field the transaction wrote (`parent` and `orderKey` included, and the keys of the style
-   * written), with `deleted` for the rows it deleted or brought back. A row that had no geometry
-   * has 255 (written back, its geometry is taken off), and a row that had no style has `{}`. A row
-   * created by the transaction has none. In a change with `reset`, the rows taken out have every
-   * field they had (their geometry, their type, their place, their flags, every attribute and every
-   * key of their style): they cannot be read from the tables once they are taken out. When the
-   * transaction wrote a field of some of the rows only, `written` of the values tells which (a
-   * Store that leaves it out says that every row was written every field, and a change written back
-   * then overwrites what the other rows got since). Every field a write made to the Store directly
-   * gives is written to the rows it marks (to every row, without marks), a value equal to the one
-   * the row had included. Only for a listener that asked for them, for this source
+   * lists them): for every field the transaction wrote (`parent` and `orderKey` included, and the
+   * keys of the style written), with `deleted` for the rows it deleted or brought back. A row that
+   * had no geometry has 255 (written back, its geometry is taken off), and a row that had no style
+   * has `{}`. A row created by the transaction has none. In a change with `reset`, the rows taken
+   * out have every field they had (their geometry, their type, their place, their flags, every
+   * attribute and every key of their style): they cannot be read from the tables once they are
+   * taken out. When the transaction wrote a field of some of the rows only, `written` of the values
+   * tells which (a Store that leaves it out says that every row was written every field, and a
+   * change written back then overwrites what the other rows got since). Every field a write made to
+   * the Store directly gives is written to the rows it marks (to every row, without marks), a value
+   * equal to the one the row had included. Only for a listener that asked for them, for this source
    * ({@link SubscribeOptions.previousValues}).
    */
   previousValues?: ReadonlyMap<string, RowValues>;
@@ -1005,6 +994,12 @@ export interface RowInput {
    * LineString), or null for a row without one
    */
   readonly geometry: Geometry | null;
+  /**
+   * What the heights and the measures of its positions are; none when it is left out. A position
+   * has 2 values without axes, 3 (the height) with `z` alone and 4 (the height, the measure) with
+   * `m`; a height or a measure that is not there is NaN
+   */
+  readonly axes?: PositionAxes;
   /** The key of its order, among the members of its group or the items of its layer */
   readonly orderKey: string;
   /** The id of its group, one of `RowPageBuilderOptions.groups`; none when it is left out */
@@ -1031,10 +1026,6 @@ export interface RowPageBuilderOptions {
     readonly id: string;
     readonly orderKey: string;
   }[];
-  /** The number of values of the positions of the layer the pages go to (2 when it is left out) */
-  readonly valuesPerPosition?: 2 | 3 | 4;
-  /** What the third value is when there are 3, as the layer has it ({@link LayerRowOptions.thirdValue}): `height` (the default) or `measure` */
-  readonly thirdValue?: 'height' | 'measure';
   /** The system of the boxes, the one the Store is given ({@link StoreOptions.spatialIndexing}) */
   readonly spatialIndexing?: RowSpatialIndexing;
 }

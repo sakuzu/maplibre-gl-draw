@@ -14,6 +14,14 @@
  */
 
 import { DrawError } from '../../shared/errors.js';
+import type { PositionAxes } from '../../shared/types/model.js';
+import {
+  axesProblem,
+  HEIGHT_AT,
+  hasValueAt,
+  isSamePosition,
+  valuesOfAxes,
+} from '../../shared/utils/position-axes.js';
 import { NO_GEOMETRY_TYPE } from './geometry-column.js';
 import type { FeatureRowField, GeometryColumn, NewRows, RowValues } from './types.js';
 
@@ -283,11 +291,12 @@ function isInt32(value: unknown): value is Int32Array {
 /**
  * Why the arrays of a geometry column do not hold the geometries of `rows` rows (null when they
  * do): the starts of the parts, the rings and the positions from 0 and never decreasing, one more
- * entry than what they start, and the values of every position (2, 3 or 4 of them; whether that is
- * the number of the layer is a rule of the rows that have a geometry, see `validateRowValues`)
+ * entry than what they start, the values of every position (2, 3 or 4 of them; whether they are
+ * enough for the axes of a row is a rule of the rows that have a geometry), and an entry of the
+ * axes per row, when they are given
  */
 function columnProblem(geometry: GeometryColumn, rows: number): string | null {
-  const { types, coordinates, partStarts, ringStarts, positionStarts } = geometry;
+  const { types, axes, coordinates, partStarts, ringStarts, positionStarts } = geometry;
   if (!(types instanceof Uint8Array) || types.length !== rows) {
     return `the types are not a Uint8Array of ${rows} entries`;
   }
@@ -295,6 +304,9 @@ function columnProblem(geometry: GeometryColumn, rows: number): string | null {
   const valuesPerPosition = geometry.valuesPerPosition;
   if (valuesPerPosition !== 2 && valuesPerPosition !== 3 && valuesPerPosition !== 4) {
     return `${String(valuesPerPosition)} is not a number of values of a position (2, 3 or 4)`;
+  }
+  if (axes !== undefined && (!Array.isArray(axes) || axes.length !== rows)) {
+    return `the axes are not an array of ${rows} entries`;
   }
   const levels: Array<[string, unknown, number]> = [
     ['parts', partStarts, rows],
@@ -322,18 +334,38 @@ function isClosed(geometry: GeometryColumn, ring: number): boolean {
   const first = positionStarts[ring];
   const last = positionStarts[ring + 1] - 1;
   if (last < first) return false;
-  for (let k = 0; k < n; k++) {
-    if (coordinates[first * n + k] !== coordinates[last * n + k]) return false;
+  return isSamePosition(coordinates, first * n, n, coordinates, last * n, n);
+}
+
+/**
+ * Why a value of a position of a row is not one (null when it is): a finite longitude or latitude,
+ * or a height or a measure that is a finite number or not there (NaN), and is not there in a row
+ * whose axes do not have it
+ *
+ * @param place - The place of the value in the position, from 0
+ * @internal
+ */
+export function positionValueProblem(
+  value: unknown,
+  place: number,
+  axes: PositionAxes | undefined,
+): string | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (hasValueAt(axes, place)) return null;
+    return place === HEIGHT_AT
+      ? 'a position has a height, and the axes do not name one (z)'
+      : 'a position has a measure, and the axes do not name one (m)';
   }
-  return true;
+  if (place >= HEIGHT_AT && Number.isNaN(value)) return null;
+  return 'a position has a value that is not a finite number';
 }
 
 /**
  * Why the geometry of one row is not one (null when it is): a type of `GEOMETRY_TYPES` with its
  * parts, rings and positions (a Point one part of one ring of one position, a LineString one part
  * of one ring, a Polygon one part, a MultiPoint parts of one ring of one position, a
- * MultiLineString parts of one ring), every value finite, the rings of the polygons closed; a row
- * of none (a new row among them) has no part
+ * MultiLineString parts of one ring), its axes and the values of its positions by them, the rings
+ * of the polygons closed; a row of none (a new row among them) has no part
  */
 function geometryProblem(geometry: GeometryColumn, row: number): string | null {
   const { types, coordinates, partStarts, ringStarts, positionStarts } = geometry;
@@ -345,6 +377,14 @@ function geometryProblem(geometry: GeometryColumn, row: number): string | null {
   if (type > MULTI_POLYGON) return `${type} is not the index of a type of geometry`;
   if ((type === POINT || type === LINE_STRING || type === POLYGON) && parts !== 1) {
     return `the geometry has ${parts} parts, its type one`;
+  }
+  const axes = geometry.axes?.[row];
+  if (axes !== undefined) {
+    const problem = axesProblem(axes);
+    if (problem !== null) return problem;
+    if (valuesOfAxes(axes) > n) {
+      return `the positions have ${n} values, the axes of the row ${valuesOfAxes(axes)}`;
+    }
   }
   const single = type === POINT || type === LINE_STRING || type === MULTI_POINT;
   const oneRing = single || type === MULTI_LINE_STRING;
@@ -358,9 +398,12 @@ function geometryProblem(geometry: GeometryColumn, row: number): string | null {
       if ((type === POINT || type === MULTI_POINT) && to - from !== 1) {
         return `a point has ${to - from} positions`;
       }
-      for (let at = from * n; at < to * n; at++) {
-        if (!Number.isFinite(coordinates[at])) {
-          return 'a position has a value that is not a finite number';
+      for (let at = from * n; at < to * n; at += n) {
+        for (let k = 0; k < n; k++) {
+          const value = coordinates[at + k];
+          if (k < HEIGHT_AT && Number.isFinite(value)) continue;
+          const problem = positionValueProblem(value, k, axes);
+          if (problem !== null) return problem;
         }
       }
       if ((type === POLYGON || type === MULTI_POLYGON) && !isClosed(geometry, ring)) {
@@ -411,32 +454,22 @@ export function writtenMarksOf(
  * Checks values of rows against the rules of their fields ({@link FeatureRowField}) before they
  * are written, without a Store: for a caller that writes values that came from elsewhere (from
  * another program), so that one wrong value does not make a whole write refused. It checks the
- * values themselves (their kinds, the geometries and their number of values per position, which
- * is the one of the layer when a row written a geometry has one), not the rows they name nor what
+ * values themselves (their kinds, the geometries, and the values of their positions by the axes of
+ * each row, see {@link GeometryColumn.axes}), not the rows they name nor what
  * depends on the document (a reference that names no row or is given twice, an id in use, a parent
  * that is not there). A field of a row the values do not mark (`RowValues.written`) is not
  * written, and its entry is not checked.
  *
  * @param values - The values, as they would be given to `writeRows` or `createRows`
- * @param valuesPerPosition - The number of values of a position of the layer they go to
  * @returns The first value that breaks a rule: the index of its row in the values, its field
  *   (`'deleted'` for the deletion; `'written'`, at row 0, for marks that are not marks of the rows)
  *   and the reason in English, for logs; or `null` when every value keeps the rules
  */
-export function validateRowValues(
-  values: RowValues | NewRows,
-  valuesPerPosition: 2 | 3 | 4,
-): {
+export function validateRowValues(values: RowValues | NewRows): {
   readonly row: number;
   readonly field: FeatureRowField | 'deleted' | 'written';
   readonly reason: string;
 } | null {
-  if (valuesPerPosition !== 2 && valuesPerPosition !== 3 && valuesPerPosition !== 4) {
-    throw new DrawError(
-      'invalidInput',
-      `validateRowValues: ${String(valuesPerPosition)} is not a number of values of a position (2, 3 or 4)`,
-    );
-  }
   if (typeof values !== 'object' || values === null) {
     throw new DrawError('invalidInput', 'validateRowValues: the values are not values of rows');
   }
@@ -509,15 +542,6 @@ export function validateRowValues(
     if (geometry !== undefined && geometryMarks?.[row] !== 0) {
       const problem = geometryProblem(geometry, row);
       if (problem !== null) return error(row, 'geometry', problem);
-      // The positions of a row with a geometry have the number of values of the layer
-      const given = geometry.valuesPerPosition;
-      if (geometry.types[row] !== NO_GEOMETRY_TYPE && given !== valuesPerPosition) {
-        return error(
-          row,
-          'geometry',
-          `the positions have ${given} values, the layer's ${valuesPerPosition}`,
-        );
-      }
     }
   }
   return null;

@@ -39,6 +39,7 @@
  */
 
 import type { BulkRowWork } from '../../operations/bulk-work.js';
+import { axesField } from '../../shared/utils/position-axes.js';
 import { sameValue } from '../../shared/utils/same-value.js';
 import {
   compareRings,
@@ -48,6 +49,7 @@ import {
 } from '../../shared/utils/vertex-changes.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
+import type { RowGeometries } from '../../store/built-in/row-geometries.js';
 import type {
   FeatureRowField,
   FeatureTables,
@@ -122,6 +124,8 @@ class GeometryBuilder {
   rings = 0;
   positions = 0;
   readonly valuesPerPosition: number;
+  /** The axes of each row, made with the first row that has some */
+  axes: (VertexGeometry['axes'] | undefined)[] | undefined;
 
   constructor(rows: number, valuesPerPosition: number) {
     this.valuesPerPosition = valuesPerPosition;
@@ -141,9 +145,8 @@ class GeometryBuilder {
   }
 
   /**
-   * Adds a geometry: the rows of a column read in place, or one of its own. A position of another
-   * number of values keeps those both have, and holds no value (NaN) for the others, as the Store
-   * reads the values before into the layer a row is in
+   * Adds a geometry: the rows of a column read in place, or one of its own, with its axes. A
+   * value its column does not hold is not there (NaN)
    */
   add(g: VertexGeometry, type: number): void {
     const n = this.valuesPerPosition;
@@ -156,6 +159,12 @@ class GeometryBuilder {
     const positionCount =
       (g.positionStarts[firstRing + ringCount] ?? firstPosition) - firstPosition;
     this.types[this.rows] = type;
+    if (g.axes !== undefined) {
+      this.axes ??= new Array<VertexGeometry['axes'] | undefined>(this.types.length).fill(
+        undefined,
+      );
+      this.axes[this.rows] = g.axes;
+    }
     this.ringStarts = GeometryBuilder.#grown(this.ringStarts, this.parts + parts + 1);
     for (let p = 1; p <= parts; p++) {
       this.ringStarts[this.parts + p] = this.rings + (g.ringStarts[p] - firstRing);
@@ -187,14 +196,16 @@ class GeometryBuilder {
 
   /** The column */
   build(): GeometryColumn {
-    return {
+    const column: RowGeometries = {
       types: this.types.subarray(0, this.rows),
+      ...axesField(this.axes?.slice(0, this.rows)),
       coordinates: this.coordinates.subarray(0, this.positions * this.valuesPerPosition),
       valuesPerPosition: this.valuesPerPosition,
       partStarts: this.partStarts.subarray(0, this.rows + 1),
       ringStarts: this.ringStarts.subarray(0, this.parts + 1),
       positionStarts: this.positionStarts.subarray(0, this.rings + 1),
     };
+    return column as GeometryColumn;
   }
 }
 
@@ -568,9 +579,7 @@ function restoreWork(
     }
     /** The rows whose layer before is gone: their place is not written, and they stay in theirs */
     const staysInPlace = new Uint8Array(rows.length);
-    /** The rows that go back to a place they had before: a geometry before goes back with it */
-    const goesBack = new Uint8Array(rows.length);
-    /** The parent each of those goes back into */
+    /** The parent each row that goes back to a place it had before goes back into */
     const parentBack: Array<string | undefined> = new Array(rows.length);
     // A row written back with a parent goes into the layer of that parent, whichever layer it is
     // in now; the others stay in theirs
@@ -587,10 +596,7 @@ function restoreWork(
       bringGroupBack(parent, broughtBack);
       const target = layerOfParent(layer, parent, part);
       if (target !== undefined && !layer.getLayer(target)) staysInPlace[k] = 1;
-      else {
-        goesBack[k] = 1;
-        parentBack[k] = parent;
-      }
+      else parentBack[k] = parent;
       targetOf[k] =
         target === undefined || staysInPlace[k] === 1 ? layerOf[k] : indexOf(layers, target);
     }
@@ -639,7 +645,6 @@ function restoreWork(
 
     /** Writes the rows of a batch that are in one layer */
     function writeLayer(layerId: string, inLayer: readonly number[]): void {
-      const n = tables.getValuesPerPosition(layerId) ?? 2;
       const deleteRows: number[] = [];
       const withGeometry: number[] = [];
       const others: number[] = [];
@@ -713,7 +718,7 @@ function restoreWork(
             fieldGiven = true;
             give(field, k, column[at]);
           }
-          const kind = geometryKindOf(k, part, at);
+          const kind = part.geometryKinds?.[at];
           if (kind === GEOMETRY_WHOLE || kind === GEOMETRY_VERTICES) geometryWritten = true;
           if (kind === GEOMETRY_VERTICES) byVertices[k] = 1;
         }
@@ -740,18 +745,6 @@ function restoreWork(
       }
       if (withGeometry.length > 0) writeGeometries(withGeometry);
       if (others.length > 0) writeRows(layerId, others, fieldValues, deletedAfter, undefined);
-
-      /**
-       * How the geometry of a row is written back. A whole one whose positions have another number
-       * of values than the layer the row stays in is left as it is
-       */
-      function geometryKindOf(k: number, part: ValueRows, at: number): number | undefined {
-        const kind = part.geometryKinds?.[at];
-        const column = part.before?.geometry;
-        if (kind !== GEOMETRY_WHOLE || goesBack[k] === 1 || column === undefined) return kind;
-        const fits = column.valuesPerPosition === n || column.types[at] === NO_GEOMETRY_TYPE;
-        return fits ? kind : undefined;
-      }
 
       /** The style now of the rows some value holds the whole style of, read at once */
       function wholeStylesNow(list: readonly number[]): Map<number, unknown> {
@@ -783,7 +776,6 @@ function restoreWork(
 
       /** Writes rows with their geometries */
       function writeGeometries(list: readonly number[]): void {
-        const geometry = new GeometryBuilder(list.length, n);
         // The geometries now of the rows written back vertex by vertex
         const vertexRows = list.filter((k) => byVertices[k] === 1);
         const now =
@@ -797,6 +789,16 @@ function restoreWork(
         vertexRows.forEach((k, j) => {
           nowAt.set(k, j);
         });
+        // As many values as the column of any geometry taken
+        let values = now?.valuesPerPosition ?? 2;
+        for (const k of list) {
+          for (let h = 0; h < holderCount[k]; h++) {
+            const { shared } = given[holders[k * valueCount + h]];
+            const before = shared.rowsOf(slots[k * valueCount + h]).before?.geometry;
+            values = Math.max(values, before?.valuesPerPosition ?? 2);
+          }
+        }
+        const geometry = new GeometryBuilder(list.length, values);
         /** The rows given a geometry before whole, which their change takes back whole too */
         const whole: number[] = [];
         for (const k of list) {
@@ -811,7 +813,7 @@ function restoreWork(
             const shared = given[v].shared;
             const part = shared.rowsOf(slot);
             const at = slot - part.start;
-            const kind = geometryKindOf(k, part, at);
+            const kind = part.geometryKinds?.[at];
             const column = part.before?.geometry;
             if (!column) continue;
             if (kind === GEOMETRY_WHOLE) {

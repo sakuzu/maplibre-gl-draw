@@ -442,18 +442,15 @@ describe('what a replacement keeps', () => {
   it('keeps the layers, their order, the metadata and the files for GeoJSON and an image', async () => {
     const { draw, base } = instance();
     draw.layers.create({ id: 'a', name: 'A' });
-    base.createLayer(
-      {
-        id: 'z',
-        name: 'Z',
-        visible: true,
-        locked: false,
-        opacity: 1,
-        styleRule: undefined,
-        metadata: undefined,
-      } as Parameters<Store['createLayer']>[0],
-      { valuesPerPosition: 3 },
-    );
+    base.createLayer({
+      id: 'z',
+      name: 'Z',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      styleRule: undefined,
+      metadata: undefined,
+    } as Parameters<Store['createLayer']>[0]);
     draw.metadata.update({ title: 'kept' });
     base.createFile({ id: 'f0', mimeType: 'image/png', dataURL: PNG });
     const order = draw.layers.getOrder();
@@ -465,8 +462,6 @@ describe('what a replacement keeps', () => {
       expect(draw.layers.getOrder()).toEqual(order);
       expect(draw.metadata.get()).toMatchObject({ title: 'kept' });
       expect(base.listFiles().map((file) => file.id)).toContain('f0');
-      // The layer of three values per position keeps them
-      expect(base.tables.getValuesPerPosition('z')).toBe(3);
     }
   });
 

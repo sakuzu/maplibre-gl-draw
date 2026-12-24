@@ -11,11 +11,18 @@
 
 import type { Geometry, Position } from 'geojson';
 import { isNoGeometry, NO_GEOMETRY } from '../../shared/utils/no-geometry.js';
+import {
+  axesField,
+  createSharedAxes,
+  isSameAxes,
+  valuesOfAxes,
+} from '../../shared/utils/position-axes.js';
 import { sameValue } from '../../shared/utils/same-value.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
+import type { RowGeometries } from '../../store/built-in/row-geometries.js';
 import type { FeatureRowField, GeometryColumn, RowValues } from '../../store/built-in/types.js';
 import { GEOMETRY_TYPES } from '../../store/built-in/types.js';
-import type { Feature, FeatureStyle } from '../../store/types.js';
+import type { Feature, FeatureStyle, MadeFeature, PositionAxes } from '../../store/types.js';
 
 /** The prefix of the fields of the attributes of a row */
 export const PROPERTY_FIELD = 'properties:';
@@ -70,12 +77,19 @@ export function frozenValue<T>(value: T): T {
 
 /**
  * A frozen feature made from a base and the fields that change, copying only those fields (the
- * base is already frozen)
+ * base is already frozen). Axes given undefined are taken off
  */
 export function frozenFeature(base: Feature | undefined, changes: Partial<Feature>): Feature {
   const feature = { ...base } as Record<string, unknown>;
   for (const key of Object.keys(changes)) {
     feature[key] = frozenValue((changes as Record<string, unknown>)[key]);
+  }
+  // A feature without a height or a measure does not have the key
+  if (
+    'axes' in feature &&
+    (feature.axes === undefined || isNoGeometry(feature.geometry as Geometry))
+  ) {
+    delete feature.axes;
   }
   return Object.freeze(feature) as unknown as Feature;
 }
@@ -109,16 +123,30 @@ function isGeometry(geometry: Geometry | null): geometry is Geometry {
   return geometry !== null && !isNoGeometry(geometry);
 }
 
+/** A geometry with its axes, as a feature holds them (`null` for a feature without one) */
+export interface GeometryWithAxes {
+  readonly geometry: Geometry | null;
+  readonly axes?: PositionAxes;
+}
+
 /**
- * The geometries as a column of positions, one row each, with `valuesPerPosition` values per
- * position. It is where a feature becomes a row: a geometry `null` and the one a row without a
- * geometry is read with (`NO_GEOMETRY`) are a row without one, of the type `NO_GEOMETRY_TYPE`
+ * The geometries of features as a column of positions, one row each, with the number of values per
+ * position the axes of the rows take together. It is where a feature becomes a row: a geometry
+ * `null` and the one a row without a geometry is read with (`NO_GEOMETRY`) are a row without one,
+ * of the type `NO_GEOMETRY_TYPE`, which has no axes
  */
-export function geometryColumnOf(
-  geometries: readonly (Geometry | null)[],
-  valuesPerPosition: number,
-): GeometryColumn {
+export function geometryColumnOf(rows: readonly GeometryWithAxes[]): GeometryColumn {
+  const geometries = rows.map(({ geometry }) => geometry);
   const all = geometries.map((geometry) => (isGeometry(geometry) ? partsOf(geometry) : []));
+  let axes: (PositionAxes | undefined)[] | undefined;
+  let valuesPerPosition = 2;
+  const shared = createSharedAxes();
+  rows.forEach((row, i) => {
+    if (row.axes === undefined || !isGeometry(row.geometry)) return;
+    axes ??= new Array<PositionAxes | undefined>(rows.length).fill(undefined);
+    axes[i] = shared(row.axes);
+    valuesPerPosition = Math.max(valuesPerPosition, valuesOfAxes(row.axes));
+  });
   let partCount = 0;
   let ringCount = 0;
   let positionCount = 0;
@@ -162,18 +190,31 @@ export function geometryColumnOf(
   partStarts[geometries.length] = part;
   ringStarts[partCount] = ring;
   positionStarts[ringCount] = position;
-  return { types, coordinates, valuesPerPosition, partStarts, ringStarts, positionStarts };
+  const column: RowGeometries = {
+    types,
+    ...axesField(axes),
+    coordinates,
+    valuesPerPosition,
+    partStarts,
+    ringStarts,
+    positionStarts,
+  };
+  return column as GeometryColumn;
 }
 
-/** The GeoJSON geometry of one row of a column, or null for a row without one */
+/**
+ * The GeoJSON geometry of one row of a column, or null for a row without one: its positions have
+ * the number of values its own axes take, whatever that of the column
+ */
 export function geometryOfColumn(column: GeometryColumn, row: number): Geometry | null {
   const type = GEOMETRY_TYPES[column.types[row]];
   if (type === undefined) return null;
   const { coordinates, valuesPerPosition, partStarts, ringStarts, positionStarts } = column;
+  const values = valuesOfAxes(column.axes?.[row]);
   const positionAt = (index: number): Position => {
     const base = index * valuesPerPosition;
-    const position: number[] = new Array(valuesPerPosition);
-    for (let k = 0; k < valuesPerPosition; k++) position[k] = coordinates[base + k];
+    const position: number[] = new Array(values);
+    for (let k = 0; k < values; k++) position[k] = coordinates[base + k];
     return position;
   };
   const ringAt = (index: number): Position[] => {
@@ -252,16 +293,16 @@ export function newRowFields(
 }
 
 /**
- * The fields of a row that an update of a feature writes: the fields of the values that differ
- * from the feature before it, and the geometry when it is given. The style is written by the
- * keys that differ (`style:<key>`), as the attributes are, so that a change names the keys it
+ * The fields of a row that an update of a feature writes: the fields of the values that differ from
+ * the feature before it, and the geometry with its axes when it is given. The style is written by
+ * the keys that differ (`style:<key>`), as the attributes are, so that a change names the keys it
  * wrote. The place (`parent` and `orderKey`) is written by the caller.
  */
 export function updatedRowFields(
   previous: Feature,
   updated: Feature,
   updates: Partial<Feature>,
-): { fields: Map<FeatureRowField, unknown[]>; geometry: Geometry | undefined } {
+): { fields: Map<FeatureRowField, unknown[]>; geometry: GeometryWithAxes | undefined } {
   const fields = new Map<FeatureRowField, unknown[]>();
   if ('type' in updates && updated.type !== previous.type) fields.set('type', [updated.type]);
   if ('visible' in updates && updated.visible !== previous.visible) {
@@ -288,7 +329,11 @@ export function updatedRowFields(
       fields.set(`${PROPERTY_FIELD}${key}` as FeatureRowField, [value]);
     }
   }
-  const geometry = 'geometry' in updates ? updated.geometry : undefined;
+  // The axes are written with the geometry: those the feature keeps when only it is given
+  const geometry =
+    'geometry' in updates || ('axes' in updates && !isSameAxes(updated.axes, previous.axes))
+      ? { geometry: updated.geometry, ...axesField(updated.axes) }
+      : undefined;
   return { fields, geometry };
 }
 
@@ -335,19 +380,19 @@ export function featuresOfValues(
     }
     const { layerId, groupId } = placeOf(parents[i]);
     const shape = geometry ? geometryOfColumn(geometry, i) : null;
-    out.push(
-      Object.freeze({
-        id: ids[i],
-        type: types[i] as string,
-        geometry: shape ? frozenValue(shape) : NO_GEOMETRY,
-        layerId,
-        groupId,
-        properties: Object.freeze(own),
-        style: frozenValue(((styles[i] as FeatureStyle | undefined) ?? {}) as FeatureStyle),
-        visible: visible[i] !== false,
-        locked: locked[i] === true,
-      }) as Feature,
-    );
+    const feature: MadeFeature = {
+      id: ids[i],
+      type: types[i] as string,
+      geometry: shape ? frozenValue(shape) : NO_GEOMETRY,
+      ...axesField(shape ? geometry?.axes?.[i] : undefined),
+      layerId,
+      groupId,
+      properties: Object.freeze(own),
+      style: frozenValue(((styles[i] as FeatureStyle | undefined) ?? {}) as FeatureStyle),
+      visible: visible[i] !== false,
+      locked: locked[i] === true,
+    };
+    out.push(Object.freeze(feature) as Feature);
   }
   return out;
 }

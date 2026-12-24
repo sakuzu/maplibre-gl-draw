@@ -445,14 +445,8 @@ describe('the Store takes pages all or none', () => {
     );
   });
 
-  it('refuses a page built for other dimensions, and a value that is not a page, with invalidInput', () => {
+  it('refuses a value that is not a page, and a page taken in before, with invalidInput', () => {
     const made = filled();
-    const three = post(
-      build([{ ...pointRow(60), geometry: { type: 'Point', coordinates: [139, 35, 10] } }], {
-        valuesPerPosition: 3,
-      }),
-    );
-    expect(refused(made, () => made.store.createRowsFromPages('a', three))).toBe('invalidInput');
     const notPage = [...pointPages(3, 70), { length: 1 } as unknown as RowPage];
     expect(refused(made, () => made.store.createRowsFromPages('a', notPage))).toBe('invalidInput');
     // A page taken in once is not a page to take in again

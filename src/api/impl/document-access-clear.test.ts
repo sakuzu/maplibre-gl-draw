@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Tests for the clear of the whole document through the layer over the Store, and for the
- * creation of a layer with the number of values of its positions
+ * Tests for the clear of the whole document through the layer over the Store
  *
  * - `clear` clears the document as the `clear` of the Store does, told as one change with `reset`;
  *   the features the layer keeps made are let go of, so that a feature written again with its ID
@@ -11,8 +10,6 @@
  * - `clear` drops what the writes before it in the same transaction made in the change being
  *   built, which tells only what was there before the transaction as taken out
  * - `clear` writes nothing while read-only
- * - `createLayer` creates the layer with the number of values of its positions and the meaning of
- *   the third value given, and with 2 values when none is given
  */
 
 import { describe, expect, it } from 'vitest';
@@ -117,31 +114,5 @@ describe('the clear of the layer over the Store', () => {
     expect(access.clear()).toBe(false);
     expect(store.getLayer('L')).toBeDefined();
     expect(access.getFeature('a')?.properties).toEqual({ n: 1 });
-  });
-});
-
-describe('the creation of a layer by the layer over the Store', () => {
-  it.each([
-    { options: { valuesPerPosition: 3, thirdValue: 'measure' }, values: 3, third: 'measure' },
-    { options: { valuesPerPosition: 3 }, values: 3, third: 'height' },
-    { options: { valuesPerPosition: 4 }, values: 4, third: 'height' },
-    { options: undefined, values: 2, third: undefined },
-  ] as const)('creates the layer of the values given ($options)', ({ options, values, third }) => {
-    const store = createStore();
-    const access = createDocumentAccess(store);
-    expect(access.createLayer(layer('Z'), options)).toBe(true);
-    expect(store.tables.getValuesPerPosition('Z')).toBe(values);
-    expect(store.tables.getThirdValue('Z')).toBe(third);
-  });
-
-  it('creates the layer again with the values given after a clear', () => {
-    const store = createStore();
-    const access = createDocumentAccess(store);
-    access.createLayer(layer('Z'), { valuesPerPosition: 3 });
-    access.transact(() => {
-      access.clear();
-      access.createLayer(layer('Z'), { valuesPerPosition: 3 });
-    });
-    expect(store.tables.getValuesPerPosition('Z')).toBe(3);
   });
 });

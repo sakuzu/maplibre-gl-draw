@@ -15,7 +15,8 @@
  *   number) starts from 0 for a rotation and a direction, and from 1 for a size. A feature whose
  *   type declares no such field is given NaN there.
  * - What a computation changed of a feature is what is written: its positions when they moved,
- *   and each field whose value changed; nothing when a value after is not a finite number.
+ *   and each field whose value changed; nothing when a value after is not a finite number, a height
+ *   or a measure that was not there (NaN) aside, which has to be NaN after too.
  *
  * What reads the definitions registered and the features `appliesTo` is given is passed in by
  * what builds the instance, as functions.
@@ -29,6 +30,7 @@ import type {
   TransformOutput,
   TransformProvider,
 } from './types/model.js';
+import { HEIGHT_AT, isSameNumber } from './utils/position-axes.js';
 import { countWork, type WorkCounts } from './work-counts.js';
 
 /**
@@ -199,15 +201,32 @@ export function fieldValueOf(value: unknown, start: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : start;
 }
 
-/** Whether the numbers of a range of two arrays differ */
+/** Whether the numbers of a range of two arrays differ (two that are not there, NaN, do not) */
 function differs(a: Float64Array, b: Float64Array, from: number, to: number): boolean {
-  for (let k = from; k < to; k++) if (a[k] !== b[k]) return true;
+  for (let k = from; k < to; k++) if (!isSameNumber(a[k], b[k])) return true;
   return false;
 }
 
-/** Whether every number of a range of an array is finite */
-function allFinite(values: Float64Array, from: number, to: number): boolean {
-  for (let k = from; k < to; k++) if (!Number.isFinite(values[k])) return false;
+/**
+ * Whether the positions of a range are ones a feature can have after `before`: their longitudes
+ * and latitudes finite, and a height or a measure finite where there was one, and not there (NaN)
+ * where there was none
+ */
+function arePositions(
+  before: Float64Array,
+  after: Float64Array,
+  from: number,
+  to: number,
+  stride: number,
+): boolean {
+  for (let at = from; at < to; at += stride) {
+    if (!Number.isFinite(after[at]) || !Number.isFinite(after[at + 1])) return false;
+    for (let k = at + HEIGHT_AT; k < at + stride; k++) {
+      if (Number.isNaN(before[k]) ? !Number.isNaN(after[k]) : !Number.isFinite(after[k])) {
+        return false;
+      }
+    }
+  }
   return true;
 }
 
@@ -215,8 +234,8 @@ function allFinite(values: Float64Array, from: number, to: number): boolean {
  * What a computation changed of feature `i` of its input: whether its positions moved, with the
  * keys of its fields whose values changed and their values after pushed to `keys` and `values`
  * (a field whose value does not change is left as it is, so that a feature without it is not given
- * it for nothing); null when a value after is not a finite number, and the feature is left as it
- * is
+ * it for nothing); null when a value after is not one the feature can have (`arePositions`, and a
+ * finite number for a field), and the feature is left as it is
  *
  * @param fields - The fields of the feature
  * @internal
@@ -232,7 +251,7 @@ export function changesAt(
   const stride = input.valuesPerPosition;
   const from = input.positionStarts[i] * stride;
   const to = input.positionStarts[i + 1] * stride;
-  if (!allFinite(output.coordinates, from, to)) return null;
+  if (!arePositions(input.coordinates, output.coordinates, from, to, stride)) return null;
   const field = (
     key: string | undefined,
     before: Float64Array | null,
@@ -297,12 +316,6 @@ export interface TransformFeatures {
   /** The positions of every feature, one after the other (given to the computation as they are) */
   readonly coordinates: Float64Array;
   readonly valuesPerPosition: number;
-  /**
-   * What the third value of a position is (`TransformInput.thirdValue`): given by what writes,
-   * whose input reaches the computation set; left out by what draws, whose input only the
-   * built-in computation reads, which copies the third value as it is
-   */
-  readonly thirdValue?: 'height' | 'measure';
   /** Where the positions of each feature start, in positions (one more entry than features) */
   readonly positionStarts: Int32Array;
   /** The fields of each feature */
@@ -355,7 +368,6 @@ export function transformArraysOf(
     featureCount: n,
     coordinates: features.coordinates,
     valuesPerPosition: features.valuesPerPosition,
-    ...(features.thirdValue !== undefined && { thirdValue: features.thirdValue }),
     positionStarts: features.positionStarts,
     rotationDegrees,
     bearingDegrees,

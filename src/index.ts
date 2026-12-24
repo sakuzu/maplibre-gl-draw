@@ -103,6 +103,7 @@ export type {
   LineStyle,
   Metadata,
   PointShape,
+  PositionAxes,
   StyleRule,
 } from './api/model.js';
 export { DRAW_PROPERTY_PREFIX, isDrawProperty } from './api/model.js';

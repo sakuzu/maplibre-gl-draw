@@ -23,8 +23,9 @@
  *   edit. Nothing is selected.
  */
 
+import { axesField } from '../shared/utils/position-axes.js';
 import type { CreatedPlace, InstanceDocument } from '../store/document-access.js';
-import type { DocumentFeature } from '../store/types.js';
+import type { DocumentFeature, MadeFeature } from '../store/types.js';
 import type { BulkBatchWork } from './bulk-work.js';
 
 /**
@@ -127,10 +128,11 @@ export function createDuplicateWork(deps: DuplicateDeps): BulkBatchWork {
             groupId = undefined;
           }
         }
-        copies.push({
+        const copy: MadeFeature<DocumentFeature> = {
           id: copyId,
           type: original.type,
           geometry: original.geometry,
+          ...axesField(original.axes),
           // A group of copies may be in another layer than its original, moved since it was made
           layerId: (groupId !== undefined && layer.getGroup(groupId)?.layerId) || original.layerId,
           groupId,
@@ -138,7 +140,8 @@ export function createDuplicateWork(deps: DuplicateDeps): BulkBatchWork {
           style: original.style,
           visible: original.visible,
           locked: original.locked,
-        });
+        };
+        copies.push(copy as DocumentFeature);
         places.push(place);
         at.push(i);
       }

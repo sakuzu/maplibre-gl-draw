@@ -105,10 +105,13 @@ export function isMultiFeatureType(type: FeatureType): boolean {
 }
 
 /**
- * Tests whether a value is a single coordinate `[lng, lat]`
+ * Tests whether a value is a single position: `[lng, lat]`, with a height and a measure after them
+ * or without
  */
 export function isCoordinate(value: unknown): value is Coordinate {
-  return Array.isArray(value) && value.length === 2 && typeof value[0] === 'number';
+  return (
+    Array.isArray(value) && value.length >= 2 && value.length <= 4 && typeof value[0] === 'number'
+  );
 }
 
 /**

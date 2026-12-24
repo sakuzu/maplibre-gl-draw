@@ -937,7 +937,7 @@ export function createBulkEdits(
                 const ref = tables.getRowRef(id);
                 return ref !== undefined && findSorted(sorted, ref) >= 0;
               },
-              targetKinds: () => kindsOf(sorted),
+              targetKinds: (withAxes) => kindsOf(sorted, withAxes),
             },
           )
         : makeWork;

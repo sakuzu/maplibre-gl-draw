@@ -69,9 +69,8 @@ import {
   transact,
   write,
 } from './changes.js';
-import { dimensionsOfLayer, positionsOf, type StoreDocument } from './document.js';
+import type { StoreDocument } from './document.js';
 import { readRowValues } from './feature-tables.js';
-import { NO_GEOMETRY_TYPE } from './geometry-column.js';
 import {
   forgetKept,
   isKept,
@@ -275,11 +274,8 @@ function deletedRowsOf(rows: Int32Array, deleted: Uint8Array): Int32Array {
 }
 
 /** Throws unless values of rows keep the rules of their fields */
-function checkValues(what: string, values: RowValues | NewRows, valuesPerPosition: number): void {
-  const problem = validateRowValues(
-    values,
-    valuesPerPosition === 3 || valuesPerPosition === 4 ? valuesPerPosition : 2,
-  );
+function checkValues(what: string, values: RowValues | NewRows): void {
+  const problem = validateRowValues(values);
   if (problem) invalid(`${what}: the row ${problem.row}, ${problem.field}: ${problem.reason}`);
 }
 
@@ -478,21 +474,17 @@ export function storeWritesOf(
    * been told, unless something keeps them
    *
    * @param into - The rows, their values and the rows each field is written to
-   * @param layerId - The layer the rows are in (a row written a parent goes to the layer of it)
    * @param created - Whether the rows are new ones (their style is none before the write)
    */
   const writeTables = (
     into: RowsWrite,
-    layerId: string,
     created: boolean,
     broughtBack?: ReadonlySet<number>,
   ): void => {
     const { rows, fields, geometry, deleted, marks } = into;
     const styleKeys = styleKeysOf(fields);
-    // The dimensions of the layer a row written a parent goes to (none: it stays in its layer)
-    const dimsOf = (parent: unknown) => dimensionsOfLayer(document, layerNamed(parent) ?? layerId);
     const held = tableFieldsOf(withWholeStyles(rows, fields, styleKeys, created, marks));
-    const values = tablesValuesOf(rows, fields, held, geometry, marks, dimsOf, deleted, counts);
+    const values = tablesValuesOf(rows, fields, held, geometry, marks, deleted, created, counts);
     const tablesToken = tablesTokenOf(changes);
     const options = tablesToken === undefined ? undefined : { restoreToken: tablesToken };
     const keys = styleKeys.length > 0 ? styleKeys.map(([field]) => field) : undefined;
@@ -574,9 +566,7 @@ export function storeWritesOf(
           );
         }
       }
-      const valuesPerPosition =
-        layerId === undefined ? 2 : positionsOf(document, layerId).valuesPerPosition;
-      checkValues(what, rows, valuesPerPosition);
+      checkValues(what, rows);
       if (ids.length === 0 || layerId === undefined) return true;
       // The ids are those of no row in use and no group, and are not given twice
       const seen = new Set<string>();
@@ -618,7 +608,7 @@ export function storeWritesOf(
           { marks: new Map([['deleted', found]]) },
         );
       try {
-        writeTables({ rows: refs, fields: written, geometry }, layerId, true);
+        writeTables({ rows: refs, fields: written, geometry }, true);
       } catch (error) {
         // The ids given new references are taken out again: nothing was created
         let fresh = refs;
@@ -649,7 +639,7 @@ export function storeWritesOf(
       checkFields(what, fields);
       const marks = writtenMarksOf(what, values.written, rows.length);
       if (rows.length === 0) {
-        checkValues(what, values, 2);
+        checkValues(what, values);
         return true;
       }
       // Where the rows are now: rows there, in one layer (a deleted row kept, to be brought back)
@@ -698,36 +688,8 @@ export function storeWritesOf(
           );
         }
       }
-      const layer = layerId as string;
       checkParents(what, parents, parentMarks);
-      // The geometries have the number of values of the layer each row is in after the write
-      let valuesPerPosition = positionsOf(document, layer).valuesPerPosition as number;
-      if (isObject(geometry)) {
-        valuesPerPosition = geometry.valuesPerPosition;
-        const types = geometry.types;
-        // A row the geometry is not written to (not marked) has its own. The layer a row goes to
-        // is looked up when its parent is not the one of the row before (none: it stays in its own)
-        const geometryMarks = marks?.get('geometry');
-        let lastParent: unknown;
-        let target = layer;
-        let expected = positionsOf(document, layer).valuesPerPosition;
-        for (let i = 0; i < rows.length; i++) {
-          if (!(types instanceof Uint8Array) || types[i] === NO_GEOMETRY_TYPE) continue;
-          if (geometryMarks && geometryMarks[i] === 0) continue;
-          const parent = parentOf(i);
-          if (parent !== lastParent) {
-            lastParent = parent;
-            target = layerNamed(parent) ?? layer;
-            expected = positionsOf(document, target).valuesPerPosition;
-          }
-          if (expected !== valuesPerPosition) {
-            invalid(
-              `${what}: the geometries have ${valuesPerPosition} values per position, the layer ${JSON.stringify(target)} ${expected}`,
-            );
-          }
-        }
-      }
-      checkValues(what, values, valuesPerPosition);
+      checkValues(what, values);
       // A deleted row whose id a group or a layer took meanwhile does not come back: the id is in
       // use
       if (broughtBack) {
@@ -749,7 +711,7 @@ export function storeWritesOf(
         [...fieldsWritten(fields, geometry), ...(deleted ? (['deleted'] as const) : [])],
         { marks: into.marks },
       );
-      writeTables(into, layer, false, broughtBack);
+      writeTables(into, false, broughtBack);
       return true;
     });
 
@@ -847,43 +809,16 @@ export function storeWritesOf(
       document.layers.clear();
       document.groups.clear();
       document.files.clear();
-      document.layerPositions.clear();
       document.layerOrder = Object.freeze([]);
       document.metadata = Object.freeze({});
     });
 
-  const createLayer: Store['createLayer'] = (layer, options) =>
+  const createLayer: Store['createLayer'] = (layer) =>
     write(changes, 'createLayer', () => {
       const what = 'createLayer';
       if (!isObject(layer) || !isId(layer.id)) invalid(`${what}: the layer has no id`);
-      let valuesPerPosition: 2 | 3 | 4 = 2;
-      let thirdValue: 'height' | 'measure' = 'height';
-      if (options !== undefined) {
-        if (!isObject(options)) invalid(`${what}: the options are not an object`);
-        const given = options as { valuesPerPosition?: unknown; thirdValue?: unknown };
-        if (given.valuesPerPosition !== undefined) {
-          if (
-            given.valuesPerPosition !== 2 &&
-            given.valuesPerPosition !== 3 &&
-            given.valuesPerPosition !== 4
-          ) {
-            invalid(
-              `${what}: ${String(given.valuesPerPosition)} is not a number of values of a position (2, 3 or 4)`,
-            );
-          }
-          valuesPerPosition = given.valuesPerPosition;
-        }
-        if (given.thirdValue !== undefined) {
-          if (given.thirdValue !== 'height' && given.thirdValue !== 'measure') {
-            invalid(`${what}: the third value is neither height nor measure`);
-          }
-          thirdValue = given.thirdValue;
-        }
-      }
       if (document.layers.has(layer.id) || document.groups.has(layer.id)) return false;
       const created = frozenLayer(layer);
-      // How its positions are held, read by the tables before its first row
-      document.layerPositions.set(created.id, Object.freeze({ valuesPerPosition, thirdValue }));
       document.layers.set(created.id, created);
       addLayerCreated(changes, created);
       const previous = document.layerOrder;
@@ -957,7 +892,6 @@ export function storeWritesOf(
         );
       }
       document.layers.delete(id);
-      document.layerPositions.delete(id);
       addLayerDeleted(changes, layer);
       const previous = document.layerOrder;
       if (previous.includes(id)) {

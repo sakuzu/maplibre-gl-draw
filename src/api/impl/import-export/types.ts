@@ -5,7 +5,6 @@
  * Types internal to the Import/Export module
  */
 
-import type { LayerRowOptions } from '../../../store/built-in/types.js';
 import type { InstanceDocument } from '../../../store/document-access.js';
 import type { DocumentFeature, FileData, Layer, Metadata } from '../../../store/types.js';
 import type { SkippedFeature } from '../../model.js';
@@ -19,18 +18,12 @@ export const LAYER_DELETED = 'layer deleted before write';
  */
 export const DOCUMENT_REPLACED = 'document replaced before write';
 
-/** A layer a replacement writes again after it clears the document, with its values per position */
-export interface KeptLayer {
-  readonly layer: Layer;
-  readonly options: LayerRowOptions;
-}
-
 /**
  * What a replacement keeps of the document it replaces, read before the clear and written again
  * after it, with the same IDs and values
  */
 export interface KeptState {
-  readonly layers: readonly KeptLayer[];
+  readonly layers: readonly Layer[];
   /** The stacking order, the entries that are not layers included; none to write when absent */
   readonly layerOrder?: readonly string[];
   /** The metadata; none to write when absent */
@@ -85,11 +78,6 @@ export interface PreparedLoad {
   readonly brings?: {
     /** The IDs of its layers, in the order the head creates them */
     readonly layerIds: readonly string[];
-    /**
-     * A feature with positions that names the `default-layer` of the document, kept by the
-     * replacement; undefined when there is none, or when the data has a `default-layer`
-     */
-    readonly onKeptLayer: string | undefined;
     hasItem(id: string): boolean;
   };
   /**
@@ -113,13 +101,6 @@ export interface PreparedLoad {
    * `LoadOptions.group` is created); undefined when the features name their layers
    */
   targetLayerId(): string | undefined;
-  /**
-   * The layers the features of a GeoJSON or an image would go into, decided as the head decides
-   * them, before it is written: from whether a layer will be there then, and the current layer
-   * then (the empty string when it is not known). Only the features with positions count. None
-   * for a document of the library, whose features name the layers it brings
-   */
-  targetsAt?(isThere: (id: string) => boolean, current: string): readonly string[];
   readonly fileCount: number;
   /** Writes the files from `from`, `count` of them; the files written */
   writeFiles(document: InstanceDocument, writes: LoadWrites, from: number, count: number): number;

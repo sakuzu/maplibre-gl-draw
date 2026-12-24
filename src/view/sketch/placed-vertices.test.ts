@@ -19,7 +19,7 @@ import {
 } from '../../store/built-in/drawn-rows.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
-import type { Feature } from '../../store/types.js';
+import type { Feature, PositionAxes } from '../../store/types.js';
 import {
   builtInFields,
   createTestEdits,
@@ -146,28 +146,21 @@ const PLACEMENTS: VertexPlacement[] = Object.entries(PLACES).flatMap(([featureId
 );
 
 /** A document of the features, and the reader of its rows */
-function documentOf(
-  features: readonly Feature[] = FEATURES,
-  valuesPerPosition: 2 | 3 | 4 = 2,
-  thirdValue: 'height' | 'measure' = 'height',
-): {
+function documentOf(features: readonly Feature[] = FEATURES): {
   store: InstanceDocument;
   reader: DrawnRows;
   edits: ReturnType<typeof createTestEdits>['edits'];
 } {
   const { store, rows, edits } = createTestEdits();
-  rows.createLayer(
-    {
-      id: LAYER,
-      name: LAYER,
-      visible: true,
-      locked: false,
-      opacity: 1,
-      styleRule: undefined,
-      metadata: undefined,
-    } as Parameters<typeof rows.createLayer>[0],
-    { valuesPerPosition, thirdValue },
-  );
+  rows.createLayer({
+    id: LAYER,
+    name: LAYER,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+  } as Parameters<typeof rows.createLayer>[0]);
   for (const f of features) store.createFeature(f);
   const reader = drawnRowsOf(store.getTables());
   if (!reader) throw new Error('the document has no rows');
@@ -215,19 +208,22 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
     }
   });
 
-  it('give a line of a layer with heights as the drag writes it: a vertex moved keeps its height', () => {
-    const line = feature('ln3', {
-      type: 'LineString',
-      coordinates: [
-        [139.71, 35.64, 10],
-        [139.72, 35.645, 20],
-        [139.73, 35.64, 30],
-      ],
-    });
+  it('give a line with heights as the drag writes it: a vertex moved keeps its height', () => {
+    const line: Feature = {
+      ...feature('ln3', {
+        type: 'LineString',
+        coordinates: [
+          [139.71, 35.64, 10],
+          [139.72, 35.645, 20],
+          [139.73, 35.64, 30],
+        ],
+      }),
+      axes: { z: 'h' },
+    };
     const places: Omit<VertexPlacement, 'featureId'>[] = [
       { vertex: { ring: 0, index: 1 }, position: [139.725, 35.65] },
     ];
-    const { store, reader } = documentOf([line], 3);
+    const { store, reader } = documentOf([line]);
     const sketches = documentSketches(store);
     const shapes = testDrawnShapes(sketches);
     const drawn = shapes.rows(reader);
@@ -238,7 +234,7 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
         vertices: places.map((place) => ({ featureId: 'ln3', ...place })),
       },
     });
-    const twin = documentOf([line], 3);
+    const twin = documentOf([line]);
     twin.store.updateFeature('ln3', { geometry: placeVertices(line.geometry, places) });
 
     const written = [
@@ -255,30 +251,24 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
   });
 
   /**
-   * The layers with heights or measures, and the values a feature of each gives its `n`th
-   * position (from 1, in the order of its parts, rings and positions)
+   * The axes of features with heights or measures, and the values a feature of each gives its
+   * `n`th position (from 1, in the order of its parts, rings and positions)
    */
-  const LAYERS_WITH_VALUES: {
+  const AXES_WITH_VALUES: {
     name: string;
-    valuesPerPosition: 3 | 4;
-    thirdValue: 'height' | 'measure';
+    axes: PositionAxes;
     values: (n: number) => number[];
   }[] = [
-    { name: 'heights', valuesPerPosition: 3, thirdValue: 'height', values: (n) => [10 * n] },
-    { name: 'measures', valuesPerPosition: 3, thirdValue: 'measure', values: (n) => [10 * n] },
-    {
-      name: 'heights and measures',
-      valuesPerPosition: 4,
-      thirdValue: 'height',
-      values: (n) => [10 * n, 100 * n],
-    },
+    { name: 'heights', axes: { z: 'h' }, values: (n) => [10 * n] },
+    { name: 'measures', axes: { m: 'k' }, values: (n) => [Number.NaN, 10 * n] },
+    { name: 'heights and measures', axes: { z: 'h', m: 'k' }, values: (n) => [10 * n, 100 * n] },
   ];
 
   /**
    * A feature with values past the longitude and the latitude of each position: those of its
    * `n`th position, and on the closing position of a closed ring, those of its first
    */
-  function withValues(f: Feature, values: (n: number) => number[]): Feature {
+  function withValues(f: Feature, axes: PositionAxes, values: (n: number) => number[]): Feature {
     let n = 0;
     const ring = (positions: number[][]): number[][] => {
       const out = positions.map((p) => [p[0], p[1], ...values(++n)]);
@@ -302,20 +292,20 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
               : g.type === 'MultiPolygon'
                 ? g.coordinates.map((rings) => rings.map(ring))
                 : [];
-    return { ...f, geometry: { type: g.type, coordinates } as Feature['geometry'] };
+    return { ...f, axes, geometry: { type: g.type, coordinates } as Feature['geometry'] };
   }
 
-  for (const layer of LAYERS_WITH_VALUES) {
-    it(`give the shapes of a layer with ${layer.name} as the drag writes them: a vertex added takes the means of the segment`, () => {
-      const features = FEATURES.map((f) => withValues(f, layer.values));
-      const { store, reader } = documentOf(features, layer.valuesPerPosition, layer.thirdValue);
+  for (const kind of AXES_WITH_VALUES) {
+    it(`give the shapes of features with ${kind.name} as the drag writes them: a vertex added takes the means of the segment`, () => {
+      const features = FEATURES.map((f) => withValues(f, kind.axes, kind.values));
+      const { store, reader } = documentOf(features);
       const sketches = documentSketches(store);
       const shapes = testDrawnShapes(sketches);
       const drawn = shapes.rows(reader);
       sketches.put({ id: 's', edit: { kind: 'placeVertices', vertices: PLACEMENTS } });
 
-      // The document with the vertices written as the drag writes them: the layer takes them
-      const twin = documentOf(features, layer.valuesPerPosition, layer.thirdValue);
+      // The document with the vertices written as the drag writes them
+      const twin = documentOf(features);
       for (const f of features) {
         twin.store.updateFeature(f.id, { geometry: placeVertices(f.geometry, PLACES[f.id]) });
       }
@@ -329,14 +319,14 @@ describe('the shapes as they are drawn with a sketch of vertices', () => {
       // The values of the vertices added: the means of the two vertices of the segment, in the
       // middle of a line, on the closing segment of a ring, in a part past the first
       const mean = (a: number, b: number) =>
-        layer.values(a).map((v, k) => (v + layer.values(b)[k]) / 2);
+        kind.values(a).map((v, k) => (v + kind.values(b)[k]) / 2);
       const valuesOf = (id: string, at: (c: unknown) => number[]) =>
         at((twin.store.getFeature(id)?.geometry as { coordinates?: unknown })?.coordinates).slice(
           2,
         );
       // ln: between its 2nd and its 3rd positions; its 2nd, moved, keeps its own
       expect(valuesOf('ln', (c) => (c as number[][])[2])).toEqual(mean(2, 3));
-      expect(valuesOf('ln', (c) => (c as number[][])[1])).toEqual(layer.values(2));
+      expect(valuesOf('ln', (c) => (c as number[][])[1])).toEqual(kind.values(2));
       // pg: the hole (its 6th to 9th positions), between its 3rd vertex and its closing position
       expect(valuesOf('pg', (c) => (c as number[][][])[1][3])).toEqual(mean(8, 6));
       // mln: the first part, between its two positions

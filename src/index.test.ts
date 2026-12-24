@@ -149,6 +149,7 @@ const MAIN = [
   'PluginsCollection',
   'PointRenderer',
   'PointShape',
+  'PositionAxes',
   'Position',
   'ProvidersCollection',
   'RenderContext',
@@ -249,6 +250,7 @@ const TABLE = [
 
 /** The store entry (layer 1) */
 const STORE = [
+  'copyRowPositions',
   'createOrderKeyBetween',
   'createRowPageBuilder',
   'createStore',
@@ -258,8 +260,8 @@ const STORE = [
   'GEOMETRY_TYPES',
   'GeometryColumn',
   'getRowPageTransferList',
+  'isSameRowGeometry',
   'ItemRefs',
-  'LayerRowOptions',
   'LayerRowsChange',
   'LayerTableView',
   'mergeRowPages',

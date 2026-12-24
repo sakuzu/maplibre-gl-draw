@@ -851,7 +851,7 @@ export function rowWrites(store: RowStore) {
           [feature],
           [{ parent, orderKey: keyAt(store, orderOf(store, parent)) }],
         ),
-        geometry: geometryColumnOf([feature.geometry], 2),
+        geometry: geometryColumnOf([feature]),
       });
     },
     updateFeature(id: string, updates: Partial<Feature>): boolean {
@@ -870,7 +870,7 @@ export function rowWrites(store: RowStore) {
       return store.writeRows({
         rows: Int32Array.of(ref),
         fields,
-        ...(geometry !== undefined && { geometry: geometryColumnOf([geometry], 2) }),
+        ...(geometry !== undefined && { geometry: geometryColumnOf([geometry]) }),
       });
     },
     deleteFeature(id: string): boolean {
@@ -900,10 +900,7 @@ export function rowWrites(store: RowStore) {
       return store.createRows({
         ids: features.map((feature) => feature.id),
         fields: newRowFields(features, places),
-        geometry: geometryColumnOf(
-          features.map((feature) => feature.geometry),
-          2,
-        ),
+        geometry: geometryColumnOf(features),
       });
     },
     createLayer: (layer: Layer): boolean => store.createLayer(layer),

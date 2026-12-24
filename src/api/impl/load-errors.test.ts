@@ -60,8 +60,7 @@ function instance(options: { layers?: boolean } = {}) {
       fileCalls.push(file.id);
       return refuseFiles ? false : base.createFile(file);
     },
-    createLayer: (layer, layerOptions) =>
-      refuseLayers ? false : base.createLayer(layer, layerOptions),
+    createLayer: (layer) => (refuseLayers ? false : base.createLayer(layer)),
     createGroup: (group) => {
       groupCalls.push(group.id);
       return refuseGroups ? false : base.createGroup(group);

@@ -11,6 +11,7 @@
 
 import type { EditCounts, EditOptions, FeatureTarget } from '../api/features.js';
 import type { InstanceDocument } from '../store/document-access.js';
+import type { PositionAxes } from '../store/types.js';
 
 /**
  * What every work may do besides writing its features
@@ -216,10 +217,14 @@ export interface BulkWorkTarget {
   /** Whether a feature was in the target when the edit started (and is there still) */
   targets(id: string): boolean;
   /**
-   * The types of the features of the target and the layers they are in, read from their rows (no
-   * feature is made)
+   * The types of the features of the target and, when asked for, the different axes they have,
+   * undefined among them for a feature that has none, read from their rows (no feature is made).
+   * Not asked for, the axes are the one entry undefined
    */
-  targetKinds(): { readonly types: ReadonlySet<string>; readonly layerIds: ReadonlySet<string> };
+  targetKinds(withAxes: boolean): {
+    readonly types: ReadonlySet<string>;
+    readonly axes: readonly (PositionAxes | undefined)[];
+  };
 }
 
 /**

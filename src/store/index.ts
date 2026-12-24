@@ -43,7 +43,6 @@
 // The Store
 export { createStore } from './built-in/create-store.js';
 export type {
-  LayerRowOptions,
   RowSpatialIndexing,
   Store,
   StoreGroup,
@@ -56,6 +55,7 @@ export type {
 export { GEOMETRY_TYPES } from './built-in/types.js';
 export { createOrderKeyBetween } from './built-in/order-keys.js';
 export { validateRowValues } from './built-in/validate.js';
+export { copyRowPositions, isSameRowGeometry } from './built-in/row-geometries.js';
 export type {
   FeatureRowField,
   FeatureTables,

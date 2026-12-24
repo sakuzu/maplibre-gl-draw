@@ -11,17 +11,29 @@
 // 失敗しても操作を閉じる。届いた変更は、前の変更を書き終えてから書く。
 //
 // 行の読み書きは layer ごとに分ける (1 回の readValues、writeRows、createRows は 1 つの layer の
-// 行)。layer ごとに位置の値の数が違ってもよい。こちらで消された行を名指す値は、飛ばして書く。
+// 行)。こちらで消された行を名指す値は、飛ばして書く。
 //
 // サーバーとの取り決めは、この見本が決めた物である (行を id で名指し、値を欄ごとに、形を
-// GeometryColumn の配列のまま運ぶ)。ほかの端末で消された行が戻る時は、消した行を id で
+// GeometryColumn の配列のまま運ぶ)。高さと測りが何かは行ごとの軸 (axes) が言い、位置に無い値は
+// NaN である。JSON は NaN を null にするので、読む時に NaN に戻す。ほかの端末で消された行が戻る時は、消した行を id で
 // 引き (findRow)、取っておかれた行なら deleted を 0 で書いて戻す。
 
-import type { Layer, Plugin } from '@sakuzu/maplibre-gl-draw';
+import type { Layer, Plugin, PositionAxes } from '@sakuzu/maplibre-gl-draw';
 import type { FeatureRowField, GeometryColumn, RowValues, Store, StoreChange, StoreGroup } from '@sakuzu/maplibre-gl-draw/store';
 
-/** A geometry column as JSON: its typed arrays as arrays of numbers */
-type GeometryJSON = { [K in keyof GeometryColumn]: GeometryColumn[K] extends number ? number : number[] };
+/**
+ * A geometry column as JSON: its typed arrays as arrays of numbers, `null` for a value a position
+ * has not (NaN, which JSON does not have) and for a row without axes
+ */
+interface GeometryJSON {
+  types: number[];
+  axes?: (PositionAxes | null)[];
+  coordinates: (number | null)[];
+  valuesPerPosition: number;
+  partStarts: number[];
+  ringStarts: number[];
+  positionStarts: number[];
+}
 
 /** A message of the server of this application: values, never operations */
 type Message =
@@ -39,7 +51,7 @@ type Message =
       geometry?: GeometryJSON;
     }
   | { kind: 'deleted'; layerId: string; ids: string[] }
-  | { kind: 'layer'; layer: Layer; valuesPerPosition: 2 | 3 | 4; thirdValue?: 'height' | 'measure' }
+  | { kind: 'layer'; layer: Layer }
   | { kind: 'layerDeleted'; id: string }
   | { kind: 'group'; group: StoreGroup }
   | { kind: 'groupDeleted'; id: string }
@@ -172,13 +184,8 @@ function apply(store: Store, { message, start, end }: Piece): void {
       return;
     }
     case 'layer':
-      if (!store.getLayer(message.layer.id)) {
-        // The number of values of its positions, so that heights and measures are kept
-        store.createLayer(message.layer, {
-          valuesPerPosition: message.valuesPerPosition,
-          ...(message.thirdValue && { thirdValue: message.thirdValue }),
-        });
-      } else store.updateLayer(message.layer.id, message.layer);
+      if (!store.getLayer(message.layer.id)) store.createLayer(message.layer);
+      else store.updateLayer(message.layer.id, message.layer);
       return;
     case 'layerDeleted':
       store.deleteLayer(message.id);
@@ -234,14 +241,8 @@ function newEdit(): Edit {
 /** Adds what one change wrote to the edit */
 function collect(store: Store, change: StoreChange, edit: Edit): void {
   const { tables } = store;
-  for (const layer of change.layers?.created ?? []) {
-    const valuesPerPosition = tables.getValuesPerPosition(layer.id) ?? 2;
-    const thirdValue = tables.getThirdValue(layer.id);
-    edit.before.push({ kind: 'layer', layer, valuesPerPosition, ...(thirdValue && { thirdValue }) });
-  }
-  for (const { layer } of change.layers?.updated ?? []) {
-    edit.before.push({ kind: 'layer', layer, valuesPerPosition: tables.getValuesPerPosition(layer.id) ?? 2 });
-  }
+  for (const layer of change.layers?.created ?? []) edit.before.push({ kind: 'layer', layer });
+  for (const { layer } of change.layers?.updated ?? []) edit.before.push({ kind: 'layer', layer });
   for (const group of change.groups?.created ?? []) edit.before.push({ kind: 'group', group });
   for (const { group } of change.groups?.updated ?? []) edit.before.push({ kind: 'group', group });
   for (const [layerId, rows] of change.rows?.layers ?? []) {
@@ -317,7 +318,7 @@ function valuesOf(rows: number[], fields: Map<FeatureRowField, unknown[]>, geome
 function pick(fields: Map<FeatureRowField, unknown[]>, geometry: GeometryColumn | undefined, at: number[]) {
   const picked = new Map([...fields].map(([field, column]) => [field, at.map((i) => column[i])] as const));
   if (!geometry) return { fields: picked, geometry };
-  const { types, coordinates, valuesPerPosition: n, partStarts, ringStarts, positionStarts } = geometry;
+  const { types, axes, coordinates, valuesPerPosition: n, partStarts, ringStarts, positionStarts } = geometry;
   const values: number[] = [];
   const parts = [0];
   const rings = [0];
@@ -336,6 +337,7 @@ function pick(fields: Map<FeatureRowField, unknown[]>, geometry: GeometryColumn 
     fields: picked,
     geometry: {
       types: Uint8Array.from(at, (i) => types[i]),
+      ...(axes && { axes: at.map((i) => axes[i]) }),
       coordinates: Float64Array.from(values),
       valuesPerPosition: n,
       partStarts: Int32Array.from(parts),
@@ -348,7 +350,8 @@ function pick(fields: Map<FeatureRowField, unknown[]>, geometry: GeometryColumn 
 function jsonOf(column: GeometryColumn): GeometryJSON {
   return {
     types: [...column.types],
-    coordinates: [...column.coordinates],
+    ...(column.axes && { axes: column.axes.map((axes) => axes ?? null) }),
+    coordinates: Array.from(column.coordinates, (value) => (Number.isNaN(value) ? null : value)),
     valuesPerPosition: column.valuesPerPosition,
     partStarts: [...column.partStarts],
     ringStarts: [...column.ringStarts],
@@ -359,7 +362,8 @@ function jsonOf(column: GeometryColumn): GeometryJSON {
 function columnOf(json: GeometryJSON): GeometryColumn {
   return {
     types: Uint8Array.from(json.types),
-    coordinates: Float64Array.from(json.coordinates),
+    ...(json.axes && { axes: json.axes.map((axes) => axes ?? undefined) }),
+    coordinates: Float64Array.from(json.coordinates, (value) => value ?? Number.NaN),
     valuesPerPosition: json.valuesPerPosition,
     partStarts: Int32Array.from(json.partStarts),
     ringStarts: Int32Array.from(json.ringStarts),

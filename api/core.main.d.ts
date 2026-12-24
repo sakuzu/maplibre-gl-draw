@@ -2005,6 +2005,22 @@ export interface HiddenCollection {
 }
 
 /**
+ * What the values of the positions of a feature past the longitude and the latitude are: the name
+ * of what its heights are measured from (`z`), and of what its measures are (`m`). A feature has
+ * a height, a measure, both, or none, whatever the other features of its layer have.
+ *
+ * A name is a well-formed string of 1 to 256 bytes in UTF-8, such as `EPSG:6695` for heights above
+ * a mean sea level or `OGC:CRS84h` for heights above the ellipsoid; `unknown` says that nobody
+ * knows. The library keeps any name.
+ */
+export interface PositionAxes {
+    /** What the height is measured from */
+    readonly z?: string;
+    /** What the measure is */
+    readonly m?: string;
+}
+
+/**
  * A shape that can be drawn and edited, with its layer, group, attributes and look.
  */
 export interface Feature {
@@ -2013,12 +2029,17 @@ export interface Feature {
     /** The type */
     type: FeatureType;
     /**
-     * The GeoJSON geometry. Its positions have as many values as the positions of its layer: two
-     * (`[longitude, latitude]`), or three or four (then the height, the measure) in a layer made
-     * with more through the `/store` entry. A feature without a geometry has the Point of no
-     * position (see {@link DocumentFeature})
+     * The GeoJSON geometry. Its positions have two values (`[longitude, latitude]`), or, by
+     * {@link Feature.axes}, three (then the height) or four (then the measure). A value a position
+     * does not have is NaN: the height of every position, for a feature of a measure alone. A
+     * feature without a geometry has the Point of no position (see {@link DocumentFeature})
      */
     geometry: Geometry;
+    /**
+     * What the heights and the measures of its positions are; the key is not there for a feature
+     * that has neither
+     */
+    readonly axes?: PositionAxes;
     /** The ID of the layer it is in */
     layerId: string;
     /** The ID of the group it is in */
@@ -2153,11 +2174,15 @@ export interface FeatureInput {
     /** The type */
     type: FeatureType;
     /**
-     * The GeoJSON geometry. Its positions have as many values as the positions of the layer the
-     * feature goes in (see `Feature.geometry`); a geometry with another number is refused
-     * (`invalidInput`)
+     * The GeoJSON geometry. Its positions have the number of values its `axes` say (see
+     * `Feature.geometry`); a geometry with another number is refused (`invalidInput`)
      */
     geometry: Geometry;
+    /**
+     * What the heights and the measures of its positions are; none when it is left out or `null`.
+     * Heights nobody knows the meaning of are given as `{ z: 'unknown' }`
+     */
+    axes?: PositionAxes | null;
     /** The ID; one is generated when it is left out */
     id?: string;
     /** The layer to put it in; the active layer when it is left out */
@@ -2185,11 +2210,16 @@ export interface FeatureInput {
  */
 export interface FeaturePatch {
     /**
-     * The new GeoJSON geometry. Its positions have as many values as the positions of the layer
-     * of the feature (see `Feature.geometry`); a geometry with another number is refused
-     * (`invalidInput`)
+     * The new GeoJSON geometry. Its positions have the number of values the `axes` of the patch
+     * say, or those the feature has when the patch gives none (see `Feature.geometry`); a geometry
+     * with another number is refused (`invalidInput`)
      */
     geometry?: Geometry;
+    /**
+     * What the heights and the measures of the new geometry are, given with the geometry alone;
+     * `null` for a geometry that has neither. Left out, the feature keeps the ones it has
+     */
+    axes?: PositionAxes | null;
     /** The keys of `properties` to set, or to remove with `undefined` */
     properties?: Partial<DrawProperties>;
     /** The keys of `style` to set, or to remove with `undefined` */
@@ -5948,17 +5978,16 @@ export interface TransformInput {
     readonly featureCount: number;
     /**
      * The positions of every feature, one after the other, `valuesPerPosition` numbers each: the
-     * longitude and the latitude in degrees, then the height in meters and the measure when the
-     * features have them (copied as they are)
+     * longitude and the latitude in degrees, then the height in meters, then the measure (copied as
+     * they are). The features of a call may have heights, measures, both or none: a value a
+     * position does not have is NaN, and stays NaN in the output
      */
     readonly coordinates: Float64Array;
-    /** The number of values of a position: 2, 3 or 4 */
-    readonly valuesPerPosition: number;
     /**
-     * What the third value of a position is: `height` or `measure` when `valuesPerPosition` is
-     * 3, `height` when it is 4 (the fourth is the measure), `undefined` when it is 2
+     * The number of values of a position: 4 when a feature of the call has a measure, 3 when one
+     * has a height and none a measure, 2 otherwise
      */
-    readonly thirdValue?: 'height' | 'measure';
+    readonly valuesPerPosition: number;
     /**
      * Where the positions of each feature start in `coordinates`, counted in positions (not in
      * numbers): those of feature `i` are positions `positionStarts[i]` to `positionStarts[i + 1]`,

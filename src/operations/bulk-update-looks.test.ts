@@ -35,7 +35,7 @@ import type { EditCounts } from '../api/features.js';
 import { createDrawOnEngine } from '../api/impl/create-draw.js';
 import { createEngine } from '../api/impl/engine.js';
 import { toEngineOptions } from '../api/impl/options.js';
-import type { FeatureInput, FeaturePatch, FeatureStyleSample } from '../api/model.js';
+import type { FeatureInput, FeaturePatch, FeatureStyleSample, PositionAxes } from '../api/model.js';
 import { createStore } from '../store/built-in/create-store.js';
 import type { Store } from '../store/built-in/types.js';
 import { createMapStub, expectNotProportional } from '../test-utils.js';
@@ -442,52 +442,43 @@ describe('the function of the looks', () => {
   });
 });
 
-/** The layers of the tests by the values of their positions */
-const LAYERS = [
-  { id: 'h', valuesPerPosition: 3, thirdValue: 'height', extra: [10] },
-  { id: 'm', valuesPerPosition: 3, thirdValue: 'measure', extra: [0.5] },
-  { id: 'hm', valuesPerPosition: 4, thirdValue: 'height', extra: [10, 0.5] },
-] as const;
+/** The axes of the tests, and the values after the latitude of a point of each */
+const KINDS: {
+  name: string;
+  axes: PositionAxes;
+  extra: number[];
+  fewer: number[];
+  more: number[];
+}[] = [
+  { name: 'heights', axes: { z: 'h' }, extra: [10], fewer: [], more: [10, 3] },
+  { name: 'measures', axes: { m: 'k' }, extra: [Number.NaN, 0.5], fewer: [0.5], more: [1, 2, 3] },
+  { name: 'both', axes: { z: 'h', m: 'k' }, extra: [10, 0.5], fewer: [10], more: [1, 2, 3] },
+];
 
-/** Creates a layer on the Store whose positions have the values given */
-function layerOf(id: string, valuesPerPosition: 2 | 3 | 4, thirdValue: 'height' | 'measure') {
-  store.createLayer(
-    {
-      id,
-      name: id,
-      visible: true,
-      locked: false,
-      opacity: 1,
-      styleRule: undefined,
-      metadata: undefined,
-    },
-    { valuesPerPosition, thirdValue },
-  );
-}
-
-/** A point of a layer at a longitude, with the values after the latitude given */
-function pointIn(id: string, layerId: string, lon: number, extra: readonly number[]): string {
+/** A point at a longitude, with the axes and the values after the latitude given */
+function pointOf(id: string, lon: number, axes?: PositionAxes, extra: number[] = []): string {
   const feature = draw.features.create({
     id,
     type: 'Point',
-    layerId,
+    axes,
     geometry: { type: 'Point', coordinates: [lon, 0, ...extra] },
   });
   if (!feature) throw new Error('not created');
   return feature.id;
 }
 
+/** The geometry of a patch, with the values after the latitude given */
+const at = (extra: readonly number[]): Geometry => ({
+  type: 'Point',
+  coordinates: [7, 7, ...extra],
+});
+
 describe('the geometry of the patch of updateAll', () => {
-  for (const layer of LAYERS) {
-    it(`fits the positions of a layer of ${layer.valuesPerPosition} values (${layer.thirdValue}), and one value fewer or more is refused before anything is written`, async () => {
-      layerOf(layer.id, layer.valuesPerPosition, layer.thirdValue);
-      const ids = [pointIn('a', layer.id, 0, layer.extra), pointIn('b', layer.id, 1, layer.extra)];
+  for (const kind of KINDS) {
+    it(`fits the axes of features with ${kind.name}, and one value fewer or more is refused before anything is written`, async () => {
+      const ids = [pointOf('a', 0, kind.axes, kind.extra), pointOf('b', 1, kind.axes, kind.extra)];
       const before = draw.features.list();
-      const at = (extra: readonly number[]): Geometry => ({
-        type: 'Point',
-        coordinates: [7, 7, ...extra],
-      });
-      for (const extra of [layer.extra.slice(0, -1), [...layer.extra, 3]]) {
+      for (const extra of [kind.fewer, kind.more]) {
         const changes: DocumentChange[] = [];
         const off = draw.on('document.changed', (change) => changes.push(change));
         expect(codeOf(await rejected(draw.features.updateAll(ids, { geometry: at(extra) })))).toBe(
@@ -497,45 +488,56 @@ describe('the geometry of the patch of updateAll', () => {
         expect(changes).toHaveLength(0);
         expect(draw.features.list()).toEqual(before);
       }
-      expect(await finish(draw.features.updateAll(ids, { geometry: at(layer.extra) }))).toEqual(
+      expect(await finish(draw.features.updateAll(ids, { geometry: at(kind.extra) }))).toEqual(
         expect.objectContaining({ changedCount: 2 }),
       );
-      expect(draw.features.get('b')?.geometry).toEqual(at(layer.extra));
+      expect(draw.features.get('b')).toMatchObject({ geometry: at(kind.extra), axes: kind.axes });
     });
   }
 
-  it('is refused for a target over two layers of different numbers of values, before anything is written', async () => {
-    layerOf('h', 3, 'height');
-    layerOf('hm', 4, 'height');
-    const ids = [pointIn('a', 'h', 0, [10]), pointIn('b', 'hm', 1, [10, 0.5])];
+  it('is refused for features whose axes take other numbers of values, before anything is written', async () => {
+    const ids = [pointOf('a', 0, { z: 'h' }, [10]), pointOf('b', 1, { z: 'h', m: 'k' }, [10, 0.5])];
     const before = draw.features.list();
-    for (const coordinates of [
-      [7, 7, 1],
-      [7, 7, 1, 2],
-    ]) {
-      const error = await rejected(
-        draw.features.updateAll(ids, { geometry: { type: 'Point', coordinates } }),
-      );
+    for (const extra of [[1], [1, 2]]) {
+      const error = await rejected(draw.features.updateAll(ids, { geometry: at(extra) }));
       expect(codeOf(error)).toBe('invalidInput');
     }
     expect(draw.features.list()).toEqual(before);
   });
 
-  it('given by the function of the looks fits the layer it is written in, or stops the edit', async () => {
-    layerOf('h', 3, 'height');
-    const ids = [pointIn('a', 'h', 0, [10]), pointIn('b', 'h', 1, [10])];
-    expect(
-      await finish(
-        draw.features.updateAll(ids, () => ({
-          geometry: { type: 'Point', coordinates: [7, 7, 1] },
-        })),
-      ),
-    ).toEqual(expect.objectContaining({ changedCount: 2 }));
-    expect(draw.features.get('a')?.geometry).toEqual({ type: 'Point', coordinates: [7, 7, 1] });
+  it('given with its axes fits features of any axes, and changes a feature of other names alone', async () => {
+    const ids = [
+      pointOf('a', 0),
+      pointOf('b', 1, { z: 'h', m: 'k' }, [10, 0.5]),
+      pointOf('c', 1, { m: 'k' }, [Number.NaN, 1]),
+    ];
+    const high = { geometry: at([1]), axes: { z: 'h' } };
+    expect(await finish(draw.features.updateAll(ids, high))).toMatchObject({ changedCount: 3 });
+    for (const id of ids) expect(draw.features.get(id)).toMatchObject(high);
+    // The same positions under the same name change nothing, and under another they do
+    expect(await finish(draw.features.updateAll(ids, high))).toMatchObject({ changedCount: 0 });
+    const named = { geometry: at([1]), axes: { z: 'other' } };
+    expect(await finish(draw.features.updateAll(ids, named))).toMatchObject({ changedCount: 3 });
+    expect(draw.features.get('a')?.axes).toEqual({ z: 'other' });
+    // null takes them off
+    const flat = { geometry: at([]), axes: null };
+    expect(await finish(draw.features.updateAll(ids, () => flat))).toMatchObject({
+      changedCount: 3,
+    });
+    expect(draw.features.get('b')).not.toHaveProperty('axes');
+    expect(draw.features.get('b')?.geometry).toEqual(at([]));
+  });
+
+  it('given by the function of the looks fits the feature it is written to, or stops the edit', async () => {
+    const ids = [pointOf('a', 0, { z: 'h' }, [10]), pointOf('b', 1, { z: 'h' }, [10])];
+    expect(await finish(draw.features.updateAll(ids, () => ({ geometry: at([1]) })))).toEqual(
+      expect.objectContaining({ changedCount: 2 }),
+    );
+    expect(draw.features.get('a')?.geometry).toEqual(at([1]));
     const error = await rejected(
       draw.features.updateAll(ids, () => ({ geometry: { type: 'Point', coordinates: [8, 8] } })),
     );
     expect(codeOf(error)).toBe('invalidInput');
-    expect(draw.features.get('a')?.geometry).toEqual({ type: 'Point', coordinates: [7, 7, 1] });
+    expect(draw.features.get('a')?.geometry).toEqual(at([1]));
   });
 });

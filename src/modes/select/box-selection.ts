@@ -9,7 +9,7 @@
 
 import type { IdSet } from '../../api/model.js';
 import { boxRects } from '../../shared/utils/box-rects.js';
-import { coordinatesOf } from '../../shared/utils/coordinates.js';
+import { coordinatesOf, isCoordinate } from '../../shared/utils/coordinates.js';
 import type { DocumentAccess, DocumentBoxes, DocumentTables } from '../../store/document-access.js';
 import type { BoxSelection, Coordinate, Feature } from '../../store/types.js';
 import type { EngineModeContext } from '../handler.js';
@@ -141,25 +141,14 @@ export function fallbackBoxSelection(
   const coords = coordinatesOf(feature);
 
   // When the coordinates are a single point
-  if (
-    Array.isArray(coords) &&
-    coords.length === 2 &&
-    typeof coords[0] === 'number' &&
-    typeof coords[1] === 'number'
-  ) {
-    return isPointInBox(coords as Coordinate);
-  }
+  if (isCoordinate(coords)) return isPointInBox(coords);
 
   // When the coordinates are an array
   if (Array.isArray(coords) && coords.length > 0) {
     const firstElement = coords[0];
 
     // LineString form: Coordinate[]
-    if (
-      Array.isArray(firstElement) &&
-      firstElement.length === 2 &&
-      typeof firstElement[0] === 'number'
-    ) {
+    if (isCoordinate(firstElement)) {
       return (coords as Coordinate[]).some((coord) => isPointInBox(coord));
     }
 

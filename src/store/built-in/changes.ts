@@ -237,8 +237,6 @@ export interface Changes {
   readonly clearedBits: Map<number, ClearedBits>;
   /** How the values before are read (given by the writes of the Store) */
   readBefore: ReadBefore | null;
-  /** The number of values of a position of a layer */
-  readonly valuesPerPosition: (layerId: string) => number;
   /** What is called once a change has been told and its deleted rows forgotten */
   readonly told: Set<() => void>;
 }
@@ -248,11 +246,7 @@ export interface Changes {
  *
  * @internal
  */
-export function createChanges(
-  counts: WorkCounts,
-  tables: TablesTokens,
-  valuesPerPosition: (layerId: string) => number,
-): Changes {
+export function createChanges(counts: WorkCounts, tables: TablesTokens): Changes {
   return {
     subscriptions: [],
     depth: 0,
@@ -269,7 +263,6 @@ export function createChanges(
     cleared: new Map(),
     clearedBits: new Map(),
     readBefore: null,
-    valuesPerPosition,
     told: new Set(),
   };
 }
@@ -643,6 +636,8 @@ export function subscribe(
 const TABLE_FIELDS: ReadonlyMap<string, FeatureRowField> = new Map([
   ['key', 'orderKey'],
   ['hidden', 'visible'],
+  // The axes of the positions are written and told with the geometry
+  ['axes', 'geometry'],
 ]);
 
 /** The rows of a fold in sets, made from the writes kept as they came */
@@ -1211,12 +1206,6 @@ function valuesBeforeFor(
   const { before } = transaction;
   const read = changes.readBefore;
   if (!before || !read || !change.rows) return null;
-  const values = valuesBeforeOf(
-    before,
-    read,
-    change.rows.layers,
-    changes.valuesPerPosition,
-    countsOf(changes),
-  );
+  const values = valuesBeforeOf(before, read, change.rows.layers, countsOf(changes));
   return values.size > 0 ? values : null;
 }

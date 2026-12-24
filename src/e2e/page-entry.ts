@@ -60,10 +60,7 @@ function writeFeatureRows(store: Store, features: readonly Feature[]): boolean {
   return store.createRows({
     ids: features.map((feature) => feature.id),
     fields: newRowFields(features, places),
-    geometry: geometryColumnOf(
-      features.map((feature) => feature.geometry),
-      2,
-    ),
+    geometry: geometryColumnOf(features),
   });
 }
 

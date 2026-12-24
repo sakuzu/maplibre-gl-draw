@@ -29,7 +29,6 @@ import type { EmbeddedFileProblem } from './embedded-file.js';
 import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js';
 import { COORDINATE_DEPTH, describeCoordinateProblem } from './geometry-validation.js';
 import { foldLegacyImageStyle } from './legacy-image-style.js';
-import { keptLayerOf } from './native-format.js';
 import { setOwnProperty } from './own-property.js';
 import { isCssColor, sanitizeFeatureStyle } from './style-validation.js';
 import {
@@ -789,14 +788,14 @@ export async function decodeEmbeddedImages(
 const MAX_ID_ATTEMPTS = 1000;
 
 /**
- * What a GeoJSON or an image replacing the document keeps of it: its layers with the values of
- * their positions, its stacking order, its metadata and its files
+ * What a GeoJSON or an image replacing the document keeps of it: its layers, its
+ * stacking order, its metadata and its files
  *
  * @internal
  */
 export function keepsOfDocument(document: InstanceDocument): KeptState {
   return {
-    layers: document.listLayers().map((layer) => keptLayerOf(document, layer)),
+    layers: document.listLayers(),
     layerOrder: [...document.getLayerOrder()],
     metadata: document.getMetadata(),
     files: document.listFiles(),
@@ -882,12 +881,6 @@ export async function prepareGeoJSON(
   // The layers the features name, resolved once when the head is written
   const named = new Set<string>();
   for (const { feature } of results) named.add(feature.layerId);
-  // The layers the features with positions name: a feature without a geometry has no position,
-  // so it may go into a layer of any number of values
-  const namedWithPositions = new Set<string>();
-  for (const { feature } of results) {
-    if (feature.geometry !== null) namedWithPositions.add(feature.layerId);
-  }
 
   const forcedLayerId = options?.layerId;
   const groupId = options?.groupId;
@@ -934,12 +927,6 @@ export async function prepareGeoJSON(
       }
     },
     targetLayerId: () => target,
-    targetsAt(isThere, current) {
-      if (namedWithPositions.size === 0) return [];
-      if (forcedLayerId !== undefined && isThere(forcedLayerId)) return [forcedLayerId];
-      if (forcedLayerId !== undefined || groupId !== undefined) return [current];
-      return [...namedWithPositions].map((id) => (id !== '' && isThere(id) ? id : current));
-    },
     fileCount: files.length,
     writeFiles(document, writes, from, count) {
       for (let i = from; i < from + count; i++) writes.note(document.createFile(files[i]));

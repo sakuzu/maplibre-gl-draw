@@ -1600,6 +1600,11 @@
       "path": "src/destroy.test.ts",
       "change": "the collection of the file providers added to those walked after destroy",
       "unit": "the images the file providers give"
+    },
+    {
+      "path": "src/api/impl/import-export/geometry-validation.test.ts",
+      "change": "the values of a position are those the axes of the feature name (the design of the dimensions of each row, 6.3): a height given without axes has a problem of its own that says how to give it",
+      "unit": "the dimensions of each row"
     }
   ]
 }

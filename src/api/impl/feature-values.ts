@@ -24,6 +24,7 @@
  */
 
 import { DrawError } from '../../shared/errors.js';
+import { axesField, isSameAxes } from '../../shared/utils/position-axes.js';
 import {
   compareRings,
   diffVertices,
@@ -211,7 +212,9 @@ export class SharedValues {
           geometry.coordinates.byteLength +
           geometry.partStarts.byteLength +
           geometry.ringStarts.byteLength +
-          geometry.positionStarts.byteLength;
+          geometry.positionStarts.byteLength +
+          // The rows of the same axes share one object
+          8 * (geometry.axes?.length ?? 0);
       }
     }
     for (const part of this.rows) {
@@ -362,6 +365,7 @@ export function geometryOfRow(column: GeometryColumn, i: number): VertexGeometry
   return {
     coordinates: column.coordinates,
     valuesPerPosition: column.valuesPerPosition,
+    ...axesField(column.axes?.[i]),
     ringStarts: column.ringStarts.subarray(firstPart, endPart + 1),
     positionStarts: column.positionStarts,
     closedRings: POLYGON_TYPES.has(type),
@@ -394,6 +398,7 @@ export function ownGeometry(g: VertexGeometry): VertexGeometry {
   return {
     coordinates,
     valuesPerPosition: n,
+    ...axesField(g.axes),
     ringStarts,
     positionStarts,
     closedRings: g.closedRings,
@@ -413,8 +418,8 @@ function isEmptyDiff(diff: VertexDiff): boolean {
 /**
  * How the geometries a change wrote are written back: whole for a change that wrote whole
  * geometries (or for the rows it wrote whole geometries of), and for a row deleted or one whose
- * type, parts or rings changed; vertex by vertex otherwise, with what the change did to them (a
- * row whose geometry did not change, or that the change did not write the geometry of, is not
+ * type, axes, parts or rings changed; vertex by vertex otherwise, with what the change did to them
+ * (a row whose geometry did not change, or that the change did not write the geometry of, is not
  * written back)
  *
  * @param before - The values before of the rows of one layer, their geometries among them
@@ -451,6 +456,7 @@ export function geometryKindsOf(
     const was = geometryOfRow(column, i);
     const now = geometryOfRow(after, k);
     if (column.types[i] === NO_GEOMETRY_TYPE || after.types[k] === NO_GEOMETRY_TYPE) continue;
+    if (!isSameAxes(was.axes, now.axes)) continue;
     const spans = compareRings(was, now);
     if (!spans.sameStructure) continue;
     const diff = diffVertices(was, now, spans);
@@ -587,7 +593,7 @@ interface GeometriesRead {
 /**
  * The geometries now of the rows of one layer a change wrote, at the positions given: read at once,
  * or one layer after another when a listener told of the change first moved some of them to other
- * layers (one whose layer holds another number of values per position is left out)
+ * layers
  */
 function geometriesNow(
   before: RowValues,
@@ -614,7 +620,6 @@ function geometriesNow(
     const ref = before.rows[i];
     const layerId = layerIds.find((id) => tables.get(id)?.getRowType(ref) != null);
     if (layerId === undefined) continue;
-    if (tables.getValuesPerPosition(layerId) !== before.geometry?.valuesPerPosition) continue;
     const list = byLayer.get(layerId);
     if (list) list.push(i);
     else byLayer.set(layerId, [i]);

@@ -38,7 +38,14 @@ import {
 } from '@sakuzu/kasane';
 import type { Geometry } from 'geojson';
 import { DrawError } from '../../shared/errors.js';
-import { dimensionsOfValues, ROW_COLUMNS } from './row-columns.js';
+import type { PositionAxes } from '../../shared/types/model.js';
+import {
+  axesProblem,
+  createSharedAxes,
+  isSamePosition,
+  valuesOfAxes,
+} from '../../shared/utils/position-axes.js';
+import { ROW_COLUMNS, ROW_DIMENSIONS } from './row-columns.js';
 import type {
   RowInput,
   RowPage,
@@ -53,24 +60,20 @@ import {
   isPlainObject,
   isWellFormed,
   jsonProblem,
+  positionValueProblem,
   sourceKeyProblem,
   styleProblem,
 } from './validate.js';
 
 /**
  * A page as the builder makes it: a page of the tables, with the ids of the groups its rows name
- * (a row names the place of its group in `groupIds`, or -1), the number of values of its
- * positions and what the third one is
+ * (a row names the place of its group in `groupIds`, or -1)
  *
  * @internal
  */
 export interface BuiltPage extends Page {
   /** The ids of the groups the rows can name, by the number a row names */
   readonly groupIds: readonly string[];
-  /** The number of values of the positions */
-  readonly valuesPerPosition: 2 | 3 | 4;
-  /** What the third value of the positions is when there are 3 (a height for 2 and 4) */
-  readonly thirdValue: 'height' | 'measure';
 }
 
 /** The depth of the shape of each type of geometry: the number of its levels of arrays */
@@ -123,26 +126,37 @@ function checkWellFormed(what: string, value: string): void {
   if (!isWellFormed(value)) invalid(`${what} holds a lone surrogate`);
 }
 
-/** Why a value is not a position of `n` finite numbers (null when it is) */
-function positionProblem(position: unknown, n: number): string | null {
+/**
+ * Why a value is not a position of a row of these axes (null when it is): `n` values, a finite
+ * longitude and latitude, then a height and a measure that are each a finite number or not there
+ * (NaN), NaN for one the axes do not have
+ */
+function positionProblem(
+  position: unknown,
+  n: number,
+  axes: PositionAxes | undefined,
+): string | null {
   if (!Array.isArray(position)) return 'a position is not an array';
   if (position.length !== n) {
-    return `a position has ${position.length} values, the layer ${n}`;
+    return `a position has ${position.length} values, its axes ${n}`;
   }
   for (let k = 0; k < n; k++) {
     const value = position[k];
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-      return 'a position has a value that is not a finite number';
-    }
+    const problem = positionValueProblem(value, k, axes);
+    if (problem !== null) return problem;
   }
   return null;
 }
 
 /** Why a value is not a list of positions (null when it is) */
-function positionsProblem(positions: unknown, n: number): string | null {
+function positionsProblem(
+  positions: unknown,
+  n: number,
+  axes: PositionAxes | undefined,
+): string | null {
   if (!Array.isArray(positions)) return 'a list of positions is not an array';
   for (const position of positions) {
-    const problem = positionProblem(position, n);
+    const problem = positionProblem(position, n, axes);
     if (problem !== null) return problem;
   }
   return null;
@@ -153,15 +167,19 @@ function isClosed(ring: readonly (readonly number[])[], n: number): boolean {
   if (ring.length === 0) return false;
   const first = ring[0];
   const last = ring[ring.length - 1];
-  for (let k = 0; k < n; k++) if (first[k] !== last[k]) return false;
-  return true;
+  return isSamePosition(first, 0, n, last, 0, n);
 }
 
 /** Why a value is not a list of rings, or of lines (null when it is) */
-function ringsProblem(rings: unknown, n: number, closed: boolean): string | null {
+function ringsProblem(
+  rings: unknown,
+  n: number,
+  closed: boolean,
+  axes: PositionAxes | undefined,
+): string | null {
   if (!Array.isArray(rings)) return 'a list of rings is not an array';
   for (let r = 0; r < rings.length; r++) {
-    const problem = positionsProblem(rings[r], n);
+    const problem = positionsProblem(rings[r], n, axes);
     if (problem !== null) return problem;
     if (closed && !isClosed(rings[r], n)) return `the ring ${r} is not closed`;
   }
@@ -169,11 +187,12 @@ function ringsProblem(rings: unknown, n: number, closed: boolean): string | null
 }
 
 /**
- * Why a value is not a GeoJSON geometry of one of the six types a row holds, with positions of `n`
- * finite numbers and the rings of its polygons closed (null when it is): the rules the writes of
+ * Why a value is not a GeoJSON geometry of one of the six types a row holds, with positions of the
+ * axes of the row and the rings of its polygons closed (null when it is): the rules the writes of
  * the Store keep (`validateRowValues`)
  */
-function geometryProblem(geometry: unknown, n: number): string | null {
+function geometryProblem(geometry: unknown, axes: PositionAxes | undefined): string | null {
+  const n = valuesOfAxes(axes);
   if (!isObject(geometry)) return 'the geometry is not an object';
   const { type, coordinates } = geometry;
   if (typeof type !== 'string' || shapeDepthOf(type) === undefined) {
@@ -181,17 +200,17 @@ function geometryProblem(geometry: unknown, n: number): string | null {
   }
   switch (type) {
     case 'Point':
-      return positionProblem(coordinates, n);
+      return positionProblem(coordinates, n, axes);
     case 'LineString':
     case 'MultiPoint':
-      return positionsProblem(coordinates, n);
+      return positionsProblem(coordinates, n, axes);
     case 'Polygon':
     case 'MultiLineString':
-      return ringsProblem(coordinates, n, type === 'Polygon');
+      return ringsProblem(coordinates, n, type === 'Polygon', axes);
     default: {
       if (!Array.isArray(coordinates)) return 'the polygons are not an array';
       for (const polygon of coordinates) {
-        const problem = ringsProblem(polygon, n, true);
+        const problem = ringsProblem(polygon, n, true, axes);
         if (problem !== null) return problem;
       }
       return null;
@@ -250,16 +269,8 @@ function definedAttributes(
 export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPageBuilder {
   const what = 'createRowPageBuilder';
   if (!isObject(options)) invalid(`${what}: the options are not an object`);
-  const { groups = [], valuesPerPosition = 2, thirdValue = 'height' } = options;
+  const { groups = [] } = options;
   const spatialIndexing: unknown = options.spatialIndexing;
-  if (valuesPerPosition !== 2 && valuesPerPosition !== 3 && valuesPerPosition !== 4) {
-    invalid(`${what}: ${String(valuesPerPosition)} is not a number of values of a position`);
-  }
-  if (thirdValue !== 'height' && thirdValue !== 'measure') {
-    invalid(`${what}: the third value is neither height nor measure`);
-  }
-  /** What the third value is: a measure only for positions of 3 values */
-  const third = valuesPerPosition === 3 ? thirdValue : 'height';
   if (!Array.isArray(groups)) invalid(`${what}: the groups are not an array`);
   if (
     spatialIndexing !== undefined &&
@@ -282,11 +293,13 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
     entries.push({ group: entries.length, id: group.id, key: group.orderKey });
   }
   const groupIds: readonly string[] = Object.freeze(entries.map((entry) => entry.id));
+  /** One object for the axes of the same names, which the tables encode once */
+  const shared = createSharedAxes();
   const builder = tables(() =>
     createPageBuilder({
       columns: ROW_COLUMNS,
       groups: entries,
-      dimensions: dimensionsOfValues(valuesPerPosition, third),
+      rowDimensions: ROW_DIMENSIONS,
       ...(spatialIndexing !== undefined && {
         coordinateSystem: spatialIndexing as unknown as RowSpatialIndexing,
       }),
@@ -304,9 +317,7 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
   };
   /** The pages built, with what the Store checks of them when it takes them in */
   const pagesOf = (pages: readonly object[]): RowPage[] => {
-    for (const page of pages) {
-      Object.assign(page, { groupIds, valuesPerPosition, thirdValue: third });
-    }
+    for (const page of pages) Object.assign(page, { groupIds });
     return pages as unknown as RowPage[];
   };
 
@@ -321,6 +332,7 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
         id,
         type,
         geometry,
+        axes,
         orderKey,
         groupId,
         style,
@@ -351,7 +363,8 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
         if (problem !== null) invalid(`${of}: ${problem}`);
       }
       if (geometry !== null) {
-        const problem = geometryProblem(geometry, valuesPerPosition);
+        const problem =
+          (axes === undefined ? null : axesProblem(axes)) ?? geometryProblem(geometry, axes);
         if (problem !== null) invalid(`${of}: ${problem}`);
       }
       if (style !== undefined) {
@@ -383,6 +396,7 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
         values: {
           type,
           geometry: shape,
+          axes: geometry === null ? undefined : shared(axes),
           // The style {} is no style in the tables
           style: isEmptyStyle(style) ? undefined : style,
           properties: properties === undefined ? undefined : definedAttributes(properties),
@@ -450,17 +464,15 @@ export function isPageShape(value: unknown): value is Page {
 
 /**
  * Whether a value is a page the builder made and the tables have not taken in: the columns of a
- * page, the ids of its groups, the number of values of its positions, rows not given references
- * yet, and groups named by their places among its ids of groups
+ * page, the ids of its groups, rows not given references yet, and groups named by their places
+ * among its ids of groups
  *
  * @internal
  */
 export function isBuiltPage(value: unknown): value is BuiltPage {
   if (!isPageShape(value)) return false;
-  const { groupIds, valuesPerPosition, thirdValue } = value as unknown as Record<string, unknown>;
+  const { groupIds } = value as unknown as Record<string, unknown>;
   if (!Array.isArray(groupIds) || !groupIds.every(isId)) return false;
-  if (valuesPerPosition !== 2 && valuesPerPosition !== 3 && valuesPerPosition !== 4) return false;
-  if (thirdValue !== 'height' && thirdValue !== 'measure') return false;
   const { rows, groups } = value;
   for (let r = 0; r < rows.length; r++) {
     if (rows[r] !== -1) return false;
@@ -525,12 +537,6 @@ export function mergeRowPages(merge: RowPageMergeTask): RowPage[] {
   return tables(() => mergePages(task as PageMerge)) as unknown as RowPage[];
 }
 
-/** The number of values of a position of the dimensions of the tables */
-function valuesOfDimensions(dimensions: string | undefined): 2 | 3 | 4 {
-  if (dimensions === 'xyzm') return 4;
-  return dimensions === 'xyz' || dimensions === 'xym' ? 3 : 2;
-}
-
 /**
  * A row the tables build, as the builder of the store entry takes it: its geometry as GeoJSON,
  * its group by its id
@@ -546,6 +552,7 @@ function rowInputOf(row: TablesRowInput, idOfRef: ReadonlyMap<number, string>): 
     id: row.id,
     type: values.type as string,
     geometry: shape ? ({ type: shape.name, coordinates: shape.points } as Geometry) : null,
+    ...(shape && values.axes !== undefined && { axes: values.axes as PositionAxes }),
     orderKey: row.key,
     ...(groupId !== undefined && { groupId }),
     ...(values.style !== undefined && { style: values.style as RowInput['style'] }),
@@ -587,9 +594,6 @@ export function tablesWorkerOf(worker: RowPageWorker): TablesWorker {
       return worker
         .build(inputs, {
           groups,
-          valuesPerPosition: valuesOfDimensions(options.dimensions),
-          // A third value that is a measure; a height is the one left out
-          ...(options.dimensions === 'xym' && { thirdValue: 'measure' as const }),
         })
         .then((pages) => {
           for (const page of pages) {

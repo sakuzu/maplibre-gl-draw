@@ -3,6 +3,8 @@
 
 /** The writes of the document, as rows of the Store */
 
+import { axesField } from '../../../shared/utils/position-axes.js';
+import type { RowGeometries } from '../../../store/built-in/row-geometries.js';
 import type {
   FeatureRowField,
   GeometryColumn,
@@ -82,14 +84,17 @@ export function selectRows(values: RowValues, at: readonly number[]): RowValues 
       }
       partStarts[k + 1] = ringStarts.length - 1;
     });
-    out.geometry = {
+    const axes = g.axes && at.map((row) => g.axes?.[row]);
+    const part: RowGeometries = {
       types,
+      ...axesField(axes),
       coordinates: Float64Array.from(coordinates),
       valuesPerPosition: n,
       partStarts,
       ringStarts: Int32Array.from(ringStarts),
       positionStarts: Int32Array.from(positionStarts),
     };
+    out.geometry = part as GeometryColumn;
   }
   return out;
 }

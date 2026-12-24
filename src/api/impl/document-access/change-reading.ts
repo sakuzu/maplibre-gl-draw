@@ -8,10 +8,12 @@
  * have moved. It reads; it tells nothing.
  */
 
-import type { Geometry } from 'geojson';
+import { axesField } from '../../../shared/utils/position-axes.js';
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
+import type { RowGeometries } from '../../../store/built-in/row-geometries.js';
 import type {
   FeatureTables,
+  GeometryColumn,
   StoreChange as RowChange,
   Store as RowStore,
   RowValues,
@@ -235,8 +237,11 @@ export function createChangeReading(
         if (propertiesChanged) patch.properties = properties;
         if (style && !('style' in patch)) patch.style = style;
         if (before.geometry) {
-          const shape = geometryOfBefore(before, at);
-          if (shape) patch.geometry = shape;
+          const was = geometryOfBefore(before, at);
+          if (was) {
+            patch.geometry = was.geometry;
+            patch.axes = was.axes;
+          }
         }
         return frozenFeature(now, patch as Partial<Feature>);
       };
@@ -581,22 +586,19 @@ export function createChangeReading(
     return out;
   };
 
-  /** The geometry a row had before a change, from its values before */
-  const geometryOfBefore = (values: { geometry?: unknown }, at: number): Geometry | null => {
-    const column = values.geometry as Parameters<typeof featuresOfValues>[0]['geometry'];
+  /** The geometry a row had before a change, with its axes, from its values before */
+  const geometryOfBefore = (values: RowValues, at: number): Feature | null => {
+    const column = values.geometry;
     if (!column) return null;
     return featuresOfValues(
       { rows: Int32Array.of(0), fields: new Map(), geometry: sliceColumn(column, at) },
       [''],
       () => ({ layerId: '', groupId: undefined }),
-    )[0].geometry;
+    )[0];
   };
 
   /** One row of a column of geometries, as a column of one row */
-  const sliceColumn = (
-    column: NonNullable<Parameters<typeof featuresOfValues>[0]['geometry']>,
-    at: number,
-  ) => {
+  const sliceColumn = (column: GeometryColumn, at: number): GeometryColumn => {
     const { types, coordinates, valuesPerPosition, partStarts, ringStarts, positionStarts } =
       column;
     const p0 = partStarts[at];
@@ -605,14 +607,17 @@ export function createChangeReading(
     const r1 = ringStarts[p1];
     const s0 = positionStarts[r0];
     const s1 = positionStarts[r1];
-    return {
+    const axes = column.axes?.[at];
+    const one: RowGeometries = {
       types: Uint8Array.of(types[at]),
+      ...axesField(axes && [axes]),
       coordinates: coordinates.slice(s0 * valuesPerPosition, s1 * valuesPerPosition),
       valuesPerPosition,
       partStarts: Int32Array.of(0, p1 - p0),
       ringStarts: Int32Array.from(ringStarts.subarray(p0, p1 + 1), (r) => r - r0),
       positionStarts: Int32Array.from(positionStarts.subarray(r0, r1 + 1), (s) => s - s0),
     };
+    return one as GeometryColumn;
   };
 
   /** Forgets the keys of the ends that a change written to the Store directly may have moved */

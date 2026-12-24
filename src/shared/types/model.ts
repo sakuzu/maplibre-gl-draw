@@ -9,7 +9,7 @@
  */
 
 import type { Geometry, Position } from 'geojson';
-import type { DocumentGroup, DocumentLayer, IdSet } from '../../api/model.js';
+import type { DocumentGroup, DocumentLayer, IdSet, PositionAxes } from '../../api/model.js';
 
 /**
  * A position as `[longitude, latitude]` in degrees (WGS 84), in the same order as GeoJSON
@@ -303,6 +303,8 @@ export interface FileData {
   dataURL: string;
 }
 
+export type { PositionAxes };
+
 /**
  * A feature of the document: its GeoJSON geometry, the layer and group it belongs to, its
  * attributes and its style
@@ -324,6 +326,11 @@ export interface Feature {
    * entry) is read with the Point of no position, `NO_GEOMETRY`, which no other feature has
    */
   geometry: Geometry;
+  /**
+   * What the heights and the measures of its positions are; the key is not there for a feature that
+   * has none. What makes a feature field by field makes a {@link MadeFeature}
+   */
+  readonly axes?: PositionAxes;
   /**
    * The ID of the layer the feature belongs to (for a feature in a group, the layer of the
    * group)
@@ -368,6 +375,14 @@ export interface Feature {
 }
 
 /**
+ * A feature being made field by field: its axes are written, undefined for none (`axesField`
+ * leaves the key out), so that a copy that forgets them does not pass the type check
+ */
+export type MadeFeature<F extends { readonly axes?: PositionAxes } = Feature> = Omit<F, 'axes'> & {
+  readonly axes: PositionAxes | undefined;
+};
+
+/**
  * A feature as a document holds it (the native format, a document read, a feature written): a
  * {@link Feature} whose geometry is `null` when its row has none
  */
@@ -390,6 +405,8 @@ export interface FeatureInput {
   type: FeatureType;
   /** The GeoJSON geometry, of the kind the type holds */
   geometry: Geometry;
+  /** What the heights and the measures of its positions are (none when omitted or `null`) */
+  axes?: PositionAxes | null;
   /** Layer ID (the active layer when omitted) */
   layerId?: string;
   /** Properties (an empty object when omitted) */
@@ -992,17 +1009,16 @@ export interface TransformInput {
   readonly featureCount: number;
   /**
    * The positions of every feature, one after the other, `valuesPerPosition` numbers each: the
-   * longitude and the latitude in degrees, then the height in meters and the measure when the
-   * features have them (copied as they are)
+   * longitude and the latitude in degrees, then the height in meters, then the measure (copied as
+   * they are). The features of a call may have heights, measures, both or none: a value a position
+   * does not have is NaN, and stays NaN in the output
    */
   readonly coordinates: Float64Array;
-  /** The number of values of a position: 2, 3 or 4 */
-  readonly valuesPerPosition: number;
   /**
-   * What the third value of a position is: `height` or `measure` when `valuesPerPosition` is
-   * 3, `height` when it is 4 (the fourth is the measure), `undefined` when it is 2
+   * The number of values of a position: 4 when a feature of the call has a measure, 3 when one
+   * has a height and none a measure, 2 otherwise
    */
-  readonly thirdValue?: 'height' | 'measure';
+  readonly valuesPerPosition: number;
   /**
    * Where the positions of each feature start in `coordinates`, counted in positions (not in
    * numbers): those of feature `i` are positions `positionStarts[i]` to `positionStarts[i + 1]`,

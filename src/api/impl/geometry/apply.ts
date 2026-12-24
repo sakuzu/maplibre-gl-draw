@@ -12,7 +12,12 @@ import type { DrawPropertyName } from '../../../shared/properties.js';
 import { setDrawProperty } from '../../../shared/properties.js';
 import { geometryFromCoordinates } from '../../../shared/utils/coordinates.js';
 import type { InstanceDocument } from '../../../store/document-access.js';
-import type { Feature, FeatureCoordinates, FeatureType } from '../../../store/types.js';
+import type {
+  Feature,
+  FeatureCoordinates,
+  FeatureType,
+  MadeFeature,
+} from '../../../store/types.js';
 import type { GeometryDeps } from './types.js';
 
 /**
@@ -141,10 +146,12 @@ export function applyResult(deps: GeometryDeps, params: CommitParams): string {
   const { anchor, removedIds, geometry } = params;
 
   const placement = planPlacement(store, anchor, new Set(removedIds));
-  const result: Feature = {
+  const result: MadeFeature = {
     id: generateFeatureId(),
     type: geometry.type,
     geometry: geometryFromCoordinates(geometry.type, geometry.coordinates),
+    // The result has no height and no measure
+    axes: undefined,
     layerId: placement.layerId,
     groupId: placement.groupId,
     properties: params.properties ?? inheritProperties(anchor),

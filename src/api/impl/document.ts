@@ -388,8 +388,8 @@ function loadWork(
     if (keeper) {
       const kept = keeper.keeps(document);
       if (!writes.note(document.clear())) return;
-      for (const { layer, options } of kept.layers) {
-        if (!writes.note(document.createLayer(layer, options))) return;
+      for (const layer of kept.layers) {
+        if (!writes.note(document.createLayer(layer))) return;
       }
       if (kept.layerOrder && !writes.note(document.setLayerOrder([...kept.layerOrder]))) return;
       if (kept.metadata && Object.keys(kept.metadata).length > 0) {
@@ -528,11 +528,6 @@ interface CurrentLayer {
  * - Features of a GeoJSON or an image with no layer to go into, when no layer is expected in the
  *   document as the item is written (those an earlier item creates and those a document of the
  *   library leaves counted): `invalidState`
- * - Features with positions whose layer, as the head will decide it, has positions of other
- *   than two values: those of a GeoJSON or an image (a layer of the document, kept by a
- *   replacement or not), and those of a document of the library that name the `default-layer` it
- *   keeps. The features read have two values, and the Store would refuse them once the writes
- *   started: `invalidInput`
  *
  * The current layer each item's head takes is decided here, and handed to the head, so that the
  * check and the head cannot disagree: the current layer of the instance while it is there. Once
@@ -555,16 +550,12 @@ function checkBeforeHead(
   const currents: (CurrentLayer | undefined)[] = prepared.map(() => undefined);
   /** The layer that stands for the current layer of the instance once it is gone */
   let fallback: string | undefined;
-  const tables = document.getTables();
   /** The layers of the document there after the replacements so far; all of them when undefined */
   let surviving: ReadonlySet<string> | undefined;
-  /** The layers the items so far create or bring, all of two values */
+  /** The layers the items so far create or bring */
   const newLayers = new Set<string>();
   const isThere = (id: string): boolean =>
     newLayers.has(id) || (surviving ? surviving.has(id) : document.getLayer(id) !== undefined);
-  /** The number of values of a position of a layer that is there */
-  const valuesOf = (id: string): number =>
-    newLayers.has(id) ? 2 : (tables.getValuesPerPosition(id) ?? 2);
   let layers = document.listLayers().length;
   let hasDefault = document.getLayer(DEFAULT_LAYER_ID) !== undefined;
   const createdLayers = new Set<string>();
@@ -587,18 +578,7 @@ function checkBeforeHead(
     }
     if (load.brings) {
       // A document of the library leaves its layers, and the default-layer it keeps
-      surviving = new Set(load.keeps(document).layers.map(({ layer }) => layer.id));
-      const { onKeptLayer } = load.brings;
-      if (onKeptLayer !== undefined && !writesNoFeatures(i) && surviving.has(DEFAULT_LAYER_ID)) {
-        const values = valuesOf(DEFAULT_LAYER_ID);
-        if (values !== 2) {
-          throw new DrawError(
-            'invalidInput',
-            `Invalid native data: feature "${onKeptLayer}" names the layer "${DEFAULT_LAYER_ID}" of the document, whose positions have ${values} values`,
-            { id: onKeptLayer },
-          );
-        }
-      }
+      surviving = new Set(load.keeps(document).layers.map((kept) => kept.id));
       for (const id of load.brings.layerIds) newLayers.add(id);
       fallback = surviving.has(DEFAULT_LAYER_ID) ? DEFAULT_LAYER_ID : load.brings.layerIds[0];
       const own = load.brings.layerIds.includes(DEFAULT_LAYER_ID);
@@ -625,16 +605,6 @@ function checkBeforeHead(
     const there = isThere(currentLayerId);
     const current = there ? currentLayerId : fallback;
     if (current !== undefined) currents[i] = { id: current, standsIn: !there };
-    if (load.targetsAt && load.featureCount > 0 && !writesNoFeatures(i)) {
-      for (const id of load.targetsAt(isThere, current ?? '')) {
-        if (id === '' || !isThere(id) || valuesOf(id) === 2) continue;
-        throw new DrawError(
-          'invalidInput',
-          `The layer ${JSON.stringify(id)} has positions of ${valuesOf(id)} values: the features read have two`,
-          { layerId: id },
-        );
-      }
-    }
   });
   return currents;
 }

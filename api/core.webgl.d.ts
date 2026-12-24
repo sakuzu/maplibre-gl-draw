@@ -786,6 +786,22 @@ type LineStyle = 'solid' | 'dashed' | 'dotted';
 type FeatureType = 'Point' | 'LineString' | 'Polygon' | 'MultiPoint' | 'MultiLineString' | 'MultiPolygon' | 'Circle' | 'Freehand' | 'Image' | (string & {});
 
 /**
+ * What the values of the positions of a feature past the longitude and the latitude are: the name
+ * of what its heights are measured from (`z`), and of what its measures are (`m`). A feature has
+ * a height, a measure, both, or none, whatever the other features of its layer have.
+ *
+ * A name is a well-formed string of 1 to 256 bytes in UTF-8, such as `EPSG:6695` for heights above
+ * a mean sea level or `OGC:CRS84h` for heights above the ellipsoid; `unknown` says that nobody
+ * knows. The library keeps any name.
+ */
+interface PositionAxes {
+    /** What the height is measured from */
+    readonly z?: string;
+    /** What the measure is */
+    readonly m?: string;
+}
+
+/**
  * A shape that can be drawn and edited, with its layer, group, attributes and look.
  */
 interface Feature {
@@ -794,12 +810,17 @@ interface Feature {
     /** The type */
     type: FeatureType;
     /**
-     * The GeoJSON geometry. Its positions have as many values as the positions of its layer: two
-     * (`[longitude, latitude]`), or three or four (then the height, the measure) in a layer made
-     * with more through the `/store` entry. A feature without a geometry has the Point of no
-     * position (see {@link DocumentFeature})
+     * The GeoJSON geometry. Its positions have two values (`[longitude, latitude]`), or, by
+     * {@link Feature.axes}, three (then the height) or four (then the measure). A value a position
+     * does not have is NaN: the height of every position, for a feature of a measure alone. A
+     * feature without a geometry has the Point of no position (see {@link DocumentFeature})
      */
     geometry: Geometry;
+    /**
+     * What the heights and the measures of its positions are; the key is not there for a feature
+     * that has neither
+     */
+    readonly axes?: PositionAxes;
     /** The ID of the layer it is in */
     layerId: string;
     /** The ID of the group it is in */

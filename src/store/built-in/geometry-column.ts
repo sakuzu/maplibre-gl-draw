@@ -14,6 +14,9 @@
  */
 
 import type { ShapeValues } from '@sakuzu/kasane';
+import type { PositionAxes } from '../../shared/types/model.js';
+import { axesField, createSharedAxes, valuesOfAxes } from '../../shared/utils/position-axes.js';
+import type { RowGeometries } from './row-geometries.js';
 import { GEOMETRY_TYPES, type GeometryColumn } from './types.js';
 
 /**
@@ -32,31 +35,57 @@ const TYPE_INDEXES: ReadonlyMap<string, number> = new Map(
 const MULTI_TYPES: ReadonlySet<string> = new Set(['MultiPoint', 'MultiLineString']);
 
 /**
+ * The axes of the rows that have a geometry, those of the same names one frozen object, and the
+ * number of values their positions are read with together (undefined and 2 when none has any)
+ */
+function axesColumnOf(
+  axes: readonly unknown[] | undefined,
+  formIndex: ArrayLike<number>,
+): { axes: Array<PositionAxes | undefined> | undefined; valuesPerPosition: 2 | 3 | 4 } {
+  let out: Array<PositionAxes | undefined> | undefined;
+  let valuesPerPosition: 2 | 3 | 4 = 2;
+  if (axes) {
+    const shared = createSharedAxes();
+    for (let i = 0; i < axes.length; i++) {
+      if (axes[i] === undefined || formIndex[i] < 0) continue;
+      out ??= new Array<PositionAxes | undefined>(axes.length).fill(undefined);
+      const own = shared(axes[i] as PositionAxes);
+      out[i] = own;
+      const values = valuesOfAxes(own);
+      if (values > valuesPerPosition) valuesPerPosition = values;
+    }
+  }
+  return { axes: out, valuesPerPosition };
+}
+
+/**
  * The geometries of rows read as columns, as the public columns of the geometries
  *
  * @param shapes - The shapes of the rows, one entry per row (undefined for no row read)
  * @param rowCount - The number of rows read
- * @param valuesPerPosition - The number of values of a position of the layer of the rows
+ * @param axes - The axes of each row, as the tables hold them (undefined when none was read)
  * @internal
  */
 export function geometryColumnOf(
   shapes: ShapeValues | undefined,
   rowCount: number,
-  valuesPerPosition: number,
-): GeometryColumn {
+  axes: readonly unknown[] | undefined,
+): RowGeometries {
   const types = new Uint8Array(rowCount).fill(NO_GEOMETRY_TYPE);
   const partStarts = new Int32Array(rowCount + 1);
   if (!shapes) {
     return {
       types,
+      ...axesField<NonNullable<GeometryColumn['axes']>>(undefined),
       coordinates: new Float64Array(0),
-      valuesPerPosition,
+      valuesPerPosition: 2,
       partStarts,
       ringStarts: new Int32Array(1),
       positionStarts: new Int32Array(1),
     };
   }
   const { forms, formIndex, formRow } = shapes;
+  const { axes: rowAxes, valuesPerPosition } = axesColumnOf(axes, formIndex);
   const stride = shapes.dimensions.length;
   const formTypes = forms.map((form) => TYPE_INDEXES.get(form.name) ?? NO_GEOMETRY_TYPE);
   const formMulti = forms.map((form) => MULTI_TYPES.has(form.name));
@@ -169,5 +198,13 @@ export function geometryColumnOf(
     }
     partStarts[i + 1] = part;
   }
-  return { types, coordinates, valuesPerPosition, partStarts, ringStarts, positionStarts };
+  return {
+    types,
+    ...axesField(rowAxes),
+    coordinates,
+    valuesPerPosition,
+    partStarts,
+    ringStarts,
+    positionStarts,
+  };
 }

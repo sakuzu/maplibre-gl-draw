@@ -19,7 +19,6 @@ import type { IdSet, ItemFilter } from '../api/model.js';
 import type {
   FeatureRowField,
   FeatureTables,
-  LayerRowOptions,
   RowValues,
   StoreTransactOptions,
 } from './built-in/types.js';
@@ -126,11 +125,8 @@ export interface DocumentWrites {
   applyEditsFirst?(ids: readonly string[]): void;
   /** Deletes a feature */
   deleteFeature(id: string): boolean;
-  /**
-   * Creates a layer; `options` gives the number of values of its positions and what the third
-   * value is (2 values when left out), as the `createLayer` of the Store takes them
-   */
-  createLayer(layer: Layer, options?: LayerRowOptions): boolean;
+  /** Creates a layer */
+  createLayer(layer: Layer): boolean;
   /** Updates a layer */
   updateLayer(id: string, updates: Partial<Layer>): boolean;
   /** Deletes a layer with its content */

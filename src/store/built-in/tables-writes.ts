@@ -27,16 +27,16 @@
 
 import type { RowValues as TablesRowValues } from '@sakuzu/kasane';
 import { DrawError } from '../../shared/errors.js';
+import type { PositionAxes } from '../../shared/types/model.js';
+import { axesField, createSharedAxes } from '../../shared/utils/position-axes.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import { NO_GEOMETRY_TYPE } from './geometry-column.js';
+import type { RowGeometries } from './row-geometries.js';
 import { shapeValuesOf } from './shape-values.js';
 import type { FeatureRowField, GeometryColumn } from './types.js';
 
 /** The start of the fields of the keys of the style */
 const STYLE_KEY_FIELD = 'style:';
-
-/** The dimensions of the table of a layer */
-type Dimensions = 'xy' | 'xyz' | 'xym' | 'xyzm';
 
 /**
  * The fields of a row whose columns of the tables have other names: `visible` is the flag
@@ -48,9 +48,6 @@ export const COLUMN_NAMES: ReadonlyMap<string, string> = new Map([
   ['visible', 'hidden'],
   ['orderKey', 'key'],
 ]);
-
-/** A parent no row has (the parent of the row before the first) */
-const NO_PARENT = Symbol('no parent');
 
 /**
  * What a write of rows writes, its rows and their values, one entry per row in each
@@ -145,7 +142,7 @@ function geometryOfRows(
   picked: readonly number[],
   written: Uint8Array | undefined,
   counts: WorkCounts,
-): GeometryColumn {
+): RowGeometries {
   const {
     types,
     coordinates,
@@ -167,8 +164,11 @@ function geometryOfRows(
     rings += ringStarts[last] - ringStarts[first];
     positions += positionStarts[ringStarts[last]] - positionStarts[ringStarts[first]];
   }
+  const axes =
+    geometry.axes && picked.map((row, i) => (copied(i) ? geometry.axes?.[row] : undefined));
   const out = {
     types: new Uint8Array(picked.length).fill(NO_GEOMETRY_TYPE),
+    ...axesField(axes),
     coordinates: new Float64Array(positions * n),
     valuesPerPosition: n,
     partStarts: new Int32Array(picked.length + 1),
@@ -199,7 +199,7 @@ function geometryOfRows(
   out.ringStarts[part] = ring;
   out.positionStarts[ring] = position;
   // The column and its arrays
-  countWork(counts, 'objectsCreated', 7);
+  countWork(counts, 'objectsCreated', axes ? 8 : 7);
   return out;
 }
 
@@ -220,7 +220,9 @@ function selectionOf(
   for (const [field, mark] of marks) {
     const written =
       field === 'geometry' ? geometry : given.has(field) && !field.startsWith(STYLE_KEY_FIELD);
-    if (written) out.set(COLUMN_NAMES.get(field) ?? field, mark);
+    if (!written) continue;
+    out.set(COLUMN_NAMES.get(field) ?? field, mark);
+    if (field === 'geometry') out.set('axes', mark);
   }
   // The whole style of each row a key of the style given is written to: of every row when a key
   // is written to every row
@@ -239,16 +241,36 @@ function selectionOf(
 }
 
 /**
+ * The axes of the rows of a column as the tables take them, those of the same names one object
+ * (undefined for new rows that have none, which are not written any). A row without a geometry has
+ * none, whatever the column gives it
+ */
+function axesValuesOf(
+  geometry: GeometryColumn,
+  created: boolean,
+  counts: WorkCounts,
+): readonly unknown[] | undefined {
+  const { types, axes } = geometry;
+  if (!axes && created) return undefined;
+  countWork(counts, 'objectsCreated', 2);
+  const out = new Array<PositionAxes | undefined>(types.length).fill(undefined);
+  if (!axes) return out;
+  const shared = createSharedAxes();
+  for (let i = 0; i < out.length; i++) {
+    if (types[i] !== NO_GEOMETRY_TYPE) out[i] = shared(axes[i]);
+  }
+  return out;
+}
+
+/**
  * One write of rows as one write of the tables (see the module)
  *
  * @param given - The fields of the write, under their own names
  * @param fields - The fields of the write under the names of the columns of the tables
  * @param marks - The rows each field of the write is written to (`RowValues.written`), when it
  *   marks some
- * @param dimensionsOfParent - The dimensions of the table a row written a parent goes to
- *   (undefined: a row not written one stays in its layer). Looked up again only when the parent
- *   differs from the one of the row before, so the rows of one table cost one look-up
  * @param deleted - The deletion of the rows, when the write writes it
+ * @param created - Whether the rows are new ones (they have no axes before the write)
  * @param counts - Where the objects made are counted
  * @internal
  */
@@ -258,8 +280,8 @@ export function tablesValuesOf(
   fields: ReadonlyMap<string, readonly unknown[]>,
   geometry: GeometryColumn | undefined,
   marks: ReadonlyMap<string, Uint8Array> | undefined,
-  dimensionsOfParent: (parent: unknown) => Dimensions,
   deleted: Uint8Array | undefined,
+  created: boolean,
   counts: WorkCounts,
 ): TablesRowValues {
   const selected = marks && selectionOf(marks, given, geometry !== undefined, rows.length, counts);
@@ -272,29 +294,15 @@ export function tablesValuesOf(
     }
     countWork(counts, 'objectsCreated');
   }
-  let shapes: ReturnType<typeof shapeValuesOf> | undefined;
-  if (geometry) {
-    // The parent each row is written (undefined for a row not written one), and the dimensions
-    // of the table of the parent of the row before
-    const parents = given.get('parent');
-    const parentMarks = marks?.get('parent');
-    let lastParent: unknown = NO_PARENT;
-    let lastDimensions: Dimensions = 'xy';
-    const dimensionsOf = (row: number): Dimensions => {
-      const parent = parentMarks?.[row] === 0 ? undefined : parents?.[row];
-      if (parent !== lastParent) {
-        lastParent = parent;
-        lastDimensions = dimensionsOfParent(parent);
-      }
-      return lastDimensions;
-    };
-    shapes = shapeValuesOf(geometry, dimensionsOf, counts, marks?.get('geometry'));
-  }
+  const shapes = geometry && shapeValuesOf(geometry, counts, marks?.get('geometry'));
+  // The axes are written with the geometry, to every row written one: a row whose geometry has
+  // none has those it had taken off
+  const axes = geometry && axesValuesOf(geometry, created, counts);
   // The values and, with the shapes, their map
   countWork(counts, 'objectsCreated', shapes ? 2 : 1);
   return {
     rows,
-    fields,
+    fields: axes ? new Map([...fields, ['axes', axes]]) : fields,
     ...(shapes && { shapes: new Map([['geometry', shapes]]) }),
     ...(deletion && { deleted: deletion }),
     ...(selected && { selected }),

@@ -27,10 +27,12 @@ import type { FieldsResolver } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
+import { axesField, geometryWithNaN, heldAxes } from '../../shared/utils/position-axes.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { DocumentAccess, FeatureMatch } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type {
+  MadeFeature,
   Feature as StoredFeature,
   FeatureStyle as StoredFeatureStyle,
 } from '../../store/types.js';
@@ -58,9 +60,10 @@ import { requireAccepted } from './accepted-ids.js';
 import { mergeAppliedStyle } from './applied-style.js';
 import type { BulkEdits } from './bulk-edits.js';
 import {
+  checkAxes,
   checkPatchFields,
+  checkPatchGeometry,
   preparePatch,
-  valuesPerPositionOf,
   writePatch,
 } from './feature-patches.js';
 import { createFeatureSummary } from './feature-summary.js';
@@ -102,6 +105,7 @@ import type { ValuesKeeper } from './values-keeper.js';
 const INPUT_KEYS = [
   'type',
   'geometry',
+  'axes',
   'id',
   'layerId',
   'groupId',
@@ -286,21 +290,14 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
 
   /**
    * The patch of each look of `updateAll`: the function asked while the layer is not written, what
-   * it returns checked as a patch given whole is, and its geometry against the positions of the
-   * layer it is written in
+   * it returns checked as a patch given whole is, and its geometry against the axes of the
+   * features it is written to
    */
   function patchOfLook(fn: (sample: FeatureStyleSample) => FeaturePatch | null): PatchOfLook {
     return {
       ask: (sample) => store.withoutWrites(() => fn(sample)),
       check: (made) => checkSamePatch(made as FeaturePatch),
-      checkGeometry(type, geometry, layerId) {
-        const problem = describeGeometryProblem(
-          type,
-          geometry,
-          valuesPerPositionOf(store, layerId),
-        );
-        if (problem) throw invalidInput(`The patch has ${problem}`);
-      },
+      checkGeometry: checkPatchGeometry,
     };
   }
 
@@ -446,11 +443,7 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
         const feature = require(entry.id);
         if (seen.has(feature.id)) throw invalidInput(`The ID ${feature.id} is given twice`);
         seen.add(feature.id);
-        const updates = preparePatch(
-          feature,
-          entry.patch,
-          valuesPerPositionOf(store, feature.layerId),
-        );
+        const updates = preparePatch(feature, entry.patch);
         return { feature, patch: entry.patch, updates };
       });
       if (store.isReadOnly()) return null;
@@ -485,17 +478,11 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
           target,
           options,
           (_started, read) => {
-            const geometry = 'geometry' in given ? given.geometry : undefined;
-            if (geometry !== undefined) {
-              // The geometry fits the positions of every layer the target has features in
-              const { types, layerIds } = read.targetKinds();
-              const counted = new Set<number>();
-              for (const layerId of layerIds) counted.add(valuesPerPositionOf(store, layerId));
+            if (!('ask' in given) && given.geometry !== undefined) {
+              // The geometry fits every type of the target, and the axes its features keep
+              const { types, axes } = read.targetKinds(given.axes === undefined);
               for (const type of types) {
-                for (const valuesPerPosition of counted) {
-                  const problem = describeGeometryProblem(type, geometry, valuesPerPosition);
-                  if (problem) throw invalidInput(`The patch has ${problem}`);
-                }
+                for (const own of axes) checkPatchGeometry(type, own, given);
               }
             }
             return createUpdateAllWork(store, given, () => countWork(counts, 'objectsCreated'));
@@ -747,11 +734,9 @@ function prepareFeature(
   if (typeof input.type !== 'string' || input.type === '') {
     throw invalidInput('type must be a non-empty string');
   }
-  const geometryProblem = describeGeometryProblem(
-    input.type,
-    input.geometry,
-    valuesPerPositionOf(store, layerOfInput(deps, input)),
-  );
+  checkAxes(input.axes);
+  const axes = heldAxes(input.axes);
+  const geometryProblem = describeGeometryProblem(input.type, input.geometry, axes);
   if (geometryProblem) throw invalidInput(`The input has ${geometryProblem}`);
   if (input.properties !== undefined && !isRecord(input.properties)) {
     throw invalidInput('properties must be an object');
@@ -804,10 +789,11 @@ function prepareFeature(
     }
   }
 
-  return {
+  const feature: MadeFeature = {
     id,
     type: input.type,
-    geometry: input.geometry,
+    geometry: geometryWithNaN(input.geometry),
+    ...axesField(axes),
     layerId,
     groupId: group?.id,
     properties,
@@ -815,21 +801,7 @@ function prepareFeature(
     visible: input.visible ?? true,
     locked: input.locked ?? false,
   };
-}
-
-/**
- * The ID of the layer an input of a feature goes in, as `prepareFeature` reads it (the layer
- * given, that of the group given, or the active layer), without checking it: its geometry is
- * checked with the number of values of the positions of that layer, before the layer and the
- * group are (a layer that is not there checks positions of two values)
- */
-function layerOfInput(deps: ResourceDeps, input: FeatureInput): string {
-  if (typeof input.layerId === 'string') return input.layerId;
-  if (typeof input.groupId === 'string') {
-    const group = deps.store.getGroup(input.groupId);
-    if (group) return group.layerId;
-  }
-  return deps.getActiveLayerId();
+  return feature as StoredFeature;
 }
 
 /**
@@ -854,7 +826,10 @@ function checkSamePatch(patch: FeaturePatch): SamePatch {
   const checked: {
     -readonly [K in keyof SamePatch]: SamePatch[K];
   } = {};
-  if (patch.geometry !== undefined) checked.geometry = patch.geometry;
+  if (patch.geometry !== undefined) {
+    checked.geometry = patch.geometry;
+    if (patch.axes !== undefined) checked.axes = heldAxes(patch.axes) ?? null;
+  }
   if (patch.properties !== undefined) checked.properties = { ...patch.properties };
   if (patch.style !== undefined) checked.style = { ...(patch.style as Record<string, unknown>) };
   if (patch.visible !== undefined) checked.visible = patch.visible;

@@ -42,6 +42,7 @@ import type {
   TransformOutput,
   TransformProvider,
 } from '../shared/types/model.js';
+import { valuesOfAxes } from '../shared/utils/position-axes.js';
 import { countWork, type WorkCounts } from '../shared/work-counts.js';
 import { NO_GEOMETRY_TYPE } from '../store/built-in/geometry-column.js';
 import type { FeatureRowField, GeometryColumn } from '../store/built-in/types.js';
@@ -167,10 +168,12 @@ export function rotationCenterOf(
 function geometryAt(column: GeometryColumn, coordinates: Float64Array, row: number): Geometry {
   const type = GEOMETRY_TYPES[column.types[row]];
   const { valuesPerPosition, partStarts, ringStarts, positionStarts } = column;
+  // The values its own axes take, whatever the number of those of the column
+  const values = valuesOfAxes(column.axes?.[row]);
   const positionAt = (index: number): Position => {
     const base = index * valuesPerPosition;
-    const position: number[] = new Array(valuesPerPosition);
-    for (let k = 0; k < valuesPerPosition; k++) position[k] = coordinates[base + k];
+    const position: number[] = new Array(values);
+    for (let k = 0; k < values; k++) position[k] = coordinates[base + k];
     return position;
   };
   const parts: Position[][][] = [];
@@ -285,8 +288,6 @@ export function readTransformRun(
       operationId,
       coordinates: geometry.coordinates,
       valuesPerPosition: geometry.valuesPerPosition,
-      thirdValue:
-        read.layerId === undefined ? undefined : deps.layer.getTables().getThirdValue(read.layerId),
       positionStarts,
       fields,
       fieldOf: (i, key) => valuesOf.get(key)?.(i),
@@ -316,7 +317,7 @@ function writeRun(
     const moved = changesAt(fields[i], i, input, output, keys, after);
     if (moved === null || (!moved && keys.length === 0)) continue;
     const id = ids[indices[i]];
-    const updates: Partial<Feature> = {};
+    const updates: { -readonly [K in keyof Feature]?: Feature[K] } = {};
     if (moved) updates.geometry = geometryAt(geometry, output.coordinates, i);
     if (keys.length > 0) {
       const feature = deps.layer.getFeature(id);

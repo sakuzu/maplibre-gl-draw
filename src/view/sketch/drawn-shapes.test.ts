@@ -40,7 +40,10 @@ import { createDrawnShapes } from './drawn-shapes.js';
 
 const LAYER = 'l1';
 
-/** The features of the documents: a point, a line, a polygon with a hole, two polygons */
+/**
+ * The features of the documents: a point, a line, a polygon with a hole, two polygons, and lines
+ * of heights, of a vertex without one, and of measures alone
+ */
 const FEATURES: readonly Feature[] = [
   {
     id: 'pt',
@@ -103,6 +106,31 @@ const FEATURES: readonly Feature[] = [
             [139.76, 35.6],
           ],
         ],
+      ],
+    },
+  },
+  {
+    id: 'high',
+    type: 'LineString',
+    axes: { z: 'h' },
+    geometry: {
+      type: 'LineString',
+      coordinates: [
+        [139.71, 35.65, 10],
+        [139.72, 35.655, Number.NaN],
+        [139.73, 35.65, 30],
+      ],
+    },
+  },
+  {
+    id: 'measured',
+    type: 'LineString',
+    axes: { m: 'km' },
+    geometry: {
+      type: 'LineString',
+      coordinates: [
+        [139.71, 35.66, Number.NaN, 0],
+        [139.72, 35.665, Number.NaN, 1.5],
       ],
     },
   },

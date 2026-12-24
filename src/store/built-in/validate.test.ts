@@ -19,9 +19,11 @@ function column(
   positionStarts: number[],
   coordinates: number[],
   valuesPerPosition = 2,
+  axes?: GeometryColumn['axes'],
 ): GeometryColumn {
   return {
     types: Uint8Array.from(types),
+    ...(axes && { axes }),
     coordinates: Float64Array.from(coordinates),
     valuesPerPosition,
     partStarts: Int32Array.from(partStarts),
@@ -68,7 +70,7 @@ function created(
 
 describe('validateRowValues', () => {
   it('is null for values that keep every rule', () => {
-    expect(validateRowValues(created(), 2)).toBeNull();
+    expect(validateRowValues(created())).toBeNull();
     expect(
       validateRowValues(
         written([
@@ -82,7 +84,6 @@ describe('validateRowValues', () => {
           ['parent', ['a', 'g']],
           ['orderKey', ['V', 'W1']],
         ]),
-        2,
       ),
     ).toBeNull();
     // A value undefined of a new row takes the value of a new feature
@@ -92,7 +93,6 @@ describe('validateRowValues', () => {
           ['visible', [undefined, false]],
           ['style', [undefined, {}]],
         ]),
-        2,
       ),
     ).toBeNull();
   });
@@ -131,12 +131,12 @@ describe('validateRowValues', () => {
       ],
     ];
     for (const [values, row, field] of cases) {
-      const problem = validateRowValues(values, 2);
+      const problem = validateRowValues(values);
       expect(problem, `${field} of row ${row}`).toEqual({ row, field, reason: expect.any(String) });
       expect(problem?.reason.length).toBeGreaterThan(0);
     }
     // A key of the style holds any value JSON holds
-    expect(validateRowValues(written([['style', [{}, { fillColor: { r: 1 } }]]]), 2)).toBeNull();
+    expect(validateRowValues(written([['style', [{}, { fillColor: { r: 1 } }]]]))).toBeNull();
   });
 
   it('refuses a value of an attribute that is in itself', () => {
@@ -144,36 +144,34 @@ describe('validateRowValues', () => {
     loop.self = loop;
     const list: unknown[] = [];
     list.push(list);
-    expect(validateRowValues(written([['properties:x', [loop, 1]]]), 2)?.row).toBe(0);
-    expect(validateRowValues(written([['properties:x', [1, list]]]), 2)?.row).toBe(1);
+    expect(validateRowValues(written([['properties:x', [loop, 1]]]))?.row).toBe(0);
+    expect(validateRowValues(written([['properties:x', [1, list]]]))?.row).toBe(1);
     // The same object twice side by side is not in itself
     const shared = { a: 1 };
-    expect(validateRowValues(written([['properties:x', [[shared, shared], 1]]]), 2)).toBeNull();
+    expect(validateRowValues(written([['properties:x', [[shared, shared], 1]]]))).toBeNull();
   });
 
   it('tells a field that is not one of a row, the geometry given as a field, and missing fields of new rows', () => {
-    expect(validateRowValues(written([['hidden', [true, true]]]), 2)).toEqual(
+    expect(validateRowValues(written([['hidden', [true, true]]]))).toEqual(
       expect.objectContaining({ row: 0, field: 'hidden' }),
     );
-    expect(validateRowValues(written([['properties:', [1, 1]]]), 2)?.field).toBe('properties:');
-    expect(validateRowValues(written([['geometry', [null, null]]]), 2)?.field).toBe('geometry');
-    expect(validateRowValues(written([['visible', [true]]]), 2)?.field).toBe('visible');
+    expect(validateRowValues(written([['properties:', [1, 1]]]))?.field).toBe('properties:');
+    expect(validateRowValues(written([['geometry', [null, null]]]))?.field).toBe('geometry');
+    expect(validateRowValues(written([['visible', [true]]]))?.field).toBe('visible');
     const missing = created();
     (missing.fields as Map<FeatureRowField, unknown[]>).delete('orderKey');
-    expect(validateRowValues(missing, 2)?.field).toBe('orderKey');
-    expect(validateRowValues(created([['parent', ['a', undefined]]]), 2)).toEqual(
+    expect(validateRowValues(missing)?.field).toBe('orderKey');
+    expect(validateRowValues(created([['parent', ['a', undefined]]]))).toEqual(
       expect.objectContaining({ row: 1, field: 'parent' }),
     );
     expect(
-      validateRowValues({ ...created(), geometry: undefined } as unknown as NewRows, 2)?.field,
+      validateRowValues({ ...created(), geometry: undefined } as unknown as NewRows)?.field,
     ).toBe('geometry');
-    expect(validateRowValues(written([], { deleted: new Uint8Array(3) }), 2)?.field).toBe(
-      'deleted',
-    );
+    expect(validateRowValues(written([], { deleted: new Uint8Array(3) }))?.field).toBe('deleted');
   });
 
   it('checks the geometries: their types, parts, rings, finite values and closed rings', () => {
-    const geometry = (g: GeometryColumn) => validateRowValues(written([], { geometry: g }), 2);
+    const geometry = (g: GeometryColumn) => validateRowValues(written([], { geometry: g }));
     expect(geometry(TWO_POINTS)).toBeNull();
     // A polygon closed, and one whose ring is not
     const polygon = (coordinates: number[]) =>
@@ -198,12 +196,11 @@ describe('validateRowValues', () => {
     expect(geometry(column([0, 255], [0, 1, 1], [0, 1], [0, 1], [0, 0]))).toBeNull();
     expect(geometry(column([0, 255], [0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 0, 1, 1]))?.row).toBe(1);
     expect(
-      validateRowValues(created([], column([0, 255], [0, 1, 1], [0, 1], [0, 1], [0, 0])), 2),
+      validateRowValues(created([], column([0, 255], [0, 1, 1], [0, 1], [0, 1], [0, 0]))),
     ).toBeNull();
     expect(
       validateRowValues(
         created([], column([0, 255], [0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 0, 1, 1])),
-        2,
       ),
     ).toEqual(expect.objectContaining({ row: 1, field: 'geometry' }));
     // The arrays of the column: the starts, the coordinates and the values of a position
@@ -214,9 +211,6 @@ describe('validateRowValues', () => {
       'geometry',
     );
     expect(geometry(column([0], [0, 1], [0, 1], [0, 1], [0, 0]))?.field).toBe('geometry');
-    expect(validateRowValues(written([], { geometry: TWO_POINTS }), 3)).toEqual(
-      expect.objectContaining({ row: 0, field: 'geometry' }),
-    );
     // The multi geometries: parts of one ring (of one position for points), rings closed
     const multi = column(
       [3, 4, 5],
@@ -226,18 +220,18 @@ describe('validateRowValues', () => {
       [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, ...SQUARE],
     );
     expect(
-      validateRowValues({ ...written([]), rows: Int32Array.of(0, 1, 2), geometry: multi }, 2),
+      validateRowValues({ ...written([]), rows: Int32Array.of(0, 1, 2), geometry: multi }),
     ).toBeNull();
     const openMulti = {
       ...multi,
       coordinates: Float64Array.from([0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, ...OPEN_SQUARE]),
     };
     expect(
-      validateRowValues({ ...written([]), rows: Int32Array.of(0, 1, 2), geometry: openMulti }, 2),
+      validateRowValues({ ...written([]), rows: Int32Array.of(0, 1, 2), geometry: openMulti }),
     ).toEqual(expect.objectContaining({ row: 2, field: 'geometry' }));
   });
 
-  it('checks the positions with the number of values of the layer, every value of them', () => {
+  it('checks the positions by the axes of each row, every value of them', () => {
     const three = column(
       [0, 2],
       [0, 1, 2],
@@ -245,21 +239,78 @@ describe('validateRowValues', () => {
       [0, 1, 6],
       [5, 5, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0],
       3,
+      [{ z: 'a' }, { z: 'b' }],
     );
-    expect(validateRowValues(written([], { geometry: three }), 3)).toBeNull();
-    // A ring whose last position has another height is not closed
-    const values = Float64Array.from(three.coordinates);
-    values[values.length - 1] = 7;
+    const problem = (geometry: GeometryColumn) => validateRowValues(written([], { geometry }));
+    expect(problem(three)).toBeNull();
+    // A ring whose last position has another height is not closed, NaN beside a height included
+    for (const height of [7, Number.NaN]) {
+      const values = Float64Array.from(three.coordinates);
+      values[values.length - 1] = height;
+      expect(problem({ ...three, coordinates: values })).toEqual(
+        expect.objectContaining({ row: 1, field: 'geometry' }),
+      );
+    }
+    // No height at all: the last position is the first
+    const none = Float64Array.from(three.coordinates, (v, i) => (i % 3 === 2 ? Number.NaN : v));
+    expect(problem({ ...three, coordinates: none })).toBeNull();
+    // The axes do not name the heights the positions have
+    for (const axes of [undefined, [{ z: 'a' }, undefined]]) {
+      const { axes: _, ...rest } = three;
+      expect(problem({ ...rest, ...(axes && { axes }) })?.row).toBe(axes ? 1 : 0);
+    }
+    // Rows of every axes side by side, each value a row has not NaN
+    const mixed = [
+      ...[0, 0, Number.NaN, Number.NaN],
+      ...[1, 1, 10, Number.NaN],
+      ...[2, 2, Number.NaN, 20],
+      ...[3, 3, 30, 40],
+    ];
+    const mixedWith = (at: number, value: number) => mixed.map((v, i) => (i === at ? value : v));
+    const names = [undefined, { z: 'h' }, { m: 'k' }, { z: 'h', m: 'k' }];
+    const starts = [0, 1, 2, 3, 4];
+    const four = (coordinates: number[], axes: GeometryColumn['axes'] = names) =>
+      validateRowValues({
+        rows: Int32Array.of(0, 1, 2, 3),
+        fields: new Map(),
+        geometry: column([0, 0, 0, 0], starts, starts, starts, coordinates, 4, axes),
+      });
+    expect(four(mixed)).toBeNull();
+    // A height in the row of a measure alone, and a measure in the row of a height alone
+    expect(four(mixedWith(10, 5))?.row).toBe(2);
+    expect(four(mixedWith(7, 5))?.row).toBe(1);
+    // A height may be left out; a longitude, and a value that is infinite, may not
+    expect(four(mixedWith(6, Number.NaN))).toBeNull();
+    expect(four(mixedWith(4, Number.NaN))?.row).toBe(1);
+    expect(four(mixedWith(6, Number.POSITIVE_INFINITY))?.row).toBe(1);
+    // Fewer values than the axes of a row need, and axes that are not axes
     expect(
-      validateRowValues(written([], { geometry: { ...three, coordinates: values } }), 3),
-    ).toEqual(expect.objectContaining({ row: 1, field: 'geometry' }));
+      problem(
+        column([0, 0], [0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 0, 1, 1], 2, [undefined, { z: 'h' }]),
+      )?.row,
+    ).toBe(1);
+    for (const bad of [
+      {},
+      { z: '' },
+      { z: 'x'.repeat(257) },
+      { z: '\ud800' },
+      { t: 'x' },
+      'z',
+      null,
+    ]) {
+      const axes = [undefined, bad, names[2], names[3]] as unknown as GeometryColumn['axes'];
+      expect(four(mixed, axes), JSON.stringify(bad)).toEqual(
+        expect.objectContaining({ row: 1, field: 'geometry' }),
+      );
+    }
+    // The axes of another number of rows
+    expect(four(mixed, names.slice(1))?.field).toBe('geometry');
   });
 
-  it('throws for what is not values of rows, or a number of values of a position that is not one', () => {
-    expect(() => validateRowValues(created(), 5 as 2)).toThrow(DrawError);
-    expect(() => validateRowValues(null as unknown as NewRows, 2)).toThrow(DrawError);
+  it('throws for what is not values of rows', () => {
+    expect(() => validateRowValues(null as unknown as NewRows)).toThrow(DrawError);
     expect(() =>
-      validateRowValues({ rows: Int32Array.of(0), fields: {} } as unknown as RowValues, 2),
+      validateRowValues({ rows: Int32Array.of(0), fields: {} } as unknown as RowValues),
     ).toThrow(DrawError);
   });
 });

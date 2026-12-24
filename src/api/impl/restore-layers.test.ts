@@ -19,7 +19,7 @@ import type { FeatureRowField, Store } from '../../store/built-in/types.js';
 import { createMapStub } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { DocumentChange } from '../events.js';
-import type { FeatureValues } from '../model.js';
+import type { FeatureValues, PositionAxes } from '../model.js';
 import { createDraw } from './create-draw.js';
 
 let draw: Draw;
@@ -436,7 +436,7 @@ describe('values of features of a layer deleted since', () => {
   });
 });
 
-describe('a feature moved between layers of other numbers of values per position', () => {
+describe('a feature moved to another layer with a geometry of other axes', () => {
   let store: Store;
 
   beforeEach(() => {
@@ -445,13 +445,14 @@ describe('a feature moved between layers of other numbers of values per position
     draw = createDraw(createMapStub().map, { store });
     first = draw.layers.list()[0].id;
     const { id: _, ...values } = draw.layers.list()[0];
-    store.createLayer(
-      { ...values, id: 'z', name: 'z' },
-      { valuesPerPosition: 3, thirdValue: 'height' },
-    );
+    store.createLayer({ ...values, id: 'z', name: 'z' });
   });
 
   const refOf = (id: string): number => store.tables.findRow(id)?.ref as number;
+
+  /** The axes of positions: a height for those of three values */
+  const axesOf = (positions: number[][]): PositionAxes | undefined =>
+    positions[0].length === 3 ? { z: 'EPSG:6695' } : undefined;
 
   /** Moves points to a layer with new positions, and gives them `n: 2` in the same change */
   function moveTo(ids: string[], layerId: string, positions: number[][], writes: number): void {
@@ -465,6 +466,7 @@ describe('a feature moved between layers of other numbers of values per position
         fields: new Map(writes === 1 ? [parent, n] : [parent]),
         geometry: {
           types: new Uint8Array(ids.length),
+          axes: ids.map(() => axesOf(positions)),
           coordinates: Float64Array.from(positions.flat()),
           valuesPerPosition: positions[0].length,
           partStarts: starts,
@@ -493,15 +495,16 @@ describe('a feature moved between layers of other numbers of values per position
       ['p', 'q'].map((id, i) => ({
         ...point(id, 0, { layerId, properties: { n: 1 } }),
         geometry: at(positions[i]),
+        axes: axesOf(positions),
       })),
     );
   };
 
   const expectBoth = (layerId: string, positions: number[][]): void => {
     ['p', 'q'].forEach((id, i) => {
-      expect(draw.features.get(id)).toEqual(
-        expect.objectContaining({ layerId, properties: { n: 1 }, geometry: at(positions[i]) }),
-      );
+      const feature = draw.features.get(id);
+      expect(feature).toMatchObject({ layerId, properties: { n: 1 }, geometry: at(positions[i]) });
+      expect(feature?.axes).toEqual(axesOf(positions));
     });
   };
 
@@ -510,7 +513,7 @@ describe('a feature moved between layers of other numbers of values per position
     [9, 9],
   ];
 
-  it('goes back with its geometry to a layer of three values that is there', async () => {
+  it('goes back to its layer with its heights', async () => {
     create('z', HIGH);
     const values = record();
     moveTo(['p', 'q'], first, MOVED, 1);
@@ -518,28 +521,28 @@ describe('a feature moved between layers of other numbers of values per position
     expectBoth('z', HIGH);
   });
 
-  it('keeps its geometry and takes back its other values when that layer is gone', async () => {
+  it('stays where it is when that layer is gone, and takes back its heights and its values', async () => {
     create('z', HIGH);
     const values = record();
     moveTo(['p', 'q'], first, MOVED, 1);
     const own = values();
     await draw.layers.delete('z');
     expect((await draw.features.restore(own))?.changedCount).toBe(2);
-    expectBoth(first, MOVED);
+    expectBoth(first, HIGH);
   });
 
-  it('does so in a layer of three values, when its layer of two is gone', async () => {
+  it('does so without heights, when it had none and was given some', async () => {
     create(first, FLAT);
     const values = record();
     moveTo(['p', 'q'], 'z', HIGH, 1);
     const own = values();
     await draw.layers.delete(first);
     expect((await draw.features.restore(own))?.changedCount).toBe(2);
-    expectBoth('z', HIGH);
+    expectBoth('z', FLAT);
   });
 
   it.each([1, 2])(
-    'goes back to a layer of two values, moved in a change of %i writes',
+    'goes back to its layer without heights, moved in a change of %i writes',
     async (writes) => {
       create(first, FLAT);
       const values = record();
@@ -549,9 +552,9 @@ describe('a feature moved between layers of other numbers of values per position
     },
   );
 
-  it('takes the geometry off a feature that had none in a layer of three values', async () => {
+  it('takes the geometry and the axes off a feature that had none', async () => {
     const none = Int32Array.of(0);
-    draw.features.create({ ...point('o', 0, { layerId: 'z' }), geometry: at([1, 2, 3]) });
+    draw.features.create({ ...point('o', 0, { layerId: 'z' }), geometry: at([1, 2]) });
     store.createRows({
       ids: ['p'],
       fields: new Map<FeatureRowField, unknown[]>([
@@ -572,9 +575,10 @@ describe('a feature moved between layers of other numbers of values per position
       store.tables.readValues(Int32Array.of(refOf('p')), ['geometry']).geometry?.types[0];
     expect(typeOf()).toBe(255);
     const values = record();
-    draw.features.update('p', { geometry: at([4, 5, 6]) });
+    draw.features.update('p', { geometry: at([4, 5, 6]), axes: { z: 'h' } });
     expect(typeOf()).toBe(0);
     await draw.features.restore(values());
     expect(typeOf()).toBe(255);
+    expect(draw.features.get('p')).not.toHaveProperty('axes');
   });
 });

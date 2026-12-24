@@ -1095,24 +1095,24 @@ function random(seed: number): () => number {
 /** The kinds of the rows of the document of 100,000 features */
 const KINDS = ['Point', 'LineString', 'Polygon', 'Circle', 'Image'] as const;
 
+/** Their axes, one object for all */
+const HEIGHTS = Object.freeze({ z: 'h' });
+
 /**
- * `count` features of every kind written to the Store at once, in a layer of positions of three
- * values (a height): points, lines, areas, circles with a radius and images with a rotation and
- * a scale, some points with a rotation of their own; their IDs
+ * `count` features of every kind written to the Store at once, each with a height: points, lines,
+ * areas, circles with a radius and images with a rotation and a scale, some points with a rotation
+ * of their own; their IDs
  */
 function manyFeatures(count: number, seed: number): string[] {
-  store.createLayer(
-    {
-      id: 'many',
-      name: 'many',
-      visible: true,
-      locked: false,
-      opacity: 1,
-      styleRule: undefined,
-      metadata: undefined,
-    } as Parameters<Store['createLayer']>[0],
-    { valuesPerPosition: 3 },
-  );
+  store.createLayer({
+    id: 'many',
+    name: 'many',
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+  } as Parameters<Store['createLayer']>[0]);
   const next = random(seed);
   const ids: string[] = [];
   const types: string[] = [];
@@ -1170,6 +1170,7 @@ function manyFeatures(count: number, seed: number): string[] {
   ]);
   const geometry: GeometryColumn = {
     types: geometryTypes,
+    axes: ids.map(() => HEIGHTS),
     coordinates: Float64Array.from(coordinates),
     valuesPerPosition: 3,
     partStarts,

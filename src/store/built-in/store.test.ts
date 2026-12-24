@@ -23,18 +23,12 @@ import { createPageBuilder, type TableColumns } from '@sakuzu/kasane';
 import { listPages } from '@sakuzu/kasane/render';
 import type { Geometry } from 'geojson';
 import { describe, expect, it } from 'vitest';
-import type { FeatureStyle, FileData, Layer, Metadata } from '../../api/model.js';
+import type { FeatureStyle, FileData, Layer, Metadata, PositionAxes } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
 import { countsOf, expectNotProportional, workDuring } from '../../test-utils.js';
 import { createStore, storeOf } from './create-store.js';
-import {
-  dimensionsOfPositions,
-  type LayerPositions,
-  openDocument,
-  positionsOf,
-  ROW_COLUMNS,
-  type StoreDocument,
-} from './document.js';
+import { openDocument, type StoreDocument } from './document.js';
+import { ROW_COLUMNS, ROW_DIMENSIONS } from './row-columns.js';
 import {
   GEOMETRY_TYPES,
   type GeometryColumn,
@@ -50,6 +44,7 @@ interface TestRow {
   readonly id: string;
   readonly orderKey: string;
   readonly geometry?: Geometry | null;
+  readonly axes?: PositionAxes;
   readonly type?: string;
   readonly groupId?: string;
   readonly style?: Readonly<FeatureStyle>;
@@ -83,12 +78,7 @@ function newDocument(
 
 type TestDocument = ReturnType<typeof newDocument>;
 
-function addLayer(
-  document: TestDocument,
-  id: string,
-  positions?: LayerPositions,
-  layer: Partial<Layer> = {},
-): Layer {
+function addLayer(document: TestDocument, id: string, layer: Partial<Layer> = {}): Layer {
   const stored: Layer = Object.freeze({
     id,
     name: id,
@@ -101,7 +91,6 @@ function addLayer(
     ...layer,
   });
   document.layers.set(id, stored);
-  if (positions) document.layerPositions.set(id, Object.freeze(positions));
   document.layerOrder = Object.freeze([...document.layerOrder, id]);
   return stored;
 }
@@ -141,7 +130,7 @@ function addRows(document: TestDocument, layerId: string, rows: readonly TestRow
     .map((g) => ({ group: document.groupRefs.get(g.id) as number, id: g.id, key: g.orderKey }));
   const builder = createPageBuilder({
     columns: ROW_COLUMNS as TableColumns,
-    dimensions: dimensionsOfPositions(positionsOf(document, layerId)),
+    rowDimensions: ROW_DIMENSIONS,
     groups,
   });
   for (const row of rows) {
@@ -153,6 +142,7 @@ function addRows(document: TestDocument, layerId: string, rows: readonly TestRow
       values: {
         type: row.type ?? geometry?.type ?? 'Point',
         ...(geometry && { geometry: shapeOf(geometry) }),
+        ...(row.axes && { axes: row.axes }),
         style: row.style ?? NO_STYLE,
         ...(row.properties && { properties: row.properties }),
         ...(row.visible === false && { hidden: true }),
@@ -201,6 +191,7 @@ function plain(column: GeometryColumn | undefined) {
   if (!column) throw new Error('no geometry');
   return {
     types: [...column.types],
+    ...(column.axes && { axes: column.axes }),
     coordinates: [...column.coordinates],
     valuesPerPosition: column.valuesPerPosition,
     partStarts: [...column.partStarts],
@@ -237,7 +228,6 @@ describe('a Store made without a map', () => {
     expect(store.tables.get('a')).toBeUndefined();
     expect(store.tables.getRowRef('r')).toBeUndefined();
     expect(store.tables.findRow('r')).toBeUndefined();
-    expect(store.tables.getValuesPerPosition('a')).toBeUndefined();
     expect(store.tables.scan().next()).toBeNull();
   });
 
@@ -252,7 +242,7 @@ describe('the layers, the groups, the files and the metadata', () => {
   it('read what was written', () => {
     const document = newDocument();
     const a = addLayer(document, 'a');
-    const b = addLayer(document, 'b', { valuesPerPosition: 3, thirdValue: 'measure' });
+    const b = addLayer(document, 'b');
     const g = addGroup(document, { id: 'g', layerId: 'a', orderKey: 'm', name: 'Group' });
     const file: FileData = Object.freeze({ id: 'f', mimeType: 'image/png', dataURL: 'data:,' });
     document.files.set(file.id, file);
@@ -268,25 +258,9 @@ describe('the layers, the groups, the files and the metadata', () => {
     expect(store.getFile('f')).toBe(file);
     expect(store.listFiles()).toEqual([file]);
     expect(store.getMetadata()).toBe(metadata);
-    expect(store.tables.getValuesPerPosition('a')).toBe(2);
-    expect(store.tables.getValuesPerPosition('b')).toBe(3);
     expect(store.tables.findGroup('g')).toBe(document.groupRefs.get('g'));
     expect(store.tables.getGroupId(document.groupRefs.get('g') as number)).toBe('g');
     expect(store.tables.findGroup('nope')).toBeUndefined();
-  });
-
-  it('read the third value of the positions of a layer', () => {
-    const document = newDocument();
-    addLayer(document, 'xy');
-    addLayer(document, 'z', { valuesPerPosition: 3, thirdValue: 'height' });
-    addLayer(document, 'm', { valuesPerPosition: 3, thirdValue: 'measure' });
-    addLayer(document, 'zm', { valuesPerPosition: 4, thirdValue: 'measure' });
-    const tables = storeOf(document).tables;
-    expect(tables.getThirdValue('xy')).toBeUndefined();
-    expect(tables.getThirdValue('z')).toBe('height');
-    expect(tables.getThirdValue('m')).toBe('measure');
-    expect(tables.getThirdValue('zm')).toBe('height');
-    expect(tables.getThirdValue('none')).toBeUndefined();
   });
 });
 
@@ -561,42 +535,62 @@ describe('readValues', () => {
     expect(GEOMETRY_TYPES[values.geometry?.types[5] as number]).toBe('MultiPolygon');
   });
 
-  it('reads the positions of a layer of three and of four values', () => {
+  it('reads the positions of rows of three and of four values beside those of two', () => {
     const document = newDocument();
-    addLayer(document, 'z', { valuesPerPosition: 3, thirdValue: 'height' });
-    addLayer(document, 'm', { valuesPerPosition: 3, thirdValue: 'measure' });
-    addLayer(document, 'zm', { valuesPerPosition: 4, thirdValue: 'height' });
-    addRows(document, 'z', [
-      {
-        id: 'z1',
-        orderKey: 'k0',
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [0, 0, 10],
-            [1, 1, 20],
-          ],
-        },
-      },
+    addLayer(document, 'a');
+    const line: Geometry = {
+      type: 'LineString',
+      coordinates: [
+        [0, 0, 10],
+        [1, 1, 20],
+      ],
+    };
+    addRows(document, 'a', [
+      { id: 'z', orderKey: 'k0', geometry: line, axes: { z: 'h' } },
+      { id: 'm', orderKey: 'k1', geometry: point(3, 4, Number.NaN, 7), axes: { m: 'k' } },
+      { id: 'zm', orderKey: 'k2', geometry: point(3, 4, 5, 6), axes: { z: 'h', m: 'k' } },
+      { id: 'xy', orderKey: 'k3', geometry: point(8, 9) },
+      { id: 'none', orderKey: 'k4', geometry: null },
     ]);
-    addRows(document, 'm', [{ id: 'm1', orderKey: 'k0', geometry: point(3, 4, 7) }]);
-    addRows(document, 'zm', [{ id: 'zm1', orderKey: 'k0', geometry: point(3, 4, 5, 6) }]);
     const store = storeOf(document);
-    const read = (id: string) =>
-      plain(store.tables.readValues(Int32Array.of(refOf(store, id)), ['geometry']).geometry);
-    expect(read('z1')).toEqual({
+    const read = (...ids: string[]) =>
+      plain(
+        store.tables.readValues(
+          Int32Array.from(ids, (id) => refOf(store, id)),
+          ['geometry'],
+        ).geometry,
+      );
+    expect(read('z')).toEqual({
       types: [1],
+      axes: [{ z: 'h' }],
       coordinates: [0, 0, 10, 1, 1, 20],
       valuesPerPosition: 3,
       partStarts: [0, 1],
       ringStarts: [0, 1],
       positionStarts: [0, 2],
     });
-    expect(read('m1').coordinates).toEqual([3, 4, 7]);
-    expect(read('m1').valuesPerPosition).toBe(3);
-    expect(read('zm1').coordinates).toEqual([3, 4, 5, 6]);
-    expect(read('zm1').valuesPerPosition).toBe(4);
-    expect(store.tables.get('zm')?.getPointPosition(refOf(store, 'zm1'))).toEqual([3, 4]);
+    expect(read('m')).toMatchObject({
+      axes: [{ m: 'k' }],
+      coordinates: [3, 4, Number.NaN, 7],
+      valuesPerPosition: 4,
+    });
+    expect(read('xy', 'none')).toMatchObject({ coordinates: [8, 9], valuesPerPosition: 2 });
+    expect(read('xy')).not.toHaveProperty('axes');
+    // Read together, each row has the values of the row of the most, NaN for those it has not
+    expect(read('xy', 'z', 'none', 'zm')).toEqual({
+      types: [0, 1, 255, 0],
+      axes: [undefined, { z: 'h' }, undefined, { z: 'h', m: 'k' }],
+      coordinates: [
+        ...[8, 9, Number.NaN, Number.NaN],
+        ...[0, 0, 10, Number.NaN, 1, 1, 20, Number.NaN],
+        ...[3, 4, 5, 6],
+      ],
+      valuesPerPosition: 4,
+      partStarts: [0, 1, 2, 2, 3],
+      ringStarts: [0, 1, 2, 3],
+      positionStarts: [0, 1, 3, 4],
+    });
+    expect(store.tables.get('a')?.getPointPosition(refOf(store, 'zm'))).toEqual([3, 4]);
   });
 
   it('refuses rows of more than one layer, a key of the style without its name and a field that is not one of a row', () => {

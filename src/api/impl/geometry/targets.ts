@@ -7,6 +7,9 @@
  *
  * A feature of a row without a geometry (`NO_GEOMETRY`) is the target of none: it has no area,
  * no line and no point to work on, and the geometry it is read with is never taken as one.
+ *
+ * The operations read the longitudes and the latitudes alone: their results have no height and
+ * no measure.
  */
 
 import type {
@@ -17,6 +20,7 @@ import type {
 import { generateCirclePolygon } from '../../../shared/math/index.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
 import { isNoGeometry } from '../../../shared/utils/no-geometry.js';
+import { lngLatOnly } from '../../../shared/utils/position-axes.js';
 import { getCircleRadius } from '../../../shared/utils/property.js';
 import type { Coordinate, Feature, FeatureCoordinates, FeatureType } from '../../../store/types.js';
 
@@ -49,7 +53,7 @@ export function toAreaCoordinates(feature: Feature): AreaCoordinates | null {
     return [generateCirclePolygon(coordinatesOf(feature) as Coordinate, radiusMeters)];
   }
   if (feature.type === 'Polygon' || feature.type === 'MultiPolygon') {
-    return coordinatesOf(feature) as AreaCoordinates;
+    return lngLatOnly(coordinatesOf(feature)) as AreaCoordinates;
   }
   return null;
 }
@@ -80,8 +84,9 @@ export function isSplitLineFeature(feature: Feature): boolean {
  * returns an empty array.
  */
 export function toSplitPaths(feature: Feature): Coordinate[][] {
-  if (feature.type === 'MultiLineString') return coordinatesOf(feature) as Coordinate[][];
-  if (isSplitLineFeature(feature)) return [coordinatesOf(feature) as Coordinate[]];
+  if (feature.type === 'MultiLineString')
+    return lngLatOnly(coordinatesOf(feature)) as Coordinate[][];
+  if (isSplitLineFeature(feature)) return [lngLatOnly(coordinatesOf(feature)) as Coordinate[]];
   return [];
 }
 
@@ -133,7 +138,10 @@ export function toBufferGeometry(feature: Feature): GeometryInput | null {
     case 'MultiLineString':
     case 'Polygon':
     case 'MultiPolygon':
-      return { type: feature.type, coordinates: coordinatesOf(feature) } as GeometryInput;
+      return {
+        type: feature.type,
+        coordinates: lngLatOnly(coordinatesOf(feature)),
+      } as GeometryInput;
     default:
       return null;
   }

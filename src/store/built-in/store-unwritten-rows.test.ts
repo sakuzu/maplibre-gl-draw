@@ -12,8 +12,8 @@
  *   tell it (it does not check the rows named)
  * - A deleted row given without its deletion marked 0 is refused (`notFound`), and a row there not
  *   marked `'deleted'` stays there
- * - A row without a geometry moves to a layer of other values per position, and a column of rows
- *   without one alone is created in a layer of any values per position
+ * - A row whose geometry is taken off has no axes left, and a column of rows without a geometry
+ *   alone is taken with any number of values per position
  * - `validateRowValues` gives a problem, not an error, for marks that are not marks of the rows
  */
 
@@ -217,7 +217,7 @@ describe('what a write of rows is refused for', () => {
         expect.objectContaining({ code: 'invalidInput' }),
       );
       // The rows named are not checked by validateRowValues, as a reference to no row is not
-      expect(validateRowValues(values, 3)).toBe(null);
+      expect(validateRowValues(values)).toBe(null);
     }
     expect(changes.length).toBe(count);
     expect(names(store, ['a', 'b'])).toEqual(['A', 'B']);
@@ -257,69 +257,45 @@ describe('what a write of rows is refused for', () => {
 });
 
 describe('a row without a geometry', () => {
-  it('moves to a layer of other values per position', () => {
-    const store = createStore();
-    store.createLayer(layer('z'), { valuesPerPosition: 3, thirdValue: 'height' });
-    store.createLayer(layer('m'), { valuesPerPosition: 3, thirdValue: 'measure' });
-    store.createRows({
-      ids: ['p'],
-      fields: new Map<FeatureRowField, unknown[]>([
-        ['type', ['Point']],
-        ['parent', ['z']],
-        ['orderKey', ['a0']],
-      ]),
-      geometry: points([0], 3),
-    });
-    const p = store.tables.getRowRef('p') as number;
-    // Its geometry taken off, it has no positions of the layer z to keep
-    store.writeRows({ rows: Int32Array.of(p), fields: new Map(), geometry: points([255], 3) });
-    store.writeRows({
-      rows: Int32Array.of(p),
-      fields: new Map<FeatureRowField, unknown[]>([['parent', ['m']]]),
-    });
-    const read = store.tables.readValues(Int32Array.of(p), ['parent', 'geometry']);
-    expect(read.fields.get('parent')).toEqual(['m']);
-    expect(Array.from(read.geometry?.types ?? [])).toEqual([255]);
+  it('has no axes left once its geometry is taken off', () => {
+    const { store, ref } = storeOfThree();
+    const rows = Int32Array.of(ref('a'));
+    const read = () => store.tables.readValues(rows, ['geometry']).geometry;
+    const axes = [{ z: 'h' }];
+    store.writeRows({ rows, fields: new Map(), geometry: { ...points([0], 3), axes } });
+    expect(read()?.axes).toEqual(axes);
+    // The axes given for a row without a geometry are left out
+    store.writeRows({ rows, fields: new Map(), geometry: { ...points([255], 3), axes } });
+    expect(Array.from(read()?.types ?? [])).toEqual([255]);
+    expect(read()?.axes).toBeUndefined();
+    // A geometry of two values given afterwards has none either
+    store.writeRows({ rows, fields: new Map(), geometry: points([0]) });
+    expect(read()?.axes).toBeUndefined();
+    expect(read()?.valuesPerPosition).toBe(2);
   });
 });
 
 describe('the values per position of a column created', () => {
   it('takes a column of rows without a geometry alone of any values per position', () => {
-    const store = createStore();
-    store.createLayer(layer('z'), { valuesPerPosition: 3, thirdValue: 'height' });
-    store.createRows({
-      ids: ['n', 'm'],
-      fields: new Map<FeatureRowField, unknown[]>([
-        ['type', ['Point', 'Circle']],
-        ['parent', ['z', 'z']],
-        ['orderKey', ['a0', 'a1']],
-      ]),
-      geometry: points([255, 255], 2),
-    });
-    const rows = Int32Array.of(
-      store.tables.getRowRef('n') as number,
-      store.tables.getRowRef('m') as number,
-    );
-    expect(Array.from(store.tables.readValues(rows, ['geometry']).geometry?.types ?? [])).toEqual([
-      255, 255,
-    ]);
-  });
-
-  it('refuses a row of a geometry of other values per position than its layer', () => {
-    const store = createStore();
-    store.createLayer(layer('z'), { valuesPerPosition: 3, thirdValue: 'height' });
-    expect(() =>
+    for (const valuesPerPosition of [2, 3, 4]) {
+      const store = createStore();
+      store.createLayer(layer('l'));
       store.createRows({
-        ids: ['p', 'n'],
+        ids: ['n', 'm'],
         fields: new Map<FeatureRowField, unknown[]>([
-          ['type', ['Point', 'Point']],
-          ['parent', ['z', 'z']],
+          ['type', ['Point', 'Circle']],
+          ['parent', ['l', 'l']],
           ['orderKey', ['a0', 'a1']],
         ]),
-        geometry: points([0, 255], 2),
-      }),
-    ).toThrow(expect.objectContaining({ code: 'invalidInput' }));
-    expect(store.tables.getRowRef('p')).toBe(undefined);
+        geometry: points([255, 255], valuesPerPosition),
+      });
+      const rows = Int32Array.of(
+        store.tables.getRowRef('n') as number,
+        store.tables.getRowRef('m') as number,
+      );
+      const { geometry } = store.tables.readValues(rows, ['geometry']);
+      expect(Array.from(geometry?.types ?? [])).toEqual([255, 255]);
+    }
   });
 });
 
@@ -337,10 +313,8 @@ describe('validateRowValues', () => {
       new Map([['properties:k', Uint8Array.of(1)]]),
       new Map([[1, Uint8Array.of(1, 0)]]),
     ]) {
-      expect(validateRowValues(values(written), 2)).toMatchObject({ row: 0, field: 'written' });
+      expect(validateRowValues(values(written))).toMatchObject({ row: 0, field: 'written' });
     }
-    expect(validateRowValues(values(new Map([['properties:k', Uint8Array.of(1, 0)]])), 2)).toBe(
-      null,
-    );
+    expect(validateRowValues(values(new Map([['properties:k', Uint8Array.of(1, 0)]])))).toBe(null);
   });
 });

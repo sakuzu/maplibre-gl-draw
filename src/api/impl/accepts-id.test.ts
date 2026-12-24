@@ -387,9 +387,6 @@ function smallPng(): string {
   return `data:image/png;base64,${bytes.toString('base64')}`;
 }
 
-/** The layer the instance starts with */
-const DEFAULT = 'default-layer';
-
 /** A layer as a document of the library writes it */
 const docLayer = (id: string, items: string[]) => ({
   id,
@@ -629,78 +626,6 @@ describe('a load of a document of the library', () => {
     setup({ acceptsId: (() => 1) as never, generateId: generator() });
     await loadNative(nativeDocument());
     expect(draw.features.list().every((feature) => feature.id.startsWith('new-'))).toBe(true);
-  });
-
-  it('gives a layer of the data a new ID when the document has one of three values with it', async () => {
-    draw.destroy();
-    store = createStore();
-    draw = createDraw(createMapStub().map, { store, generateId: generator() });
-    store.createLayer(storeLayer('wide'), { valuesPerPosition: 3 });
-    const data = {
-      ...nativeDocument(),
-      layers: [docLayer('wide', ['p'])],
-      layerOrder: ['wide'],
-      groups: [],
-      features: [docPoint('p', 'wide')],
-      files: undefined,
-    };
-    await loadNative(data);
-    const layer = draw.layers.list().find((l) => l.name === 'wide') as Layer;
-    expect(layer.id).toBe('new-1');
-    expect(draw.layers.has('wide')).toBe(false);
-    expect(store.tables.getValuesPerPosition(layer.id) ?? 2).toBe(2);
-    expect(draw.features.get('p')?.geometry).toEqual({ type: 'Point', coordinates: [1, 2] });
-  });
-
-  it('lets a default-layer of the data renamed stand for a wide default-layer of the document', async () => {
-    draw.destroy();
-    store = createStore();
-    draw = createDraw(createMapStub().map, {
-      store,
-      generateId: generator(),
-      initDefaultLayer: false,
-    });
-    store.createLayer(storeLayer(DEFAULT), { valuesPerPosition: 3 });
-    const data = {
-      ...nativeDocument(),
-      layers: [docLayer(DEFAULT, ['p'])],
-      layerOrder: [DEFAULT],
-      groups: [],
-      features: [docPoint('p', DEFAULT)],
-      files: undefined,
-    };
-    await loadNative(data);
-    const count = draw.layers.count();
-    expect(count).toBe(1);
-    for (let i = 0; i < 2; i++) await draw.document.load(draw.document.toJSON());
-    expect(draw.layers.count()).toBe(count);
-    expect(draw.features.get('p')?.geometry).toEqual({ type: 'Point', coordinates: [1, 2] });
-  });
-
-  it('refuses a feature that names a wide default-layer the replacement keeps, writing nothing', async () => {
-    draw.destroy();
-    store = createStore();
-    draw = createDraw(createMapStub().map, { store, initDefaultLayer: false });
-    changes = [];
-    store.createLayer(storeLayer(DEFAULT), { valuesPerPosition: 3 });
-    store.createLayer(storeLayer('other'));
-    draw.features.create({ ...point('kept'), layerId: 'other' });
-    draw.document.subscribe((change) => changes.push(change));
-    const before = written();
-    const data = {
-      ...nativeDocument(),
-      layers: [],
-      layerOrder: [],
-      groups: [],
-      features: [docPoint('p', DEFAULT)],
-      files: undefined,
-    };
-    await expect(loadNative(data)).rejects.toMatchObject({
-      name: 'DrawError',
-      code: 'invalidInput',
-    });
-    expect(written()).toEqual(before);
-    expect(changes).toEqual([]);
   });
 });
 

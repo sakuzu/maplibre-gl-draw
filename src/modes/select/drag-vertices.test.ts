@@ -28,7 +28,13 @@ import { EventEmitterImpl } from '../../shared/utils/event-emitter.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
-import type { Coordinate, Feature, StoreChange, VertexRef } from '../../store/types.js';
+import type {
+  Coordinate,
+  Feature,
+  PositionAxes,
+  StoreChange,
+  VertexRef,
+} from '../../store/types.js';
 import { selectDragParts, testFeatureBulk } from '../../test-utils.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import { computeSelectionBoundingBox, getSelectedFeatures } from '../../view/ui/helper.js';
@@ -544,23 +550,22 @@ describe('a drag of a midpoint', () => {
   });
 });
 
-/** The layers of more than two values, and the values past the longitude and the latitude */
-const LAYERS_WITH_VALUES: {
+/** The axes of features, and the values past the longitude and the latitude */
+const AXES_WITH_VALUES: {
   name: string;
-  valuesPerPosition: 3 | 4;
-  thirdValue?: 'measure';
+  axes: PositionAxes;
   values: (n: number) => number[];
 }[] = [
-  { name: 'heights', valuesPerPosition: 3, values: (n) => [10 * n] },
-  { name: 'measures', valuesPerPosition: 3, thirdValue: 'measure', values: (n) => [n / 2] },
-  { name: 'heights and measures', valuesPerPosition: 4, values: (n) => [10 * n, 100 * n] },
+  { name: 'heights', axes: { z: 'h' }, values: (n) => [10 * n] },
+  { name: 'measures', axes: { m: 'k' }, values: (n) => [Number.NaN, n / 2] },
+  { name: 'heights and measures', axes: { z: 'h', m: 'k' }, values: (n) => [10 * n, 100 * n] },
 ];
 
-for (const kind of LAYERS_WITH_VALUES) {
-  describe(`a drag of a vertex or a midpoint of a layer with ${kind.name}`, () => {
-    /** A position with the values of the layer */
+for (const kind of AXES_WITH_VALUES) {
+  describe(`a drag of a vertex or a midpoint of a feature with ${kind.name}`, () => {
+    /** A position with the values of the axes */
     const at = (x: number, y: number, n: number) => [x, y, ...kind.values(n)];
-    /** The values of the layer of a position whose values are the means of two */
+    /** A position whose values are the means of two */
     const mean = (x: number, y: number, a: number, b: number) => [
       x,
       y,
@@ -568,26 +573,21 @@ for (const kind of LAYERS_WITH_VALUES) {
     ];
 
     beforeEach(() => {
-      rows.createLayer(
-        {
-          id: 'v',
-          name: 'v',
-          visible: true,
-          locked: false,
-          opacity: 1,
-          styleRule: undefined,
-          metadata: undefined,
-        },
-        {
-          valuesPerPosition: kind.valuesPerPosition,
-          ...(kind.thirdValue && { thirdValue: kind.thirdValue }),
-        },
-      );
+      rows.createLayer({
+        id: 'v',
+        name: 'v',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        styleRule: undefined,
+        metadata: undefined,
+      });
       store.createFeature({
         ...feature('lv', {
           type: 'LineString',
           coordinates: [at(0, 0, 1), at(10, 0, 2), at(20, 0, 4)],
         }),
+        axes: kind.axes,
         layerId: 'v',
       });
     });
@@ -622,6 +622,7 @@ for (const kind of LAYERS_WITH_VALUES) {
       const ring = [at(0, 0, 1), at(10, 0, 2), at(10, 10, 3), at(0, 10, 5), at(0, 0, 1)];
       store.createFeature({
         ...feature('sv', { type: 'Polygon', coordinates: [ring] }),
+        axes: kind.axes,
         layerId: 'v',
       });
       grabMidpoint('sv', { ring: 0, index: 3 }, [0, 5]);

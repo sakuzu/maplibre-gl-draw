@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The positions of the geometries of features have as many values as those of their layer
+ * The positions of the geometry of a feature have the values its axes say (`Feature.axes`)
  *
- * - A feature of a layer of three values (a height, or a measure) or of four reads its geometry
- *   with that number of values, and that geometry can be written back as it is read
+ * - A feature with a height (three values), a measure (four, the third NaN) or both reads its
+ *   geometry with them, and that geometry can be written back as it is read; the features of one
+ *   layer have axes of their own
  * - The writes of features (`create`, `createMany`, `update`, `updateMany`) take only positions of
- *   that number: a geometry with another number is refused (`invalidInput`, by the check of the
- *   input or of the patch, before anything is written), and the document stays as it was
+ *   the axes given with them, or those of the feature: another geometry is refused
+ *   (`invalidInput`, before anything is written), and the document stays as it was
+ * - A patch gives axes with a geometry alone, and `null` takes them off with it
  */
 
 import type { Geometry } from 'geojson';
@@ -18,6 +20,7 @@ import type { InstanceDocument } from '../../store/document-access.js';
 import { createResourceDeps, createTestEdits, testFeatureBulk } from '../../test-utils.js';
 import { DrawError } from '../errors.js';
 import type { FeaturesCollection } from '../features.js';
+import type { PositionAxes } from '../model.js';
 import { createFeatures } from './features.js';
 
 let store: InstanceDocument;
@@ -31,20 +34,17 @@ beforeEach(() => {
   features = createFeatures(createResourceDeps(store), testFeatureBulk(made.edits));
 });
 
-/** Creates a layer whose positions have the values given */
-function layer(id: string, valuesPerPosition: 2 | 3 | 4, thirdValue?: 'measure'): void {
-  rows.createLayer(
-    {
-      id,
-      name: id,
-      visible: true,
-      locked: false,
-      opacity: 1,
-      styleRule: undefined,
-      metadata: undefined,
-    },
-    { valuesPerPosition, ...(thirdValue && { thirdValue }) },
-  );
+/** Creates a layer */
+function layer(id: string): void {
+  rows.createLayer({
+    id,
+    name: id,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+  });
 }
 
 /** The error a call throws, or undefined */
@@ -58,49 +58,52 @@ function errorOf(fn: () => unknown): DrawError | undefined {
   return undefined;
 }
 
-/** The layers of more than two values, and the values past the longitude and the latitude */
-const LAYERS: {
+/** The axes of features, and the values past the longitude and the latitude */
+const KINDS: {
   name: string;
-  valuesPerPosition: 3 | 4;
-  thirdValue?: 'measure';
+  axes: PositionAxes;
   values: (n: number) => number[];
 }[] = [
-  { name: 'heights', valuesPerPosition: 3, values: (n) => [10 * n] },
-  { name: 'measures', valuesPerPosition: 3, thirdValue: 'measure', values: (n) => [n / 2] },
-  { name: 'heights and measures', valuesPerPosition: 4, values: (n) => [10 * n, n / 2] },
+  { name: 'heights', axes: { z: 'EPSG:6695' }, values: (n) => [10 * n] },
+  { name: 'measures', axes: { m: 'km' }, values: (n) => [Number.NaN, n / 2] },
+  { name: 'heights and measures', axes: { z: 'h', m: 'km' }, values: (n) => [10 * n, n / 2] },
 ];
 
-for (const kind of LAYERS) {
-  describe(`the features of a layer with ${kind.name}`, () => {
-    /** A position with the values of the layer */
+for (const kind of KINDS) {
+  describe(`features with ${kind.name}`, () => {
+    const { axes } = kind;
+    /** A position with the values of the axes */
     const at = (x: number, y: number, n: number) => [x, y, ...kind.values(n)];
-    /** A line and a square of the layer */
+    /** A line and a square of the axes */
     const LINE: Geometry = { type: 'LineString', coordinates: [at(0, 0, 1), at(1, 0, 2)] };
     const SQUARE: Geometry = {
       type: 'Polygon',
       coordinates: [[at(0, 0, 1), at(1, 0, 2), at(1, 1, 3), at(0, 1, 4), at(0, 0, 1)]],
     };
     /** Each position of a geometry with one value fewer, and with one more */
-    const fewer = (g: Geometry): Geometry =>
-      JSON.parse(JSON.stringify(g), (_key, value) =>
-        Array.isArray(value) && typeof value[0] === 'number' ? value.slice(0, -1) : value,
-      );
-    const more = (g: Geometry): Geometry =>
-      JSON.parse(JSON.stringify(g), (_key, value) =>
-        Array.isArray(value) && typeof value[0] === 'number' ? [...value, 7] : value,
-      );
+    const mapped = (g: Geometry, of: (position: number[]) => number[]): Geometry => {
+      const map = (value: unknown[]): unknown[] =>
+        typeof value[0] === 'number'
+          ? of(value as number[])
+          : value.map((v) => map(v as unknown[]));
+      const { type, coordinates } = g as { type: string; coordinates: unknown[] };
+      return { type, coordinates: map(coordinates) } as Geometry;
+    };
+    const fewer = (g: Geometry): Geometry => mapped(g, (position) => position.slice(0, -1));
+    const more = (g: Geometry): Geometry => mapped(g, (position) => [...position, 7]);
 
     beforeEach(() => {
-      layer('l', kind.valuesPerPosition, kind.thirdValue);
+      layer('l');
       features.createMany([
-        { id: 'ln', type: 'LineString', geometry: LINE, layerId: 'l' },
-        { id: 'sq', type: 'Polygon', geometry: SQUARE, layerId: 'l' },
+        { id: 'ln', type: 'LineString', geometry: LINE, axes, layerId: 'l' },
+        { id: 'sq', type: 'Polygon', geometry: SQUARE, axes, layerId: 'l' },
       ]);
     });
 
-    it('read their geometries with the values of the layer, and write them back as read', () => {
+    it('read their geometries with the values of their axes, and write them back as read', () => {
       expect(features.get('ln')?.geometry).toEqual(LINE);
       expect(features.get('sq')?.geometry).toEqual(SQUARE);
+      expect(features.get('ln')?.axes).toEqual(axes);
       const line = features.get('ln')?.geometry as Geometry;
       expect(features.update('ln', { geometry: line })?.geometry).toEqual(LINE);
       const square = features.get('sq')?.geometry as Geometry;
@@ -113,13 +116,15 @@ for (const kind of LAYERS) {
       const moved: Geometry = { type: 'LineString', coordinates: [at(0, 0, 5), at(2, 3, 6)] };
       expect(features.update('ln', { geometry: moved })?.geometry).toEqual(moved);
       expect(features.get('ln')?.geometry).toEqual(moved);
+      // A patch without axes keeps those of the feature
+      expect(features.get('ln')?.axes).toEqual(axes);
     });
 
     it('refuse a geometry with another number of values, before anything is written', () => {
       const before = [features.get('ln'), features.get('sq')];
       for (const geometry of [fewer(LINE), more(LINE)]) {
         const created = errorOf(() =>
-          features.create({ id: 'x', type: 'LineString', geometry, layerId: 'l' }),
+          features.create({ id: 'x', type: 'LineString', geometry, axes, layerId: 'l' }),
         );
         expect(created?.code).toBe('invalidInput');
         expect(created?.message).toMatch(/^The input has /);
@@ -137,11 +142,10 @@ for (const kind of LAYERS) {
         expect(many?.code).toBe('invalidInput');
         expect(many?.message).toMatch(/^The patch has /);
       }
-      // A feature created in the layer of the group given takes the values of that layer
-      store.createGroup({ id: 'g', name: 'g', layerId: 'l' } as never);
+      // Without axes, a position has two values
       expect(
         errorOf(() =>
-          features.create({ id: 'y', type: 'LineString', geometry: fewer(LINE), groupId: 'g' }),
+          features.create({ id: 'y', type: 'LineString', geometry: LINE, layerId: 'l' }),
         )?.message,
       ).toMatch(/^The input has /);
       expect(features.get('x')).toBeUndefined();
@@ -151,19 +155,106 @@ for (const kind of LAYERS) {
   });
 }
 
-describe('the features of a layer of two values', () => {
-  it('refuse a geometry with a height, and take one without', () => {
-    layer('flat', 2);
-    const flat: Geometry = { type: 'Point', coordinates: [1, 2] };
-    const high: Geometry = { type: 'Point', coordinates: [1, 2, 3] };
-    expect(
-      errorOf(() => features.create({ id: 'p', type: 'Point', geometry: high, layerId: 'flat' }))
-        ?.code,
-    ).toBe('invalidInput');
-    expect(
-      features.create({ id: 'p', type: 'Point', geometry: flat, layerId: 'flat' })?.geometry,
-    ).toEqual(flat);
-    expect(errorOf(() => features.update('p', { geometry: high }))?.code).toBe('invalidInput');
-    expect(features.get('p')?.geometry).toEqual(flat);
+describe('the axes of a feature', () => {
+  const FLAT: Geometry = { type: 'Point', coordinates: [1, 2] };
+  const HIGH: Geometry = { type: 'Point', coordinates: [1, 2, 3] };
+
+  beforeEach(() => layer('l'));
+
+  /** Creates a point, with axes when they are given */
+  const create = (id: string, geometry: Geometry, axes?: PositionAxes | null) =>
+    features.create({
+      id,
+      type: 'Point',
+      geometry,
+      layerId: 'l',
+      ...(axes !== undefined && { axes }),
+    });
+
+  it('are those of each feature of a layer', () => {
+    create('flat', FLAT);
+    create('high', HIGH, { z: 'h' });
+    create('measured', { type: 'Point', coordinates: [1, 2, Number.NaN, 4] }, { m: 'km' });
+    create('both', { type: 'Point', coordinates: [1, 2, 3, 4] }, { z: 'other', m: 'km' });
+    expect(features.list().map((f) => f.axes)).toEqual([
+      undefined,
+      { z: 'h' },
+      { m: 'km' },
+      { z: 'other', m: 'km' },
+    ]);
+    expect(features.get('flat')).not.toHaveProperty('axes');
+    expect(Object.isFrozen(features.get('high')?.axes)).toBe(true);
+  });
+
+  it('are asked for by a height, the error saying how to give one of an unknown meaning', () => {
+    const error = errorOf(() => create('p', HIGH));
+    expect(error?.code).toBe('invalidInput');
+    expect(error?.message).toContain("{ z: 'unknown' }");
+    expect(create('p', HIGH, { z: 'unknown' })?.axes).toEqual({ z: 'unknown' });
+  });
+
+  it('are given with a new geometry, kept without, and taken off with null', () => {
+    create('p', FLAT);
+    expect(errorOf(() => features.update('p', { geometry: HIGH }))?.code).toBe('invalidInput');
+    expect(features.update('p', { geometry: HIGH, axes: { z: 'h' } })?.axes).toEqual({ z: 'h' });
+    const moved: Geometry = { type: 'Point', coordinates: [5, 6, 7] };
+    expect(features.update('p', { geometry: moved })?.axes).toEqual({ z: 'h' });
+    // Two values for a feature that has a height are refused, unless its axes go too
+    expect(errorOf(() => features.update('p', { geometry: FLAT }))?.code).toBe('invalidInput');
+    expect(features.get('p')?.geometry).toEqual(moved);
+    expect(features.update('p', { geometry: FLAT, axes: null })).not.toHaveProperty('axes');
+    expect(features.get('p')?.geometry).toEqual(FLAT);
+  });
+
+  it('are changed by a patch of the same positions under other names', () => {
+    create('p', HIGH, { z: 'h' });
+    expect(features.update('p', { geometry: HIGH, axes: { z: 'other' } })?.axes).toEqual({
+      z: 'other',
+    });
+    expect(features.get('p')?.axes).toEqual({ z: 'other' });
+  });
+
+  it('are refused without a geometry, and when they are not axes', () => {
+    create('p', HIGH, { z: 'h' });
+    for (const axes of [{ z: 'x' }, null]) {
+      expect(errorOf(() => features.update('p', { axes }))?.code).toBe('invalidInput');
+    }
+    for (const axes of [
+      {},
+      { z: '' },
+      { z: 1 },
+      { t: 'x' },
+      'z',
+      ['z'],
+    ] as unknown as PositionAxes[]) {
+      expect(errorOf(() => create('x', HIGH, axes))?.code, JSON.stringify(axes)).toBe(
+        'invalidInput',
+      );
+      expect(errorOf(() => features.update('p', { geometry: HIGH, axes }))?.code).toBe(
+        'invalidInput',
+      );
+    }
+    expect(features.get('p')?.axes).toEqual({ z: 'h' });
+  });
+
+  it('let a height be missing, given as NaN or as null, but not a longitude', () => {
+    const line = (...heights: unknown[]) =>
+      ({ type: 'LineString', coordinates: heights.map((h, i) => [i, 0, h]) }) as Geometry;
+    const input = { type: 'LineString' as const, layerId: 'l', axes: { z: 'h' } };
+    const made = features.create({ ...input, id: 'ln', geometry: line(1, null, Number.NaN) });
+    expect(made?.geometry).toEqual(line(1, Number.NaN, Number.NaN));
+    // What JSON makes of a feature read is taken as it is
+    const copy = JSON.parse(JSON.stringify({ ...made, id: 'copy' }));
+    expect(features.create({ ...input, id: 'copy', geometry: copy.geometry })?.geometry).toEqual(
+      made?.geometry,
+    );
+    for (const x of [null, Number.NaN]) {
+      const geometry = { type: 'Point', coordinates: [x, 0, 1] } as unknown as Geometry;
+      expect(errorOf(() => create('x', geometry, { z: 'h' }))?.code).toBe('invalidInput');
+    }
+    const infinite = line(1, Number.POSITIVE_INFINITY);
+    expect(errorOf(() => features.create({ ...input, id: 'x', geometry: infinite }))?.code).toBe(
+      'invalidInput',
+    );
   });
 });

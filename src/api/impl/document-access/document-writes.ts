@@ -9,13 +9,11 @@
  * being built
  */
 
-import type { Geometry } from 'geojson';
 import { NO_GEOMETRY } from '../../../shared/utils/no-geometry.js';
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
 import type {
   FeatureRowField,
   FeatureTables,
-  LayerRowOptions,
   Store as RowStore,
   StoreGroup,
 } from '../../../store/built-in/types.js';
@@ -33,6 +31,7 @@ import type {
 import {
   frozenFeature,
   frozenValue,
+  type GeometryWithAxes,
   geometryColumnOf,
   newRowFields,
   updatedRowFields,
@@ -67,7 +66,7 @@ export function createDocumentWrites(
 ) {
   const { remember, getFeature, featuresOfRows } = cache;
   const { bumpLayer, bumpGroup, layerOf, groupOf, getLayer, getGroup } = handed;
-  const { layerOfGroup, layerOfRow, rowsOfLayer } = places;
+  const { layerOfGroup, rowsOfLayer } = places;
   const { itemIdsOf, memberIdsOf, countMembers, rowKeyOf, keyInFrontOf } = order;
   const { frontTaken, keyTaken, placesWritten, isEndKey, tailKeyOf, keyOfPlace, keysInFrontOf } =
     endKeys;
@@ -92,7 +91,7 @@ export function createDocumentWrites(
   const writeRow = (
     ref: number,
     fields: Map<FeatureRowField, unknown[]>,
-    geometry?: Geometry,
+    geometry?: GeometryWithAxes,
   ): void => {
     if (fields.size === 0 && geometry === undefined) return;
     /** What a write of the place of the row changes besides the row */
@@ -117,9 +116,7 @@ export function createDocumentWrites(
     storeEntry.writeRows({
       rows: Int32Array.of(ref),
       fields,
-      ...(geometry !== undefined && {
-        geometry: geometryColumnOf([geometry], tables.getValuesPerPosition(layerOfRow(ref)) ?? 2),
-      }),
+      ...(geometry !== undefined && { geometry: geometryColumnOf([geometry]) }),
     });
     notePlacesWritten(before);
     placeWritten();
@@ -226,8 +223,6 @@ export function createDocumentWrites(
     const made: Feature[] = [];
     type Pending = {
       stored: Feature;
-      /** The geometry written, `null` for none */
-      geometry: Geometry | null;
       container: string;
       key: string;
       before: Layer | Group | undefined;
@@ -260,10 +255,8 @@ export function createDocumentWrites(
               inLayer.map((row) => row.stored),
               inLayer.map((row) => ({ parent: row.container, orderKey: row.key })),
             ),
-            geometry: geometryColumnOf(
-              inLayer.map((row) => row.geometry),
-              tables.getValuesPerPosition(layerId) ?? 2,
-            ),
+            // The geometry `NO_GEOMETRY` of a feature created without one is a row without one
+            geometry: geometryColumnOf(inLayer.map((row) => row.stored)),
           });
         } catch (error) {
           if (!(error instanceof RefusedWrite)) throw error;
@@ -334,7 +327,7 @@ export function createDocumentWrites(
         const key = place ? keyAt(container, place) : tailKeyOf(container);
         pendingRows ??= new Map();
         pendingRows.set(stored.id, { container, key });
-        batch.push({ stored, geometry: feature.geometry, container, key, before });
+        batch.push({ stored, container, key, before });
         if (place) keyTaken(container, key);
         else frontTaken(container, key);
       }
@@ -538,12 +531,12 @@ export function createDocumentWrites(
     mergeDocument({ groups: { deleted: [group] } });
   };
 
-  const createLayerRow = (layer: Layer, options?: LayerRowOptions): void => {
+  const createLayerRow = (layer: Layer): void => {
     if (store.getLayer(layer.id)) {
       throw new Error(`Layer with id "${layer.id}" already exists`);
     }
     // The ID was found free: a Store that does not create the layer refuses it
-    storeEntry.createLayer(storedLayerOf(layer), options);
+    storeEntry.createLayer(storedLayerOf(layer));
     storeEntry.markLayer(layer.id);
     storeEntry.markWrote();
     placesWritten();

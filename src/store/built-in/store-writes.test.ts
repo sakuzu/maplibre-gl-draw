@@ -595,8 +595,8 @@ describe.each(STORES)('%s', (_name, make) => {
       const changes = record(store);
       expect(store.createLayer(layer('a'))).toBe(true);
       store.setLayerOrder(['a', 'dataset']);
-      expect(store.createLayer(layer('dataset'), { valuesPerPosition: 2 })).toBe(true);
-      expect(store.createLayer(layer('b'), { thirdValue: 'height' })).toBe(true);
+      expect(store.createLayer(layer('dataset'))).toBe(true);
+      expect(store.createLayer(layer('b'))).toBe(true);
       expect(store.getLayerOrder()).toEqual(['a', 'dataset', 'b']);
       expect(changes[0].layers).toEqual({
         created: [store.getLayer('a')],
@@ -607,27 +607,10 @@ describe.each(STORES)('%s', (_name, make) => {
         order: ['a', 'dataset'],
         previous: ['a', 'dataset'],
       });
-      expect(store.tables.getValuesPerPosition('b')).toBe(2);
     });
 
-    it('are created with 3 and 4 values per position, and refuse other numbers', () => {
+    it('are refused without an id', () => {
       const store = make();
-      expect(store.createLayer(layer('z'), { valuesPerPosition: 3 })).toBe(true);
-      expect(store.createLayer(layer('m'), { valuesPerPosition: 3, thirdValue: 'measure' })).toBe(
-        true,
-      );
-      expect(store.createLayer(layer('zm'), { valuesPerPosition: 4 })).toBe(true);
-      expect(store.tables.getValuesPerPosition('z')).toBe(3);
-      expect(store.tables.getThirdValue('z')).toBe('height');
-      expect(store.tables.getThirdValue('m')).toBe('measure');
-      expect(store.tables.getValuesPerPosition('zm')).toBe(4);
-      expect(store.tables.getThirdValue('zm')).toBe('height');
-      expectNothingWritten(store, () =>
-        store.createLayer(layer('a'), { valuesPerPosition: 5 as 4 }),
-      );
-      expectNothingWritten(store, () =>
-        store.createLayer(layer('a'), { thirdValue: 'other' as 'height' }),
-      );
       expectNothingWritten(store, () => store.createLayer({ ...layer('a'), id: '' }));
     });
 

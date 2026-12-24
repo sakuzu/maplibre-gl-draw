@@ -31,7 +31,6 @@
 import type { WorkCounts } from '../../shared/work-counts.js';
 import { workCountsOf } from '../../shared/work-counts.js';
 import type {
-  LayerRowOptions,
   Store as RowStore,
   RowValues,
   StoreTransactOptions,
@@ -252,8 +251,7 @@ export function createDocumentAccess(
     // The function the edits written in parts set, called before a write reads the feature
     applyEditsFirst: (ids: readonly string[]) => writes.beforeWrite(ids),
     deleteFeature: (id: string) => write(() => writes.deleteFeatureNow(id)),
-    createLayer: (value: Layer, options?: LayerRowOptions) =>
-      write(() => writes.createLayerRow(value, options)),
+    createLayer: (value: Layer) => write(() => writes.createLayerRow(value)),
     updateLayer: (id: string, updates: Partial<Layer>) =>
       write(() => writes.updateLayerRow(id, updates)),
     deleteLayer: (id: string) => write(() => writes.deleteLayerRow(id)),

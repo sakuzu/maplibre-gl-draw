@@ -8,12 +8,16 @@
  * row is looked up
  */
 
+import type { BulkWorkTarget } from '../../operations/bulk-work.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { InstanceDocument } from '../../store/document-access.js';
-import type { Selection } from '../../store/types.js';
+import type { PositionAxes, Selection } from '../../store/types.js';
 import type { FeatureTarget } from '../features.js';
 import type { IdSet } from '../model.js';
 import { invalidInput, isRecord } from './shared.js';
+
+/** The rows whose axes are read at once (`kindsOf`) */
+const AXES_BATCH = 4096;
 
 /**
  * Whether a value is a set of IDs read through its methods
@@ -70,8 +74,8 @@ export interface BulkTargetReader {
    * in rising order, and the position in the order of each of them
    */
   indexTarget(refs: Int32Array): { order: Int32Array; sorted: Int32Array; places: Int32Array };
-  /** The types of the rows of references and their layers, read from the tables of their layers */
-  kindsOf(refs: Int32Array): { types: Set<string>; layerIds: Set<string> };
+  /** The types and the axes of the rows of references (see `BulkWorkTarget.targetKinds`) */
+  kindsOf(refs: Int32Array, withAxes: boolean): ReturnType<BulkWorkTarget['targetKinds']>;
 }
 
 /**
@@ -164,22 +168,37 @@ export function createTargetReader(
     return out;
   };
 
-  /** The types of the rows of references and their layers, read from the tables of their layers */
-  const kindsOf = (refs: Int32Array) => {
+  /** The types of the rows of references, and their axes when asked for */
+  const kindsOf = (refs: Int32Array, withAxes: boolean) => {
     const types = new Set<string>();
-    const layerIds = new Set<string>();
+    const axes = new Map<string, PositionAxes | undefined>();
+    /** The rows of each layer, whose axes are read a batch at a time */
+    const ofLayers = new Map<string, number[]>();
     const views = layer.listLayers().flatMap((base) => tables.get(base.id) ?? []);
     for (let i = 0; i < refs.length; i++) {
       for (const view of views) {
         const type = view.getRowType(refs[i]);
         if (type !== null) {
           types.add(type);
-          layerIds.add(view.layerId);
+          if (withAxes) {
+            const rows = ofLayers.get(view.layerId);
+            if (rows) rows.push(refs[i]);
+            else ofLayers.set(view.layerId, [refs[i]]);
+          }
           break;
         }
       }
     }
-    return { types, layerIds };
+    if (!withAxes) return { types, axes: [undefined] };
+    for (const rows of ofLayers.values()) {
+      for (let at = 0; at < rows.length; at += AXES_BATCH) {
+        const batch = Int32Array.from(rows.slice(at, at + AXES_BATCH));
+        const own = tables.readValues(batch, ['geometry']).geometry?.axes;
+        if (!own) axes.set('', undefined);
+        else for (const one of own) axes.set(one ? JSON.stringify([one.z, one.m]) : '', one);
+      }
+    }
+    return { types, axes: [...axes.values()] };
   };
 
   /**

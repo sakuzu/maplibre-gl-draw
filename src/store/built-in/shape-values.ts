@@ -14,9 +14,9 @@
  * only (`RowValues.written`) walks those rows alone; the others are form -1, which the tables do
  * not read, as the write does not select them.
  *
- * The points are made in the dimensions of the tables the rows go to together (`xyzm` for rows that
- * go to tables of `xyz` and of `xym`), each value of a position put in its dimension, and NaN in a
- * dimension the table of the row has not: the tables leave such a dimension out.
+ * The points are those of the column, with its number of values each (`xy`, `xyz` or `xyzm`: a
+ * value has the same place in every position). The tables write each row in its own dimensions, of
+ * its axes, and leave out a value past them.
  *
  * @internal
  */
@@ -66,15 +66,10 @@ function countIn(
   return positionStarts[ringStarts[to]] - positionStarts[ringStarts[from]];
 }
 
-/** The dimensions of the table of a layer */
-type Dimensions = 'xy' | 'xyz' | 'xym' | 'xyzm';
-
-/** The dimensions of each set of the bits of `z` (1) and `m` (2) */
-const DIMENSIONS: readonly Dimensions[] = ['xy', 'xyz', 'xym', 'xyzm'];
-
-/** The bits of `z` (1) and `m` (2) of dimensions */
-function bitsOf(dimensions: Dimensions): number {
-  return (dimensions.includes('z') ? 1 : 0) | (dimensions.includes('m') ? 2 : 0);
+/** The dimensions of the points of a column, by its number of values per position */
+function dimensionsOfColumn(valuesPerPosition: number): 'xy' | 'xyz' | 'xyzm' {
+  if (valuesPerPosition === 4) return 'xyzm';
+  return valuesPerPosition === 3 ? 'xyz' : 'xy';
 }
 
 /**
@@ -82,15 +77,12 @@ function bitsOf(dimensions: Dimensions): number {
  *
  * @param geometry - The geometries, one per row (a row of type 255 has none: its shape is taken
  *   off)
- * @param dimensionsOf - The dimensions of the table row `i` is written to, whose values the
- *   positions of the row have, one each
  * @param counts - The numbers the objects made are counted in
  * @param written - The rows the geometries are written to, non-zero each (every row when omitted)
  * @internal
  */
 export function shapeValuesOf(
   geometry: GeometryColumn,
-  dimensionsOf: (row: number) => Dimensions,
   counts: WorkCounts,
   written?: Uint8Array,
 ): ShapeValues {
@@ -102,14 +94,11 @@ export function shapeValuesOf(
   // The arrays of the forms of each row, the list of the counts of the forms
   countWork(counts, 'objectsCreated', 3);
 
-  // The first walk counts the rows, the entries of each level and the points of each form, and
-  // the dimensions of the tables of the rows
+  // The first walk counts the rows, the entries of each level and the points of each form
   const formCounts: Array<FormCount | undefined> = [];
-  let bits = 0;
   for (let row = 0; row < rows; row++) {
     const type = types[row];
     if (type === NO_GEOMETRY_TYPE || written?.[row] === 0) continue;
-    bits |= bitsOf(dimensionsOf(row));
     let count = formCounts[type];
     if (!count) {
       count = { rows: 0, entries: LEVELS[type].map(() => 0), points: 0 };
@@ -138,11 +127,7 @@ export function shapeValuesOf(
   const formOf: number[] = [];
   /** Where the next entry of each level, and the next point, of each form is written */
   const at: Array<{ readonly entries: number[]; points: number }> = [];
-  const dimensions = DIMENSIONS[bits];
-  const stride = dimensions.length;
-  /** Where each value of a position goes in a point, by the bits of the dimensions of its table */
-  const places = DIMENSIONS.map((own) => Array.from(own, (letter) => dimensions.indexOf(letter)));
-  countWork(counts, 'objectsCreated', 5);
+  countWork(counts, 'objectsCreated', 3);
   for (let type = 0; type < formCounts.length; type++) {
     const count = formCounts[type];
     if (!count) continue;
@@ -157,7 +142,7 @@ export function shapeValuesOf(
       depth: DEPTHS[type],
       rows: count.rows,
       offsets,
-      points: new Float64Array(count.points * stride).fill(Number.NaN),
+      points: new Float64Array(count.points * n),
     });
     at.push({ entries: count.entries.map(() => 0), points: 0 });
     // The form, its offsets and points, and where its next entries are written
@@ -200,19 +185,14 @@ export function shapeValuesOf(
       }
       place.entries[l] = entry;
     }
-    // The points, each value of a position in its dimension (a dimension the table of the row
-    // has not is NaN)
+    // The points, every value of them
     const from = positionStarts[ringStarts[firstPart]];
     const to = positionStarts[ringStarts[lastPart]];
-    const into = places[bitsOf(dimensionsOf(row))];
-    const copied = Math.min(n, into.length);
-    for (let p = from; p < to; p++) {
-      const target = place.points * stride;
-      for (let k = 0; k < copied; k++) form.points[target + into[k]] = coordinates[p * n + k];
-      place.points++;
-    }
+    let target = place.points * n;
+    for (let at = from * n; at < to * n; at++) form.points[target++] = coordinates[at];
+    place.points += to - from;
   }
   // The values of the column, as the tables take them
   countWork(counts, 'objectsCreated', 2);
-  return createShapeValues({ dimensions, forms, formIndex, formRow });
+  return createShapeValues({ dimensions: dimensionsOfColumn(n), forms, formIndex, formRow });
 }

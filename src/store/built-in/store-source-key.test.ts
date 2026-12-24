@@ -365,13 +365,10 @@ describe('a value that is not a key of a source', () => {
   });
 
   it.each(REFUSED)('is a problem of validateRowValues: %s', (_, value) => {
-    const problem = validateRowValues(
-      {
-        rows: Int32Array.of(0),
-        fields: new Map<FeatureRowField, unknown[]>([['sourceKey', [value]]]),
-      },
-      2,
-    );
+    const problem = validateRowValues({
+      rows: Int32Array.of(0),
+      fields: new Map<FeatureRowField, unknown[]>([['sourceKey', [value]]]),
+    });
     expect(problem).toMatchObject({ row: 0, field: 'sourceKey' });
   });
 
@@ -386,7 +383,7 @@ describe('a value that is not a key of a source', () => {
         rows: Int32Array.from(ids, () => 0),
         fields: new Map<FeatureRowField, unknown[]>([['sourceKey', [...keys]]]),
       };
-      expect(validateRowValues(values, 2)).toBe(null);
+      expect(validateRowValues(values)).toBe(null);
     }
   });
 });
