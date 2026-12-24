@@ -1453,7 +1453,7 @@ layers are packed through too.
   arrays on the main thread
 - A table builds a feature for a row only when one is asked for: a hit,
   the selection, `getFeatures`, `collectVisible`, `getRow`, the
-  predicate of `externalPointRender` (for the point rows), a row drawn in
+  `pictureOf` of `pointPictures` (for the point rows), a row drawn in
   immediate mode (a point shape without instancing; on the terrain or the
   globe, a dashed line or outline too), the lines and polygons handed
   to the terrain drape, and every row of a chunk drawn by kind.
@@ -1547,8 +1547,9 @@ chunk is built again only when something baked into it changes:
   and the cutting starts over
 - `setStyleRule()`, `setBaseStyle()`: the chunks with the style before are
   drawn until the new ones are built
-- `setExternalPointRender()`: the chunks go at once (see
-  [Delegating point rendering](#delegating-point-rendering))
+- `setPointPictures()`: the chunks before are drawn until the new ones are
+  built, without their pictures when the source is another one (see
+  [Points drawn with pictures](#points-drawn-with-pictures))
 - The hand-over of polygons and lines to the terrain drape starting or
   stopping (see [Terrain](#terrain)). A dataset keeps the chunks of one side
   only, and those before are drawn until the new ones are built
@@ -1938,42 +1939,35 @@ the host sends it at once, like its other events.
 `DatasetImpl.drawnRowsChanged` is the one place that handles a change of
 the rows.
 
-## Delegating point rendering
+## Points drawn with pictures
 
-To show points as something other than a circle (an icon drawn by an
-extension, say), the extension draws the picture and the core only stops
-drawing the point. This is `DatasetOptions.externalPointRender`:
+`DatasetOptions.pointPictures` draws the `Point` rows with pictures (an
+emoji, a map symbol) in the draw of the rows, so a picture lies in the order
+of the rows like a circle. The side that makes the pictures (an extension)
+holds them in one texture, the atlas. The core knows a picture by its name
+only.
 
-```typescript
-externalPointRender?: (feature: Feature) => boolean;
-```
-
-- A `Point` for which it returns true is not drawn by the core. What makes
-  it true is up to the caller; the core only reads the boolean
-- The point stays subject to collision thinning, hit testing and selection.
-  Its footprint still comes from `pointRadius`, so thinning and hits match
-  the picture when the external picture is drawn at that size
-- Only the Point channel is affected. `MultiPoint` is excluded, for the
-  same reason as in collision thinning
-- Without a predicate the test is never reached and rendering is unchanged
-- `setExternalPointRender(predicate | undefined)` replaces or removes it.
-  The result is baked into the chunks, so a replacement releases them at
-  once: the pictures of the new renderer would lie over the points drawn
-  before
-
-The test is one helper, `isExternallyRenderedPoint` on
-`DatasetImpl`, and every path that can draw a point calls it:
-
-- The retained path (`DatasetRows`) reads the point as a row without a
-  geometry, so it is neither packed nor drawn one at a time. The predicate is
-  asked once for a row, when the row is first read
-- The immediate path (`drawImmediate`) removes it from the targets
-- The selection path (`dataset/selection.ts`) still draws the halo (the
-  key color, radius plus 3 pixels) and skips only the redraw of the point
-  on top, so the external picture sits on the halo
-
-Skipping the point only on the retained path would bring the circle back
-whenever the point is selected, so all three paths must honor the helper.
+- `pictureOf` gives the name of the picture of a row. It is asked once for a
+  row, when the row is packed, and again after a change of the look or of
+  the pictures. `DatasetRows` numbers the names, and an instance of a point
+  holds the number (`rows-format.ts`)
+- `source.resolve` is asked where the pictures of the chunks in view are,
+  before every draw (`dataset/pictures.ts`). The places go into a table the
+  shader reads (`view/renderers/rows/rows-pictures.ts`), only those that
+  changed. A picture that arrives, or moves in the atlas, builds no chunk
+  again
+- While the table has no place for a picture, the point is drawn in its
+  shape. So it is where the rows are drawn by kind
+- The height of a picture is the diameter of the point, its outline left
+  out, and the footprint of thinning, hits and selection comes from
+  `pointRadius` as for a circle
+- `MultiPoint` has no picture, for the same reason as in collision thinning
+- The selection draws the highlight of every selected row first, then draws
+  the points with a picture again from their chunks (`redrawRow`), so the
+  picture lies on the highlight. A point that thinning leaves out has its
+  shape there instead
+- What `pictureOf` or `resolve` throws is told once on the console, and the
+  points are drawn in their shape
 
 ## Globe and Mercator
 

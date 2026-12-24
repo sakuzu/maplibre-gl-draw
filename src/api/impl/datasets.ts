@@ -21,7 +21,6 @@ import type {
 } from '../../dataset/types.js';
 import type { BBox } from '../../geometry/types.js';
 import type { EventEmitter } from '../../shared/utils/event-emitter.js';
-import type { Feature as StoredFeature } from '../../store/types.js';
 import type {
   Dataset,
   DatasetBaseStyle,
@@ -30,7 +29,6 @@ import type {
   DatasetOptions,
   DatasetPlacement,
   DatasetPointPictures,
-  DatasetRow,
   DatasetsCollection,
 } from '../datasets.js';
 import { DrawError } from '../errors.js';
@@ -77,7 +75,6 @@ const OPTION_KEYS = [
   'order',
   'zoomScale',
   'collisionThinning',
-  'externalPointRender',
   'pointPictures',
 ] as const;
 
@@ -171,7 +168,6 @@ function checkOptions(options: unknown): asserts options is DatasetOptions {
   }
   checkFunction(options.zoomScale, 'zoomScale');
   checkThinning(options.collisionThinning);
-  checkFunction(options.externalPointRender, 'externalPointRender');
   checkPointPictures(options.pointPictures);
 }
 
@@ -189,13 +185,6 @@ function checkPlacement(placement: unknown): DatasetPlacement {
 // ============================================================================
 // The conversions
 // ============================================================================
-
-/** A predicate on rows as a predicate on the features of the engine */
-function onFeatures(
-  predicate: ((row: DatasetRow) => boolean) | undefined,
-): ((feature: StoredFeature) => boolean) | undefined {
-  return predicate ? (feature) => predicate(toDatasetRow(feature)) : undefined;
-}
 
 /** The pictures of the points asked for with rows as asked for with the features of the engine */
 function onFeaturePictures(
@@ -227,9 +216,6 @@ function toEngineOptions(options: DatasetOptions): EngineDatasetOptions {
   if (options.zoomScale !== undefined) result.zoomScale = options.zoomScale;
   if (options.collisionThinning !== undefined) {
     result.collisionThinning = options.collisionThinning;
-  }
-  if (options.externalPointRender !== undefined) {
-    result.externalPointRender = onFeatures(options.externalPointRender);
   }
   if (options.pointPictures !== undefined) {
     result.pointPictures = onFeaturePictures(options.pointPictures);
@@ -350,10 +336,6 @@ export function wrapDataset(dataset: EngineDataset): Dataset {
     setBaseStyle(style: DatasetBaseStyle | undefined) {
       checkBaseStyle(style);
       dataset.setBaseStyle(style);
-    },
-    setExternalPointRender(predicate) {
-      checkFunction(predicate, 'The predicate');
-      dataset.setExternalPointRender(onFeatures(predicate));
     },
     setPointPictures(pictures) {
       checkPointPictures(pictures);

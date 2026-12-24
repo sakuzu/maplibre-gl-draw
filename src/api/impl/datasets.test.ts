@@ -323,22 +323,6 @@ describe('a dataset', () => {
     expect(() => dataset.setCollisionThinning({ marginPx: 'wide' } as never)).toThrow(DrawError);
   });
 
-  it('asks the predicate of the external renderer with rows', () => {
-    const seen: DatasetRow[] = [];
-    const dataset = datasets.add({
-      id: 'd',
-      rows: ROWS,
-      externalPointRender: (row) => {
-        seen.push(row);
-        return false;
-      },
-    });
-    dataset.listVisibleRows([-1, -1, 1, 1]);
-    dataset.setExternalPointRender((row) => row.id === 'a');
-    expect(() => dataset.setExternalPointRender('a' as never)).toThrow(DrawError);
-    for (const row of seen) expect(row.type).toBe('Feature');
-  });
-
   it('takes the pictures of the points, and refuses what cannot give them', () => {
     const source = { resolve: () => null };
     const pictures = { pictureOf: () => 'star', source };

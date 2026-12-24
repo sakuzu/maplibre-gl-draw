@@ -190,12 +190,7 @@ export type DatasetOptions = {
   zoomScale?: DatasetZoomScale;
   /** The thinning of overlapping points */
   collisionThinning?: DatasetCollisionThinning;
-  /** Picks the point rows that another renderer draws; they are not drawn by the dataset */
-  externalPointRender?: (row: DatasetRow) => boolean;
-  /**
-   * The pictures the point rows are drawn with, in the order of the rows; while they are given,
-   * `externalPointRender` is not used
-   */
+  /** The pictures the point rows are drawn with, in the order of the rows */
   pointPictures?: DatasetPointPictures;
 } & (
   | {
@@ -251,8 +246,6 @@ export interface Dataset {
   getZoomScale(): DatasetZoomScale | null;
   /** Replaces the default look; `undefined` removes it. */
   setBaseStyle(style: DatasetBaseStyle | undefined): void;
-  /** Replaces the function that picks the point rows another renderer draws. */
-  setExternalPointRender(predicate: ((row: DatasetRow) => boolean) | undefined): void;
   /**
    * Replaces the pictures the point rows are drawn with, and asks every row for its picture
    * again; `undefined` removes them.

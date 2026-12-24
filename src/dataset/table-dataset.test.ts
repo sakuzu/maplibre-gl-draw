@@ -425,22 +425,6 @@ describe('the table input draws what the same features draw', () => {
     expect(asTable.recorded.immediate).toEqual(features.recorded.immediate);
   });
 
-  it('a row that the predicate of an external renderer claims is not drawn', () => {
-    const rows = rowsOf('Point', 12);
-    const externalPointRender = (feature: Feature): boolean => feature.properties.cls === 'a';
-    const features = drawDataset({
-      id: 'c',
-      rows: toFeatures('Point', rows),
-      externalPointRender,
-    });
-    const asTable = drawDataset({
-      id: 'c',
-      table: toTable('Point', rows),
-      externalPointRender,
-    });
-    expect(asTable.recorded.points).toEqual(features.recorded.points);
-  });
-
   it('the thinned rows are the same, and so are the counts', () => {
     const rows: Row[] = [];
     for (let i = 0; i < 40; i++) {
@@ -815,41 +799,6 @@ describe('a mixed geometry column behaves as the same features', () => {
     expect(drape('c')).toEqual(drape('f'));
     expect(drape('c')?.some((feature) => feature.type === 'MultiPolygon')).toBe(true);
     expect(drape('p')).toEqual([]);
-  });
-
-  it('an external point renderer claims the Point rows and never sees a MultiPoint', () => {
-    for (const [name, rows, input] of [
-      ['one type', rowsOf('MultiPoint'), toTable('MultiPoint', rowsOf('MultiPoint'))],
-      [
-        'mixed',
-        mixedRows(36, (i) => (i % 2 === 0 ? 'Point' : 'MultiPoint')),
-        toMixed(mixedRows(36, (i) => (i % 2 === 0 ? 'Point' : 'MultiPoint'))),
-      ],
-    ] as const) {
-      const seen = { features: new Set<string>(), asTable: new Set<string>() };
-      const predicate =
-        (into: Set<string>) =>
-        (feature: Feature): boolean => {
-          into.add(feature.type);
-          return true;
-        };
-      const features = drawDataset({
-        id: 'c',
-        rows: toFeatures('MultiPoint', rows as Row[]),
-        externalPointRender: predicate(seen.features),
-      });
-      const asTable = drawDataset({
-        id: 'c',
-        table: input,
-        externalPointRender: predicate(seen.asTable),
-      });
-      expect(asTable.recorded.points, name).toEqual(features.recorded.points);
-      expect(asTable.recorded.immediate, name).toEqual(features.recorded.immediate);
-      expect(features.recorded.points.length, name).toBeGreaterThan(0);
-      // Both paths hand the predicate the Point rows only
-      expect([...seen.asTable], name).toEqual([...seen.features]);
-      expect(seen.asTable.has('MultiPoint'), name).toBe(false);
-    }
   });
 
   it('refuses a row that names a missing child or a row past the end of its child', () => {

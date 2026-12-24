@@ -204,8 +204,7 @@ const places = draw.datasets.add({
   `listDrawnRows(bbox)` は何も作りません
   ([行の番号で読む](#行の番号で読む) を参照)。データセットへの吸着も
   行を作ります
-- `externalPointRender` と `pointPictures.pictureOf` は、点の行ごとに
-  呼ばれます
+- `pointPictures.pictureOf` は、点の行ごとに呼ばれます
 - 地形のある地図では、地形に沿わせる線と多角形 (縁が実線でも破線でも)
   を地物として作ります
 
@@ -746,23 +745,6 @@ texture の色は、不透明度を掛けた物にします。`resolve` は描�
 呼ばれます。使っている texture unit の `TEXTURE_2D` のほかに WebGL の状態を
 変えたら、元に戻してください。行を 1 回で描く program の用意ができるまでの
 間と、その program を作れない環境では、点は点の形で描かれます。
-
-## 点を自分で描く
-
-`externalPointRender` は点の行を選びます。true を返した `Point` は
-ライブラリーが描かず、自分のレンダラーが描きます。その点も間引き、
-クリックの判定、選択には加わるので、振る舞いは変わりません。
-`setExternalPointRender` で後から置き換えられます。
-
-<!-- docs-check: with datasets -->
-
-```ts
-draw.datasets.add({
-  id: 'stations',
-  rows,
-  externalPointRender: (row) => row.properties?.kind === 'station',
-});
-```
 
 ## 画像を撮る
 

@@ -134,10 +134,8 @@ features, groups, files and layers without writing it.
   row covers every row before it. Rows close together used to be drawn as
   polygons, then lines, then points, and the order between rows further
   apart was kept only roughly. When a dataset relied on that to show its
-  points above its polygons, put the points after the polygons. What
-  an extension draws for `externalPointRender` still lies above every
-  row, and with the terrain on the points can lie above the lines and
-  the polygons.
+  points above its polygons, put the points after the polygons. With
+  the terrain on the points can lie above the lines and the polygons.
 - The pieces a dataset is drawn in follow the order of its rows, not their
   place. Rows sorted by place draw fastest when a small area is in view.
   The points that thinning hides are held on the GPU too.
@@ -150,6 +148,19 @@ features, groups, files and layers without writing it.
   `draw.highlights` after a feature is deleted is several times faster.
   maplibre-gl v6 already ships ES2022 (static blocks in its classes), so
   the browsers it supports with WebGL2 are the same.
+
+### Removed in 3.0.0
+
+- `DatasetOptions.externalPointRender` and
+  `Dataset.setExternalPointRender`. What an extension drew for them lay
+  above every row. Give the pictures with `pointPictures` instead: they are
+  drawn in the order of the rows. Where the predicate returned true,
+  `pictureOf` returns the name of the picture, and null where it returned
+  false; `source.resolve` gives the texture that holds the pictures (see
+  "Drawing points with pictures" in the
+  [large data guide](docs/guides/large-data.md#drawing-points-with-pictures)).
+  Nothing replaces them for drawing what is not a picture, such as a 3D
+  model: `pointPictures` draws only rectangles of one 2D texture.
 
 ### Fixed in 2.3.0
 

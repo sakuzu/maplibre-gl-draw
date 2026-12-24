@@ -63,8 +63,6 @@ export interface SelectionHighlightInput {
   drapedFills: boolean;
   /** Returns the feature carrying the rule color and the base style */
   prepare(feature: Feature): Feature;
-  /** Whether it is a point drawn by an external renderer (core does not draw it) */
-  isExternalPoint(feature: Feature): boolean;
   /** The points of the selection drawn with a picture (none when omitted) */
   pictures?: SelectedPictures;
 }
@@ -132,11 +130,8 @@ export function drawSelectionHighlight(input: SelectionHighlightInput): void {
     }
     target.processFeature(highlightFeature(prepared), false);
     if (pictured.has(feature)) continue;
-    // To make a point look like a ring, the original point is drawn again over the highlight.
-    // For a point drawn by an external renderer the overpaint is skipped and only the halo
-    // underneath is left (the picture of the external renderer is drawn above core, so the
-    // result is a selection halo behind that picture)
-    if (getStyleRuleChannel(prepared.type) === 'point' && !input.isExternalPoint(prepared)) {
+    // To make a point look like a ring, the original point is drawn again over the highlight
+    if (getStyleRuleChannel(prepared.type) === 'point') {
       target.processFeature(prepared, false);
     }
   }

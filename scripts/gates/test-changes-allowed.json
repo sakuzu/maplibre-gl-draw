@@ -1600,6 +1600,11 @@
       "path": "src/destroy.test.ts",
       "change": "the collection of the file providers added to those walked after destroy",
       "unit": "the images the file providers give"
+    },
+    {
+      "path": "src/dataset/selection.test.ts",
+      "change": "isExternalPoint is taken out; its test is one of a point drawn again with its picture",
+      "unit": "the points of a dataset drawn with pictures"
     }
   ]
 }

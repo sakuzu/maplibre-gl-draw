@@ -8,9 +8,8 @@
  * from its arrays as they are. A feature of an array has its coordinates laid out in one work array
  * when they are asked for, those of the last row asked only.
  *
- * A row left out (one that is not visible, or a point an external renderer draws) reads as a row
- * without a geometry. That is decided once for a row, when it is first read; so is the picture a
- * point is drawn with.
+ * A row that is not visible reads as a row without a geometry. The picture a point is drawn with is
+ * asked for once for a row, when it is first read.
  */
 
 import type { Coordinate, Feature, FeatureStyle } from '../shared/types/model.js';
@@ -44,11 +43,6 @@ interface RowReader {
   styleOf(number: number): Readonly<FeatureStyle> | undefined;
 }
 
-/** Whether a row is drawn: not decided yet, drawn, or left out */
-const UNDECIDED = 0;
-const DRAWN = 1;
-const LEFT_OUT = 2;
-
 /** What is kept of a row asked for its picture that has none (0: not asked yet) */
 const NO_PICTURE = -1;
 
@@ -61,7 +55,6 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
   /** The segments of the rows, in order */
   readonly segments: readonly DatasetSegment[];
   private readonly reader: RowReader;
-  private readonly decided: Uint8Array;
   /** Asks for the name of the picture of a point (null while the points have none) */
   private pictureOf: ((row: number) => string | null) | null = null;
   /** The number of the picture of each row asked (null until the first is) */
@@ -77,12 +70,10 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
    * @param source The contents of the dataset
    * @param datasetId Put before the ids of the rows, so that what is kept by the id of a feature is
    *   not taken for that of another dataset
-   * @param drawnElsewhere Whether a row that is a Point is drawn by an external renderer
    */
   constructor(
     readonly source: DisplaySource,
     private readonly datasetId: string,
-    private readonly drawnElsewhere: (row: number) => boolean,
   ) {
     const segments: DatasetSegment[] = [];
     for (let from = 0; from < source.length; from += DATASET_SEGMENT_ROWS) {
@@ -90,15 +81,10 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
     }
     this.segments = segments;
     this.reader = source instanceof TableSource ? new TableRows(source.table) : featureRows(source);
-    this.decided = new Uint8Array(source.length);
   }
 
-  /**
-   * Decides again which rows are left out (what the external renderer draws may have changed), and
-   * asks again for the pictures
-   */
-  decideAgain(): void {
-    this.decided.fill(UNDECIDED);
+  /** Asks every row for its picture again */
+  askPicturesAgain(): void {
     this.pictures?.fill(0);
   }
 
@@ -123,8 +109,7 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
 
   hasGeometry(segment: DatasetSegment, row: number): boolean {
     const at = segment.from + row;
-    if (this.decided[at] === UNDECIDED) this.decided[at] = this.isDrawn(at) ? DRAWN : LEFT_OUT;
-    return this.decided[at] === DRAWN;
+    return this.source.hasGeometry(at) && this.reader.visible(at);
   }
 
   geometryOf(segment: DatasetSegment, row: number): DrawnGeometry | undefined {
@@ -183,11 +168,6 @@ export class DatasetRows implements RowsToDraw<DatasetSegment> {
       this.pictureNumbers.set(name, number);
     }
     return number;
-  }
-
-  private isDrawn(row: number): boolean {
-    if (!this.source.hasGeometry(row) || !this.reader.visible(row)) return false;
-    return this.reader.typeOf(row) !== 'Point' || !this.drawnElsewhere(row);
   }
 }
 

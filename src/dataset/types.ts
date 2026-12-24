@@ -187,21 +187,8 @@ export interface DatasetOptions {
    */
   collisionThinning?: DatasetCollisionThinning;
   /**
-   * Predicate that picks out the points drawn by an external renderer (core draws every point
-   * when omitted)
-   *
-   * core does not draw a `Point` feature for which it returns true (the contract is that an
-   * external renderer draws it). It is only not drawn; it stays a target of the collision
-   * thinning, the hit testing and the selection. The test applies only to the Point channel;
-   * `MultiPoint` is out of scope.
-   *
-   * What the predicate does inside (what it looks at to return true) is none of core's business;
-   * core only reads whether the result is true.
-   */
-  externalPointRender?: (feature: Feature) => boolean;
-  /**
    * The pictures the `Point` rows are drawn with, in the order of the rows (every point is drawn in
-   * its shape when omitted). While it is given, `externalPointRender` is not read
+   * its shape when omitted)
    */
   pointPictures?: DatasetPointPictures;
 }
@@ -393,16 +380,6 @@ export interface Dataset {
   /** Replaces the base style (undefined clears it) */
   setBaseStyle(style: DatasetBaseStyle | undefined): void;
   /**
-   * Replaces the predicate that picks out the points drawn by an external renderer (undefined
-   * clears it)
-   *
-   * It has the same meaning as the `externalPointRender` option at creation. The test is baked
-   * into the retained batches, so replacing it rebuilds them (without a rebuild, a circle that
-   * should have stopped being drawn would remain, and one that should be drawn again would not
-   * appear).
-   */
-  setExternalPointRender(predicate: ((feature: Feature) => boolean) | undefined): void;
-  /**
    * Replaces the pictures the points are drawn with (undefined clears them)
    *
    * Every row is asked for its picture again, the same value given again too. What was drawn is
@@ -446,8 +423,8 @@ export interface Dataset {
    * It is the counterpart of `collectVisible` narrowed to the drawn rows, by row number: a row
    * is kept when its bbox intersects the range, it has a geometry, it is not hidden
    * (`visible: false`) and it survived the collision thinning (every row survives while the
-   * thinning is off). A point handed to `externalPointRender` counts as drawn. The visibility
-   * of the dataset itself is not looked at (as in `collectVisible`).
+   * thinning is off). The visibility of the dataset itself is not looked at (as in
+   * `collectVisible`).
    *
    * "Drawn now" means the rows of the zoom band of the most recent frame: a frame decides the
    * band before anything of it is drawn, and draws exactly these rows (see

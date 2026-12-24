@@ -27,12 +27,8 @@ function drawnOf(rows: DatasetRows, segment: DatasetSegment, row: number) {
   return { type: reader.type, depth: reader.depth, coords, nested: reader.coordinatesOf(at) };
 }
 
-function featureRowsOf(rows: DatasetRow[], elsewhere: (row: number) => boolean = () => false) {
-  return new DatasetRows(
-    new FeatureArraySource(rows.map(normalizeDisplayFeature)),
-    'data',
-    elsewhere,
-  );
+function featureRowsOf(rows: DatasetRow[]) {
+  return new DatasetRows(new FeatureArraySource(rows.map(normalizeDisplayFeature)), 'data');
 }
 
 const point = (x: number, y: number, more: Partial<DatasetRow> = {}): DatasetRow => ({
@@ -110,7 +106,7 @@ describe('the rows of a table', () => {
     ids: ['a', 'b', 'c', 'd'],
     columns: { height: Float64Array.of(10, Number.NaN, 30, 40), name: ['p', 'q', 'r', 's'] },
   };
-  const rows = new DatasetRows(new TableSource(table), 'data', () => false);
+  const rows = new DatasetRows(new TableSource(table), 'data');
   const [segment] = rows.segments;
 
   it('are read from the child each is in', () => {
@@ -201,7 +197,7 @@ describe('the rows of an array of features', () => {
   it('that are not visible have no geometry', () => {
     const features = [point(1, 1), point(2, 2)].map(normalizeDisplayFeature);
     features[0] = { ...features[0], visible: false };
-    const rows = new DatasetRows(new FeatureArraySource(features), 'data', () => false);
+    const rows = new DatasetRows(new FeatureArraySource(features), 'data');
     const [segment] = rows.segments;
     expect(rows.hasGeometry(segment, 0)).toBe(false);
     expect(rows.geometryOf(segment, 0)).toBeUndefined();
@@ -210,26 +206,70 @@ describe('the rows of an array of features', () => {
   });
 });
 
-describe('the points an external renderer draws', () => {
-  it('have no geometry, asked once for each point until they are decided again', () => {
+describe('the pictures of the points', () => {
+  it('are numbered by their names, asked once for each point until they are asked again', () => {
     const asked: number[] = [];
-    let elsewhere = 1;
-    const rows = featureRowsOf(
-      [point(0, 0), point(1, 1), { ...point(0, 0), geometry: GEOMETRIES[2] }],
-      (row) => {
-        asked.push(row);
-        return row === elsewhere;
-      },
-    );
+    let names: (string | null)[] = ['star', null, 'line', 'star'];
+    const rows = featureRowsOf([
+      point(0, 0),
+      point(1, 1),
+      { ...point(0, 0), geometry: GEOMETRIES[2] },
+      point(2, 2),
+    ]);
     const [segment] = rows.segments;
-    const drawn = () => [0, 1, 2].map((row) => rows.hasGeometry(segment, row));
-    expect(drawn()).toEqual([true, false, true]);
-    expect(drawn()).toEqual([true, false, true]);
-    expect(asked).toEqual([0, 1]);
-    elsewhere = 0;
-    expect(drawn()).toEqual([true, false, true]);
-    rows.decideAgain();
-    expect(drawn()).toEqual([false, true, true]);
+    const numbers = () => [0, 1, 2, 3].map((row) => rows.pictureNumberOf(segment, row));
+    expect(numbers()).toEqual([0, 0, 0, 0]);
+    rows.askPictures((row) => {
+      asked.push(row);
+      return names[row];
+    });
+    expect(numbers()).toEqual([1, 0, 0, 1]);
+    expect(numbers()).toEqual([1, 0, 0, 1]);
+    // Not of the row that is no point
+    expect(asked).toEqual([0, 1, 3]);
+    names = ['port', 'star', null, null];
+    expect(numbers()).toEqual([1, 0, 0, 1]);
+    rows.askPicturesAgain();
+    // A number keeps its name
+    expect(numbers()).toEqual([2, 1, 0, 0]);
+    expect([rows.pictureNameOf(1), rows.pictureNameOf(2)]).toEqual(['star', 'port']);
+  });
+
+  it('are not asked for a row of a MultiPoint, in an array of features or in a mixed table', () => {
+    const multi = GEOMETRIES[4];
+    const features = featureRowsOf([
+      point(0, 0),
+      { ...point(0, 0), geometry: multi },
+      point(1, 1),
+      { ...point(0, 0), geometry: multi },
+    ]);
+    const table: Table = {
+      length: 4,
+      geometry: {
+        type: 'Mixed',
+        types: Int8Array.of(0, 1, 0, 1),
+        offsets: Int32Array.of(0, 0, 1, 1),
+        children: [
+          { type: 'Point', coords: Float64Array.of(0, 0, 1, 1) },
+          {
+            type: 'MultiPoint',
+            coords: Float64Array.of(3, 3, 4, 4, 5, 5, 6, 6),
+            offsets: [Int32Array.of(0, 2, 4)],
+          },
+        ],
+      },
+    };
+    for (const rows of [features, new DatasetRows(new TableSource(table), 'data')]) {
+      const asked: number[] = [];
+      rows.askPictures((row) => {
+        asked.push(row);
+        return 'star';
+      });
+      const [segment] = rows.segments;
+      expect([0, 1, 2, 3].map((row) => rows.pictureNumberOf(segment, row))).toEqual([1, 0, 1, 0]);
+      expect(asked).toEqual([0, 2]);
+      expect(drawnOf(rows, segment, 1)?.type).toBe('MultiPoint');
+    }
   });
 });
 
@@ -241,7 +281,6 @@ describe('the segments', () => {
     const rows = new DatasetRows(
       new TableSource({ length, geometry: { type: 'Point', coords } }),
       'data',
-      () => false,
     );
     expect(rows.segments).toEqual([
       { from: 0, length: DATASET_SEGMENT_ROWS },

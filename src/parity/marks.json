@@ -5,6 +5,10 @@
       "doc": "docs/guides/large-data.md#drawing-points-with-pictures",
       "summary": "A dataset draws its point rows with pictures in the order of the rows: DatasetOptions has pointPictures, and Dataset has setPointPictures."
     },
+    "dataset-external-point-render-removed": {
+      "doc": "docs/guides/large-data.md#drawing-points-with-pictures",
+      "summary": "A dataset hands no point to another renderer: DatasetOptions has no externalPointRender, and Dataset has no setExternalPointRender. The pictures are given with pointPictures."
+    },
     "features-without-a-geometry": {
       "doc": "docs/reference/data-format.md#features-without-a-geometry",
       "summary": "A feature of the geometry null that a load reads is a feature without a geometry: it is created, not skipped."
@@ -2207,8 +2211,8 @@
         "after": "51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded."
       },
       "datasets.add of rows | returned": {
-        "decisions": ["dataset-point-pictures"],
-        "after": "dataset-point-pictures: The dataset has setPointPictures."
+        "decisions": ["dataset-point-pictures", "dataset-external-point-render-removed"],
+        "after": "dataset-point-pictures: The dataset has setPointPictures. dataset-external-point-render-removed: The dataset has no setExternalPointRender."
       },
       "document.load a GeoJSON collection into a layer, flattened | changes": {
         "changes": [30, 36, 51, 54, 63, 64],

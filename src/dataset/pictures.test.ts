@@ -392,25 +392,6 @@ describe('the pictures of the points of a dataset', () => {
     expect(order).toEqual(['rows 0-2', 'one c', 'rows 3-4']);
   });
 
-  it('are the pictures of the rows whatever the external renderer takes', () => {
-    const { add, frame, order } = scene();
-    const { given } = picturesIn({});
-    const external = vi.fn(() => true);
-    const dataset = add({
-      rows: [point('a', 'star'), point('b')],
-      externalPointRender: external,
-      pointPictures: given,
-    });
-    const [{ chunk }] = frame([dataset]);
-    expect(Array.from(chunk.data.rowFirst)).toEqual([0, 1, 2]);
-    expect(external).not.toHaveBeenCalled();
-    // Without pictures the points are left to it again
-    dataset.setPointPictures(undefined);
-    frame([dataset]);
-    expect(external).toHaveBeenCalledTimes(2);
-    expect(order).toEqual([]);
-  });
-
   it('that throw leave their points in their shape, and are told once', () => {
     const { add, frame } = scene();
     const told = vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -22,8 +22,7 @@
  * are in the atlas is asked before the chunks are drawn (`pictures.ts`).
  *
  * A new style is drawn once the chunks with it are built, and the chunks before until then. The
- * chunks go at once when the contents are replaced, or when what an external renderer draws
- * changes: its pictures would lie over the points drawn before.
+ * chunks go at once when the contents are replaced.
  */
 
 import type { Feature } from '../shared/types/model.js';
@@ -79,11 +78,6 @@ export interface DatasetRowsDrawingHost {
   readonly styler: DisplayFeatureStyler;
   /** The rows to draw now (the collision thinning; null for every row) */
   drawnRows(): DrawnRowMask;
-  /**
-   * The predicate that picks out the points drawn by an external renderer, given with their style
-   * resolved (undefined when none is: no feature is made to ask)
-   */
-  externalPointFilter(): ((feature: Feature) => boolean) | undefined;
   /** Whether the polygons and the lines are on the analytic drape now */
   drapedFills(): boolean;
   requestRepaint(): void;
@@ -185,11 +179,7 @@ export class DatasetRowsDrawing {
     this.contents++;
     this.atOnce.clear();
     const { host } = this;
-    const rows = new DatasetRows(
-      source,
-      host.datasetId,
-      (row) => host.externalPointFilter()?.(this.styledFeature(row)) === true,
-    );
+    const rows = new DatasetRows(source, host.datasetId);
     this.rows = rows;
     this.askPictures();
     this.sets = rows.segments.map((segment) => ({
@@ -206,16 +196,11 @@ export class DatasetRowsDrawing {
     this.restyled = true;
   }
 
-  /**
-   * The styles, or what an external renderer draws, changed
-   *
-   * @param keepDrawing Whether the chunks before are drawn until the new ones are built
-   */
-  restyle(keepDrawing: boolean): void {
-    this.rows?.decideAgain();
+  /** The styles changed. The chunks before are drawn until the new ones are built */
+  restyle(): void {
+    this.rows?.askPicturesAgain();
     this.atOnce.clear();
     this.restyled = true;
-    if (!keepDrawing) for (const set of this.sets) this.chunks?.release(set);
   }
 
   /**
@@ -225,7 +210,7 @@ export class DatasetRowsDrawing {
   setPointPictures(pictures: DatasetPointPictures | null): void {
     this.pictures.give(pictures);
     this.askPictures();
-    this.restyle(true);
+    this.restyle();
   }
 
   private askPictures(): void {

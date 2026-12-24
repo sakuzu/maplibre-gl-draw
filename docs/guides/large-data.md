@@ -204,8 +204,7 @@ for one:
   `listDrawnRows(bbox)` builds none (see
   [reading by row](#reading-by-row)). Snapping to datasets builds the
   rows too
-- `externalPointRender` and `pointPictures.pictureOf` are called with each
-  point row
+- `pointPictures.pictureOf` is called with each point row
 - On a map with terrain, the lines and polygons draped over it, with a
   solid or a dashed outline alike, are built as features
 
@@ -755,23 +754,6 @@ in the middle of drawing: beside the `TEXTURE_2D` binding of the active
 texture unit, put back any state of WebGL you change. Until the program
 that draws the rows in one draw is ready, and where it cannot be made,
 the points are drawn in their shape.
-
-## Drawing points yourself
-
-`externalPointRender` picks point rows: for a `Point` for which it
-returns true, the library draws nothing, and your own renderer draws it.
-The point still takes part in thinning, hit testing and selection, so the
-behavior stays the same. `setExternalPointRender` replaces it later.
-
-<!-- docs-check: with datasets -->
-
-```ts
-draw.datasets.add({
-  id: 'stations',
-  rows,
-  externalPointRender: (row) => row.properties?.kind === 'station',
-});
-```
 
 ## Taking a picture
 
