@@ -318,6 +318,37 @@ describe('values of features of a layer deleted since', () => {
     expect(membersOf('h')).toEqual(['x', 'y']);
   });
 
+  it('puts it back at its first place when a later value takes it back into the group', async () => {
+    draw.groups.create({ id: 'h', featureIds: ['x', 'y'] });
+    const values = record();
+    draw.features.move('y', { groupId: 'h', index: 0 });
+    draw.features.move('y', { layerId: third });
+    const own = values();
+    draw.groups.move('h', { layerId: third });
+    await draw.layers.delete(other);
+    await draw.features.restore(own, writingBack);
+    expect(membersOf('h')).toEqual(['x', 'y']);
+  });
+
+  it('tells a reorder in a group to every subscriber when a listener parts its features', async () => {
+    draw.features.create(point('w', 7, { layerId: other }));
+    draw.groups.create({ id: 'h', featureIds: ['x', 'y', 'w'] });
+    let parted = false;
+    draw.on('document.changed', () => {
+      if (parted) return;
+      parted = true;
+      draw.features.move('y', { layerId: third });
+    });
+    const plain: DocumentChange[] = [];
+    draw.document.subscribe((change) => plain.push(change));
+    const values = record();
+    draw.features.moveMany(['y', 'w'], { groupId: 'h', index: 0 });
+    expect(plain.length).toBe(2);
+    expect(values().length).toBe(2);
+    await draw.features.restore(values(), writingBack);
+    expect(membersOf('h')).toEqual(['x', 'y', 'w']);
+  });
+
   it('keeps the place of a feature reordered in a group and moved out of it since', async () => {
     draw.groups.create({ id: 'h', featureIds: ['x', 'y'] });
     const values = record();

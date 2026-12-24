@@ -779,19 +779,30 @@ function groupsOfReordered(
     if (tables.getRowRef(tables.getRowId(ref) ?? '') === ref) alone.push(i);
   }
   if (alone.length === 0) return undefined;
-  const now = tables
-    .readValues(
-      Int32Array.from(alone, (i) => before.rows[i]),
-      ['parent'],
-    )
-    .fields.get('parent');
+  const now = parentsNow(
+    tables,
+    alone.map((i) => before.rows[i]),
+  );
   let out: Array<string | undefined> | undefined;
   alone.forEach((i, j) => {
-    const parent = now?.[j];
+    const parent = now[j];
     if (typeof parent !== 'string' || tables.findGroup(parent) === undefined) return;
     out ??= new Array<string | undefined>(before.rows.length).fill(undefined);
     out[i] = parent;
   });
   input.made?.(out ? 3 : 2);
   return out;
+}
+
+/** The parents rows have now: read at once, or one by one when another listener parted them */
+function parentsNow(tables: FeatureTables, refs: readonly number[]): readonly unknown[] {
+  const read = (rows: readonly number[]): readonly unknown[] =>
+    tables.readValues(Int32Array.from(rows), ['parent']).fields.get('parent') ?? [];
+  try {
+    return read(refs);
+  } catch (error) {
+    if (!(error instanceof DrawError)) throw error;
+    // Rows of several layers
+    return refs.map((ref) => read([ref])[0]);
+  }
 }

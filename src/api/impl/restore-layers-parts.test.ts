@@ -147,11 +147,11 @@ describe('a restore of features moved to another layer, in parts', () => {
         id,
         type: 'Point' as const,
         geometry: { type: 'Point' as const, coordinates: [i * 0.001, 0] },
-        // The rows of the layer that goes are the last ones written back
-        layerId: i < count - 2 ? first : other,
+        // Deleted in the first change, so written back last
+        layerId: i < 2 ? other : first,
       })),
     );
-    draw.groups.create({ id: 'g', featureIds: ids.slice(-2) });
+    draw.groups.create({ id: 'g', featureIds: ids.slice(0, 2) });
     const changes: DocumentChange[] = [];
     draw.document.subscribe((change) => changes.push(change), { previousValues: true });
     const edit = settled(draw.features.deleteMany(ids));
@@ -169,11 +169,15 @@ describe('a restore of features moved to another layer, in parts', () => {
     await vi.runAllTimersAsync();
     expect(run.value).toEqual(expect.objectContaining({ stopped: true }));
     draw.setReadOnly(false);
+    // The rest holds the first features, those of the group among them
+    expect(draw.features.has('p2')).toBe(false);
     draw.layers.create({ id: other });
     const rest = settled(draw.features.restore(values));
     await vi.runAllTimersAsync();
     expect(rest.value).toEqual(expect.objectContaining({ stopped: false }));
     expect(draw.layers.listItemIds(first, { start: 0, end: count }).length).toBe(count - 2);
+    // The group was passed over; its features were not reached then, and come back without it
     expect(draw.groups.has('g')).toBe(false);
+    expect(draw.layers.listItemIds(other, { start: 0, end: 10 }).sort()).toEqual(['p0', 'p1']);
   });
 });

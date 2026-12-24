@@ -22,7 +22,7 @@
  *   group; a row in another layer now stays at its place there when the layer it would go back
  *   into is gone, and takes back its other values (a whole geometry when it has as many values per
  *   position as those of the layer it is in). A position in a group is written back while the
- *   row is in that group, wherever the group is now.
+ *   row is in that group or goes back into it, wherever the group is now.
  * - The groups are written back the first time the edit writes (or at its end when it has no
  *   row), for every value from the last to the first: the groups deleted come back where they
  *   were, those moved go back, and those whose values changed take them back. The groups the
@@ -443,11 +443,12 @@ function restoreWork(
     }
   };
 
-  /** Whether a row is in a group now */
-  const isInGroup = (ref: number, group: string | undefined): boolean =>
-    group !== undefined &&
-    layer.getGroup(group) !== undefined &&
-    tables.readValues(Int32Array.of(ref), ['parent']).fields.get('parent')?.[0] === group;
+  /** Whether a row is in a group once written back: the parent it goes back into, or its own now */
+  const isInGroup = (ref: number, group: string | undefined, back: string | undefined): boolean => {
+    if (group === undefined || !layer.getGroup(group)) return false;
+    if (back !== undefined) return back === group;
+    return tables.readValues(Int32Array.of(ref), ['parent']).fields.get('parent')?.[0] === group;
+  };
 
   /** The layer of rows there, found from the layer of the values first */
   let lastLayer: string | undefined;
@@ -569,6 +570,8 @@ function restoreWork(
     const staysInPlace = new Uint8Array(rows.length);
     /** The rows that go back to a place they had before: a geometry before goes back with it */
     const goesBack = new Uint8Array(rows.length);
+    /** The parent each of those goes back into */
+    const parentBack: Array<string | undefined> = new Array(rows.length);
     // A row written back with a parent goes into the layer of that parent, whichever layer it is
     // in now; the others stay in theirs
     for (let k = 0; k < rows.length; k++) {
@@ -584,7 +587,10 @@ function restoreWork(
       bringGroupBack(parent, broughtBack);
       const target = layerOfParent(layer, parent, part);
       if (target !== undefined && !layer.getLayer(target)) staysInPlace[k] = 1;
-      else goesBack[k] = 1;
+      else {
+        goesBack[k] = 1;
+        parentBack[k] = parent;
+      }
       targetOf[k] =
         target === undefined || staysInPlace[k] === 1 ? layerOf[k] : indexOf(layers, target);
     }
@@ -700,7 +706,7 @@ function restoreWork(
               field === 'orderKey' &&
               !givesParent(part, at) &&
               !layer.getLayer(part.layerId) &&
-              !isInGroup(rows[k], part.groupsOf?.[at])
+              !isInGroup(rows[k], part.groupsOf?.[at], parentBack[k])
             ) {
               continue;
             }
