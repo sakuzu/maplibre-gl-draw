@@ -3320,7 +3320,8 @@ export interface DocumentResource {
      * `replace` for a document of the library and `merge` for GeoJSON when it is left out.
      *
      * The source is read (and an image decoded) first, and checked whole: a load that fails
-     * writes nothing; a `File` or a `Blob` is read whole first, as any other source. Then it is
+     * writes nothing; a `File` or a `Blob` is read whole first, as any other source. An object
+     * given is not to be changed until the promise settles. Then it is
      * written as one bulk edit with the source `load`, whatever the
      * format: one operation, in parts for many features, each part a `document.changed` with the
      * `operationId` of the load and the last one without `hasMoreParts` (see
@@ -3660,7 +3661,8 @@ export interface ParseOptions {
  * out and reported in `skipped`, with `invalidInput` or `unsupportedFormat` as for
  * {@link parseGeoJSON}, and a group whose features are all left out is left out too.
  *
- * @param input - A document of the library, as `document.toJSON` writes it
+ * @param input - A document of the library, as `document.toJSON` writes it. The features read may share its arrays of
+ *   positions, which are not changed: copy it first to go on changing it
  * @param options - The generator of the IDs and the layer
  * @returns What was read
  * @throws `DrawError` with the code `unsupportedFormat` when the input is not a document of
@@ -3692,7 +3694,8 @@ export declare function parseNative(input: DrawDocument, options?: ParseOptions)
  * one written with it: the values and the names of the axes are then those of that key.
  * `valuesLeftOutCount` counts the features something was left out of.
  *
- * @param input - A FeatureCollection, a Feature or a geometry
+ * @param input - A FeatureCollection, a Feature or a geometry. The features read may share its arrays of
+ *   positions, which are not changed: copy it first to go on changing it
  * @param options - The generator of the IDs, the layer and the reading of Multi geometries
  * @returns What was read
  * @throws `DrawError` with the code `unsupportedFormat` when the input is not GeoJSON, or
@@ -3739,8 +3742,8 @@ export interface ToGeoJSONOptions {
  * @param feature - The feature
  * @param options - Where the file of an image is read from
  * @returns The Feature, or `null` when its geometry is a GeometryCollection
- * @throws `DrawError` with the code `invalidInput` when its positions do not have the number of
- *   values its `axes` say: more than two and no axes, for example
+ * @throws `DrawError` with the code `invalidInput` when its positions are not those a feature
+ *   of its `axes` takes, as {@link featuresToGeoJSON} says
  */
 export declare function featureToGeoJSON(feature: DocumentFeature, options?: ToGeoJSONOptions): GeoJSONFeature<Geometry | null> | null;
 
@@ -3767,8 +3770,9 @@ export declare function featureToGeoJSON(feature: DocumentFeature, options?: ToG
  * @param features - The features, in the order to write them
  * @param options - Where the files of the images are read from
  * @returns The FeatureCollection
- * @throws `DrawError` with the code `invalidInput` when the positions of a feature do not have the
- *   number of values its `axes` say: more than two and no axes, for example
+ * @throws `DrawError` with the code `invalidInput` when the positions of a feature are not
+ *   those a feature of its `axes` takes (`features.create`): more than two values and no axes, a
+ *   height its axes do not name, or a ring that ends at another height, for example
  */
 export declare function featuresToGeoJSON(features: readonly DocumentFeature[], options?: ToGeoJSONOptions): GeoJSONFeatureCollection<Geometry | null>;
 

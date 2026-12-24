@@ -35,15 +35,14 @@ import { DRAW_PROPERTY_PREFIX, getDrawProperty } from '../../../shared/propertie
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import type { DocumentAccess } from '../../../store/document-access.js';
 import { listShownFeatures } from '../../../store/local-visibility.js';
-import type {
-  Coordinate,
-  DocumentFeature,
-  ExportOptions,
-  FileData,
-  PositionAxes,
-} from '../../../store/types.js';
+import type { Coordinate, DocumentFeature, ExportOptions, FileData } from '../../../store/types.js';
 import { GEOJSON_COORDINATE_DECIMALS } from './constants.js';
-import { COORDINATES_WITH_AXES_KEY, coordinatesWithAxes, geoJSONCoordinates } from './file-axes.js';
+import {
+  COORDINATES_WITH_AXES_KEY,
+  type CoordinatesWithAxes,
+  coordinatesWithAxes,
+  geoJSONCoordinates,
+} from './file-axes.js';
 import { setOwnProperty } from './own-property.js';
 
 /** A position: a longitude, a latitude, and the height and the measure its axes name */
@@ -158,29 +157,41 @@ function wholeGeometryOf(feature: DocumentFeature): GeoJSON.Geometry | null | un
   return exportGeometry(source) ?? undefined;
 }
 
-/** A geometry of positions with every value of their axes, with those GeoJSON has a place for */
-function geoJSONGeometry(
-  whole: Exclude<GeoJSON.Geometry, GeoJSON.GeometryCollection>,
-  axes: PositionAxes,
-): GeoJSON.Geometry {
-  return {
-    type: whole.type,
-    coordinates: geoJSONCoordinates(whole.coordinates, axes),
-  } as GeoJSON.Geometry;
+/** The geometry of a feature as GeoJSON writes it */
+interface ExportedGeometry {
+  /** With the values the format has a place for; null for a feature without a geometry */
+  readonly geometry: GeoJSON.Geometry | null;
+  /** The value of the key of the whole positions, for a feature with axes */
+  readonly whole?: CoordinatesWithAxes;
 }
 
 /**
- * The geometry of a feature as GeoJSON writes it: null for a feature without one, and undefined
- * for one GeoJSON export does not hold
- *
- * The one conversion of a geometry of the exports: `convertFeatureToGeoJSON` makes the same, and
- * the box of `draw.document.stringify` goes through it.
+ * The one conversion of a geometry of the exports: undefined for a geometry GeoJSON export does
+ * not hold
+ */
+function convertGeometry(
+  feature: DocumentFeature,
+  withWhole: boolean,
+): ExportedGeometry | undefined {
+  const geometry = wholeGeometryOf(feature);
+  if (geometry === undefined) return undefined;
+  const { axes } = feature;
+  if (geometry === null || geometry.type === 'GeometryCollection' || axes == null) {
+    return { geometry };
+  }
+  const coordinates = geoJSONCoordinates(geometry.coordinates, axes);
+  return {
+    geometry: { type: geometry.type, coordinates } as GeoJSON.Geometry,
+    ...(withWhole && { whole: coordinatesWithAxes(geometry.coordinates, axes) }),
+  };
+}
+
+/**
+ * The geometry of a feature as GeoJSON writes it, for the box of `draw.document.stringify`: null
+ * for a feature without one, and undefined for one GeoJSON export does not hold
  */
 export function exportedGeometryOf(feature: DocumentFeature): GeoJSON.Geometry | null | undefined {
-  const whole = wholeGeometryOf(feature);
-  const { axes } = feature;
-  if (!whole || whole.type === 'GeometryCollection' || axes == null) return whole;
-  return geoJSONGeometry(whole, axes);
+  return convertGeometry(feature, false)?.geometry;
 }
 
 /**
@@ -236,17 +247,14 @@ export function convertFeatureToGeoJSON(
 
   // A feature without a geometry (null, or the one a row without one is read with) is an
   // unlocated feature
-  let geometry = wholeGeometryOf(feature);
-  if (geometry === undefined) {
+  const exported = convertGeometry(feature, true);
+  if (exported === undefined) {
     console.warn(`Unsupported geometry for GeoJSON export: ${feature.geometry?.type}`);
     return null;
   }
 
-  const { axes } = feature;
-  if (geometry !== null && geometry.type !== 'GeometryCollection' && axes != null) {
-    properties[COORDINATES_WITH_AXES_KEY] = coordinatesWithAxes(geometry.coordinates, axes);
-    geometry = geoJSONGeometry(geometry, axes);
-  }
+  const { geometry, whole } = exported;
+  if (whole) properties[COORDINATES_WITH_AXES_KEY] = whole;
 
   // A type that GeoJSON has no geometry for (Image, Circle, Freehand and custom types) makes
   // the round trip through the featureType marker, which carries the type name as it is (a

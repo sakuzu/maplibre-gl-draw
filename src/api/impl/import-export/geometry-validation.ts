@@ -6,9 +6,9 @@
  *
  * Both imports (the native format and GeoJSON) check coordinates with the same rules before
  * anything is written, so that malformed geometry never reaches the store, the spatial index
- * or the renderers. The rules follow docs/reference/data-format.md. The imports take positions
- * of two values; the writes of features (`features.create`, `features.update` and the writes of
- * the drags) take positions of the number of values the axes of the feature say.
+ * or the renderers. The rules follow docs/reference/data-format.md. The imports and the writes of
+ * features (`features.create`, `features.update` and the writes of the drags) take positions of
+ * the number of values the axes of the feature say: two to four.
  */
 
 import { builtInGeometryKind } from '../../../shared/utils/coordinates.js';
@@ -46,14 +46,22 @@ function isNotThere(value: unknown): boolean {
 }
 
 /**
+ * Whether a position of a feature of these axes takes a value at a place (0 to 3): a finite number
+ * where there is one, and none (`isNotThere`) past the longitude and the latitude
+ */
+export function isTaken(value: unknown, axes: PositionAxes | undefined, place: number): boolean {
+  if (Number.isFinite(value) && hasValueAt(axes, place)) return true;
+  return place >= HEIGHT_AT && isNotThere(value);
+}
+
+/**
  * Whether the value is a position of a feature of these axes: a finite longitude and latitude,
  * then a finite height and measure, or none (`isNotThere`) where the position has none
  */
 function isPosition(value: unknown, axes: PositionAxes | undefined): value is Coordinate {
   if (!Array.isArray(value) || value.length !== valuesOfAxes(axes)) return false;
   for (let k = 0; k < value.length; k++) {
-    if (Number.isFinite(value[k]) && hasValueAt(axes, k)) continue;
-    if (k < HEIGHT_AT || !isNotThere(value[k])) return false;
+    if (!isTaken(value[k], axes, k)) return false;
   }
   return true;
 }

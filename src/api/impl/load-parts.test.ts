@@ -580,6 +580,23 @@ describe('the document changing while a load is written', () => {
     expect(result?.skipped?.[0]).toEqual({ index: written, reason: 'layer deleted before write' });
   });
 
+  it('counts the values left out of the features written, not of those skipped', async () => {
+    const { draw, base } = instance();
+    draw.layers.create({ id: 'target', name: 'target' });
+    const collection = points(400);
+    for (const { geometry } of collection.features) {
+      (geometry as GeoJSON.Point).coordinates = [1, 2, 3, 4, 5];
+    }
+    const loading = draw.document.load(collection, { layerId: 'target' });
+    await vi.advanceTimersByTimeAsync(0);
+    const written = draw.features.count();
+    expect(written).toBeGreaterThan(0);
+    base.transact(() => base.deleteLayer('target'), 'remote');
+    const result = await settled(loading);
+    expect(result?.skipped?.length).toBe(400 - written);
+    expect(result?.valuesLeftOutCount).toBe(written);
+  });
+
   it('skips every feature left when every layer is deleted between the parts', async () => {
     const { draw, base } = instance();
     draw.layers.create({ id: 'other', name: 'other' });

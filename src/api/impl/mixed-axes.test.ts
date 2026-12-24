@@ -23,6 +23,7 @@ import { createMapStub } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { DocumentChange } from '../events.js';
 import type { FeatureInput, FeatureValues, PositionAxes } from '../model.js';
+import { parseNative } from '../model.js';
 import { createDraw } from './create-draw.js';
 
 const NONE = Number.NaN;
@@ -276,14 +277,69 @@ describe('written and read back', () => {
       .sort((a, b) => (a.id < b.id ? -1 : 1));
 
   it.each(['native', 'geojson'] as const)('as %s, with every axes and value', async (format) => {
+    // A height above the ellipsoid, which GeoJSON has a place for: its box has heights then
+    draw.features.update('high', {
+      axes: { z: 'OGC:CRS84h' },
+      geometry: FEATURES[1].geometry,
+    });
     const before = held();
     let text = '';
     for await (const part of draw.document.stringify(format, { featuresPerPart: 2 })) text += part;
     const whole = format === 'native' ? draw.document.toJSON() : draw.document.toGeoJSON();
-    expect(JSON.parse(text).features).toEqual(JSON.parse(JSON.stringify(whole)).features);
+    const read = JSON.parse(text);
+    expect(read.features).toEqual(JSON.parse(JSON.stringify(whole)).features);
+    if (format === 'geojson') {
+      expect(read.bbox).toHaveLength(6);
+      expect(read.bbox).toEqual((whole as { bbox?: number[] }).bbox);
+    }
     const result = await draw.document.load(text, { mode: 'replace' });
     expect(result).toMatchObject({ changedCount: IDS.length, valuesLeftOutCount: 0 });
     expect(held()).toEqual(before);
+  });
+
+  it('by parseNative, whose IDs are others, with every axes and value', async () => {
+    const { features, idMap, valuesLeftOutCount } = await parseNative(draw.document.toJSON());
+    expect(valuesLeftOutCount).toBe(0);
+    const read = new Map(features.map((feature) => [feature.id, feature]));
+    for (const { id, geometry, axes } of FEATURES) {
+      const feature = read.get(idMap.features[id]);
+      expect(feature?.geometry).toEqual(geometry);
+      expect(feature?.axes).toEqual(axes);
+    }
+  });
+
+  it('by parseNative without the names of the axes, which counts what it leaves out', async () => {
+    const data = draw.document.toJSON();
+    const features = data.features.map(({ axes: _, ...feature }) =>
+      feature.id === 'high'
+        ? {
+            ...feature,
+            geometry: lineAt([
+              [0, 0, 1, 2, 3],
+              [1, 1],
+            ]),
+          }
+        : feature,
+    );
+    const parsed = await parseNative({ ...data, features });
+    expect(parsed.valuesLeftOutCount).toBe(1);
+    expect(parsed.features.find(({ id }) => id === parsed.idMap.features.high)?.axes).toEqual({
+      z: 'unknown',
+      m: 'unknown',
+    });
+  });
+
+  it('with the IDs acceptsId refuses replaced', async () => {
+    const data = JSON.parse(JSON.stringify(draw.document.toJSON()));
+    draw.destroy();
+    draw = createDraw(createMapStub().map, { acceptsId: (id: string) => id !== 'both' });
+    const result = await draw.document.load(data, { mode: 'replace' });
+    expect(result?.valuesLeftOutCount).toBe(0);
+    expect(draw.features.get('both')).toBeUndefined();
+    const { geometry, axes } = FEATURES[4];
+    expect(draw.features.list().find((feature) => feature.axes?.m && feature.axes.z)).toMatchObject(
+      { geometry, axes },
+    );
   });
 
   it('goes into a layer the features of which have other axes', async () => {
@@ -356,6 +412,20 @@ describe('the axes of a document of the library', () => {
     const before = draw.document.toJSON().features;
     await expect(load(fields)).rejects.toMatchObject({ code: 'invalidInput' });
     expect(draw.document.toJSON().features).toEqual(before);
+  });
+
+  it.each([
+    ['a height its axes do not name', { m: 'h' }, [0, 0, null, 1], [0, 0, 7, 1]],
+    ['a height that is no number', { z: 'h' }, [0, 0, 1], [0, 0, 'x']],
+  ])('refuse the document when a ring ends at %s', async (_, axes, first, last) => {
+    const between = [
+      [1, 0, null, null],
+      [1, 1, null, null],
+    ].map((position) => position.slice(0, first.length));
+    const geometry = { type: 'Polygon', coordinates: [[first, ...between, last]] };
+    await expect(load({ type: 'Polygon', axes, geometry })).rejects.toMatchObject({
+      code: 'invalidInput',
+    });
   });
 
   it('close a ring at the values it starts with, and count the feature', async () => {

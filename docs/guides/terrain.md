@@ -113,8 +113,8 @@ console.log(render.active, render.stepMeters, drape.used, drape.reason);
   are painted on the ground like solid ones, and fall back the same way
 - A symbol takes the height of its anchor point only; a large marker on a
   steep slope is not bent to the ground
-- There are no 3D shapes: a feature has no height of its own and is always
-  on the ground
+- There are no 3D shapes: the heights a feature has (`axes`) are kept and
+  not used to draw it, so it is always on the ground
 - The terrain path relies on MapLibre internals, which is why the
   supported MapLibre version range is narrow; see the README
 

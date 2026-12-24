@@ -786,10 +786,10 @@ export interface ToGeoJSONOptions {
   getFile?: (id: string) => FileData | undefined;
 }
 
-/** Checks that the positions of a feature given have the values its axes say */
+/** Checks that the positions of a feature given are those a feature of its axes takes */
 function requireWrittenAxes({ id, geometry, axes }: DocumentFeature): void {
   if (geometry === null || geometry.type === 'GeometryCollection') return;
-  const problem = writtenAxesProblem(geometry.coordinates, axes);
+  const problem = writtenAxesProblem(geometry, axes);
   if (problem !== null) throw invalidInput(`The feature "${id}" has ${problem}`);
 }
 
@@ -816,8 +816,9 @@ function requireWrittenAxes({ id, geometry, axes }: DocumentFeature): void {
  * @param features - The features, in the order to write them
  * @param options - Where the files of the images are read from
  * @returns The FeatureCollection
- * @throws `DrawError` with the code `invalidInput` when the positions of a feature do not have the
- *   number of values its `axes` say: more than two and no axes, for example
+ * @throws `DrawError` with the code `invalidInput` when the positions of a feature are not
+ *   those a feature of its `axes` takes (`features.create`): more than two values and no axes, a
+ *   height its axes do not name, or a ring that ends at another height, for example
  */
 export function featuresToGeoJSON(
   features: readonly DocumentFeature[],
@@ -834,8 +835,8 @@ export function featuresToGeoJSON(
  * @param feature - The feature
  * @param options - Where the file of an image is read from
  * @returns The Feature, or `null` when its geometry is a GeometryCollection
- * @throws `DrawError` with the code `invalidInput` when its positions do not have the number of
- *   values its `axes` say: more than two and no axes, for example
+ * @throws `DrawError` with the code `invalidInput` when its positions are not those a feature
+ *   of its `axes` takes, as {@link featuresToGeoJSON} says
  */
 export function featureToGeoJSON(
   feature: DocumentFeature,
@@ -951,7 +952,8 @@ export interface ParsedDocument {
  * one written with it: the values and the names of the axes are then those of that key.
  * `valuesLeftOutCount` counts the features something was left out of.
  *
- * @param input - A FeatureCollection, a Feature or a geometry
+ * @param input - A FeatureCollection, a Feature or a geometry. The features read may share its arrays of
+ *   positions, which are not changed: copy it first to go on changing it
  * @param options - The generator of the IDs, the layer and the reading of Multi geometries
  * @returns What was read
  * @throws `DrawError` with the code `unsupportedFormat` when the input is not GeoJSON, or
@@ -975,7 +977,8 @@ export function parseGeoJSON(
  * out and reported in `skipped`, with `invalidInput` or `unsupportedFormat` as for
  * {@link parseGeoJSON}, and a group whose features are all left out is left out too.
  *
- * @param input - A document of the library, as `document.toJSON` writes it
+ * @param input - A document of the library, as `document.toJSON` writes it. The features read may share its arrays of
+ *   positions, which are not changed: copy it first to go on changing it
  * @param options - The generator of the IDs and the layer
  * @returns What was read
  * @throws `DrawError` with the code `unsupportedFormat` when the input is not a document of

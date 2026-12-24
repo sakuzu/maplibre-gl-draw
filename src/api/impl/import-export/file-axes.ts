@@ -30,7 +30,7 @@ import {
   withAxes,
 } from '../../../shared/utils/position-axes.js';
 import type { DocumentFeature, MadeFeature, PositionAxes } from '../../../store/types.js';
-import { describeCoordinateProblem } from './geometry-validation.js';
+import { describeCoordinateProblem, isTaken } from './geometry-validation.js';
 
 /** The key of the properties of a GeoJSON feature that holds its positions whole */
 export const COORDINATES_WITH_AXES_KEY = `${DRAW_PROPERTY_PREFIX}coordinatesWithAxes`;
@@ -91,34 +91,22 @@ export function coordinatesWithAxes(coordinates: Nested, axes: PositionAxes): Co
 }
 
 /**
- * Why the positions of a feature given from outside a document cannot be written: axes that are
- * not axes, or a position with another number of values than they say (null when they can)
+ * Why the positions of a feature given from outside a document cannot be written (null when they
+ * can): axes that are not axes, or positions a feature of them does not take, which the reader of
+ * the key of the whole positions would leave out. Positions of two values without axes, and none
+ * at all, are written as they are given
  */
-export function writtenAxesProblem(coordinates: unknown, axes: unknown): string | null {
-  if (axes !== undefined && axes !== null) {
-    const problem = axesProblem(axes);
-    if (problem !== null) return problem;
+export function writtenAxesProblem(
+  { type, coordinates }: { readonly type: string; readonly coordinates: unknown },
+  axes: PositionAxes | null | undefined,
+): string | null {
+  if (axes === undefined || axes === null) {
+    return hasMore(coordinates) ? describeCoordinateProblem(type, coordinates) : null;
   }
-  const values = valuesOfAxes(heldAxes(axes as PositionAxes | null | undefined));
-  const other = (value: unknown): number | undefined => {
-    if (!Array.isArray(value)) return undefined;
-    if (isLeaf(value)) {
-      // A position of too few values has always been written as it is
-      return value.length === values || (values === HEIGHT_AT && value.length < values)
-        ? undefined
-        : value.length;
-    }
-    for (const item of value) {
-      const found = other(item);
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  };
-  const found = other(coordinates);
-  if (found === undefined) return null;
-  return axes === undefined || axes === null
-    ? `positions of ${found} values and no axes (heights nobody knows the meaning of are given with axes: { z: '${UNKNOWN_AXIS}' })`
-    : `positions of ${found} values where its axes take ${values}`;
+  const problem = axesProblem(axes);
+  if (problem !== null) return problem;
+  if (Array.isArray(coordinates) && coordinates.length === 0) return null;
+  return describeCoordinateProblem(type, coordinates, heldAxes(axes));
 }
 
 // ============================================================================
@@ -177,23 +165,28 @@ function wholePositions(
 
 /**
  * The rings of the areas with the last position the one they start from, when it is at the same
- * longitude and latitude and has another height or measure: a ring is closed there once
+ * longitude and latitude and has another height or measure: a ring is closed there once. A last
+ * position with a value the axes do not take is left for the check that follows to refuse
  *
+ * @param axes - The axes of the positions
  * @returns The coordinates given when no ring has such an end
  */
-function withClosedRings(type: string, coordinates: unknown): unknown {
+function withClosedRings(
+  type: string,
+  coordinates: unknown,
+  axes: PositionAxes | undefined,
+): unknown {
   const closed = (ring: unknown): unknown => {
     if (!Array.isArray(ring) || ring.length < 2) return ring;
     const first: unknown = ring[0];
     const last: unknown = ring[ring.length - 1];
     if (!Array.isArray(first) || !Array.isArray(last)) return ring;
     if (first[0] !== last[0] || first[1] !== last[1] || first.length !== last.length) return ring;
-    const isThere = (value: unknown): number => (typeof value === 'number' ? value : Number.NaN);
-    if (
-      first.every((value, k) => k < HEIGHT_AT || isSameNumber(isThere(value), isThere(last[k])))
-    ) {
+    const heldAt = (value: unknown): number => (typeof value === 'number' ? value : Number.NaN);
+    if (first.every((value, k) => k < HEIGHT_AT || isSameNumber(heldAt(value), heldAt(last[k])))) {
       return ring;
     }
+    if (!last.every((value, k) => k < HEIGHT_AT || isTaken(value, axes, k))) return ring;
     return [...ring.slice(0, -1), [...first]];
   };
   const each = (list: unknown, make: (item: unknown) => unknown): unknown => {
@@ -224,7 +217,7 @@ function unnamedPositions(type: string, coordinates: unknown): ReadCoordinates {
     };
     return [position[0], position[1], valueAt(HEIGHT_AT), valueAt(MEASURE_AT)];
   });
-  const closed = withClosedRings(type, wide);
+  const closed = withClosedRings(type, wide, WIDE_AXES);
   return { coordinates: closed, axes: 'unnamed', leftOut: leftOut || closed !== wide };
 }
 
@@ -315,10 +308,11 @@ export function readNativeCoordinates(
   if (axes === undefined || axes === null) return unnamedPositions(type, coordinates);
   const problem = axesProblem(axes);
   if (problem !== null) return problem;
-  const closed = withClosedRings(type, coordinates);
+  const named = heldAxes(axes as PositionAxes);
+  const closed = withClosedRings(type, coordinates, named);
   return {
     coordinates: closed,
-    axes: heldAxes(axes as PositionAxes),
+    axes: named,
     leftOut: closed !== coordinates,
   };
 }

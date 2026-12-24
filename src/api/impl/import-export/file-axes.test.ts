@@ -152,11 +152,45 @@ describe('written to GeoJSON', () => {
     ['two values where the axes take three', FLAT, { z: 'h' }],
     ['a position of its own number of values', [LINE[0], FLAT[1]], { z: 'h' }],
     ['axes that name nothing', FLAT, {}],
+    [
+      'a height its axes do not name',
+      [
+        [1, 2, 5, 1],
+        [3, 4, NONE, 2],
+      ],
+      { m: 'km' },
+    ],
+    ['a height that is no number', [[1, 2, 'x'], LINE[1]], { z: 'h' }],
   ])('a feature of %s is refused', (_, coordinates, axes) => {
     const feature = { ...featureOf('LineString', coordinates), ...(axes && { axes }) };
     const refused = expect.objectContaining({ code: 'invalidInput' });
     expect(() => featureToGeoJSON(feature)).toThrow(refused);
     expect(() => featuresToGeoJSON([feature])).toThrow(refused);
+  });
+});
+
+describe('what a feature of axes takes and does not, written to GeoJSON', () => {
+  it('a ring that ends at another height is refused', () => {
+    const ring = [
+      [0, 0, 1],
+      [1, 0, 2],
+      [1, 1, 3],
+      [0, 0, 9],
+    ];
+    expect(() => featureToGeoJSON(featureOf('Polygon', [ring], { z: 'h' }))).toThrow(
+      /differ in their heights/,
+    );
+  });
+
+  it('the error names the axes to give for the number of values', () => {
+    expect(() => featureToGeoJSON(featureOf('Point', [1, 2, 3]))).toThrow("axes: { z: 'unknown' }");
+    expect(() => featureToGeoJSON(featureOf('Point', [1, 2, 3, 4]))).toThrow(
+      "axes: { z: 'unknown', m: 'unknown' }",
+    );
+  });
+
+  it('the Point of no position is written as no geometry, with axes too', () => {
+    expect(written(featureOf('Point', [], { z: 'h' })).geometry).toBeNull();
   });
 });
 
@@ -230,7 +264,7 @@ describe('a file whose geometry is not the one written with the whole positions'
     ['a position moved', [[139.5, 35.68, 41.2], FLAT[1]], [41.2, NONE]],
     ['the positions the other way', [FLAT[1], [139.76, 35.68, 41.2]], [NONE, 41.2]],
     [
-      'a position less',
+      'a position more',
       [
         [139.76, 35.68, 41.2],
         [139.77, 35.69],
