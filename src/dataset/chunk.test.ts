@@ -2,16 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Tests for the splitting into spatial chunks
- *
- * Retained-mode rendering stands on the structure "build per chunk and cull per chunk". These
- * tests look at the target number of chunks, the rule that preserves the draw order, and the
- * composition of the bboxes.
+ * Tests for the target number of rows of a chunk, the intersection of the bboxes and the decision
+ * to build a chunk again for the terrain (the cutting is tested in `table/partition.test.ts`)
  */
 
 import { describe, expect, it } from 'vitest';
-import type { Feature } from '../store/types.js';
-import { displayFeature } from '../test-utils.js';
 import type { RenderableTerrainTile } from '../view/terrain/detect.js';
 import { mercatorX, mercatorY, type TessellationStep } from '../view/terrain/tessellation.js';
 import { buildTessellationTiling, tilingSignature } from '../view/terrain/tiling.js';
@@ -21,108 +16,12 @@ import {
   chunkTargetSizeFor,
   LARGE_CHUNK_TARGET_SIZE,
   LARGE_DATASET_THRESHOLD,
-  partitionIntoChunks,
 } from './chunk.js';
 import { needsRetessellation } from './dataset.js';
 
 /** Tile (x, y) at zoom z. tileID is not used to compute the fingerprint */
 const tile = (z: number, x: number, y: number): RenderableTerrainTile =>
   ({ z, x, y, tileID: null }) as unknown as RenderableTerrainTile;
-
-/** Builds points laid out in a grid (the order of the array = the draw order) */
-function createPoints(count: number, step = 1): Feature[] {
-  const columns = Math.max(1, Math.ceil(Math.sqrt(count)));
-  const features: Feature[] = new Array(count);
-
-  for (let i = 0; i < count; i++) {
-    const col = i % columns;
-    const row = Math.floor(i / columns);
-    features[i] = displayFeature({
-      id: `f${i}`,
-      type: 'Point',
-      coordinates: [col * step, row * step],
-    });
-  }
-
-  return features;
-}
-
-describe('the number of chunks', () => {
-  it('everything up to the target count is gathered into one chunk', () => {
-    expect(partitionIntoChunks(createPoints(1))).toHaveLength(1);
-    expect(partitionIntoChunks(createPoints(CHUNK_TARGET_SIZE))).toHaveLength(1);
-  });
-
-  it('512 features are not split into chunks', () => {
-    const chunks = partitionIntoChunks(createPoints(CHUNK_TARGET_SIZE));
-
-    expect(chunks).toHaveLength(1);
-    expect(chunks[0].rows).toHaveLength(CHUNK_TARGET_SIZE);
-  });
-
-  it('513 features are split into chunks', () => {
-    const chunks = partitionIntoChunks(createPoints(CHUNK_TARGET_SIZE + 1));
-
-    expect(chunks.length).toBeGreaterThan(1);
-    const total = chunks.reduce((sum, chunk) => sum + chunk.rows.length, 0);
-    expect(total).toBe(CHUNK_TARGET_SIZE + 1);
-  });
-
-  it('no chunk exceeds the target count (because it is halved at the median)', () => {
-    const chunks = partitionIntoChunks(createPoints(5_000));
-
-    for (const chunk of chunks) {
-      expect(chunk.rows.length).toBeLessThanOrEqual(CHUNK_TARGET_SIZE);
-      expect(chunk.rows.length).toBeGreaterThan(0);
-    }
-  });
-
-  it('the counts stay even even with one extremely wide feature mixed in', () => {
-    // 2,000 features packed into a narrow range + 1 the size of the world
-    const features: Feature[] = [];
-    for (let i = 0; i < 2_000; i++) {
-      features.push(
-        displayFeature({
-          id: `p${i}`,
-          type: 'Point',
-          coordinates: [139.5 + (i % 50) * 0.001, 35.6 + Math.floor(i / 50) * 0.001],
-        }),
-      );
-    }
-    features.push(
-      displayFeature({
-        id: 'world',
-        type: 'LineString',
-        coordinates: [
-          [-179, -60],
-          [179, 70],
-        ],
-      }),
-    );
-
-    const chunks = partitionIntoChunks(features);
-
-    // Back when it was cut with a grid, the whole bbox spread to the size of the world and the
-    // whole packed part fell into a single cell
-    for (const chunk of chunks) {
-      expect(chunk.rows.length).toBeLessThanOrEqual(CHUNK_TARGET_SIZE);
-    }
-    expect(chunks.length).toBeGreaterThanOrEqual(4);
-  });
-
-  it('the target count of the splitting can be given', () => {
-    const chunks = partitionIntoChunks(createPoints(100), 10);
-
-    expect(chunks.length).toBeGreaterThan(1);
-    for (const chunk of chunks) {
-      expect(chunk.rows.length).toBeGreaterThan(0);
-    }
-  });
-
-  it('empty input builds no chunk', () => {
-    expect(partitionIntoChunks([])).toEqual([]);
-  });
-});
 
 describe('the target count for the total number of features', () => {
   it('the default target count is used up to the threshold', () => {
@@ -139,76 +38,6 @@ describe('the target count for the total number of features', () => {
     // With the default target it would be 260,000 / 192 = 1,354 chunks
     expect(Math.ceil(260_000 / CHUNK_TARGET_SIZE)).toBeGreaterThan(1_000);
     expect(Math.ceil(260_000 / chunkTargetSizeFor(260_000))).toBe(64);
-  });
-});
-
-describe('the draw order of the chunks', () => {
-  it('the order of the original array is kept inside a chunk', () => {
-    const features = createPoints(200, 1);
-    const chunks = partitionIntoChunks(features, 10);
-
-    for (const chunk of chunks) {
-      const indices = Array.from(chunk.rows);
-      expect(indices).toEqual([...indices].sort((a, b) => a - b));
-      expect(indices.map((i) => features[i].id)).toEqual(indices.map((i) => `f${i}`));
-    }
-  });
-
-  it('the chunks are ordered by "the original index of the first feature"', () => {
-    const chunks = partitionIntoChunks(createPoints(200, 1), 10);
-
-    const firsts = chunks.map((chunk) => chunk.firstIndex);
-    expect(firsts).toEqual([...firsts].sort((a, b) => a - b));
-    expect(firsts[0]).toBe(0);
-  });
-
-  it('concatenating every chunk makes each feature appear exactly once', () => {
-    const features = createPoints(300, 1);
-    const chunks = partitionIntoChunks(features, 10);
-
-    const ids = chunks.flatMap((chunk) => Array.from(chunk.rows, (row) => features[row].id));
-    expect(new Set(ids).size).toBe(features.length);
-    expect(ids).toHaveLength(features.length);
-  });
-});
-
-describe('the bbox of a chunk', () => {
-  it('it is the union of the bboxes of the features contained', () => {
-    const features = [
-      displayFeature({ id: 'a', type: 'Point', coordinates: [0, 0] }),
-      displayFeature({ id: 'b', type: 'Point', coordinates: [10, 5] }),
-    ];
-
-    const [chunk] = partitionIntoChunks(features);
-
-    expect(chunk.bounds).toEqual({ minX: 0, minY: 0, maxX: 10, maxY: 5 });
-  });
-
-  it('the splitting does not break even when everything is at the same coordinate', () => {
-    const features: Feature[] = [];
-    for (let i = 0; i < 600; i++) {
-      features.push(displayFeature({ id: `f${i}`, type: 'Point', coordinates: [1, 2] }));
-    }
-
-    const chunks = partitionIntoChunks(features);
-
-    expect(chunks).toHaveLength(1);
-    expect(chunks[0].rows).toHaveLength(600);
-    expect(chunks[0].bounds).toEqual({ minX: 1, minY: 2, maxX: 1, maxY: 2 });
-  });
-
-  it('the bboxes of the chunks may overlap (the assignment is decided by the center)', () => {
-    const chunks = partitionIntoChunks(createPoints(200, 1), 10);
-
-    // The union of the bboxes of every chunk equals the whole bbox
-    let minX = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    for (const chunk of chunks) {
-      minX = Math.min(minX, chunk.bounds.minX);
-      maxX = Math.max(maxX, chunk.bounds.maxX);
-    }
-    expect(minX).toBe(0);
-    expect(maxX).toBe(14);
   });
 });
 
@@ -322,40 +151,5 @@ describe('the re-bake decision of the terrain subdivision', () => {
       },
     };
     expect(needsRetessellation(built(before), moved)).toBe(false);
-  });
-});
-
-describe('the splitting by the amount of work', () => {
-  it('a feature with many vertices splits a chunk even below the target count', () => {
-    const features: Feature[] = [];
-    // 20 small points
-    for (let i = 0; i < 20; i++) {
-      features.push(
-        displayFeature({
-          id: `p${i}`,
-          type: 'Point',
-          coordinates: [139.5 + i * 0.01, 35.6],
-        }),
-      );
-    }
-    // 1 line with 50,000 vertices (it exceeds the target vertex count on its own)
-    const dense: [number, number][] = [];
-    for (let i = 0; i < 50_000; i++) dense.push([139.6 + i * 1e-6, 35.7]);
-    features.push(displayFeature({ id: 'big', type: 'LineString', coordinates: dense }));
-
-    const chunks = partitionIntoChunks(features);
-
-    // The count is 21, below the target (96), but it is cut by the vertex count
-    expect(chunks.length).toBeGreaterThan(1);
-    // The huge single feature becomes a chunk of its own (it cannot be split any further)
-    const bigRow = features.findIndex((f) => f.id === 'big');
-    const big = chunks.find((chunk) => chunk.rows.includes(bigRow));
-    expect(big?.rows).toHaveLength(1);
-  });
-
-  it('nothing is cut by the vertex count when only small features are there', () => {
-    const chunks = partitionIntoChunks(createPoints(50));
-
-    expect(chunks).toHaveLength(1);
   });
 });

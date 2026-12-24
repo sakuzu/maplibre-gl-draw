@@ -27,6 +27,7 @@ import type {
 import { geometryFromCoordinates } from '../../shared/utils/coordinates.js';
 import type { DocumentAccess as Store } from '../../store/document-access.js';
 import type { BoundingBox, Feature, Layer } from '../../store/types.js';
+import { datasetFrame } from '../../test-support/datasets.js';
 import { toRow } from '../../test-utils.js';
 import { createFeatureCompanionRegistry } from '../feature-companion.js';
 import { renderLayers } from './render.js';
@@ -147,6 +148,7 @@ function run(options: {
     order: 'aboveLayers',
     rows: [toRow({ id: 'data-1', type: 'Point', coordinates: [0, 0] })],
   });
+  manager?.beginFrame(datasetFrame(14));
 
   renderLayers(
     r,

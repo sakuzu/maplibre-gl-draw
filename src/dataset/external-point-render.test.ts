@@ -10,9 +10,9 @@
  * at all changes from before when no predicate is passed is pinned down as well.
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { describe, expect, it } from 'vitest';
 import type { BoundingBox, Feature } from '../store/types.js';
+import { drawDatasets } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import type {
   PointInstanceDataFull,
@@ -138,7 +138,7 @@ function createRetainedTarget(): {
 /** Draws once in immediate mode */
 function drawImmediate(manager: DatasetManager): Feature[][] {
   const { target, frames } = createBatchTarget();
-  manager.draw('belowLayers', target, {} as ProjectionData, 10);
+  drawDatasets(manager, 'belowLayers', target);
   return frames;
 }
 
@@ -148,7 +148,7 @@ function drawRetained(manager: DatasetManager): {
   points: PointInstanceDataFull[];
 } {
   const { target, frames, points } = createRetainedTarget();
-  manager.draw('belowLayers', target, {} as ProjectionData, 10);
+  drawDatasets(manager, 'belowLayers', target);
   return { frames, points };
 }
 

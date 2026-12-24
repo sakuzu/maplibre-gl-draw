@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { chunkTargetSizeFor, partitionIntoChunks } from '../dataset/chunk.js';
+import { FeatureArraySource } from '../dataset/source.js';
 import { displayFeature } from '../test-utils.js';
 import { searchPackedRTree } from './packed-rtree.js';
 import { prepareTable, transferList } from './prepare.js';
@@ -33,27 +33,16 @@ function points(count = 2_000): {
 }
 
 describe('prepareTable', () => {
-  it('splits the rows into the same chunks as the same features', () => {
+  it('cuts the rows into the same chunks as the same features', () => {
     const { input, coords } = points();
     const prepared = prepareTable(input);
-    const features = coords.map((coordinates, i) =>
-      displayFeature({ id: String(i), type: 'Point', coordinates }),
+    const { ranges } = new FeatureArraySource(
+      coords.map((coordinates, i) => displayFeature({ id: String(i), type: 'Point', coordinates })),
     );
-    const chunks = partitionIntoChunks(features, chunkTargetSizeFor(features.length));
-    expect(prepared.chunkOffsets.length - 1).toBe(chunks.length);
-    chunks.forEach((chunk, c) => {
-      const rows = prepared.chunkRows.subarray(
-        prepared.chunkOffsets[c],
-        prepared.chunkOffsets[c + 1],
-      );
-      expect(Array.from(rows)).toEqual(Array.from(chunk.rows));
-      expect(Array.from(prepared.chunkBounds.subarray(c * 4, c * 4 + 4))).toEqual([
-        chunk.bounds.minX,
-        chunk.bounds.minY,
-        chunk.bounds.maxX,
-        chunk.bounds.maxY,
-      ]);
-    });
+    expect(prepared.chunkOffsets).toEqual(ranges.offsets);
+    expect(prepared.chunkBounds).toEqual(ranges.bounds);
+    expect(Array.from(prepared.chunkOffsets.slice(0, 2))).toEqual([0, 96]);
+    expect(prepared.chunkOffsets.at(-1)).toBe(coords.length);
   });
 
   it('builds the spatial index of the hit testing', () => {

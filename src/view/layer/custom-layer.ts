@@ -340,9 +340,8 @@ interface EngineState {
    * The rendering pixel ratio baked into the retained batches (null when not built yet)
    *
    * Line widths and point sizes are converted to physical pixels and baked into the retained
-   * batches, so they have to be rebuilt when the ratio changes (the same story as
-   * `syncDevicePixelRatio` on the dataset side; this one is the retained batches
-   * of the Store rendering).
+   * batches, so they have to be rebuilt when the ratio changes (the datasets follow it by
+   * themselves; this one is the retained batches of the Store rendering).
    */
   builtPixelRatio: number | null;
   unsubscribeStore: (() => void) | null;
@@ -828,22 +827,19 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     // picture takes its whole picture again once there is room for it
     r.textureCache.sweep(Date.now());
 
-    // While the camera is moving, the re-baking of the retained batches is deferred (read by
-    // dataset/chunk-set.ts)
-    setTerrainCameraMoving(
-      terrainContext,
-      map?.isMoving?.() === true || map?.isZooming?.() === true,
-    );
+    // While the camera is moving, nothing of the datasets is built
+    const cameraBusy = map?.isMoving?.() === true || map?.isZooming?.() === true;
+    setTerrainCameraMoving(terrainContext, cameraBusy);
 
     // The zoom that the rendering reads is the style zoom (a value that absorbs the steps of the
     // elevation settlement; frame-state.ts). The position of the camera (the altitude in meters)
     // tells a settlement from a jump of the camera
     const rawZoom = map?.getZoom() ?? 14;
-    const cameraBusy = map?.isMoving?.() === true || map?.isZooming?.() === true;
     const zoom = styleZoom.update(rawZoom, cameraBusy, getCameraMercator(map, 1));
     // The datasets decide the rows they draw from the zoom of this frame, before anything of it
     // is drawn (the drape plan below and every layer of the frame read the same rows)
-    datasets?.beginFrame(zoom);
+    const settled = !cameraBusy;
+    datasets?.beginFrame({ gl, ledger: renderScope.gpu, rows: r.rowsRenderer, zoom, settled });
 
     // Detection of the terrain and establishing the frame state
     //
@@ -1109,6 +1105,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       // What the drawing of the rows queued is written before the main pass, then the extents of
       // the rows moved from it
       engine.tableRetained?.prerender();
+      engine.renderers.rowsRenderer.flushUploads();
       runExtents();
       engine.extentsPrepared = true;
     },

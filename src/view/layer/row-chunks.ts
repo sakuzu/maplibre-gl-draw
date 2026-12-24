@@ -648,9 +648,15 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    * Makes the chunks of a set give way to those of a new cut: they are drawn until the new ones are
    * built in view. While those of an older cut are still drawn, a set of one side goes on drawing
    * these (its newer ones may not be built, and would leave holes); a set of two sides draws the
-   * newer ones, as far as they are built
+   * newer ones, as far as they are built. A set of one side whose chunks in view were never all
+   * built has no whole picture to go on with: they go, so that the new ones are drawn as they are
+   * built, unless the camera moves (nothing is built until it is still)
    */
   private retire(set: S): void {
+    if (!this.env.bothSides && !set.shown && this.schedule.settled) {
+      for (const chunk of set.chunks ?? []) this.invalidateChunk(chunk, false);
+      return;
+    }
     const keepOlder = set.retiring !== null && !this.env.bothSides;
     for (const chunk of (keepOlder ? set.chunks : set.retiring) ?? []) {
       this.invalidateChunk(chunk, false);
@@ -783,10 +789,10 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     const triangulator = this.host.triangulatorOf?.(set, chunk);
     const checked = { gpu, group: set.group, rows, styles, triangulator };
     const result = this.cuts.check(checked, this.rows, this.schedule.budget);
-    // What the chunk holds changed (its rows written in place)
+    // What the chunk holds changed (its rows written in place, on the GPU before the next frame)
     if (result === 'changed') chunk.content++;
     if (result === 'unfit') this.invalidateChunk(chunk, true);
-    if (result === 'unfit' || result === 'later') this.left = true;
+    if (result !== 'same') this.left = true;
   }
 
   /**

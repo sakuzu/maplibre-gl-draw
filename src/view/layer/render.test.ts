@@ -28,6 +28,7 @@ import { geometryFromCoordinates } from '../../shared/utils/coordinates.js';
 import type { DocumentAccess as Store } from '../../store/document-access.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { Feature, Layer } from '../../store/types.js';
+import { datasetFrame } from '../../test-support/datasets.js';
 import { createCountedInstance, toRow } from '../../test-utils.js';
 import { createFeatureCompanionRegistry } from '../feature-companion.js';
 import { BatchManager } from '../renderers/batch-manager.js';
@@ -145,6 +146,7 @@ function runRenderLayers(
   customRenderers.set('Sticker', makeCustomRenderer());
   customRenderers.set('Point', makeCustomRenderer());
 
+  datasets?.beginFrame(datasetFrame(14));
   renderLayers(
     r,
     store,
@@ -455,6 +457,7 @@ describe('viewport of renderLayers', () => {
       getTentative: (): null => null,
     } as unknown as Store;
 
+    display.beginFrame(datasetFrame(14));
     renderLayers(
       r,
       store,

@@ -8,6 +8,7 @@
 import type { ProjectionData } from 'maplibre-gl';
 import { describe, expect, it } from 'vitest';
 import type { DatasetManager } from '../../dataset/manager.js';
+import type { DatasetPass } from '../../dataset/types.js';
 import type { FrameDrawContext } from '../../extension/index.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import { createFeatureCompanionRegistry } from '../feature-companion.js';
@@ -41,9 +42,9 @@ function drawnWith(pass?: ViewPassFields) {
     createFeatureCompanionRegistry(),
     [],
     {
-      // (the arguments after the zoom)
-      draw: (order: string, ...args: unknown[]) => datasets.push([order, ...args.slice(3)]),
-      drawOne: (id: string, ...args: unknown[]) => datasets.push([id, ...args.slice(3)]),
+      draw: (order: string, given: DatasetPass) =>
+        datasets.push([order, given.bounds, given.range]),
+      drawOne: (id: string, given: DatasetPass) => datasets.push([id, given.bounds, given.range]),
     } as unknown as DatasetManager,
     undefined,
     undefined,

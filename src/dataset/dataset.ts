@@ -9,13 +9,13 @@
  * of editing, undo or events.
  *
  * This class is the thin surface that ties the parts of a dataset together and holds its
- * public API, its events and its contents (a `DisplaySource`: the rows, their chunks and their
+ * public API, its events and its contents (a `DisplaySource`: the rows, their ranges and their
  * spatial index; and the selection). The contents are read only through that contract, whatever
  * form they were given in (an array of GeoJSON features, or a table). The work is done by the
  * parts:
  *
  * - `source.ts` (`FeatureArraySource`) and `table-source.ts` (`TableSource`): the contents
- * - `chunk-set.ts`: the retained chunks (building, drawing and invalidation)
+ * - `rows-drawing.ts` (`DatasetRowsDrawing`): the drawing of the rows, in their order
  * - `provider.ts` (`DisplayProviderLoader`): the loading and the updates through a provider
  * - `thinning.ts` (`CollisionThinningState`): the collision thinning
  * - `selection.ts`: the selection highlight and the hit testing
@@ -27,17 +27,15 @@
  * in retained mode as well.
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
 import type { BoundingBox, Coordinate, Feature, StyleRule } from '../shared/types/model.js';
 import type { PreparedTable, Table } from '../table/types.js';
 import { type RetainedDrawFactors, sanitizeDrawFactors } from '../view/renderers/draw-factors.js';
 import type { PointStyle } from '../view/renderers/point/point-shape.js';
+import type { ChunkBuildBudget } from '../view/retained/chunk-scheduler.js';
 import { TerrainContext } from '../view/terrain/context.js';
-import type { ViewRange } from '../view/viewport.js';
-import { DisplayChunkSet } from './chunk-set.js';
 import { DisplayProviderLoader } from './provider.js';
-import type { CollectOptions } from './retained.js';
+import { DatasetRowsDrawing } from './rows-drawing.js';
 import {
   type DisplayRowHit,
   drawSelectionHighlight,
@@ -50,7 +48,6 @@ import { TableSource } from './table-source.js';
 import type {
   DatasetCollisionThinning,
   DatasetThinningStats,
-  DrawnRowMask,
   ResolvedCollisionThinning,
 } from './thinning.js';
 import { CollisionThinningState, pointMarkerRadiusPx } from './thinning.js';
@@ -59,11 +56,12 @@ import type {
   DatasetBaseStyle,
   DatasetDeps,
   DatasetEventMap,
+  DatasetFrame,
   DatasetOptions,
   DatasetOrder,
+  DatasetPass,
   DatasetRow,
   DatasetZoomScale,
-  DisplayBatchTarget,
   DisplayHitTestFn,
 } from './types.js';
 import { normalizeDisplayFeature } from './types.js';
@@ -87,7 +85,7 @@ export class DatasetImpl implements Dataset {
   /** Whether it is shown. While it is false, neither rendering nor hit testing happens */
   private isVisible = true;
 
-  /** The contents (the rows, their chunks and their spatial index) */
+  /** The contents (the rows, their ranges and their spatial index) */
   private source: DisplaySource = new FeatureArraySource([]);
   private readonly styler: DisplayFeatureStyler;
   /** Zoom-dependent drawing factors (no factors when not set) */
@@ -97,9 +95,9 @@ export class DatasetImpl implements Dataset {
    * Whether the polygons and lines are handed to the analytic drape (decided per frame by the
    * rendering side)
    *
-   * While they are handed over, the solid polygons and lines are not pushed onto the retained
-   * batches. This is so that the same thing is not drawn twice and so that the whole cost of the
-   * subdivision that matches the terrain mesh is skipped.
+   * While they are handed over, the polygons and the lines are not packed into the chunks. This is
+   * so that the same thing is not drawn twice and so that the whole cost of the subdivision that
+   * matches the terrain mesh is skipped.
    */
   private drapedFills = false;
   /** The terrain used when the draw target provides none (inactive: draws flat) */
@@ -122,8 +120,6 @@ export class DatasetImpl implements Dataset {
   private frameZoom: number | null = null;
   /** Whether this dataset was drawn in the most recent frame */
   private drawnInFrame = false;
-  /** Whether a pass of the most recent frame (one for each copy of the world) left a chunk unbuilt */
-  private leftInFrame = false;
   /**
    * Revision number of the style
    *
@@ -132,8 +128,10 @@ export class DatasetImpl implements Dataset {
    */
   private styleRevision = 0;
 
-  /** The retained chunks */
-  private readonly chunks: DisplayChunkSet;
+  /** Advances on every replacement of the contents (the thinning keeps what it picked by it) */
+  private contentsGeneration = 0;
+  /** The drawing of the rows */
+  private readonly drawing: DatasetRowsDrawing;
   /** The collision thinning */
   private readonly thinning: CollisionThinningState;
   /** The loading through the provider (null without a provider) */
@@ -182,26 +180,25 @@ export class DatasetImpl implements Dataset {
     this.externalPointRender = options.externalPointRender ?? null;
     this.deps = deps;
 
-    this.chunks = new DisplayChunkSet({
-      collector: (rows, collect, drawn) =>
-        this.source.collector(rows, this.collectContext(collect, drawn)),
+    this.drawing = new DatasetRowsDrawing({
+      datasetId: this.id,
+      styler: this.styler,
       drawnRows: () => this.thinning.mask,
-      // Not passed when it is not injected (the path without a predicate is as before)
+      // Not passed when it is not injected (no feature is made to ask)
       externalPointFilter: () =>
         this.externalPointRender ? this.isExternallyRenderedPoint : undefined,
       drapedFills: () => this.drapedFills,
       requestRepaint: () => this.deps.requestRepaint(),
-      onInvalidateAll: () => {
+      onPixelRatioChange: () => {
         this.contentRevision++;
       },
       pixelRatio: deps.pixelRatio,
       triangulationScheduler: deps.triangulationScheduler,
-      buildBudgetMs: deps.timeSlicing === false ? Number.POSITIVE_INFINITY : undefined,
     });
     this.thinning = new CollisionThinningState(
       {
         rows: () => this.source,
-        featuresGeneration: () => this.chunks.generation,
+        featuresGeneration: () => this.contentsGeneration,
         styleRevision: () => this.styleRevision,
         footprintPx: (band, marginPx) => {
           const defaults = this.pointDefaults();
@@ -265,7 +262,7 @@ export class DatasetImpl implements Dataset {
     if (this.isVisible === visible) return;
     this.isVisible = visible;
     this.contentRevision++;
-    // The retained batches are not discarded, so showing it again draws at once without a rebuild
+    // The chunks are not discarded, so showing it again draws at once without a rebuild
     this.emit('change', { reason: 'visibility' });
     this.deps.requestRepaint();
   }
@@ -282,31 +279,27 @@ export class DatasetImpl implements Dataset {
 
   setStyleRule(rule: StyleRule | undefined): void {
     this.styler.setRule(rule);
-    // The colors change, so the retained batches of every chunk are rebuilt
-    this.restyle();
+    this.restyle(true);
   }
 
   setBaseStyle(style: DatasetBaseStyle | undefined): void {
     this.styler.setBase(style);
-    // The appearance changes, so the retained batches of every chunk are rebuilt
-    this.restyle();
+    this.restyle(true);
   }
 
   setExternalPointRender(predicate: ((feature: Feature) => boolean) | undefined): void {
     this.externalPointRender = predicate ?? null;
-    // "Which points are not drawn" is baked into the retained batches, so as much is discarded as
-    // in setStyleRule / setBaseStyle. Without discarding it, the picture of the external renderer
-    // would be laid over the old circles that remain (or the points would stay gone even after
-    // the predicate is removed)
+    // The chunks go at once, and are not drawn until the new ones are built: the pictures of the
+    // external renderer would be laid over the points they hold
     this.styler.clear();
-    this.restyle();
+    this.restyle(false);
   }
 
   setZoomScale(zoomScale: DatasetZoomScale | null): void {
-    // The factors are only multiplied in at draw time, so the retained batches are untouched
+    // The factors are only multiplied in at draw time, so the chunks are untouched
     this.zoomScale = zoomScale;
     // The footprint of the thinning does change with the factors, so the winners are picked
-    // again (the next draw rebuilds the points when they changed)
+    // again
     this.styleRevision++;
     this.syncThinning('change');
     this.schedulePrefetch();
@@ -347,7 +340,6 @@ export class DatasetImpl implements Dataset {
   setCollisionThinning(options: DatasetCollisionThinning | null): void {
     const result = this.thinning.setOptions(options, this.thinningZoom());
     if (!result) return;
-    // The next draw rebuilds the points only when the drawn rows changed
     if (result.drawnChanged) this.drawnRowsChanged('change');
     this.schedulePrefetch();
   }
@@ -413,7 +405,7 @@ export class DatasetImpl implements Dataset {
   /**
    * Rewrites the side (the path of the reordering)
    *
-   * Only where it is drawn changes, so neither the retained batches, nor the visibility, nor the
+   * Only where it is drawn changes, so neither the chunks, nor the visibility, nor the
    * state of the provider is touched. The repaint is requested by the manager.
    */
   setOrder(order: DatasetOrder): void {
@@ -480,8 +472,8 @@ export class DatasetImpl implements Dataset {
    * Reports whether the polygons and lines are handed to the analytic drape (decided per frame by
    * the rendering side)
    *
-   * A chunk whose way of handing over changed is re-baked the next time things settle. The
-   * previous version keeps being drawn until then, so the picture never disappears at the switch.
+   * When it changes, the chunks before are drawn until the new ones are built, so the picture
+   * never disappears at the switch.
    */
   setDrapedFills(draped: boolean): void {
     this.drapedFills = draped;
@@ -490,7 +482,7 @@ export class DatasetImpl implements Dataset {
   /**
    * Zoom-dependent drawing factors (passed to the uniforms of the analytic drape)
    *
-   * They are the same values that the retained batch path passes to `drawChunkBatches`.
+   * They are the same values the chunks are drawn with.
    */
   drapeFactors(zoom: number): { scale: number; opacity: number } {
     return sanitizeDrawFactors(this.zoomScale?.(zoom));
@@ -541,12 +533,9 @@ export class DatasetImpl implements Dataset {
     return [point[0], point[1]];
   }
 
-  /**
-   * Whether the most recent draw left a chunk unbuilt, on the copy of the world it drew
-   * (`hasPendingWork` tells it of the whole frame)
-   */
+  /** Whether the most recent frame left a chunk unbuilt, or the contents were replaced since */
   get hasPendingBuild(): boolean {
-    return this.chunks.hasPendingBuild;
+    return this.drawing.hasPendingBuild;
   }
 
   /**
@@ -558,8 +547,7 @@ export class DatasetImpl implements Dataset {
   get hasPendingWork(): boolean {
     if (!this.isVisible) return false;
     if (this.loader?.busy === true) return true;
-    // The chunks are read too: contents replaced since the frame are not built
-    return this.drawnInFrame && (this.leftInFrame || this.chunks.hasPendingBuild);
+    return this.drawnInFrame && this.drawing.hasPendingBuild;
   }
 
   /**
@@ -569,44 +557,35 @@ export class DatasetImpl implements Dataset {
    * any layer draws: every layer of the frame that reads the drawn rows then reads the rows this
    * frame draws. A hidden dataset only records the zoom (its rows follow once it is drawn).
    *
-   * @param zoom The zoom the frame draws with
+   * @param budget The budget of the builds of the frame, shared by the datasets
    */
-  beginFrame(zoom: number): void {
-    this.frameZoom = zoom;
+  beginFrame(frame: DatasetFrame, budget: ChunkBuildBudget): void {
+    this.frameZoom = frame.zoom;
     this.drawnInFrame = false;
-    this.leftInFrame = false;
     if (this.isVisible && !this.removed) this.syncThinning('frame');
+    this.drawing.beginFrame(frame, budget);
   }
 
   /**
-   * Draws the chunks that intersect the viewport
+   * Draws the rows in view on one copy of the world, in their order
    *
-   * In retained mode it only draws the retained batches of the chunks that intersect (building
-   * them the first time when necessary; `DisplayChunkSet.draw`). In an environment where the
-   * retained-mode renderers are not available, features are narrowed one at a time with the
-   * spatial index and fed to the batches, as before.
+   * They are drawn from the chunks on the GPU, built when they are first in view
+   * (`DatasetRowsDrawing.draw`). In an environment where the retained-mode renderers are not
+   * available, the features are narrowed one at a time with the spatial index and fed to the
+   * batches.
    *
-   * Nothing happens while it is hidden. The retained batches are kept, so showing it again takes
-   * effect without a build in between.
+   * Nothing happens while it is hidden. The chunks are kept, so showing it again takes effect
+   * without a build in between.
    *
-   * The zoom-dependent factors are evaluated once per frame and the same values are passed to
-   * every batch of that frame. At a zoom where the opacity becomes 0, the drawing itself is
-   * skipped.
-   *
-   * @param range What the frame shows, the same for every copy of the world drawn
+   * The zoom-dependent factors are those of the zoom of the frame, for everything drawn in it. At a
+   * zoom where the opacity becomes 0, the drawing itself is skipped.
    */
-  draw(
-    target: DisplayBatchTarget,
-    projectionData: ProjectionData,
-    zoom: number,
-    bounds: BoundingBox,
-    range?: ViewRange,
-  ): void {
-    if (!this.isVisible) return;
+  draw(pass: DatasetPass, bounds: BoundingBox): void {
+    const zoom = this.frameZoom;
+    // One added since the frame began is drawn from the next frame
+    if (!this.isVisible || zoom === null) return;
 
-    // The rows follow the band of the zoom drawn (the manager normally did it at the start of
-    // the frame, with the same zoom, and this finds nothing to do)
-    this.frameZoom = zoom;
+    // The rows follow a change made since the start of the frame (it normally finds nothing to do)
     this.syncThinning('frame');
 
     const factors = sanitizeDrawFactors(this.zoomScale?.(zoom));
@@ -614,24 +593,10 @@ export class DatasetImpl implements Dataset {
     if (factors.opacity <= 0) return;
     this.drawnInFrame = true;
 
-    // The terrain state of the draw instance this dataset is drawn into
-    const terrain = target.getTerrain?.() ?? this.flatTerrain;
+    const { target, projectionData } = pass;
     const renderers = target.getRetainedRenderers?.();
-    if (renderers) {
-      this.chunks.draw({
-        target,
-        renderers,
-        terrain,
-        projectionData,
-        zoom,
-        bounds,
-        range,
-        factors,
-      });
-      if (this.chunks.hasPendingBuild) this.leftInFrame = true;
-    } else {
-      this.drawImmediate(target, projectionData, zoom, bounds, factors);
-    }
+    if (renderers) this.drawing.draw({ ...pass, bounds }, factors);
+    else this.drawImmediate(pass, zoom, bounds, factors);
 
     drawSelectionHighlight({
       target,
@@ -640,8 +605,9 @@ export class DatasetImpl implements Dataset {
       factors,
       bounds,
       selected: this.selected,
-      styles: this.chunks.retainedRenderers?.styles,
-      terrain,
+      styles: renderers?.styles,
+      // The terrain state of the draw instance this dataset is drawn into
+      terrain: target.getTerrain?.() ?? this.flatTerrain,
       datasetId: this.id,
       drapedFills: this.drapedFills,
       prepare: (feature) => this.styler.prepareIfStyled(feature),
@@ -714,7 +680,7 @@ export class DatasetImpl implements Dataset {
     this.cancelPrefetch = null;
     this.removed = true;
     this.loader?.dispose();
-    this.chunks.dispose();
+    this.drawing.dispose();
     this.source = new FeatureArraySource([]);
     this.selected = [];
     this.thinning.clear();
@@ -723,13 +689,14 @@ export class DatasetImpl implements Dataset {
   }
 
   /**
-   * Releases only the GPU resources of retained mode
+   * Releases only what is on the GPU
    *
    * It is called when the rendering layer is disposed (onRemove). The dataset itself stays
    * alive and the chunks are built again on the next draw once the layer is recreated.
    */
   disposeRetained(): void {
-    this.chunks.releaseRetained();
+    this.contentRevision++;
+    this.drawing.releaseRetained();
   }
 
   // === Internals ===
@@ -749,8 +716,7 @@ export class DatasetImpl implements Dataset {
    * factors of the frame are passed, the same as to the retained batches.
    */
   private drawImmediate(
-    target: DisplayBatchTarget,
-    projectionData: ProjectionData,
+    { target, projectionData }: DatasetPass,
     zoom: number,
     bounds: BoundingBox,
     factors: RetainedDrawFactors,
@@ -772,10 +738,8 @@ export class DatasetImpl implements Dataset {
   }
 
   /**
-   * Applies new contents (the chunks, the index and the caches come with them)
-   *
-   * The only triggers for rebuilding the retained batches are this path (setRows,
-   * setTable and applying a provider result) and setStyleRule / setBaseStyle.
+   * Applies new contents (the ranges, the index and the caches come with them): `setRows`,
+   * `setTable` and the result of a provider
    */
   private applySource(source: DisplaySource): void {
     this.source = source;
@@ -788,7 +752,9 @@ export class DatasetImpl implements Dataset {
       this.selected = source.rowsOfIds(selectedIds).map((row) => source.featureAt(row));
     }
 
-    this.chunks.replace(source.chunks);
+    this.contentsGeneration++;
+    this.contentRevision++;
+    this.drawing.replace(source, source.ranges);
 
     // The winners are picked again together with the replacement (it is done before emit so that
     // a host receiving change does not read the old set). The rows themselves are new
@@ -812,27 +778,17 @@ export class DatasetImpl implements Dataset {
   }
 
   /**
-   * What the source needs to collect the rows of a chunk
+   * The appearance changed: pick the winners again, build every chunk again and tell the listeners
    *
-   * @param drawn The rows to collect (a build reads the mask of the moment it starts, never a
-   *   later one, so the chunk knows exactly which rows its points were built with)
+   * @param keepDrawing Whether the chunks before are drawn until the new ones are built
    */
-  private collectContext(options: CollectOptions, drawn: DrawnRowMask) {
-    return {
-      ...options,
-      styler: this.styler,
-      isDrawn: drawn === null ? () => true : (row: number) => drawn[row] === 1,
-      styleKey: this.styleRevision,
-    };
-  }
-
-  /** The appearance changed: pick the winners again, rebuild every chunk and tell the listeners */
-  private restyle(): void {
+  private restyle(keepDrawing: boolean): void {
     this.styleRevision++;
     // The chunks are rebuilt anyway; the change of the drawn rows is part of this change
     if (this.syncDrawnRows()) this.drawnRowsRevision++;
     this.schedulePrefetch();
-    this.chunks.invalidateAll();
+    this.contentRevision++;
+    this.drawing.restyle(keepDrawing);
     this.emit('change', { reason: 'style' });
     this.deps.requestRepaint();
   }
@@ -873,8 +829,8 @@ export class DatasetImpl implements Dataset {
   /**
    * The drawn rows changed through the thinning (the only place that handles it)
    *
-   * Nothing is discarded: the draw rebuilds the point part of each chunk it draws before it
-   * draws it (`DisplayChunkSet.draw`). The drawn rows, the hit testing and the queries switch
+   * No chunk is built again: the rows left out are marked on the GPU before the frame draws
+   * (`DatasetRowsDrawing.beginFrame`). The drawn rows, the hit testing and the queries switch
    * together, and the `change` event (`thinning`) is sent:
    *
    * - `frame`: the frame that picked them draws them; the event is sent after that frame, so a

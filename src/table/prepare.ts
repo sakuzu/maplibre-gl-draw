@@ -5,7 +5,7 @@
  * The preparation of a table, callable in a Worker
  *
  * It computes what a dataset needs before it can draw and hit test a table: the bbox of every
- * row, the spatial chunks and the spatial index. Done in a Worker together with the reading of a
+ * row, the chunks of the rows and the spatial index. Done in a Worker together with the reading of a
  * file, the main thread receives the table and this result without a copy and computes none of
  * it again.
  *
@@ -52,7 +52,7 @@ export function prepareTable(table: Table): PreparedTable {
     length: reader.length,
     bounds: extentOf(rowBounds),
     rowBounds,
-    chunkRows: chunks.rows,
+    chunkRows: Int32Array.from({ length: reader.length }, (_, row) => row),
     chunkOffsets: chunks.offsets,
     chunkBounds: chunks.bounds,
     indexNodeSize: index.nodeSize,

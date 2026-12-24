@@ -295,6 +295,7 @@ export function renderSegment(deps: FrameRenderDeps, f: FrameState, index: numbe
       copy.view,
       f.useRows ? (deps.tableRetained ?? undefined) : undefined,
       f.range && { range: f.range, shift: copy.lngShift, baseCamera },
+      f.tableSurface,
     );
   }
   applyCopy(deps, f.baseCopy);

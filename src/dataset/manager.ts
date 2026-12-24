@@ -10,15 +10,21 @@
  * run from a test without a map).
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import type { FeatureStyleConfig } from '../shared/config/feature-style.js';
 import type { BoundingBox, Coordinate, Feature } from '../shared/types/model.js';
 import type { PixelRatioInput } from '../shared/utils/pixel-ratio.js';
-import type { ViewRange } from '../view/viewport.js';
-import type { DisplayBatchTarget, DisplayHitTestFn } from './dataset.js';
+import { createChunkBuildBudget } from '../view/retained/chunk-scheduler.js';
+import type { DisplayHitTestFn } from './dataset.js';
 import { DatasetImpl } from './dataset.js';
 import type { TriangulationScheduler } from './triangulation.js';
-import type { Dataset, DatasetOptions, DatasetOrder, DatasetPlacement } from './types.js';
+import type {
+  Dataset,
+  DatasetFrame,
+  DatasetOptions,
+  DatasetOrder,
+  DatasetPass,
+  DatasetPlacement,
+} from './types.js';
 
 /**
  * Default debounce time of the provider (ms)
@@ -26,6 +32,15 @@ import type { Dataset, DatasetOptions, DatasetOrder, DatasetPlacement } from './
  * @internal
  */
 export const DEFAULT_PROVIDER_DEBOUNCE_MS = 200;
+
+/**
+ * The time the chunks of all the datasets may take to build in one frame (ms)
+ *
+ * What a chunk costs changes by orders of magnitude with what it holds and with the surface it is
+ * cut for, so the work is divided by the time it took, not by the number of rows. What does not fit
+ * is left to the next frames, and at least one step is done in each.
+ */
+const DATASET_BUILD_BUDGET_MS = 12;
 
 /**
  * Dependencies of the manager
@@ -171,7 +186,6 @@ export class DatasetManager {
       pixelRatio: this.deps.pixelRatio,
       triangulationScheduler: this.deps.triangulationScheduler,
       pointStyle: this.deps.featureStyle?.point.point,
-      timeSlicing: this.deps.timeSlicing,
       getZoom: () => this.deps.getZoom(),
       getViewportState: () => ({
         bounds: this.deps.getViewportBounds(),
@@ -247,7 +261,7 @@ export class DatasetManager {
    *
    * The side (in front of or behind the Store, or taking part in the stacking order) and the
    * position within that side can be changed. Only the order is moved; the visibility, the
-   * retained batches held and the state of the provider are not touched at all (no GPU resource
+   * chunks held and the state of the provider are not touched at all (no GPU resource
    * is rebuilt).
    *
    * When it is moved to 'layerOrder', the stacking order is decided by the stacking order of
@@ -308,8 +322,8 @@ export class DatasetManager {
   /**
    * Reports the datasets that hand their polygons and lines to the analytic drape
    *
-   * A dataset that handed them over does not push solid polygons and lines onto its retained
-   * batch (so that the same thing is not drawn twice). Passing null makes every dataset draw
+   * A dataset that handed them over does not pack its polygons and lines into its chunks (so
+   * that the same thing is not drawn twice). Passing null makes every dataset draw
    * them itself as before.
    */
   setDrapedDatasets(ids: ReadonlySet<string> | null): void {
@@ -336,12 +350,14 @@ export class DatasetManager {
    * Starts a frame, before anything of it is drawn
    *
    * Each dataset decides the zoom band of its collision thinning from the zoom the frame draws
-   * with, so every layer of the frame reads the rows the frame draws.
-   *
-   * @param zoom The zoom the frame draws with
+   * with, so every layer of the frame reads the rows the frame draws. The builds of the frame
+   * share one budget, taken by the datasets in the order they are drawn in.
    */
-  beginFrame(zoom: number): void {
-    for (const dataset of this.ordered) dataset.beginFrame(zoom);
+  beginFrame(frame: DatasetFrame): void {
+    const budget = createChunkBuildBudget(
+      this.deps.timeSlicing === false ? Number.POSITIVE_INFINITY : DATASET_BUILD_BUDGET_MS,
+    );
+    for (const dataset of this.ordered) dataset.beginFrame(frame, budget);
   }
 
   /**
@@ -363,24 +379,16 @@ export class DatasetManager {
    * The 'layerOrder' side is not drawn on this path (it is drawn from `drawOne` at its position
    * within the stacking order).
    *
-   * @param bounds The bbox of the expanded viewport that the rendering loop computed once.
-   *   When omitted it is looked up from deps at the point it becomes necessary
-   * @param range What the frame shows, the same for every copy of the world drawn
+   * @param pass What they are drawn with on one copy of the world. Without the bounds of the view,
+   *   they are looked up from deps at the point they become necessary
    */
-  draw(
-    order: DatasetOrder,
-    target: DisplayBatchTarget,
-    projectionData: ProjectionData,
-    zoom: number,
-    bounds?: BoundingBox,
-    range?: ViewRange,
-  ): void {
+  draw(order: DatasetOrder, pass: DatasetPass): void {
     if (this.ordered.length === 0) return;
 
-    let resolved: BoundingBox | undefined = bounds;
+    let resolved = pass.bounds;
     for (let i = this.sideStart(order); i < this.sideEnd(order); i++) {
       if (resolved === undefined) resolved = this.deps.getViewportBounds();
-      this.ordered[i].draw(target, projectionData, zoom, resolved, range);
+      this.ordered[i].draw(pass, resolved);
     }
   }
 
@@ -392,18 +400,11 @@ export class DatasetManager {
    *
    * @returns true when it was a drawing target
    */
-  drawOne(
-    id: string,
-    target: DisplayBatchTarget,
-    projectionData: ProjectionData,
-    zoom: number,
-    bounds?: BoundingBox,
-    range?: ViewRange,
-  ): boolean {
+  drawOne(id: string, pass: DatasetPass): boolean {
     const dataset = this.datasets.get(id);
     if (dataset?.order !== 'layerOrder') return false;
 
-    dataset.draw(target, projectionData, zoom, bounds ?? this.deps.getViewportBounds(), range);
+    dataset.draw(pass, pass.bounds ?? this.deps.getViewportBounds());
     return true;
   }
 
@@ -494,7 +495,7 @@ export class DatasetManager {
   }
 
   /**
-   * Releases the retained-mode GPU resources of every dataset
+   * Releases what every dataset holds on the GPU
    *
    * It is called when the rendering layer is disposed (the onRemove of CustomLayer). The
    * datasets themselves remain, so they are built again on the next draw once the layer is

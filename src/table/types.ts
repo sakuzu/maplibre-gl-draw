@@ -256,13 +256,13 @@ export interface PreparedTable {
    */
   readonly chunkRows: Int32Array;
   /**
-   * Where each chunk starts in `chunkRows` (the chunk count + 1 entries)
+   * The first row of each chunk, then the number of rows (the chunk count + 1 entries)
    *
    * @internal
    */
   readonly chunkOffsets: Int32Array;
   /**
-   * The bbox of each chunk, `[minX, minY, maxX, maxY]`
+   * The bbox of each chunk, `[minX, minY, maxX, maxY]` (NaN for one whose rows have no geometry)
    *
    * @internal
    */

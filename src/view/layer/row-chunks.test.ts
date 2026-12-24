@@ -388,6 +388,32 @@ describe('a set that goes from one drawing to another', () => {
     expect(live.size).toBe(2);
   });
 
+  it('of one side not built in view yet draws the new chunks as they are built', () => {
+    const { frame, set, live } = scene([point(1), point(2, 'immediate'), point(3)]);
+    frame({ ms: 0 });
+    const before = [...live];
+    expect(before).toHaveLength(1);
+    set.cut = { ...set.cut, generation: 1 };
+    for (let i = 0; i < 2; i++) frame({ ms: 0 });
+    expect(before[0].disposed).toBe(true);
+    expect(set.retiring).toBeNull();
+    // One of the two new chunks is built, and drawn
+    expect(live.size).toBe(1);
+    expect(frame({ settled: false })).toEqual(['rows 0-1', 'one 1']);
+    expect(frame()).toEqual(['rows 0-1', 'one 1', 'rows 2-3']);
+  });
+
+  it('of one side not built in view yet keeps what is built while the camera moves', () => {
+    const { frame, set, live } = scene([point(1), point(2, 'immediate'), point(3)]);
+    frame({ ms: 0 });
+    const before = [...live];
+    set.cut = { ...set.cut, generation: 1 };
+    expect(frame({ settled: false })).toEqual(['rows 0-1', 'one 1']);
+    expect([...live]).toEqual(before);
+    expect(frame()).toEqual(['rows 0-1', 'one 1', 'rows 2-3']);
+    expect(before[0].disposed).toBe(true);
+  });
+
   it('of two sides keeps the chunks of each, and builds none again', () => {
     const { frame, set, chunks, live, stats } = scene(rows, null, {
       bothSides: true,

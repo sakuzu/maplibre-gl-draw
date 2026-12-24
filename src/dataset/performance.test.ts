@@ -14,10 +14,10 @@
  * chunk is then built in the first frame, whatever the speed of the machine.
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
 import type { BoundingBox, StyleRule } from '../store/types.js';
+import { drawDatasets } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import { FeatureDrawer } from '../view/renderers/drawer.js';
 import type { ImageRenderer } from '../view/renderers/image.js';
@@ -214,7 +214,7 @@ describe('the cost of a dataset', () => {
     manager.add({ id: 'bulk', rows: createGrid(), styleRule: rule });
 
     // The first frame (the retained batches of the visible chunks are built)
-    manager.draw('belowLayers', probe.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', probe.target);
     const builds = probe.builds();
     const builtFeatures = probe.builtFeatures();
     const drawnBatches = probe.drawnBatches();
@@ -233,7 +233,7 @@ describe('the cost of a dataset', () => {
     // The frames after it build nothing and draw the same batches (no per-feature work)
     for (let i = 0; i < 3; i++) {
       probe.reset();
-      manager.draw('belowLayers', probe.target, {} as ProjectionData, 10);
+      drawDatasets(manager, 'belowLayers', probe.target);
       expect(probe.builds()).toBe(builds);
       expect(probe.builtFeatures()).toBe(builtFeatures);
       expect(probe.drawnBatches()).toBe(drawnBatches);
@@ -253,7 +253,7 @@ describe('the cost of a dataset', () => {
     manager.add({ id: 'bulk', rows: createGrid(), styleRule: rule });
 
     const probe = createRetainedTarget();
-    manager.draw('belowLayers', probe.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', probe.target);
 
     expect(probe.builds()).toBe(0);
     expect(probe.builtFeatures()).toBe(0);

@@ -20,7 +20,7 @@
 import type { BoundingBox, Feature } from '../shared/types/model.js';
 import { coordinatesOf } from '../shared/utils/coordinates.js';
 import { getBoundingBox } from '../shared/utils/feature-bbox.js';
-import { CHUNK_TARGET_SIZE, type PartitionedRows, partitionRows } from '../table/partition.js';
+import { CHUNK_TARGET_SIZE, partitionRows } from '../table/partition.js';
 
 export {
   CHUNK_TARGET_SIZE,
@@ -83,6 +83,9 @@ export function countVertices(feature: Feature): number {
   }
 }
 
+/** The box of a row without a geometry */
+const NO_BOX: readonly number[] = [Number.NaN, Number.NaN, Number.NaN, Number.NaN];
+
 /**
  * Computes the bboxes of the features all at once, `[minX, minY, maxX, maxY]` per feature
  *
@@ -93,11 +96,11 @@ export function countVertices(feature: Feature): number {
 export function computeFeatureBounds(features: readonly Feature[]): Float64Array {
   const bounds = new Float64Array(features.length * 4);
   for (let i = 0; i < features.length; i++) {
-    const bbox = getBoundingBox(features[i]);
-    bounds[i * 4] = bbox.minX;
-    bounds[i * 4 + 1] = bbox.minY;
-    bounds[i * 4 + 2] = bbox.maxX;
-    bounds[i * 4 + 3] = bbox.maxY;
+    const { minX, minY, maxX, maxY } = getBoundingBox(features[i]);
+    // A box with a value that is no number is that of no geometry: the box of the chunk of the row
+    // must not take it over
+    const whole = !Number.isNaN(minX + minY + maxX + maxY);
+    bounds.set(whole ? [minX, minY, maxX, maxY] : NO_BOX, i * 4);
   }
   return bounds;
 }
@@ -107,7 +110,11 @@ export function computeFeatureBounds(features: readonly Feature[]): Float64Array
  *
  * @internal
  */
-export function toDisplayChunks(partitioned: PartitionedRows): DisplayChunk[] {
+export function toDisplayChunks(partitioned: {
+  rows: Int32Array;
+  offsets: Int32Array;
+  bounds: Float64Array;
+}): DisplayChunk[] {
   const { rows, offsets, bounds } = partitioned;
   const chunks: DisplayChunk[] = new Array(offsets.length - 1);
   for (let c = 0; c < chunks.length; c++) {
@@ -142,7 +149,8 @@ export function partitionIntoChunks(
 ): DisplayChunk[] {
   if (features.length === 0) return [];
   const bounds = featureBounds ?? computeFeatureBounds(features);
-  const vertexCounts = new Float64Array(features.length);
-  for (let i = 0; i < features.length; i++) vertexCounts[i] = countVertices(features[i]);
-  return toDisplayChunks(partitionRows(bounds, vertexCounts, targetSize));
+  return toDisplayChunks({
+    rows: Int32Array.from(features, (_, row) => row),
+    ...partitionRows(bounds, Float64Array.from(features, countVertices), targetSize),
+  });
 }

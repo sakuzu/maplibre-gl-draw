@@ -758,10 +758,4 @@ export interface DatasetDeps {
    * featureStyle.
    */
   pointStyle?: PointStyle;
-  /**
-   * Whether the work that does not fit in a frame is spread over later frames (true when
-   * omitted; the `timeSlicing` of the rendering settings). With false every chunk in view is
-   * built in the frame that needs it
-   */
-  timeSlicing?: boolean;
 }

@@ -18,9 +18,9 @@
  */
 
 import earcut from 'earcut';
-import type { ProjectionData } from 'maplibre-gl';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
+import { drawDatasets } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import { FeatureDrawer } from '../view/renderers/drawer.js';
 import type { RetainedLineBatch } from '../view/renderers/line/line-types.js';
@@ -389,7 +389,7 @@ describe('the wiring with a dataset', () => {
     const probe = createProbe();
 
     manager.add({ id: 'water', rows: [starPolygon('big', 400)] });
-    manager.draw('belowLayers', probe.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', probe.target);
 
     // The first build shows no fill (only the outline)
     expect(probe.builds).toEqual([[]]);
@@ -402,7 +402,7 @@ describe('the wiring with a dataset', () => {
     expect(repaint).toHaveBeenCalled();
 
     // The next frame shows the fill (the rebuild is instant, from the cache)
-    manager.draw('belowLayers', probe.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', probe.target);
     expect(probe.builds).toEqual([[], ['big']]);
   });
 
@@ -418,7 +418,7 @@ describe('the wiring with a dataset', () => {
     const probe = createProbe();
 
     manager.add({ id: 'water', rows: [starPolygon('big', 400)] });
-    manager.draw('belowLayers', probe.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', probe.target);
     expect(scheduler.pendingCount).toBe(1);
 
     manager.remove('water');

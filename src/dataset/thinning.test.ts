@@ -12,10 +12,10 @@
  * draws.
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { describe, expect, it } from 'vitest';
 import { coordinatesOf } from '../shared/utils/coordinates.js';
 import type { BoundingBox, Coordinate, Feature } from '../store/types.js';
+import { datasetFrame, drawDatasets } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import type { DisplayBatchTarget } from './dataset.js';
 import { createDatasetManager, type DatasetManager } from './manager.js';
@@ -132,8 +132,7 @@ function createManager(zoom = 10): {
 /** Draws a frame at `zoom` and returns the ids of the features pushed in it */
 function drawnIds(manager: DatasetManager, zoom = 10): string[] {
   const { target, frames } = createBatchTarget();
-  manager.beginFrame(zoom);
-  manager.draw('belowLayers', target, {} as ProjectionData, zoom);
+  drawDatasets(manager, 'belowLayers', target, zoom);
   return frames[0]?.map((feature) => feature.id) ?? [];
 }
 
@@ -560,7 +559,7 @@ describe('the application to a dataset', () => {
     const revision = dataset.getDrawnRowsRevision();
     expect(dataset.collectDrawnRows(WORLD)).toEqual(new Int32Array([1]));
 
-    manager.beginFrame(12.5);
+    manager.beginFrame(datasetFrame(12.5));
     // A layer that draws in this frame reads the rows of this frame
     expect(dataset.getDrawnRowsRevision()).toBeGreaterThan(revision);
     expect(dataset.collectDrawnRows(WORLD)).toEqual(new Int32Array([0, 1]));
@@ -568,7 +567,7 @@ describe('the application to a dataset', () => {
 
     // The same band again changes nothing
     const next = dataset.getDrawnRowsRevision();
-    manager.beginFrame(12.9);
+    manager.beginFrame(datasetFrame(12.9));
     expect(dataset.getDrawnRowsRevision()).toBe(next);
   });
 
@@ -634,7 +633,7 @@ describe('the application to a dataset', () => {
       collisionThinning: { enabled: true },
     });
     dataset.setVisible(false);
-    manager.beginFrame(12.5);
+    manager.beginFrame(datasetFrame(12.5));
     expect(dataset.getThinningStats().band).toBe(10);
 
     dataset.setVisible(true);

@@ -26,6 +26,7 @@ import { drawPropertyKey } from '../shared/properties.js';
 import type { Feature, FeatureCoordinates } from '../shared/types/model.js';
 import type { Color } from '../shared/types/style.js';
 import { geometryFromCoordinates } from '../shared/utils/coordinates.js';
+import type { PartitionedRows } from '../table/partition.js';
 import { isPreparedTable, prepareTable } from '../table/prepare.js';
 import {
   columnValue,
@@ -41,7 +42,6 @@ import { type PointShape, toInstancedPointShape } from '../view/renderers/point/
 import type { SDFPolygonStyle } from '../view/renderers/polygon/sdf-polygon.js';
 import type { RetainedStyleResolver } from '../view/renderers/retained.js';
 import { evaluateStyleRuleValue, getStyleRuleChannel } from '../view/style-rule.js';
-import { type DisplayChunk, toDisplayChunks } from './chunk.js';
 import {
   type ChunkCollector,
   type ChunkDraft,
@@ -216,7 +216,7 @@ export class TableSource implements DisplaySource {
   readonly table: TableReader;
   readonly length: number;
   readonly bounds: Float64Array;
-  readonly chunks: readonly DisplayChunk[];
+  readonly ranges: PartitionedRows;
   readonly index = new DisplaySpatialIndex();
   /** The rows have no individual style */
   readonly maxStylePointRadius = 0;
@@ -249,11 +249,7 @@ export class TableSource implements DisplaySource {
       );
     }
     this.bounds = ready.rowBounds;
-    this.chunks = toDisplayChunks({
-      rows: ready.chunkRows,
-      offsets: ready.chunkOffsets,
-      bounds: ready.chunkBounds,
-    });
+    this.ranges = { offsets: ready.chunkOffsets, bounds: ready.chunkBounds };
     this.index.adopt({
       nodeSize: ready.indexNodeSize,
       numItems: ready.indexItemCount,

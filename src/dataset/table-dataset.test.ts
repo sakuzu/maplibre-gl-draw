@@ -11,7 +11,6 @@
  * packed arrays are compared with the arrays of objects in `packed.test.ts`.
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
 import type {
@@ -31,6 +30,7 @@ import type {
   TableGeometry,
   TableMixedGeometry,
 } from '../table/types.js';
+import { drawDatasets } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import { FeatureDrawer } from '../view/renderers/drawer.js';
 import type { ImageRenderer } from '../view/renderers/image.js';
@@ -184,7 +184,7 @@ function createManager(zoom = 10): DatasetManager {
 /** Draws frames until nothing is left to build */
 function drawAll(manager: DatasetManager, target: DisplayBatchTarget): void {
   for (let i = 0; i < 50; i++) {
-    manager.draw('belowLayers', target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', target);
     const pending = manager.listInternal().some((c) => c.hasPendingBuild);
     if (!pending) return;
   }
@@ -455,21 +455,6 @@ describe('the table input draws what the same features draw', () => {
       externalPointRender,
     });
     expect(asTable.recorded.points).toEqual(features.recorded.points);
-  });
-
-  it('the points are packed without an object per point when the renderer can take them', () => {
-    const rows = rowsOf('Point');
-    const { recorded } = drawDataset(
-      { id: 'c', table: toTable('Point', rows), styleRule: RULE },
-      { packed: true },
-    );
-    expect(recorded.packedPointBuilds).toBeGreaterThan(0);
-    const drawn = recorded.points.reduce(
-      (sum: number, batch) => sum + (batch as { packedCount: number }).packedCount,
-      0,
-    );
-    // The rows without a geometry are not drawn
-    expect(drawn).toBe(rows.filter((row) => row.geometry !== null).length);
   });
 
   it('the thinned rows are the same, and so are the counts', () => {

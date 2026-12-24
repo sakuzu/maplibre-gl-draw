@@ -58,6 +58,36 @@ the drape. Compare `style=dashed` with `style=solid` at the same number of
 edges, with a few edges (`edges=100`) as the cost of the frame without
 lines.
 
+## dataset.html
+
+Rows drawn as datasets, given as a table, on a map with a background layer
+only, in a fixed 1280 x 800 map. The rows are read from a GeoJSON file or
+are points made in the page.
+
+| Parameter | Meaning | Default |
+| --- | --- | --- |
+| `data` | Address of a GeoJSON file, or `points` | `points` |
+| `n` | Number of points made in the page | `10000` |
+| `order` | `file`, `hilbert` or `shuffled` | `file` |
+| `split` | Number of datasets the rows are dealt to | `1` |
+| `thinning` | `1` thins the points that overlap | `0` |
+| `terrain` | `1` puts hills made in the page under the rows | `0` |
+| `wait` | `1` waits for the GPU after each frame | `0` |
+
+A button, or `window.runDatasetBench(name)`, runs one scene once and stops
+within 20 seconds. `build` adds the rows and waits until all of them in
+view are built, `pan` moves the map 6 px a frame, and `zoom` goes out by
+two zooms and back. These two put the camera at a new place every frame,
+so chunks are built in every frame; `gesture` zooms out and back with an
+animation, during which nothing is built. Each is run over all of the rows
+(`-whole`) or over a tenth of their width (`-tenth`), as in `pan-tenth`.
+The table is prepared before the scenes. The result has the time that
+took, the intervals and the drawing times of the frames, the draw calls of
+the last frame, the bytes held on the GPU, and the drawing times of the
+frames that entered another zoom band of the thinning. With `wait=1` the
+drawing times hold the time of the GPU; read the intervals without it, as
+the wait makes frames late that are not late without it.
+
 ## edit.html
 
 The scenes of an edit on a document of `n` features, run one at a time,

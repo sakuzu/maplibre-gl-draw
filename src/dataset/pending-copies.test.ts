@@ -6,9 +6,9 @@
  * pass left counts, whichever pass is drawn after it
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
+import { datasetFrame, datasetPass } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import { FeatureDrawer } from '../view/renderers/drawer.js';
 import type { RetainedRendererSet } from '../view/renderers/retained.js';
@@ -66,7 +66,7 @@ describe('the work left by a frame drawn on two copies of the world', () => {
     ['east of', 1, 300],
   ] as const) {
     it(`is pending while chunks ${side} the antimeridian are not built`, () => {
-      // Every look at the clock is past the budget: one chunk for each pass
+      // Every look at the clock is past the budget: one step for each frame
       let clock = 0;
       vi.spyOn(performance, 'now').mockImplementation(() => (clock += 100));
       const { renderers, counts } = createRenderers();
@@ -87,15 +87,16 @@ describe('the work left by a frame drawn on two copies of the world', () => {
         getRetainedRenderers: () => renderers,
       };
       const frame = (): void => {
-        manager.beginFrame(8);
+        manager.beginFrame(datasetFrame(8));
         for (const { minX, maxX } of splitLongitudeCopies(179, 181)) {
           const bounds = { minX, minY: -1, maxX, maxY: 1 };
-          manager.draw('belowLayers', target, {} as ProjectionData, 8, bounds);
+          manager.draw('belowLayers', datasetPass(target, { bounds }));
         }
       };
 
+      // A look at the rows of a chunk or a build, on the first pass that has one to do
       frame();
-      expect(counts.built).toBe(2);
+      expect(counts.built).toBe(0);
       expect(manager.hasPendingWork()).toBe(true);
       for (let i = 0; i < 20 && manager.hasPendingWork(); i++) frame();
       expect(manager.hasPendingWork()).toBe(false);
@@ -109,8 +110,9 @@ describe('the work left by a frame drawn on two copies of the world', () => {
       // Rows replaced since the frame are not built, though the frame left nothing
       dataset.setRows([...points(179.5, 2, 'west'), ...points(-179.5, 2, 'east')]);
       expect(manager.hasPendingWork()).toBe(true);
-      frame();
+      for (let i = 0; i < 20 && manager.hasPendingWork(); i++) frame();
       expect(manager.hasPendingWork()).toBe(false);
+      expect(counts.built).toBeGreaterThan(built);
     });
   }
 });

@@ -30,26 +30,19 @@
 import earcut from 'earcut';
 import { generateCirclePolygon } from '../../shared/math/index.js';
 import { drawPropertyKey } from '../../shared/properties.js';
-import type { FeatureStyle, FeatureType, StyleRule } from '../../shared/types/model.js';
-import type { Color } from '../../shared/types/style.js';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import { resolveContentPixelRatio, resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
-import type { Coordinate, Feature } from '../../store/types.js';
+import type { Coordinate } from '../../store/types.js';
 import { tessellateSurfaceFill } from '../globe-subdivision.js';
-import { toPackedPointStyle } from '../renderers/batch-manager.js';
 import {
   screenPixelDistanceXY,
   segmentMetersXY,
-  toLineInstanceColor,
   WORLD_TILE_SIZE,
 } from '../renderers/line/line-geometry.js';
-import type { SDFStrokeStyle } from '../renderers/line/line-types.js';
-import { type PointShape, toInstancedPointShape } from '../renderers/point/point-instance.js';
 import { POINT_SHAPE_CODE } from '../renderers/point/point-sdf.js';
 import { buildEarcutInput } from '../renderers/polygon/earcut-input.js';
 import type { PolygonTriangulator } from '../renderers/polygon/triangulator.js';
-import type { RetainedStyleResolver } from '../renderers/retained.js';
 import {
   noteDashedRow,
   ROWS_DASH,
@@ -58,7 +51,6 @@ import {
   ROWS_STYLE_FLOATS,
   type RowsPalette,
 } from '../renderers/rows/rows-format.js';
-import { evaluateStyleRuleValue, type StyleRuleChannel } from '../style-rule.js';
 import { anchorElevationMeters } from '../terrain/anchor.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { TERRAIN_MAX_TILED_COARSEN } from '../terrain/metrics.js';
@@ -71,10 +63,13 @@ import {
 } from '../terrain/polygon.js';
 import { reportTerrainCoarsening } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
+import { ByTypeAndColor, RowStyleSlots } from './row-style-slots.js';
 import type { RowsDraft } from './rows-draft.js';
 import type { DrawnGeometry, RowsToDraw } from './rows-to-draw.js';
 import { dashSegmentLength, packCircleCenter, writeRowStyle } from './table-collect-circle.js';
 import { coordsBox, ringBox, rowPartBox, startPart } from './table-collect-turns.js';
+
+export { RowStyleSlots };
 
 /** The key of the created zoom in the attributes of a row */
 const CREATED_ZOOM_KEY = drawPropertyKey('createdZoom');
@@ -89,203 +84,6 @@ const RADIUS_KEY = drawPropertyKey('radiusMeters');
  */
 export function isPackedKey(key: string): boolean {
   return key === CREATED_ZOOM_KEY || key === RADIUS_KEY;
-}
-
-/** The style of a point for one style, type and rule color */
-export interface PointSlot {
-  /** The instanced shape (null: the shape is drawn at once) */
-  readonly shape: PointShape | null;
-  /** The packed style (`toPackedPointStyle`) */
-  readonly packed: Float64Array;
-}
-
-/** The style of a line */
-export interface LineSlot {
-  readonly stroke: SDFStrokeStyle;
-  /** The instance color (`toLineInstanceColor`) */
-  readonly color: Color;
-}
-
-/** The style of a polygon */
-export interface PolygonSlot {
-  /** The fill color */
-  readonly fillColor: Color;
-  /** The color of the outline, its alpha 0 when it is not drawn */
-  readonly strokeColor: Color;
-  /** Whether the outline is drawn (visible and wider than 0) */
-  readonly hasStroke: boolean;
-  /** Whether the outline is visible and not solid */
-  readonly dashedStroke: boolean;
-  /** The width of the outline in CSS px */
-  readonly strokeWidth: number;
-  /** The pattern of the outline */
-  readonly lineStyle: 'solid' | 'dashed' | 'dotted';
-  /** The color a dashed outline is drawn with, as the lines draw it */
-  readonly dashedColor: Color;
-  /** The styles as the resolver gives them for the feature of the row */
-  readonly resolved: ReturnType<RetainedStyleResolver['getPolygonStyles']>;
-}
-
-/** What is resolved of one number of style, by type of feature and rule color */
-interface StyleSlots {
-  /** The epoch of the number it was resolved for */
-  readonly epoch: number;
-  readonly points: Map<string, PointSlot>;
-  readonly lines: Map<string, LineSlot>;
-  readonly polygons: Map<string, PolygonSlot>;
-}
-
-/** The key of a type of feature and a rule color */
-function slotKey(type: string, ruleColor: string | null): string {
-  return `${type}\u0000${ruleColor ?? ''}`;
-}
-
-/**
- * Decides the style a row is drawn with, from its own style (undefined for none) and the color the
- * style rule gives it (null without a rule) on the channel its type is colored on
- *
- * @internal
- */
-export type RowStyleDecision = (
-  own: Readonly<FeatureStyle> | undefined,
-  ruleColor: string | null,
-  channel: StyleRuleChannel,
-) => Readonly<FeatureStyle> | undefined;
-
-/**
- * The styles of the rows of a layer, resolved once per number of style, type of feature and
- * color of the style rule
- *
- * @internal
- */
-export class RowStyleSlots<G extends object = RowGroup> {
-  private readonly byStyle = new Map<number, StyleSlots>();
-  /** The rule color of each value of the attribute the rule reads */
-  private readonly ruleColors = new Map<unknown, string>();
-
-  /**
-   * @param resolver The resolution of the styles of the features
-   * @param rows The rows the styles are numbers of
-   * @param rule The style rule of the layer (none when undefined)
-   * @param decide Decides the style of a row from its own and the color of the rule
-   */
-  constructor(
-    readonly resolver: RetainedStyleResolver,
-    private readonly rows: Pick<RowsToDraw<G>, 'attributeOf' | 'styleOf' | 'styleEpochOf'>,
-    readonly rule: StyleRule | undefined,
-    private readonly decide: RowStyleDecision,
-  ) {}
-
-  /**
-   * The color the style rule of the layer gives a row (null without a rule), read from the
-   * column of the attribute the rule reads
-   */
-  ruleColorOf(group: G, row: number): string | null {
-    const rule = this.rule;
-    if (!rule) return null;
-    const value =
-      rule.kind === 'single' ? undefined : this.rows.attributeOf(group, row, rule.property);
-    const cacheable = value === null || typeof value !== 'object';
-    if (cacheable) {
-      const cached = this.ruleColors.get(value);
-      if (cached !== undefined) return cached;
-    }
-    const color = evaluateStyleRuleValue(rule, value);
-    if (cacheable) this.ruleColors.set(value, color);
-    return color;
-  }
-
-  point(style: number, type: string, ruleColor: string | null): PointSlot {
-    const slots = this.slotsOf(style).points;
-    const key = slotKey(type, ruleColor);
-    let slot = slots.get(key);
-    if (!slot) {
-      const resolved = this.resolver.getPointStyle(this.probe(style, type, ruleColor, 'point'));
-      slot = { shape: toInstancedPointShape(resolved.shape), packed: toPackedPointStyle(resolved) };
-      slots.set(key, slot);
-    }
-    return slot;
-  }
-
-  line(style: number, type: string, ruleColor: string | null): LineSlot {
-    const slots = this.slotsOf(style).lines;
-    const key = slotKey(type, ruleColor);
-    let slot = slots.get(key);
-    if (!slot) {
-      const stroke = this.resolver.getLineStringStrokeStyle(
-        this.probe(style, type, ruleColor, 'stroke'),
-      );
-      slot = { stroke, color: toLineInstanceColor(stroke.color, stroke.opacity) };
-      slots.set(key, slot);
-    }
-    return slot;
-  }
-
-  polygon(style: number, type: string, ruleColor: string | null): PolygonSlot {
-    const slots = this.slotsOf(style).polygons;
-    const key = slotKey(type, ruleColor);
-    let slot = slots.get(key);
-    if (!slot) {
-      const resolved = this.resolver.getPolygonStyles(this.probe(style, type, ruleColor, 'fill'));
-      const { fillColor, strokeStyle } = resolved;
-      const hasStroke = strokeStyle.opacity > 0 && strokeStyle.width > 0;
-      slot = {
-        fillColor: [fillColor[0], fillColor[1], fillColor[2], fillColor[3]],
-        strokeColor: [
-          strokeStyle.color[0],
-          strokeStyle.color[1],
-          strokeStyle.color[2],
-          strokeStyle.color[3] * (hasStroke ? 1 : 0),
-        ],
-        hasStroke,
-        dashedStroke: strokeStyle.opacity > 0 && strokeStyle.lineStyle !== 'solid',
-        strokeWidth: strokeStyle.width,
-        lineStyle: strokeStyle.lineStyle,
-        dashedColor: toLineInstanceColor(strokeStyle.color, strokeStyle.opacity),
-        resolved,
-      };
-      slots.set(key, slot);
-    }
-    return slot;
-  }
-
-  /**
-   * What is resolved of a number of style: made again when the number was given to another
-   * style since (its epoch changed)
-   */
-  private slotsOf(style: number): StyleSlots {
-    const epoch = this.rows.styleEpochOf(style);
-    let slots = this.byStyle.get(style);
-    if (!slots || slots.epoch !== epoch) {
-      slots = { epoch, points: new Map(), lines: new Map(), polygons: new Map() };
-      this.byStyle.set(style, slots);
-    }
-    return slots;
-  }
-
-  /**
-   * A feature that carries the style a row gets: the one decided from its own and the color of the
-   * rule on the channel the resolution reads (the resolver is given no layer, so it applies no rule
-   * of its own)
-   */
-  private probe(
-    style: number,
-    type: string,
-    ruleColor: string | null,
-    channel: StyleRuleChannel,
-  ): Feature {
-    return {
-      id: '',
-      type: type as FeatureType,
-      geometry: { type: 'Point', coordinates: [0, 0] },
-      layerId: '',
-      groupId: undefined,
-      properties: {},
-      style: this.decide(this.rows.styleOf(style), ruleColor, channel) ?? {},
-      locked: false,
-      visible: true,
-    };
-  }
 }
 
 /**
@@ -307,11 +105,22 @@ export const ROWS_LAYOUT = {
   stroke: 32,
 } as const;
 
+/** What a resolved style draws */
+type ResolvedKind = 'point' | 'line' | 'polygon';
+
+/** The numbers of the styles resolved from one number of style */
+interface ResolvedNumbers extends Readonly<Record<ResolvedKind, ByTypeAndColor<number>>> {
+  /** The epoch of the number they were resolved for */
+  readonly epoch: number;
+}
+
 /** What a resolved style was made from, to make its values again */
 interface ResolvedEntry {
   readonly style: number;
   readonly epoch: number;
-  readonly key: string;
+  readonly kind: ResolvedKind;
+  readonly type: string;
+  readonly ruleColor: string | null;
   readonly layout: number;
   readonly compute: () => void;
 }
@@ -326,7 +135,7 @@ interface ResolvedEntry {
  * @internal
  */
 export class RowsStyles<G extends object = RowGroup> {
-  private readonly byStyle = new Map<number, { epoch: number; keys: Map<string, number> }>();
+  private readonly byStyle = new Map<number, ResolvedNumbers>();
   private readonly entries: Array<ResolvedEntry | null> = [];
   private readonly values = new Float32Array(ROWS_STYLE_FLOATS);
   /** Device pixels per CSS px of the sizes fixed on screen */
@@ -380,13 +189,12 @@ export class RowsStyles<G extends object = RowGroup> {
    * (device px) and the code of its shape (null for a shape that is not instanced)
    */
   point(style: number, type: string, ruleColor: string | null): number | null {
-    const key = `p${slotKey(type, ruleColor)}`;
-    const known = this.known(style, key);
+    const known = this.known(style, 'point', type, ruleColor);
     if (known !== undefined) return known;
     const slot = this.slots.point(style, type, ruleColor);
     if (!slot.shape) return null;
     const shape = slot.shape;
-    return this.add(style, key, ROWS_LAYOUT.point, () => {
+    return this.add(style, 'point', type, ruleColor, ROWS_LAYOUT.point, () => {
       const v = this.values;
       const packed = slot.packed;
       for (let i = 0; i < 8; i++) v[i] = packed[i];
@@ -401,16 +209,22 @@ export class RowsStyles<G extends object = RowGroup> {
    * width fixed on screen (negative), its width in CSS px and its pattern
    */
   line(style: number, type: string, ruleColor: string | null): number {
-    const key = `l${slotKey(type, ruleColor)}`;
-    const known = this.known(style, key);
+    const known = this.known(style, 'line', type, ruleColor);
     if (known !== undefined) return known;
     const slot = this.slots.line(style, type, ruleColor);
     const dashed = slot.stroke.lineStyle !== 'solid';
-    return this.add(style, key, ROWS_LAYOUT.line | (dashed ? ROWS_LAYOUT.dashed : 0), () => {
-      const v = this.values;
-      for (let i = 0; i < 4; i++) v[i] = slot.color[i];
-      this.widths(v, 4, slot.stroke.width, slot.stroke.lineStyle);
-    });
+    return this.add(
+      style,
+      'line',
+      type,
+      ruleColor,
+      ROWS_LAYOUT.line | (dashed ? ROWS_LAYOUT.dashed : 0),
+      () => {
+        const v = this.values;
+        for (let i = 0; i < 4; i++) v[i] = slot.color[i];
+        this.widths(v, 4, slot.stroke.width, slot.stroke.lineStyle);
+      },
+    );
   }
 
   /**
@@ -418,8 +232,7 @@ export class RowsStyles<G extends object = RowGroup> {
    * outline (as a line's) and the color of a dashed outline
    */
   polygon(style: number, type: string, ruleColor: string | null): number {
-    const key = `g${slotKey(type, ruleColor)}`;
-    const known = this.known(style, key);
+    const known = this.known(style, 'polygon', type, ruleColor);
     if (known !== undefined) return known;
     const slot = this.slots.polygon(style, type, ruleColor);
     const layout =
@@ -427,7 +240,7 @@ export class RowsStyles<G extends object = RowGroup> {
       (slot.fillColor[3] > 0 ? ROWS_LAYOUT.fill : 0) |
       (slot.hasStroke ? ROWS_LAYOUT.stroke : 0) |
       (slot.hasStroke && slot.dashedStroke ? ROWS_LAYOUT.dashed : 0);
-    return this.add(style, key, layout, () => {
+    return this.add(style, 'polygon', type, ruleColor, layout, () => {
       const v = this.values;
       for (let i = 0; i < 4; i++) {
         v[i] = slot.fillColor[i];
@@ -453,24 +266,41 @@ export class RowsStyles<G extends object = RowGroup> {
     v[at + 3] = ROWS_DASH[lineStyle];
   }
 
-  private known(style: number, key: string): number | undefined {
+  private known(
+    style: number,
+    kind: ResolvedKind,
+    type: string,
+    ruleColor: string | null,
+  ): number | undefined {
     const held = this.byStyle.get(style);
     if (!held || held.epoch !== this.rows.styleEpochOf(style)) return undefined;
-    return held.keys.get(key);
+    return held[kind].get(type, ruleColor);
   }
 
-  private add(style: number, key: string, layout: number, compute: () => void): number {
+  private add(
+    style: number,
+    kind: ResolvedKind,
+    type: string,
+    ruleColor: string | null,
+    layout: number,
+    compute: () => void,
+  ): number {
     this.values.fill(0);
     compute();
     const number = this.palette.add(this.values);
     const epoch = this.rows.styleEpochOf(style);
     let held = this.byStyle.get(style);
     if (!held || held.epoch !== epoch) {
-      held = { epoch, keys: new Map() };
+      held = {
+        epoch,
+        point: new ByTypeAndColor(),
+        line: new ByTypeAndColor(),
+        polygon: new ByTypeAndColor(),
+      };
       this.byStyle.set(style, held);
     }
-    held.keys.set(key, number);
-    this.entries[number] = { style, epoch, key, layout, compute };
+    held[kind].set(type, ruleColor, number);
+    this.entries[number] = { style, epoch, kind, type, ruleColor, layout, compute };
     return number;
   }
 
@@ -480,10 +310,11 @@ export class RowsStyles<G extends object = RowGroup> {
     if (!entry) return;
     this.entries[number] = null;
     const held = this.byStyle.get(entry.style);
-    if (held && held.epoch === entry.epoch && held.keys.get(entry.key) === number) {
-      held.keys.delete(entry.key);
-      if (held.keys.size === 0) this.byStyle.delete(entry.style);
-    }
+    if (held?.epoch !== entry.epoch) return;
+    const { kind, type, ruleColor } = entry;
+    if (held[kind].get(type, ruleColor) !== number) return;
+    held[kind].delete(type, ruleColor);
+    if (held.point.empty && held.line.empty && held.polygon.empty) this.byStyle.delete(entry.style);
   }
 }
 

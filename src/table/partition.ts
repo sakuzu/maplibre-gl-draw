@@ -2,25 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The splitting of the rows of a dataset into spatial chunks
+ * The cutting of the rows of a dataset into chunks, in the order of the rows
  *
  * A pure function over typed arrays: it depends on neither the features, nor maplibre, nor
  * WebGL, so it runs in a Worker as well (`prepareTable` calls it there). Both kinds of contents
- * use it: the features (`dataset/chunk.ts` computes the per-row arrays from them) and the tables
+ * use it: the features (`dataset/source.ts` computes the per-row arrays from them) and the tables
  * (`prepare.ts`).
  *
- * The rule: the rows are cut in half at the median of the centers of their bboxes (the way a k-d
- * tree is built) until a range holds at most the target number of rows and the target number of
- * vertices. Within a chunk the rows keep their original order (the draw order), and the chunks
- * are ordered by the first row they hold.
- *
- * Two cuts come before it, however few the rows are, so that a chunk does not reach both sides of
- * the antimeridian (its rows are held from one origin, and those a turn away from it coarsely):
- *
- * - The rows wider than 180 degrees of longitude (a country written in two parts, one on either
- *   side of the antimeridian) are parted from the others. Only their chunks span the world
- * - When the others together are wider than 180 degrees, those whose center is west of the
- *   meridian 0 are parted from the rest
+ * A chunk is a run of rows: the chunks drawn one after the other, and the rows of each in their
+ * order, draw every row over those before it, wherever they overlap. The rows are taken from the
+ * first, and a chunk ends where one more row would take it over the target number of rows or of
+ * vertices, and where a segment of the rows does (`DATASET_SEGMENT_ROWS`).
  */
 
 /**
@@ -97,36 +89,30 @@ export function chunkTargetSizeFor(count: number): number {
 }
 
 /**
- * The chunks of a set of rows, in flat typed arrays (so that they can be sent between threads
- * without a copy)
+ * The chunks of the rows, in flat typed arrays (so that they can be sent between threads without a
+ * copy)
  *
  * @internal
  */
 export interface PartitionedRows {
-  /** The rows of every chunk, chunk after chunk; the rows of one chunk are in ascending order */
-  rows: Int32Array;
-  /** Chunk `i` holds `rows[offsets[i]]` to `rows[offsets[i + 1] - 1]` (chunk count + 1 entries) */
+  /** Chunk `i` holds the rows from `offsets[i]` to before `offsets[i + 1]` (chunk count + 1) */
   offsets: Int32Array;
-  /** The union of the bboxes of the rows of each chunk: `[minX, minY, maxX, maxY]` per chunk */
+  /**
+   * The union of the bboxes of the rows of each chunk, `[minX, minY, maxX, maxY]` per chunk (NaN
+   * for a chunk whose rows have no geometry)
+   */
   bounds: Float64Array;
 }
 
 /**
- * Splits the rows into spatial chunks
+ * Cuts the rows into chunks, in their order
  *
- * A row whose bbox is NaN (a row without a geometry) is left out.
- *
- * It used to be "cut the whole bbox into a grid and assign a feature to the cell its bbox center
- * falls into". That form breaks as soon as a single extremely wide feature (the outline of a
- * whole country, a feature crossing the date line) is mixed in. The whole bbox grows to the size
- * of the world because of that one feature, and so do the cells of the grid, so everything else
- * falls into a single cell. Cutting at the median evens out the counts regardless of the
- * distribution, and the rows wider than 180 degrees, parted before it, do not widen the chunks of
- * the others.
+ * A row whose bbox is NaN (a row without a geometry) is held by the chunk of its place: it counts
+ * as a row, without a vertex. A row of more vertices than the target is a chunk of its own.
  *
  * @param bounds The bboxes, `[minX, minY, maxX, maxY]` per row
  * @param vertexCounts The number of vertices per row (the estimate of the work)
- * @param targetSize The target number of rows per chunk (decided from the number of rows with a
+ * @param targetSize The largest number of rows of a chunk (decided from the number of rows with a
  *   geometry when omitted)
  *
  * @internal
@@ -137,162 +123,49 @@ export function partitionRows(
   targetSize?: number,
 ): PartitionedRows {
   const rowCount = bounds.length >> 2;
-  const order = new Int32Array(rowCount);
-  let count = 0;
+  const target = targetSize ?? chunkTargetSizeFor(countDrawn(bounds));
+  const offsets: number[] = [0];
+  const boxes: number[] = [];
+  let from = 0;
+  let vertices = 0;
+  let box = emptyBox();
+  const close = (to: number): void => {
+    offsets.push(to);
+    for (const value of box) boxes.push(Number.isFinite(value) ? value : Number.NaN);
+    from = to;
+    vertices = 0;
+    box = emptyBox();
+  };
   for (let row = 0; row < rowCount; row++) {
-    if (!Number.isNaN(bounds[row * 4])) order[count++] = row;
-  }
-  if (count === 0) {
-    return { rows: new Int32Array(0), offsets: new Int32Array(1), bounds: new Float64Array(0) };
-  }
-  const target = targetSize ?? chunkTargetSizeFor(count);
-
-  const centerX = new Float64Array(rowCount);
-  const centerY = new Float64Array(rowCount);
-  /** How many rows, put first in `order`, are wider than 180 degrees */
-  let wide = 0;
-  // The longitudes the other rows reach
-  let westmost = Number.POSITIVE_INFINITY;
-  let eastmost = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < count; i++) {
-    const row = order[i];
     const at = row * 4;
-    const from = bounds[at];
-    const to = bounds[at + 2];
-    centerX[row] = (from + to) / 2;
-    centerY[row] = (bounds[at + 1] + bounds[at + 3]) / 2;
-    if (to - from > 180) {
-      order[i] = order[wide];
-      order[wide++] = row;
-    } else {
-      if (from < westmost) westmost = from;
-      if (to > eastmost) eastmost = to;
-    }
+    const drawn = !Number.isNaN(bounds[at]);
+    const more = drawn ? vertexCounts[row] : 0;
+    const full = row - from >= target || vertices + more > CHUNK_TARGET_VERTICES;
+    if (row > from && (full || row % DATASET_SEGMENT_ROWS === 0)) close(row);
+    vertices += more;
+    if (!drawn) continue;
+    box[0] = Math.min(box[0], bounds[at]);
+    box[1] = Math.min(box[1], bounds[at + 1]);
+    box[2] = Math.max(box[2], bounds[at + 2]);
+    box[3] = Math.max(box[3], bounds[at + 3]);
   }
+  if (rowCount > from) close(rowCount);
+  return { offsets: Int32Array.from(offsets), bounds: Float64Array.from(boxes) };
+}
 
-  /** The ranges of `order` that became chunks */
-  const ranges: Array<[number, number]> = [];
-  const west = eastmost - westmost > 180 ? gatherWest(wide, count) : wide;
-  if (wide > 0) splitRange(0, wide);
-  if (west > wide) splitRange(wide, west);
-  if (count > west) splitRange(west, count);
+/** The number of rows with a geometry */
+function countDrawn(bounds: Float64Array): number {
+  let count = 0;
+  for (let at = 0; at < bounds.length; at += 4) if (!Number.isNaN(bounds[at])) count++;
+  return count;
+}
 
-  // Put the rows of each chunk back into the draw order, then order the chunks by their first row
-  for (const [from, to] of ranges) order.subarray(from, to).sort();
-  ranges.sort((a, b) => order[a[0]] - order[b[0]]);
-
-  const rows = new Int32Array(count);
-  const offsets = new Int32Array(ranges.length + 1);
-  const chunkBounds = new Float64Array(ranges.length * 4);
-  let written = 0;
-  for (let c = 0; c < ranges.length; c++) {
-    const [from, to] = ranges[c];
-    offsets[c] = written;
-    let minX = Number.POSITIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    for (let i = from; i < to; i++) {
-      const row = order[i];
-      rows[written++] = row;
-      const at = row * 4;
-      if (bounds[at] < minX) minX = bounds[at];
-      if (bounds[at + 1] < minY) minY = bounds[at + 1];
-      if (bounds[at + 2] > maxX) maxX = bounds[at + 2];
-      if (bounds[at + 3] > maxY) maxY = bounds[at + 3];
-    }
-    chunkBounds[c * 4] = minX;
-    chunkBounds[c * 4 + 1] = minY;
-    chunkBounds[c * 4 + 2] = maxX;
-    chunkBounds[c * 4 + 3] = maxY;
-  }
-  offsets[ranges.length] = written;
-  return { rows, offsets, bounds: chunkBounds };
-
-  /**
-   * Brings the rows of the range [from, to) whose center is west of the meridian 0 to its front
-   *
-   * @returns Where the others start
-   */
-  function gatherWest(from: number, to: number): number {
-    let next = from;
-    for (let i = from; i < to; i++) {
-      const row = order[i];
-      if (!(centerX[row] < 0)) continue;
-      order[i] = order[next];
-      order[next++] = row;
-    }
-    return next;
-  }
-
-  /**
-   * Cuts the range [from, to) at the median down to the target count
-   */
-  function splitRange(from: number, to: number): void {
-    const size = to - from;
-    if (size <= 1) {
-      ranges.push([from, to]);
-      return;
-    }
-    let vertices = 0;
-    for (let i = from; i < to; i++) vertices += vertexCounts[order[i]];
-    if (size <= target && vertices <= CHUNK_TARGET_VERTICES) {
-      ranges.push([from, to]);
-      return;
-    }
-
-    // Cut along the axis with the larger extent
-    let minCX = Number.POSITIVE_INFINITY;
-    let maxCX = Number.NEGATIVE_INFINITY;
-    let minCY = Number.POSITIVE_INFINITY;
-    let maxCY = Number.NEGATIVE_INFINITY;
-    for (let i = from; i < to; i++) {
-      const row = order[i];
-      if (centerX[row] < minCX) minCX = centerX[row];
-      if (centerX[row] > maxCX) maxCX = centerX[row];
-      if (centerY[row] < minCY) minCY = centerY[row];
-      if (centerY[row] > maxCY) maxCY = centerY[row];
-    }
-
-    // If the centers are concentrated at a single point, cutting does not separate them (it only
-    // adds chunks with the same bbox), so it stops there
-    if (maxCX === minCX && maxCY === minCY) {
-      ranges.push([from, to]);
-      return;
-    }
-
-    const axis = maxCX - minCX >= maxCY - minCY ? centerX : centerY;
-    const mid = from + (size >> 1);
-    selectNth(axis, from, to, mid);
-    splitRange(from, mid);
-    splitRange(mid, to);
-  }
-
-  /**
-   * Rearranges the range so that the element at mid becomes the median (quickselect)
-   */
-  function selectNth(axis: Float64Array, from: number, to: number, nth: number): void {
-    let lo = from;
-    let hi = to - 1;
-    while (lo < hi) {
-      // The middle value is used as the pivot (so that sorted input does not hit the worst case)
-      const pivot = axis[order[(lo + hi) >> 1]];
-      let i = lo;
-      let j = hi;
-      while (i <= j) {
-        while (axis[order[i]] < pivot) i++;
-        while (axis[order[j]] > pivot) j--;
-        if (i <= j) {
-          const swap = order[i];
-          order[i] = order[j];
-          order[j] = swap;
-          i++;
-          j--;
-        }
-      }
-      if (nth <= j) hi = j;
-      else if (nth >= i) lo = i;
-      else return;
-    }
-  }
+/** The box of no row */
+function emptyBox(): [number, number, number, number] {
+  return [
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ];
 }

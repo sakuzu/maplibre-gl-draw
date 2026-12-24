@@ -5,7 +5,7 @@
  * The contents of a dataset, whatever their input form (`DisplaySource`)
  *
  * The dataset reads its contents only through this contract: rows numbered in draw order,
- * the bbox of each row, the spatial chunks and the spatial index over them, the id and the feature
+ * the bbox of each row, the chunks of the rows and the spatial index over them, the id and the feature
  * of a row, what the collision thinning reads, and how the rows of a chunk are collected into the
  * GPU arrays. The drawing, the hit testing, the selection, the thinning and the analytic drape
  * are written against it, so a new input form is one more implementation of this contract.
@@ -16,8 +16,8 @@
 
 import type { Feature } from '../shared/types/model.js';
 import { coordinatesOf } from '../shared/utils/coordinates.js';
-import { chunkTargetSizeFor } from '../table/partition.js';
-import { computeFeatureBounds, type DisplayChunk, partitionIntoChunks } from './chunk.js';
+import { type PartitionedRows, partitionRows } from '../table/partition.js';
+import { computeFeatureBounds, countVertices } from './chunk.js';
 import type { ChunkCollector, CollectOptions } from './retained.js';
 import { collectFeatures } from './retained.js';
 import { maxStylePointRadiusOf } from './selection.js';
@@ -52,8 +52,8 @@ export interface DisplaySource extends ThinningRows {
   readonly length: number;
   /** The bbox of every row, `[minX, minY, maxX, maxY]` (NaN for a row without a geometry) */
   readonly bounds: Float64Array;
-  /** The spatial chunks over the rows with a geometry */
-  readonly chunks: readonly DisplayChunk[];
+  /** The chunks of the rows, in their order */
+  readonly ranges: PartitionedRows;
   /** The spatial index over the rows with a geometry */
   readonly index: DisplaySpatialIndex;
   /** The largest point radius given by an individual style (px; 0 when none is given) */
@@ -90,7 +90,7 @@ export interface DisplaySource extends ThinningRows {
 export class FeatureArraySource implements DisplaySource {
   readonly length: number;
   readonly bounds: Float64Array;
-  readonly chunks: readonly DisplayChunk[];
+  readonly ranges: PartitionedRows;
   readonly index = new DisplaySpatialIndex();
   readonly maxStylePointRadius: number;
   /** The row of each id, built on the first request */
@@ -103,10 +103,10 @@ export class FeatureArraySource implements DisplaySource {
    */
   constructor(private readonly list: Feature[]) {
     this.length = list.length;
-    // The bboxes are shared by the spatial index and the chunk splitting (not computed twice)
+    // The bboxes are shared by the spatial index and the cutting into chunks (not computed twice)
     this.bounds = computeFeatureBounds(list);
     this.index.load(this.bounds);
-    this.chunks = partitionIntoChunks(list, chunkTargetSizeFor(list.length), this.bounds);
+    this.ranges = partitionRows(this.bounds, Float64Array.from(list, countVertices));
     this.maxStylePointRadius = maxStylePointRadiusOf(list);
   }
 

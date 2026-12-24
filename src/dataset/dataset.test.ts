@@ -10,11 +10,11 @@
  * holes.
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
 import { coordinatesOf } from '../shared/utils/coordinates.js';
 import type { BoundingBox, Feature, StyleRule } from '../store/types.js';
+import { drawDatasets } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import { createBatchManager } from '../view/renderers/batch-manager.js';
 import { FeatureDrawer } from '../view/renderers/drawer.js';
@@ -158,8 +158,8 @@ function polygon(id: string, offset: number, extra?: Partial<Feature>): DatasetR
 /** Draws and returns the features pushed in the first frame */
 function drawOnce(manager: DatasetManager): Feature[][] {
   const { target, frames } = createBatchTarget();
-  manager.draw('belowLayers', target, {} as ProjectionData, 10);
-  manager.draw('aboveLayers', target, {} as ProjectionData, 10);
+  drawDatasets(manager, 'belowLayers', target);
+  drawDatasets(manager, 'aboveLayers', target);
   return frames;
 }
 
@@ -245,7 +245,7 @@ describe('adding, removing and replacing a Dataset', () => {
     });
 
     const { batch, polygons } = createRealBatch();
-    manager.draw('belowLayers', batch, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', batch);
 
     expect(polygons.map((p) => p.featureId)).toEqual(['shown']);
   });
@@ -754,7 +754,7 @@ describe('a Dataset and the real batches (Multi and holes)', () => {
     });
 
     const { batch, polygons } = createRealBatch();
-    manager.draw('belowLayers', batch, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', batch);
 
     // 1 feature with a hole + the 2 parts of the MultiPolygon
     expect(polygons).toHaveLength(3);
@@ -774,7 +774,7 @@ describe('a Dataset and the real batches (Multi and holes)', () => {
     });
 
     const { batch, polygons } = createRealBatch();
-    manager.draw('belowLayers', batch, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', batch);
 
     expect(polygons).toHaveLength(1);
     // #ff0000 is resolved as the fill color

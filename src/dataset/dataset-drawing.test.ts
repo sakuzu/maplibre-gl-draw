@@ -2,20 +2,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Tests for the retained-mode rendering of a dataset
+ * Tests for the drawing of a dataset from what it holds on the GPU, as its public API changes it
  *
- * The GPU resources are counted with mock renderers. What is pinned down here is "when things
+ * The rows are drawn by kind, with mock renderers. The GPU resources are counted with mock renderers. What is pinned down here is "when things
  * are built", "what is drawn" and "when things are released", not the GL calls themselves (it is
  * kept to what can be verified in an environment without GL).
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
 import { SELECTION_HIGHLIGHT_COLOR } from '../shared/config/selection-highlight.js';
 import type { PixelRatioInput } from '../shared/utils/pixel-ratio.js';
 import { createPixelRatioSource } from '../shared/utils/pixel-ratio.js';
 import type { BoundingBox, Feature, StyleRule } from '../store/types.js';
+import { drawDatasets } from '../test-support/datasets.js';
+import { toRow } from '../test-utils.js';
 import type { RetainedDrawFactors } from '../view/renderers/draw-factors.js';
 import { FeatureDrawer } from '../view/renderers/drawer.js';
 import type { ImageRenderer } from '../view/renderers/image.js';
@@ -38,18 +39,11 @@ import type { TerrainLike } from '../view/terrain/detect.js';
 import { setDrapePaintedDatasets } from '../view/terrain/state.js';
 import type { DisplayBatchTarget } from './dataset.js';
 
+import { createDatasetManager, type DatasetManager } from './manager.js';
+import type { DatasetOptions, DatasetRow } from './types.js';
+
 /** The terrain state of the draw instance the probes draw into */
 const terrain = new TerrainContext();
-
-import { displayFeature, toRow } from '../test-utils.js';
-import { createDatasetManager, type DatasetManager } from './manager.js';
-import {
-  collectFeatureArray,
-  createChunkBuildJob,
-  PackedLinesBuilder,
-  unpackLines,
-} from './retained.js';
-import type { DatasetOptions, DatasetRow } from './types.js';
 
 /**
  * A stub that has only the GL that StrokeRenderer / FillShaderManager call when FeatureDrawer is
@@ -244,7 +238,7 @@ function add(manager: DatasetManager, options: DatasetOptions): ReturnType<Datas
 
 /** Draws one frame */
 function drawFrame(manager: DatasetManager, probe: RetainedProbe): void {
-  manager.draw('belowLayers', probe.target, {} as ProjectionData, 10);
+  drawDatasets(manager, 'belowLayers', probe.target);
 }
 
 /** A small square polygon */
@@ -308,17 +302,17 @@ describe('the build and drawing of retained mode', () => {
     expect(probe.drawn).toHaveLength(drawsAfterFirst * 3);
   });
 
-  it('the batches are split per kind and drawn in the order polygon → line → point', () => {
+  it('the rows of different kinds are drawn in their order, whatever their kind', () => {
     const { manager } = createManager();
     const probe = createRetainedProbe();
     add(manager, { id: 'c1', rows: [point('pt', 0), line('ln', 0), polygon('pg', 0)] });
 
     drawFrame(manager, probe);
 
-    expect(probe.drawn.map((b) => b.kind)).toEqual(['polygon', 'line', 'point']);
-    expect(probe.drawn[0].ids).toEqual(['pg']);
+    expect(probe.drawn.map((b) => b.kind)).toEqual(['point', 'line', 'polygon']);
+    expect(probe.drawn[0].count).toBe(1);
     expect(probe.drawn[1].ids).toEqual(['ln']);
-    expect(probe.drawn[2].count).toBe(1);
+    expect(probe.drawn[2].ids).toEqual(['pg']);
   });
 
   it('a feature with visible: false does not go onto a batch', () => {
@@ -420,6 +414,16 @@ describe('the chunk culling of retained mode', () => {
     expect(probe.built.length).toBeLessThan(4);
   });
 
+  it('a point whose latitude is no number does not hide the rows of its chunk', () => {
+    const { manager } = createManager({ minX: -1, minY: -1, maxX: 1, maxY: 1 });
+    const probe = createRetainedProbe();
+    add(manager, { id: 'c1', rows: [point('bad', 0, Number.NaN), polygon('a', 0)] });
+
+    drawFrame(manager, probe);
+
+    expect(probe.drawn.flatMap(({ ids }) => ids)).toContain('a');
+  });
+
   it('moving the viewport changes which chunks are drawn', () => {
     const features = createGrid(1600);
     const { manager, setBounds } = createManager({ minX: -0.1, minY: -0.1, maxX: 1, maxY: 1 });
@@ -481,7 +485,7 @@ describe('the invalidation and release of retained mode', () => {
     expect(probe.drawn[0].ids).toEqual(['b', 'c']);
   });
 
-  it('setStyleRule releases the retained batches and rebuilds them', () => {
+  it('setStyleRule keeps the retained batches until those of the new style are built', () => {
     const { manager } = createManager();
     const probe = createRetainedProbe();
     const dataset = add(manager, { id: 'c1', rows: [polygon('a', 0)] });
@@ -489,10 +493,12 @@ describe('the invalidation and release of retained mode', () => {
     drawFrame(manager, probe);
     dataset.setStyleRule({ kind: 'single', color: '#00ff00' });
 
-    expect(probe.disposed).toHaveLength(1);
+    expect(probe.disposed).toHaveLength(0);
 
     drawFrame(manager, probe);
     expect(probe.built).toHaveLength(2);
+    expect(probe.disposed).toEqual([probe.built[0]]);
+    expect(probe.drawn.at(-1)).toBe(probe.built[1]);
   });
 
   it('applying a provider result releases the retained batches and rebuilds them', async () => {
@@ -728,7 +734,7 @@ describe('retained batches and the reordering', () => {
     // It disappears from the belowLayers side
     expect(probe.drawn).toHaveLength(0);
 
-    manager.draw('aboveLayers', probe.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'aboveLayers', probe.target);
 
     expect(probe.built).toHaveLength(1);
     expect(probe.disposed).toHaveLength(0);
@@ -748,7 +754,7 @@ describe('retained batches and the reordering', () => {
 
     dataset.setVisible(true);
     probe.resetDrawn();
-    manager.draw('aboveLayers', probe.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'aboveLayers', probe.target);
 
     expect(probe.built).toHaveLength(1);
     expect(probe.disposed).toHaveLength(0);
@@ -885,7 +891,7 @@ describe('the zoom-dependent drawing factors (zoomScale)', () => {
     });
     const target: DisplayBatchTarget = { ...probe.target, getRetainedRenderers: undefined };
 
-    manager.draw('belowLayers', target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', target);
 
     expect(probe.immediate.map((feature) => feature.id)).toEqual(['pt']);
     expect(vi.mocked(target.beginFrame).mock.calls[0][3]).toEqual({ scale: 2, opacity: 0.5 });
@@ -1004,134 +1010,24 @@ describe('following the changes of the DEM coverage', () => {
   });
 });
 
-describe('the time-sliced build of the retained batches', () => {
-  /** A square polygon with n vertices */
-  const polygonOf = (id: string, n: number): Feature => {
-    const ring: Array<[number, number]> = [];
-    for (let i = 0; i < n; i++) ring.push([139.5 + i * 1e-6, 35.6 + (i % 2) * 1e-6]);
-    ring.push(ring[0]);
-    return displayFeature({ id, type: 'Polygon', coordinates: [ring] });
-  };
-
-  it('it yields to the next frame once the budget is exceeded (one bundle at a time)', () => {
+describe('handing the polygons and the lines to the analytic drape', () => {
+  it('draws the points alone, and everything again once they are given back', () => {
+    const { manager } = createManager();
     const probe = createRetainedProbe();
-    // It exceeds the target of a bundle (2,000 vertices), so it becomes several bundles
-    const features = [polygonOf('a', 1500), polygonOf('b', 1500), polygonOf('c', 1500)];
-
-    const job = createChunkBuildJob(collectFeatureArray(features), probe.renderers, [139.5, 35.6]);
-
-    // Advancing while the deadline has always passed = one bundle at a time
-    const now = 0;
-    const clock = (): number => now;
-    const doneFirst = job.step(-1, clock);
-    expect(doneFirst).toBe(false);
-    expect(job.take()).toBeNull();
-    expect(probe.built).toHaveLength(1);
-
-    // Advance through the rest
-    let guard = 0;
-    while (!job.step(-1, clock) && guard++ < 10) {
-      /* advance */
-    }
-    expect(job.take()).not.toBeNull();
-    expect(probe.built.length).toBeGreaterThan(1);
-  });
-
-  it('it finishes in one frame when the budget is enough', () => {
-    const probe = createRetainedProbe();
-    const features = [polygonOf('a', 1500), polygonOf('b', 1500), polygonOf('c', 1500)];
-
-    const job = createChunkBuildJob(collectFeatureArray(features), probe.renderers, [139.5, 35.6]);
-    // It does not stop while the deadline is still ahead
-    expect(job.step(Number.POSITIVE_INFINITY, () => 0)).toBe(true);
-    expect(job.take()).not.toBeNull();
-  });
-
-  it('discarding a half-built one releases the GPU resources built so far', () => {
-    const probe = createRetainedProbe();
-    const features = [polygonOf('a', 1500), polygonOf('b', 1500)];
-
-    const job = createChunkBuildJob(collectFeatureArray(features), probe.renderers, [139.5, 35.6]);
-    job.step(-1, () => 0);
-    expect(probe.built.length).toBeGreaterThan(0);
-
-    job.dispose(probe.renderers);
-    expect(probe.disposed.length).toBe(probe.built.length);
-  });
-
-  // The build of a frame that hands the polygons and lines to the analytic drape
-  describe('handing the polygons and lines to the analytic drape', () => {
-    const lineOf = (id: string): Feature =>
-      displayFeature({
-        id,
-        type: 'LineString',
-        coordinates: [
-          [139.5, 35.6],
-          [139.6, 35.7],
-        ],
-      });
-    const pointOf = (id: string): Feature =>
-      displayFeature({ id, type: 'Point', coordinates: [139.5, 35.6] });
-
-    it('a frame that handed them over does not push the solid polygons and lines', () => {
-      const probe = createRetainedProbe();
-      const features = [polygonOf('a', 8), lineOf('b'), pointOf('c')];
-
-      const job = createChunkBuildJob(
-        collectFeatureArray(features, { skipDrapedFills: true }),
-        probe.renderers,
-        [139.5, 35.6],
-      );
-      expect(job.step(Number.POSITIVE_INFINITY, () => 0)).toBe(true);
-      const batches = job.take();
-      expect(batches).not.toBeNull();
-      expect(batches?.polygons).toHaveLength(0);
-      expect(batches?.lines).toHaveLength(0);
-      // The points go onto the retained batch as before
-      expect(batches?.points).toHaveLength(1);
+    add(manager, {
+      id: 'c1',
+      rows: [polygon('a', 0), line('b', 0, { style: { lineStyle: 'dashed' } }), point('c', 0)],
     });
+    manager.setDrapedDatasets(new Set(['c1']));
+    drawFrame(manager, probe);
+    expect(probe.drawn).toEqual([]);
+    expect(probe.immediate.map((feature) => feature.id)).toEqual(['c']);
 
-    it('a frame that handed them over leaves the dashed ones to the drape too', () => {
-      const probe = createRetainedProbe();
-      const dashed = { lineStyle: 'dashed' as const };
-      const features = [
-        { ...polygonOf('a', 8), style: dashed },
-        { ...lineOf('b'), style: dashed },
-      ];
-
-      const handedOver = createChunkBuildJob(
-        collectFeatureArray(features, { skipDrapedFills: true }),
-        probe.renderers,
-        [139.5, 35.6],
-      );
-      expect(handedOver.step(Number.POSITIVE_INFINITY, () => 0)).toBe(true);
-      expect(handedOver.take()?.fallback).toEqual([]);
-
-      // Without the hand-over they go to immediate mode, which splits the dashes
-      const kept = createChunkBuildJob(
-        collectFeatureArray(features),
-        probe.renderers,
-        [139.5, 35.6],
-      );
-      expect(kept.step(Number.POSITIVE_INFINITY, () => 0)).toBe(true);
-      expect(kept.take()?.fallback.map((feature) => feature.id)).toEqual(['a', 'b']);
-    });
-
-    it('a frame that did not hand them over pushes everything as before', () => {
-      const probe = createRetainedProbe();
-      const features = [polygonOf('a', 8), lineOf('b'), pointOf('c')];
-
-      const job = createChunkBuildJob(
-        collectFeatureArray(features),
-        probe.renderers,
-        [139.5, 35.6],
-      );
-      expect(job.step(Number.POSITIVE_INFINITY, () => 0)).toBe(true);
-      const batches = job.take();
-      expect(batches?.polygons.length).toBeGreaterThan(0);
-      expect(batches?.lines.length).toBeGreaterThan(0);
-      expect(batches?.points).toHaveLength(1);
-    });
+    probe.resetDrawn();
+    manager.setDrapedDatasets(null);
+    drawFrame(manager, probe);
+    expect(probe.drawn.map((batch) => batch.kind)).toEqual(['polygon', 'point']);
+    expect(probe.immediate.map((feature) => feature.id)).toEqual(['b']);
   });
 });
 
@@ -1275,72 +1171,18 @@ describe('the origin of a chunk seen at high zoom', () => {
       rows: [polygon('osaka', 135.5, 34.69), polygon('tokyo', 139.7, 35.68)],
     });
     drawFrame(manager, probe);
-    expect(probe.built[0].origin).toEqual([137.85, 35.435]);
+    expect(probe.built[0].origin).toEqual([137.85, 35.435].map(Math.fround));
 
     probe.built.length = 0;
     setBounds({ minX: 135.6, minY: 34.8, maxX: 135.6002, maxY: 34.8002 });
-    manager.draw('belowLayers', probe.target, {} as ProjectionData, 22);
+    drawDatasets(manager, 'belowLayers', probe.target, 22);
 
     const origin = probe.built[0]?.origin as [number, number];
-    expect(origin[0]).toBeCloseTo(135.6001, 6);
-    expect(origin[1]).toBeCloseTo(34.8001, 6);
+    expect(origin).toEqual([135.6001, 34.8001].map(Math.fround));
 
     // The rebuilt batch stays while the view stays there
     probe.built.length = 0;
-    manager.draw('belowLayers', probe.target, {} as ProjectionData, 22);
+    drawDatasets(manager, 'belowLayers', probe.target, 22);
     expect(probe.built).toEqual([]);
-  });
-});
-
-describe('the packed lines', () => {
-  const color = [1, 0, 0, 1];
-
-  it('reads the lines of one buffer without a copy', () => {
-    const coords = Float64Array.of(0, 0, 1, 1, 2, 2, 3, 3);
-    const builder = new PackedLinesBuilder();
-    builder.push(coords, 2, 0, 2, 3, 0, color);
-    builder.push(coords, 2, 2, 4, 3, 0, color);
-    expect(builder.view().coords).toBe(coords);
-    expect(unpackLines(builder.view()).map((line) => line.coords)).toEqual([
-      [
-        [0, 0],
-        [1, 1],
-      ],
-      [
-        [2, 2],
-        [3, 3],
-      ],
-    ]);
-  });
-
-  it('copies the lines in their order once they come from several buffers', () => {
-    const xy = Float64Array.of(0, 0, 1, 1, 2, 2);
-    const xyz = Float64Array.of(5, 5, 9, 6, 6, 9, 7, 7, 9);
-    const builder = new PackedLinesBuilder();
-    builder.push(xy, 2, 0, 2, 1, 0, color);
-    builder.push(xyz, 3, 1, 3, 2, 12, color);
-    builder.push(xy, 2, 1, 3, 3, 0, color);
-    const lines = unpackLines(builder.view());
-    expect(lines.map((line) => line.coords)).toEqual([
-      [
-        [0, 0],
-        [1, 1],
-      ],
-      [
-        [6, 6],
-        [7, 7],
-      ],
-      [
-        [1, 1],
-        [2, 2],
-      ],
-    ]);
-    expect(lines.map((line) => [line.strokeWidth, line.createdZoom])).toEqual([
-      [1, 0],
-      [2, 12],
-      [3, 0],
-    ]);
-    // The buffers of the caller are left as they are
-    expect(Array.from(xy)).toEqual([0, 0, 1, 1, 2, 2]);
   });
 });

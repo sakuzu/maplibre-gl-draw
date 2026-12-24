@@ -21,8 +21,12 @@ import { drawFeatureCompanionsInFrame } from '../feature-companion.js';
 import { layerDrawFactors } from '../renderers/draw-factors.js';
 import type { ViewPassFields } from '../viewport.js';
 import type { Renderers } from './renderers.js';
+import type { TableLayerSurface } from './row-chunk-cuts.js';
 import { customRendererOf } from './table-partition.js';
 import type { TableLayerRenderer } from './table-retained.js';
+
+/** The surface of a flat map */
+const FLAT_SURFACE: TableLayerSurface = Object.freeze({ kind: 'flat', draped: false });
 
 /**
  * Draw features and overlays layer by layer
@@ -71,7 +75,9 @@ import type { TableLayerRenderer } from './table-retained.js';
  * @param tableLayers The drawing of the layers from their rows: when given, the layers are drawn
  *   from their rows (immediate mode when omitted)
  * @param pass What the frame shows, the shift of the copy drawn and the camera of the stored copy,
- *   handed to the drawing of the rows; the datasets are given what the frame shows
+ *   handed to the drawing of the rows
+ * @param surface The surface the datasets are drawn on (that of the layers is told to
+ *   `tableLayers`)
  */
 export function renderLayers(
   r: Renderers,
@@ -91,6 +97,7 @@ export function renderLayers(
   view?: RenderLayersView,
   tableLayers?: TableLayerRenderer,
   pass?: ViewPassFields,
+  surface: TableLayerSurface = FLAT_SURFACE,
 ): void {
   const fullOrder = store.getLayerOrder();
   // When a segment (slot) is given, only the entries of that segment are drawn. The datasets
@@ -129,17 +136,16 @@ export function renderLayers(
       ? r.viewportFilter.getRanges()
       : undefined;
 
+  const datasetPass = {
+    target: r.batchManager,
+    projectionData: defaultProjectionData,
+    bounds: viewportBounds,
+    surface,
+    ...pass,
+  };
+
   // Insertion point 1: behind every layer of the Store
-  if (drawBelow) {
-    datasets?.draw(
-      'belowLayers',
-      r.batchManager,
-      defaultProjectionData,
-      zoom,
-      viewportBounds,
-      pass?.range,
-    );
-  }
+  if (drawBelow) datasets?.draw('belowLayers', datasetPass);
 
   // Group the features by layer id (immediate mode only)
   const featuresByLayer = new Map<string, Feature[]>();
@@ -160,14 +166,7 @@ export function renderLayers(
     // stacking order. If it is not a dataset either, it is skipped (the order is the single
     // source of truth, and an id that is not on it is not drawn).
     if (!layer) {
-      datasets?.drawOne(
-        layerId,
-        r.batchManager,
-        defaultProjectionData,
-        zoom,
-        viewportBounds,
-        pass?.range,
-      );
+      datasets?.drawOne(layerId, datasetPass);
       continue;
     }
 
@@ -257,16 +256,7 @@ export function renderLayers(
 
   // Insertion point 2: in front of every layer of the Store (behind the selection UI and
   // tentative)
-  if (drawAbove) {
-    datasets?.draw(
-      'aboveLayers',
-      r.batchManager,
-      defaultProjectionData,
-      zoom,
-      viewportBounds,
-      pass?.range,
-    );
-  }
+  if (drawAbove) datasets?.draw('aboveLayers', datasetPass);
 }
 
 /**

@@ -8,11 +8,11 @@
  * front-to-back relations of the hit testing.
  */
 
-import type { ProjectionData } from 'maplibre-gl';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
 import { coordinatesOf } from '../shared/utils/coordinates.js';
 import type { BoundingBox, Coordinate, Feature } from '../store/types.js';
+import { datasetFrame, datasetPass, drawDatasets } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import { FeatureDrawer } from '../view/renderers/drawer.js';
 import type { ImageRenderer } from '../view/renderers/image.js';
@@ -69,9 +69,9 @@ describe('the draw order of DatasetManager', () => {
     manager.add({ id: 'above', rows: [point('a1')], order: 'aboveLayers' });
 
     const belowTarget = createBatchTarget();
-    manager.draw('belowLayers', belowTarget.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', belowTarget.target);
     const aboveTarget = createBatchTarget();
-    manager.draw('aboveLayers', aboveTarget.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'aboveLayers', aboveTarget.target);
 
     expect(belowTarget.log).toEqual(['b1']);
     expect(aboveTarget.log).toEqual(['a1']);
@@ -84,7 +84,7 @@ describe('the draw order of DatasetManager', () => {
     expect(dataset.order).toBe('belowLayers');
 
     const above = createBatchTarget();
-    manager.draw('aboveLayers', above.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'aboveLayers', above.target);
     expect(above.log).toEqual([]);
   });
 
@@ -95,7 +95,7 @@ describe('the draw order of DatasetManager', () => {
     manager.add({ id: 'third', rows: [point('t')] });
 
     const { target, log } = createBatchTarget();
-    manager.draw('belowLayers', target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', target);
 
     expect(log).toEqual(['f', 's', 't']);
   });
@@ -110,7 +110,7 @@ describe('the draw order of DatasetManager', () => {
     });
 
     const { target } = createBatchTarget();
-    manager.draw('belowLayers', target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', target);
 
     expect(getViewportBounds).not.toHaveBeenCalled();
   });
@@ -226,9 +226,9 @@ describe('the stacking order of DatasetManager (layerOrder)', () => {
     manager.add({ id: 'above', rows: [point('a')], order: 'aboveLayers' });
 
     const below = createBatchTarget();
-    manager.draw('belowLayers', below.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', below.target);
     const above = createBatchTarget();
-    manager.draw('aboveLayers', above.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'aboveLayers', above.target);
 
     expect(below.log).toEqual(['b']);
     expect(above.log).toEqual(['a']);
@@ -240,9 +240,10 @@ describe('the stacking order of DatasetManager (layerOrder)', () => {
     manager.add({ id: 'below', rows: [point('b')] });
 
     const { target, log } = createBatchTarget();
-    expect(manager.drawOne('entry', target, {} as ProjectionData, 10)).toBe(true);
-    expect(manager.drawOne('below', target, {} as ProjectionData, 10)).toBe(false);
-    expect(manager.drawOne('missing', target, {} as ProjectionData, 10)).toBe(false);
+    manager.beginFrame(datasetFrame());
+    expect(manager.drawOne('entry', datasetPass(target))).toBe(true);
+    expect(manager.drawOne('below', datasetPass(target))).toBe(false);
+    expect(manager.drawOne('missing', datasetPass(target))).toBe(false);
 
     expect(log).toEqual(['e']);
   });
@@ -282,14 +283,14 @@ describe('the stacking order of DatasetManager (layerOrder)', () => {
     expect(manager.move('c1', { order: 'layerOrder' })).toBe(true);
     expect(dataset.order).toBe('layerOrder');
     const inList = createBatchTarget();
-    manager.draw('belowLayers', inList.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', inList.target);
     expect(inList.log).toEqual([]);
-    expect(manager.drawOne('c1', createBatchTarget().target, {} as ProjectionData, 10)).toBe(true);
+    expect(manager.drawOne('c1', datasetPass(createBatchTarget().target))).toBe(true);
 
     manager.move('c1', { order: 'belowLayers' });
     expect(dataset.order).toBe('belowLayers');
     const back = createBatchTarget();
-    manager.draw('belowLayers', back.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', back.target);
     expect(back.log).toEqual(['a']);
   });
 
@@ -303,9 +304,9 @@ describe('the stacking order of DatasetManager (layerOrder)', () => {
     manager.add({ id: 'a2', rows: [point('a2')], order: 'aboveLayers' });
 
     const below = createBatchTarget();
-    manager.draw('belowLayers', below.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', below.target);
     const above = createBatchTarget();
-    manager.draw('aboveLayers', above.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'aboveLayers', above.target);
 
     expect(below.log).toEqual(['b1', 'b2']);
     expect(above.log).toEqual(['a1', 'a2']);
@@ -348,7 +349,7 @@ describe('the lifecycle of DatasetManager', () => {
     expect(manager.list()).toEqual([]);
     expect(manager.hasAny()).toBe(false);
     const { target, log } = createBatchTarget();
-    manager.draw('belowLayers', target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', target);
     expect(log).toEqual([]);
   });
 
@@ -388,9 +389,9 @@ describe('the reordering of DatasetManager', () => {
   /** Takes the draw order of the belowLayers side and of the aboveLayers side */
   function drawnIds(manager: DatasetManager): { below: string[]; above: string[] } {
     const below = createBatchTarget();
-    manager.draw('belowLayers', below.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', below.target);
     const above = createBatchTarget();
-    manager.draw('aboveLayers', above.target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'aboveLayers', above.target);
     return { below: below.log, above: above.log };
   }
 
@@ -759,8 +760,7 @@ describe('the pending work of DatasetManager', () => {
       ...createBatchTarget().target,
       getRetainedRenderers: () => renderers,
     };
-    manager.beginFrame(10);
-    manager.draw('belowLayers', target, {} as ProjectionData, 10);
+    drawDatasets(manager, 'belowLayers', target);
   }
 
   function managerWith(options: Partial<Parameters<typeof createDatasetManager>[0]> = {}) {
@@ -809,7 +809,7 @@ describe('the pending work of DatasetManager', () => {
       // A frame that does not draw it (another side) leaves nothing of it pending either
       dataset.setVisible(true);
       manager.move('c1', { order: 'aboveLayers' });
-      manager.beginFrame(10);
+      manager.beginFrame(datasetFrame(10));
       expect(manager.hasPendingWork()).toBe(false);
     } finally {
       vi.restoreAllMocks();

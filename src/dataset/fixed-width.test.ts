@@ -4,174 +4,104 @@
 /**
  * Tests for the declaration of a "fixed line width" in a dataset
  *
- * A feature without a `createdZoom` wants a constant width on screen. A retained batch declares
- * that with a negative line width (the shader reads a negative value as a zoom-independent fixed
- * width). Only with this declaration does the factor of the rendering pixel ratio (renderScale)
- * apply, so with the older way of writing it (a positive value fixed with `widthZoom = 0`) the
- * lines of a data row alone would stop shrinking in the print preview ("the two ratios" in
- * shared/utils/pixel-ratio.ts).
+ * A row without a `createdZoom` wants a constant width on screen. The style of the rows holds both
+ * widths of a line or an outline: the one that follows the zoom, and the fixed one, negative (the
+ * shader reads a negative value as a zoom-independent width), which alone takes the factor of the
+ * rendering pixel ratio (renderScale; "the two ratios" in shared/utils/pixel-ratio.ts). Each row
+ * tells which of them it is drawn with.
  */
 
 import { describe, expect, it } from 'vitest';
-import type { Coordinate, Feature } from '../store/types.js';
-import type { LineBatchItem, RetainedLineBatch } from '../view/renderers/line/line-types.js';
-import type {
-  PointInstanceDataFull,
-  RetainedPointBatch,
-} from '../view/renderers/point/point-instance.js';
-import type {
-  RetainedPolygonBatch,
-  SDFPolygonBatchData,
-} from '../view/renderers/polygon/sdf-polygon.js';
-import type { RetainedRendererSet } from '../view/renderers/retained.js';
-import { buildChunkBatches } from './retained.js';
+import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
+import { createCountingGL, type TestRowInput, toRows } from '../test-utils.js';
+import { RowsDraft } from '../view/layer/rows-draft.js';
+import { collectRow, RowStyleSlots, RowsStyles } from '../view/layer/table-collect.js';
+import { FeatureDrawer } from '../view/renderers/drawer.js';
+import {
+  ROWS_ROW_STYLE_FLOATS,
+  ROWS_STYLE_FLOATS,
+  RowsPalette,
+} from '../view/renderers/rows/rows-format.js';
+import { DatasetRows } from './rows.js';
+import { FeatureArraySource } from './source.js';
+import { DisplayFeatureStyler } from './style.js';
+import { normalizeDisplayFeature } from './types.js';
 
-const LINE_COORDS: Coordinate[] = [
-  [0, 0],
-  [1, 1],
-];
-const RING: Coordinate[] = [
-  [0, 0],
-  [1, 0],
-  [1, 1],
-  [0, 1],
-];
+/** The ratio of what is fixed on screen (1.5), and of what follows the zoom (2) */
+const RATIO = { resolve: () => 1.5, getScaleFactor: () => 0.75 };
 
-function feature(partial: Partial<Feature> & Pick<Feature, 'id' | 'type'>): Feature {
-  return {
-    visible: true,
-    coordinates: [],
-    properties: {},
-    style: {},
-    ...partial,
-  } as Feature;
+/** The widths of the style a row is packed with, from `at`, and the one it is drawn with */
+function widthOf(input: TestRowInput, at: number) {
+  const { gl } = createCountingGL();
+  const resolver = new FeatureDrawer({
+    gl,
+    map: {} as never,
+    sdfLineRenderer: {} as never,
+    pointShapeRenderer: {} as never,
+    imageRenderer: {} as never,
+    featureStyle: DEFAULT_FEATURE_STYLE_CONFIG,
+  });
+  const source = new FeatureArraySource(toRows([input]).map(normalizeDisplayFeature));
+  const rows = new DatasetRows(source, 'data', () => false);
+  const styler = new DisplayFeatureStyler(undefined, undefined);
+  const slots = new RowStyleSlots(resolver, rows, undefined, (own, color, channel) =>
+    styler.effectiveStyle(own, color, channel),
+  );
+  const palette = new RowsPalette();
+  const rowsStyles = new RowsStyles(slots, palette, RATIO, rows);
+  const draft = new RowsDraft(1, 0, undefined, palette);
+  collectRow(rows.segments[0], 0, 0, draft, [0, 0], { rows, slots, rowsStyles, surface: null });
+  const { rowStyles } = draft.finish([0, 0], palette);
+  expect(rowStyles).toHaveLength(ROWS_ROW_STYLE_FLOATS);
+  const [style, createdZoom, follows] = rowStyles;
+  const from = style * ROWS_STYLE_FLOATS + at;
+  const [zoomed, fixed] = palette.values.subarray(from, from + 2);
+  return follows > 0.5 ? { width: zoomed, createdZoom } : { width: fixed };
 }
 
-interface Captured {
-  renderers: RetainedRendererSet;
-  polygons: SDFPolygonBatchData[][];
-  lines: LineBatchItem[][];
-}
+const LINE = {
+  type: 'LineString',
+  coordinates: [
+    [0, 0],
+    [1, 1],
+  ],
+  style: { strokeWidth: 3 },
+} satisfies TestRowInput;
 
-function createCapturingRenderers(): Captured {
-  const polygons: SDFPolygonBatchData[][] = [];
-  const lines: LineBatchItem[][] = [];
+const POLYGON = {
+  type: 'Polygon',
+  coordinates: [
+    [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 0],
+    ],
+  ],
+  style: { strokeWidth: 5 },
+} satisfies TestRowInput;
 
-  const renderers = {
-    polygon: {
-      buildRetained: (items: SDFPolygonBatchData[]): RetainedPolygonBatch => {
-        polygons.push(items.map((item) => structuredClone(item)));
-        return {} as RetainedPolygonBatch;
-      },
-      drawRetained: () => {},
-      disposeRetained: () => {},
-    },
-    line: {
-      buildRetainedBatch: (items: LineBatchItem[]): RetainedLineBatch => {
-        lines.push(items.map((item) => ({ ...item })));
-        return {} as RetainedLineBatch;
-      },
-      drawRetainedBatch: () => {},
-      disposeRetainedBatch: () => {},
-    },
-    point: {
-      buildRetained: (points: PointInstanceDataFull[]): RetainedPointBatch => {
-        void points;
-        return {} as RetainedPointBatch;
-      },
-      drawRetained: () => {},
-      disposeRetained: () => {},
-    },
-    styles: {
-      getPointStyle: () => ({}) as never,
-      getLineStringStrokeStyle: () => ({
-        color: [1, 0, 0, 1] as [number, number, number, number],
-        width: 3,
-        opacity: 1,
-        lineStyle: 'solid' as const,
-      }),
-      getPolygonStyles: () => ({
-        fillColor: [1, 0, 0, 0.5] as [number, number, number, number],
-        strokeStyle: {
-          color: [0, 0, 1, 1] as [number, number, number, number],
-          width: 5,
-          opacity: 1,
-          lineStyle: 'solid' as const,
-        },
-      }),
-    },
-    viewport: (): [number, number] => [800, 600],
-  } as unknown as RetainedRendererSet;
+/** Where the widths of the style of a line and of a polygon are */
+const [OF_LINE, OF_POLYGON] = [4, 8];
 
-  return { renderers, polygons, lines };
-}
+const createdAt = (zoom: number) => ({ 'maplibre-gl-draw:createdZoom': zoom });
 
 describe('the declaration of a fixed line width (the negative convention)', () => {
-  it('a line without createdZoom is pushed with a negative value', () => {
-    const { renderers, lines } = createCapturingRenderers();
-    buildChunkBatches(
-      [
-        feature({
-          id: 'a',
-          type: 'LineString',
-          geometry: { type: 'LineString', coordinates: LINE_COORDS },
-        }),
-      ],
-      renderers,
-      [0, 0],
-    );
-
-    expect(lines).toHaveLength(1);
-    expect(lines[0][0].strokeWidth).toBe(-3);
+  it('a line without createdZoom is packed with a negative width', () => {
+    expect(widthOf(LINE, OF_LINE)).toEqual({ width: -4.5 });
   });
 
-  it('a line with createdZoom is pushed with a positive value', () => {
-    const { renderers, lines } = createCapturingRenderers();
-    buildChunkBatches(
-      [
-        feature({
-          id: 'a',
-          type: 'LineString',
-          geometry: { type: 'LineString', coordinates: LINE_COORDS },
-          properties: { 'maplibre-gl-draw:createdZoom': 12 },
-        }),
-      ],
-      renderers,
-      [0, 0],
-    );
-
-    expect(lines[0][0].strokeWidth).toBe(3);
-    expect(lines[0][0].createdZoom).toBe(12);
+  it('a line with createdZoom is packed with a positive width', () => {
+    const line = { ...LINE, properties: createdAt(12) };
+    expect(widthOf(line, OF_LINE)).toEqual({ width: 6, createdZoom: 12 });
   });
 
-  it('the outline of a polygon without createdZoom is pushed with a negative value', () => {
-    const { renderers, polygons } = createCapturingRenderers();
-    buildChunkBatches(
-      [feature({ id: 'p', type: 'Polygon', geometry: { type: 'Polygon', coordinates: [RING] } })],
-      renderers,
-      [0, 0],
-    );
-
-    expect(polygons).toHaveLength(1);
-    expect(polygons[0][0].style.strokeWidth).toBe(-5);
+  it('the outline of a polygon without createdZoom is packed with a negative width', () => {
+    expect(widthOf(POLYGON, OF_POLYGON)).toEqual({ width: -7.5 });
   });
 
-  it('the outline of a polygon with createdZoom is pushed with a positive value', () => {
-    const { renderers, polygons } = createCapturingRenderers();
-    buildChunkBatches(
-      [
-        feature({
-          id: 'p',
-          type: 'Polygon',
-          geometry: { type: 'Polygon', coordinates: [RING] },
-          properties: { 'maplibre-gl-draw:createdZoom': 10 },
-        }),
-      ],
-      renderers,
-      [0, 0],
-    );
-
-    expect(polygons[0][0].style.strokeWidth).toBe(5);
-    expect(polygons[0][0].createdZoom).toBe(10);
+  it('the outline of a polygon with createdZoom is packed with a positive width', () => {
+    const polygon = { ...POLYGON, properties: createdAt(10) };
+    expect(widthOf(polygon, OF_POLYGON)).toEqual({ width: 10, createdZoom: 10 });
   });
 });
