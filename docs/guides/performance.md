@@ -217,7 +217,7 @@ Other devices differ; measure yours as below.
 ## Images
 
 Images are decoded in a Worker, which the library starts from a `blob:`
-URL with the first image drawn. If the page sets a
+URL when there are images to draw. If the page sets a
 Content-Security-Policy, allow it with `worker-src blob:`. Without it the
 images are still drawn, but they are decoded on the thread of the page,
 and Safari holds the page for a tenth of a second and more for each large

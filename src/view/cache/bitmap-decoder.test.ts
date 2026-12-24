@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BitmapDecoder } from './bitmap-decoder.js';
+import { BitmapDecoder, DecoderEndedError } from './bitmap-decoder.js';
 
 interface Request {
   id: number;
@@ -19,6 +19,7 @@ const workers: FakeWorker[] = [];
 class FakeWorker {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onerror: ((event: { message: string; preventDefault(): void }) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
   readonly asked: Request[] = [];
   terminated = false;
   constructor(readonly url: string) {
@@ -57,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -128,7 +130,7 @@ describe('BitmapDecoder', () => {
     const waiting = decoder.decode(IMAGE, OPTIONS);
     workers[0].tell('ready');
     workers[0].crash('out of memory');
-    await expect(waiting).rejects.toThrow('out of memory');
+    await expect(waiting).rejects.toThrow(DecoderEndedError);
     expect(workers[0].terminated).toBe(true);
     expect(decodeHere).not.toHaveBeenCalled();
     const next = decoder.decode(IMAGE, OPTIONS);
@@ -137,6 +139,74 @@ describe('BitmapDecoder', () => {
     workers[1].tell('ready');
     workers[1].tell({ id: workers[1].asked[0].id, bitmap: made });
     expect(await next).toBe(made);
+  });
+
+  it('gives a Worker 32,000,000 bytes at most, and ends it once it has decoded them', async () => {
+    const photo = { size: 20_000_000 } as Blob;
+    const decoder = new BitmapDecoder();
+    const waiting = [1, 2, 3].map(() => decoder.decode(photo, OPTIONS));
+    expect(workers.map(({ asked }) => asked.length)).toEqual([2, 1]);
+    const [full, next] = workers;
+    full.tell('ready');
+    full.tell({ id: full.asked[0].id, bitmap: HERE });
+    expect(full.terminated).toBe(false);
+    full.tell({ id: full.asked[1].id, bitmap: HERE });
+    expect(full.terminated).toBe(true);
+    expect(next.terminated).toBe(false);
+    next.tell('ready');
+    next.tell({ id: next.asked[0].id, bitmap: HERE });
+    expect(await Promise.all(waiting)).toEqual([HERE, HERE, HERE]);
+    decoder.stop();
+    expect(next.terminated).toBe(true);
+  });
+
+  it('ends a Worker that has had nothing to decode for a second', async () => {
+    vi.useFakeTimers();
+    const decoder = new BitmapDecoder();
+    const decode = () => {
+      const waiting = decoder.decode(IMAGE, OPTIONS);
+      const worker = workers[workers.length - 1];
+      worker.tell('ready');
+      return {
+        worker,
+        waiting,
+        finish: () => worker.tell({ id: worker.asked.at(-1)?.id, bitmap: HERE }),
+      };
+    };
+    const first = decode();
+    vi.advanceTimersByTime(5_000);
+    expect(first.worker.terminated).toBe(false);
+    first.finish();
+    vi.advanceTimersByTime(900);
+    const second = decode();
+    expect(second.worker).toBe(first.worker);
+    vi.advanceTimersByTime(900);
+    second.finish();
+    vi.advanceTimersByTime(999);
+    expect(first.worker.terminated).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(first.worker.terminated).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    const third = decode();
+    expect(workers).toHaveLength(2);
+    third.finish();
+    decoder.stop();
+  });
+
+  it('fails for what waits when an answer cannot be read', async () => {
+    const waiting = new BitmapDecoder().decode(IMAGE, OPTIONS);
+    workers[0].tell('ready');
+    workers[0].onmessageerror?.();
+    await expect(waiting).rejects.toThrow(DecoderEndedError);
+    expect(workers[0].terminated).toBe(true);
+  });
+
+  it('lets go of the script when it is stopped before the Worker runs', async () => {
+    const decoder = new BitmapDecoder();
+    const waiting = decoder.decode(IMAGE, OPTIONS);
+    decoder.stop();
+    await expect(waiting).rejects.toThrow('stopped');
+    expect(revoke).toHaveBeenCalledWith('blob:script');
   });
 
   it('ends the Worker when it is stopped, and closes what still arrives', async () => {

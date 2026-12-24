@@ -224,7 +224,7 @@ draw.extensions.overlays.add({
 
 ## 画像
 
-画像は Worker でデコードします。Worker は、最初の画像を描くときに、
+画像は Worker でデコードします。Worker は、描く画像があるときに、
 ライブラリーが `blob:` の URL から作ります。ページに
 Content-Security-Policy を設定している場合は、`worker-src blob:` で
 許可してください。許可しなくても画像は描けますが、ページのスレッドで

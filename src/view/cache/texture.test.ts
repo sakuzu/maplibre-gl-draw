@@ -16,6 +16,7 @@ import {
   settle,
 } from '../../test-support/image-decoder.js';
 import { GPU_FLOOR_BYTES, GpuLedger, mipmappedTextureBytes } from '../gpu-ledger.js';
+import { DecoderEndedError } from './bitmap-decoder.js';
 import { TextureCache, type TextureInfo } from './texture.js';
 
 const PNG = pngDataUrl(64, 32);
@@ -411,6 +412,32 @@ describe('TextureCache images', () => {
     expect(decoder.started).toBe(8);
     await drawSettled(cache, { [src]: 1 });
     expect(decoder.started).toBe(9);
+  });
+
+  it('decodes an image again whose Worker ended, though it was never decoded before', async () => {
+    const cache = new TextureCache(createGl().gl);
+    drawFrame(cache, { [PNG]: 1 });
+    await settle();
+    drawFrame(cache, { [PNG]: 1 });
+    for (const decode of decoder.pending.splice(0)) decode.fail(new DecoderEndedError('ended'));
+    await settle();
+    expect(cache.getImageError(PNG)).toBeNull();
+    expect(await drawSettled(cache, { [PNG]: 1 })).not.toContain(null);
+    expect(decoder.started).toBe(2);
+  });
+
+  it('gives up an image that ends its Worker every time', async () => {
+    const cache = new TextureCache(createGl().gl);
+    drawFrame(cache, { [PNG]: 1 });
+    for (let frame = 0; frame < 10; frame++) {
+      await settle();
+      for (const decode of decoder.pending.splice(0)) decode.fail(new DecoderEndedError('ended'));
+      await settle();
+      drawFrame(cache, { [PNG]: 1 });
+    }
+    expect(decoder.started).toBe(3);
+    expect(cache.hasPendingWork).toBe(false);
+    expect(cache.getImageError(PNG)?.message).toBe('ended');
   });
 
   it('gives up an image whose upload keeps throwing', async () => {

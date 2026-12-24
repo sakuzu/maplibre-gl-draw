@@ -155,10 +155,11 @@ features, groups, files and layers without writing it.
   is drawn at, and when the images on the screen do not fit together, all
   of them are drawn a little coarser.
 - Safari no longer holds the page for a tenth of a second and more for
-  each large image it draws: the images are decoded in a Worker, made with
-  the first of them from a `blob:` URL. Where the Content-Security-Policy
-  of the page does not allow it (`worker-src blob:`), they are decoded on
-  the thread of the page, as before.
+  each large image it draws: the images are decoded in a Worker, made from
+  a `blob:` URL when there are images to decode. Where the
+  Content-Security-Policy of the page does not allow it
+  (`worker-src blob:`), they are decoded on the thread of the page, as
+  before.
 - `document.load`, `parseNative` and `parseGeoJSON` convert an image
   without holding the thread while the browser encodes it (Safari still
   holds it), and an

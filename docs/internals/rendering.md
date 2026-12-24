@@ -932,12 +932,14 @@ the limit of the GPU memory.
   first
 - The images are decoded in a Worker (`bitmap-decoder.ts`), since Safari
   decodes on the thread that asks. The library is not bundled and cannot
-  name a file of a Worker, so its script is a `blob:` URL. The Worker is made
-  with the first image, and ends with the renderer, or once no image has been
-  drawn for a while. Where it cannot be made or its script is not let run
-  (the Content-Security-Policy of the page), the images are decoded on the
-  thread of the page. When it fails while it runs, the images it had not
-  decoded are tried again, in another one
+  name a file of a Worker, so its script is a `blob:` URL. A Worker
+  holds the content of the images it was given, so it ends once it has
+  decoded 32,000,000 bytes of them, or has had nothing to decode for a
+  second, and the next image makes another one. Where it cannot be made or
+  its script is not let run (the Content-Security-Policy of the page), the
+  images are decoded on the thread of the page. When it fails while it
+  runs, the images it had not decoded are tried again in another one, three
+  times at most
 - Uploads happen only while rendering, never when a decode finishes: the
   context is shared with maplibre, which caches its GL state and resets that
   cache only after a custom layer's `render`. A frame uploads 4,194,304
