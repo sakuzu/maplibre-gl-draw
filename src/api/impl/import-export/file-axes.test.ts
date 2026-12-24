@@ -184,6 +184,15 @@ describe('what a feature of axes takes and does not, written to GeoJSON', () => 
 
   it('the error names the axes to give for the number of values', () => {
     expect(() => featureToGeoJSON(featureOf('Point', [1, 2, 3]))).toThrow("axes: { z: 'unknown' }");
+    // Also when only a later position has more values
+    expect(() =>
+      featureToGeoJSON(
+        featureOf('LineString', [
+          [1, 2],
+          [3, 4, 5],
+        ]),
+      ),
+    ).toThrow("axes: { z: 'unknown' }");
     expect(() => featureToGeoJSON(featureOf('Point', [1, 2, 3, 4]))).toThrow(
       "axes: { z: 'unknown', m: 'unknown' }",
     );

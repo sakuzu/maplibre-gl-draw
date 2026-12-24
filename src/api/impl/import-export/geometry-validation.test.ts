@@ -86,7 +86,8 @@ describe('describeCoordinateProblem', () => {
       'positions with a height where its axes name none (z)',
     );
     expect(describe({ z: 'h' }, [Number.POSITIVE_INFINITY], [1])).toBe('malformed coordinates');
-    expect(describe({ z: 'h' }, [1], [1, 2])).toBe('malformed coordinates');
+    expect(describe({ z: 'h' }, [1], [1, 2])).toBe('positions of 4 values where its axes take 3');
+    expect(describe(undefined, [], [1])).toContain("{ z: 'unknown' }");
   });
 
   it('refuses a ring whose first and last positions differ in their heights', () => {

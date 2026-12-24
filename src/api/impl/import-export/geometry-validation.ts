@@ -81,19 +81,32 @@ function coordinateDepth(value: unknown, axes: PositionAxes | undefined): number
   return depth + 1;
 }
 
+/** The number of values of the first position that has another number than expected (0 for none) */
+function otherValues(coordinates: unknown, expected: number): number {
+  if (!Array.isArray(coordinates)) return 0;
+  if (!Array.isArray(coordinates[0])) {
+    return coordinates.length === expected ? 0 : coordinates.length;
+  }
+  for (const item of coordinates) {
+    const found = otherValues(item, expected);
+    if (found !== 0) return found;
+  }
+  return 0;
+}
+
 /**
- * Why the first position has another number of values than the axes say, or a position a height
- * they do not name, or null when it is not so, or the first is no position
+ * Why a position has another number of values than the axes say, or a height they do not name, or
+ * null when it is not so
  */
 function valuesProblem(coordinates: unknown, axes: PositionAxes | undefined): string | null {
-  const values = valuesOfCoordinates(coordinates);
   const expected = valuesOfAxes(axes);
-  if (values < 2 || values > 4) return null;
-  if (values === expected) {
-    return coordinatesFitAxes(coordinates, axes)
+  const values = otherValues(coordinates, expected);
+  if (values === 0) {
+    return coordinatesFitAxes(coordinates, axes) || valuesOfCoordinates(coordinates) === 0
       ? null
       : 'positions with a height where its axes name none (z)';
   }
+  if (values < 2 || values > 4) return null;
   if (axes === undefined) {
     const given =
       values === 3 ? `{ z: '${UNKNOWN_AXIS}' }` : `{ z: '${UNKNOWN_AXIS}', m: '${UNKNOWN_AXIS}' }`;

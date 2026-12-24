@@ -953,7 +953,8 @@ export interface ParsedDocument {
  * `valuesLeftOutCount` counts the features something was left out of.
  *
  * @param input - A FeatureCollection, a Feature or a geometry. The features read may share its arrays of
- *   positions, which are not changed: copy it first to go on changing it
+ *   positions and the values of its attributes, which are not changed: copy it first to go on
+ *   changing it
  * @param options - The generator of the IDs, the layer and the reading of Multi geometries
  * @returns What was read
  * @throws `DrawError` with the code `unsupportedFormat` when the input is not GeoJSON, or
@@ -978,7 +979,8 @@ export function parseGeoJSON(
  * {@link parseGeoJSON}, and a group whose features are all left out is left out too.
  *
  * @param input - A document of the library, as `document.toJSON` writes it. The features read may share its arrays of
- *   positions, which are not changed: copy it first to go on changing it
+ *   positions and the values of its attributes, which are not changed: copy it first to go on
+ *   changing it
  * @param options - The generator of the IDs and the layer
  * @returns What was read
  * @throws `DrawError` with the code `unsupportedFormat` when the input is not a document of
