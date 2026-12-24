@@ -354,6 +354,21 @@ describe('the pictures of the points of a dataset', () => {
     expect(built.chunk.data.pictures).toBeFalsy();
   });
 
+  it('that move in the atlas move in the chunk before too, while the next is built', () => {
+    const { add, frame } = scene();
+    const { given, state } = picturesIn({});
+    const dataset = add({ rows: [point('a', 'star')], pointPictures: given });
+    const [before] = frame([dataset]);
+    dataset.setBaseStyle({ point: { pointRadius: 9 } });
+    state.u0 = 0.5;
+    const [giving] = frame([dataset], { settled: false });
+    expect(giving.chunk).toBe(before.chunk);
+    expect(giving.pictures?.places).toEqual([[0.5, 1]]);
+    const [built] = frame([dataset]);
+    expect(built.chunk).not.toBe(before.chunk);
+    expect(built.pictures?.places).toEqual([[0.5, 1]]);
+  });
+
   it('forget the places in an atlas that is gone', () => {
     const { add, frame } = scene();
     const { given } = picturesIn({});
@@ -487,6 +502,23 @@ describe('the selected points with a picture', () => {
     dataset.setSelectedIds(['a']);
     frame([dataset], { settled: false });
     expect(order).toEqual(['halo a']);
+  });
+
+  it('are drawn in their shape while they are thinned out', () => {
+    const { add, frame, order } = scene();
+    const dataset = add({
+      rows: [point('a', 'star'), point('b', 'star')],
+      pointPictures: picturesIn({}).given,
+      collisionThinning: { enabled: true },
+    });
+    dataset.setSelectedIds(['a', 'b']);
+    frame([dataset]);
+    const [shown] = dataset.getVisibleFeatureIds() ?? [];
+    const thinned = shown === 'a' ? 'b' : 'a';
+    const redrawn = shown === 'a' ? 'rows 0-1' : 'rows 1-2';
+    expect(order).toHaveLength(5);
+    expect(order).toEqual(expect.arrayContaining([`halo ${shown}`, redrawn]));
+    expect(order.indexOf(`one ${thinned}`)).toBe(order.indexOf(`halo ${thinned}`) + 1);
   });
 
   it('are drawn in their shape where the rows are drawn by kind', () => {

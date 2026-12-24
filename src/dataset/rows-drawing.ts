@@ -348,9 +348,11 @@ export class DatasetRowsDrawing {
 
   /**
    * Whether a row is a point drawn with a picture in a chunk of rows drawn in one draw: `redrawRow`
-   * then draws it over the highlight of the selection, as the chunk drew it
+   * then draws it over the highlight of the selection, as the chunk drew it. A point thinned out is
+   * drawn by no chunk: it has its mark over the highlight, as a point without a picture
    */
   redrawsRow(row: number): boolean {
+    if (this.isThinnedOut(row)) return false;
     const at = this.placeOf(row);
     if (at?.chunk.type !== 'rows') return false;
     return (this.rows as DatasetRows).pictureNumberOf(at.set.group, at.row) > 0;
@@ -360,6 +362,10 @@ export class DatasetRowsDrawing {
   redrawRow(row: number): void {
     const at = this.placeOf(row);
     if (at) this.chunks?.drawRange(at.set, at.chunk, at.row, at.row + 1);
+  }
+
+  private isThinnedOut(row: number): boolean {
+    return this.drawn !== null && this.drawn[row] === 0;
   }
 
   /** The set and the chunk that draw a row, and its number in the set */
@@ -390,7 +396,7 @@ export class DatasetRowsDrawing {
             ? this.atOnce.featureOf(String(at), this.frameCount)
             : this.styledFeature(at);
         },
-        hidden: (set, row) => this.drawn !== null && this.drawn[set.group.from + row] === 0,
+        hidden: (set, row) => this.isThinnedOut(set.group.from + row),
         inView: (set, row) => this.inView(set.group.from + row),
         textureOf: (set) => this.textureOf(set),
         picturesOf: () => this.pictures.drawn,

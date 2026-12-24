@@ -4470,7 +4470,10 @@ export interface PointPictureRequest {
     readonly settled: boolean;
     /** The names of the pictures in view, each once */
     readonly pictures: readonly string[];
-    /** The largest height each of them is drawn at, in CSS pixels */
+    /**
+     * The largest height each of them is drawn at, in CSS pixels, before the perspective of a tilted
+     * map, which draws those near the camera larger
+     */
     readonly heights: Float32Array;
 }
 

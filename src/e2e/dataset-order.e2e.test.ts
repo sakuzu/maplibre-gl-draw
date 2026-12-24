@@ -405,6 +405,10 @@ describe('the order of the rows of a dataset', () => {
           // The center, where the three overlap
           seen[name] = await colorAt(page, name, 0, 0);
           expected[name] = colorOf(2);
+          if (!pictured || kinds[2] !== 'point') continue;
+          // In the square of the picture, out of the circle of the point
+          seen[`${name}, the corner`] = await colorAt(page, name, 12, 12);
+          expected[`${name}, the corner`] = colorOf(2);
         }
       }
       expect(seen).toEqual(expected);
@@ -629,6 +633,45 @@ describe('the order of the rows of a dataset', () => {
     // The point without a picture has the same ring around its circle
     expect(await colorAt(page, 'selected', 100, 0)).toBe(colorOf(1));
     expect(await colorAt(page, 'selected', 115, 0)).toBe(colors[2]);
+    await page.close();
+  });
+
+  it('draws no picture of a point thinned out, and its circle over the highlight', {
+    timeout: browserTimeout(120_000),
+  }, async () => {
+    const page = await openPage(FLAT);
+    const at = placeOf(FLAT);
+    const xs = [0, 20];
+    const rows = xs.map((x, i) => rowOf(i, 'point', at, [x, 0], 0));
+    await take(page, 'thinned', [
+      {
+        ...lookOf(rows),
+        id: 'data',
+        rows,
+        pictured: 'all',
+        collisionThinning: { enabled: true },
+      } as PageOptions,
+    ]);
+    const ids = await page.evaluate(() => [
+      ...((window as unknown as OrderWindow).draw.datasets.get('data')?.listVisibleRowIds() ?? []),
+    ]);
+    expect(ids).toHaveLength(1);
+    const shown = rows.findIndex(({ id }) => id === ids[0]);
+    const thinned = 1 - shown;
+    /** A corner of the square of a point, on the side away from the other */
+    const cornerOf = (row: number) => (xs[row] as number) + (row === 0 ? -12 : 12);
+    expect(await colorAt(page, 'thinned', cornerOf(shown), 12)).toBe(colorOf(shown));
+    const nothing = await colorAt(page, 'thinned', 200, 100);
+    expect(await colorAt(page, 'thinned', cornerOf(thinned), 12)).toBe(nothing);
+    expect(await colorAt(page, 'thinned', cornerOf(thinned), 0)).toBe(nothing);
+
+    await page.evaluate(async (id) => {
+      const w = window as unknown as OrderWindow;
+      w.draw.datasets.get('data')?.setSelectedRowIds([id]);
+      w.pictures.selected = await w.readPicture();
+    }, `r${thinned}`);
+    expect(await colorAt(page, 'selected', cornerOf(thinned), 0)).toBe(colorOf(thinned));
+    expect(await colorAt(page, 'selected', cornerOf(thinned), 12)).not.toBe(colorOf(thinned));
     await page.close();
   });
 

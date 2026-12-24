@@ -232,7 +232,7 @@ export interface PointPictureRequest {
   readonly settled: boolean;
   /** The names of the pictures, each once */
   readonly pictures: readonly string[];
-  /** The largest height each is drawn at (CSS px) */
+  /** The largest height each is drawn at (CSS px), before the perspective of a tilted map */
   readonly heights: Float32Array;
 }
 
