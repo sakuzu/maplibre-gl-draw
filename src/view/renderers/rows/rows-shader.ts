@@ -209,8 +209,8 @@ flat out vec2 v_dash_w;
 flat out vec3 v_dash_miter0;
 flat out vec3 v_dash_miter1;
 #endif
-// A point: the offset in device pixels, or the place in the atlas of its picture. A segment: the signed distance from its center line, the
-// position along it, and for a dashed one its position on the line (CSS px). An edge of an
+// A point: the offset in device pixels, or the place in the atlas of its picture. A segment: the
+// signed distance from its center line, the position along it, and for a dashed one its position on the line (CSS px). An edge of an
 // outline: the signed distance. w: its longitude from the antimeridian in view (of its position
 // before it is widened on the screen)
 invariant out vec4 v_geom;

@@ -201,13 +201,17 @@ function scene(
     { ledger: new GpuLedger(), stats, ...sides },
   );
   /** Draws a frame, and gives what it drew */
-  const frame = ({ settled = true, ms = Number.POSITIVE_INFINITY } = {}): string[] => {
+  const frame = ({
+    settled = true,
+    ms = Number.POSITIVE_INFINITY,
+    bounds = VIEW,
+  } = {}): string[] => {
     drawn.length = 0;
     chunks.beginFrame();
     chunks.beginPass({
       projectionData: {} as RowChunksPass['projectionData'],
       zoom: 4,
-      bounds: VIEW,
+      bounds,
       factors: NEUTRAL_DRAW_FACTORS,
       budget: createChunkBuildBudget(ms),
       settled,
@@ -493,6 +497,12 @@ describe('the pictures of the points', () => {
     expect(chunks.chunksInView(set).map(({ data }) => [...(data.pictures?.numbers ?? [])])).toEqual(
       [[3], [1]],
     );
+    // Built, and out of the view of another pass
+    frame({ bounds: [2.5, -10, 10, 10] });
+    expect(chunks.chunksInView(set).map(({ data }) => [...(data.pictures?.numbers ?? [])])).toEqual(
+      [[1]],
+    );
+    expect(live.size).toBe(2);
   });
 });
 

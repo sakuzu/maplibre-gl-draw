@@ -276,8 +276,8 @@ function makeTexture(
  *
  * The picture stands upright on the screen, as high as the point is wide (its stroke left out). On
  * a pitched map it is smaller the farther it is, by half of what the perspective makes it, as the
- * icons drawn one at a time are; and a picture smaller than a pixel is drawn a pixel large and
- * fainter by as much, so that it does not flicker.
+ * icons drawn one at a time are; and a picture smaller than a pixel of the device is drawn a pixel
+ * large and fainter by as much, so that it does not flicker.
  *
  * @internal
  */

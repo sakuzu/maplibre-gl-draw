@@ -598,7 +598,9 @@ export function resolveRowStyle<G extends object>(
     }
     case 'Point':
     case 'MultiPoint':
-      return context.rowsStyles.point(style, type, ruleColor) ?? -1;
+      return rows.pictureNumberOf(group, row) > 0
+        ? context.rowsStyles.marker(style, type, ruleColor)
+        : (context.rowsStyles.point(style, type, ruleColor) ?? -1);
     default:
       return -1;
   }

@@ -278,6 +278,12 @@ interface Shot {
   /** The factor of the sizes (the points have a radius of 32 px) */
   scale?: number;
   opacity?: number;
+  /** Where the points are, in degrees north of the center (the center when omitted) */
+  north?: number;
+  /** How much the w of the clip position grows by degree north (0 when omitted: seen from above) */
+  tilt?: number;
+  /** The whole picture is red: taken from within its upper left */
+  red?: boolean;
 }
 
 /** The modules the page draws with */
@@ -385,17 +391,19 @@ vec4 projectTileWithElevation(vec2 p, float z) { return u_projection_matrix * ve
 
   // The whole canvas is 0.004 of the Mercator plane, about its center
   const s = 500;
-  const matrix = [s, 0, 0, 0, 0, -s, 0, 0, 0, 0, 0.1, 0, -s / 2, s / 2, 0, 1];
-  const projectionData = {
-    mainMatrix: matrix,
-    tileMercatorCoords: [0, 0, 1, 1],
-    clippingPlane: [0, 0, 0, 0],
-    projectionTransition: 0,
-    fallbackMatrix: matrix,
-  } as unknown as import('maplibre-gl').ProjectionData;
-  renderer.setOffsetUniforms(M.calculateOffsetUniforms([0, 0], matrix));
-
-  w.shoot = ({ rows, aspect, scale = 1, opacity = 1 }) => {
+  w.shoot = ({ rows, aspect, scale = 1, opacity = 1, north = 0, tilt = 0, red = false }) => {
+    // The w is 1 at the center, and grows to the north
+    const perDegree = -360 * tilt;
+    const w0 = 1 - perDegree / 2;
+    const matrix = [s, 0, 0, 0, 0, -s, 0, perDegree, 0, 0, 0.1, 0, -s / 2, s / 2, 0, w0];
+    const projectionData = {
+      mainMatrix: matrix,
+      tileMercatorCoords: [0, 0, 1, 1],
+      clippingPlane: [0, 0, 0, 0],
+      projectionTransition: 0,
+      fallbackMatrix: matrix,
+    } as unknown as import('maplibre-gl').ProjectionData;
+    renderer.setOffsetUniforms(M.calculateOffsetUniforms([0, 0], matrix));
     const palette = new M.RowsPalette();
     const draft = new M.RowsDraft(rows.length, 0, undefined, palette);
     rows.forEach((row, at) => {
@@ -408,7 +416,7 @@ vec4 projectTileWithElevation(vec2 p, float z) { return u_projection_matrix * ve
       draft.part(0, null);
       if (row.kind === 'point') {
         if (row.picture > 0) draft.picture(row.picture, 32);
-        draft.instance(0, at, draft.coord(0, 0), -1, -1, -1, 0, row.picture);
+        draft.instance(0, at, draft.coord(0, north), -1, -1, -1, 0, row.picture);
       } else {
         const c = [
           [-1, -1],
@@ -434,7 +442,8 @@ vec4 projectTileWithElevation(vec2 p, float z) { return u_projection_matrix * ve
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16UI, 128, 1, 0, RED_INTEGER, UNSIGNED_SHORT, bits);
 
     const pictures = new M.RowsPictures(gl, ledger, 'rows');
-    if (aspect !== null) pictures.write(atlas, [1], [0.5, 0, 1, 1, aspect]);
+    if (aspect !== null)
+      pictures.write(atlas, [1], red ? [0.55, 0.1, 0.7, 0.4, aspect] : [0.5, 0, 1, 1, aspect]);
 
     gl.viewport(0, 0, size, size);
     gl.clearColor(1, 1, 1, 1);
@@ -536,6 +545,26 @@ describe('what the program draws of the pictures', () => {
     const at = await shoot({ rows: [PICTURED], aspect: 1, scale: 0.5, opacity: 0.5 });
     expectColor(at(-12, 12), [255, 127, 127]);
     expectColor(at(-18, 12), WHITE);
+  });
+
+  it('is smaller the farther it is on a pitched map, by half of the perspective', async () => {
+    // The point is at 0.2 degrees north, where the w is 2: 8.9 px up the screen from the center,
+    // its picture 3 / 4 of its size
+    const at = await shoot({ rows: [PICTURED], aspect: 1, north: 0.2, tilt: 5, red: true });
+    const heights = Array.from({ length: SIZE }, (_, i) => i - SIZE / 2).filter(
+      (y) => at(0, y)[1] < 128,
+    );
+    expect(heights.length).toBeGreaterThanOrEqual(47);
+    expect(heights.length).toBeLessThanOrEqual(49);
+    expect((heights[0] + (heights.at(-1) as number)) / 2).toBeCloseTo(8.4, 0);
+  });
+
+  it('is a pixel, fainter by as much, when it is smaller than a pixel', async () => {
+    // Half a pixel high and wide: a quarter of the ink of a pixel, wherever it falls
+    const at = await shoot({ rows: [PICTURED], aspect: 1, scale: 1 / 128, red: true });
+    let ink = 0;
+    for (let y = -3; y < 3; y++) for (let x = -3; x < 3; x++) ink += 255 - at(x, y)[1];
+    expect(Math.abs(ink - 255 / 4)).toBeLessThanOrEqual(2);
   });
 
   it('is under the rows after it, and over those before it', async () => {
