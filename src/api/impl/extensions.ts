@@ -26,7 +26,12 @@ import type {
 } from '../extension/feature-type.js';
 import type { ModeFactory } from '../extension/mode.js';
 import type { Plugin } from '../extension/plugin.js';
-import type { CompanionProvider, HandleProvider, SnapProvider } from '../extension/provider.js';
+import type {
+  CompanionProvider,
+  FileProvider,
+  HandleProvider,
+  SnapProvider,
+} from '../extension/provider.js';
 import type { OverlayRenderer } from '../extension/render.js';
 import type {
   ExtensionsCollections,
@@ -244,6 +249,7 @@ export interface ExtensionRegistries {
   readonly snapProviders: Registry<SnapProvider>;
   readonly handleProviders: Registry<HandleProvider>;
   readonly companionProviders: Registry<CompanionProvider>;
+  readonly fileProviders: Registry<FileProvider>;
   readonly transformProviders: TransformProviderStack;
 }
 
@@ -350,6 +356,11 @@ export function createExtensionsCollections(
     'companion provider',
     record,
   );
+  const fileProviders: ProvidersCollection<FileProvider> = namedCollection(
+    registries.fileProviders,
+    'file provider',
+    record,
+  );
 
   return {
     plugins: pluginsCollection,
@@ -359,6 +370,7 @@ export function createExtensionsCollections(
     snapProviders,
     handleProviders,
     companionProviders,
+    fileProviders,
     getTransformProvider: () => registries.transformProviders.current(),
     setTransformProvider(provider) {
       validateTransformProvider(provider);

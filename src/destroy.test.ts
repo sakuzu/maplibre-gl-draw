@@ -121,6 +121,7 @@ describe('draw.destroy()', () => {
       () => draw.on('feature.created', () => {}),
       () => draw.extensions.plugins.add({ name: 'late', onAdd: lateInstall }),
       () => draw.extensions.snapProviders.add({ name: 'late', candidates: () => [] }),
+      () => draw.extensions.fileProviders.add({ name: 'late', getFile: async () => undefined }),
     ];
     for (const call of calls) {
       expect(call).toThrow(expect.objectContaining({ name: 'DrawError', code: 'invalidState' }));
@@ -179,6 +180,7 @@ describe('the instance after destroy', () => {
       'extensions.snapProviders',
       'extensions.handleProviders',
       'extensions.companionProviders',
+      'extensions.fileProviders',
     ]) {
       expect(namespaces).toContain(namespace);
     }

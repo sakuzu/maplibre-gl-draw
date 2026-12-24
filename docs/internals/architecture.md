@@ -649,9 +649,9 @@ with `on` of its context, and the names carry no prefix
   `dataset.click` and `map.click` from the InputRouter, the datasets that
   come and go, `layerStack.change` from the CustomLayer, `image.request`
   from the image mode, `load.error` when the image of an Image feature
-  fails to decode, and `drag.started`, `drag.changed`, `drag.ended` and
-  `drag.written` from the drag of select mode. `connectEngineEvents`
-  passes them on as events.
+  fails to decode or no file provider has it, and `drag.started`,
+  `drag.changed`, `drag.ended` and `drag.written` from the drag of select
+  mode. `connectEngineEvents` passes them on as events.
 
 The full list of events, their payloads and their order is in
 [events.md](../reference/events.md).
@@ -895,7 +895,7 @@ write methods and the public API still accept any existing layer.
 The extension host (`createExtensionHost` in
 `src/api/impl/extension-host.ts`) holds the extensions of one instance
 behind `draw.extensions`: the plugins, the modes, the feature types, the
-overlays and the snap, handle and companion providers. The contracts are in
+overlays and the snap, handle, companion and file providers. The contracts are in
 `src/api/extension/`; how to write a plugin is in
 [plugins.md](../guides/plugins.md).
 
@@ -938,9 +938,9 @@ become one notification and one `document.changed`.
 ### Extension points
 
 Besides the plugins, `draw.extensions` has a collection per kind: `modes`,
-`featureTypes`, `overlays`, `snapProviders`, `handleProviders` and
-`companionProviders`. Adding returns a function that removes what was
-added. Their use is described in [custom-types.md](../guides/custom-types.md).
+`featureTypes`, `overlays`, `snapProviders`, `handleProviders`,
+`companionProviders` and `fileProviders`. Adding returns a function that
+removes what was added. Their use is described in [custom-types.md](../guides/custom-types.md).
 The host installs each into the registries the engine reads, through the
 adapters of `src/api/impl/adapters.ts` and `render-context.ts`: a feature
 type becomes a `FeatureTypeHandler` of `src/extension/`, whose renderer is

@@ -48,6 +48,7 @@ const removeLogger = draw.extensions.plugins.add(logger);
 | `snapProviders` | 独自の吸着の候補 |
 | `handleProviders` | 選んだ地物に付ける独自のハンドル |
 | `companionProviders` | 地物の 1 段下に描き、そこでクリックを受けるもの |
+| `fileProviders` | 文書が名前だけを持ち、中身を持たない画像 |
 
 どのコレクションも同じメソッドを持ちます。`add` と `addMany` で登録し、
 `remove(name)` と `removeMany(names)` で外します。`get`、`list`、
@@ -698,6 +699,48 @@ draw.setMode('draw_rectangle');
   取り消されたタッチ) に届きます。何も作らず、押し下げで始めたものを
   捨てます
 - パンは `onDragEnd`、`onDragCancel`、`onExit` で戻します
+
+## 文書の外に置く画像
+
+ライブラリーは、読み込んだ画像を文書に埋め込みます。自分のストレージに
+置くときは、ファイルの ID と画素の大きさを持つ Image の地物を作り、中身を
+返すファイルのプロバイダーを足します。
+
+<!-- docs-check:
+declare const storage: { download(id: string): Promise<Blob | undefined> };
+-->
+
+```ts
+draw.extensions.fileProviders.add({
+  name: 'storage',
+  getFile: (id) => storage.download(id),
+});
+
+draw.features.create({
+  type: 'Image',
+  geometry: { type: 'Point', coordinates: [139.767, 35.681] },
+  properties: {
+    'maplibre-gl-draw:imageFileId': 'photo-1',
+    'maplibre-gl-draw:imageWidth': 1200,
+    'maplibre-gl-draw:imageHeight': 800,
+  },
+});
+```
+
+- 画面にある画像だけを求めます。ファイルが届くまでは、その場所に灰色の
+  四角を描きます
+- 受け付けるのは PNG、JPEG、WebP、GIF の画像です。それ以外のものや
+  `undefined` が返ったときと、Promise が拒否されたときは、次の
+  プロバイダーに求めます
+- 届いた中身は文書に書きません。`document.changed` は届かず、
+  `draw.document.toJSON()` にも入りません。画像を入れてファイルに書くには、
+  `draw.document.stringify` の `getFile` を使います
+- どのプロバイダーにもファイルが無いときは、そのファイルを使う地物ごとに、
+  コード `notFound` の `image.failed` が届きます。通信が戻ったときなどは、
+  プラグインの `ctx.invalidate({ type: 'Image' })` でもう一度求めます
+- ライブラリーが持つのは 256 個、128 MB までです。同じファイルを後でまた
+  求めることがあるので、取得に時間がかかるときは、自分の側でも
+  キャッシュしてください
 
 ## 拡張を外す
 

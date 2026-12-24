@@ -48,6 +48,7 @@ Every kind of extension has a collection under `draw.extensions`:
 | `snapProviders` | Snapping candidates of your own |
 | `handleProviders` | Handles of your own on the selected features |
 | `companionProviders` | Things drawn and clicked one step below a feature |
+| `fileProviders` | The images the document names and does not hold |
 
 The collections share the same methods: `add` and `addMany` register,
 `remove(name)` and `removeMany(names)` take back, and `get`, `list`,
@@ -714,6 +715,46 @@ pointer goes down, and turns it on again when the drag ends:
   finger, a cancelled touch). Create nothing and drop what the press
   started
 - Turn the pan on again in `onDragEnd`, `onDragCancel` and `onExit`
+
+## Images kept outside the document
+
+The library embeds the images it loads in the document. To keep them in a
+storage of your own, create the Image features with the ID of the file and
+its size in pixels, and add a file provider that gives the content:
+
+<!-- docs-check:
+declare const storage: { download(id: string): Promise<Blob | undefined> };
+-->
+
+```ts
+draw.extensions.fileProviders.add({
+  name: 'storage',
+  getFile: (id) => storage.download(id),
+});
+
+draw.features.create({
+  type: 'Image',
+  geometry: { type: 'Point', coordinates: [139.767, 35.681] },
+  properties: {
+    'maplibre-gl-draw:imageFileId': 'photo-1',
+    'maplibre-gl-draw:imageWidth': 1200,
+    'maplibre-gl-draw:imageHeight': 800,
+  },
+});
+```
+
+- Only the images on the screen are asked for. A gray box is drawn in their
+  place until their files arrive
+- A PNG, JPEG, WebP or GIF image is taken. For anything else, for
+  `undefined` and for a promise that is rejected, the next provider is asked
+- What arrives is not written to the document: no `document.changed`
+  arrives, and `draw.document.toJSON()` does not write it. To write a file
+  with its images, use the `getFile` of `draw.document.stringify`
+- When no provider has a file, `image.failed` arrives for each of its
+  features with the code `notFound`. `ctx.invalidate({ type: 'Image' })` in
+  a plugin asks again, for example when the network is back
+- The library keeps 256 files and 128 MB at most, and may ask for the same
+  file again later, so keep a cache of your own if a download is expensive
 
 ## Taking extensions back
 

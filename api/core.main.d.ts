@@ -4706,7 +4706,8 @@ export interface ExtensionContext {
     /** The conversion between the map and the screen */
     readonly screen: ScreenContext;
     /**
-     * Asks for the features to be drawn again.
+     * Asks for the features to be drawn again, and for the files of the images that no
+     * {@link FileProvider} gave.
      *
      * @param filter - Only the features of this type, or with these IDs; every feature when it
      *   is left out
@@ -5851,28 +5852,37 @@ export interface CompanionProvider {
  * holds the ID only. Its size on the map is decided by `features.create` as for a load (see
  * there).
  *
- * The instance asks for a file when it is to draw a feature whose file the Store does not hold,
- * once per ID, and asks the providers in the order they were added until one gives the file.
- * Until then the image is drawn as its frame: its outline at its place, its size and its
- * rotation, with nothing inside. When a provider gives the file, the instance keeps it beside
- * the document (it is not written to the document, no `document.changed` arrives, and
- * `document.toJSON` does not write it), and draws the features of that file again. The files
- * kept so are held within limits of their number and of their bytes, 256 files and
- * 128,000,000 bytes by default (constants of the library): past them, the ones used
- * least lately are let go of, and asked for again when they are to be drawn. When none gives a
- * file, the frame stays and `image.failed` arrives with the ID of the feature; the file is asked
- * for again at the next `invalidate` of its features.
+ * The instance asks for a file when it is to draw a feature on the screen whose file the document
+ * does not hold, once at a time per ID, and asks the providers in the order they were added until
+ * one gives an image. Until then the image is drawn as its frame: a gray box of its place, its
+ * size, its rotation and its opacity. When a provider gives the file, the instance keeps it
+ * beside the document (it is not written to the document, no `document.changed` arrives, and
+ * `document.toJSON` does not write it), and draws the features of that file again. A file the
+ * document takes in meanwhile is drawn from the document.
+ *
+ * The files kept so are held within limits of their number and of their bytes, 256 files and
+ * 128,000,000 bytes (constants of the library), which count the files being asked for: past
+ * them, those not on the screen are let go of first, and then those already drawn at the size
+ * they need, which stay drawn. One let go of is asked for again when it is to be drawn at another
+ * size. A file larger than the limit is refused.
+ *
+ * When none gives a file, the frame stays, and `image.failed` arrives with the code `notFound`
+ * for each feature drawn from it, once until the file arrives. The file is asked for again after
+ * the next `invalidate` of its features (`invalidate({ type: 'Image' })` for all of them), or
+ * when a provider is added.
  */
 export interface FileProvider {
     /** The name it is registered under */
     readonly name: string;
     /**
-     * The content of a file by its ID.
+     * The content of a file by its ID: a PNG, JPEG, WebP or GIF image, which its bytes tell and
+     * not its `type`. Anything else is refused, and the next provider is asked; so is a promise
+     * that is rejected.
      *
      * @param id - The ID of the file, as the document names it
      * @returns The file, or `undefined` when this provider does not have it
      */
-    getFile(id: string): Promise<FileData | undefined>;
+    getFile(id: string): Promise<Blob | undefined>;
 }
 
 /**

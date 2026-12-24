@@ -22,6 +22,7 @@ import type { PluginInteractions } from '../../modes/handler.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { snapContextOf } from '../../snapping/snap-context.js';
 import type { BoundingBox, Feature as StoredFeature } from '../../store/types.js';
+import type { ExternalFiles } from '../../view/external-files.js';
 import type { FeatureCompanionRegistry } from '../../view/feature-companion.js';
 import type { CustomLayerInterface } from '../../view/layer/index.js';
 import type { Draw } from '../draw.js';
@@ -83,6 +84,8 @@ export interface ExtensionHostDeps {
   readonly customLayer: CustomLayerInterface;
   readonly modeManager: ModeManager;
   readonly featureCompanions: FeatureCompanionRegistry;
+  /** The images the document does not hold, which the file providers give */
+  readonly externalFiles: ExternalFiles;
   /** The frontmost hit at a point, with the click tolerance */
   readonly hitTestTopmost: HitTestTopmost;
   /** A frontmost hit tester with another tolerance, in pixels */
@@ -124,7 +127,7 @@ export interface ExtensionHost {
  * @internal
  */
 export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
-  const { map, context, customLayer, modeManager, featureCompanions } = deps;
+  const { map, context, customLayer, modeManager, featureCompanions, externalFiles } = deps;
   const { store } = context;
   const terrain = customLayer.getTerrainContext();
   let destroyed = false;
@@ -245,6 +248,13 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
           featureCompanions.register(adaptCompanionProvider(provider, adapterDeps)),
       }),
     ),
+    fileProviders: createRegistry(
+      guarded({
+        kind: 'file provider',
+        validate: (_, provider) => validateExtension('file provider', provider),
+        install: (_, provider) => externalFiles.addSource(provider),
+      }),
+    ),
     transformProviders: createTransformProviderStack(),
   };
   const collections = createExtensionsCollections(registries);
@@ -261,6 +271,7 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
     autoNameGenerator: context.autoNameGenerator,
     selectionExtensions: context.selectionScope.extensions,
     spatialIndex: context.spatialIndex,
+    externalFiles,
     modeManager,
     getDraw,
     collections,
@@ -503,6 +514,7 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       }
       // The plugins go first, with what they added, then the rest in the reverse order
       registries.plugins.clear();
+      registries.fileProviders.clear();
       registries.companionProviders.clear();
       registries.handleProviders.clear();
       registries.snapProviders.clear();

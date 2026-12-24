@@ -41,6 +41,7 @@ import { createDisplaySnapProviders } from '../../snapping/providers/display.js'
 import type { InstanceDocument } from '../../store/document-access.js';
 import type { Mode } from '../../store/types.js';
 import { createRenderCoordinator } from '../../view/coordinator.js';
+import { ExternalFiles } from '../../view/external-files.js';
 import { createFeatureCompanionRegistry } from '../../view/feature-companion.js';
 import { HighlightSets } from '../../view/highlight-sets.js';
 import { attachSlotLayers } from '../../view/layer/attach.js';
@@ -399,6 +400,9 @@ export function createEngine(
   // the instance goes)
   const highlights = new HighlightSets(() => map.triggerRepaint());
   teardown.add(() => highlights.clear());
+  // The contents of the images the document does not hold, from the file providers
+  const externalFiles = new ExternalFiles(() => map.triggerRepaint());
+  teardown.add(() => externalFiles.dispose());
   const customLayer = createCustomLayer({
     map,
     store,
@@ -418,9 +422,12 @@ export function createEngine(
     // Additions and removals of separators are announced (layerStack.changed)
     isExternalEntry: context.isExternalEntry,
     onSlotsChange: (slots) => eventEmitter.emit('layerStack.change', { slots }),
-    // The failure to load the image of an Image feature (the image.failed event)
-    onImageError: (featureId, error) =>
-      eventEmitter.emit('load.error', { source: 'image', featureId, error }),
+    images: {
+      files: externalFiles,
+      // The failure of the image of an Image feature (the image.failed event)
+      onError: (featureId, error) =>
+        eventEmitter.emit('load.error', { source: 'image', featureId, error }),
+    },
     highlights,
     extentReadback: build.extentReadback,
   });
@@ -466,6 +473,7 @@ export function createEngine(
     customLayer,
     modeManager,
     featureCompanions,
+    externalFiles,
     hitTestTopmost,
     hitTestTopmostWith: (tolerancePx) =>
       createTopmostHitTester({

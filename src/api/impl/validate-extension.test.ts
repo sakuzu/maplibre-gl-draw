@@ -26,6 +26,7 @@ const VALID: Record<ExtensionKind, unknown> = {
   'snap provider': { name: 's', candidates: () => [] },
   'handle provider': { name: 'h', handles: () => [], onDrag: () => null },
   'companion provider': { name: 'c', has: () => false, draw: noop, hitTest: () => null },
+  'file provider': { name: 'f', getFile: async () => undefined },
 };
 
 /** Values of a wrong shape for each kind, with the member the error names */
@@ -56,6 +57,7 @@ const INVALID: Array<[ExtensionKind, unknown, string | undefined]> = [
   ],
   ['companion provider', { name: 'c', has: noop, hitTest: noop }, 'draw'],
   ['companion provider', { ...(VALID['companion provider'] as object), onClick: 1 }, 'onClick'],
+  ['file provider', { name: 'f' }, 'getFile'],
 ];
 
 describe('validateExtension', () => {

@@ -572,6 +572,7 @@ export function createModeHarness(options: {
     autoNameGenerator,
     selectionExtensions: createSelectionExtensionRegistry(),
     spatialIndex: { invalidate: () => {}, invalidateEvery: () => {}, invalidateType: () => {} },
+    externalFiles: { clearFailures: () => {} },
     modeManager,
     getDraw: () => draw,
     collections,

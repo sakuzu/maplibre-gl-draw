@@ -9,7 +9,9 @@
  * Every texture is made at the size the image covers on the screen (`image-levels.ts`), so that
  * the images on the screen are all drawn within the limit of the instance, whatever their number
  * and their size. An image is kept as its encoded content (a `Blob`), and decoded each time a
- * texture of it is made at another size: no decoded image stays.
+ * texture of it is made at another size: no decoded image stays. The content of an image the
+ * document does not hold stays with the `ExternalFiles`, which may let go of it once the texture
+ * is made.
  *
  * Every texture is uploaded while the engine is rendering (inside the custom layer's render),
  * never when a decode finishes: the GL context is shared with maplibre, and outside a render call
@@ -22,8 +24,15 @@ import {
   readImageBlob,
 } from '../../shared/utils/embedded-image.js';
 import { readOrientation } from '../../shared/utils/image-orientation.js';
+import type { ExternalFile, ExternalFiles } from '../external-files.js';
 import { GpuLedger, giveStorage, mipmappedTextureBytes } from '../gpu-ledger.js';
-import { bytesAtLevel, type ImageSize, planLevels, sizeAtLevel } from './image-levels.js';
+import {
+  bytesAtLevel,
+  type ImageSize,
+  type ImageToPlan,
+  planLevels,
+  sizeAtLevel,
+} from './image-levels.js';
 
 /** The part the textures of the images are recorded under in the GPU ledger */
 const IMAGES_PART = 'images';
@@ -48,9 +57,18 @@ const MAX_DECODING_PIXELS = 2 * 4096 * 4096;
 const MAX_OPENINGS = 8;
 const OPENING_BUDGET_MS = 8;
 
+/**
+ * What an image is drawn from: an embedded PNG/JPEG/WebP/GIF data URL, or a file the document does
+ * not hold
+ *
+ * @internal
+ */
+export type ImageSource = string | ExternalFile;
+
 /** The content of an image */
 interface ImageContent {
-  readonly blob: Blob;
+  /** Null for an external file, which has its own (`contentOf`) */
+  readonly blob: Blob | null;
   /** The size in pixels, as the image is turned */
   readonly size: ImageSize;
 }
@@ -73,9 +91,11 @@ interface TextureLevel {
 
 /** An image drawn lately */
 interface ImageEntry {
-  readonly src: string;
+  readonly src: ImageSource;
   /** The content and the size of the image, or null until they are read */
   content: ImageContent | null;
+  /** The size the image is told to have, for its room until it is read (an external file) */
+  expectedSize: ImageSize | null;
   /** Whether the content is being read */
   opening: boolean;
   /** Whether the size is known to be the one of the image as it is turned (`checkSize`) */
@@ -129,7 +149,7 @@ export type ImageScaleFn = (size: Readonly<ImageSize>) => number;
  * @internal
  */
 export class TextureCache {
-  private readonly entries = new Map<string, ImageEntry>();
+  private readonly entries = new Map<ImageSource, ImageEntry>();
   private openings = 0;
   private decodes = 0;
   private decodingPixels = 0;
@@ -144,17 +164,20 @@ export class TextureCache {
   /**
    * @param ledger Where the bytes of the textures are recorded, under the limit of the instance
    * @param requestFrame Asks for a frame: an image is ready to be drawn, or has failed
+   * @param files The files the document does not hold, whose frames follow the ones here
    */
   constructor(
     private readonly gl: WebGL2RenderingContext,
     private readonly ledger: GpuLedger = new GpuLedger(),
     private readonly requestFrame: () => void = () => {},
+    private readonly files: ExternalFiles | null = null,
   ) {}
 
   /** Starts a frame */
   beginFrame(): void {
     this.frame++;
     this.uploadedPixels = 0;
+    this.files?.beginFrame();
   }
 
   /**
@@ -163,17 +186,27 @@ export class TextureCache {
    * Call it while rendering. It returns null while there is no texture to draw: the image is being
    * read, has failed (`getImageError`), or has no room. A frame is asked for when that changes.
    *
-   * @param src An embedded PNG/JPEG/WebP/GIF data URL
+   * @param src What the image is drawn from
    * @param scaleOf How large the image is drawn
+   * @param expectedSize The size an external file is told to have. Room is kept for it until it
+   *   arrives: the images drawn before it would be made again at a coarser level otherwise
    */
-  acquireImageTexture(src: string, scaleOf: ImageScaleFn): TextureInfo | null {
+  acquireImageTexture(
+    src: ImageSource,
+    scaleOf: ImageScaleFn,
+    expectedSize: ImageSize | null = null,
+  ): TextureInfo | null {
     const entry = this.entries.get(src) ?? this.addEntry(src);
     entry.lastUsed = Date.now();
     if (entry.frame !== this.frame) {
       entry.frame = this.frame;
       entry.scale = 0;
     }
-    if (!entry.content) return null;
+    if (!entry.content) {
+      entry.expectedSize = expectedSize;
+      if (expectedSize) entry.scale = Math.max(entry.scale, scaleOf(expectedSize));
+      return null;
+    }
     const { size } = entry.content;
     entry.scale = Math.max(entry.scale, scaleOf(size));
     this.uploadDecoded(entry);
@@ -184,7 +217,7 @@ export class TextureCache {
    * The error of an image that cannot be read, or that has no texture since the level it needs was
    * given up; or null
    */
-  getImageError(src: string): Error | null {
+  getImageError(src: ImageSource): Error | null {
     const entry = this.entries.get(src);
     if (!entry) return null;
     if (entry.error) return entry.error;
@@ -218,13 +251,24 @@ export class TextureCache {
 
   /**
    * Ends a frame: starts reading the images drawn for the first time, chooses the level of the
-   * others drawn, and starts the decodes they need. The images not drawn for a while are forgotten
+   * others drawn, and starts the decodes they need. The images not drawn for a while are forgotten,
+   * and the external files needed are asked for
    *
    * @param now - The time, as `Date.now`
    */
   endFrame(now: number): void {
     this.forgetUnused(now);
     this.openImages();
+    this.makeLevels();
+    if (!this.files) return;
+    for (const entry of this.entries.values()) {
+      if (typeof entry.src !== 'string') entry.src.isNeeded = this.needsContent(entry);
+    }
+    this.files.endFrame();
+  }
+
+  /** Chooses the levels of the images drawn, and starts the decodes they need */
+  private makeLevels(): void {
     const drawn: (ImageEntry & { content: ImageContent })[] = [];
     let heldBytes = 0;
     for (const entry of this.entries.values()) {
@@ -240,13 +284,14 @@ export class TextureCache {
     if (drawn.length === 0) return;
 
     const availableBytes = this.ledger.roomBytes + heldBytes;
+    const planned = drawn.map((entry) => ({
+      size: entry.content.size,
+      scale: entry.scale,
+      // A level given up is not one the image is kept at
+      current: (isGivenUp(entry) ? null : entry.target) ?? entry.texture?.level ?? null,
+    }));
     const levels = planLevels(
-      drawn.map((entry) => ({
-        size: entry.content.size,
-        scale: entry.scale,
-        // A level given up is not one the image is kept at
-        current: (isGivenUp(entry) ? null : entry.target) ?? entry.texture?.level ?? null,
-      })),
+      [...planned, ...this.listExpected()],
       availableBytes,
       this.readMaxTextureSize(),
     );
@@ -275,6 +320,8 @@ export class TextureCache {
   get hasPendingWork(): boolean {
     for (const entry of this.entries.values()) {
       if (entry.frame !== this.frame || entry.error || entry.target === null) continue;
+      // An external file no provider gives is not waited for
+      if (!this.canBeMade(entry)) continue;
       // What was decoded at another level before is still to be uploaded
       if (isGivenUp(entry) && (entry.texture || !entry.decoded)) continue;
       if (entry.target === undefined || entry.texture?.level !== entry.target) return true;
@@ -308,20 +355,25 @@ export class TextureCache {
     }
   }
 
-  private addEntry(src: string): ImageEntry {
+  private addEntry(src: ImageSource): ImageEntry {
     const entry: ImageEntry = {
       src,
       content: null,
+      expectedSize: null,
       opening: false,
       turnKnown: false,
       readable: false,
       failure: null,
       // Only embedded raster images are decoded. Any other URL would make every viewer of the
       // data send a request to an outside host (the data may come from another participant).
-      // The start tells: the rest, which can be long, is checked as it is read.
-      error: isEmbeddedImageDataUrl(src.slice(0, 64))
-        ? null
-        : new Error('Refused to load an image that is not an embedded PNG/JPEG/WebP/GIF data URL'),
+      // The start tells: the rest, which can be long, is checked as it is read. The external
+      // files are checked as they arrive.
+      error:
+        typeof src !== 'string' || isEmbeddedImageDataUrl(src.slice(0, 64))
+          ? null
+          : new Error(
+              'Refused to load an image that is not an embedded PNG/JPEG/WebP/GIF data URL',
+            ),
       texture: null,
       decoded: null,
       decoding: null,
@@ -332,6 +384,32 @@ export class TextureCache {
     };
     this.entries.set(src, entry);
     return entry;
+  }
+
+  /** Whether the content of an image drawn in this frame is still to be read or decoded */
+  private needsContent(entry: ImageEntry): boolean {
+    if (entry.frame !== this.frame || entry.error) return false;
+    if (!entry.content) return true;
+    const { target, texture, decoded } = entry;
+    if (typeof target !== 'number' || isGivenUp(entry)) return false;
+    return texture?.level !== target && decoded?.level !== target;
+  }
+
+  /** Whether an image has what a texture is made of, or its file is still to arrive */
+  private canBeMade({ src, decoded }: ImageEntry): boolean {
+    if (typeof src === 'string' || src.blob || decoded) return true;
+    return this.files?.isComing(src) === true;
+  }
+
+  /** The images drawn whose file is still to arrive, as large as they are told to be */
+  private listExpected(): ImageToPlan[] {
+    const expected: ImageToPlan[] = [];
+    for (const entry of this.entries.values()) {
+      const { frame, content, expectedSize: size, error, scale } = entry;
+      if (frame !== this.frame || content || !size || error) continue;
+      if (this.canBeMade(entry)) expected.push({ size, scale, current: null });
+    }
+    return expected;
   }
 
   /** Whether an image is still to be drawn, for what finishes later */
@@ -359,11 +437,11 @@ export class TextureCache {
   }
 
   /**
-   * Lets the images whose level was given up be drawn from what they have, as long as the levels
-   * chosen for the others still fit beside it
+   * Lets the images whose level was given up, or whose file is not to be had any more, be drawn
+   * from what they have, as long as the levels chosen for the others still fit beside it
    */
   private keepGivenUp(drawn: (ImageEntry & { content: ImageContent })[], available: number): void {
-    const givenUp = drawn.filter(isGivenUp);
+    const givenUp = drawn.filter((entry) => isGivenUp(entry) || !this.canBeMade(entry));
     if (givenUp.length === 0) return;
     let left = available;
     for (const { target, content } of drawn) {
@@ -373,7 +451,8 @@ export class TextureCache {
       const held = entry.texture ?? entry.decoded;
       if (!held) continue;
       const { size } = entry.content;
-      const more = bytesAtLevel(size, held.level) - bytesAtLevel(size, entry.failure.level);
+      const planned = typeof entry.target === 'number' ? bytesAtLevel(size, entry.target) : 0;
+      const more = bytesAtLevel(size, held.level) - planned;
       if (more <= left) {
         left -= Math.max(0, more);
       } else {
@@ -393,6 +472,7 @@ export class TextureCache {
     const start = performance.now();
     for (const entry of this.entries.values()) {
       if (entry.content || entry.opening || entry.error || entry.frame !== this.frame) continue;
+      if (typeof entry.src !== 'string' && !entry.src.blob) continue;
       if (this.openings >= MAX_OPENINGS) return;
       if (this.openings > 0 && performance.now() - start >= OPENING_BUDGET_MS) return;
       entry.opening = true;
@@ -407,7 +487,10 @@ export class TextureCache {
 
   private async openImage(entry: ImageEntry): Promise<void> {
     try {
-      const blob = embeddedImageToBlob(entry.src);
+      const { src } = entry;
+      const isEmbedded = typeof src === 'string';
+      const blob = isEmbedded ? embeddedImageToBlob(src) : src.blob;
+      if (!blob) return;
       const size = await readImageBlob(blob);
       if (!this.isHeld(entry)) return;
       if (!size) throw new Error('The size of the image cannot be read');
@@ -418,7 +501,7 @@ export class TextureCache {
       const isJpeg = mimeType === 'image/jpeg';
       entry.turnKnown = !turned || isJpeg;
       entry.content = {
-        blob,
+        blob: isEmbedded ? blob : null,
         size: turned && isJpeg ? { width: height, height: width } : { width, height },
       };
       this.requestFrame();
@@ -435,7 +518,13 @@ export class TextureCache {
   private decodeImages(): void {
     if (this.disposed) return;
     let waitingPixels = 0;
-    const wanted: { entry: ImageEntry; content: ImageContent; level: number; grows: number }[] = [];
+    const wanted: {
+      entry: ImageEntry;
+      blob: Blob;
+      size: ImageSize;
+      level: number;
+      grows: number;
+    }[] = [];
     for (const entry of this.entries.values()) {
       const { content, target, texture, decoded } = entry;
       if (decoded) waitingPixels += decoded.bitmap.width * decoded.bitmap.height;
@@ -443,21 +532,24 @@ export class TextureCache {
       if (entry.decoding !== null || target === texture?.level || target === decoded?.level) {
         continue;
       }
-      if (isGivenUp(entry)) continue;
-      const grows = bytesAtLevel(content.size, target) - (texture?.bytes ?? 0);
-      wanted.push({ entry, content, level: target, grows });
+      // The content of an external file let go of is asked for at the end of the frame
+      const blob = contentOf(entry);
+      if (isGivenUp(entry) || !blob) continue;
+      const { size } = content;
+      const grows = bytesAtLevel(size, target) - (texture?.bytes ?? 0);
+      wanted.push({ entry, blob, size, level: target, grows });
     }
     // Those that give bytes back come first, and do not wait: the others need their room
     wanted.sort((a, b) => a.grows - b.grows);
-    for (const { entry, content, level, grows } of wanted) {
+    for (const { entry, blob, size, level, grows } of wanted) {
       if (this.decodes >= MAX_DECODES) return;
       // An image that waits decoded at another level is replaced: it adds nothing to what waits
       if (grows > 0 && !entry.decoded && waitingPixels >= FRAME_UPLOAD_PIXELS) continue;
-      const pixels = content.size.width * content.size.height;
+      const pixels = size.width * size.height;
       if (this.decodes > 0 && this.decodingPixels + pixels > MAX_DECODING_PIXELS) return;
       this.decodes++;
       this.decodingPixels += pixels;
-      this.decodeImage(entry, content, level).finally(() => {
+      this.decodeImage(entry, blob, size, level).finally(() => {
         this.decodes--;
         this.decodingPixels -= pixels;
         this.decodeImages();
@@ -467,7 +559,8 @@ export class TextureCache {
 
   private async decodeImage(
     entry: ImageEntry,
-    { blob, size }: ImageContent,
+    blob: Blob,
+    size: ImageSize,
     level: number,
   ): Promise<void> {
     entry.decoding = level;
@@ -604,6 +697,11 @@ export class TextureCache {
 
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
+}
+
+/** The content of an image, or null while the one of an external file is not held */
+function contentOf({ src, content }: ImageEntry): Blob | null {
+  return typeof src === 'string' ? (content?.blob ?? null) : src.blob;
 }
 
 /** Whether the level an image needs is no longer tried */

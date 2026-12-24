@@ -16,7 +16,12 @@ import type {
 } from './extension/feature-type.js';
 import type { ModeFactory } from './extension/mode.js';
 import type { Plugin } from './extension/plugin.js';
-import type { CompanionProvider, HandleProvider, SnapProvider } from './extension/provider.js';
+import type {
+  CompanionProvider,
+  FileProvider,
+  HandleProvider,
+  SnapProvider,
+} from './extension/provider.js';
 import type { OverlayRenderer } from './extension/render.js';
 
 /** The plugins, in the order they were added. */
@@ -261,7 +266,8 @@ export interface OverlaysCollection {
 }
 
 /**
- * The providers of one kind, by name: snapping candidates, handles or companions.
+ * The providers of one kind, by name: snapping candidates, handles, companions, or the
+ * contents of files.
  *
  * @typeParam T - The kind of provider
  */
@@ -330,6 +336,11 @@ export interface ExtensionsCollections {
   readonly handleProviders: ProvidersCollection<HandleProvider>;
   /** The providers of companions drawn one step below a feature */
   readonly companionProviders: ProvidersCollection<CompanionProvider>;
+  /**
+   * The providers of the contents of files the document names but does not hold, such as the
+   * image of an Image feature kept elsewhere; asked in the order they were added
+   */
+  readonly fileProviders: ProvidersCollection<FileProvider>;
   /**
    * The computation of moves, rotations and scalings set now ({@link TransformProvider}).
    *

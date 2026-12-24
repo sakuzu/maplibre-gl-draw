@@ -225,7 +225,9 @@ deeper.
 ### Image
 
 An image placed at a point. The pixels are stored once in the files of the
-document and named by ID.
+document and named by ID. A file the document does not hold comes from the
+providers of `draw.extensions.fileProviders` (see
+[Images kept outside the document](../guides/plugins.md#images-kept-outside-the-document)).
 
 ```json
 {

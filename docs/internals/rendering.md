@@ -953,6 +953,29 @@ the limit of the GPU memory.
 - The quad is drawn with the `QuadShader`, scaled with the zoom relative to
   `createdZoom`
 
+An image the document does not hold comes from the file providers, through
+the `ExternalFiles` of the instance (`view/external-files.ts`). It is made
+into textures as the others are, and differs in who holds its content:
+
+- `ExternalFiles` belongs to the instance and not to the renderers, so the
+  contents outlive a change of the style of the map and a lost context
+- The `TextureCache` tells at the end of a frame which files it needs: those
+  of the images drawn whose level is neither made nor decoded. Only those
+  are asked for, once at a time per ID, one provider after another
+- 256 files and 128,000,000 bytes at most are held, the files being asked
+  for included (each taken to have the mean size of those that arrived, or
+  its own size when it is known). For a file to fit, the contents of the
+  images not drawn in the last frame are let go of first, then those of the
+  images that need nothing more, whose textures stay. When neither is
+  enough, the file waits. One that arrives and does not fit is dropped, and
+  asked for again when there is room for its size
+- Until its file arrives, an image has its room in the choice of the levels,
+  by its `imageWidth` and `imageHeight`. Otherwise the images already made
+  would be made again at a coarser level as the others arrive, and their
+  files asked for again
+- An image whose file is not to be had any more stays drawn from the texture
+  it has, unless the others have no room beside it
+
 ## Retained mode for Store features
 
 Immediate mode repeats style resolution, relative coordinates, CPU vertex
@@ -1603,7 +1626,8 @@ which asks:
   frame drew (a hidden one, or one on no side of the frame, has no work);
   a provider call waiting for its debounce or its response
 - the images (`TextureCache.hasPendingWork`): one drawn in the last frame
-  that is still being read, decoded or uploaded at its level
+  that is still being read, decoded or uploaded at its level, or whose file
+  is being asked for. One whose file no provider has is not waited for
 - the overlay renderers, through the optional
   `EngineOverlayRenderer.hasPendingWork` (`OverlayRenderer.hasPendingWork`
   of the extension contract)

@@ -26,7 +26,8 @@ export type ExtensionKind =
   | 'overlay'
   | 'snap provider'
   | 'handle provider'
-  | 'companion provider';
+  | 'companion provider'
+  | 'file provider';
 
 /** The kinds of value whose shape is checked here: the extensions, and the computation set alone */
 type CheckedKind = ExtensionKind | 'transform provider';
@@ -101,6 +102,7 @@ const SHAPES: Readonly<
     optional: ['globalHandles', 'onDragStart', 'onDragEnd'],
   },
   'companion provider': { required: ['has', 'draw', 'hitTest'], optional: ['onClick'] },
+  'file provider': { required: ['getFile'], optional: [] },
 });
 
 /** The error for a value of the wrong shape */

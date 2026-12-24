@@ -27,6 +27,7 @@ import type { DocumentAccess } from '../../store/document-access.js';
 import type { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { Feature as StoredFeature, TentativeState } from '../../store/types.js';
 import { isWritableLayer } from '../../store/writable-layer.js';
+import type { ExternalFiles } from '../../view/external-files.js';
 import {
   anchorElevationMeters,
   getAnchorElevationGeneration,
@@ -168,6 +169,15 @@ export function toTentative(
 // The pieces every context has
 // ============================================================================
 
+/** The files the Image features among some features name */
+function* imageFilesOf(store: DocumentAccess, featureIds: Iterable<string>): Generator<string> {
+  for (const id of featureIds) {
+    const feature = store.getFeature(id);
+    const fileId = feature?.type === 'Image' && getDrawProperty(feature, 'imageFileId');
+    if (typeof fileId === 'string') yield fileId;
+  }
+}
+
 /**
  * The services of the engine that the contexts are built over
  *
@@ -191,6 +201,8 @@ export interface ContextServices {
     StoreSpatialIndex,
     'invalidate' | 'invalidateEvery' | 'invalidateType'
   >;
+  /** The images the document does not hold, asked for again when their features are invalidated */
+  readonly externalFiles: Pick<ExternalFiles, 'clearFailures'>;
   readonly modeManager: ModeManager;
   /** The public API the contexts hand out */
   getDraw(): Draw;
@@ -344,7 +356,7 @@ export function createExtensionContext(
   subscriptions: Subscriptions,
   isRemoved?: () => boolean,
 ): ExtensionContext {
-  const { spatialIndex, map } = services;
+  const { spatialIndex, externalFiles, map, store } = services;
   const listeners = new Map<unknown, Map<string, () => void>>();
   const forget = (event: string, listener: unknown): void => {
     const byEvent = listeners.get(listener);
@@ -391,11 +403,14 @@ export function createExtensionContext(
     names: createNameGenerator(services.autoNameGenerator),
     screen,
     invalidate(filter) {
+      const isEvery = filter?.type === undefined && filter?.ids === undefined;
       if (filter?.type !== undefined) spatialIndex.invalidateType(filter.type);
-      if (filter?.ids !== undefined) spatialIndex.invalidate(filter.ids);
-      if (filter?.type === undefined && filter?.ids === undefined) {
-        spatialIndex.invalidateEvery();
+      if (filter?.ids !== undefined) {
+        spatialIndex.invalidate(filter.ids);
+        externalFiles.clearFailures(imageFilesOf(store, filter.ids));
       }
+      if (isEvery) spatialIndex.invalidateEvery();
+      if (isEvery || filter?.type === 'Image') externalFiles.clearFailures();
       map.triggerRepaint();
     },
     // The same object as draw.drawing, read when it is asked for: the draw instance is attached

@@ -6,7 +6,8 @@
  *
  * A renderer that draws image features.
  * It draws images using TextureCache and QuadShader.
- * The image data is obtained from the FileData of the Store. While an image has no texture to be
+ * The image data is obtained from the FileData of the Store, or else from the file providers
+ * (`ExternalFiles`). While an image has no texture to be
  * drawn from, a gray frame is drawn in its place.
  */
 
@@ -22,7 +23,8 @@ import { getTileSize, isGlobeProjection } from '../../shared/utils/map.js';
 import { type PixelRatioInput, resolveContentPixelRatio } from '../../shared/utils/pixel-ratio.js';
 import { getImageProperties } from '../../shared/utils/property.js';
 import type { Coordinate, Feature, FileData } from '../../store/types.js';
-import type { ImageScaleFn, TextureCache } from '../cache/texture.js';
+import type { ImageScaleFn, ImageSource, TextureCache } from '../cache/texture.js';
+import type { ExternalFiles } from '../external-files.js';
 import { computeQuadVertices, type QuadShader, type QuadVertices } from '../shaders/quad.js';
 
 /**
@@ -61,10 +63,11 @@ export class ImageRenderer {
   private getFileData: GetFileDataFn;
   private onError: ImageErrorFn | undefined;
   private pixelRatio: PixelRatioInput | undefined;
-  /** The dataURL each feature was last reported for, by feature ID */
-  private reportedFailures = new Map<string, string>();
-  /** The dataURLs whose failure was logged */
-  private loggedFailures = new Set<string>();
+  private files: ExternalFiles | null;
+  /** The image each feature was last reported for, by feature ID */
+  private reportedFailures = new Map<string, ImageSource>();
+  /** The images whose failure was logged */
+  private loggedFailures = new Set<ImageSource>();
 
   constructor(
     map: MapLibreMap,
@@ -74,6 +77,7 @@ export class ImageRenderer {
     getFileData: GetFileDataFn,
     onError?: ImageErrorFn,
     pixelRatio?: PixelRatioInput,
+    files: ExternalFiles | null = null,
   ) {
     this.map = map;
     this.textureCache = textureCache;
@@ -81,6 +85,7 @@ export class ImageRenderer {
     this.getFileData = getFileData;
     this.onError = onError;
     this.pixelRatio = pixelRatio;
+    this.files = files;
   }
 
   /**
@@ -105,19 +110,28 @@ export class ImageRenderer {
     if (!properties.imageFileId) return;
 
     const coord = coordinatesOf(feature) as Coordinate;
-    // No FileData is a transient state (in a shared document the feature can arrive before its
-    // file), so nothing is logged
-    const src = this.getFileData(properties.imageFileId)?.dataURL;
+    const { imageFileId, imageWidth, imageHeight } = properties;
+    const embedded = this.getFileData(imageFileId)?.dataURL;
+    const file = embedded === undefined ? this.files?.use(imageFileId) : undefined;
+    const src: ImageSource | undefined = embedded ?? file;
     const image =
       src === undefined
         ? null
-        : this.textureCache.acquireImageTexture(src, this.scaleOf(coord, properties, zoom));
-    if (src !== undefined && !image) this.reportFailure(feature.id, properties.imageFileId, src);
+        : this.textureCache.acquireImageTexture(
+            src,
+            this.scaleOf(coord, properties, zoom),
+            file && imageWidth && imageHeight ? { width: imageWidth, height: imageHeight } : null,
+          );
+    if (src !== undefined && !image) this.reportFailure(feature.id, imageFileId, src);
+    // A file no provider gives is an ordinary state (in a shared document the feature can arrive
+    // before its file), so nothing is logged
+    const missing = file && this.files?.takeFailure(file, feature.id);
+    if (missing) this.tellFailure(feature.id, missing);
 
     // The size in pixels at the created zoom: the size of the feature, or else of the image. The
     // frame of an image with neither is not drawn
-    const width = properties.imageWidth || image?.width;
-    const height = properties.imageHeight || image?.height;
+    const width = imageWidth || image?.width;
+    const height = imageHeight || image?.height;
     if (!width || !height) return;
     const texture = image?.texture ?? this.textureCache.acquireFrameTexture();
     if (!texture) return;
@@ -201,7 +215,7 @@ export class ImageRenderer {
   }
 
   /** Reports a feature whose image has failed, once per image */
-  private reportFailure(featureId: string, fileId: string, src: string): void {
+  private reportFailure(featureId: string, fileId: string, src: ImageSource): void {
     const error = this.textureCache.getImageError(src);
     if (!error || this.reportedFailures.get(featureId) === src) return;
     this.reportedFailures.set(featureId, src);
@@ -209,7 +223,11 @@ export class ImageRenderer {
       this.loggedFailures.add(src);
       console.error(`Failed to load image: ${fileId}`, error);
     }
-    // Told after the frame: what the application does then does not run while it is drawn
+    this.tellFailure(featureId, error);
+  }
+
+  /** Tells of a failure after the frame: what the application does then does not run in it */
+  private tellFailure(featureId: string, error: Error): void {
     queueMicrotask(() => this.onError?.(featureId, error));
   }
 

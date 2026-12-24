@@ -38,6 +38,12 @@ features, groups, files and layers without writing it.
   encode WebP). It takes and gives a `Blob`, and works in a Worker.
 - `document.stringify` takes `getFile`, which gives the content of an
   image the document does not hold, so that it is written into the file.
+- `draw.extensions.fileProviders` takes providers of the images the
+  document names and does not hold. An image on the screen whose file is
+  not in the document is asked for by its ID, and drawn when a provider
+  gives its content as a `Blob`; the document stays as it is. When none
+  has it, `image.failed` tells of each of its features with the code
+  `notFound`, and `ctx.invalidate({ type: 'Image' })` asks again.
 - `draw.highlights` draws sets of features, each feature in a frame of
   the color of its set, outside the frame of the selection, without
   changing the document or the selection. A set of two features drawn or

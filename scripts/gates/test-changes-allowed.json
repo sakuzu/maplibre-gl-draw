@@ -1575,6 +1575,31 @@
       "path": "src/parity/events.test.ts",
       "change": "an image that cannot be decoded is told in a frame the drawing asks for, so its scene draws the frames asked for",
       "unit": "the images drawn at their size on the screen"
+    },
+    {
+      "path": "src/index.test.ts",
+      "change": "CHANGES 82 (FileProvider joins the list of the public names)",
+      "unit": "the images the file providers give"
+    },
+    {
+      "path": "src/view/layer/image-error.test.ts",
+      "change": "the callback of a failed image is given to the custom layer in `images`; what is told does not change",
+      "unit": "the images the file providers give"
+    },
+    {
+      "path": "src/api/impl/validate-extension.test.ts",
+      "change": "the shape of a file provider added to the tables",
+      "unit": "the images the file providers give"
+    },
+    {
+      "path": "src/api/impl/extensions.test.ts",
+      "change": "the collection of the file providers added to the table",
+      "unit": "the images the file providers give"
+    },
+    {
+      "path": "src/destroy.test.ts",
+      "change": "the collection of the file providers added to those walked after destroy",
+      "unit": "the images the file providers give"
     }
   ]
 }

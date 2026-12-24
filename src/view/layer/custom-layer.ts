@@ -116,7 +116,7 @@ import {
   setBoxNow,
 } from './read-aggregates.js';
 import { createRenderScope } from './render-scope.js';
-import { disposeRenderers, initRenderers, type Renderers } from './renderers.js';
+import { disposeRenderers, type ImageDeps, initRenderers, type Renderers } from './renderers.js';
 import { RowHighlights } from './row-highlights.js';
 import { SlotManager } from './slot-manager.js';
 import { type StackSlot, slotLayerId } from './slots.js';
@@ -196,11 +196,8 @@ export interface CustomLayerDeps {
    * between the slots.
    */
   onSlotsChange?: (slots: StackSlot[]) => void;
-  /**
-   * Where the failure to load the image of an Image feature is reported (once per image that
-   * fails; the draw instance turns it into the load.error event)
-   */
-  onImageError?: (featureId: string, error: Error) => void;
+  /** What the images are drawn with: it outlives the GPU resources */
+  images?: ImageDeps;
   /** The sets of features framed in a color of this draw instance (none when omitted) */
   highlights?: HighlightSets;
   /**
@@ -679,7 +676,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
         customFeatureHandlers,
         pixelRatio,
         scope: renderScope,
-        onImageError: deps.onImageError,
+        images: deps.images,
       }),
     );
 

@@ -135,7 +135,8 @@ export interface ExtensionContext {
   /** The conversion between the map and the screen */
   readonly screen: ScreenContext;
   /**
-   * Asks for the features to be drawn again.
+   * Asks for the features to be drawn again, and for the files of the images that no
+   * {@link FileProvider} gave.
    *
    * @param filter - Only the features of this type, or with these IDs; every feature when it
    *   is left out

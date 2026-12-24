@@ -457,10 +457,19 @@ own MapLibre layers between the divisions places them again here (see
 
 ### image.failed
 
-The image of an Image feature could not be decoded. `source` is `image`,
-`featureId` names the feature, and `error` is a `DrawError` with the code
-`unsupportedFormat` whose `details` holds what was thrown. It fires once
-per feature and image, and a gray box is drawn in the place of the image.
+The image of an Image feature could not be drawn. `source` is `image`,
+`featureId` names the feature, and `error` is a `DrawError`:
+
+- `unsupportedFormat` when the image could not be decoded. `details` holds
+  what was thrown. It fires once per feature and image
+- `notFound` when the document does not hold the file and no provider of
+  `draw.extensions.fileProviders` gave it. `details.id` is the ID of the
+  file, and `details.cause` what the last provider that failed threw, if
+  one did. It fires once per feature until the file arrives, however often
+  the file is asked for again. Without a provider it does not fire
+
+A gray box is drawn in the place of an image that has nothing to be drawn
+from.
 
 A failure of `draw.document.load()` rejects its promise instead.
 

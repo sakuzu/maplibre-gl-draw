@@ -21,7 +21,12 @@ import type { ModeContext, PluginContext } from '../extension/context.js';
 import type { FeatureTypeDefinition } from '../extension/feature-type.js';
 import type { ModeFactory } from '../extension/mode.js';
 import type { Plugin } from '../extension/plugin.js';
-import type { CompanionProvider, HandleProvider, SnapProvider } from '../extension/provider.js';
+import type {
+  CompanionProvider,
+  FileProvider,
+  HandleProvider,
+  SnapProvider,
+} from '../extension/provider.js';
 import type { OverlayRenderer } from '../extension/render.js';
 import type { ExtensionsCollections } from '../extensions.js';
 import type { IdSet, Layer } from '../model.js';
@@ -54,6 +59,9 @@ function handleProvider(name: string): HandleProvider {
 }
 function companionProvider(name: string): CompanionProvider {
   return { name, has: () => false, draw() {}, hitTest: () => null };
+}
+function fileProvider(name: string): FileProvider {
+  return { name, getFile: async () => undefined };
 }
 function plugin(name: string, extra: Partial<Plugin> = {}): Plugin {
   return { name, onAdd() {}, ...extra };
@@ -106,6 +114,7 @@ const NAMED: NamedCase[] = [
   ['snapProviders', (e) => e.snapProviders, snapProvider],
   ['handleProviders', (e) => e.handleProviders, handleProvider],
   ['companionProviders', (e) => e.companionProviders, companionProvider],
+  ['fileProviders', (e) => e.fileProviders, fileProvider],
 ];
 
 describe.each(NAMED)('extensions.%s', (_kind, collectionOf, make) => {

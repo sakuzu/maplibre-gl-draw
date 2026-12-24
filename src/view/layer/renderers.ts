@@ -16,6 +16,7 @@ import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { SpatialIndex } from '../../store/spatial/spatial-index.js';
 import { TextureCache } from '../cache/texture.js';
+import type { ExternalFiles } from '../external-files.js';
 import { AnchoredOutlineRenderer } from '../renderers/anchored-outline.js';
 import { BatchManager } from '../renderers/batch-manager.js';
 import { FeatureDrawer } from '../renderers/drawer.js';
@@ -67,6 +68,17 @@ export interface Renderers {
   batchManager: BatchManager;
 }
 
+/** What a draw instance gives for its images */
+export interface ImageDeps {
+  /**
+   * Where the failure of the image of an Image feature is reported (once per feature and image;
+   * the draw instance turns it into the load.error event)
+   */
+  onError?: ImageErrorFn;
+  /** The images the document does not hold (none when omitted) */
+  files?: ExternalFiles;
+}
+
 /**
  * What the renderers of one CustomLayer are built from
  */
@@ -84,8 +96,7 @@ export interface InitRenderersDeps {
   pixelRatio?: PixelRatioInput;
   /** The state and the caches owned by the draw instance (never shared between instances) */
   scope: RenderScope;
-  /** Where the failure to load the image of an Image feature is reported */
-  onImageError?: ImageErrorFn;
+  images?: ImageDeps;
 }
 
 /**
@@ -103,10 +114,10 @@ export function initRenderers(deps: InitRenderersDeps): Renderers {
     customFeatureHandlers,
     pixelRatio,
     scope,
-    onImageError,
+    images,
   } = deps;
   const gpu = scope.gpu;
-  const textureCache = new TextureCache(gl, gpu, () => mapInstance.triggerRepaint());
+  const textureCache = new TextureCache(gl, gpu, () => mapInstance.triggerRepaint(), images?.files);
   const terrain = scope.terrain;
   const quadShader = new QuadShader(gl).useLedger(gpu).useTerrainState(terrain);
   const imageRenderer = new ImageRenderer(
@@ -115,8 +126,9 @@ export function initRenderers(deps: InitRenderersDeps): Renderers {
     textureCache,
     quadShader,
     (fileId) => store.getFile(fileId),
-    onImageError,
+    images?.onError,
     pixelRatio,
+    images?.files,
   );
 
   const strokeRenderer = new StrokeRenderer(mapInstance, gl, pixelRatio, terrain, gpu);

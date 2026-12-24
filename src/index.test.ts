@@ -90,6 +90,7 @@ const MAIN = [
   'FeatureTypesCollection',
   'FeatureValues',
   'FileData',
+  'FileProvider',
   'FillRenderer',
   'getStyleRuleChannel',
   'Group',

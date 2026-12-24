@@ -108,7 +108,7 @@ describe('the report of an image that fails to load', () => {
       renderingConfig: DEFAULT_RENDERING_CONFIG,
       customFeatureHandlers: undefined,
       scope: createRenderScope(createSelectionScope()),
-      onImageError,
+      images: { onError: onImageError },
     });
 
     renderers.imageRenderer.draw(imageFeature('img-1', 'f1'), {} as ProjectionData, 12);
@@ -140,7 +140,7 @@ describe('the report of an image that fails to load', () => {
       renderingConfig: DEFAULT_RENDERING_CONFIG,
       customFeatureHandlers: undefined,
       scope: createRenderScope(createSelectionScope()),
-      onImageError,
+      images: { onError: onImageError },
     });
     const draw = (id: string) =>
       renderers.imageRenderer.draw(imageFeature(id, 'f1'), {} as ProjectionData, 12);

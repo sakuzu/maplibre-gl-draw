@@ -217,6 +217,7 @@ export type {
 export type { Plugin } from './api/extension/plugin.js';
 export type {
   CompanionProvider,
+  FileProvider,
   HandleProvider,
   Hit,
   SnapCandidate,
