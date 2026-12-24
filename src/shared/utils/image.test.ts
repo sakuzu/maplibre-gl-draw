@@ -4,168 +4,203 @@
 /**
  * Tests of the conversion of images through a canvas
  *
- * A browser that cannot encode WebP from a canvas returns another type from `toDataURL`. The
+ * A browser that cannot encode WebP from a canvas returns another type from `convertToBlob`. The
  * image is then encoded as JPEG when none of its pixels is transparent, and otherwise keeps the
- * type that came back. The MIME type reported with the image is the one of the data URL that came
- * back, and a type the library does not accept is an error. The canvas, the image and the file
- * reader are stubbed.
+ * type that came back. The type of the image given back is the one of the Blob that came back, and
+ * a type the library does not accept is an error. The canvas and the decoding are stubbed.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { processImageDataUrl, processImageFile, UnsupportedImageTypeError } from './image.js';
+import { normalizeImage } from '../../api/normalize-image.js';
+import { StubFileReader } from '../../test-support/images.js';
+import { normalizeImageBlob, readImageBlobType, UnsupportedImageTypeError } from './image.js';
 
-/** What the stubbed canvas returns from toDataURL when WebP is requested */
-let returnedDataUrl = '';
-/** What the stubbed canvas returns from toDataURL when JPEG is requested */
-let returnedJpegDataUrl = '';
-const toDataURL = vi.fn((type?: string, _quality?: number) =>
-  type === 'image/jpeg' ? returnedJpegDataUrl : returnedDataUrl,
-);
+/** The type the stubbed canvas returns when WebP is requested, and when JPEG is */
+let webpComesBackAs = '';
+let jpegComesBackAs = '';
+const convertToBlob = vi.fn(async ({ type }: { type: string; quality: number }) => {
+  const returned = type === 'image/jpeg' ? jpegComesBackAs : webpComesBackAs;
+  return new Blob(['encoded'], { type: returned });
+});
+const drawImage = vi.fn();
 
-/** The RGBA bytes the stubbed context returns from getImageData */
-let pixels: Uint8ClampedArray = new Uint8ClampedArray();
+/** The size the stubbed browser decodes the image with */
+let decodedSize = { width: 200, height: 100 };
+const closeBitmap = vi.fn();
+const createImageBitmap = vi.fn(async (_image: Blob, _options?: ImageBitmapOptions) => ({
+  ...decodedSize,
+  close: closeBitmap,
+}));
 
-/** RGBA bytes of `count` pixels, all opaque */
-function opaquePixels(count: number): Uint8ClampedArray {
-  return new Uint8ClampedArray(count * 4).fill(255);
-}
-
-/** RGBA bytes of `count` pixels, all opaque but the last one, whose alpha is 254 */
-function pixelsWithOneTransparent(count: number): Uint8ClampedArray {
-  const data = opaquePixels(count);
-  data[count * 4 - 1] = 254;
-  return data;
-}
-
-class StubImage {
-  naturalWidth = 200;
-  naturalHeight = 100;
-  onload: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  set src(_value: string) {
-    queueMicrotask(() => this.onload?.());
+/** The row and the alpha of the one pixel that is not opaque; null when all are */
+let transparentRow: number | null = null;
+const getImageData = vi.fn((_x: number, y: number, width: number, height: number) => {
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  if (transparentRow !== null && transparentRow >= y && transparentRow < y + height) {
+    data[(transparentRow - y + 1) * width * 4 - 1] = 254;
   }
+  return { data };
+});
+
+class StubCanvas {
+  constructor(
+    readonly width: number,
+    readonly height: number,
+  ) {}
+  getContext() {
+    return { drawImage, getImageData };
+  }
+  convertToBlob = convertToBlob;
 }
 
-class StubFileReader {
-  result: string | null = null;
-  error: Error | null = null;
-  onload: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  readAsDataURL(_file: Blob): void {
-    this.result = 'data:image/png;base64,AAAA';
-    queueMicrotask(() => this.onload?.());
-  }
-}
+const image = new Blob(['image'], { type: 'image/png' });
 
 beforeEach(() => {
-  toDataURL.mockClear();
-  returnedJpegDataUrl = 'data:image/jpeg;base64,/9j/4A==';
-  pixels = opaquePixels(4);
-  vi.stubGlobal('Image', StubImage);
-  vi.stubGlobal('FileReader', StubFileReader);
-  vi.stubGlobal('document', {
-    createElement: () => ({
-      width: 0,
-      height: 0,
-      getContext: () => ({ drawImage: () => {}, getImageData: () => ({ data: pixels }) }),
-      toDataURL,
-    }),
-  });
+  vi.clearAllMocks();
+  webpComesBackAs = 'image/webp';
+  jpegComesBackAs = 'image/jpeg';
+  decodedSize = { width: 200, height: 100 };
+  transparentRow = null;
+  vi.stubGlobal('createImageBitmap', createImageBitmap);
+  vi.stubGlobal('OffscreenCanvas', StubCanvas);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('processImageDataUrl', () => {
-  it('reports WebP when the browser returns WebP', async () => {
-    returnedDataUrl = 'data:image/webp;base64,UklGRg==';
-    const processed = await processImageDataUrl('data:image/png;base64,AAAA');
-    expect(toDataURL).toHaveBeenCalledWith('image/webp', expect.any(Number));
-    expect(processed).toEqual({
-      dataUrl: 'data:image/webp;base64,UklGRg==',
-      width: 200,
-      height: 100,
-      mimeType: 'image/webp',
-    });
+describe('normalizeImageBlob', () => {
+  it('encodes WebP once when the browser returns it, without a document', async () => {
+    expect(typeof document).toBe('undefined');
+    const made = await normalizeImageBlob(image);
+    expect(made).toMatchObject({ width: 200, height: 100 });
+    expect(made.blob.type).toBe('image/webp');
+    expect(convertToBlob.mock.calls).toEqual([[{ type: 'image/webp', quality: 0.95 }]]);
+    expect(getImageData).not.toHaveBeenCalled();
   });
 
-  it('reports PNG when WebP is requested and the browser returns PNG', async () => {
-    returnedDataUrl = 'data:image/png;base64,iVBORw==';
-    pixels = pixelsWithOneTransparent(4);
-    const processed = await processImageDataUrl('data:image/png;base64,AAAA');
-    expect(toDataURL).toHaveBeenCalledWith('image/webp', expect.any(Number));
-    expect(processed.mimeType).toBe('image/png');
-    expect(processed.dataUrl).toBe('data:image/png;base64,iVBORw==');
+  it('decodes the image as its orientation says, and lets go of the pixels', async () => {
+    await normalizeImageBlob(image);
+    expect(createImageBitmap).toHaveBeenCalledWith(image, { imageOrientation: 'from-image' });
+    expect(closeBitmap).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps WebP without encoding again when the browser returns WebP', async () => {
-    returnedDataUrl = 'data:image/webp;base64,UklGRg==';
-    const processed = await processImageDataUrl('data:image/png;base64,AAAA');
-    expect(toDataURL).toHaveBeenCalledTimes(1);
-    expect(toDataURL).toHaveBeenCalledWith('image/webp', 0.95);
-    expect(processed.mimeType).toBe('image/webp');
-    expect(processed.dataUrl).toBe('data:image/webp;base64,UklGRg==');
+  it.each([
+    [6000, 4000, 4096, 2731],
+    [4000, 6000, 2731, 4096],
+    [8192, 8192, 4096, 4096],
+    [4096, 4096, 4096, 4096],
+  ])('makes %i x %i pixels %i x %i', async (width, height, newWidth, newHeight) => {
+    decodedSize = { width, height };
+    expect(await normalizeImageBlob(image)).toMatchObject({ width: newWidth, height: newHeight });
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, newWidth, newHeight);
   });
 
   it('encodes an opaque image as JPEG when the browser returns PNG for WebP', async () => {
-    returnedDataUrl = 'data:image/png;base64,iVBORw==';
-    pixels = opaquePixels(4);
-    const processed = await processImageDataUrl('data:image/png;base64,AAAA');
-    expect(toDataURL).toHaveBeenNthCalledWith(1, 'image/webp', 0.95);
-    expect(toDataURL).toHaveBeenNthCalledWith(2, 'image/jpeg', 0.92);
-    expect(processed).toEqual({
-      dataUrl: 'data:image/jpeg;base64,/9j/4A==',
-      width: 200,
-      height: 100,
-      mimeType: 'image/jpeg',
-    });
+    webpComesBackAs = 'image/png';
+    const { blob } = await normalizeImageBlob(image);
+    expect(convertToBlob).toHaveBeenNthCalledWith(1, { type: 'image/webp', quality: 0.95 });
+    expect(convertToBlob).toHaveBeenNthCalledWith(2, { type: 'image/jpeg', quality: 0.92 });
+    expect(blob.type).toBe('image/jpeg');
   });
 
-  it('keeps PNG for an image with a transparent pixel when the browser returns PNG for WebP', async () => {
-    returnedDataUrl = 'data:image/png;base64,iVBORw==';
-    pixels = pixelsWithOneTransparent(4);
-    const processed = await processImageDataUrl('data:image/png;base64,AAAA');
-    expect(toDataURL).toHaveBeenCalledTimes(1);
-    expect(toDataURL).not.toHaveBeenCalledWith('image/jpeg', expect.anything());
-    expect(processed.mimeType).toBe('image/png');
-    expect(processed.dataUrl).toBe('data:image/png;base64,iVBORw==');
+  it.each([0, 255, 256, 999])(
+    'keeps PNG for an image with a transparent pixel in the row %i',
+    async (row) => {
+      webpComesBackAs = 'image/png';
+      decodedSize = { width: 2, height: 1000 };
+      transparentRow = row;
+      const { blob } = await normalizeImageBlob(image);
+      expect(convertToBlob).toHaveBeenCalledTimes(1);
+      expect(blob.type).toBe('image/png');
+    },
+  );
+
+  it('reads every row of the pixels once, some at a time', async () => {
+    webpComesBackAs = 'image/png';
+    decodedSize = { width: 2, height: 1000 };
+    await normalizeImageBlob(image);
+    expect(getImageData.mock.calls.map(([, y, , height]) => [y, height])).toEqual([
+      [0, 256],
+      [256, 256],
+      [512, 256],
+      [768, 232],
+    ]);
   });
 
-  it('reports the type the browser returns when JPEG is requested', async () => {
-    returnedDataUrl = 'data:image/png;base64,iVBORw==';
-    returnedJpegDataUrl = 'data:image/png;base64,iVBORw0K';
-    pixels = opaquePixels(4);
-    const processed = await processImageDataUrl('data:image/png;base64,AAAA');
-    expect(toDataURL).toHaveBeenNthCalledWith(2, 'image/jpeg', 0.92);
-    expect(processed.mimeType).toBe('image/png');
-    expect(processed.dataUrl).toBe('data:image/png;base64,iVBORw0K');
+  it('gives the type the browser returns when JPEG is requested', async () => {
+    webpComesBackAs = 'image/png';
+    jpegComesBackAs = 'image/png';
+    const { blob } = await normalizeImageBlob(image);
+    expect(convertToBlob).toHaveBeenCalledTimes(2);
+    expect(blob.type).toBe('image/png');
   });
 
-  it('fails when the browser returns a type that is not accepted', async () => {
-    returnedDataUrl = 'data:image/bmp;base64,Qk0=';
-    await expect(processImageDataUrl('data:image/png;base64,AAAA')).rejects.toBeInstanceOf(
-      UnsupportedImageTypeError,
+  it.each(['image/bmp', ''])('fails when the browser returns the type "%s"', async (type) => {
+    webpComesBackAs = type;
+    await expect(normalizeImageBlob(image)).rejects.toBeInstanceOf(UnsupportedImageTypeError);
+    expect(closeBitmap).toHaveBeenCalledTimes(1);
+  });
+
+  it('decodes with an Image what createImageBitmap refuses, where there is a document', async () => {
+    const svg = new Blob(['<svg/>'], { type: 'image/svg+xml' });
+    createImageBitmap.mockRejectedValueOnce(new Error('The source image could not be decoded'));
+    const sources: string[] = [];
+    vi.stubGlobal('document', {});
+    vi.stubGlobal('FileReader', StubFileReader);
+    vi.stubGlobal(
+      'Image',
+      class {
+        naturalWidth = 30;
+        naturalHeight = 20;
+        onload: (() => void) | null = null;
+        set src(value: string) {
+          sources.push(value);
+          queueMicrotask(() => this.onload?.());
+        }
+      },
     );
-  });
-
-  it('fails when the browser returns an empty data URL', async () => {
-    returnedDataUrl = 'data:,';
-    await expect(processImageDataUrl('data:image/png;base64,AAAA')).rejects.toBeInstanceOf(
-      UnsupportedImageTypeError,
-    );
+    expect(await normalizeImageBlob(svg)).toMatchObject({ width: 30, height: 20 });
+    expect(sources).toEqual([`data:image/svg+xml;base64,${btoa('<svg/>')}`]);
   });
 });
 
-describe('processImageFile', () => {
-  it('reports PNG for a pasted file when WebP is requested and the browser returns PNG', async () => {
-    returnedDataUrl = 'data:image/png;base64,iVBORw==';
-    pixels = pixelsWithOneTransparent(4);
-    const file = new File([new Uint8Array([0])], 'pasted.png', { type: 'image/png' });
-    const processed = await processImageFile(file);
-    expect(toDataURL).toHaveBeenCalledWith('image/webp', expect.any(Number));
-    expect(processed.mimeType).toBe('image/png');
-    expect(processed.dataUrl).toBe('data:image/png;base64,iVBORw==');
+describe('normalizeImage', () => {
+  it('gives the image and its size', async () => {
+    const made = await normalizeImage(image);
+    expect(made).toEqual({ blob: expect.any(Blob), width: 200, height: 100 });
+  });
+
+  it('throws unsupportedFormat for what cannot be decoded or encoded', async () => {
+    const cause = new Error('The source image could not be decoded');
+    createImageBitmap.mockRejectedValueOnce(cause);
+    await expect(normalizeImage(image)).rejects.toMatchObject({
+      name: 'DrawError',
+      code: 'unsupportedFormat',
+      details: { cause },
+    });
+    webpComesBackAs = 'image/bmp';
+    await expect(normalizeImage(image)).rejects.toMatchObject({ code: 'unsupportedFormat' });
+  });
+
+  it('throws invalidInput for what is not a Blob', async () => {
+    await expect(normalizeImage('data:image/png;base64,AAAA' as never)).rejects.toMatchObject({
+      name: 'DrawError',
+      code: 'invalidInput',
+    });
+  });
+});
+
+describe('readImageBlobType', () => {
+  it.each([
+    ['image/png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+    ['image/jpeg', [0xff, 0xd8, 0xff, 0xe0]],
+    ['image/gif', [...Buffer.from('GIF89a')]],
+    ['image/webp', [...Buffer.from('RIFF\x04\0\0\0WEBPVP8 ')]],
+    [undefined, [...Buffer.from('<svg xmlns=')]],
+    [undefined, []],
+  ])('reads %s from the bytes, whatever the type of the Blob', async (type, bytes) => {
+    const blob = new Blob([new Uint8Array(bytes)], { type: 'image/svg+xml' });
+    expect(await readImageBlobType(blob)).toBe(type);
   });
 });

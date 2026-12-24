@@ -71,6 +71,27 @@ export function readEmbeddedImage(value: unknown): EmbeddedImageInfo | null {
   return info;
 }
 
+/**
+ * The content of an embedded image data URL, with its type
+ *
+ * @param dataUrl - A data URL {@link isEmbeddedImageDataUrl} accepts
+ */
+export function embeddedImageToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(',');
+  const text = atob(dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return new Blob([bytes], { type: dataUrl.slice('data:'.length, dataUrl.indexOf(';')) });
+}
+
+/**
+ * The type of an image read from its first 12 bytes; undefined when they are not those of a PNG,
+ * JPEG, WebP or GIF
+ */
+export function imageTypeOfBytes(head: Uint8Array): EmbeddedImageMimeType | undefined {
+  return imageTypeOf(String.fromCharCode(...head.subarray(0, 12)));
+}
+
 // ============================================================================
 // Header parsing (bytes are a binary string, one char per byte)
 // ============================================================================
@@ -95,12 +116,27 @@ function u32be(b: string, i: number): number {
   return ((u8(b, i) << 24) >>> 0) + (u8(b, i + 1) << 16) + (u8(b, i + 2) << 8) + u8(b, i + 3);
 }
 
+function imageTypeOf(b: string): EmbeddedImageMimeType | undefined {
+  if (b.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (b.startsWith('GIF87a') || b.startsWith('GIF89a')) return 'image/gif';
+  if (b.startsWith('RIFF') && b.slice(8, 12) === 'WEBP') return 'image/webp';
+  if (u8(b, 0) === 0xff && u8(b, 1) === 0xd8) return 'image/jpeg';
+  return undefined;
+}
+
 function readImageHeader(b: string): EmbeddedImageInfo | null {
-  if (b.startsWith('\x89PNG\r\n\x1a\n')) return readPng(b);
-  if (b.startsWith('GIF87a') || b.startsWith('GIF89a')) return readGif(b);
-  if (b.startsWith('RIFF') && b.slice(8, 12) === 'WEBP') return readWebp(b);
-  if (u8(b, 0) === 0xff && u8(b, 1) === 0xd8) return readJpeg(b);
-  return null;
+  switch (imageTypeOf(b)) {
+    case 'image/png':
+      return readPng(b);
+    case 'image/gif':
+      return readGif(b);
+    case 'image/webp':
+      return readWebp(b);
+    case 'image/jpeg':
+      return readJpeg(b);
+    default:
+      return null;
+  }
 }
 
 function readPng(b: string): EmbeddedImageInfo | null {

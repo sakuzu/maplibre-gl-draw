@@ -6,17 +6,17 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { processImageDataUrl, UnsupportedImageTypeError } from '../../../shared/utils/image.js';
+import { normalizeImageBlob, UnsupportedImageTypeError } from '../../../shared/utils/image.js';
 import { normalizeEmbeddedFile } from './embedded-file.js';
 
 vi.mock('../../../shared/utils/image', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../shared/utils/image.js')>()),
-  processImageDataUrl: vi.fn(async () => ({
-    dataUrl: 'data:image/webp;base64,UklGRg==',
+  normalizeImageBlob: vi.fn(async () => ({
+    blob: new Blob([], { type: 'image/webp' }),
     width: 4096,
     height: 1024,
-    mimeType: 'image/webp',
   })),
+  blobToDataUrl: vi.fn(async () => 'data:image/webp;base64,UklGRg=='),
 }));
 
 function pngDataUrl(width: number, height: number): string {
@@ -46,9 +46,7 @@ describe('normalizeEmbeddedFile', () => {
   });
 
   it('reports unsupportedFormat when the scaled-down result comes back in a type that is not accepted', async () => {
-    vi.mocked(processImageDataUrl).mockRejectedValueOnce(
-      new UnsupportedImageTypeError('image/bmp'),
-    );
+    vi.mocked(normalizeImageBlob).mockRejectedValueOnce(new UnsupportedImageTypeError('image/bmp'));
     expect(await normalizeEmbeddedFile(pngDataUrl(16384, 4096), 'image/png')).toMatchObject({
       code: 'unsupportedFormat',
       detail: 'cannot be stored: The browser returned an image of an unsupported type: image/bmp',
@@ -57,7 +55,7 @@ describe('normalizeEmbeddedFile', () => {
 
   it('reports invalidInput instead of throwing when the pixels cannot be decoded', async () => {
     const failure = new Error('Failed to load image');
-    vi.mocked(processImageDataUrl).mockRejectedValueOnce(failure);
+    vi.mocked(normalizeImageBlob).mockRejectedValueOnce(failure);
     expect(await normalizeEmbeddedFile(pngDataUrl(16384, 4096), 'image/png')).toEqual({
       code: 'invalidInput',
       detail: 'cannot be decoded: Failed to load image',

@@ -133,6 +133,8 @@ const MAIN = [
   'Modifiers',
   'MoveTarget',
   'NameGenerator',
+  'NormalizedImage',
+  'normalizeImage',
   'OffsetUniforms',
   'OptionsResource',
   'OverlayRenderer',

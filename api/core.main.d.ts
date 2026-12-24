@@ -3363,13 +3363,21 @@ export interface DocumentResource {
      *
      * @param format - `native` for the format of the library, `geojson` for GeoJSON
      * @param options - `featuresPerPart` is the number of features written in one part (1,000
-     *   when it is left out)
+     *   when it is left out). `getFile` gives the content of a file an `Image` names and the
+     *   document does not hold, a PNG, JPEG, WebP or GIF, which is then written as the files of
+     *   the document are; it is asked for one file at a time, once the one before is written. An
+     *   image it gives `undefined` for, and any such image when it is left out, is written with
+     *   the ID of its file alone. When it fails, the iterator fails with the same error; when it
+     *   gives something else, with a `DrawError` (`invalidInput`, or `unsupportedFormat` for a
+     *   `Blob` of another format)
      * @returns An iterator of the parts of the text
      * @throws `DrawError` with the code `invalidInput` when the format or the options have the
      *   wrong value
      */
     stringify(format: 'native' | 'geojson', options?: {
         featuresPerPart?: number;
+        /** The content of a file the document does not hold */
+        getFile?: (id: string) => Promise<Blob | undefined>;
     }): AsyncIterableIterator<string>;
 }
 
@@ -3625,6 +3633,28 @@ export declare function parseNative(input: DrawDocument, options?: ParseOptions)
  *   `invalidInput` when an option has the wrong type
  */
 export declare function parseGeoJSON(input: GeoJSONFeatureCollection<Geometry | null> | GeoJSONFeature<Geometry | null> | Geometry, options?: ParseOptions): Promise<ParsedDocument>;
+
+/** An image made ready to be kept: at most 4,096 pixels on its longer side. */
+export interface NormalizedImage {
+    /** The image; its `type` is PNG, JPEG, WebP or GIF */
+    blob: Blob;
+    /** The size in pixels */
+    width: number;
+    height: number;
+}
+
+/**
+ * Makes an image ready to be kept, as `document.load` does with an image file: one larger than
+ * 4,096 pixels on its longer side is scaled down to it, and the image is encoded as WebP. A
+ * browser that cannot encode WebP gives JPEG for an image without a transparent pixel, and PNG
+ * for the others. It works in a Worker too, where an SVG cannot be decoded.
+ *
+ * @param image - The image, in any format the browser decodes
+ * @returns The image and its size in pixels
+ * @throws `DrawError` with the code `invalidInput` when it is not a `Blob`, or
+ *   `unsupportedFormat` when it cannot be decoded, or encoded
+ */
+export declare function normalizeImage(image: Blob): Promise<NormalizedImage>;
 
 /** Options of {@link featuresToGeoJSON} and {@link featureToGeoJSON}. */
 export interface ToGeoJSONOptions {

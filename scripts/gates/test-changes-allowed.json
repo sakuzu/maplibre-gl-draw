@@ -1530,6 +1530,26 @@
       "path": "src/view/renderers/packed.test.ts",
       "change": "removed: one of the two paths it compares goes away",
       "unit": "the rows of a dataset drawn in their order"
+    },
+    {
+      "path": "src/shared/utils/image.test.ts",
+      "change": "rewritten: an image is converted from a Blob to a Blob, through createImageBitmap and OffscreenCanvas",
+      "unit": "normalizeImage and the getFile of stringify"
+    },
+    {
+      "path": "src/api/impl/load-wide-layer.test.ts",
+      "change": "the stub of the image conversion follows the function that takes a Blob",
+      "unit": "normalizeImage and the getFile of stringify"
+    },
+    {
+      "path": "src/api/impl/load-parts.test.ts",
+      "change": "the stub of the image conversion follows the function that takes a Blob",
+      "unit": "normalizeImage and the getFile of stringify"
+    },
+    {
+      "path": "src/api/impl/load-errors.test.ts",
+      "change": "the stub of the image conversion follows the function that takes a Blob",
+      "unit": "normalizeImage and the getFile of stringify"
     }
   ]
 }

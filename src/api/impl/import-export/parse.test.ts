@@ -6,14 +6,15 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { processImageDataUrl, UnsupportedImageTypeError } from '../../../shared/utils/image.js';
+import { normalizeImageBlob, UnsupportedImageTypeError } from '../../../shared/utils/image.js';
 import { DrawError } from '../../errors.js';
 import type { DrawDocument } from '../../model.js';
 import { featuresToGeoJSON, parseGeoJSON, parseNative } from '../../model.js';
 
 vi.mock('../../../shared/utils/image', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../shared/utils/image.js')>()),
-  processImageDataUrl: vi.fn(),
+  normalizeImageBlob: vi.fn(),
+  blobToDataUrl: vi.fn(async () => 'data:image/webp;base64,UklGRg=='),
 }));
 
 /** A PNG header of the size given, larger than the texture limit when it is over 4096 */
@@ -108,7 +109,7 @@ const input: GeoJSON.FeatureCollection = {
 };
 
 beforeEach(() => {
-  vi.mocked(processImageDataUrl).mockReset();
+  vi.mocked(normalizeImageBlob).mockReset();
 });
 
 describe('parseGeoJSON', () => {
@@ -306,7 +307,7 @@ describe('parseGeoJSON', () => {
   });
 
   it('reports an image the browser cannot encode as unsupportedFormat, without throwing', async () => {
-    vi.mocked(processImageDataUrl).mockRejectedValue(new UnsupportedImageTypeError('image/bmp'));
+    vi.mocked(normalizeImageBlob).mockRejectedValue(new UnsupportedImageTypeError('image/bmp'));
     const parsed = await parseGeoJSON({
       type: 'FeatureCollection',
       features: [image(LARGE), input.features[0]],
@@ -324,7 +325,7 @@ describe('parseGeoJSON', () => {
   });
 
   it('reports an image that cannot be decoded as invalidInput, without the raw error', async () => {
-    vi.mocked(processImageDataUrl).mockRejectedValue(new Error('Failed to load image'));
+    vi.mocked(normalizeImageBlob).mockRejectedValue(new Error('Failed to load image'));
     const parsed = await parseGeoJSON(image(LARGE));
     expect(parsed.skipped).toEqual([
       {
@@ -336,11 +337,10 @@ describe('parseGeoJSON', () => {
   });
 
   it('keeps a scaled-down image with its new type', async () => {
-    vi.mocked(processImageDataUrl).mockResolvedValue({
-      dataUrl: 'data:image/webp;base64,UklGRg==',
+    vi.mocked(normalizeImageBlob).mockResolvedValue({
+      blob: new Blob([], { type: 'image/webp' }),
       width: 4096,
       height: 4096,
-      mimeType: 'image/webp',
     });
     const parsed = await parseGeoJSON(image(LARGE));
     expect(parsed.files).toMatchObject([
@@ -473,7 +473,7 @@ describe('parseNative', () => {
   });
 
   it('leaves out a feature whose image cannot be imported, and a group left empty', async () => {
-    vi.mocked(processImageDataUrl).mockRejectedValue(new UnsupportedImageTypeError('image/bmp'));
+    vi.mocked(normalizeImageBlob).mockRejectedValue(new UnsupportedImageTypeError('image/bmp'));
     const broken = {
       ...doc,
       groups: [{ ...doc.groups?.[0], featureIds: ['img'] }],

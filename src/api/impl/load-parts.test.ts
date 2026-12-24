@@ -21,12 +21,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../shared/utils/image', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../shared/utils/image.js')>()),
-  processImageFile: vi.fn(async () => ({
-    dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+  normalizeImageBlob: vi.fn(async () => ({
+    blob: new Blob([], { type: 'image/png' }),
     width: 10,
     height: 10,
-    mimeType: 'image/png',
   })),
+  blobToDataUrl: vi.fn(async () => 'data:image/png;base64,iVBORw0KGgo='),
 }));
 
 import { createStore } from '../../store/built-in/create-store.js';

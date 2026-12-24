@@ -32,6 +32,12 @@ features, groups, files and layers without writing it.
   per kind, so that an application or an extension rewrites the references
   it keeps in `properties`, which the library leaves as they are
   ([#36](https://github.com/sakuzu/maplibre-gl-draw/issues/36)).
+- `normalizeImage(image)` makes an image ready to be kept as
+  `document.load` does with an image file: at most 4,096 pixels on its
+  longer side, encoded as WebP (JPEG or PNG in a browser that cannot
+  encode WebP). It takes and gives a `Blob`, and works in a Worker.
+- `document.stringify` takes `getFile`, which gives the content of an
+  image the document does not hold, so that it is written into the file.
 - `draw.highlights` draws sets of features, each feature in a frame of
   the color of its set, outside the frame of the selection, without
   changing the document or the selection. A set of two features drawn or
@@ -120,6 +126,10 @@ features, groups, files and layers without writing it.
 
 ### Fixed in 2.3.0
 
+- `document.load`, `parseNative` and `parseGeoJSON` convert an image
+  without holding the thread while the browser encodes it, and an
+  embedded image over 4,096 pixels read in a Worker is scaled down and
+  kept. It was left out with its feature.
 - A write of a few features (`update`, `updateMany` and the others) made
   while several bulk edits are under way comes after all of them. Only the
   edit being written was applied first to the features it touches, so an

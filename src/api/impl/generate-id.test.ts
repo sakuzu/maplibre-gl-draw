@@ -17,12 +17,12 @@ vi.mock('../../shared/utils/id', () => ({ createId: vi.fn(() => 'built-in') }));
 // The image of a file is decoded by the browser; here it comes back as a small PNG
 vi.mock('../../shared/utils/image', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../shared/utils/image.js')>()),
-  processImageFile: vi.fn(async () => ({
-    dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+  normalizeImageBlob: vi.fn(async () => ({
+    blob: new Blob([], { type: 'image/png' }),
     width: 10,
     height: 10,
-    mimeType: 'image/png',
   })),
+  blobToDataUrl: vi.fn(async () => 'data:image/png;base64,iVBORw0KGgo='),
 }));
 
 /** A 10 by 10 PNG header, enough for the embedded image check (it is not scaled down) */

@@ -12,7 +12,9 @@
  * for), in their order then, each with the values it has when it is reached; one deleted before
  * it is reached is left out, and one created afterwards is not written. A part holds
  * `featuresPerPart` features at most (and, for `native`, the IDs the layers and the groups list,
- * counted with them); a file of `native` is a part of its own.
+ * counted with them); a file of `native` is a part of its own, and an image written with its
+ * content ends its part of `geojson`. A file the document does not hold is asked of `getFile` when
+ * it is reached, once the file before it is written, and let go of once written.
  *
  * - `native` copies, when it starts, the layers with their items, the stacking order and the
  *   groups with their features, and writes them in parts. A feature then reached whose layer or
@@ -25,10 +27,11 @@
  *   shown and the hidden ones in that order, each with the values it has when it is reached
  */
 
+import { blobToDataUrl, readImageBlobType } from '../../../shared/utils/image.js';
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import type { InstanceDocument } from '../../../store/document-access.js';
 import { shownCheck } from '../../../store/local-visibility.js';
-import type { Feature } from '../../../store/types.js';
+import type { Feature, FileData } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import { invalidInput, onlyKeys, requireRecord } from '../shared.js';
 import type { SliceClock } from './check-slices.js';
@@ -53,8 +56,14 @@ const CUT = Symbol('cut');
 /** A task given back with no text since the last one (the first reading of `geojson`) */
 const PAUSE = Symbol('pause');
 
-/** What the text is made of: text, the ends of the parts and the tasks given back */
-type Piece = string | typeof CUT | typeof PAUSE;
+/**
+ * What the text is made of: text, text to wait for (made before the pieces after it are), the ends
+ * of the parts and the tasks given back
+ */
+type Piece = string | (() => Promise<string>) | typeof CUT | typeof PAUSE;
+
+/** Reads a file the document does not hold; undefined when there is none */
+type ReadExternalFile = (id: string) => Promise<FileData | undefined>;
 
 /** The tasks of the parts and whether the instance was destroyed: those of the bulk edits */
 type StringifyClock = Pick<SliceClock, 'schedule' | 'isDestroyed'>;
@@ -64,7 +73,8 @@ type StringifyClock = Pick<SliceClock, 'schedule' | 'isDestroyed'>;
  *
  * @throws `DrawError` with the code `invalidInput` when the format or the options have the wrong
  *   value, at once; the iterator rejects with `invalidState` once the instance is destroyed, and
- *   for `native`, when a feature reached is in a layer or a group the text written does not have
+ *   for `native`, when a feature reached is in a layer or a group the text written does not have,
+ *   and with the error of `getFile` when it fails
  *
  * @internal
  */
@@ -77,24 +87,59 @@ export function stringifyDocument(
   if (format !== 'native' && format !== 'geojson') {
     throw invalidInput(`The format must be native or geojson, not ${String(format)}`);
   }
-  const perPart = featuresPerPartOf(options);
+  const { perPart, readExternal } = readOptions(options);
   return writeParts(clock, () =>
-    format === 'native' ? nativePieces(store, perPart) : geoJSONPieces(store, perPart),
+    format === 'native'
+      ? nativePieces(store, perPart, readExternal)
+      : geoJSONPieces(store, perPart, readExternal),
   );
 }
 
-/** The number of features of a part the options give */
-function featuresPerPartOf(options: unknown): number {
-  if (options === undefined) return DEFAULT_FEATURES_PER_PART;
+/** The options, checked: the number of features of a part and the files read from outside */
+function readOptions(options: unknown): {
+  readonly perPart: number;
+  readonly readExternal: ReadExternalFile | undefined;
+} {
+  if (options === undefined) {
+    return { perPart: DEFAULT_FEATURES_PER_PART, readExternal: undefined };
+  }
   requireRecord(options, 'The options');
   const record = options as Record<string, unknown>;
-  onlyKeys(record, ['featuresPerPart'], 'The options');
-  const value = record.featuresPerPart;
-  if (value === undefined) return DEFAULT_FEATURES_PER_PART;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw invalidInput(`featuresPerPart must be a whole number of 1 or more, not ${String(value)}`);
+  onlyKeys(record, ['featuresPerPart', 'getFile'], 'The options');
+  const { featuresPerPart: perPart = DEFAULT_FEATURES_PER_PART, getFile } = record;
+  if (typeof perPart !== 'number' || !Number.isInteger(perPart) || perPart < 1) {
+    throw invalidInput(
+      `featuresPerPart must be a whole number of 1 or more, not ${String(perPart)}`,
+    );
   }
-  return value;
+  if (getFile !== undefined && typeof getFile !== 'function') {
+    throw invalidInput('getFile must be a function');
+  }
+  return {
+    perPart,
+    readExternal: getFile && externalReader(getFile as (id: string) => Promise<unknown>),
+  };
+}
+
+/** Reads the files `getFile` gives in the form the document holds its files in */
+function externalReader(getFile: (id: string) => Promise<unknown>): ReadExternalFile {
+  return async (id) => {
+    const content = await getFile(id);
+    if (content === undefined) return undefined;
+    if (!(content instanceof Blob)) {
+      throw invalidInput(`getFile must give a Blob or undefined for the file "${id}"`);
+    }
+    // The type of the bytes: a load refuses a document with a file of another type
+    const mimeType = await readImageBlobType(content);
+    if (mimeType === undefined) {
+      throw new DrawError(
+        'unsupportedFormat',
+        `getFile gave something else than a PNG, JPEG, WebP or GIF for the file "${id}"`,
+      );
+    }
+    const typed = content.type === mimeType ? content : content.slice(0, content.size, mimeType);
+    return { id, mimeType, dataURL: await blobToDataUrl(typed) };
+  };
 }
 
 /** The error of a text whose instance is destroyed while it is written */
@@ -119,6 +164,11 @@ async function* writeParts(
   for (const piece of makePieces()) {
     if (typeof piece === 'string') {
       text += piece;
+      continue;
+    }
+    if (typeof piece === 'function') {
+      text += await piece();
+      if (clock.isDestroyed()) throw destroyedError();
       continue;
     }
     if (piece === CUT) {
@@ -219,6 +269,7 @@ function changedError(feature: Feature, what: string): DrawError {
 function* nativePieces(
   store: InstanceDocument,
   perPart: number,
+  readExternal: ReadExternalFile | undefined,
 ): Generator<Piece, void, undefined> {
   // What is written as it is when it starts
   const metadata = store.getMetadata();
@@ -284,6 +335,20 @@ function* nativePieces(
       yield member(fileSeparator, id, JSON.stringify(files[id]));
       fileSeparator = ',';
     }
+    // Then those the document does not hold, a part each too
+    if (readExternal) {
+      for (const id of usedFileIds) {
+        if (Object.hasOwn(files, id)) continue;
+        yield CUT;
+        yield async () => {
+          const file = await readExternal(id);
+          if (!file) return '';
+          const text = member(fileSeparator, id, JSON.stringify(file));
+          fileSeparator = ',';
+          return text;
+        };
+      }
+    }
     if (fileSeparator === ',') yield '}';
     yield '}';
   } finally {
@@ -295,6 +360,7 @@ function* nativePieces(
 function* geoJSONPieces(
   store: InstanceDocument,
   perPart: number,
+  readExternal: ReadExternalFile | undefined,
 ): Generator<Piece, void, undefined> {
   const box = createBBoxBuilder();
   /** The features shown, in the order they are drawn, then the hidden ones, by their IDs */
@@ -339,9 +405,22 @@ function* geoJSONPieces(
       if (!feature) continue;
       const written = convertFeatureToGeoJSON(feature, readFile);
       if (!written) continue;
-      yield `${separator}${JSON.stringify(written)}`;
+      yield separator;
       separator = ',';
-      if (counts()) yield CUT;
+      const fileId = imageFileIdOf(feature);
+      /** Whether the feature is written with the content of its image */
+      let hasContent = fileId !== undefined && readFile(fileId) !== undefined;
+      if (readExternal && fileId !== undefined && !hasContent) {
+        yield async () => {
+          const file = await readExternal(fileId);
+          hasContent = file !== undefined;
+          return JSON.stringify(file ? convertFeatureToGeoJSON(feature, () => file) : written);
+        };
+      } else {
+        yield JSON.stringify(written);
+      }
+      const isPartFull = counts();
+      if (isPartFull || hasContent) yield CUT;
     }
   }
   yield ']}';

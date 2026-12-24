@@ -7,7 +7,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { processImageDataUrl, UnsupportedImageTypeError } from '../../../shared/utils/image.js';
+import { normalizeImageBlob, UnsupportedImageTypeError } from '../../../shared/utils/image.js';
 import type { AutoNameGenerator } from '../../../shared/utils/name-generator.js';
 import type { InstanceDocument } from '../../../store/document-access.js';
 import type { Data } from '../../../store/types.js';
@@ -20,7 +20,7 @@ import { prepareNative } from './native-format.js';
 
 vi.mock('../../../shared/utils/image', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../shared/utils/image.js')>()),
-  processImageDataUrl: vi.fn(),
+  normalizeImageBlob: vi.fn(),
 }));
 
 /** A PNG header of the size given, larger than the texture limit when it is over 4096 */
@@ -107,7 +107,7 @@ const importDeps = () => ({
 
 describe('an embedded image that cannot be decoded', () => {
   beforeEach(() => {
-    vi.mocked(processImageDataUrl).mockRejectedValue(new Error('Failed to load image'));
+    vi.mocked(normalizeImageBlob).mockRejectedValue(new Error('Failed to load image'));
   });
 
   it('is a DrawError invalidInput on the GeoJSON path, not the raw error', async () => {
@@ -128,7 +128,7 @@ describe('an embedded image that cannot be decoded', () => {
 
 describe('an embedded image the browser cannot encode', () => {
   beforeEach(() => {
-    vi.mocked(processImageDataUrl).mockRejectedValue(new UnsupportedImageTypeError('image/bmp'));
+    vi.mocked(normalizeImageBlob).mockRejectedValue(new UnsupportedImageTypeError('image/bmp'));
   });
 
   it('is unsupportedFormat on every path of document.load, as for an image file', async () => {

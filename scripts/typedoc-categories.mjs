@@ -30,6 +30,7 @@ const MAIN_CATEGORIES = [
   'Style rule functions',
   'GeoJSON functions',
   'Parse functions',
+  'Image functions',
 ];
 
 /** The sections of src/webgl/index.ts, which are its categories (in this order) */

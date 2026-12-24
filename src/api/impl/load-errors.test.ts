@@ -26,10 +26,11 @@ import { toEngineOptions } from './options.js';
 /** An image file of fewer than 4 bytes cannot be decoded */
 vi.mock('../../shared/utils/image', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../shared/utils/image.js')>()),
-  processImageFile: vi.fn(async (file: Blob) => {
+  normalizeImageBlob: vi.fn(async (file: Blob) => {
     if (file.size < 4) throw new Error('The image cannot be decoded');
-    return { dataUrl: 'data:image/png;base64,iVBORw0KGgo=', width: 10, height: 10 };
+    return { blob: new Blob([], { type: 'image/png' }), width: 10, height: 10 };
   }),
+  blobToDataUrl: vi.fn(async () => 'data:image/png;base64,iVBORw0KGgo='),
 }));
 
 const PNG =

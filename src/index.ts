@@ -256,3 +256,7 @@ export { featuresToGeoJSON, featureToGeoJSON } from './api/model.js';
 // Parse functions
 export type { ParsedDocument, ParseOptions } from './api/model.js';
 export { parseGeoJSON, parseNative } from './api/model.js';
+
+// Image functions
+export type { NormalizedImage } from './api/normalize-image.js';
+export { normalizeImage } from './api/normalize-image.js';

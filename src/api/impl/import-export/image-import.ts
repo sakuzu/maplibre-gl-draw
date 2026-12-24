@@ -6,10 +6,11 @@
  */
 
 import { drawProperties } from '../../../shared/properties.js';
-import { processImageFile } from '../../../shared/utils/image.js';
+import { blobToDataUrl } from '../../../shared/utils/image.js';
 import type { AutoNameGenerator } from '../../../shared/utils/name-generator.js';
 import type { Feature, LoadOptions } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
+import { normalizeImage } from '../../normalize-image.js';
 import { keepsOfDocument } from './geojson-import.js';
 import { LAYER_DELETED, type LoadTally, type PreparedLoad } from './types.js';
 
@@ -38,15 +39,8 @@ export async function prepareImage(
   }
 
   const { autoNameGenerator, generateFeatureId, getCurrentLayerId } = deps;
-  let processed: Awaited<ReturnType<typeof processImageFile>>;
-  try {
-    processed = await processImageFile(file);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new DrawError('unsupportedFormat', `The image cannot be read: ${message}`, {
-      cause: error,
-    });
-  }
+  const { blob, width, height } = await normalizeImage(file);
+  const dataURL = await blobToDataUrl(blob);
 
   const tally: LoadTally = { changedCount: 0, featureIds: [], skipped: [] };
   /** The layer of the image, decided when the head is written */
@@ -72,11 +66,7 @@ export async function prepareImage(
     fileCount: 1,
     writeFiles(document, writes) {
       const id = generateFeatureId();
-      if (
-        writes.note(
-          document.createFile({ id, mimeType: processed.mimeType, dataURL: processed.dataUrl }),
-        )
-      ) {
+      if (writes.note(document.createFile({ id, mimeType: blob.type, dataURL }))) {
         fileId = id;
       }
       return 1;
@@ -103,8 +93,8 @@ export async function prepareImage(
         properties: {
           ...drawProperties({
             imageFileId: fileId ?? '',
-            imageWidth: processed.width,
-            imageHeight: processed.height,
+            imageWidth: width,
+            imageHeight: height,
             createdZoom: options.zoom ?? 1,
           }),
           ...(autoName !== undefined && { name: autoName }),

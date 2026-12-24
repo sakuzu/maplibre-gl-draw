@@ -29,6 +29,8 @@ generated from the sources. To learn how to use the library, start with
   without writing it, see
   {@link maplibre-gl-draw!parseGeoJSON | parseGeoJSON} and
   {@link maplibre-gl-draw!parseNative | parseNative}.
+- Making an image ready to be kept, without a drawing:
+  {@link maplibre-gl-draw!normalizeImage | normalizeImage}.
 - To add a plugin, a mode or a feature type, see
   {@link maplibre-gl-draw!Plugin | Plugin},
   {@link maplibre-gl-draw!ModeHandler | ModeHandler} and

@@ -112,7 +112,13 @@ export interface DocumentResource {
    *
    * @param format - `native` for the format of the library, `geojson` for GeoJSON
    * @param options - `featuresPerPart` is the number of features written in one part (1,000
-   *   when it is left out)
+   *   when it is left out). `getFile` gives the content of a file an `Image` names and the
+   *   document does not hold, a PNG, JPEG, WebP or GIF, which is then written as the files of
+   *   the document are; it is asked for one file at a time, once the one before is written. An
+   *   image it gives `undefined` for, and any such image when it is left out, is written with
+   *   the ID of its file alone. When it fails, the iterator fails with the same error; when it
+   *   gives something else, with a `DrawError` (`invalidInput`, or `unsupportedFormat` for a
+   *   `Blob` of another format)
    * @returns An iterator of the parts of the text
    * @throws `DrawError` with the code `invalidInput` when the format or the options have the
    *   wrong value
@@ -121,6 +127,8 @@ export interface DocumentResource {
     format: 'native' | 'geojson',
     options?: {
       featuresPerPart?: number;
+      /** The content of a file the document does not hold */
+      getFile?: (id: string) => Promise<Blob | undefined>;
     },
   ): AsyncIterableIterator<string>;
 }

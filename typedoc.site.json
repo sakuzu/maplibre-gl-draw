@@ -26,6 +26,7 @@
     "Style rule functions",
     "GeoJSON functions",
     "Parse functions",
+    "Image functions",
     "Measure",
     "Create",
     "Combine",

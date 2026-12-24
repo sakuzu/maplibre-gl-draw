@@ -10,10 +10,11 @@
  * texture limit is scaled down here, the same as when an image file is loaded.
  */
 
-import { readEmbeddedImage } from '../../../shared/utils/embedded-image.js';
+import { embeddedImageToBlob, readEmbeddedImage } from '../../../shared/utils/embedded-image.js';
 import {
+  blobToDataUrl,
   exceedsMaxImageSize,
-  processImageDataUrl,
+  normalizeImageBlob,
   UnsupportedImageTypeError,
 } from '../../../shared/utils/image.js';
 
@@ -61,9 +62,9 @@ export async function normalizeEmbeddedFile(
   }
 
   if (exceedsMaxImageSize(info.width, info.height)) {
-    let processed: Awaited<ReturnType<typeof processImageDataUrl>>;
     try {
-      processed = await processImageDataUrl(dataURL);
+      const { blob } = await normalizeImageBlob(embeddedImageToBlob(dataURL));
+      return { mimeType: blob.type, dataURL: await blobToDataUrl(blob) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof UnsupportedImageTypeError) {
@@ -71,7 +72,6 @@ export async function normalizeEmbeddedFile(
       }
       return { code: 'invalidInput', detail: `cannot be decoded: ${message}`, cause: error };
     }
-    return { mimeType: processed.mimeType, dataURL: processed.dataUrl };
   }
   return { mimeType: info.mimeType, dataURL };
 }
