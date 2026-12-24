@@ -16,8 +16,8 @@
  * @internal
  */
 
-import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import { ROWS_ROW_STYLE_FLOATS } from '../renderers/rows/rows-format.js';
+import type { RowsToDraw } from './rows-to-draw.js';
 
 /** The degrees of the Web Mercator world per CSS px at zoom 0 (the 512 px tiles of maplibre) */
 const CSS_PX_PER_DEGREE = 512 / 360;
@@ -52,9 +52,9 @@ interface CenterDraft {
  * @param origin The origin the coordinates are offsets from
  * @internal
  */
-export function packCircleCenter(
-  rows: Pick<DrawnRows, 'geometryOf'>,
-  group: RowGroup,
+export function packCircleCenter<G extends object>(
+  rows: Pick<RowsToDraw<G>, 'geometryOf'>,
+  group: G,
   row: number,
   draft: CenterDraft,
   styleAt: number,

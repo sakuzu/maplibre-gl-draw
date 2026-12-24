@@ -20,10 +20,11 @@
 import type { FeatureTypeRenderer } from '../../extension/renderers.js';
 import { circleBoundingBox } from '../../geometry/circle.js';
 import type { BBox } from '../../geometry/types.js';
-import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Feature, Layer } from '../../store/types.js';
 import { CHUNK_TARGET_VERTICES } from '../../table/partition.js';
 import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-companion.js';
+import type { RowsToDraw } from './rows-to-draw.js';
 import type { RowStyleSlots } from './table-collect.js';
 import { rowGeometryOf, rowRadius } from './table-collect.js';
 
@@ -45,10 +46,10 @@ export type TableRunKind = 'rows' | 'polygon' | 'line' | `point-${string}` | 'im
  *
  * @internal
  */
-export interface RowClassifyContext {
-  readonly rows: DrawnRows;
+export interface RowClassifyContext<G extends object = RowGroup> {
+  readonly rows: RowsToDraw<G>;
   /** The styles of the rows of the layer */
-  readonly slots: RowStyleSlots;
+  readonly slots: RowStyleSlots<G>;
   /** The renderers of the custom feature types (a registered type is drawn at once) */
   readonly customTypes: ReadonlyMap<string, unknown>;
   /** The providers of the companions of the features */
@@ -59,7 +60,7 @@ export interface RowClassifyContext {
    * The feature of a row, made only for a renderer that refuses some features of its type
    * (`appliesTo`)
    */
-  featureOf(group: RowGroup, row: number): Feature | undefined;
+  featureOf(group: G, row: number): Feature | undefined;
   /** The layer */
   readonly layer?: Layer;
   /**
@@ -82,10 +83,10 @@ export interface RowClassifyContext {
  *
  * @internal
  */
-export function classifyRow(
-  group: RowGroup,
+export function classifyRow<G extends object>(
+  group: G,
   row: number,
-  context: RowClassifyContext,
+  context: RowClassifyContext<G>,
 ): TableRunKind | null {
   const { rows } = context;
   if (!rows.hasGeometry(group, row)) return null;
@@ -102,7 +103,7 @@ export function classifyRow(
   // A feature with a companion needs a hook right before it
   if (context.companions.any()) {
     const holders = context.companions.holdersIn(context.document);
-    const id = holders.size > 0 ? rows.idOf(rows.refOf(group, row)) : undefined;
+    const id = holders.size > 0 ? rows.featureIdOf(group, row) : undefined;
     if (id !== undefined && holders.has(id)) return 'immediate';
   }
   const style = rows.styleNumberOf(group, row);
@@ -156,9 +157,15 @@ export interface OrderedChunkRange {
  * The box of a row as it is drawn: the box of its positions, or for a Circle the box of its
  * circle (false for a row without one)
  *
+ * @param rows The rows to draw, or the reader of the rows of a Store (`DrawnRows`)
  * @internal
  */
-export function drawnRowBox(rows: DrawnRows, group: RowGroup, row: number, out: Float64Array) {
+export function drawnRowBox<G extends object>(
+  rows: Pick<RowsToDraw<G>, 'boxOf' | 'typeOf' | 'numberOf'>,
+  group: G,
+  row: number,
+  out: Float64Array,
+): boolean {
   if (!rows.boxOf(group, row, out)) return false;
   if (rows.typeOf(group, row) !== 'Circle') return true;
   const radius = rowRadius(rows, group, row);
@@ -178,9 +185,9 @@ export function drawnRowBox(rows: DrawnRows, group: RowGroup, row: number, out: 
  *
  * @internal
  */
-export function partitionRowGroup(
-  rows: DrawnRows,
-  group: RowGroup,
+export function partitionRowGroup<G extends object>(
+  rows: RowsToDraw<G>,
+  group: G,
   classify: (row: number) => TableRunKind | null,
   targetVertices = CHUNK_TARGET_VERTICES,
 ): OrderedChunkRange[] {
@@ -198,7 +205,8 @@ export function partitionRowGroup(
     box = null;
   };
 
-  for (let row = 0; row < group.data.length; row++) {
+  const length = rows.lengthOf(group);
+  for (let row = 0; row < length; row++) {
     let rowKind = classify(row);
     // A row the drape paints joins a run drawn in one draw, without its coordinates or its box
     const joined = rowKind === 'draped' && kind === 'rows';
@@ -225,12 +233,12 @@ export function partitionRowGroup(
       }
     }
   }
-  close(group.data.length);
+  close(length);
   return out;
 }
 
 /** The number of coordinates a row draws (the estimate of its work) */
-function rowVertexCount(rows: DrawnRows, group: RowGroup, row: number): number {
+function rowVertexCount<G extends object>(rows: RowsToDraw<G>, group: G, row: number): number {
   const geometry = rowGeometryOf(rows, group, row);
   if (!geometry) return 0;
   const { reader, at } = geometry;

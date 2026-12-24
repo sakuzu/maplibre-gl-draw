@@ -12,9 +12,9 @@
 
 import type { BBox } from '../../geometry/types.js';
 import { turnOf } from '../../shared/math/longitude.js';
-import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Coordinate } from '../../store/types.js';
 import type { RowsDraft } from './rows-draft.js';
+import type { RowsToDraw } from './rows-to-draw.js';
 
 /** The turns a tag holds (`rows-format.ts`) */
 const FIRST_TURN = -4;
@@ -83,9 +83,9 @@ export function ringBox(ring: readonly Coordinate[]): BBox {
  * The box of the part of a row of one part, as the reader of the rows holds it (that of its
  * coordinates when it holds none)
  */
-export function rowPartBox(
-  rows: Pick<DrawnRows, 'boxOf'>,
-  group: RowGroup,
+export function rowPartBox<G extends object>(
+  rows: Pick<RowsToDraw<G>, 'boxOf'>,
+  group: G,
   row: number,
   part: PartCoords,
   from: number,
