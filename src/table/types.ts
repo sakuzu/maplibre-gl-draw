@@ -227,7 +227,7 @@ export interface Table {
 /**
  * A table together with what {@link prepareTable} computed for it, ready for the main thread.
  *
- * Besides the table it carries the bbox of each row, the spatial chunks and the spatial index
+ * Besides the table it carries the bbox of each row, the chunks of rows and the spatial index
  * of the hit testing, all in typed arrays, so it can be sent from a Worker without a copy
  * ({@link transferList}). It also tells the number of rows and the extent of the table. Treat
  * everything else as opaque: pass the whole object as `table` to {@link maplibre-gl-draw!DatasetsCollection.add | draw.datasets.add} or to

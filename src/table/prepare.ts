@@ -19,7 +19,7 @@ import { isDictionaryColumn, TableReader } from './table.js';
 import type { Column, PreparedTable, Table, TableGeometry } from './types.js';
 
 /**
- * Computes the bboxes, the spatial chunks and the spatial index of a table, and returns them
+ * Computes the bboxes, the chunks of rows and the spatial index of a table, and returns them
  * with the table.
  *
  * It is the work that the dataset would otherwise do on the main thread when it is given the
