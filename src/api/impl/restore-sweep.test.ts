@@ -19,6 +19,9 @@
  * back unless it is there again, and a vertex the change deleted comes back before the vertex that
  * was after it (at the end for the last one, not at all when that vertex is gone).
  *
+ * A second set of lists has a third layer, and the client elsewhere deletes layers in them: what
+ * would go back into a layer that is gone is left out, or stays where it is.
+ *
  * The seeds run by default keep the test within its time; `DRAW_RESTORE_SEEDS=1-3000` runs all of
  * them (and `DRAW_RESTORE_STEPS` the longest list).
  */
@@ -210,11 +213,19 @@ function settle(fp: Map<string, FP>, before: Snap, after: Snap): void {
   }
 }
 
+/** Whether a feature can go back to a place: its group is there, or the layer it was in */
+function isPlaceThere(place: NonNullable<FP['place']>, now: Snap): boolean {
+  if (!place.orderOnly && place.group !== null && now.g.has(place.group)) return true;
+  return now.order.has(place.layer);
+}
+
 /** What writing back the values of `rec` onto the document `now` gives, as the declaration says */
 function predict(rec: Rec, now: Snap, except: ReadonlySet<string>): { exp: Snap; rec: Rec } {
   const exp = cloneSnap(now);
   const fp = new Map<string, FP>();
   const groups = emptyGroups();
+  // A layer that is gone takes nothing back
+  const there = (layer: string): boolean => now.order.has(layer);
   // The groups
   for (const id of rec.groups.created) {
     const g = exp.g.get(id);
@@ -230,13 +241,13 @@ function predict(rec: Rec, now: Snap, except: ReadonlySet<string>): { exp: Snap;
     }
   }
   for (const g of rec.groups.deleted) {
-    if (exp.g.has(g.id)) continue;
+    if (exp.g.has(g.id) || !there(g.layer)) continue;
     exp.g.set(g.id, { ...g });
     groups.created.push(g.id);
   }
   for (const m of rec.groups.moved) {
     const g = exp.g.get(m.id);
-    if (!g) continue;
+    if (!g || !there(m.layer)) continue;
     groups.moved.push({ id: m.id, layer: g.layer });
     g.layer = m.layer;
     for (const f of exp.f.values()) if (f.group === m.id) f.layer = m.layer;
@@ -263,6 +274,7 @@ function predict(rec: Rec, now: Snap, except: ReadonlySet<string>): { exp: Snap;
       const back = cloneF(change.deleted);
       if (back.group !== null && !exp.g.has(back.group)) back.group = null;
       if (back.group !== null) back.layer = (exp.g.get(back.group) as SG).layer;
+      if (!there(back.layer)) continue;
       exp.f.set(id, back);
       fp.set(id, { created: true });
       continue;
@@ -295,7 +307,7 @@ function predict(rec: Rec, now: Snap, except: ReadonlySet<string>): { exp: Snap;
     if (change.place?.orderOnly) {
       // Only the position was written: the feature stays in its layer or group
       own.place = { layer: orig.layer, group: orig.group, orderOnly: true };
-    } else if (change.place) {
+    } else if (change.place && isPlaceThere(change.place, exp)) {
       own.place = { layer: orig.layer, group: orig.group };
       const { layer, group } = change.place;
       if (group !== null && exp.g.has(group)) {
@@ -467,8 +479,12 @@ function featureOf(x: Feature): SF {
   };
 }
 
-/** Runs one list of edits and writings back, comparing the document with the model */
-async function sweep(seed: number): Promise<SweepResult> {
+/**
+ * Runs one list of edits and writings back, comparing the document with the model
+ *
+ * @param deletesLayers - Whether there is a third layer, and the client elsewhere deletes layers
+ */
+async function sweep(seed: number, deletesLayers = false): Promise<SweepResult> {
   const r = rng(seed);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(r() * list.length)];
   const draw: Draw = createDraw(createMapStub().map, { store: createStore() });
@@ -483,6 +499,7 @@ async function sweep(seed: number): Promise<SweepResult> {
   const L1 = draw.layers.list()[0].id;
   const L2 = draw.layers.create({ name: 'second' })?.id as string;
   const layers = [L1, L2];
+  if (deletesLayers) layers.push(draw.layers.create({ name: 'third' })?.id as string);
   const coordOf = (): number => Math.round(r() * 1000) / 1000;
   const newFeature = (layer: string) => {
     const id = `f${idn++}`;
@@ -733,10 +750,15 @@ async function sweep(seed: number): Promise<SweepResult> {
       case 'transact': {
         // Writes of several kinds to several features: an update, a deletion or a move each
         const targets = some().slice(0, 3);
-        const actions = new Map<string, Patch | { delete: true } | { move: object }>(
+        const actions = new Map<string, Patch | { delete: true } | { move: object; patch?: Patch }>(
           targets.map((id) => {
             const c = r();
             if (c < 0.2 && targets.length > 1) return [id, { delete: true as const }];
+            // A move and other fields of the same feature
+            if (deletesLayers && c < 0.6) {
+              const move = { layerId: pick(layers), index: Math.floor(r() * 4) };
+              return [id, { move, patch: randomPatch(s.f.get(id) as SF, true) }];
+            }
             if (c < 0.35)
               return [id, { move: { layerId: pick(layers), index: Math.floor(r() * 4) } }];
             return [id, randomPatch(s.f.get(id) as SF, true)];
@@ -749,19 +771,24 @@ async function sweep(seed: number): Promise<SweepResult> {
             draw.transact(() => {
               for (const [id, p] of actions) {
                 if ('delete' in p) draw.features.delete(id);
-                else if ('move' in p) draw.features.move(id, p.move as never);
-                else draw.features.update(id, p as never);
+                else if ('move' in p) {
+                  draw.features.move(id, p.move as never);
+                  if (p.patch) draw.features.update(id, p.patch as never);
+                } else draw.features.update(id, p as never);
               }
             }),
           (b, a) => {
             const patches = new Map<string, Patch>();
             for (const [id, p] of actions)
-              if (!('delete' in p) && !('move' in p)) patches.set(id, p);
+              if ('move' in p) {
+                if (p.patch) patches.set(id, p.patch);
+              } else if (!('delete' in p)) patches.set(id, p);
             const out = patchFP(b, a, patches);
             for (const [id, p] of actions) {
               const f = b.f.get(id) as SF;
               if ('delete' in p) out.fp.set(id, { deleted: cloneF(f) });
-              if ('move' in p) out.fp.set(id, { place: { layer: f.layer, group: f.group } });
+              if ('move' in p)
+                out.fp.set(id, { ...out.fp.get(id), place: { layer: f.layer, group: f.group } });
             }
             return out;
           },
@@ -897,7 +924,8 @@ async function sweep(seed: number): Promise<SweepResult> {
         const gid = [...s.g.keys()][0];
         if (!gid) return null;
         const g = s.g.get(gid) as SG;
-        const layer = layers.find((l) => l !== g.layer) as string;
+        const layer = layers.find((l) => l !== g.layer);
+        if (layer === undefined) return null;
         return run(
           `${source} move group ${gid} to ${layer}`,
           source,
@@ -952,7 +980,9 @@ async function sweep(seed: number): Promise<SweepResult> {
     const diff = compare(p.exp, after);
     // The order of the features the writing back did not place
     const placed = new Set<string>();
-    for (const [id, w] of rec.fp) if (w.place || w.created || w.deleted) placed.add(id);
+    for (const [id, w] of rec.fp) {
+      if (w.created || w.deleted || (w.place && isPlaceThere(w.place, p.exp))) placed.add(id);
+    }
     for (const g of rec.groups.created) placed.add(g);
     for (const g of [...rec.groups.deleted, ...rec.groups.moved]) placed.add(g.id);
     const keep = new Set([...before.f.keys()].filter((id) => !placed.has(id)));
@@ -970,6 +1000,20 @@ async function sweep(seed: number): Promise<SweepResult> {
   const elsewhereDone: Rec[] = [];
   const steps = 4 + Math.floor(r() * (MAX_STEPS - 3));
   for (let step = 0; step < steps; step++) {
+    if (deletesLayers && layers.length > 1 && r() < 0.08) {
+      const gone = layers.splice(Math.floor(r() * layers.length), 1)[0];
+      const rec = await run(
+        `elsewhere delete the layer ${gone}`,
+        'elsewhere',
+        () => draw.layers.delete(gone),
+        (b) =>
+          deletedFP(
+            b,
+            [...b.f.values()].filter((f) => f.layer === gone).map((f) => f.id),
+          ),
+      );
+      if (rec) elsewhereDone.push(rec);
+    }
     const c = r();
     if (c < 0.38) {
       const rec = await edit('local', false);
@@ -999,19 +1043,26 @@ async function sweep(seed: number): Promise<SweepResult> {
 }
 
 describe('the writing back against the model of its declaration', () => {
-  it(`follows the model over the lists of the seeds ${SEED_FROM} to ${SEED_TO}`, async () => {
-    const findings: Finding[] = [];
-    let restores = 0;
-    let compared = 0;
-    for (let seed = SEED_FROM; seed <= SEED_TO; seed++) {
-      const one = await sweep(seed);
-      findings.push(...one.findings);
-      restores += one.restores;
-      compared += one.compared;
-    }
-    // Every writing back was compared, and none differs
-    expect(compared).toBe(restores);
-    expect(restores).toBeGreaterThan(SEED_TO - SEED_FROM);
-    expect(findings.slice(0, 3)).toEqual([]);
-  }, 600_000);
+  it.each([
+    ['', false],
+    [', with layers deleted elsewhere', true],
+  ])(
+    `follows the model over the lists of the seeds ${SEED_FROM} to ${SEED_TO}%s`,
+    async (_, deletesLayers) => {
+      const findings: Finding[] = [];
+      let restores = 0;
+      let compared = 0;
+      for (let seed = SEED_FROM; seed <= SEED_TO; seed++) {
+        const one = await sweep(seed, deletesLayers);
+        findings.push(...one.findings);
+        restores += one.restores;
+        compared += one.compared;
+      }
+      // Every writing back was compared, and none differs
+      expect(compared).toBe(restores);
+      expect(restores).toBeGreaterThan(SEED_TO - SEED_FROM);
+      expect(findings.slice(0, 3)).toEqual([]);
+    },
+    600_000,
+  );
 });

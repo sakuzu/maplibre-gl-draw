@@ -17,7 +17,11 @@
  * - A row written back with its parent goes into the layer of that parent, whichever layer it is
  *   in now: the parent itself when it is a layer, the layer of the group when the group is there,
  *   and the layer the group was in when the change was told when the group is gone (at the front
- *   of that layer). A parent before whose layer is gone refuses the values (`notFound`).
+ *   of that layer).
+ * - A layer that is gone is made again by nobody here. A row deleted in it stays deleted, as does a
+ *   group; a row in another layer now stays at its place there when the layer it would go back
+ *   into is gone, and takes back its other values (the geometry too, when it has as many values
+ *   per position as those of the layer it is in).
  * - The groups are written back the first time the edit writes (or at its end when it has no
  *   row), for every value from the last to the first: the groups deleted come back where they
  *   were, those moved go back, and those whose values changed take them back. The groups the
@@ -69,7 +73,6 @@ import {
   invalidInput,
   isRecord,
   layerLocked,
-  notFound,
   onlyLockOrVisibility,
 } from './shared.js';
 import type { ValuesKeeper } from './values-keeper.js';
@@ -201,11 +204,10 @@ function exceptedFields(options: unknown): ReadonlySet<FeatureRowField> {
 
 /** Throws unless the values can be written back */
 function checkValues(
-  deps: RestoreDeps,
+  { values }: RestoreDeps,
   given: readonly Given[],
   options: { readonly released: boolean },
 ): void {
-  const { layer, values } = deps;
   for (const { value, marks } of given) {
     if (options.released && values.isReleased(value)) {
       throw invalidInput('restore: values that were let go of cannot be written back');
@@ -216,30 +218,6 @@ function checkValues(
       );
     }
   }
-  for (const { shared, marks } of given) {
-    for (const rows of shared.rows) {
-      const gone = layer.getLayer(rows.layerId) ? layerGoneBefore(layer, rows) : rows.layerId;
-      if (gone === undefined) continue;
-      const written = marks.written;
-      let left = written === null;
-      for (let s = 0; !left && s < rows.rows.length; s++) left = written?.[rows.start + s] === 0;
-      if (left) throw notFound('layer', gone);
-    }
-  }
-}
-
-/**
- * The layer a parent the rows had before their change puts them back into, when it is not there:
- * the parent itself when it was a layer, or the layer its group was in when the group is gone
- * (undefined when every parent before is there, or puts them into a layer that is)
- */
-function layerGoneBefore(layer: InstanceDocument, rows: ValueRows): string | undefined {
-  if (!rows.placesBefore) return undefined;
-  for (const [parent, layerThen] of rows.placesBefore) {
-    if (layer.getLayer(parent) || layer.getGroup(parent)) continue;
-    if (layerThen !== undefined && !layer.getLayer(layerThen)) return layerThen;
-  }
-  return undefined;
 }
 
 /**
@@ -474,7 +452,7 @@ function restoreWork(
     // The check of the values, and the groups, depend on what the edits before it leave
     onlyInTurn: true,
     prepare() {
-      // A `restore` queued before may have used the values up, or their layers may be gone
+      // A `restore` queued before may have used the values up
       checkValues(deps, given, { released: false });
     },
     writeRows(rows, changed) {
@@ -568,6 +546,8 @@ function restoreWork(
         }
       });
     }
+    /** The rows whose layer before is gone: their place is not written, and they stay in theirs */
+    const staysInPlace = new Uint8Array(rows.length);
     // A row written back with a parent goes into the layer of that parent, whichever layer it is
     // in now; the others stay in theirs
     for (let k = 0; k < rows.length; k++) {
@@ -582,7 +562,9 @@ function restoreWork(
       const parent = part.before?.fields.get('parent')?.[slot - part.start] as string;
       bringGroupBack(parent, broughtBack);
       const target = layerOfParent(layer, parent, part);
-      targetOf[k] = target === undefined ? layerOf[k] : indexOf(layers, target);
+      if (target !== undefined && !layer.getLayer(target)) staysInPlace[k] = 1;
+      targetOf[k] =
+        target === undefined || staysInPlace[k] === 1 ? layerOf[k] : indexOf(layers, target);
     }
     // The rows by the layer they are in and the one they go into, one write for each
     const writes = new Map<number, number[]>();
@@ -614,9 +596,7 @@ function restoreWork(
         const slot = slots[k * valueCount + h];
         const part = given[holders[k * valueCount + h]].shared.rowsOf(slot);
         const at = slot - part.start;
-        // A value whose change did not write the parent of this row does not give it
-        if (part.before?.written?.get('parent')?.[at] === 0) continue;
-        if (typeof part.before?.fields.get('parent')?.[at] === 'string') out = h;
+        if (givesParent(part, at)) out = h;
       }
       return out;
     }
@@ -692,10 +672,15 @@ function restoreWork(
               continue;
             }
             if (leaves && except.has(field)) continue;
+            if ((field === 'parent' || field === 'orderKey') && staysInPlace[k] === 1) continue;
+            // A position among the items of a layer that is gone says nothing in another one
+            if (field === 'orderKey' && !givesParent(part, at) && !layer.getLayer(part.layerId)) {
+              continue;
+            }
             fieldGiven = true;
             give(field, k, column[at]);
           }
-          const kind = part.geometryKinds?.[at];
+          const kind = geometryKindOf(part, at, n);
           if (kind === GEOMETRY_WHOLE || kind === GEOMETRY_VERTICES) geometryWritten = true;
           if (kind === GEOMETRY_VERTICES) byVertices[k] = 1;
         }
@@ -781,7 +766,7 @@ function restoreWork(
             const shared = given[v].shared;
             const part = shared.rowsOf(slot);
             const at = slot - part.start;
-            const kind = part.geometryKinds?.[at];
+            const kind = geometryKindOf(part, at, n);
             const column = part.before?.geometry;
             if (!column) continue;
             if (kind === GEOMETRY_WHOLE) {
@@ -910,6 +895,20 @@ function restoreWork(
       }
     }
   }
+}
+
+/** Whether values give the parent of a row: not when their change did not write it */
+function givesParent({ before }: ValueRows, at: number): boolean {
+  if (before?.written?.get('parent')?.[at] === 0) return false;
+  return typeof before?.fields.get('parent')?.[at] === 'string';
+}
+
+/**
+ * How the geometry of a row is written back into a layer whose positions have `n` values: it is
+ * left as it is (undefined) when the geometry before has another number of them
+ */
+function geometryKindOf(part: ValueRows, at: number, n: number): number | undefined {
+  return part.before?.geometry?.valuesPerPosition === n ? part.geometryKinds?.[at] : undefined;
 }
 
 /** The index of a layer in a list, added when it is not there */

@@ -9,12 +9,13 @@
  *   a group of another layer goes back into the group, or to the front of the layer the group was
  *   in when the group is gone
  * - A group moved to another layer goes back with its features
- * - A layer the features were in that is gone refuses the values with `notFound`, and nothing is
- *   written
+ * - A layer that is gone is passed over, and the rest is written back: what was deleted in it stays
+ *   deleted, and what would go back into it from another layer stays where it is
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
+import type { FeatureRowField } from '../../store/built-in/types.js';
 import { createMapStub } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { DocumentChange } from '../events.js';
@@ -137,7 +138,7 @@ describe('a feature moved to another layer', () => {
     expect(itemsOf(other)).toEqual(['x', 'y']);
   });
 
-  it('refuses with notFound when its layer is gone, and writes nothing', async () => {
+  it('stays where it is when its layer is gone', async () => {
     scene();
     const values = record();
     draw.features.move('a', { layerId: other });
@@ -146,20 +147,18 @@ describe('a feature moved to another layer', () => {
     await draw.layers.delete(first);
     expect(draw.layers.get(first)).toBeUndefined();
     const moveValues = values()[0];
-    await expect(draw.features.restore([moveValues])).rejects.toMatchObject({ code: 'notFound' });
+    expect((await draw.features.restore([moveValues]))?.changedCount).toBe(0);
     expect(draw.features.get('a')?.layerId).toBe(other);
     expect(itemsOf(other)).toEqual(otherOrder);
   });
 
-  it('refuses with notFound when the layer of its group is gone, and writes nothing', async () => {
+  it('stays where it is when the layer of its group is gone', async () => {
     scene();
     const values = record();
     draw.features.move('b', { layerId: other });
     const otherOrder = itemsOf(other);
     await draw.layers.delete(first);
-    await expect(draw.features.restore([values()[0]])).rejects.toMatchObject({
-      code: 'notFound',
-    });
+    expect((await draw.features.restore([values()[0]]))?.changedCount).toBe(0);
     expect(draw.features.get('b')?.layerId).toBe(other);
     expect(itemsOf(other)).toEqual(otherOrder);
   });
@@ -194,5 +193,236 @@ describe('a group moved to another layer', () => {
     expect(membersOf('g')).toEqual(members);
     expect(itemsOf(first)).toEqual(order);
     expect(itemsOf(other)).toEqual(['x', 'y']);
+  });
+});
+
+describe('values of features of a layer deleted since', () => {
+  let third: string;
+
+  /** a and b in the first layer, x and y in the other, t and u in a third one */
+  beforeEach(() => {
+    third = draw.layers.create({ name: 'third' })?.id as string;
+    draw.features.createMany([
+      point('a'),
+      point('b', 1),
+      point('x', 5, { layerId: other, properties: { n: 1 } }),
+      point('y', 6, { layerId: other }),
+      point('t', 8, { layerId: third }),
+      point('u', 9, { layerId: third }),
+    ]);
+  });
+
+  const xOf = (id: string): number | undefined =>
+    (draw.features.get(id)?.geometry as { coordinates: number[] } | undefined)?.coordinates[0];
+
+  const writingBack = { source: 'back', ignoreLocks: true } as const;
+
+  /** Runs a `restore`, and gives its counts and the values that take it back */
+  async function writeBack(values: FeatureValues[]) {
+    const written = record();
+    const counts = await draw.features.restore(values, writingBack);
+    return { counts, values: written() };
+  }
+
+  it('moves back the features of the other layers, and moves them again', async () => {
+    const values = record();
+    await draw.features.translate(['a', 'x'], { from: [0, 0], to: [10, 0] });
+    const own = values();
+    await draw.layers.delete(other);
+    const back = await writeBack(own);
+    expect(back.counts).toEqual(
+      expect.objectContaining({ changedCount: 1, lockedCount: 0, missingCount: 0, stopped: false }),
+    );
+    expect(xOf('a')).toBeCloseTo(0);
+    expect(draw.features.has('x')).toBe(false);
+    await draw.features.restore(back.values, writingBack);
+    expect(xOf('a')).toBeCloseTo(10);
+  });
+
+  it('brings back the features deleted in the other layers, and deletes them again', async () => {
+    const values = record();
+    await draw.features.deleteMany(['a', 'x']);
+    const own = values();
+    await draw.layers.delete(other);
+    const back = await writeBack(own);
+    expect(back.counts?.changedCount).toBe(1);
+    expect(itemsOf(first)).toEqual(['a', 'b']);
+    expect(draw.features.has('x')).toBe(false);
+    await draw.features.restore(back.values, writingBack);
+    expect(itemsOf(first)).toEqual(['b']);
+  });
+
+  it('writes nothing and tells no change when every layer is gone, and uses the values up', async () => {
+    const values = record();
+    await draw.features.deleteMany(['x']);
+    const own = values();
+    await draw.layers.delete(other);
+    const back = await writeBack(own);
+    expect(back.counts).toEqual(expect.objectContaining({ changedCount: 0, stopped: false }));
+    expect(back.values).toEqual([]);
+    draw.layers.create({ id: other });
+    await expect(draw.features.restore(own)).rejects.toMatchObject({ code: 'invalidInput' });
+  });
+
+  it('gives the other values back to a feature whose layer before is gone, at its place', async () => {
+    const values = record();
+    draw.transact(() => {
+      draw.features.move('x', { layerId: third, index: 1 });
+      draw.features.update('x', {
+        properties: { n: 2 },
+        geometry: { type: 'Point', coordinates: [7, 0] },
+      });
+    });
+    const own = values();
+    await draw.layers.delete(other);
+    expect((await draw.features.restore(own, writingBack))?.changedCount).toBe(1);
+    expect(draw.features.get('x')?.properties).toEqual({ n: 1 });
+    expect(xOf('x')).toBe(5);
+    expect(itemsOf(third)).toEqual(['t', 'x', 'u']);
+  });
+
+  it('does so for a feature taken out of a group of the layer that is gone', async () => {
+    draw.groups.create({ id: 'h', featureIds: ['x', 'y'] });
+    const values = record();
+    draw.transact(() => {
+      draw.features.move('x', { layerId: third, index: 1 });
+      draw.features.update('x', { properties: { n: 2 } });
+    });
+    const own = values();
+    await draw.layers.delete(other);
+    await draw.features.restore(own, writingBack);
+    expect(draw.features.get('x')?.properties).toEqual({ n: 1 });
+    expect(draw.features.get('x')?.groupId).toBeUndefined();
+    expect(itemsOf(third)).toEqual(['t', 'x', 'u']);
+  });
+
+  it('keeps the place of a feature reordered in a layer that is gone, moved to another since', async () => {
+    const values = record();
+    draw.features.move('y', { layerId: other, index: 0 });
+    const own = values();
+    draw.features.move('y', { layerId: third, index: 0 });
+    await draw.layers.delete(other);
+    expect((await draw.features.restore(own, writingBack))?.changedCount).toBe(0);
+    expect(itemsOf(third)).toEqual(['y', 't', 'u']);
+  });
+
+  it('keeps a feature moved twice in its last layer when the first one is gone', async () => {
+    const values = record();
+    draw.features.move('x', { layerId: first });
+    draw.features.move('x', { layerId: third, index: 1 });
+    const own = values();
+    await draw.layers.delete(other);
+    await draw.features.restore(own, writingBack);
+    expect(itemsOf(third)).toEqual(['t', 'x', 'u']);
+  });
+
+  it.each([
+    ['the layer it was deleted in is there', () => [other], () => third],
+    ['the layer it was deleted in is gone', () => [third], () => undefined],
+    ['both are gone', () => [other, third], () => undefined],
+  ])('brings back a feature moved and then deleted only when %s', async (_, gone, layer) => {
+    const values = record();
+    draw.features.move('x', { layerId: third });
+    draw.features.delete('x');
+    const own = values();
+    for (const id of gone()) await draw.layers.delete(id);
+    await draw.features.restore(own, writingBack);
+    expect(draw.features.get('x')?.layerId).toBe(layer());
+  });
+
+  it('leaves a moved group in its layer when the one before is gone, and renames it back', async () => {
+    draw.groups.create({ id: 'h', name: 'one', featureIds: ['x', 'y'] });
+    const values = record();
+    draw.groups.move('h', { layerId: third });
+    draw.groups.update('h', { name: 'two' });
+    const own = values();
+    await draw.layers.delete(other);
+    await draw.features.restore(own, writingBack);
+    expect(draw.groups.get('h')).toEqual(expect.objectContaining({ layerId: third, name: 'one' }));
+    expect(membersOf('h')).toEqual(['x', 'y']);
+  });
+
+  it.each([
+    ['deleted', false],
+    ['moved to the layer and then deleted', true],
+  ])('leaves a group %s in a layer that is gone, and brings the rest back', async (_, moved) => {
+    draw.groups.create({ id: 'h', featureIds: ['x', 'y'] });
+    const values = record();
+    if (moved) draw.groups.move('h', { layerId: third });
+    await draw.features.deleteMany(['a', 'x', 'y']);
+    const own = values();
+    await draw.layers.delete(moved ? third : other);
+    expect((await draw.features.restore(own, writingBack))?.changedCount).toBe(1);
+    expect(draw.groups.has('h')).toBe(false);
+    expect(draw.features.has('x')).toBe(false);
+    expect(itemsOf(first)).toEqual(['a', 'b']);
+  });
+
+  it('counts a locked feature as locked, unless the locks are ignored', async () => {
+    draw.features.update('x', { locked: true });
+    const values = record();
+    await draw.features.deleteMany(['a', 'x'], { ignoreLocks: true });
+    const own = values();
+    await draw.layers.delete(other);
+    expect(await draw.features.restore(own)).toEqual(
+      expect.objectContaining({ changedCount: 1, lockedCount: 1 }),
+    );
+  });
+
+  it('refuses when every feature is locked, and writes nothing with the locks ignored', async () => {
+    draw.features.update('x', { locked: true });
+    const values = record();
+    await draw.features.deleteMany(['x'], { ignoreLocks: true });
+    const own = values();
+    await draw.layers.delete(other);
+    expect(await draw.features.restore(own)).toBeNull();
+    expect(await draw.features.restore(own, writingBack)).toEqual(
+      expect.objectContaining({ changedCount: 0, lockedCount: 0 }),
+    );
+  });
+});
+
+describe('a feature moved from a layer of three values per position, gone since', () => {
+  it('keeps its geometry, and takes back its other values', async () => {
+    draw.destroy();
+    const store = createStore();
+    draw = createDraw(createMapStub().map, { store });
+    first = draw.layers.list()[0].id;
+    const { id: _, ...values } = draw.layers.list()[0];
+    store.createLayer(
+      { ...values, id: 'z', name: 'z' },
+      { valuesPerPosition: 3, thirdValue: 'height' },
+    );
+    draw.features.create({
+      ...point('p', 0, { layerId: 'z', properties: { n: 1 } }),
+      geometry: { type: 'Point', coordinates: [1, 2, 3] },
+    });
+    const told = record();
+    const starts = Int32Array.of(0, 1);
+    store.writeRows({
+      rows: Int32Array.of(store.tables.findRow('p')?.ref as number),
+      fields: new Map<FeatureRowField, unknown[]>([
+        ['parent', [first]],
+        ['properties:n', [2]],
+      ]),
+      geometry: {
+        types: new Uint8Array(1),
+        coordinates: Float64Array.of(7, 8),
+        valuesPerPosition: 2,
+        partStarts: starts,
+        ringStarts: starts,
+        positionStarts: starts,
+      },
+    });
+    const own = told();
+    await draw.layers.delete('z');
+    await draw.features.restore(own);
+    expect(draw.features.get('p')).toEqual(
+      expect.objectContaining({
+        layerId: first,
+        properties: { n: 1 },
+        geometry: { type: 'Point', coordinates: [7, 8] },
+      }),
+    );
   });
 });

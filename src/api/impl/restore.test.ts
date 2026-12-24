@@ -511,7 +511,7 @@ describe('the values of the subscribers', () => {
     expect(after.changes).toEqual([]);
   });
 
-  it('refuses what is not values of this instance, and a layer that is not there', async () => {
+  it('refuses what is not values of this instance, and no layer that is not there', async () => {
     const other = createDraw(createMapStub().map, { store: createStore() });
     try {
       other.features.create(point('x'));
@@ -535,9 +535,10 @@ describe('the values of the subscribers', () => {
     const mine = record();
     draw.features.update('a', { properties: { name: 'two' } });
     await draw.layers.delete(layerId);
-    await expect(draw.features.restore(mine.all().slice(0, 1))).rejects.toMatchObject({
-      code: 'notFound',
-    });
+    // A layer that is not there refuses nothing: its features are passed over
+    await expect(draw.features.restore(mine.all().slice(0, 1))).resolves.toEqual(
+      expect.objectContaining({ changedCount: 0, stopped: false }),
+    );
   });
 
   it('runs two restores one after the other: the same values once, other values in turn', async () => {
@@ -556,7 +557,7 @@ describe('the values of the subscribers', () => {
     expect(draw.features.get('a')?.properties).toEqual({ name: 'one', other: true });
   });
 
-  it('checks the values once the edits before it have ended, when a write touches a feature meanwhile', async () => {
+  it('passes over the features of a layer deleted by an edit before it, and writes the rest back', async () => {
     const going = draw.layers.create({ id: 'going' })?.id as string;
     draw.features.createMany([point('a'), point('b', 1), point('c', 2, { layerId: going })]);
     const mine = record();
@@ -567,13 +568,12 @@ describe('the values of the subscribers', () => {
     mine.stop();
     const removed = draw.layers.delete(going);
     const back = draw.features.restore(values);
-    const refused = expect(back).rejects.toMatchObject({ code: 'notFound' });
     draw.features.update('a', { properties: { other: true } });
     await removed;
-    await refused;
-    // Nothing of it was written
-    expect(draw.features.get('a')?.properties).toEqual({ name: 'two', other: true });
-    expect(draw.features.get('b')?.properties).toEqual({ name: 'two' });
+    expect(await back).toEqual(expect.objectContaining({ changedCount: 2 }));
+    expect(draw.features.get('a')?.properties).toEqual({ other: true });
+    expect(draw.features.get('b')?.properties ?? {}).toEqual({});
+    expect(draw.features.has('c')).toBe(false);
   });
 
   it('brings back a group for its other features, when one of them is deleted meanwhile', async () => {

@@ -530,6 +530,15 @@ export interface FeaturesCollection {
    * neither a feature, a group nor a layer, is not written back here either: the caller
    * writes it back with `draw.metadata` (`metadata.previous` of the change).
    *
+   * A layer that is not there (another user deleted it since, or the caller did not create it
+   * again) is passed over, and the rest is written back. A feature or a group deleted in it stays
+   * deleted, and is counted nowhere (a locked feature is counted as locked first, unless
+   * `ignoreLocks` is given). A feature or a group that would go back into it from another layer
+   * stays where it is, and takes back its other values; its geometry stays too when its positions
+   * have another number of values in the layer it is in. When several values moved a feature, the
+   * first of them says where it goes back. The values passed over are used up with the rest:
+   * creating the layer again later does not bring them back.
+   *
    * It is an edit of the document like any other: read-only refuses it, and a lock of a
    * feature, its group or its layer leaves the feature as it is unless `ignoreLocks` is given,
    * as writing back what an edit of the user did needs. Its own changes carry, for a subscriber
@@ -551,8 +560,8 @@ export interface FeaturesCollection {
    * (only that, for one that stopped): to make the change again, give those.
    *
    * @throws `DrawError` (the promise rejects) with the code `invalidInput` when a value is not
-   *   one this instance gave to this subscriber, was let go of, or was written back whole, or
-   *   `notFound` when it names a layer that is not there; nothing is written then
+   *   one this instance gave to this subscriber, was let go of, or was written back whole;
+   *   nothing is written then
    */
   restore(values: readonly FeatureValues[], options?: RestoreOptions): Promise<EditCounts | null>;
   /**
