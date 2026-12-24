@@ -1505,6 +1505,31 @@
       "path": "src/view/shaders/retained-origin.test.ts",
       "change": "the origin of a chunk is chosen from the range of the view, not from the box of each copy, so the four tests of the function that goes away are removed (its import and the extent only they use too)",
       "unit": "the chunks that hold rows on both sides of the antimeridian"
+    },
+    {
+      "path": "src/dataset/chunk-set.test.ts",
+      "change": "removed with the set of chunks by kind it tests; the tests of the drawing of the rows of a dataset take its place",
+      "unit": "the rows of a dataset drawn in their order"
+    },
+    {
+      "path": "src/dataset/chunk.test.ts",
+      "change": "the tests of the split of the rows by kind are removed with the split",
+      "unit": "the rows of a dataset drawn in their order"
+    },
+    {
+      "path": "src/dataset/fixed-width.test.ts",
+      "change": "the values expected are those of the new packing by rows",
+      "unit": "the rows of a dataset drawn in their order"
+    },
+    {
+      "path": "src/table/prepare.test.ts",
+      "change": "the shape of the array of the chunks follows the new split",
+      "unit": "the rows of a dataset drawn in their order"
+    },
+    {
+      "path": "src/view/renderers/packed.test.ts",
+      "change": "removed: one of the two paths it compares goes away",
+      "unit": "the rows of a dataset drawn in their order"
     }
   ]
 }
