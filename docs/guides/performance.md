@@ -214,6 +214,15 @@ file 1.3 s. The longest task of the main thread while they loaded was
 and its `JSON.parse`, which cannot be split.
 Other devices differ; measure yours as below.
 
+## Images
+
+Images are decoded in a Worker, which the library starts from a `blob:`
+URL when there are images to draw. If the page sets a
+Content-Security-Policy, allow it with `worker-src blob:`. Without it the
+images are still drawn, but they are decoded on the thread of the page,
+and Safari holds the page for a tenth of a second and more for each large
+image.
+
 ## Package size
 
 The package ships unbundled ES modules, and your bundler includes what

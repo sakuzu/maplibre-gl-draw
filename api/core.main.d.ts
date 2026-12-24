@@ -3648,7 +3648,8 @@ export interface NormalizedImage {
  * Makes an image ready to be kept, as `document.load` does with an image file: one larger than
  * 4,096 pixels on its longer side is scaled down to it, and the image is encoded as WebP. A
  * browser that cannot encode WebP gives JPEG for an image without a transparent pixel, and PNG
- * for the others. It works in a Worker too, where an SVG cannot be decoded.
+ * for the others. Safari holds the thread that calls it for some tenths of a second for a large
+ * image: call it in a Worker to avoid that. An SVG cannot be decoded in a Worker.
  *
  * @param image - The image, in any format the browser decodes
  * @returns The image and its size in pixels

@@ -9,7 +9,8 @@
  * when none of its pixels is transparent, and otherwise keeps the format the browser returned.
  *
  * The image is decoded by `createImageBitmap` and encoded by `OffscreenCanvas.convertToBlob`, so
- * that it works in a Worker, and does not hold the thread while the browser encodes.
+ * that it works in a Worker, and most browsers do not hold the thread while they encode (Safari
+ * does).
  */
 
 import { EMBEDDED_IMAGE_MIME_TYPES, type EmbeddedImageMimeType } from './embedded-image.js';
