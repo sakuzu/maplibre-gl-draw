@@ -15,6 +15,7 @@
  */
 
 import { getSurfaceTessellationStep } from '../globe-subdivision.js';
+import type { PolygonTriangulator } from '../renderers/polygon/triangulator.js';
 import type { RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import type { ChunkBuildBudget } from '../retained/chunk-scheduler.js';
 import { getAnchorElevationGeneration } from '../terrain/anchor.js';
@@ -96,6 +97,8 @@ interface CheckedRows<G extends object> {
   /** The rows as the chunk is packed from them */
   readonly rows: RowsToDraw<G>;
   readonly styles: RowsStyles<G>;
+  /** Triangulates the fills of the rows packed again (on the spot when omitted) */
+  readonly triangulator?: PolygonTriangulator;
 }
 
 /**
@@ -197,7 +200,7 @@ export class RowChunkCuts {
    *   (the chunk is to be built again); `changed` when rows were written; `same` when none was
    */
   check<G extends object>(
-    { gpu, group, rows: read, styles }: CheckedRows<G>,
+    { gpu, group, rows: read, styles, triangulator }: CheckedRows<G>,
     rows: RowsRenderer,
     budget: ChunkBuildBudget,
   ): 'later' | 'unfit' | 'changed' | 'same' {
@@ -225,6 +228,7 @@ export class RowChunkCuts {
       slots: styles.slots,
       rowsStyles: styles,
       surface,
+      triangulator,
     });
     const done = budget.step((deadline) => {
       const base = this.baseFillStep();

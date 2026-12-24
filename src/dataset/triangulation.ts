@@ -267,6 +267,12 @@ export class TriangulationScheduler {
     }
   }
 
+  /** Whether a receiver waits for a job that is not finished */
+  awaits(onReady: () => void): boolean {
+    for (const { listeners } of this.jobs.values()) if (listeners.has(onReady)) return true;
+    return false;
+  }
+
   /**
    * Throws away every waiting job (called when the map is disposed)
    */

@@ -26,8 +26,12 @@ import type {
   TableMixedGeometry,
 } from './types.js';
 
-/** The number of offset arrays of each geometry type */
-const OFFSET_LEVELS: Readonly<Record<GeometryType, number>> = Object.freeze({
+/**
+ * The number of offset arrays of each geometry type
+ *
+ * @internal
+ */
+export const OFFSET_LEVELS: Readonly<Record<GeometryType, number>> = Object.freeze({
   Point: 0,
   LineString: 1,
   MultiPoint: 1,
@@ -89,6 +93,10 @@ export class GeometryColumnReader {
   /** The number of values per coordinate (2 or 3) */
   readonly dimensions: number;
   readonly offsets: readonly Int32Array[];
+  /** The number of offset arrays, as the drawing of the rows reads it (`DrawnGeometryReader`) */
+  readonly depth: number;
+  /** `dimensions`, as the drawing of the rows reads it */
+  readonly stride: number;
   /** The number of rows the column holds */
   readonly length: number;
 
@@ -151,6 +159,8 @@ export class GeometryColumnReader {
     this.coords = geometry.coords;
     this.dimensions = dimensions;
     this.offsets = offsets;
+    this.depth = levels;
+    this.stride = dimensions;
     this.length = length;
   }
 

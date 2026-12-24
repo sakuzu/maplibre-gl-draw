@@ -67,6 +67,17 @@ export const LARGE_CHUNK_TARGET_SIZE = 4096;
 export const LARGE_DATASET_THRESHOLD = 50_000;
 
 /**
+ * The number of rows of a segment of a dataset
+ *
+ * The rows are drawn a segment at a time: an instance on the GPU carries the number of its row, and
+ * has room for 2^21 of them (`ROWS_KIND_SHIFT` of `view/renderers/rows/rows-format.ts`). No chunk
+ * holds rows of two segments.
+ *
+ * @internal
+ */
+export const DATASET_SEGMENT_ROWS = 1 << 20;
+
+/**
  * Returns the target number of features per chunk for the total count of a dataset
  *
  * A chunk is also the unit of drawing, so as their number grows, "switching the program and

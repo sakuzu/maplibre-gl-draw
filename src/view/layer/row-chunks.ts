@@ -46,6 +46,7 @@ import type { BBox } from '../../geometry/types.js';
 import type { Feature, Layer } from '../../store/types.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import type { RetainedDrawFactors } from '../renderers/draw-factors.js';
+import type { PolygonTriangulator } from '../renderers/polygon/triangulator.js';
 import type { RetainedRendererSet } from '../renderers/retained.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
 import {
@@ -310,6 +311,8 @@ export interface RowChunksHost<G extends object, S extends RowSet<G>> {
   record?(set: S, kind: TableRunKind, from: number, to: number): void;
   /** Lets go of the chunks of the frames the drape paints that are not drawn now */
   makeRoom?(): void;
+  /** Triangulates the fills of a chunk (on the spot when omitted) */
+  triangulatorOf?(set: S, chunk: RowChunk): PolygonTriangulator;
 }
 
 /** The whole world: the view before the first pass */
@@ -377,7 +380,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     };
     this.kindHost = {
       isStale: () => false,
-      startJob: (chunk, origin) => this.kindJob(this.current as S, chunk.range, origin),
+      startJob: (chunk, origin) => this.kindJob(this.current as S, chunk, origin),
       adoptJob: () => {},
       disposeBatches: (batch) => {
         if (this.renderers) disposeKindBatch(batch, this.renderers);
@@ -468,7 +471,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
         const job =
           chunk.type === 'rows'
             ? this.rowsJob(set, chunk, origin)
-            : this.kindJob(set, chunk.range, origin);
+            : this.kindJob(set, chunk, origin);
         job.step(Number.POSITIVE_INFINITY, chunkClock);
         const built = job.take();
         if (!built) continue;
@@ -554,13 +557,16 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    *
    * @param surface The surface they are packed for (none on a flat map)
    * @param draped Whether it is for a chunk of the frames the drape paints
+   * @param triangulator Triangulates the fills (on the spot when omitted)
    */
   packContext(
     styles: RowsStyles<G>,
     surface: RowsSurface | null,
     draped: boolean,
+    triangulator?: PolygonTriangulator,
   ): RowsPackContext<G> {
-    return { rows: this.rowsOf(draped), slots: styles.slots, rowsStyles: styles, surface };
+    const rows = this.rowsOf(draped);
+    return { rows, slots: styles.slots, rowsStyles: styles, surface, triangulator };
   }
 
   private rowsOf(draped: boolean): RowsToDraw<G> {
@@ -773,7 +779,9 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     }
     const styles = this.host.stylesOf(set);
     if (!this.rows || gpu.data.palette !== styles.palette) return;
-    const checked = { gpu, group: set.group, rows: this.rowsOf(chunk.draped), styles };
+    const rows = this.rowsOf(chunk.draped);
+    const triangulator = this.host.triangulatorOf?.(set, chunk);
+    const checked = { gpu, group: set.group, rows, styles, triangulator };
     const result = this.cuts.check(checked, this.rows, this.schedule.budget);
     // What the chunk holds changed (its rows written in place)
     if (result === 'changed') chunk.content++;
@@ -803,7 +811,10 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     let counted = !base;
     const styles = this.host.stylesOf(set);
     const { palette } = styles;
-    let context = this.packContext(styles, start ? this.cuts.surfaceOf(null) : null, draped);
+    const triangulator = this.host.triangulatorOf?.(set, chunk);
+    const contextFor = (surface: RowsSurface | null) =>
+      this.packContext(styles, surface, draped, triangulator);
+    let context = contextFor(start ? this.cuts.surfaceOf(null) : null);
     const roundedOrigin: [number, number] = [Math.fround(origin[0]), Math.fround(origin[1])];
     const draft = new RowsDraft(range.to - range.from, range.from, range.vertices, palette);
     let at = range.from;
@@ -821,7 +832,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
             at = range.from;
             const terrain = this.env.terrain as TerrainContext;
             const step = surfaceFillStep(terrain, base as TessellationStep, cells);
-            context = this.packContext(styles, this.cuts.surfaceOf(step), draped);
+            context = contextFor(this.cuts.surfaceOf(step));
           } else if (now() >= deadline) {
             return false;
           }
@@ -862,10 +873,11 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
   /** A build of a chunk drawn by kind: the batch of the features of its rows drawn */
   private kindJob(
     set: S,
-    range: OrderedChunkRange,
+    chunk: KindChunkState,
     origin: [number, number],
   ): RetainedChunkJob<KindBatch> {
     const { host } = this;
+    const { range } = chunk;
     let result: KindBatch | null = null;
     return {
       step: () => {
@@ -882,6 +894,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
           host.layerOf?.(set),
           [Math.fround(origin[0]), Math.fround(origin[1])],
           this.renderers as RetainedRendererSet,
+          host.triangulatorOf?.(set, chunk),
         );
         return true;
       },

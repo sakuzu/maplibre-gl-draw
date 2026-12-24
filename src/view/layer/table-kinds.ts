@@ -24,6 +24,7 @@ import type {
   RetainedPolygonBatch,
   SDFPolygonBatchData,
 } from '../renderers/polygon/sdf-polygon.js';
+import type { PolygonTriangulator } from '../renderers/polygon/triangulator.js';
 import type { RetainedRendererSet } from '../renderers/retained.js';
 import type { TableRunKind } from './table-partition.js';
 
@@ -43,6 +44,8 @@ export type KindBatch =
 /**
  * Builds the retained batch of a run of one kind from the features of its rows drawn
  *
+ * @param triangulator Triangulates the fills (on the spot when omitted): a polygon whose triangles
+ *   are not there yet is built with its outline only
  * @returns The batch (null when the renderer cannot build it yet: it is built in a later frame)
  * @internal
  */
@@ -52,6 +55,7 @@ export function buildKindBatch(
   layer: Layer | undefined,
   origin: [number, number],
   renderers: RetainedRendererSet,
+  triangulator?: PolygonTriangulator,
 ): KindBatch | null {
   const styles = renderers.styles;
   if (kind === 'line') {
@@ -121,8 +125,19 @@ export function buildKindBatch(
       }
     }
     if (polygons.length === 0) return { kind: 'polygon', batch: null };
-    const batch = renderers.polygon.buildRetained(polygons, { origin });
-    return batch ? { kind: 'polygon', batch } : null;
+    let waits = false;
+    const batch = renderers.polygon.buildRetained(polygons, {
+      origin,
+      triangulator: triangulator && {
+        triangulate: (request) => {
+          const triangles = triangulator.triangulate(request);
+          if (!triangles) waits = true;
+          return triangles;
+        },
+      },
+    });
+    // Without an outline, polygons whose triangles are not there yet leave nothing to draw
+    return batch || waits ? { kind: 'polygon', batch } : null;
   }
   const shape: PointShape | null = kind.startsWith('point-')
     ? toInstancedPointShape(kind.slice('point-'.length))

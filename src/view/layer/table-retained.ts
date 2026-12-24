@@ -419,9 +419,7 @@ export class TableLayerRenderer {
   private groupIndex = -1;
   /** Whether the chunks advanced are those of the groups of the order (not of a next version) */
   private drawing = true;
-  /** Whether a run of rows drawn at once is begun */
-  private begun = false;
-  /** What draws the run begun */
+  /** What draws the run of rows drawn at once begun (null when none is) */
   private batchManager: TableImmediateTarget | null = null;
 
   constructor(private readonly options: TableLayerRendererOptions) {
@@ -503,8 +501,8 @@ export class TableLayerRenderer {
         built: (groupCache, chunk, gpu) => this.takeBuilt(groupCache, chunk, gpu),
         drawOne: (groupCache, _row, feature) => this.drawAtOnce(groupCache.layer, feature),
         endOnes: () => {
-          if (this.begun) this.batchManager?.endFrame();
-          this.begun = false;
+          this.batchManager?.endFrame();
+          this.batchManager = null;
         },
         adopted: (groupCache) => motion.writes.adopted(groupCache),
         // Which rows are drawn at once may change with the cut of a group drawn (a group of a next
@@ -944,7 +942,7 @@ export class TableLayerRenderer {
       this.frame = null;
       this.drawing = true;
       // A run of rows drawn at once that threw does not go on in the next one
-      this.begun = false;
+      this.batchManager = null;
     }
     return true;
   }
@@ -1178,10 +1176,9 @@ export class TableLayerRenderer {
     const { projectionData, zoom } = this.frame as TableLayerFrame;
     const layer = cache.layer ?? undefined;
     const { batchManager, customRenderers, customRendererContext } = deps;
-    if (!this.begun) {
+    if (!this.batchManager) {
       batchManager.beginFrame(projectionData, zoom, layer);
       this.batchManager = batchManager;
-      this.begun = true;
     }
     drawFeatureCompanionsInFrame(
       deps.companions,

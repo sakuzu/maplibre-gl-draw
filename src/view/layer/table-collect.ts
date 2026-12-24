@@ -48,6 +48,7 @@ import type { SDFStrokeStyle } from '../renderers/line/line-types.js';
 import { type PointShape, toInstancedPointShape } from '../renderers/point/point-instance.js';
 import { POINT_SHAPE_CODE } from '../renderers/point/point-sdf.js';
 import { buildEarcutInput } from '../renderers/polygon/earcut-input.js';
+import type { PolygonTriangulator } from '../renderers/polygon/triangulator.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
 import {
   noteDashedRow,
@@ -498,6 +499,11 @@ export interface RowsPackContext<G extends object = RowGroup> {
   readonly rowsStyles: RowsStyles<G>;
   /** The surface the rows are packed for (none on a flat map) */
   readonly surface?: RowsSurface | null;
+  /**
+   * Triangulates the fills (on the spot when omitted): a polygon whose triangles are not there yet
+   * is packed with its outline only, and its chunk is built again when they are
+   */
+  readonly triangulator?: PolygonTriangulator;
 }
 
 /**
@@ -954,7 +960,8 @@ function collectPolygonRow<G extends object>(
   const dashedOutline = slot.hasStroke && slot.dashedStroke;
   const surface = context.surface;
   const step = surface?.fill ?? null;
-  const id = step ? context.rows.featureIdOf(group, row) : undefined;
+  const { triangulator } = context;
+  const id = step || triangulator ? context.rows.featureIdOf(group, row) : undefined;
   let source = 0;
   let partIndex = -1;
   for (const polygon of polygons) {
@@ -985,7 +992,9 @@ function collectPolygonRow<G extends object>(
     let polygonStep: TessellationStep | null = null;
     // 1. The fill, a triangle per instance
     if (slot.fillColor[3] > 0) {
-      let triangles: number[] = earcut(flatCoords, holeIndices);
+      let triangles: number[] = triangulator
+        ? (triangulator.triangulate({ featureId: id, partIndex, flatCoords, holeIndices }) ?? [])
+        : earcut(flatCoords, holeIndices);
       let fillBase = base;
       if (step && surface && triangles.length > 0) {
         const cut = tessellateSurfaceFill(

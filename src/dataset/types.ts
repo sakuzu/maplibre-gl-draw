@@ -14,11 +14,15 @@ import type { ProjectionData } from 'maplibre-gl';
 import type { BoundingBox, Coordinate, Feature, Layer, StyleRule } from '../shared/types/model.js';
 import type { PixelRatioInput } from '../shared/utils/pixel-ratio.js';
 import type { PreparedTable, Table } from '../table/types.js';
+import type { GpuLedger } from '../view/gpu-ledger.js';
+import type { TableLayerSurface } from '../view/layer/row-chunk-cuts.js';
 import type { RetainedDrawFactors } from '../view/renderers/draw-factors.js';
 import type { PointStyle } from '../view/renderers/point/point-shape.js';
 import type { RetainedRendererSet } from '../view/renderers/retained.js';
+import type { RowsRenderer } from '../view/renderers/rows/rows-renderer.js';
 import type { StyleRuleChannel } from '../view/style-rule.js';
 import type { TerrainContext } from '../view/terrain/context.js';
+import type { ViewPassFields } from '../view/viewport.js';
 import type {
   DatasetCollisionThinning,
   DatasetThinningStats,
@@ -655,6 +659,34 @@ export interface DisplayBatchTarget {
    * An implementation that does not provide it draws without terrain.
    */
   getTerrain?(): TerrainContext;
+}
+
+/**
+ * What the datasets are told at the start of a frame, before anything of it is drawn
+ *
+ * @internal
+ */
+export interface DatasetFrame {
+  readonly gl: WebGL2RenderingContext;
+  readonly ledger: GpuLedger;
+  /** The renderer of the rows, the one the layers are drawn with */
+  readonly rows: RowsRenderer;
+  readonly zoom: number;
+  /** Whether the camera is still (nothing is built while it moves) */
+  readonly settled: boolean;
+}
+
+/**
+ * What a dataset is drawn with on one copy of the world
+ *
+ * @internal
+ */
+export interface DatasetPass extends ViewPassFields {
+  readonly target: DisplayBatchTarget;
+  readonly projectionData: ProjectionData;
+  /** The range to draw (everything when undefined) */
+  readonly bounds: BoundingBox | undefined;
+  readonly surface: TableLayerSurface;
 }
 
 /**
