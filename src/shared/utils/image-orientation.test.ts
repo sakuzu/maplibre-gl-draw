@@ -19,6 +19,20 @@ describe('the EXIF orientation of an image', () => {
     expect(await readOrientation(blobOf(0xff, 0xd8, ...JFIF, ...SCAN, ...EXIF))).toBe(1);
   });
 
+  it('is read from a JPEG after markers without a length, and after long metadata', async () => {
+    expect(
+      await readOrientation(blobOf(0xff, 0xd8, 0xff, 0x01, 0xff, 0xd0, ...EXIF, ...SCAN)),
+    ).toBe(6);
+    const long = new Uint8Array(65_537);
+    long.set([0xff, 0xe2, 0xff, 0xff]);
+    const image = new Blob([
+      new Uint8Array([0xff, 0xd8]),
+      ...Array.from({ length: 5 }, () => long),
+      new Uint8Array([...EXIF, ...SCAN]),
+    ]);
+    expect(await readOrientation(image)).toBe(6);
+  });
+
   it('is read from a PNG', async () => {
     expect(await readOrientation(embeddedImageToBlob(pngDataUrl(4, 2, 0, true)))).toBe(6);
     expect(await readOrientation(embeddedImageToBlob(pngDataUrl(4, 2)))).toBe(1);

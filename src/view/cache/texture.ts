@@ -252,6 +252,7 @@ export class TextureCache {
     );
     drawn.forEach((entry, i) => {
       entry.target = levels[i];
+      if (entry.failure?.level !== entry.target) entry.failure = null;
       if (entry.target === null) this.release(entry);
       // A picture of another level is still better than the frame
       else if (entry.texture && entry.decoded?.level !== entry.target) this.dropDecoded(entry);
@@ -474,7 +475,6 @@ export class TextureCache {
       const bitmap = await decodeAtLevel(blob, size, level, entry.turnKnown);
       entry.decoding = null;
       entry.readable = true;
-      entry.failure = null;
       const wanted =
         this.isHeld(entry) &&
         this.checkSize(entry, bitmap, level) &&
@@ -544,6 +544,7 @@ export class TextureCache {
       if (!texture) return;
       this.ledger.record(texture, IMAGES_PART, 'texture', bytes);
       entry.texture = { texture, level: decoded.level, bytes };
+      entry.failure = null;
     } catch (error) {
       this.failLevel(entry, decoded.level, error);
     } finally {

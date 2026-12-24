@@ -5,7 +5,7 @@
  * The EXIF orientation of an image: how a decode turns it
  */
 
-/** The bytes of a JPEG read: its metadata comes before its pixels */
+/** The bytes of a JPEG read first: the metadata of nearly every one is in them */
 const JPEG_HEAD_BYTES = 256 * 1024;
 
 /** The tag of the orientation in the first directory of the EXIF data */
@@ -20,16 +20,32 @@ const ORIENTATION_TAG = 0x0112;
 export async function readOrientation(image: Blob): Promise<number> {
   const head = new DataView(await image.slice(0, 12).arrayBuffer());
   if (head.byteLength < 12) return 1;
-  const isJpeg = head.getUint16(0) === 0xffd8;
-  const bytes = isJpeg ? image.slice(0, JPEG_HEAD_BYTES) : image;
+  if (head.getUint16(0) !== 0xffd8) return (await orientationIn(image, findInChunks)) ?? 1;
+  return (
+    (await orientationIn(image.slice(0, JPEG_HEAD_BYTES), findInJpeg)) ??
+    (image.size > JPEG_HEAD_BYTES ? await orientationIn(image, findInJpeg) : null) ??
+    1
+  );
+}
+
+/**
+ * The orientation in some bytes of an image, 1 when it has none; null when the bytes end, or a
+ * length leads out of them, before that is known
+ *
+ * @param find - Finds where the EXIF data begins (its TIFF header), or gives null for none. It
+ *   throws when the bytes end first
+ */
+async function orientationIn(
+  bytes: Blob,
+  find: (view: DataView) => number | null,
+): Promise<number | null> {
   const view = new DataView(await bytes.arrayBuffer());
   try {
-    const exif = isJpeg ? findInJpeg(view) : findInChunks(view);
+    const exif = find(view);
     const orientation = exif === null ? 1 : readTiffOrientation(view, exif);
     return orientation >= 1 && orientation <= 8 ? orientation : 1;
   } catch {
-    // Cut short, or lengths that lead out of the file
-    return 1;
+    return null;
   }
 }
 
@@ -42,10 +58,10 @@ function hasText(view: DataView, at: number, text: string): boolean {
   return true;
 }
 
-/** Where the EXIF data of a JPEG begins (its TIFF header), or null */
+/** Where the EXIF data of a JPEG begins, or null when its pixels come first */
 function findInJpeg(view: DataView): number | null {
   let at = 2;
-  while (at + 4 <= view.byteLength && view.getUint8(at) === 0xff) {
+  while (view.getUint8(at) === 0xff) {
     const marker = view.getUint8(at + 1);
     if (marker === 0xff) {
       at += 1;
@@ -53,6 +69,11 @@ function findInJpeg(view: DataView): number | null {
     }
     // The pixels, or the end
     if (marker === 0xda || marker === 0xd9) return null;
+    // Markers without a length
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      at += 2;
+      continue;
+    }
     if (marker === 0xe1 && hasText(view, at + 4, 'Exif\0\0')) return at + 10;
     at += 2 + view.getUint16(at + 2);
   }

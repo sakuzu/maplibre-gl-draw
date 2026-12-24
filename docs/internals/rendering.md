@@ -947,9 +947,9 @@ the limit of the GPU memory.
 - An image that cannot be decoded is not retried. When an image that was
   decoded before fails at another level, that level is tried three times and
   then given up while it is the one needed: the image stays drawn from the
-  texture it has, unless the others have no room beside it. A decode that finishes after the layer is removed
-  is dropped. An image not drawn for 30 seconds is forgotten, and
-  read again when it is drawn
+  texture it has, unless the others have no room beside it. A decode that
+  finishes after the layer is removed is dropped. An image not drawn for 30
+  seconds is forgotten, and read again when it is drawn
 - The quad is drawn with the `QuadShader`, scaled with the zoom relative to
   `createdZoom`
 

@@ -400,11 +400,35 @@ describe('TextureCache images', () => {
     expect(drawFrame(cache, { [src]: 1 })).not.toContain(null);
     expect(cache.hasPendingWork).toBe(false);
     expect(cache.getImageError(src)).toBeNull();
+    // Away from the level and back to it, with no other to be made: it is tried again
+    await drawSettled(cache, { [src]: 0.25 });
+    drawFrame(cache, { [src]: 1 });
+    expect(decoder.started).toBe(5);
+    await failAll();
+    expect(decoder.started).toBe(7);
     // Another level is tried
     await drawSettled(cache, { [src]: 0.5 });
-    expect(decoder.started).toBe(5);
+    expect(decoder.started).toBe(8);
     await drawSettled(cache, { [src]: 1 });
-    expect(decoder.started).toBe(6);
+    expect(decoder.started).toBe(9);
+  });
+
+  it('gives up an image whose upload keeps throwing', async () => {
+    const g = createGl();
+    const cache = new TextureCache(
+      new Proxy(g.gl, {
+        get: (gl, name) =>
+          name === 'texImage2D'
+            ? () => {
+                throw new Error('refused');
+              }
+            : Reflect.get(gl, name),
+      }),
+    );
+    expect(await drawSettled(cache, { [PNG]: 1 })).toEqual([null]);
+    expect(decoder.started).toBe(3);
+    expect(cache.getImageError(PNG)?.message).toBe('refused');
+    expect(decoder.open).toBe(0);
   });
 
   it('tells an image with no texture whose level is given up, and tries when it comes back', async () => {
