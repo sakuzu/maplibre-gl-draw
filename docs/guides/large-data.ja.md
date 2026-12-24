@@ -699,10 +699,15 @@ draw.on('dataset.removed', ({ datasetId }) => {
 <!-- docs-check: with datasets -->
 
 ```ts
+import type { PointPictureSource } from '@sakuzu/maplibre-gl-draw';
+
 const names = ['station', 'port'];
 let texture: WebGLTexture | null = null;
 
-function makeTexture(gl: WebGL2RenderingContext, sheet: ImageBitmap): WebGLTexture {
+function makeTexture(
+  gl: WebGL2RenderingContext,
+  sheet: ImageBitmap,
+): WebGLTexture {
   const made = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, made);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);

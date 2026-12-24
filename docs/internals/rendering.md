@@ -969,8 +969,8 @@ into textures as the others are, and differs in who holds its content:
   images that need nothing more, whose textures stay. When neither is
   enough, the file waits. A texture to be made smaller goes before the
   others, and takes the room of those that wait for a larger one: they may
-  wait for the GPU memory it gives back. One that arrives and does not fit is dropped, and
-  asked for again when there is room for its size
+  wait for the GPU memory it gives back. One that arrives and does not fit is
+  dropped, and asked for again when there is room for its size
 - Until its file arrives, an image has its room in the choice of the levels,
   by its `imageWidth` and `imageHeight`. Otherwise the images already made
   would be made again at a coarser level as the others arrive, and their
