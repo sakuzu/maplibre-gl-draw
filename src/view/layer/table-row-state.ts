@@ -490,8 +490,10 @@ export class TableRowState {
     const groups = version.groups ?? [];
     groups.forEach((group, i) => {
       const groupCache = caches[i];
-      if (groupCache?.group === group) cache.groups.set(group.handle, groupCache);
-      else if (groupCache) this.host.disposeGroup(groupCache);
+      if (groupCache?.group === group) {
+        groupCache.layer = cache;
+        cache.groups.set(group.handle, groupCache);
+      } else if (groupCache) this.host.disposeGroup(groupCache);
     });
   }
 

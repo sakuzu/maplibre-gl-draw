@@ -946,20 +946,6 @@ export class TableMotion {
     return this.maskOf(groupCache, chunk) & moving;
   }
 
-  /** Whether the chunks of a group in the view of a frame are built */
-  builtInView(
-    groupCache: GroupCache,
-    chunks: readonly TableChunk[],
-    frame: TableTurnFrame,
-  ): boolean {
-    return chunks.every(
-      (chunk) =>
-        chunk.type === 'immediate' ||
-        (chunk.batches && !chunk.stale) ||
-        this.turnsOf(groupCache, chunk, frame).length === 0,
-    );
-  }
-
   /**
    * The frame a chunk of a group is built in: the one given, or, for a chunk compared with its view
    * by its extent that meets it moved by its sets only, the frame over the box of the chunk (the

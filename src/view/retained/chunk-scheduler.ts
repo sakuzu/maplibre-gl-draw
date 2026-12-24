@@ -14,7 +14,7 @@
  * The part every kind of chunk shares is here: the culling by the view, the choice of the
  * origin, the starting and the stepping of the builds while the camera is still, the budget,
  * and the replacement. What is built and how it is drawn belongs to the host (the rows of the
- * layers, `view/layer/table-retained.ts`).
+ * layers, `view/layer/row-chunks.ts`).
  *
  * The budget is given by the caller, so that one budget can be shared by every chunk built in a
  * frame. It counts the time of the work only (the starts and the steps of the builds): the

@@ -324,7 +324,7 @@ interface ResolvedEntry {
  *
  * @internal
  */
-export class RowsStyles {
+export class RowsStyles<G extends object = RowGroup> {
   private readonly byStyle = new Map<number, { epoch: number; keys: Map<string, number> }>();
   private readonly entries: Array<ResolvedEntry | null> = [];
   private readonly values = new Float32Array(ROWS_STYLE_FLOATS);
@@ -334,10 +334,10 @@ export class RowsStyles {
   contentRatio: number;
 
   constructor(
-    public slots: Pick<RowStyleSlots, 'resolver' | 'point' | 'line' | 'polygon'>,
+    public slots: RowStyleSlots<G>,
     readonly palette: RowsPalette,
     pixelRatio: PixelRatioInput | undefined,
-    private readonly rows: Pick<RowsToDraw<RowGroup>, 'styleEpochOf'>,
+    private readonly rows: Pick<RowsToDraw<G>, 'styleEpochOf'>,
   ) {
     this.screenRatio = resolvePixelRatio(pixelRatio);
     this.contentRatio = resolveContentPixelRatio(pixelRatio);
@@ -495,7 +495,7 @@ export interface RowsPackContext<G extends object = RowGroup> {
   readonly rows: RowsToDraw<G>;
   readonly slots: RowStyleSlots<G>;
   /** The styles of the layer as the values of a palette */
-  readonly rowsStyles: RowsStyles;
+  readonly rowsStyles: RowsStyles<G>;
   /** The surface the rows are packed for (none on a flat map) */
   readonly surface?: RowsSurface | null;
 }

@@ -183,6 +183,7 @@ export function drawnRowBox<G extends object>(
  * Cuts the rows of a group into runs: a run ends where the kind changes, and where it would hold
  * more than `targetVertices` coordinates
  *
+ * @param range The rows cut, a run of the group (every row when omitted)
  * @internal
  */
 export function partitionRowGroup<G extends object>(
@@ -190,11 +191,12 @@ export function partitionRowGroup<G extends object>(
   group: G,
   classify: (row: number) => TableRunKind | null,
   targetVertices = CHUNK_TARGET_VERTICES,
+  range?: { readonly from: number; readonly to: number },
 ): OrderedChunkRange[] {
   const out: OrderedChunkRange[] = [];
   const b = new Float64Array(4);
   let kind: TableRunKind | null = null;
-  let from = 0;
+  let from = range?.from ?? 0;
   let vertices = 0;
   let box: BBox | null = null;
 
@@ -205,8 +207,8 @@ export function partitionRowGroup<G extends object>(
     box = null;
   };
 
-  const length = rows.lengthOf(group);
-  for (let row = 0; row < length; row++) {
+  const end = range?.to ?? rows.lengthOf(group);
+  for (let row = from; row < end; row++) {
     let rowKind = classify(row);
     // A row the drape paints joins a run drawn in one draw, without its coordinates or its box
     const joined = rowKind === 'draped' && kind === 'rows';
@@ -233,7 +235,7 @@ export function partitionRowGroup<G extends object>(
       }
     }
   }
-  close(length);
+  close(end);
   return out;
 }
 

@@ -1,0 +1,426 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * How the chunks of a set of rows are cut, looked at, built and drawn (`RowChunks`), over rows held
+ * in a list: the ranges given whose rows are not looked at yet, the camera moving, the budget, a set
+ * of one side and a set of two sides going from one drawing to another, and the order of the drawing
+ * by kind
+ */
+
+import { describe, expect, it } from 'vitest';
+import type { BBox } from '../../geometry/types.js';
+import type { Feature } from '../../store/types.js';
+import { GpuLedger } from '../gpu-ledger.js';
+import { NEUTRAL_DRAW_FACTORS } from '../renderers/draw-factors.js';
+import type { RowStateTexture } from '../renderers/row-state.js';
+import { type RowsChunkData, RowsPalette } from '../renderers/rows/rows-format.js';
+import { DRAPED_ROWS_PART, type RowsChunk } from '../renderers/rows/rows-renderer.js';
+import { createChunkBuildBudget } from '../retained/chunk-scheduler.js';
+import {
+  newRowSetSide,
+  type PreparedRanges,
+  type RowChunk,
+  RowChunks,
+  type RowChunksEnv,
+  type RowChunksPass,
+  type RowSet,
+  type RowsCut,
+} from './row-chunks.js';
+import type { RowsToDraw } from './rows-to-draw.js';
+import type { RowsStyles } from './table-collect.js';
+import type { TableRunKind } from './table-partition.js';
+import { listTurns } from './table-view-turns.js';
+
+/** A row: its type, its place, and the kind it is drawn as where the drape does not paint */
+interface Row {
+  readonly type: string;
+  readonly at: readonly [number, number];
+  readonly kind: TableRunKind;
+}
+
+interface Group {
+  readonly rows: readonly Row[];
+}
+
+interface TestSet extends RowSet<Group> {
+  readonly ranges: PreparedRanges | null;
+  cut: RowsCut;
+}
+
+function point(x: number, kind: TableRunKind = 'rows'): Row {
+  return { type: 'Point', at: [x, 0], kind };
+}
+
+/** What is drawn of the rows, from the list */
+const ROWS: RowsToDraw<Group> = {
+  lengthOf: (group) => group.rows.length,
+  typeOf: (group, row) => group.rows[row].type,
+  hasGeometry: () => true,
+  geometryOf: (group, row) => ({
+    reader: {
+      type: 'Point',
+      depth: 0,
+      coords: Float64Array.from(group.rows[row].at),
+      stride: 2,
+      offsets: [],
+      vertexStart: (at) => at,
+      position: () => [...group.rows[row].at],
+      coordinatesOf: () => group.rows[row].at,
+    },
+    at: 0,
+  }),
+  boxOf: (group, row, out) => {
+    const [x, y] = group.rows[row].at;
+    out.set([x, y, x, y]);
+    return true;
+  },
+  numberOf: () => undefined,
+  attributeOf: () => undefined,
+  styleNumberOf: () => 0,
+  styleOf: () => undefined,
+  styleEpochOf: () => 0,
+  featureIdOf: (_group, row) => String(row),
+};
+
+const BLACK = [0, 0, 0, 1];
+
+/** The view the frames are drawn in: the rows from x = -10 to x = 10 */
+const VIEW: BBox = [-10, -10, 10, 10];
+
+/** Ranges of rows with the box of each (x from, x to; null for a range without a geometry) */
+function rangesOf(
+  offsets: readonly number[],
+  boxes: readonly (readonly [number, number] | null)[],
+): PreparedRanges {
+  return {
+    offsets,
+    bounds: boxes.flatMap((box) => (box ? [box[0], 0, box[1], 0] : new Array(4).fill(Number.NaN))),
+  };
+}
+
+/** The chunks of one set of rows, with what their drawing did */
+function scene(
+  rows: readonly Row[],
+  ranges: PreparedRanges | null = null,
+  sides: Pick<RowChunksEnv, 'bothSides' | 'wholeFirst'> = { bothSides: false, wholeFirst: false },
+) {
+  const drawn: string[] = [];
+  const looked: number[] = [];
+  const live = new Set<RowsChunk>();
+  const queued = new Set<RowsChunk>();
+  const renderer = {
+    createChunk: (data: RowsChunkData, part = 'rows') => {
+      const gpu = { data, part, uploaded: false, refused: 0, disposed: false };
+      live.add(gpu as unknown as RowsChunk);
+      queued.add(gpu as unknown as RowsChunk);
+      return gpu;
+    },
+    flushUploads: () => {
+      for (const gpu of queued) gpu.uploaded = true;
+      queued.clear();
+    },
+    disposeChunk: (gpu: RowsChunk) => {
+      gpu.disposed = true;
+      live.delete(gpu);
+    },
+    drawRange: ({ data }: RowsChunk, from: number, to: number) => {
+      drawn.push(`rows ${data.rowBase + from}-${data.rowBase + to}`);
+    },
+  } as unknown as RowChunksPass['rows'];
+  const renderers = {
+    styles: {
+      getPointStyle: () => ({ fillColor: BLACK, strokeColor: BLACK, radius: 1, strokeWidth: 0 }),
+    },
+    point: {
+      buildRetained: (points: unknown[], shape: string) => ({ points, shape }),
+      drawRetained: ({ points, shape }: { points: unknown[]; shape: string }) => {
+        drawn.push(`${shape} ${points.length}`);
+      },
+      disposeRetained: () => {},
+    },
+  } as unknown as RowChunksPass['renderers'];
+  const styles = {
+    slots: {
+      ruleColorOf: () => null,
+      // Nothing of a polygon is seen: it is packed without instances
+      polygon: () => ({ hasStroke: false, fillColor: [0, 0, 0, 0] }),
+    },
+    palette: new RowsPalette(),
+    point: () => null,
+  } as unknown as RowsStyles<Group>;
+  const set: TestSet = {
+    ...newRowSetSide(),
+    group: { rows },
+    other: null,
+    ranges,
+    cut: { drawing: 'one-draw', surfaceKind: 'flat', generation: 0 },
+  };
+  const stats = { rowsPacked: 0, chunksBuilt: 0 };
+  const chunks = new RowChunks<Group, TestSet>(
+    {
+      rows: ROWS,
+      cutOf: ({ cut }) => cut,
+      rangesOf: (asked) => asked.ranges,
+      kindOf: ({ group }, row) => {
+        looked.push(row);
+        return group.rows[row].kind;
+      },
+      stylesOf: () => styles,
+      featureOf: ({ group }, row) =>
+        ({
+          id: String(row),
+          type: 'Point',
+          geometry: { type: 'Point', coordinates: group.rows[row].at },
+          properties: {},
+        }) as unknown as Feature,
+      hidden: () => false,
+      inView: ({ group }, row) => Math.abs(group.rows[row].at[0]) <= VIEW[2],
+      textureOf: () => ({}) as RowStateTexture,
+      turnsOf: (_set, chunk, frame) => {
+        const out: number[] = [];
+        listTurns(chunk, frame, null, out);
+        return out;
+      },
+      motionOf: () => undefined,
+      built: () => true,
+      drawOne: (_set, row) => drawn.push(`one ${row}`),
+      endOnes: () => {},
+    },
+    { ledger: new GpuLedger(), stats, ...sides },
+  );
+  /** Draws a frame, and gives what it drew */
+  const frame = ({ settled = true, ms = Number.POSITIVE_INFINITY } = {}): string[] => {
+    drawn.length = 0;
+    chunks.beginFrame();
+    chunks.beginPass({
+      projectionData: {} as RowChunksPass['projectionData'],
+      zoom: 4,
+      bounds: VIEW,
+      factors: NEUTRAL_DRAW_FACTORS,
+      budget: createChunkBuildBudget(ms),
+      settled,
+      rows: renderer,
+      renderers,
+    });
+    chunks.advance(set);
+    for (const chunk of chunks.drawnChunks(set)) {
+      chunks.drawRange(set, chunk, chunk.range.from, chunk.range.to);
+    }
+    return [...drawn];
+  };
+  return { chunks, set, frame, looked, live, stats };
+}
+
+/** The rows of each chunk of a set, and whether they were looked at */
+function rangesHeld(set: TestSet): string[] {
+  return (set.chunks ?? []).map((chunk: RowChunk) => {
+    const unseen = chunk.type === 'rows' && !chunk.seen;
+    return `${unseen ? 'unseen' : chunk.range.kind} ${chunk.range.from}-${chunk.range.to}`;
+  });
+}
+
+describe('the ranges given for a set', () => {
+  const rows = [point(1), point(2, 'immediate'), point(3), point(100), point(101)];
+
+  it('are looked at when they are in view, and give their place to the chunks of their rows', () => {
+    const { frame, set, looked } = scene(
+      rows,
+      rangesOf(
+        [0, 3, 5],
+        [
+          [1, 3],
+          [100, 101],
+        ],
+      ),
+    );
+    expect(frame()).toEqual(['rows 0-1', 'one 1', 'rows 2-3']);
+    expect(rangesHeld(set)).toEqual(['rows 0-1', 'immediate 1-2', 'rows 2-3', 'unseen 3-5']);
+    expect(looked).toEqual([0, 1, 2]);
+    // They are not looked at again
+    expect(frame()).toEqual(['rows 0-1', 'one 1', 'rows 2-3']);
+    expect(looked).toEqual([0, 1, 2]);
+  });
+
+  it('are the rows of the set: a range starts where it is given', () => {
+    const { frame, set } = scene(
+      rows,
+      rangesOf(
+        [0, 2, 3],
+        [
+          [100, 100],
+          [3, 3],
+        ],
+      ),
+    );
+    expect(frame()).toEqual(['rows 2-3']);
+    expect(rangesHeld(set)).toEqual(['unseen 0-2', 'rows 2-3']);
+  });
+
+  it('are left out when they hold no geometry', () => {
+    const { frame, set } = scene(rows, rangesOf([0, 1, 3], [null, [2, 3]]));
+    expect(frame()).toEqual(['one 1', 'rows 2-3']);
+    expect(rangesHeld(set)).toEqual(['immediate 1-2', 'rows 2-3']);
+  });
+
+  it('are looked at and built a step at a time within the budget', () => {
+    const { frame, chunks, looked } = scene(
+      rows,
+      rangesOf(
+        [0, 3, 5],
+        [
+          [1, 3],
+          [100, 101],
+        ],
+      ),
+    );
+    // One step in each frame: the look, then the build of each chunk
+    expect(frame({ ms: 0 })).toEqual(['one 1']);
+    expect(looked).toEqual([0, 1, 2]);
+    expect(chunks.pending).toBe(true);
+    expect(frame({ ms: 0 })).toEqual(['rows 0-1', 'one 1']);
+    expect(chunks.pending).toBe(true);
+    expect(frame({ ms: 0 })).toEqual(['rows 0-1', 'one 1', 'rows 2-3']);
+    expect(frame({ ms: 0 })).toEqual(['rows 0-1', 'one 1', 'rows 2-3']);
+    expect(chunks.pending).toBe(false);
+  });
+});
+
+describe('while the camera moves', () => {
+  it('nothing is looked at or built, and work is left', () => {
+    const { frame, chunks, set, looked, stats } = scene(
+      [point(1), point(2)],
+      rangesOf([0, 2], [[1, 2]]),
+    );
+    expect(frame({ settled: false })).toEqual([]);
+    expect(looked).toEqual([]);
+    expect(rangesHeld(set)).toEqual(['unseen 0-2']);
+    expect(chunks.pending).toBe(true);
+    expect(frame()).toEqual(['rows 0-2']);
+    expect(chunks.pending).toBe(false);
+    // What is built is drawn
+    expect(frame({ settled: false })).toEqual(['rows 0-2']);
+    expect(stats.chunksBuilt).toBe(1);
+  });
+
+  it('a chunk to be built again is drawn as it was', () => {
+    const { frame, chunks, set, stats, live } = scene([point(1)]);
+    frame();
+    chunks.invalidate(set, true);
+    expect(frame({ settled: false })).toEqual(['rows 0-1']);
+    expect(stats.chunksBuilt).toBe(1);
+    expect(frame()).toEqual(['rows 0-1']);
+    expect(stats.chunksBuilt).toBe(2);
+    expect(live.size).toBe(1);
+  });
+});
+
+describe('a surface that changes', () => {
+  it('has the rows of the chunks checked against it once the camera is still', () => {
+    const { frame, chunks } = scene([point(1)]);
+    frame();
+    let checks = 0;
+    chunks.cuts.outdated = () => checks === 0;
+    chunks.cuts.check = () => {
+      checks++;
+      return 'same';
+    };
+    expect(frame({ settled: false })).toEqual(['rows 0-1']);
+    expect(checks).toBe(0);
+    expect(chunks.pending).toBe(true);
+    expect(frame()).toEqual(['rows 0-1']);
+    expect(checks).toBe(1);
+    expect(chunks.pending).toBe(false);
+  });
+});
+
+describe('a set that goes from one drawing to another', () => {
+  const rows = [point(1), { ...point(2), type: 'Polygon' }, point(3, 'immediate')];
+  const draped: RowsCut = { drawing: 'draped', surfaceKind: 'terrain', generation: 1 };
+
+  it('of one side draws the chunks before until those of the other drawing are built', () => {
+    const { frame, set, chunks, live } = scene(rows, rangesOf([0, 3], [[1, 3]]));
+    expect(frame()).toEqual(['rows 0-2', 'one 2']);
+    const [before] = live;
+    set.cut = draped;
+    expect(frame({ settled: false })).toEqual(['rows 0-2', 'one 2']);
+    expect(live).toEqual(new Set([before]));
+    expect(chunks.pending).toBe(true);
+    expect(frame()).toEqual(['rows 0-2', 'one 2']);
+    expect(set.retiring).toBeNull();
+    expect(set.other).toBeNull();
+    expect(before.disposed).toBe(true);
+    expect(live.size).toBe(1);
+    // A chunk of a set of one side is not under the part that gives way
+    expect([...live][0].part).toBe('rows');
+  });
+
+  it('of one side goes on drawing the chunks built when it changes again before the new are', () => {
+    const { frame, set, live } = scene(rows, rangesOf([0, 3], [[1, 3]]));
+    frame();
+    const [before] = live;
+    set.cut = draped;
+    frame({ settled: false });
+    set.cut = { drawing: 'one-draw', surfaceKind: 'flat', generation: 2 };
+    expect(frame({ settled: false })).toEqual(['rows 0-2', 'one 2']);
+    set.cut = { ...set.cut, generation: 3 };
+    expect(frame({ settled: false })).toEqual(['rows 0-2', 'one 2']);
+    expect(live).toEqual(new Set([before]));
+    expect(frame()).toEqual(['rows 0-2', 'one 2']);
+    expect(before.disposed).toBe(true);
+    expect(live.size).toBe(1);
+  });
+
+  it('of one side lets go of the new chunks built when it is cut again before the others are', () => {
+    const { frame, set, live } = scene([point(1), point(2, 'immediate'), point(3)]);
+    frame();
+    const before = [...live];
+    set.cut = { ...set.cut, generation: 1 };
+    // The cut is a step, then the build of each chunk is
+    frame({ ms: 0 });
+    frame({ ms: 0 });
+    expect(live.size).toBe(3);
+    set.cut = { ...set.cut, generation: 2 };
+    expect(frame({ settled: false })).toEqual(['rows 0-1', 'one 1', 'rows 2-3']);
+    expect([...live]).toEqual(before);
+    expect(frame()).toEqual(['rows 0-1', 'one 1', 'rows 2-3']);
+    expect(before.every(({ disposed }) => disposed)).toBe(true);
+    expect(live.size).toBe(2);
+  });
+
+  it('of two sides keeps the chunks of each, and builds none again', () => {
+    const { frame, set, chunks, live, stats } = scene(rows, null, {
+      bothSides: true,
+      wholeFirst: true,
+    });
+    const flat = set.cut;
+    expect(frame()).toEqual(['rows 0-2', 'one 2']);
+    set.cut = { ...draped, generation: 0 };
+    expect(frame()).toEqual(['rows 0-2', 'one 2']);
+    expect([...live].map(({ part }) => part)).toEqual(['rows', DRAPED_ROWS_PART]);
+    set.cut = flat;
+    frame();
+    expect(stats.chunksBuilt).toBe(2);
+    chunks.releaseDraped(set, false);
+    expect(set.other).toBeNull();
+    expect([...live].map(({ part }) => part)).toEqual(['rows']);
+    chunks.release(set);
+    expect(live.size).toBe(0);
+  });
+});
+
+describe('the drawing by kind', () => {
+  it('draws the runs of rows of each kind in the order of the rows', () => {
+    const rows = [
+      point(1, 'point-circle'),
+      point(2, 'point-circle'),
+      point(3, 'immediate'),
+      point(4, 'point-square'),
+      point(5, 'point-circle'),
+    ];
+    const { frame, set } = scene(rows, rangesOf([0, 5], [[1, 5]]));
+    set.cut = { drawing: 'by-kind', surfaceKind: 'flat', generation: 0 };
+    expect(frame()).toEqual(['circle 2', 'one 2', 'square 1', 'circle 1']);
+    expect(frame({ settled: false })).toEqual(['circle 2', 'one 2', 'square 1', 'circle 1']);
+  });
+});

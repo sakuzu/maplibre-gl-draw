@@ -5,52 +5,19 @@
  * The drawing of the layers from their rows (`TableLayerRenderer`), on every surface
  *
  * A layer is drawn in the order of its rows: its row groups in their order, and the GPU chunks of
- * a group (`table-partition.ts`) in theirs, with the rows of the parts of its delta at their places
- * among them. A chunk outside the view is skipped, which keeps the order since a chunk is a run of
- * the order. It is drawn one of two ways:
+ * a group in theirs, with the rows of the parts of its delta at their places among them. How the
+ * chunks of a group are cut, built, kept true to the surface and drawn is in `row-chunks.ts`
+ * (`RowChunks`), which reads through its host what is of the layers: the rows, their kinds
+ * (`table-partition.ts`), their styles, the textures of their states, the motions of their sets,
+ * and the drawing of the rows that cannot be in a chunk (images, custom types, features with
+ * companions, shapes that are not instanced, and by kind the dashed lines), drawn at once from
+ * their features. The chunks in view of a group drawn for the first time are built in the frame,
+ * whatever the budget, and a group keeps the chunks of the frames the analytic drape paints and
+ * those of the other frames apart (`RowChunksEnv.wholeFirst`, `bothSides`).
  *
- * - in one draw (`renderers/rows/`): a chunk holds rows of every kind (points, lines, dashed
- *   lines, polygons) and is drawn in one draw whatever kinds its rows are; it ends only where a
- *   row is drawn at once
- * - by kind, where the program of the drawing in one draw cannot be made: a chunk is a run of rows
- *   of one kind, a retained batch of the renderer of its kind (`table-kinds.ts`)
- *
- * In both, the rows that cannot be in a chunk (images, custom types, features with companions,
- * shapes that are not instanced, and by kind the dashed lines) are drawn at once, in their place,
- * from their features, the ones in view only.
- *
- * On the terrain and on the globe the chunks drawn in one draw are packed for the surface
- * (`RowsSurface` of `table-collect.ts`): their fills and outlines cut with the step of the surface,
- * their points with the elevations of the ground under them, their segments drawn in stations; the
- * dashed lines and the polygons with a dashed outline are drawn at once there, as the drawing by
- * kind draws them. Each chunk keeps what it was cut with and the fingerprint of the cut of each
- * row (`ChunkCut`). When the surface changes (the step of the terrain, its tiles, the cells of the
- * globe) or the elevations do, a chunk in view checks its rows again within the budget of the
- * frames, a slice at a time, packs again the rows whose fingerprint changed, and writes them into
- * their places once all of them are packed (it draws as it was until then); a row that does not
- * fit its place makes the chunk build again (drawn as it was until then). When the layers go onto
- * the terrain or the globe or leave them, every chunk is cut again, the chunks of the cut before
- * drawn until the new ones are built in view.
- *
- * In the band of the analytic drape the polygons, the lines and the images are on the drape, and
- * the rows are cut for it on their own (`draped`): the points drawn in one draw are in chunks of
- * their own (the rows the drape paints join them and draw nothing there), the rows drawn at once
- * elsewhere are drawn at once, and the runs of rows the drape paints are not drawn. Those chunks
- * are held under a part that gives way (`DRAPED_ROWS_PART`). No point of them is drawn at once:
- * they are built in view in the frame they are first drawn in, as the chunks of the other frames
- * are; a chunk that does not fit draws its points from the chunks of the other frames, which hold
- * them too (cut and built for it when they are not), its points only; a chunk not built yet does
- * so when those are built for the surface, and waits for its build otherwise. Their points the
- * terrain hides from the
- * camera are drawn faint (the test in the vertex shader, `rows-occlusion.ts`). A group keeps the
- * chunks of the frames the drape paints and those of the other frames apart, so going from one to
- * the other cuts nothing again; the chunks of the frames the drape paints not used in a frame are
- * let go when the share of the parts that give way runs short.
- *
- * The chunks are built over the frames within a budget (`view/retained/chunk-scheduler.ts`), and
- * a chunk invalidated keeps drawing until the new one is built. The next versions of the row
- * groups wait until their chunks in view are built (`GroupVersionReceiver`), so a group is drawn
- * from the chunks of its version from the frame the version is swapped in.
+ * The next versions of the row groups wait until their chunks in view are built
+ * (`GroupVersionReceiver`), so a group is drawn from the chunks of its version from the frame the
+ * version is swapped in.
  *
  * The state of the rows (not drawn, selected, moving, the number of the set framed in a color) is
  * not in the chunks: every row group has a texture of two bytes per row (`renderers/row-state.ts`),
@@ -96,9 +63,8 @@ import {
   drawFeatureCompanionsInFrame,
   type FeatureCompanionRegistry,
 } from '../feature-companion.js';
-import { getSurfaceTessellationStep } from '../globe-subdivision.js';
 import type { GpuLedger } from '../gpu-ledger.js';
-import { layerDrawFactors, type RetainedDrawFactors } from '../renderers/draw-factors.js';
+import { layerDrawFactors } from '../renderers/draw-factors.js';
 import type { RetainedRendererSet } from '../renderers/retained.js';
 import {
   ROW_STATE_HIDDEN,
@@ -114,18 +80,7 @@ import {
   type RowsChunk,
   type RowsRenderer,
 } from '../renderers/rows/rows-renderer.js';
-import {
-  advanceChunkBuild,
-  type ChunkBuildBudget,
-  type ChunkSchedulerFrame,
-  type ChunkSchedulerHost,
-  chunkClock,
-  createChunkBuildBudget,
-  invalidateChunk,
-  newRetainedChunkState,
-  type RetainedChunkJob,
-  type RetainedChunkState,
-} from '../retained/chunk-scheduler.js';
+import { type ChunkBuildBudget, createChunkBuildBudget } from '../retained/chunk-scheduler.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import { applyRuleColor } from '../style-rule.js';
 import { getAnchorElevationGeneration } from '../terrain/anchor.js';
@@ -133,6 +88,16 @@ import type { TerrainContext } from '../terrain/context.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
 import { rowInRanges, type ViewPassFields, type ViewRange } from '../viewport.js';
+import type { TableLayerSurface } from './row-chunk-cuts.js';
+import {
+  isDraped,
+  newRowSetSide,
+  type RowChunk,
+  RowChunks,
+  type RowSet,
+  type RowsChunkState,
+  type RowsDrawing,
+} from './row-chunks.js';
 import {
   type ClientState,
   emptyClientState,
@@ -141,20 +106,15 @@ import {
   readClientState,
   type SelectionRead,
 } from './row-highlights.js';
-import { RowsDraft } from './rows-draft.js';
 import { type RowsToDraw, rowsToDrawOf } from './rows-to-draw.js';
 import { AtOnceFeatures } from './table-at-once.js';
 import {
-  collectRow,
   ROWS_LAYOUT,
   RowStyleSlots,
   type RowsPackContext,
   RowsStyles,
   type RowsSurface,
   resolveRowStyle,
-  rowFillCells,
-  rowSurfaceKey,
-  surfaceFillStep,
 } from './table-collect.js';
 import {
   extensionReads,
@@ -166,18 +126,18 @@ import {
   styleCreatedZoom,
   writeAgain,
 } from './table-in-place.js';
-import { buildKindBatch, disposeKindBatch, drawKindBatch, type KindBatch } from './table-kinds.js';
-import { readerWith, TableMotion, type WaitingOf } from './table-motion.js';
+import { TableMotion, type WaitingOf } from './table-motion.js';
 import {
   classifyRow,
   customRendererOf,
   drawnRowBox,
-  type OrderedChunkRange,
-  partitionRowGroup,
   type TableRunKind,
 } from './table-partition.js';
 import { TableRowState } from './table-row-state.js';
-import { TableTurns } from './table-turns.js';
+import type { TableTurns } from './table-turns.js';
+
+export type { TableLayerSurface } from './row-chunk-cuts.js';
+export type { RowsChunkState } from './row-chunks.js';
 
 /**
  * The time the builds of the chunks may take in one frame (ms)
@@ -185,12 +145,6 @@ import { TableTurns } from './table-turns.js';
  * The same as the budget of the chunks of a dataset.
  */
 const TABLE_BUILD_BUDGET_MS = 12;
-
-/** The rows packed between two looks at the clock */
-const SLICE_ROWS = 512;
-
-/** The rows a chunk checks against a new surface between two looks at the clock */
-const RECUT_SLICE_ROWS = 64;
 
 /** The whole world: the range drawn when the view is not known */
 function world(): BBox {
@@ -324,135 +278,17 @@ export interface TableLayerRendererOptions {
   readonly highlights?: RowHighlights;
 }
 
-/**
- * A chunk of rows of every kind drawn in one draw
- *
- * @internal
- */
-export interface RowsChunkState extends RetainedChunkState<RowsChunk> {
-  readonly type: 'rows';
-  readonly range: OrderedChunkRange;
-  /**
-   * The rows written in place since its build started (null for none): written into the batches
-   * drawn, and again into the batches built before they are swapped in (6.6)
-   */
-  written: Set<number> | null;
-}
-
-/** A chunk of rows of one kind (the drawing by kind) */
-interface KindChunkState extends RetainedChunkState<KindBatch> {
-  readonly type: 'retained';
-  readonly range: OrderedChunkRange;
-}
-
-/**
- * What the rows of a chunk drawn in one draw were cut with on the terrain or the globe: the
- * surface, its generation and the generation of the elevations, the step of its fills, the
- * fingerprint of the cut of each row (`rowSurfaceKey`), and the check against a newer surface in
- * progress
- */
-interface ChunkCut {
-  readonly kind: TableLayerSurface['kind'];
-  generation: number;
-  anchor: number;
-  step: TessellationStep | null;
-  readonly keys: Int32Array;
-  /** The longest segment of the run of lines of each line (`RowsDraft.spreadRuns`) */
-  readonly runMeters: Float32Array;
-  readonly runMercator: Float32Array;
-  check: CutCheck | null;
-}
-
-/** A check of the rows of a chunk against a newer surface, a slice at a time */
-interface CutCheck {
-  readonly generation: number;
-  readonly anchor: number;
-  /** The cells of the fills counted so far (while `step` is undefined) */
-  cells: number;
-  /** The step of the fills on the new surface (undefined until the cells are counted) */
-  step: TessellationStep | null | undefined;
-  /** The next row (of the count of the cells, then of the check) */
-  at: number;
-  /** The rows packed again, written into their places once every row is checked */
-  readonly patches: Array<{ local: number; key: number; draft: RowsDraft }>;
-}
-
-/** A chunk of rows drawn at once */
-interface AtOnceChunk {
-  readonly type: 'immediate';
-  readonly range: OrderedChunkRange;
-}
-
 /** @internal */
-export type TableChunk = RowsChunkState | KindChunkState | AtOnceChunk;
-
-/**
- * The ways the rows are drawn: in one draw, by kind, or draped (on the terrain, in the band of the
- * analytic drape: the polygons, the lines and the images are on the drape, the points drawn in one
- * draw, the other rows at once; `draped-at-once` where the program of the drawing in one draw
- * cannot be made, the points at once too)
- */
-type Drawing = 'one-draw' | 'by-kind' | 'draped' | 'draped-at-once';
-
-/** Whether a drawing is one of the frames the analytic drape paints */
-function isDraped(drawing: Drawing | null): boolean {
-  return drawing === 'draped' || drawing === 'draped-at-once';
-}
-
-/** The types of the rows the analytic drape draws, and the pictures it pastes on the ground */
-const DRAPED_TYPES: ReadonlySet<string> = new Set([
-  'Polygon',
-  'MultiPolygon',
-  'LineString',
-  'MultiLineString',
-  'Freehand',
-  'Image',
-]);
-
-/**
- * The surface the layers are drawn on in a frame: a flat map (pitched or not), the terrain or the
- * globe, and whether the polygons and the lines are on the analytic drape
- *
- * @internal
- */
-export interface TableLayerSurface {
-  readonly kind: 'flat' | 'terrain' | 'globe';
-  readonly draped: boolean;
-}
-
-/**
- * The chunks of a group for the frames the drape paints or for the others, and how they were cut:
- * a group draws with the fields of one side, and keeps the other side apart (`other`)
- */
-interface GroupSide {
-  chunks: TableChunk[] | null;
-  drawing: Drawing | null;
-  surfaceKind: TableLayerSurface['kind'];
-  generation: number;
-  retiring: TableChunk[] | null;
-  styleGeneration: number;
-  shown: boolean;
-}
+export type TableChunk = RowChunk;
 
 /**
  * What is kept for a row group (or a part of the delta)
  *
  * @internal
  */
-export interface GroupCache extends GroupSide {
-  readonly group: RowGroup;
-  /** The chunks of the drawing (null until it is used) */
-  chunks: TableChunk[] | null;
-  /** The drawing the chunks are of */
-  drawing: Drawing | null;
-  /** The surface the chunks were cut for */
-  surfaceKind: TableLayerSurface['kind'];
-  /** The generation of the classification of the layer the chunks were cut with */
-  generation: number;
-  /** The chunks of the cut before, drawn until the chunks of the new cut are built in view */
-  retiring: TableChunk[] | null;
-  /** The generation of the styles of the layer the styles of its rows were resolved with */
-  styleGeneration: number;
+export interface GroupCache extends RowSet<RowGroup> {
+  /** The layer it is of */
+  layer: LayerCache;
   /** The state of each row (two bytes), as the texture holds it once written */
   readonly bytes: Uint16Array;
   /** The version of the state of the copies the bytes were made from (-1 before) */
@@ -462,20 +298,10 @@ export interface GroupCache extends GroupSide {
   /** Whether bytes changed since the texture was written */
   dirty: boolean;
   texture: RowStateTexture | null;
-  /**
-   * Whether its chunks in view have been built once: until then they are built in the frame,
-   * whatever the budget, so that rows the frame before drew are drawn in it too
-   */
-  shown: boolean;
   /** The part of the delta it holds the rows of (null for a row group) */
   readonly part: DeltaPart | null;
   /** The rows of its part marked gone when its bytes were made */
   marks: number;
-  /**
-   * The chunks of the side not drawn now: those of the frames the drape paints while the others
-   * are drawn, or the other way round (null for none)
-   */
-  other: GroupSide | null;
 }
 
 /**
@@ -492,17 +318,15 @@ export interface LayerCache {
   resolver: RetainedRendererSet['styles'] | null;
   rule: Layer['styleRule'];
   companionsGeneration: number;
-  /** Advances whenever the rows are to be classified again */
+  /** Advances whenever the rows are to be classified, or their styles resolved, again */
   generation: number;
-  /** Advances whenever the styles of the rows are to be resolved again */
-  styleGeneration: number;
   /** The styles of the drawing in one draw (made again with a new resolution of the styles) */
   rowsStyles: RowsStyles | null;
   layer: Layer | null;
   deps: TableDrawDeps | null;
   /** The view the layer was drawn in last, on the last copy of the world drawn, and its frame */
   readonly view: { bounds: BBox; range: ViewRange | undefined };
-  drawing: Drawing;
+  drawing: RowsDrawing;
   /** The surface the rows are classified for */
   surfaceKind: TableLayerSurface['kind'];
   drawnFrame: number;
@@ -527,12 +351,12 @@ export class TableLayerRenderer {
   private surface: TableLayerSurface = { kind: 'flat', draped: false };
   /** The generations of the terrain the chunks were built for (-1 before the first frame) */
   private readonly terrainSeen = { render: -1, globe: -1, anchor: -1 };
-  /** What the surface of the frame is, and the generation that advances when it changes */
-  private surfaceKey = 'flat';
-  private surfaceGeneration = 0;
+  /** The chunks of the groups */
+  private readonly chunks: RowChunks<RowGroup, GroupCache>;
   /** What the rows of the chunks drawn in one draw were cut with on the surface */
-  private readonly cuts = new WeakMap<RowsChunk, ChunkCut>();
-  private renderers: RetainedRendererSet | null = null;
+  private readonly cuts: RowChunks<RowGroup, GroupCache>['cuts']['held'];
+  /** What the building asks of the chunks drawn in one draw (the tests slow its builds down) */
+  readonly rowsHost: RowChunks<RowGroup, GroupCache>['rowsHost'];
   private rows: RowsRenderer | null = null;
   private record: TableDrawRecord[] | null = null;
   /** What this client hides and selects, as last read */
@@ -546,7 +370,7 @@ export class TableLayerRenderer {
   /** The motion of the sets of the rows: what is read of them, the uniforms, the culling */
   readonly motion: TableMotion;
   /** The drawing of the chunks of rows on their turns */
-  private readonly turns: TableTurns;
+  private readonly turns: TableTurns<GroupCache>;
   /** The center of the camera of the stored copy, which the layer drawn projects its rows from */
   private baseCenter: readonly [number, number] | null = null;
   /** The rows written in place since the last pass before the main one, by layer and group */
@@ -568,8 +392,6 @@ export class TableLayerRenderer {
   private atOnceRevision = 0;
   /** The rows as the chunks are packed from them */
   private readonly packedRows: RowsToDraw<RowGroup>;
-  /** The rows as the chunks of the frames the drape paints are packed from them */
-  private readonly drapedRows: RowsToDraw<RowGroup>;
   /**
    * The layers whose parts of the delta are to be packed or released: a part came or left, or the
    * rows are to be packed again (a new classification, new styles, a row written that did not fit)
@@ -592,28 +414,15 @@ export class TableLayerRenderer {
     swapped: (version) => this.state.versionSwapped(version),
     dropped: (version) => this.state.versionDropped(version),
   };
-  /** The layer and the group being drawn, for the hosts of the chunks */
-  private readonly pass: {
-    cache: LayerCache | null;
-    groupCache: GroupCache | null;
-    groupIndex: number;
-    frame: TableLayerFrame | null;
-    factors: RetainedDrawFactors;
-    drawing: boolean;
-  } = {
-    cache: null,
-    groupCache: null,
-    groupIndex: 0,
-    frame: null,
-    factors: layerDrawFactors(undefined),
-    drawing: true,
-  };
-  /** The frame of the pass over the layers, on its copy of the world */
-  private readonly schedule: {
-    -readonly [K in keyof ChunkSchedulerFrame]: ChunkSchedulerFrame[K];
-  } = { bounds: world(), zoom: 0, settled: true, budget: createChunkBuildBudget(0) };
-  private readonly rowsHost: ChunkSchedulerHost<RowsChunkState, RowsChunk>;
-  private readonly kindHost: ChunkSchedulerHost<KindChunkState, KindBatch>;
+  /** The frame of the layer drawn, and the place of the group drawn in its order */
+  private frame: TableLayerFrame | null = null;
+  private groupIndex = -1;
+  /** Whether the chunks advanced are those of the groups of the order (not of a next version) */
+  private drawing = true;
+  /** Whether a run of rows drawn at once is begun */
+  private begun = false;
+  /** What draws the run begun */
+  private batchManager: TableImmediateTarget | null = null;
 
   constructor(private readonly options: TableLayerRendererOptions) {
     this.motion = new TableMotion(options.reader, {
@@ -623,11 +432,6 @@ export class TableLayerRenderer {
       cameraCenter: () => this.baseCenter ?? this.rows?.cameraCenter ?? null,
       rowState: () => this.state,
       rowsPacked: () => this.stats.rowsPacked,
-    });
-    this.turns = new TableTurns({
-      rows: () => this.rows,
-      motion: this.motion,
-      record: (...range) => this.recordRange(...range),
     });
     this.reader = this.motion.reader;
     this.store = options.store;
@@ -647,11 +451,14 @@ export class TableLayerRenderer {
       requestRepaint: () => options.requestRepaint(),
       invalidate: (chunk, keepDrawing) => this.invalidate(chunk, keepDrawing),
       disposeGroup: (groupCache) => this.disposeGroup(groupCache),
-      builtInView: (...asked) => this.motion.builtInView(...asked),
+      builtInView: (...asked) => this.chunks.builtInView(...asked),
       motion: () => this.motion,
     });
     this.packedRows = rowsToDrawOf(reader);
-    this.drapedRows = rowsToDrawOf(withoutDrapedRows(reader));
+    this.chunks = this.makeChunks();
+    this.cuts = this.chunks.cuts.held;
+    this.turns = this.chunks.turns;
+    this.rowsHost = this.chunks.rowsHost;
     this.detach.push(reader.attachReceiver(this.receiver));
     this.detach.push(reader.onPendingWork(() => options.requestRepaint()));
     this.detach.push(reader.onRowsWritten((layerId, writes) => this.rowsWritten(layerId, writes)));
@@ -666,43 +473,62 @@ export class TableLayerRenderer {
         options.requestRepaint();
       }),
     );
-    const pass = this.pass;
-    this.rowsHost = {
-      isStale: () => false,
-      startJob: (state, origin) => {
-        const cache = pass.cache as LayerCache;
-        const groupCache = pass.groupCache as GroupCache;
-        // The rows written before the build starts are packed by it as they are written
-        state.written = null;
-        return this.rowsJob(cache, groupCache, state.range, origin, state);
+  }
+
+  /** The chunks of the groups, reading what is of the layers from here */
+  private makeChunks(): RowChunks<RowGroup, GroupCache> {
+    const { motion } = this;
+    return new RowChunks<RowGroup, GroupCache>(
+      {
+        rows: this.packedRows,
+        cutOf: (groupCache) => groupCache.layer,
+        rangesOf: () => null,
+        kindOf: (...asked) => this.classify(...asked),
+        stylesOf: (groupCache) => groupCache.layer.rowsStyles as RowsStyles,
+        layerOf: (groupCache) => groupCache.layer.layer ?? undefined,
+        featureOf: (groupCache, row, drawn) => this.featureOfRow(groupCache.group, row, drawn),
+        hidden: (groupCache, row) => this.rowHidden(groupCache, row),
+        inView: ({ group }, row) => {
+          const ranges = this.frame?.ranges;
+          return !ranges || rowInRanges(motion.drawn, group, row, ranges, this.rowBox);
+        },
+        textureOf: (groupCache) => {
+          const { layerId } = groupCache.layer;
+          if (!groupCache.texture) this.state.uploadState(this.options.gl, layerId, groupCache);
+          return groupCache.texture;
+        },
+        turnsOf: (...asked) => motion.turnsOf(...asked),
+        motionOf: (groupCache, chunk) => motion.motionOf(groupCache, chunk),
+        buildFrameOf: (...asked) => motion.buildFrame(...asked),
+        built: (groupCache, chunk, gpu) => this.takeBuilt(groupCache, chunk, gpu),
+        drawOne: (groupCache, _row, feature) => this.drawAtOnce(groupCache.layer, feature),
+        endOnes: () => {
+          if (this.begun) this.batchManager?.endFrame();
+          this.begun = false;
+        },
+        adopted: (groupCache) => motion.writes.adopted(groupCache),
+        // Which rows are drawn at once may change with the cut of a group drawn (a group of a next
+        // version, and a part of a delta, are new groups: their frames are made for them anyway)
+        recut: (groupCache, side) => {
+          if (side || (this.drawing && groupCache.part === null)) this.atOnceRevision++;
+        },
+        record: (...range) => this.recordRange(...range),
+        makeRoom: () => this.releaseDrapedSides(false),
       },
-      adoptJob: () => this.motion.writes.adopted(pass.groupCache),
-      disposeBatches: (chunk) => {
-        this.dropCheck(chunk);
-        this.rows?.disposeChunk(chunk);
+      {
+        terrain: this.options.terrain,
+        ledger: this.options.ledger,
+        stats: this.stats,
+        bothSides: true,
+        wholeFirst: true,
       },
-      draw: () => true,
-      packedOf: (state) => state.batches?.data ?? null,
-      turnsOf: (state, frame) => this.motion.turnsOf(pass.groupCache as GroupCache, state, frame),
-    };
-    this.kindHost = {
-      isStale: () => false,
-      startJob: (state, origin) => {
-        const cache = pass.cache as LayerCache;
-        const groupCache = pass.groupCache as GroupCache;
-        return this.kindJob(cache, groupCache, state.range, origin);
-      },
-      adoptJob: () => {},
-      disposeBatches: (batch) => {
-        if (this.renderers) disposeKindBatch(batch, this.renderers);
-      },
-      draw: () => true,
-    };
+    );
   }
 
   /** Whether the last frame left work for later frames */
   get hasPendingWork(): boolean {
-    return this.pending || this.rows?.hasPendingUploads === true || this.reader.hasPendingWork;
+    if (this.pending || this.chunks.pending) return true;
+    return this.rows?.hasPendingUploads === true || this.reader.hasPendingWork;
   }
 
   /** Records every range drawn into an array, in order (null stops the recording) */
@@ -728,14 +554,7 @@ export class TableLayerRenderer {
     ) {
       this.releaseDrapedSides(true);
     }
-    const key =
-      surface.kind === 'flat' || !terrain
-        ? surface.kind
-        : `${surface.kind}|${terrain.renderState.generation}|${terrain.globeGeneration}`;
-    if (key !== this.surfaceKey) {
-      this.surfaceKey = key;
-      this.surfaceGeneration++;
-    }
+    this.chunks.setSurface(surface);
   }
 
   /**
@@ -747,6 +566,7 @@ export class TableLayerRenderer {
     this.frameCount++;
     this.prepared = false;
     this.pending = false;
+    this.chunks.beginFrame();
     this.budget = createChunkBuildBudget(
       this.options.timeSlicing?.() === false
         ? Number.POSITIVE_INFINITY
@@ -850,7 +670,7 @@ export class TableLayerRenderer {
   /**
    * Makes the chunks drawn by kind for the terrain or the globe again when what they were built
    * for changed: the step of the terrain, the subdivision of the globe, the elevations of the
-   * anchors (the chunks drawn in one draw check their rows against it, `checkCut`)
+   * anchors (the chunks drawn in one draw check their rows against it, `RowChunkCuts`)
    */
   private followTerrain(): void {
     const terrain = this.options.terrain;
@@ -902,22 +722,19 @@ export class TableLayerRenderer {
   private buildVersions(cache: LayerCache): void {
     const versions = this.reader.builtVersions(cache.layerId);
     if (versions.length === 0) return;
-    const pass = this.pass;
-    pass.drawing = false;
+    this.drawing = false;
     for (const version of versions) {
       let caches = this.pendingCaches.get(version);
       if (!caches) {
-        caches = (version.groups ?? []).map((group) => newGroupCache(group, cache.styleGeneration));
+        caches = (version.groups ?? []).map((group) => newGroupCache(group, cache));
         this.pendingCaches.set(version, caches);
       }
       for (const groupCache of caches) {
-        pass.groupCache = groupCache;
-        pass.groupIndex = -1;
-        this.chunksOf(cache, groupCache);
-        this.buildChunks(groupCache);
+        groupCache.layer = cache;
+        this.chunks.build(groupCache);
       }
     }
-    pass.drawing = true;
+    this.drawing = true;
     this.pending = true;
   }
 
@@ -944,7 +761,7 @@ export class TableLayerRenderer {
     for (const detach of this.detach.splice(0)) detach();
     this.written.clear();
     this.atOnce.clear();
-    this.renderers = null;
+    this.chunks.dispose();
     this.rows = null;
   }
 
@@ -1060,11 +877,10 @@ export class TableLayerRenderer {
    */
   drawLayer(layerId: string, layer: Layer, frame: TableLayerFrame, deps: TableDrawDeps): boolean {
     const table = this.reader.table(layerId);
-    this.renderers = deps.renderers;
     this.rows = deps.rows;
     const surface = this.surface;
     const oneDraw = deps.rows.ready && !this.byKind;
-    const drawing: Drawing = surface.draped
+    const drawing: RowsDrawing = surface.draped
       ? oneDraw
         ? 'draped'
         : 'draped-at-once'
@@ -1079,26 +895,25 @@ export class TableLayerRenderer {
     cache.view.bounds = frame.bounds ?? world();
     cache.view.range = frame.range;
     cache.drawnFrame = this.frameCount;
+    this.budget ??= createChunkBuildBudget(TABLE_BUILD_BUDGET_MS);
+    this.chunks.beginPass({
+      bounds: cache.view.bounds,
+      range: frame.range,
+      shift: frame.shift,
+      baseCamera: frame.baseCamera,
+      projectionData: frame.projectionData,
+      zoom: frame.zoom,
+      factors: layerDrawFactors(layer),
+      budget: this.budget,
+      settled: true,
+      rows: deps.rows,
+      renderers: deps.renderers,
+    });
     // The parts of a layer seen for the first time, or to be packed again, are packed now
     if (this.deltaStale.has(layerId)) this.packDelta(layerId, cache);
     if (!table) return true;
     // A layer hidden, or hidden on this client, draws nothing
     if (layer.visible === false || this.client.hiddenLayers.has(layerId)) return true;
-
-    const budget = this.budget ?? createChunkBuildBudget(TABLE_BUILD_BUDGET_MS);
-    this.budget = budget;
-    const pass = this.pass;
-    pass.cache = cache;
-    pass.frame = frame;
-    pass.factors = layerDrawFactors(layer);
-    pass.drawing = true;
-    const schedule = this.schedule;
-    schedule.bounds = cache.view.bounds;
-    schedule.range = frame.range;
-    schedule.shift = frame.shift;
-    schedule.zoom = frame.zoom;
-    schedule.settled = true;
-    schedule.budget = budget;
 
     // The rows of the parts of the delta, by the place of the group they come before
     const inserts = new Map<number, DeltaInsert[]>();
@@ -1110,6 +925,7 @@ export class TableLayerRenderer {
       }
       list.push(insert);
     }
+    this.frame = frame;
     try {
       for (let g = 0; g < table.groupCount; g++) {
         const group = table.groupAt(g);
@@ -1119,17 +935,16 @@ export class TableLayerRenderer {
           for (const insert of list) this.drawInsert(cache, insert);
           continue;
         }
-        pass.groupCache = groupCache;
-        pass.groupIndex = g;
+        this.groupIndex = g;
         this.drawGroup(cache, groupCache, list);
       }
       for (const insert of inserts.get(-1) ?? []) this.drawInsert(cache, insert);
       this.buildVersions(cache);
     } finally {
-      pass.cache = null;
-      pass.groupCache = null;
-      pass.frame = null;
-      pass.drawing = true;
+      this.frame = null;
+      this.drawing = true;
+      // A run of rows drawn at once that threw does not go on in the next one
+      this.begun = false;
     }
     return true;
   }
@@ -1140,7 +955,7 @@ export class TableLayerRenderer {
     table: RowTable | undefined,
     layer: Layer,
     deps: TableDrawDeps,
-    drawing: Drawing,
+    drawing: RowsDrawing,
   ): LayerCache {
     let cache = this.layers.get(layerId);
     if (!cache) {
@@ -1153,7 +968,6 @@ export class TableLayerRenderer {
         rule: undefined,
         companionsGeneration: -1,
         generation: 0,
-        styleGeneration: 0,
         rowsStyles: null,
         layer: null,
         deps: null,
@@ -1181,7 +995,6 @@ export class TableLayerRenderer {
       cache.rule = layer.styleRule;
       cache.companionsGeneration = deps.companions.generation();
       cache.generation++;
-      cache.styleGeneration++;
       this.deltaStale.add(layerId);
     }
     // Another drawing: the groups draw the side of it (their other side is kept, cut as it was),
@@ -1221,7 +1034,7 @@ export class TableLayerRenderer {
       for (let g = 0; g < table.groupCount; g++) {
         const group = table.groupAt(g);
         if (cache.groups.has(group.handle)) continue;
-        cache.groups.set(group.handle, newGroupCache(group, cache.styleGeneration));
+        cache.groups.set(group.handle, newGroupCache(group, cache));
       }
     }
     return cache;
@@ -1237,270 +1050,59 @@ export class TableLayerRenderer {
     surface: RowsSurface | null = null,
     draped = false,
   ): RowsPackContext {
-    return {
-      rows: draped ? this.drapedRows : this.packedRows,
-      slots: cache.slots as RowStyleSlots,
-      rowsStyles: cache.rowsStyles as RowsStyles,
-      surface,
-    };
+    return this.chunks.packContext(cache.rowsStyles as RowsStyles, surface, draped);
   }
 
   /** The surface the rows are packed for with a step of the fills */
   private surfaceOf(step: TessellationStep | null): RowsSurface | null {
-    const terrain = this.options.terrain;
-    return terrain ? { terrain, fill: step } : null;
+    return this.chunks.cuts.surfaceOf(step);
   }
 
   /** The step of the fills of the surface of the frame (none on a flat map) */
-  private baseFillStep(): TessellationStep | null {
-    const terrain = this.options.terrain;
-    if (!terrain || this.surface.kind === 'flat') return null;
-    return getSurfaceTessellationStep(terrain, 'fill');
+  baseFillStep(): TessellationStep | null {
+    return this.chunks.cuts.baseFillStep();
   }
 
-  /**
-   * Checks the rows of a chunk in view cut for an older surface, or older elevations, against the
-   * ones of the frame, within the budget: the cells of its fills are counted for the step of the
-   * new surface, then each row whose fingerprint changed is packed again; once every row is
-   * checked, they are written into their places. A row that does not fit its place makes the chunk
-   * build again; the chunk draws as it was until then
-   */
-  private checkCut(cache: LayerCache, groupCache: GroupCache, chunk: RowsChunkState): void {
-    const gpu = chunk.batches;
-    if (!gpu || gpu.refused > 0 || chunk.job || chunk.stale) return;
-    const cut = this.cuts.get(gpu);
-    if (!cut || cut.kind !== this.surface.kind) return;
-    // A chunk of the frames the drape paints holds nothing of the rows the drape paints
-    const draped = gpu.part === DRAPED_ROWS_PART;
-    const terrain = this.options.terrain as TerrainContext;
-    const generation = this.surfaceGeneration;
-    const anchor = getAnchorElevationGeneration(terrain);
-    if (cut.generation === generation && cut.anchor === anchor) return;
-    if (this.motion.turnsOf(groupCache, chunk, this.schedule).length === 0) return;
-    const rowsStyles = cache.rowsStyles;
-    const rows = this.rows;
-    if (!rows || !rowsStyles || !cache.slots || gpu.data.palette !== rowsStyles.palette) return;
-    const budget = this.schedule.budget;
-    if (!budget.canStep()) {
-      this.pending = true;
-      return;
-    }
-    if (cut.check && (cut.check.generation !== generation || cut.check.anchor !== anchor)) {
-      this.dropCheck(gpu);
-    }
-    cut.check ??= {
-      generation,
-      anchor,
-      cells: 0,
-      // The step stays when only the elevations changed
-      step: cut.generation === generation ? cut.step : undefined,
-      at: 0,
-      patches: [],
-    };
-    const check = cut.check;
-    const group = groupCache.group;
-    const data = gpu.data;
-    const done = budget.step((deadline) => {
-      const base = this.baseFillStep();
-      if (check.step === undefined) {
-        // The cells of the fills of the chunk, for the coarsening of the step of the new surface
-        const context = this.packContext(cache, null, draped);
-        while (check.at < data.rows) {
-          if (base) check.cells += rowFillCells(group, data.rowBase + check.at, context, base);
-          check.at++;
-          if (check.at % RECUT_SLICE_ROWS === 0 && budget.now() >= deadline) return false;
-        }
-        check.step = base ? surfaceFillStep(terrain, base, check.cells) : null;
-        check.at = 0;
-      }
-      const context = this.packContext(cache, this.surfaceOf(check.step), draped);
-      // The fingerprints of the polygons follow the surface, those of the points the elevations
-      const polygons = cut.generation !== generation;
-      const points = cut.anchor !== anchor;
-      while (check.at < data.rows) {
-        const local = check.at;
-        const row = data.rowBase + local;
-        const type = this.reader.hasGeometry(group, row) ? this.reader.typeOf(group, row) : '';
-        const point = type === 'Point' || type === 'MultiPoint';
-        const polygon = type === 'Polygon' || type === 'MultiPolygon' || type === 'Circle';
-        if (!(point ? points : polygon && polygons)) {
-          check.at++;
-          if (check.at % RECUT_SLICE_ROWS === 0 && budget.now() >= deadline) return false;
-          continue;
-        }
-        const key = rowSurfaceKey(group, row, context);
-        if (key !== cut.keys[local]) {
-          const draft = new RowsDraft(1, row, undefined, rowsStyles.palette);
-          collectRow(group, row, 0, draft, data.origin, context);
-          check.patches.push({ local, key, draft });
-          this.stats.rowsPacked++;
-        }
-        check.at++;
-        if (check.at % RECUT_SLICE_ROWS === 0 && budget.now() >= deadline) return false;
-      }
-      return true;
-    });
-    if (!done) {
-      this.pending = true;
-      return;
-    }
-    cut.check = null;
-    // What the chunk holds changes when a row is packed again (written in place, or built again)
-    if (check.patches.length > 0) chunk.content++;
-    for (let i = 0; i < check.patches.length; i++) {
-      const { local, key, draft } = check.patches[i];
-      if (rows.patchRows(gpu, local, draft.finish(data.origin, data.palette))) {
-        cut.keys[local] = key;
-        continue;
-      }
-      // A row that does not fit its place: the chunk builds again (drawn until then)
-      for (let j = i; j < check.patches.length; j++) check.patches[j].draft.releaseStyles();
-      this.invalidate(chunk, true);
-      this.pending = true;
-      return;
-    }
-    cut.generation = generation;
-    cut.anchor = anchor;
-    cut.step = check.step ?? null;
-  }
-
-  /** Drops the check of the rows of a chunk in progress (its rows packed again let go) */
-  private dropCheck(gpu: RowsChunk): void {
-    const cut = this.cuts.get(gpu);
-    if (!cut?.check) return;
-    for (const patch of cut.check.patches) patch.draft.releaseStyles();
-    cut.check = null;
-  }
-
-  /**
-   * The chunks of a group for the drawing of its layer, cut when the drawing first needs them and
-   * cut again when the classification changed (the chunks of the cut before keep drawing until
-   * the new ones are built in view)
-   */
-  private chunksOf(cache: LayerCache, groupCache: GroupCache): TableChunk[] {
-    if (
-      groupCache.chunks &&
-      groupCache.generation === cache.generation &&
-      groupCache.drawing === cache.drawing
-    ) {
-      return groupCache.chunks;
-    }
-    const held = groupCache.chunks;
-    // A group cut before is cut again within the budget of the frames (it keeps drawing its
-    // chunks until then); a group cut for the first time is cut now
-    const budget = this.budget;
-    if (held && budget && groupCache.drawing === cache.drawing) {
-      if (!budget.canStep()) {
-        this.pending = true;
-        return held;
-      }
-      return budget.step(() => this.cutGroup(cache, groupCache));
-    }
-    return this.cutGroup(cache, groupCache);
-  }
-
-  /**
-   * The kind of the run of a row for a drawing (null for a row without a geometry): in a frame the
-   * drape paints, `draped` for a row the drape paints, the kind the drawing in one draw gives a
-   * point it draws (with that drawing), and at once for every other row; else the kind of
-   * `classifyRow`
-   */
-  private kindOfRow(
-    cache: LayerCache,
-    drawing: Drawing,
-    surfaceKind: TableLayerSurface['kind'],
-    group: RowGroup,
+  /** The kind of the run of a row on a frame the drape does not paint (`classifyRow`) */
+  private classify(
+    { group, layer: cache }: GroupCache,
     row: number,
+    oneDraw: boolean,
+    onSurface: boolean,
   ): TableRunKind | null {
-    const reader = this.reader;
     const deps = cache.deps as TableDrawDeps;
-    const classify = (oneDraw: boolean): TableRunKind | null =>
-      classifyRow(group, row, {
-        rows: this.packedRows,
-        slots: cache.slots as RowStyleSlots,
-        customTypes: deps.customRenderers,
-        companions: deps.companions,
-        document: this.options.store,
-        featureOf: (g, r) => this.featureOfRow(g, r),
-        layer: cache.layer ?? undefined,
-        oneDraw,
-        onSurface: surfaceKind !== 'flat',
-      });
-    if (!isDraped(drawing)) return classify(drawing === 'one-draw');
-    if (!reader.hasGeometry(group, row)) return null;
-    const type = reader.typeOf(group, row);
-    if (DRAPED_TYPES.has(type)) return 'draped';
-    if (drawing === 'draped' && (type === 'Point' || type === 'MultiPoint')) {
-      return classify(true) === 'rows' ? 'rows' : 'immediate';
-    }
-    return 'immediate';
+    return classifyRow(group, row, {
+      rows: this.packedRows,
+      slots: cache.slots as RowStyleSlots,
+      customTypes: deps.customRenderers,
+      companions: deps.companions,
+      document: this.options.store,
+      featureOf: (g, r) => this.featureOfRow(g, r, false),
+      layer: cache.layer ?? undefined,
+      oneDraw,
+      onSurface,
+    });
   }
 
-  /** Cuts the rows of a group into chunks for the drawing of its layer */
-  private cutGroup(cache: LayerCache, groupCache: GroupCache): TableChunk[] {
-    const group = groupCache.group;
-    const drawing = cache.drawing;
-    const surfaceKind = cache.surfaceKind;
-    const ranges = partitionRowGroup(this.packedRows, group, (row) =>
-      this.kindOfRow(cache, drawing, surfaceKind, group, row),
-    );
-    // Which rows are drawn at once may change with the cut of a group drawn (a group of a next
-    // version, and a part of a delta, are new groups: their frames are made for them anyway)
-    if (this.pass.drawing && groupCache.part === null) this.atOnceRevision++;
-    const chunks = ranges.flatMap((range) => makeChunk(range));
-    const drawn = groupCache.chunks;
-    // The chunks of the cut before keep drawing until the new ones are built in view, when they
-    // are of the same drawing; those of the other drawing go now
-    if (drawn && groupCache.drawing === cache.drawing) {
-      if (groupCache.retiring)
-        for (const chunk of groupCache.retiring) this.invalidate(chunk, false);
-      groupCache.retiring = drawn;
-    } else if (drawn) {
-      for (const chunk of drawn) this.invalidate(chunk, false);
-      if (groupCache.retiring)
-        for (const chunk of groupCache.retiring) this.invalidate(chunk, false);
-      groupCache.retiring = null;
-    }
-    groupCache.chunks = chunks;
-    groupCache.drawing = cache.drawing;
-    groupCache.surfaceKind = cache.surfaceKind;
-    groupCache.generation = cache.generation;
-    groupCache.styleGeneration = cache.styleGeneration;
-    return chunks;
-  }
-
-  /** The feature of a row (for the rows drawn at once, and for the classification of some) */
-  private featureOfRow(group: RowGroup, row: number): Feature | undefined {
+  /**
+   * The feature of a row: as it is drawn at once in this frame, from the features kept for it, or
+   * made for the classification of some rows and the batches drawn by kind
+   */
+  private featureOfRow(group: RowGroup, row: number, drawn: boolean): Feature | undefined {
     const id = this.reader.idOf(this.reader.refOf(group, row));
     if (id === undefined) return undefined;
+    if (drawn) return this.options.drawn.over(this.atOnce.featureOf(id, this.frameCount));
     this.stats.featuresMade++;
     return this.options.drawn.over(this.store.getFeature(id));
   }
 
-  /**
-   * Builds the chunks of a group in view within the budget, without drawing them (whatever the
-   * budget for a group of the order drawn for the first time)
-   */
-  private buildChunks(groupCache: GroupCache, first = false): void {
-    const schedule = this.schedule;
-    const budget = schedule.budget;
-    if (first) schedule.budget = createChunkBuildBudget(Number.POSITIVE_INFINITY);
-    try {
-      for (const chunk of groupCache.chunks ?? []) this.advanceChunk(groupCache, chunk);
-    } finally {
-      schedule.budget = budget;
-    }
-  }
-
-  /** Builds a chunk in view, or moved into it by a set (a step of its build, within the budget) */
-  private advanceChunk(groupCache: GroupCache, chunk: TableChunk): void {
-    if (chunk.type === 'immediate') return;
-    const frame = this.motion.buildFrame(groupCache, chunk, this.schedule);
-    const pending =
-      chunk.type === 'rows'
-        ? advanceChunkBuild(chunk, frame, this.rowsHost)
-        : advanceChunkBuild(chunk, frame, this.kindHost);
-    if (pending) this.pending = true;
+  /** Whether a row is hidden: from its byte, or from its copy before its bytes are made */
+  private rowHidden(groupCache: GroupCache, row: number): boolean {
+    const byte =
+      groupCache.stateVersion < 0
+        ? this.state.byteOf(groupCache.layer.layerId, groupCache, row)
+        : groupCache.bytes[row];
+    return (byte & ROW_STATE_HIDDEN) !== 0;
   }
 
   /**
@@ -1512,32 +1114,9 @@ export class TableLayerRenderer {
     groupCache: GroupCache,
     inserts: readonly DeltaInsert[],
   ): void {
-    this.useSide(groupCache, isDraped(cache.drawing));
-    const chunks = this.chunksOf(cache, groupCache);
-    // The chunks of the new cut are built; until they are built in view, the group draws the
-    // chunks of the cut before
-    this.buildChunks(groupCache, !groupCache.shown);
-    // The chunks in view cut for an older surface check their rows against this one
-    for (const chunk of chunks) {
-      if (chunk.type === 'rows') this.checkCut(cache, groupCache, chunk);
-    }
-    // In the view of every copy: a pass that sees none of them leaves the cut before to the other
-    if (this.motion.builtInView(groupCache, chunks, cache.view)) groupCache.shown = true;
-    let drawn = chunks;
-    const retiring = groupCache.retiring;
-    if (retiring) {
-      if (this.motion.builtInView(groupCache, chunks, cache.view)) {
-        const kept = new Set(chunks);
-        for (const chunk of retiring) if (!kept.has(chunk)) this.invalidate(chunk, false);
-        groupCache.retiring = null;
-        this.motion.writes.adopted(groupCache);
-      } else {
-        drawn = retiring;
-        this.pending = true;
-      }
-    }
+    this.chunks.advance(groupCache);
     let next = 0;
-    for (const chunk of drawn) {
+    for (const chunk of this.chunks.drawnChunks(groupCache)) {
       const { from, to } = chunk.range;
       while (next < inserts.length && inserts[next].at <= from) {
         this.drawInsert(cache, inserts[next++]);
@@ -1545,198 +1124,13 @@ export class TableLayerRenderer {
       let at = from;
       while (next < inserts.length && inserts[next].at < to) {
         const insert = inserts[next++];
-        this.drawChunkRange(cache, groupCache, chunk, at, insert.at);
+        this.chunks.drawRange(groupCache, chunk, at, insert.at);
         at = insert.at;
         this.drawInsert(cache, insert);
       }
-      this.drawChunkRange(cache, groupCache, chunk, at, to);
+      this.chunks.drawRange(groupCache, chunk, at, to);
     }
     while (next < inserts.length) this.drawInsert(cache, inserts[next++]);
-  }
-
-  /** Draws the rows `[from, to)` of a chunk of a group */
-  private drawChunkRange(
-    cache: LayerCache,
-    groupCache: GroupCache,
-    chunk: TableChunk,
-    from: number,
-    to: number,
-  ): void {
-    if (to <= from) return;
-    const frame = this.pass.frame as TableLayerFrame;
-    if (chunk.type === 'immediate') {
-      this.drawAtOnce(cache, groupCache, from, to);
-      this.recordRange(cache, groupCache, 'immediate', from, to);
-      return;
-    }
-    if (this.motion.turnsOf(groupCache, chunk, this.schedule).length === 0) return;
-    // A chunk of the frames the drape paints that cannot be drawn (not built yet, or refused for
-    // the share of the parts that give way) draws its points from the chunks of the other frames,
-    // or waits for them
-    const draped = chunk.type === 'rows' && isDraped(groupCache.drawing);
-    if (!chunk.batches) {
-      this.pending = true;
-      if (draped) this.drawFromOtherSide(cache, groupCache, from, to, false);
-      return;
-    }
-    // A group drawn for the first time, and a chunk built in this frame, are written now (in the
-    // pass before the main one otherwise), so that what the frame before drew is drawn in it
-    if (!groupCache.texture) this.state.uploadState(this.options.gl, cache.layerId, groupCache);
-    if (chunk.type === 'rows' && !chunk.batches.uploaded) this.rows?.flushUploads();
-    if (chunk.type === 'rows' && chunk.batches.refused > 0) {
-      this.refusedChunk(chunk);
-      this.drawFromOtherSide(cache, groupCache, from, to, true);
-      return;
-    }
-    const texture = groupCache.texture;
-    if (!texture || (chunk.type === 'rows' && !chunk.batches.uploaded)) {
-      this.pending = true;
-      if (draped) this.drawFromOtherSide(cache, groupCache, from, to, false);
-      return;
-    }
-    const { factors } = this.pass;
-    if (chunk.type === 'rows') {
-      const { schedule } = this;
-      this.turns.drawRows(
-        cache,
-        groupCache,
-        chunk,
-        from,
-        to,
-        frame,
-        schedule,
-        texture,
-        factors,
-        draped,
-      );
-      return;
-    }
-    const renderers = this.renderers as RetainedRendererSet;
-    drawKindBatch(chunk.batches, renderers, frame.zoom, frame.projectionData, factors);
-    this.recordRange(cache, groupCache, chunk.range.kind, from, to);
-  }
-
-  /**
-   * Draws the points of the rows `[from, to)` of a chunk of the frames the drape paints from the
-   * chunks of the other frames of their group, which hold them as well (only their points, tested
-   * against the terrain: the drape paints the rest). With `build`, the chunks of the other frames
-   * are cut and built for it when they are not (as the other frames would); else only those built
-   * for the surface of the frame are drawn. The rows not drawn wait for a later frame
-   */
-  private drawFromOtherSide(
-    cache: LayerCache,
-    groupCache: GroupCache,
-    from: number,
-    to: number,
-    build: boolean,
-  ): void {
-    if (cache.drawing !== 'draped') return;
-    const chunks = build
-      ? this.builtOtherSide(cache, groupCache)
-      : this.otherSideReady(cache, groupCache);
-    if (!chunks) {
-      this.pending = true;
-      return;
-    }
-    const frame = this.pass.frame as TableLayerFrame;
-    const texture = groupCache.texture;
-    const { schedule } = this;
-    for (const chunk of chunks) {
-      if (chunk.type !== 'rows') continue;
-      const a = Math.max(from, chunk.range.from);
-      const b = Math.min(to, chunk.range.to);
-      if (b <= a || this.motion.turnsOf(groupCache, chunk, schedule).length === 0) continue;
-      const gpu = chunk.batches;
-      if (gpu && !gpu.uploaded) this.rows?.flushUploads();
-      if (!gpu?.uploaded || !texture) {
-        this.pending = true;
-        continue;
-      }
-      this.turns.drawOtherSide(
-        cache,
-        groupCache,
-        chunk,
-        a,
-        b,
-        frame,
-        schedule,
-        texture,
-        this.pass.factors,
-      );
-    }
-  }
-
-  /**
-   * The chunks of the other frames of a group when they are cut for the surface of the frame (null
-   * otherwise)
-   */
-  private otherSideReady(cache: LayerCache, groupCache: GroupCache): TableChunk[] | null {
-    const other = groupCache.other;
-    if (
-      !other?.chunks ||
-      other.drawing !== 'one-draw' ||
-      other.generation !== cache.generation ||
-      other.surfaceKind !== cache.surfaceKind
-    ) {
-      return null;
-    }
-    return other.chunks;
-  }
-
-  /**
-   * The chunks of the other frames of a group, cut and built for the surface of the frame as the
-   * other frames would cut and build them (within the budget, but whatever it when the group was
-   * never drawn on them): the chunks of the cut before while those of the new cut are not built
-   */
-  private builtOtherSide(cache: LayerCache, groupCache: GroupCache): TableChunk[] | null {
-    groupCache.other ??= {
-      chunks: null,
-      drawing: null,
-      surfaceKind: 'flat',
-      generation: -1,
-      retiring: null,
-      styleGeneration: groupCache.styleGeneration,
-      shown: false,
-    };
-    const drawing = cache.drawing;
-    return this.onOtherSide(groupCache, () => {
-      cache.drawing = 'one-draw';
-      try {
-        const chunks = this.chunksOf(cache, groupCache);
-        this.buildChunks(groupCache, !groupCache.shown);
-        for (const chunk of chunks) {
-          if (chunk.type === 'rows') this.checkCut(cache, groupCache, chunk);
-        }
-        // In the view of the pass, unlike `drawGroup`: only a pass that sees a chunk refused comes
-        // here, and builds what it sees; one seen on the other copy alone may have none to build it
-        if (this.motion.builtInView(groupCache, chunks, this.schedule)) {
-          groupCache.shown = true;
-          return chunks;
-        }
-        this.pending = true;
-        return groupCache.retiring ?? chunks;
-      } finally {
-        cache.drawing = drawing;
-      }
-    });
-  }
-
-  /**
-   * A chunk of the frames the drape paints was refused for the share of the parts that give way:
-   * the chunks of those frames not used in this one are let go, and the chunk is built again once
-   * what it holds fits (its points are drawn from the chunks of the other frames until then)
-   */
-  private refusedChunk(chunk: RowsChunkState): void {
-    const gpu = chunk.batches as RowsChunk;
-    if (!gpu.disposed) {
-      this.dropCheck(gpu);
-      this.rows?.disposeChunk(gpu);
-      this.releaseDrapedSides(false);
-    }
-    if (this.options.ledger.fits(gpu.refused)) {
-      this.invalidate(chunk, false);
-      this.pending = true;
-    }
   }
 
   /**
@@ -1745,198 +1139,80 @@ export class TableLayerRenderer {
    * them again when they are drawn
    */
   private releaseDrapedSides(all: boolean): void {
-    const drop = (side: GroupSide): void => {
-      for (const chunk of side.chunks ?? []) this.invalidate(chunk, false);
-      for (const chunk of side.retiring ?? []) this.invalidate(chunk, false);
-      side.chunks = null;
-      side.retiring = null;
-      side.drawing = null;
-      side.generation = -1;
-      side.shown = false;
-    };
     for (const cache of this.layers.values()) {
       const drawn = cache.drawnFrame === this.frameCount;
       for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
-        if (groupCache.other && isDraped(groupCache.other.drawing)) {
-          drop(groupCache.other);
-          groupCache.other = null;
-        }
-        if (all && !drawn && isDraped(groupCache.drawing)) drop(groupCache);
+        this.chunks.releaseDraped(groupCache, all && !drawn);
       }
     }
     this.atOnceRevision++;
-  }
-
-  /**
-   * Makes a group draw the side of a drawing: the chunks of the frames the drape paints, or those
-   * of the others; the side drawn until now is kept apart, cut as it is
-   */
-  private useSide(groupCache: GroupCache, draped: boolean): void {
-    if (groupCache.drawing === null || isDraped(groupCache.drawing) === draped) return;
-    const kept: GroupSide = {
-      chunks: groupCache.chunks,
-      drawing: groupCache.drawing,
-      surfaceKind: groupCache.surfaceKind,
-      generation: groupCache.generation,
-      // The chunks of a cut before are not kept apart
-      retiring: null,
-      styleGeneration: groupCache.styleGeneration,
-      shown: groupCache.shown,
-    };
-    for (const chunk of groupCache.retiring ?? []) this.invalidate(chunk, false);
-    const other = groupCache.other;
-    groupCache.other = kept;
-    groupCache.chunks = other?.chunks ?? null;
-    groupCache.drawing = other?.drawing ?? null;
-    groupCache.surfaceKind = other?.surfaceKind ?? 'flat';
-    groupCache.generation = other?.generation ?? -1;
-    groupCache.retiring = null;
-    groupCache.styleGeneration = other?.styleGeneration ?? groupCache.styleGeneration;
-    groupCache.shown = other?.shown ?? false;
-    this.atOnceRevision++;
-  }
-
-  /** Runs `fn` with the other side of a group drawn, and draws its side again afterwards */
-  private onOtherSide<T>(groupCache: GroupCache, fn: () => T): T {
-    const other = groupCache.other as GroupSide;
-    const kept: GroupSide = {
-      chunks: groupCache.chunks,
-      drawing: groupCache.drawing,
-      surfaceKind: groupCache.surfaceKind,
-      generation: groupCache.generation,
-      retiring: groupCache.retiring,
-      styleGeneration: groupCache.styleGeneration,
-      shown: groupCache.shown,
-    };
-    Object.assign(groupCache, other);
-    try {
-      return fn();
-    } finally {
-      Object.assign(other, {
-        chunks: groupCache.chunks,
-        drawing: groupCache.drawing,
-        surfaceKind: groupCache.surfaceKind,
-        generation: groupCache.generation,
-        retiring: groupCache.retiring,
-        styleGeneration: groupCache.styleGeneration,
-        shown: groupCache.shown,
-      });
-      Object.assign(groupCache, kept);
-    }
   }
 
   /** Draws rows read outside the row groups at their place */
   private drawInsert(cache: LayerCache, insert: DeltaInsert): void {
+    const { chunks } = this;
     const partCache = cache.extras.get(insert.rows);
     if (!partCache) {
       // Not packed yet (it is before the next frame): drawn at once
       this.pending = true;
-      const part = newGroupCache(insert.rows, cache.styleGeneration);
-      this.drawAtOnce(cache, part, insert.from, insert.to, true, isDraped(cache.drawing));
+      const part = newGroupCache(insert.rows, cache);
+      chunks.drawOnes(part, insert.from, insert.to, isDraped(cache.drawing));
       return;
     }
-    const pass = this.pass;
-    const groupIndex = pass.groupIndex;
-    const groupCache = pass.groupCache;
-    pass.groupIndex = -1;
-    pass.groupCache = partCache;
-    try {
-      for (const chunk of partCache.chunks ?? []) {
-        const a = Math.max(insert.from, chunk.range.from);
-        const b = Math.min(insert.to, chunk.range.to);
-        if (b <= a) continue;
-        if (chunk.type !== 'immediate' && !chunk.batches) {
-          this.drawAtOnce(cache, partCache, a, b, true, isDraped(cache.drawing));
-          this.recordRange(cache, partCache, 'immediate', a, b);
-          continue;
-        }
-        this.drawChunkRange(cache, partCache, chunk, a, b);
+    for (const chunk of partCache.chunks ?? []) {
+      const a = Math.max(insert.from, chunk.range.from);
+      const b = Math.min(insert.to, chunk.range.to);
+      if (b <= a) continue;
+      if (chunk.type !== 'immediate' && !chunk.batches) {
+        chunks.drawOnes(partCache, a, b, isDraped(cache.drawing));
+        this.recordRange(partCache, 'immediate', a, b);
+        continue;
       }
-    } finally {
-      pass.groupIndex = groupIndex;
-      pass.groupCache = groupCache;
+      chunks.drawRange(partCache, chunk, a, b);
     }
   }
 
-  /**
-   * Draws rows of a group at once, from their features, the ones in view (those whose box meets a
-   * range of the frame)
-   *
-   * @param byCopy Whether the state of the rows is read from their copies (a part not packed)
-   * @param skipDraped Whether the rows the drape paints are passed over (rows not cut for a frame
-   *   the drape paints, or the rows that join the points of a chunk of it); the rows of a chunk
-   *   drawn at once of such a frame are none of them
-   */
-  private drawAtOnce(
-    cache: LayerCache,
-    groupCache: GroupCache,
-    from: number,
-    to: number,
-    byCopy = false,
-    skipDraped = false,
-  ): void {
+  /** Draws a row at once from its feature, in the run of rows drawn at once it begins or goes on */
+  private drawAtOnce(cache: LayerCache, feature: Feature): void {
     const deps = cache.deps as TableDrawDeps;
-    const frame = this.pass.frame as TableLayerFrame;
+    const { projectionData, zoom } = this.frame as TableLayerFrame;
     const layer = cache.layer ?? undefined;
-    const { ranges } = frame;
     const { batchManager, customRenderers, customRendererContext } = deps;
-    let begun = false;
-    for (let row = from; row < to; row++) {
-      if (skipDraped && DRAPED_TYPES.has(this.reader.typeOf(groupCache.group, row))) continue;
-      const fresh = byCopy || groupCache.stateVersion < 0;
-      const hidden = fresh
-        ? (this.state.byteOf(cache.layerId, groupCache, row) & ROW_STATE_HIDDEN) !== 0
-        : (groupCache.bytes[row] & ROW_STATE_HIDDEN) !== 0;
-      if (hidden) continue;
-      if (!this.reader.hasGeometry(groupCache.group, row)) continue;
-      // Compared before anything of the row is made
-      const drawnRows = this.motion.drawn;
-      if (ranges && !rowInRanges(drawnRows, groupCache.group, row, ranges, this.rowBox)) continue;
-      const id = this.reader.idOf(this.reader.refOf(groupCache.group, row));
-      if (id === undefined) continue;
-      const feature = this.options.drawn.over(this.atOnce.featureOf(id, this.frameCount));
-      if (!feature) continue;
-      if (!begun) {
-        batchManager.beginFrame(frame.projectionData, frame.zoom, layer);
-        begun = true;
-      }
-      drawFeatureCompanionsInFrame(
-        deps.companions,
-        feature,
-        batchManager,
-        frame.projectionData,
-        frame.zoom,
-        layer,
-        customRendererContext,
-        deps.restoreBlendState,
-      );
-      const renderer = customRendererOf(customRenderers, feature);
-      if (renderer) {
-        batchManager.endFrame();
-        renderer.draw(feature, frame.projectionData, frame.zoom, customRendererContext);
-        deps.restoreBlendState?.();
-        batchManager.beginFrame(frame.projectionData, frame.zoom, layer);
-      } else {
-        batchManager.processFeature(feature, false);
-      }
+    if (!this.begun) {
+      batchManager.beginFrame(projectionData, zoom, layer);
+      this.batchManager = batchManager;
+      this.begun = true;
     }
-    if (begun) batchManager.endFrame();
+    drawFeatureCompanionsInFrame(
+      deps.companions,
+      feature,
+      batchManager,
+      projectionData,
+      zoom,
+      layer,
+      customRendererContext,
+      deps.restoreBlendState,
+    );
+    const renderer = customRendererOf(customRenderers, feature);
+    if (!renderer) {
+      batchManager.processFeature(feature, false);
+      return;
+    }
+    batchManager.endFrame();
+    renderer.draw(feature, projectionData, zoom, customRendererContext);
+    deps.restoreBlendState?.();
+    batchManager.beginFrame(projectionData, zoom, layer);
   }
 
   /** Records a range drawn */
-  private recordRange(
-    cache: LayerCache,
-    groupCache: GroupCache,
-    kind: TableRunKind,
-    from: number,
-    to: number,
-  ): void {
+  private recordRange(groupCache: GroupCache, kind: TableRunKind, from: number, to: number): void {
     if (!this.record) return;
-    const delta = cache.extras.get(groupCache.group) === groupCache;
+    const { group, layer: cache } = groupCache;
+    const delta = cache.extras.get(group) === groupCache;
     this.record.push({
       layerId: cache.layerId,
-      group: groupCache.group.handle,
-      groupIndex: delta ? -1 : this.pass.groupIndex,
+      group: group.handle,
+      groupIndex: delta ? -1 : this.groupIndex,
       kind,
       from,
       to,
@@ -1947,155 +1223,25 @@ export class TableLayerRenderer {
   // === The builds ===
 
   /**
-   * A build of a chunk drawn in one draw: the rows packed a slice at a time (for a frame the drape
-   * paints, without the rows the drape paints, under the part that gives way). The rows of `state`
-   * written in place while it runs are written again into the batches built, in the step that
-   * finishes it; when one does not fit there, nothing is built and the chunk is built again
+   * Takes a chunk built before it is drawn: the rows of it written in place while it was built are
+   * written again into it
+   *
+   * @returns false when one does not fit there (the chunk is built again)
    */
-  private rowsJob(
-    cache: LayerCache,
-    groupCache: GroupCache,
-    range: OrderedChunkRange,
-    origin: [number, number],
-    state: RowsChunkState | null = null,
-  ): RetainedChunkJob<RowsChunk> {
-    const rows = this.rows as RowsRenderer;
-    const group = groupCache.group;
-    const draped = isDraped(groupCache.drawing);
-    // On the terrain or the globe the rows are packed for the surface of the frame the build
-    // starts in: its fills with the step of the surface coarsened for the cells of the chunk
-    const kind = this.surface.kind;
-    const terrain = this.options.terrain;
-    const onSurface = kind !== 'flat' && terrain !== undefined;
-    const generation = this.surfaceGeneration;
-    const anchor = terrain ? getAnchorElevationGeneration(terrain) : -1;
-    const base = onSurface ? this.baseFillStep() : null;
-    let cells = 0;
-    let counted = !base;
-    let context = this.packContext(cache, onSurface ? this.surfaceOf(null) : null, draped);
-    const palette = context.rowsStyles.palette;
-    const roundedOrigin: [number, number] = [Math.fround(origin[0]), Math.fround(origin[1])];
-    const draft = new RowsDraft(range.to - range.from, range.from, range.vertices, palette);
-    let at = range.from;
-    let result: RowsChunk | null = null;
-    let disposed = false;
-    return {
-      step: (deadline, now) => {
-        while (!counted) {
-          const end = Math.min(range.to, at + SLICE_ROWS);
-          for (; at < end; at++)
-            cells += rowFillCells(group, at, context, base as TessellationStep);
-          if (at >= range.to) {
-            counted = true;
-            at = range.from;
-            context = this.packContext(
-              cache,
-              this.surfaceOf(
-                surfaceFillStep(terrain as TerrainContext, base as TessellationStep, cells),
-              ),
-              draped,
-            );
-          } else if (now() >= deadline) {
-            return false;
-          }
-        }
-        do {
-          const end = Math.min(range.to, at + SLICE_ROWS);
-          // Counted as they are packed, in the frame they are packed in
-          this.stats.rowsPacked += end - at;
-          for (; at < end; at++)
-            collectRow(group, at, at - range.from, draft, roundedOrigin, context);
-        } while (at < range.to && now() < deadline);
-        if (at < range.to) return false;
-        this.stats.chunksBuilt++;
-        if (onSurface) draft.spreadRuns();
-        result = rows.createChunk(
-          draft.finish(roundedOrigin, palette),
-          draped ? DRAPED_ROWS_PART : undefined,
-        );
-        if (onSurface) {
-          this.cuts.set(result, {
-            kind,
-            generation,
-            anchor,
-            step: context.surface?.fill ?? null,
-            keys: draft.keys,
-            runMeters: draft.runMeters,
-            runMercator: draft.runMercator,
-            check: null,
-          });
-        }
-        const cut = this.cuts.get(result);
-        if (state?.written && !writeAgain(rows, result, cut, state, group, context, this.stats)) {
-          rows.disposeChunk(result);
-          result = null;
-          state.stale = true;
-        }
-        if (state) state.written = null;
-        return true;
-      },
-      take: () => result,
-      dispose: () => {
-        if (disposed) return;
-        disposed = true;
-        if (result) rows.disposeChunk(result);
-        else draft.releaseStyles();
-      },
-    };
-  }
-
-  /** A build of a chunk drawn by kind: the batch of the features of its rows drawn */
-  private kindJob(
-    cache: LayerCache,
-    groupCache: GroupCache,
-    range: OrderedChunkRange,
-    origin: [number, number],
-  ): RetainedChunkJob<KindBatch> {
-    let result: KindBatch | null = null;
-    return {
-      step: () => {
-        const features: Feature[] = [];
-        for (let row = range.from; row < range.to; row++) {
-          if ((groupCache.bytes[row] & ROW_STATE_HIDDEN) !== 0) continue;
-          if (!this.reader.hasGeometry(groupCache.group, row)) continue;
-          const feature = this.featureOfRow(groupCache.group, row);
-          if (feature) features.push(feature);
-        }
-        this.stats.chunksBuilt++;
-        result = buildKindBatch(
-          range.kind,
-          features,
-          cache.layer ?? undefined,
-          [Math.fround(origin[0]), Math.fround(origin[1])],
-          this.renderers as RetainedRendererSet,
-        );
-        return true;
-      },
-      take: () => result,
-      dispose: () => {
-        if (result && this.renderers) disposeKindBatch(result, this.renderers);
-      },
-    };
+  private takeBuilt({ group, layer: cache }: GroupCache, chunk: RowsChunkState, gpu: RowsChunk) {
+    if (!chunk.written || !this.rows) return true;
+    const cut = this.cuts.get(gpu);
+    const context = this.packContext(cache, cut ? this.surfaceOf(cut.step) : null, chunk.draped);
+    return writeAgain(this.rows, gpu, cut, chunk, group, context, this.stats);
   }
 
   /** Makes a chunk build again (with `keepDrawing`, drawn until the new one is built) */
   private invalidate(chunk: TableChunk, keepDrawing: boolean): void {
-    if (chunk.type === 'immediate') return;
-    if (chunk.type === 'rows') {
-      invalidateChunk<RowsChunkState, RowsChunk>(chunk, this.rowsHost, keepDrawing);
-      chunk.written = null;
-      return;
-    }
-    invalidateChunk<KindChunkState, KindBatch>(chunk, this.kindHost, keepDrawing);
+    this.chunks.invalidateChunk(chunk, keepDrawing);
   }
 
   private disposeGroup(groupCache: GroupCache): void {
-    for (const chunk of groupCache.chunks ?? []) this.invalidate(chunk, false);
-    for (const chunk of groupCache.retiring ?? []) this.invalidate(chunk, false);
-    for (const chunk of groupCache.other?.chunks ?? []) this.invalidate(chunk, false);
-    groupCache.other = null;
-    groupCache.chunks = null;
-    groupCache.retiring = null;
+    this.chunks.release(groupCache);
     if (groupCache.texture) {
       releaseRowStateTexture(this.options.gl, this.options.ledger, groupCache.texture);
       groupCache.texture = null;
@@ -2141,20 +1287,16 @@ export class TableLayerRenderer {
       alive.add(group);
       const held = cache.extras.get(group);
       // The side of the drawing of the layer (the other side is kept, cut as it was)
-      if (held) this.useSide(held, isDraped(cache.drawing));
-      if (
-        held?.chunks &&
-        held.generation === cache.generation &&
-        held.drawing === cache.drawing &&
-        held.styleGeneration === cache.styleGeneration
-      ) {
+      if (held) this.chunks.useSide(held, isDraped(cache.drawing));
+      if (held?.chunks && held.generation === cache.generation && held.drawing === cache.drawing) {
         continue;
       }
       if (!packable) continue;
       if (held) this.disposeGroup(held);
-      const partCache = newGroupCache(group, cache.styleGeneration, part);
+      const partCache = newGroupCache(group, cache, part);
       cache.extras.set(group, partCache);
-      this.packPart(cache, partCache);
+      // A part is small: every chunk of it is packed at once
+      this.chunks.buildWhole(partCache);
     }
     for (const [group, partCache] of cache.extras) {
       if (alive.has(group)) continue;
@@ -2162,33 +1304,6 @@ export class TableLayerRenderer {
       cache.extras.delete(group);
     }
     if (packable) this.deltaStale.delete(layerId);
-  }
-
-  /** Packs every chunk of a part of the delta at once */
-  private packPart(cache: LayerCache, partCache: GroupCache): void {
-    const chunks = this.cutGroup(cache, partCache);
-    const pass = this.pass;
-    const before = { cache: pass.cache, groupCache: pass.groupCache };
-    pass.cache = cache;
-    pass.groupCache = partCache;
-    try {
-      for (const chunk of chunks) {
-        if (chunk.type === 'immediate' || !chunk.bounds) continue;
-        const origin = chunkOriginOf(chunk.bounds);
-        const job =
-          chunk.type === 'rows'
-            ? this.rowsJob(cache, partCache, chunk.range, origin)
-            : this.kindJob(cache, partCache, chunk.range, origin);
-        job.step(Number.POSITIVE_INFINITY, chunkClock);
-        const built = job.take();
-        if (!built) continue;
-        (chunk as RetainedChunkState<RowsChunk | KindBatch>).batches = built;
-        chunk.origin = origin;
-      }
-    } finally {
-      pass.cache = before.cache;
-      pass.groupCache = before.groupCache;
-    }
   }
 
   // === The writes in place ===
@@ -2221,7 +1336,7 @@ export class TableLayerRenderer {
           // the other side holds (its byte waits for the side drawn only)
           const into = this.stats.rowsPacked > packed;
           // The chunks of the other side are written too, to be drawn as written when it is
-          if (groupCache.other) fits = this.onOtherSide(groupCache, apply) && fits;
+          if (groupCache.other) fits = this.chunks.onOtherSide(groupCache, apply) && fits;
           // The set of a row is written with its shape, before the same upload (6.6)
           this.motion.writes.written(groupCache, row, write.what, fits, into);
           if (fits) continue;
@@ -2267,7 +1382,7 @@ export class TableLayerRenderer {
       cache.slots !== null &&
       (drawn || extensionReads(cache, write));
     const now = classified
-      ? this.kindOfRow(cache, drawing, groupCache.surfaceKind, group, row)
+      ? this.chunks.kindOf(groupCache, row, drawing, groupCache.surfaceKind)
       : null;
     if (!chunk) {
       // In a run of rows the drape paints, a row that is no longer one of them
@@ -2319,7 +1434,7 @@ export class TableLayerRenderer {
     // A row of a chunk cut for the surface is packed with what the chunk was cut with; a check
     // in progress starts again from the rows as written
     const cut = this.cuts.get(gpu);
-    if (cut) this.dropCheck(gpu);
+    if (cut) this.chunks.cuts.drop(gpu);
     const context = this.packContext(
       cache,
       cut ? this.surfaceOf(cut.step) : null,
@@ -2401,56 +1516,22 @@ export interface DrawnRowGroup extends WaitingOf {
   drawnAtOnce(row: number): boolean;
 }
 
-/** A chunk for a range of rows (none for a range of a chunk without a box) */
-function makeChunk(range: OrderedChunkRange): TableChunk[] {
-  if (range.kind === 'immediate') return [{ type: 'immediate', range }];
-  // A run of rows the drape paints is drawn by no chunk
-  if (range.kind === 'draped') return [];
-  if (!range.bounds) return [];
-  const state = { range, ...newRetainedChunkState(range.bounds) };
-  return [
-    range.kind === 'rows'
-      ? ({ type: 'rows', ...state, written: null } as RowsChunkState)
-      : ({ type: 'retained', ...state } as KindChunkState),
-  ];
-}
-
 function newGroupCache(
   group: RowGroup,
-  styleGeneration: number,
+  layer: LayerCache,
   part: DeltaPart | null = null,
 ): GroupCache {
   return {
+    ...newRowSetSide(),
     group,
-    chunks: null,
-    drawing: null,
-    surfaceKind: 'flat',
-    generation: -1,
-    retiring: null,
-    styleGeneration,
+    layer,
+    other: null,
     bytes: new Uint16Array(group.data.length),
     stateVersion: -1,
     clientGeneration: -1,
     dirty: true,
     texture: null,
-    shown: false,
     part,
     marks: 0,
-    other: null,
   };
-}
-
-/** The origin of a chunk built at once: the center of its extent */
-function chunkOriginOf(bounds: BBox): [number, number] {
-  return [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
-}
-
-/**
- * The rows as a chunk of the points of the frames the drape paints is packed from them: the rows
- * the drape paints have no geometry there (they join the chunk and draw nothing in it)
- */
-function withoutDrapedRows(reader: DrawnRows): DrawnRows {
-  const hasGeometry = (group: RowGroup, row: number): boolean =>
-    reader.hasGeometry(group, row) && !DRAPED_TYPES.has(reader.typeOf(group, row));
-  return readerWith(reader, { hasGeometry });
 }
