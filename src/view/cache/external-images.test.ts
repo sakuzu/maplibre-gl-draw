@@ -143,4 +143,23 @@ describe('the images the document does not hold', () => {
     const { infos } = await drawSettled(cache, files, ['a', 'b', ...idsOf(5)]);
     expect(infos.map((info) => info !== null)).toEqual([false, ...Array(6).fill(true)]);
   });
+
+  it.each([
+    ['last', (old: string[], fresh: string[]) => [...fresh, ...old]],
+    ['first', (old: string[], fresh: string[]) => [...old, ...fresh]],
+  ])(
+    'make room for the others when they are drawn %s, their content let go of',
+    async (_, order) => {
+      const { files } = filesWithAll({ files: 8, bytes: 1e9 });
+      const cache = makeCache(files);
+      const old = idsOf(20);
+      await drawSettled(cache, files, old);
+      // Their contents make way for those of others, which leave the screen
+      await drawSettled(cache, files, [...old, ...idsOf(28).slice(20)], 1 / 2);
+      // As many more as fit when all of them are drawn smaller only
+      const fresh = Array.from({ length: 60 }, (_unused, i) => `n${i}`);
+      const { infos } = await drawSettled(cache, files, order(old, fresh));
+      expect(infos).not.toContain(null);
+    },
+  );
 });

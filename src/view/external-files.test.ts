@@ -42,7 +42,7 @@ function drawFrame(
 ): ExternalFile[] {
   files.beginFrame();
   const drawn = ids.map((id) => files.use(id));
-  for (const file of drawn) file.isNeeded = isNeeded(file.id);
+  for (const file of drawn) file.need = isNeeded(file.id) ? 'larger' : null;
   files.endFrame();
   return drawn;
 }
@@ -135,6 +135,31 @@ describe('asking for the files', () => {
     await give('a', png());
     expect(file.blob).toBeNull();
     expect(requestFrame).not.toHaveBeenCalled();
+  });
+});
+
+describe('a source taken out', () => {
+  it('is not asked any more, also by an asking under way', async () => {
+    const files = new ExternalFiles(() => {});
+    const { source, give } = manualSource();
+    const removed = vi.fn(async () => png());
+    files.addSource(source);
+    const remove = files.addSource({ getFile: removed });
+    drawFrame(files, ['a']);
+    await settle();
+    remove();
+    await give('a', undefined);
+    expect(removed).not.toHaveBeenCalled();
+  });
+
+  it('leaves no failure to be told when it was the last one', async () => {
+    const files = new ExternalFiles(() => {});
+    const remove = files.addSource({ getFile: async () => undefined });
+    const [file] = drawFrame(files, ['a']);
+    await settle();
+    expect(files.takeFailure(file, 'one')).not.toBeNull();
+    remove();
+    expect(files.takeFailure(file, 'two')).toBeNull();
   });
 });
 
@@ -288,5 +313,27 @@ describe('the limits of the files', () => {
     const [file] = drawFrame(files, ['a']);
     await settle();
     expect(file.error?.code).toBe('notFound');
+  });
+
+  it('gives the turn and the room to a texture to be made smaller', async () => {
+    const files = new ExternalFiles(() => {}, { files: 2, bytes: 1e9 });
+    const { source, asked, give } = manualSource();
+    files.addSource(source);
+    drawFrame(files, ['a', 'b']);
+    await settle();
+    await give('a', png());
+    await give('b', png());
+    // Both held are needed still, and give way to c, not to d
+    const drawWith = (need: 'larger' | 'smaller') => {
+      files.beginFrame();
+      const drawn = ['a', 'b', 'd', 'c'].map((id) => files.use(id));
+      for (const file of drawn) file.need = file.id === 'c' ? need : 'larger';
+      files.endFrame();
+      return drawn;
+    };
+    expect(heldOf(drawWith('larger'))).toEqual(['a', 'b']);
+    expect(heldOf(drawWith('smaller'))).toEqual(['b']);
+    await settle();
+    expect(asked).toEqual(['a', 'b', 'c']);
   });
 });

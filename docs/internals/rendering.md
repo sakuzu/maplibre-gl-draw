@@ -967,7 +967,9 @@ into textures as the others are, and differs in who holds its content:
   its own size when it is known). For a file to fit, the contents of the
   images not drawn in the last frame are let go of first, then those of the
   images that need nothing more, whose textures stay. When neither is
-  enough, the file waits. One that arrives and does not fit is dropped, and
+  enough, the file waits. A texture to be made smaller goes before the
+  others, and takes the room of those that wait for a larger one: they may
+  wait for the GPU memory it gives back. One that arrives and does not fit is dropped, and
   asked for again when there is room for its size
 - Until its file arrives, an image has its room in the choice of the levels,
   by its `imageWidth` and `imageHeight`. Otherwise the images already made

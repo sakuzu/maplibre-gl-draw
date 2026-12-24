@@ -24,7 +24,7 @@ import {
   readImageBlob,
 } from '../../shared/utils/embedded-image.js';
 import { readOrientation } from '../../shared/utils/image-orientation.js';
-import type { ExternalFile, ExternalFiles } from '../external-files.js';
+import type { ExternalFile, ExternalFiles, FileNeed } from '../external-files.js';
 import { GpuLedger, giveStorage, mipmappedTextureBytes } from '../gpu-ledger.js';
 import {
   bytesAtLevel,
@@ -262,7 +262,7 @@ export class TextureCache {
     this.makeLevels();
     if (!this.files) return;
     for (const entry of this.entries.values()) {
-      if (typeof entry.src !== 'string') entry.src.isNeeded = this.needsContent(entry);
+      if (typeof entry.src !== 'string') entry.src.need = this.needOf(entry);
     }
     this.files.endFrame();
   }
@@ -386,13 +386,14 @@ export class TextureCache {
     return entry;
   }
 
-  /** Whether the content of an image drawn in this frame is still to be read or decoded */
-  private needsContent(entry: ImageEntry): boolean {
-    if (entry.frame !== this.frame || entry.error) return false;
-    if (!entry.content) return true;
+  /** What the content of an image drawn in this frame is still to be read or decoded for */
+  private needOf(entry: ImageEntry): FileNeed {
+    if (entry.frame !== this.frame || entry.error) return null;
+    if (!entry.content) return 'larger';
     const { target, texture, decoded } = entry;
-    if (typeof target !== 'number' || isGivenUp(entry)) return false;
-    return texture?.level !== target && decoded?.level !== target;
+    if (typeof target !== 'number' || isGivenUp(entry)) return null;
+    if (texture?.level === target || decoded?.level === target) return null;
+    return texture && texture.level < target ? 'smaller' : 'larger';
   }
 
   /** Whether an image has what a texture is made of, or its file is still to arrive */

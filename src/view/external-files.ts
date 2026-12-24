@@ -8,7 +8,7 @@
  * There is one per instance, beside the renderers: the contents outlive the GPU resources, which
  * are made again when the style of the map changes or the context is lost.
  *
- * A file is asked for only when a texture is to be made of it (`isNeeded`, which the
+ * A file is asked for only when a texture is to be made of it (`need`, which the
  * `TextureCache` tells at the end of a frame). The contents held are within limits of their number
  * and of their bytes, which count the files being asked for as well: past them, those that are
  * not needed are let go of, and asked for again when a texture is to be made of them.
@@ -36,6 +36,14 @@ export interface FileSource {
 }
 
 /**
+ * What the content of a file is needed for: a texture larger than the one there is (or the first
+ * one), a smaller one, which gives GPU memory back that the others may wait for, or nothing
+ *
+ * @internal
+ */
+export type FileNeed = 'larger' | 'smaller' | null;
+
+/**
  * A file the document names and does not hold: one object per ID, for the life of the instance
  *
  * @internal
@@ -46,8 +54,8 @@ export interface ExternalFile {
   readonly blob: Blob | null;
   /** Why no provider gave it, until it is to be asked for again */
   readonly error: DrawError | null;
-  /** Whether a texture is to be made of it: set by the `TextureCache` at the end of a frame */
-  isNeeded: boolean;
+  /** The texture to be made of it: set by the `TextureCache` at the end of a frame */
+  need: FileNeed;
 }
 
 interface FileRecord extends ExternalFile {
@@ -133,7 +141,7 @@ export class ExternalFiles {
         id,
         blob: null,
         error: null,
-        isNeeded: false,
+        need: null,
         asking: false,
         askAgain: false,
         bytes: null,
@@ -150,15 +158,24 @@ export class ExternalFiles {
     return record;
   }
 
-  /** Ends a frame: asks for the files drawn in it that are needed, as far as the limits allow */
+  /**
+   * Ends a frame: asks for the files drawn in it that are needed, as far as the limits allow. Those
+   * of the textures to be made smaller come first: the others may wait for the memory they give back
+   */
   endFrame(): void {
     if (this.sources.length === 0 || this.disposed) return;
+    if (this.askFor('smaller')) this.askFor('larger');
+  }
+
+  /** Asks for the files needed for something. Returns whether there was room for all of them */
+  private askFor(need: FileNeed): boolean {
     for (const record of this.drawn) {
-      if (!record.isNeeded || record.blob || record.asking || record.error) continue;
+      if (record.need !== need || record.blob || record.asking || record.error) continue;
       // The next ones wait too, or a large file would never have its turn
-      if (!this.makeRoom(record, this.expectedBytes(record), this.expectedOfAsking())) return;
+      if (!this.makeRoom(record, this.expectedBytes(record), this.expectedOfAsking())) return false;
       this.ask(record);
     }
+    return true;
   }
 
   /** Whether the content of a file that is not held is still to arrive */
@@ -172,7 +189,7 @@ export class ExternalFiles {
    */
   takeFailure(file: ExternalFile, featureId: string): DrawError | null {
     const told = this.records.get(file.id)?.toldFeatures;
-    if (!file.error || !told || told.has(featureId)) return null;
+    if (!file.error || !told || told.has(featureId) || this.sources.length === 0) return null;
     told.add(featureId);
     return file.error;
   }
@@ -223,6 +240,8 @@ export class ExternalFiles {
     let cause: unknown;
     for (const source of [...this.sources]) {
       if (this.disposed) break;
+      // Taken out while another was asked
+      if (!this.sources.includes(source)) continue;
       try {
         const given: unknown = await source.getFile(id);
         if (given === undefined) continue;
@@ -271,7 +290,9 @@ export class ExternalFiles {
 
   /**
    * Lets go of the contents not needed until a file fits, first those not drawn in the last frame,
-   * from the one drawn least lately. Nothing is let go of when it would not fit even then
+   * from the one drawn least lately. For a texture to be made smaller, the contents that wait to
+   * be made into larger ones are let go of too: they may wait for its memory. Nothing is let go of
+   * when it would not fit even then
    *
    * @param record - The file; the content of one drawn is not given up for one that is not
    * @param bytes - The bytes it is to have
@@ -297,7 +318,10 @@ export class ExternalFiles {
     };
     const fits =
       giveUp((other) => !isDrawn(other)) ||
-      (isDrawn(record) && giveUp((other) => isDrawn(other) && !other.isNeeded));
+      (isDrawn(record) && giveUp((other) => isDrawn(other) && !other.need)) ||
+      (isDrawn(record) &&
+        record.need === 'smaller' &&
+        giveUp((other) => isDrawn(other) && other.need === 'larger'));
     if (fits) for (const other of given) this.letGo(other);
     return fits;
   }
