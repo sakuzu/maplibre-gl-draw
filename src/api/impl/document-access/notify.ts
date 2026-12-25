@@ -895,6 +895,11 @@ export function createNotify(
       noteMoved(notesFor(documentPending), id, ref),
     createdNow,
     deletedNow,
+    /**
+     * Whether the change of the transaction of the Store under way may come without the values
+     * before: the instance opened it, and asks for them only for the watcher
+     */
+    mayLackValuesBefore: (): boolean => openedHere,
     ownTransact,
     /**
      * Runs `fn` while the layer opens no transaction: a write of the document or a change of the

@@ -746,6 +746,19 @@ export function createDocumentWrites(
     });
   };
 
+  /** Whether the clear the Store starts is the one of the layer (`clearNow`) */
+  let clearsHere = false;
+
+  /**
+   * Drops what the writes of the layer made in the change being built, which a clear takes out:
+   * what the clear takes out is read from the change of the Store
+   */
+  const dropWritten = (): void => {
+    notify.dropDocument();
+    storeEntry.clearMarks();
+    storeEntry.markWrote();
+  };
+
   /**
    * Clears the whole document (the `clear` of the Store). What the layer keeps of the document
    * before it goes with it: the features kept made, the keys of the ends, what the writes of the
@@ -758,18 +771,33 @@ export function createDocumentWrites(
     // The features it takes out are told one by one only while they are listened to: made now,
     // as a row written again in the same transaction holds its new values afterwards
     const letGo = notify.deletedFeatures() ? cache.keepTakenOut() : undefined;
-    notify.dropDocument();
+    clearsHere = true;
     try {
       storeEntry.clear();
     } catch (error) {
       // A clear the Store refused by throwing took nothing out
       letGo?.();
       throw error;
+    } finally {
+      clearsHere = false;
     }
     cache.forgetAll();
     placesWritten();
-    storeEntry.clearMarks();
-    storeEntry.markWrote();
+    dropWritten();
+  };
+
+  /**
+   * Follows a clear written to the Store directly, or by another instance, as it starts: what the
+   * layer keeps of the document goes as with its own (`clearNow`), and what it wrote in the change
+   * being built, if it wrote in it. The features the clear takes out are made while they are there
+   * when the change may not carry their values before
+   */
+  const clearingElsewhere = (): void => {
+    if (clearsHere) return;
+    if (notify.deletedFeatures() && notify.mayLackValuesBefore()) cache.keepTakenOut();
+    cache.forgetAll();
+    placesWritten();
+    if (storeEntry.wroteRows) dropWritten();
   };
 
   return {
@@ -808,6 +836,7 @@ export function createDocumentWrites(
     deleteFileNow,
     setMetadataNow,
     clearNow,
+    clearingElsewhere,
   };
 }
 

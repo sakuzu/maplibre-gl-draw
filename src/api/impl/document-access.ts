@@ -30,6 +30,7 @@
 
 import type { WorkCounts } from '../../shared/work-counts.js';
 import { workCountsOf } from '../../shared/work-counts.js';
+import { onClearing } from '../../store/built-in/changes.js';
 import type {
   Store as RowStore,
   RowValues,
@@ -214,6 +215,9 @@ export function createDocumentAccess(
     previousValues: (change) => notify.asksValuesBefore(change),
     keepDeletedRows: true,
   });
+
+  // As long as the Store is there, as its subscription above
+  onClearing(tables, writes.clearingElsewhere);
 
   const { write } = writes;
 

@@ -48,7 +48,7 @@
  * Once a change has been told to every listener and the ids of its deleted rows nothing keeps
  * have been forgotten, the functions given to `onChangeTold` for the tables of the Store are
  * called (an internal hook, not on any entry of the package): a write they make is a new
- * transaction.
+ * transaction. Those given to `onClearing` are called as a clear starts, inside its transaction.
  *
  * @internal
  */
@@ -239,6 +239,8 @@ export interface Changes {
   readBefore: ReadBefore | null;
   /** What is called once a change has been told and its deleted rows forgotten */
   readonly told: Set<() => void>;
+  /** What is called as a clear starts, before it takes anything out */
+  readonly clearing: Set<() => void>;
 }
 
 /**
@@ -264,6 +266,7 @@ export function createChanges(counts: WorkCounts, tables: TablesTokens): Changes
     clearedBits: new Map(),
     readBefore: null,
     told: new Set(),
+    clearing: new Set(),
   };
 }
 
@@ -416,23 +419,22 @@ export function transact<T>(
   } finally {
     forgetDeleted(changes);
   }
-  if (told) afterTold(changes);
+  if (told) callHook(changes.told, 'after a change of the Store was told');
   if (failed) throw failure;
   return result as T;
 }
 
 /**
- * Calls what waits for a change to have been told, each one isolated from the errors of the
- * others: those there when the change was told
+ * Calls the functions given to an internal hook, each one isolated from the errors of the others:
+ * those there when the call starts
  */
-function afterTold(changes: Changes): void {
-  if (changes.told.size === 0) return;
-  for (const listener of [...changes.told]) {
-    if (!changes.told.has(listener)) continue;
+function callHook(hook: ReadonlySet<() => void>, when: string): void {
+  for (const listener of [...hook]) {
+    if (!hook.has(listener)) continue;
     try {
       listener();
     } catch (error) {
-      console.error('Error in a listener called after a change of the Store was told:', error);
+      console.error(`Error in a listener called ${when}:`, error);
     }
   }
 }
@@ -451,6 +453,31 @@ export function holdChanges(tables: object, changes: Changes): void {
   Object.defineProperty(tables, CHANGES, { value: changes });
 }
 
+/** Adds a listener to an internal hook of the built-in Store whose tables these are */
+function addToHook(
+  tables: unknown,
+  hook: 'told' | 'clearing',
+  name: string,
+  listener: () => void,
+): () => void {
+  const changes =
+    typeof tables === 'object' && tables !== null
+      ? (tables as { [CHANGES]?: Changes })[CHANGES]
+      : undefined;
+  if (!changes) {
+    throw new DrawError('invalidInput', 'the tables are not those of a Store made by createStore');
+  }
+  if (typeof listener !== 'function') {
+    throw new DrawError('invalidInput', `${name}: the listener is not a function`);
+  }
+  // A listener of its own each time, so that the same function given twice is called twice
+  const own = (): void => listener();
+  changes[hook].add(own);
+  return () => {
+    changes[hook].delete(own);
+  };
+}
+
 /**
  * Calls `listener` each time the built-in Store whose tables these are has told a change to
  * every listener and forgotten the ids of its deleted rows nothing keeps. A write the listener
@@ -461,22 +488,20 @@ export function holdChanges(tables: object, changes: Changes): void {
  * @internal
  */
 export function onChangeTold(tables: unknown, listener: () => void): () => void {
-  const changes =
-    typeof tables === 'object' && tables !== null
-      ? (tables as { [CHANGES]?: Changes })[CHANGES]
-      : undefined;
-  if (!changes) {
-    throw new DrawError('invalidInput', 'the tables are not those of a Store made by createStore');
-  }
-  if (typeof listener !== 'function') {
-    throw new DrawError('invalidInput', 'onChangeTold: the listener is not a function');
-  }
-  // A listener of its own each time, so that the same function given twice is called twice
-  const own = (): void => listener();
-  changes.told.add(own);
-  return () => {
-    changes.told.delete(own);
-  };
+  return addToHook(tables, 'told', 'onChangeTold', listener);
+}
+
+/**
+ * Calls `listener` each time a clear of the built-in Store whose tables these are starts, whoever
+ * wrote it: inside its transaction, with all it is to take out still there to be read. The
+ * listener writes nothing.
+ *
+ * @returns The function that stops
+ * @throws DrawError `invalidInput` for tables that are not those of a built-in Store
+ * @internal
+ */
+export function onClearing(tables: unknown, listener: () => void): () => void {
+  return addToHook(tables, 'clearing', 'onClearing', listener);
 }
 
 /**
@@ -991,6 +1016,7 @@ function takenOut<T extends { readonly id: string }>(
  * @internal
  */
 export function addCleared(changes: Changes, document: ClearedDocument): void {
+  callHook(changes.clearing, 'as the Store is cleared');
   const pending = pendingOf(changes);
   // The rows there are now are deleted, so the rows the transaction created are not told
   for (const [layerId, rows] of document.rows) {
