@@ -158,7 +158,7 @@ async function installRows(page: Page): Promise<void> {
           offsets,
           children: children.map((child) => ({
             type: typeOf(child.kind),
-            coords: Float64Array.from(child.coords),
+            coordinates: Float64Array.from(child.coords),
             offsets:
               child.kind === 'points'
                 ? []
@@ -202,7 +202,7 @@ async function installRows(page: Page): Promise<void> {
             : [Int32Array.from(rowOffsets), Int32Array.from(ringOffsets)];
       return {
         length: rows.length,
-        geometry: { type: typeOf(kind), coords: Float64Array.from(coords), offsets },
+        geometry: { type: typeOf(kind), coordinates: Float64Array.from(coords), offsets },
         ids: rows.map((_, i) => `r${i}`),
         columns: {
           cls: { codes: Int32Array.from(rows, (r) => r.cls), dictionary: CLASSES },
