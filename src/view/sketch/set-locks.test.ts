@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FeatureTypeDefinition } from '../../api/extension/feature-type.js';
 import type { ExtensionsCollections } from '../../api/extensions.js';
 import { registeredTypeOf } from '../../api/impl/extensions.js';
+import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { createFieldsReader, createFieldsResolver } from '../../shared/transform-fields.js';
 import { drawnRowsOf, type RowGroup } from '../../store/built-in/drawn-rows.js';
@@ -227,8 +228,7 @@ const TYPES = new Map<string, FeatureTypeDefinition>([
     {
       type: 'Image',
       geometry: 'Point',
-      appliesTo: (feature: { properties: Record<string, unknown> }) =>
-        feature.properties.kind === 'arrow',
+      appliesTo: (feature: FeatureSample) => feature.getProperty('kind') === 'arrow',
       transformFields: { bearingDegreesKey: 'facing' },
     } as unknown as FeatureTypeDefinition,
   ],
@@ -288,7 +288,13 @@ describe('whether a row of a set keeps its shape', () => {
       ...NO_LOCKS,
       sketches: documentSketches(store),
       featureOf,
-      fieldsOf: createFieldsResolver({ typeOf, featureOf }),
+      fieldsOf: createFieldsResolver({
+        typeOf,
+        sampleOf: (id) => {
+          const feature = featureOf(id);
+          return feature && sampleOf(feature);
+        },
+      }),
     };
     const byIds = createDrawnShapes(deps).placed(reader);
     const byTypes = createDrawnShapes({ ...deps, fieldsReader: createFieldsReader(typeOf) }).placed(

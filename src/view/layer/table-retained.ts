@@ -43,6 +43,7 @@
 import type { ProjectionData } from 'maplibre-gl';
 import type { FeatureTypeHandler, FrameDrawContext } from '../../extension/index.js';
 import type { BBox } from '../../geometry/types.js';
+import type { FeatureSample } from '../../shared/feature-sample.js';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import type {
   DeltaInsert,
@@ -57,7 +58,7 @@ import type {
 } from '../../store/built-in/drawn-rows.js';
 import { ROW_WRITE_GEOMETRY, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
-import type { BoundingBox, Feature, Layer } from '../../store/types.js';
+import type { BoundingBox, Feature, FeatureStyle, Layer } from '../../store/types.js';
 import {
   type CompanionDocument,
   drawFeatureCompanionsInFrame,
@@ -138,6 +139,9 @@ import type { TableTurns } from './table-turns.js';
 
 export type { TableLayerSurface } from './row-chunk-cuts.js';
 export type { RowsChunkState } from './row-chunks.js';
+
+/** The style of a row whose number names none */
+const NO_STYLE: FeatureStyle = Object.freeze({});
 
 /**
  * The time the builds of the chunks may take in one frame (ms)
@@ -1075,7 +1079,7 @@ export class TableLayerRenderer {
       customTypes: deps.customRenderers,
       companions: deps.companions,
       document: this.options.store,
-      featureOf: (g, r) => this.featureOfRow(g, r, false),
+      sampleOfRow: (g, r) => this.sampleOfRow(g, r),
       layer: cache.layer ?? undefined,
       oneDraw,
       onSurface,
@@ -1084,7 +1088,7 @@ export class TableLayerRenderer {
 
   /**
    * The feature of a row: as it is drawn at once in this frame, from the features kept for it, or
-   * made for the classification of some rows and the batches drawn by kind
+   * made for the batches drawn by kind
    */
   private featureOfRow(group: RowGroup, row: number, drawn: boolean): Feature | undefined {
     const id = this.reader.idOf(this.reader.refOf(group, row));
@@ -1092,6 +1096,16 @@ export class TableLayerRenderer {
     if (drawn) return this.options.drawn.over(this.atOnce.featureOf(id, this.frameCount));
     this.stats.featuresMade++;
     return this.options.drawn.over(this.store.getFeature(id));
+  }
+
+  /** The sample of the feature of a row as it is drawn, read from the row without the feature */
+  private sampleOfRow(group: RowGroup, row: number): FeatureSample {
+    const { reader } = this;
+    return {
+      type: reader.typeOf(group, row),
+      style: reader.styleOf(reader.styleNumberOf(group, row)) ?? NO_STYLE,
+      getProperty: (key) => reader.attributeOf(group, row, key),
+    };
   }
 
   /** Whether a row is hidden: from its byte, or from its copy before its bytes are made */

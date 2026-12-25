@@ -198,7 +198,7 @@ describe('a Point type that takes only some points', () => {
     draw.extensions.featureTypes.override({
       type: 'Point',
       geometry: 'Point',
-      appliesTo: (feature) => feature.properties.icon === true,
+      appliesTo: (feature) => feature.getProperty('icon') === true,
       renderer: { onAdd() {}, draw() {}, onRemove() {} },
       hitTest(feature, ctx) {
         tolerances.push(ctx.tolerancePx);

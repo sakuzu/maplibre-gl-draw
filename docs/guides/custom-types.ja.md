@@ -353,8 +353,10 @@ restore();
 一部の地物に絞ります。これが false を返す地物は、組み込みの型を
 そのまま使います。ほかの組み込みの地物とまとめて描かれ、組み込みの
 当たり判定、範囲選択、枠、ハンドル、吸着の候補、広がりが残ります。
-残りの地物は定義で描かれ、当たりが決まります。地物が変わるたびに
-問い直すので、答えは地物だけから決めてください。`add` はこれを
+残りの地物は定義で描かれ、当たりが決まります。渡されるのは地物では
+なく、`type` と `style` と、属性を 1 つずつ読む `getProperty(key)` です。
+問い合わせるたびに地物を作らないためです。スタイルか属性が変わるたびに
+問い直すので、答えはこの 3 つだけから決めてください。`add` はこれを
 無視します。独自の型は、その型の地物をすべて受け持ちます。
 
 <!-- docs-check:
@@ -367,7 +369,7 @@ draw.extensions.featureTypes.override({
   type: 'Point',
   geometry: 'Point',
   renderer: iconRenderer,
-  appliesTo: (feature) => typeof feature.properties.icon === 'string',
+  appliesTo: (feature) => typeof feature.getProperty('icon') === 'string',
 });
 ```
 

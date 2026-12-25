@@ -35,6 +35,7 @@ import { createTransformStarter } from '../../api/impl/features.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
 import { haversineDistanceMeters } from '../../geometry/distance.js';
 import { DEFAULT_TOPOLOGY_CONFIG } from '../../shared/config/topology.js';
+import { sampleOf } from '../../shared/feature-sample.js';
 import { createFieldsResolver, type FieldsResolver } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { EventEmitterImpl } from '../../shared/utils/event-emitter.js';
@@ -143,7 +144,10 @@ function fieldsOfScene(keepsShape: boolean, store: () => InstanceDocument): Fiel
             overrides: true,
           }
         : undefined,
-    featureOf: (id) => store().getFeature(id),
+    sampleOf: (id) => {
+      const feature = store().getFeature(id);
+      return feature && sampleOf(feature);
+    },
   });
 }
 

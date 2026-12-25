@@ -8,6 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeatureTypeRenderer } from '../../extension/renderers.js';
+import { sampleOf } from '../../shared/feature-sample.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store } from '../../store/built-in/types.js';
 import { createMapStub, createSyntheticInput } from '../../test-utils.js';
@@ -342,7 +343,7 @@ describe('extensions.featureTypes.override', () => {
       type: 'Polygon',
       geometry: 'Polygon',
       renderer,
-      appliesTo: (feature) => feature.properties.kind === 'special',
+      appliesTo: (feature) => feature.getProperty('kind') === 'special',
       hitTest,
       bounds: () => ({ min: [0, 0], max: [10, 10] }),
       bbox: () => [-50, -50, 50, 50],
@@ -372,8 +373,8 @@ describe('extensions.featureTypes.override', () => {
 
     // Drawing: the plain feature stays on the batches of the built-in type
     const engineRenderer = captured as unknown as FeatureTypeRenderer;
-    expect(engineRenderer.appliesTo?.(plain)).toBe(false);
-    expect(engineRenderer.appliesTo?.(stored)).toBe(true);
+    expect(engineRenderer.appliesTo?.(sampleOf(plain))).toBe(false);
+    expect(engineRenderer.appliesTo?.(sampleOf(stored))).toBe(true);
     const customTypes = new Map([['Polygon', engineRenderer]]);
     expect(customRendererOf(customTypes, plain)).toBeUndefined();
     expect(customRendererOf(customTypes, stored)).toBe(engineRenderer);

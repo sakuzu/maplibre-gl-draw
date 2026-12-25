@@ -366,7 +366,7 @@ export function selectDragParts(store: InstanceDocument, rows: RowStore) {
  */
 export const builtInFields: FieldsResolver = createFieldsResolver({
   typeOf: () => undefined,
-  featureOf: () => undefined,
+  sampleOf: () => undefined,
 });
 
 /**

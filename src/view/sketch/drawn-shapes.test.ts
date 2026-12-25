@@ -13,6 +13,7 @@ import type { ExtensionsCollections } from '../../api/extensions.js';
 import { connectSketchWrites } from '../../api/impl/engine.js';
 import { registeredTypeOf } from '../../api/impl/extensions.js';
 import { createFeatures, createTransformStarter } from '../../api/impl/features.js';
+import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
 import { createFieldsResolver } from '../../shared/transform-fields.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { getBoundingBox } from '../../shared/utils/feature-bbox.js';
@@ -538,8 +539,7 @@ const TYPES = new Map<string, FeatureTypeDefinition>([
     {
       type: 'Image',
       geometry: 'Point',
-      appliesTo: (feature: { properties: Record<string, unknown> }) =>
-        feature.properties.kind === 'arrow',
+      appliesTo: (feature: FeatureSample) => feature.getProperty('kind') === 'arrow',
       transformFields: { bearingDegreesKey: 'facing' },
     } as unknown as FeatureTypeDefinition,
   ],
@@ -606,7 +606,10 @@ function fieldedDocument() {
   if (!reader) throw new Error('the document has no rows');
   const fieldsOf = createFieldsResolver({
     typeOf: registeredTypeOf(FEATURE_TYPES),
-    featureOf: (id) => store.getFeature(id),
+    sampleOf: (id) => {
+      const feature = store.getFeature(id);
+      return feature && sampleOf(feature);
+    },
   });
   const bulk = {
     edits,

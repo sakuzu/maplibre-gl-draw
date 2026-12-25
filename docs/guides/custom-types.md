@@ -370,9 +370,12 @@ such as the points that carry an icon. A feature for which it returns
 false keeps the built-in type entirely: it is drawn in batches with the
 other built-in features, and keeps the built-in hit test, box
 selection, frame, handles, snapping candidates and extent. The others
-are drawn and hit by the definition. It is asked again whenever a
-feature changes, so its answer follows from the feature alone. `add`
-ignores it: a custom type takes every feature of its type.
+are drawn and hit by the definition. It is not given the feature, but its
+`type`, its `style` and `getProperty(key)`, which reads one attribute, so
+that no feature is made for each row that is asked. It is asked again
+whenever the style or an attribute changes, so its answer follows from
+them alone. `add` ignores it: a custom type takes every feature of its
+type.
 
 <!-- docs-check:
 declare const draw: import('@sakuzu/maplibre-gl-draw').Draw;
@@ -384,7 +387,7 @@ draw.extensions.featureTypes.override({
   type: 'Point',
   geometry: 'Point',
   renderer: iconRenderer,
-  appliesTo: (feature) => typeof feature.properties.icon === 'string',
+  appliesTo: (feature) => typeof feature.getProperty('icon') === 'string',
 });
 ```
 

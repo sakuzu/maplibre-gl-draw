@@ -23,6 +23,7 @@
  */
 
 import type { FeatureTypeDefinition, TransformFields } from '../api/extension/feature-type.js';
+import type { FeatureSample } from './feature-sample.js';
 import { drawPropertyKey } from './properties.js';
 import type {
   TransformInput,
@@ -99,12 +100,16 @@ export type FieldsResolver = (type: string, id: string) => Fields;
 
 /**
  * Gives the fields of a feature by its type and, for a definition that overrides a built-in type
- * and takes only some of its features (`appliesTo`), by the feature `featureOf(key)` gives, which
- * is read only then
+ * and takes only some of its features (`appliesTo`), by the sample `sampleOf(key)` gives, which is
+ * read only then
  *
  * @internal
  */
-export type FieldsReader = <K>(type: string, featureOf: (key: K) => unknown, key: K) => Fields;
+export type FieldsReader = <K>(
+  type: string,
+  sampleOf: (key: K) => FeatureSample | undefined,
+  key: K,
+) => Fields;
 
 /**
  * What the fields of the features are read with
@@ -114,8 +119,8 @@ export type FieldsReader = <K>(type: string, featureOf: (key: K) => unknown, key
 export interface FieldsDeps {
   /** The definition registered under the name of a type, or undefined for none */
   readonly typeOf: (type: string) => RegisteredType | undefined;
-  /** The feature of an ID as the document holds it, which `appliesTo` is given */
-  readonly featureOf: (id: string) => unknown;
+  /** The sample of the feature of an ID as the document holds it, which `appliesTo` is given */
+  readonly sampleOf: (id: string) => FeatureSample | undefined;
 }
 
 /** The value a rotation starts from, for a feature that holds none */
@@ -162,7 +167,7 @@ export function createFieldsReader(
     }
     return known;
   };
-  return (type, featureOf, key) => {
+  return (type, sampleOf, key) => {
     const registered = typeOf(type);
     if (!registered) return builtIn(type);
     const { definition, overrides } = registered;
@@ -172,8 +177,8 @@ export function createFieldsReader(
     // A definition that overrides a built-in type without fields leaves those of the built-in type
     if (!own) return builtIn(type);
     if (definition.appliesTo) {
-      const feature = featureOf(key);
-      if (!feature || definition.appliesTo(feature as never) === false) return builtIn(type);
+      const sample = sampleOf(key);
+      if (!sample || definition.appliesTo(sample) === false) return builtIn(type);
     }
     return fromDeclared(own);
   };
@@ -181,13 +186,13 @@ export function createFieldsReader(
 
 /**
  * Makes the function that reads the fields of the features of the document from their types
- * (see {@link createFieldsReader}), the feature `appliesTo` is given read by its ID
+ * (see {@link createFieldsReader}), the sample `appliesTo` is given read by its ID
  *
  * @internal
  */
 export function createFieldsResolver(deps: FieldsDeps): FieldsResolver {
   const read = createFieldsReader(deps.typeOf);
-  return (type, id) => read(type, deps.featureOf, id);
+  return (type, id) => read(type, deps.sampleOf, id);
 }
 
 /**

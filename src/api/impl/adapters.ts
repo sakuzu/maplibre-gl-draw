@@ -30,6 +30,7 @@ import {
   PolygonHitTestStrategy,
 } from '../../dispatcher/hit-test/strategies/index.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
+import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
 import { setView } from '../../shared/utils/set-view.js';
 import type { SnapTargetsRegistry } from '../../snapping/custom-targets.js';
 import type {
@@ -313,14 +314,15 @@ export function installFeatureType(
 
   // An override can take only some features of the type; the others keep the built-in type
   const appliesTo = overriding ? definition.appliesTo?.bind(definition) : undefined;
-  const applies = (feature: StoredFeature): boolean => appliesTo?.(feature as Feature) !== false;
+  const takes = (sample: FeatureSample): boolean => appliesTo?.(sample) !== false;
+  const applies = (feature: StoredFeature): boolean => !appliesTo || takes(sampleOf(feature));
 
   try {
     const renderer = adaptFeatureRenderer(type, definition.renderer, deps);
     add(
       deps.customLayer.registerFeatureRenderer(
         type,
-        appliesTo ? { ...renderer, appliesTo: applies } : renderer,
+        appliesTo ? { ...renderer, appliesTo: takes } : renderer,
       ),
     );
     if (!overriding || definition.hitTest) {

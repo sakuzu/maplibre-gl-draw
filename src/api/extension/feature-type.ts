@@ -85,15 +85,17 @@ export interface FeatureTypeDefinition {
    * Which features of the type the definition takes, for a definition that overrides a
    * built-in type (`extensions.featureTypes.override`). A feature for which it returns false
    * keeps the built-in type: its built-in drawing (drawn in batches with the other features),
-   * hit test, box selection, selection frame, handles, snapping candidates and extent. The
-   * others are drawn, hit and framed by this definition. Every feature of the type is taken
-   * when it is left out.
+   * hit test, box selection, selection frame, handles, snapping candidates, extent and fields
+   * of rotation and size. The others are drawn, hit and framed by this definition. Every
+   * feature of the type is taken when it is left out.
    *
-   * It is asked again whenever a feature changes, so its answer must follow from the feature
-   * (its properties, its geometry, its style) and nothing outside it. It is ignored in a
+   * It is given a sample of the feature, not the feature: its type, its style and its
+   * attributes read one key at a time, so that a type of 100,000 features is asked without a
+   * feature being made for each. It is asked again whenever the style or an attribute of a
+   * feature changes, so its answer must follow from them and nothing else. It is ignored in a
    * definition given to `add`: a custom type takes every feature of its type.
    */
-  appliesTo?(feature: Feature): boolean;
+  appliesTo?(feature: FeatureCandidate): boolean;
   /**
    * The fields of its features that the moves, rotations and scalings change with their
    * geometry: the keys of `properties` that hold their rotation, their direction and their

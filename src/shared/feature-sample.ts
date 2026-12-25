@@ -1,0 +1,33 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * What a definition that overrides a built-in type is given of a feature to say whether it takes
+ * it (`appliesTo`)
+ *
+ * The public name is `FeatureCandidate`. It holds nothing else at run time either, so that an
+ * answer cannot come to depend on the geometry or the ID, which a row is asked for without.
+ */
+
+import type { Feature, FeatureStyle, FeatureType } from './types/model.js';
+
+/**
+ * The type and the style of a feature, and its attributes read one at a time
+ *
+ * @internal
+ */
+export interface FeatureSample {
+  readonly type: FeatureType;
+  readonly style: Readonly<FeatureStyle>;
+  getProperty(key: string): unknown;
+}
+
+/**
+ * The sample of a feature that is already made
+ *
+ * @internal
+ */
+export function sampleOf(feature: Pick<Feature, 'type' | 'style' | 'properties'>): FeatureSample {
+  const { type, style, properties } = feature;
+  return { type, style, getProperty: (key) => properties[key] };
+}

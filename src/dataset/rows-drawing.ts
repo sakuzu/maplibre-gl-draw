@@ -475,7 +475,8 @@ export class DatasetRowsDrawing {
       customTypes: this.customTypes,
       companions: this.companions,
       document: NO_DOCUMENT,
-      featureOf: (segment, at) => this.styledFeature(segment.from + at),
+      // No renderer of a feature type draws the rows of a dataset (`customTypes` is empty)
+      sampleOfRow: () => undefined,
       oneDraw,
       onSurface,
     });

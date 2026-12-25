@@ -20,6 +20,7 @@
 import type { FeatureTypeRenderer } from '../../extension/renderers.js';
 import { circleBoundingBox } from '../../geometry/circle.js';
 import type { BBox } from '../../geometry/types.js';
+import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Feature, Layer } from '../../store/types.js';
 import { CHUNK_TARGET_VERTICES } from '../../table/partition.js';
@@ -57,10 +58,10 @@ export interface RowClassifyContext<G extends object = RowGroup> {
   /** The document whose features that have companions are asked for */
   readonly document: CompanionDocument;
   /**
-   * The feature of a row, made only for a renderer that refuses some features of its type
-   * (`appliesTo`)
+   * The sample of the feature of a row as it is drawn, read only for a renderer that refuses some
+   * features of its type (`appliesTo`)
    */
-  featureOf(group: G, row: number): Feature | undefined;
+  sampleOfRow(group: G, row: number): FeatureSample | undefined;
   /** The layer */
   readonly layer?: Layer;
   /**
@@ -97,8 +98,8 @@ export function classifyRow<G extends object>(
     | undefined;
   if (renderer) {
     if (!renderer.appliesTo) return 'immediate';
-    const feature = context.featureOf(group, row);
-    if (!feature || renderer.appliesTo.call(renderer, feature)) return 'immediate';
+    const sample = context.sampleOfRow(group, row);
+    if (!sample || renderer.appliesTo.call(renderer, sample)) return 'immediate';
   }
   // A feature with a companion needs a hook right before it
   if (context.companions.any()) {
@@ -264,5 +265,5 @@ export function customRendererOf<R>(
   const renderer = customTypes.get(feature.type);
   if (renderer === undefined) return undefined;
   const { appliesTo } = renderer as Pick<FeatureTypeRenderer, 'appliesTo'>;
-  return appliesTo && !appliesTo.call(renderer, feature) ? undefined : renderer;
+  return appliesTo && !appliesTo.call(renderer, sampleOf(feature)) ? undefined : renderer;
 }

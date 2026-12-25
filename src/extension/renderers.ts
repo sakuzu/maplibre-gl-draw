@@ -13,6 +13,7 @@
  */
 
 import type { Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
+import type { FeatureSample } from '../shared/feature-sample.js';
 import type { Feature } from '../shared/types/model.js';
 import type { SDFLineRenderer } from '../view/renderers/line/sdf-line.js';
 import type { PointShapeRenderer } from '../view/renderers/point/point-shape.js';
@@ -115,10 +116,10 @@ export interface FeatureTypeRenderer {
   onRemove(): void;
 
   /**
-   * Whether it draws this feature of its type; the built-in drawing of the type draws the
+   * Whether it draws the feature of this sample; the built-in drawing of the type draws the
    * features it refuses. Every feature of the type when it is left out.
    */
-  appliesTo?(feature: Feature): boolean;
+  appliesTo?(sample: FeatureSample): boolean;
 }
 
 /**

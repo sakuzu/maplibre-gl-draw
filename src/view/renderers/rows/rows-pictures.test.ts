@@ -204,7 +204,7 @@ function pointStyles(points: Points) {
     customTypes: new Map(),
     companions: { any: () => false },
     document: {},
-    featureOf: () => undefined,
+    sampleOfRow: () => undefined,
   } as unknown as Omit<RowClassifyContext<Points>, 'oneDraw'>;
   return { slots, palette, rowsStyles, classify };
 }

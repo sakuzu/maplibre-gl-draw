@@ -177,6 +177,8 @@ export interface DrawnRows {
    * `[minX, minY, maxX, maxY]` (false for a row without one), as `geometryOf` gives them
    */
   boxOf(group: RowGroup, row: number, out: Float64Array): boolean;
+  /** The value an attribute of a row holds (undefined for none), of any kind */
+  attributeOf(group: RowGroup, row: number, key: string): unknown;
   /**
    * The number an attribute of a row holds as it is drawn (undefined for none, or for a value
    * that is not a number): the attribute of the document, or of the shape a sketch draws for a
@@ -363,6 +365,7 @@ function drawnRowsOfDocument(document: StoreDocument): DrawnRows {
       return column ? (pageValue(column, row) as PositionAxes | undefined) : undefined;
     },
     // Every page holds the numbers of the styles; the number 0 is no style, the style {} (-1 here)
+    attributeOf: (group, row, key) => rowValue(group, row, key),
     styleNumberOf: (group, row) => {
       const number = (group.data.wholes[STYLE_AT] as PageDictionary).indexes[row];
       return number !== 0 ? number : -1;

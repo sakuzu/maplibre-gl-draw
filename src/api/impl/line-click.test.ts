@@ -193,7 +193,7 @@ function register(target: Draw, extras: readonly Extras[]): void {
     target.extensions.featureTypes.override({
       type: 'Point',
       geometry: 'Point',
-      appliesTo: (feature) => feature.properties.icon !== undefined,
+      appliesTo: (feature) => feature.getProperty('icon') !== undefined,
       renderer: { onAdd() {}, draw() {}, onRemove() {} },
       hitPaddingPx: 70,
       hitTest: () => null,

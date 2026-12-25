@@ -29,6 +29,7 @@ import type { TopologyConfig } from '../../shared/config/topology.js';
 import { DEFAULT_TOPOLOGY_CONFIG, mergeTopologyConfig } from '../../shared/config/topology.js';
 import type { TraceConfig, TraceOptions } from '../../shared/config/trace.js';
 import { DEFAULT_TRACE_CONFIG, mergeTraceConfig } from '../../shared/config/trace.js';
+import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
 import type { AnchorProjector } from '../../shared/math/index.js';
 import { createFieldsReader, type FieldsResolver } from '../../shared/transform-fields.js';
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
@@ -58,7 +59,7 @@ import type { Store } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
-import type { Feature, FeatureStyle, Layer, Mode } from '../../store/types.js';
+import type { FeatureStyle, Layer, Mode } from '../../store/types.js';
 import { resolveWritableLayerId } from '../../store/writable-layer.js';
 import { pointMarkerReachPx } from '../../view/renderers/point/point-style.js';
 import { createDrawnIndex, type DrawnIndex } from '../../view/sketch/drawn-hits.js';
@@ -355,8 +356,11 @@ export function createContext(
     typeOf ??= registeredTypeOf(featureTypes());
     return typeOf(type);
   });
-  const featureOfId = (id: string): Feature | undefined => store.getFeature(id);
-  const fieldsOf: FieldsResolver = (type, id) => fieldsReader(type, featureOfId, id);
+  const sampleOfId = (id: string): FeatureSample | undefined => {
+    const feature = store.getFeature(id);
+    return feature && sampleOf(feature);
+  };
+  const fieldsOf: FieldsResolver = (type, id) => fieldsReader(type, sampleOfId, id);
   const drawn = createDrawnShapes({
     sketches,
     fieldsOf,

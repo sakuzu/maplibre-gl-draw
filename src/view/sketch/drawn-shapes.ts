@@ -56,6 +56,7 @@
 import type { FeaturePatch, IdSet } from '../../api/model.js';
 import type { Sketch } from '../../api/sketches.js';
 import { circleBoundingBox } from '../../geometry/circle.js';
+import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
 import { drawPropertyKey } from '../../shared/properties.js';
 import type { Fields, FieldsReader, FieldsResolver } from '../../shared/transform-fields.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
@@ -673,8 +674,11 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const keepsShapeOf = (reader: DrawnRows, group: RowGroup, row: number): boolean => {
     const read = deps.fieldsReader;
     if (!read) return fieldsOfRow(reader, group, row).uniform;
-    const featureOf = (ref: number) => deps.featureOf(reader.idOf(ref) ?? '');
-    return read(reader.typeOf(group, row), featureOf, reader.refOf(group, row)).uniform;
+    const sampleOfRow = (ref: number): FeatureSample | undefined => {
+      const feature = deps.featureOf(reader.idOf(ref) ?? '');
+      return feature && sampleOf(feature);
+    };
+    return read(reader.typeOf(group, row), sampleOfRow, reader.refOf(group, row)).uniform;
   };
 
   /**
@@ -929,6 +933,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       DrawnRows,
       | 'geometryOf'
       | 'numberOf'
+      | 'attributeOf'
       | 'boxOf'
       | 'indexedBox'
       | 'styleNumberOf'
@@ -949,6 +954,16 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
         const edit = editOfRow(reader, group, row);
         if (!edit) return reader.numberOf(group, row, key);
         return drawnRowNumber({ reader, group, row }, key, edit, tools);
+      },
+      attributeOf(group, row, key) {
+        const edit = editOfRow(reader, group, row);
+        if (!edit) return reader.attributeOf(group, row, key);
+        // A move writes numbers only; a patch may write any value
+        if (!edit.update) {
+          return drawn.numberOf(group, row, key) ?? reader.attributeOf(group, row, key);
+        }
+        const id = reader.idOf(reader.refOf(group, row));
+        return id === undefined ? undefined : over(deps.featureOf(id))?.properties[key];
       },
       boxOf(group, row, out) {
         if (!editOfRow(reader, group, row)) return reader.boxOf(group, row, out);

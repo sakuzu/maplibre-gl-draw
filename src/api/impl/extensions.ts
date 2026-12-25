@@ -416,8 +416,12 @@ export function registeredTypeOf(
   };
 }
 
-/** The feature as it is given, for the reader of the fields of the features */
-const asGiven = (feature: FeatureCandidate): FeatureCandidate => feature;
+/** What is read of the feature given, and nothing else it holds (an application may pass more) */
+const asGiven = (feature: FeatureCandidate): FeatureCandidate => ({
+  type: feature.type,
+  style: feature.style,
+  getProperty: (key) => feature.getProperty(key),
+});
 
 /**
  * The fields of a feature in the words of the declarations of the types: the keys it has, and

@@ -1024,7 +1024,7 @@ describe('a definition that overrides a built-in type', () => {
       type: 'Image',
       geometry: 'Point',
       renderer,
-      appliesTo: (feature) => feature.properties.kind === 'arrow',
+      appliesTo: (feature) => feature.getProperty('kind') === 'arrow',
       transformFields: { bearingDegreesKey: 'facing' },
     });
     const arrow = image(0.001, 0, {
@@ -1337,7 +1337,7 @@ describe('one call of the computation', () => {
           getTables: layer.getTables,
         },
         counts: countsOf(store),
-        fieldsOf: createFieldsResolver({ typeOf: () => undefined, featureOf: () => undefined }),
+        fieldsOf: createFieldsResolver({ typeOf: () => undefined, sampleOf: () => undefined }),
       };
       const counts = countsOf(store);
       const before = counts.objectsCreated;

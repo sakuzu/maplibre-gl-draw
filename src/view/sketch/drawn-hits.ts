@@ -50,6 +50,7 @@
  * @internal
  */
 
+import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
 import { pixelsToDegreesLng } from '../../shared/math/distance.js';
 import { drawPropertyKey } from '../../shared/properties.js';
 import type { FieldsReader, FieldsResolver } from '../../shared/transform-fields.js';
@@ -562,10 +563,11 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
   const keepsShapeOf = (): KeepsShape => {
     const byType = new Map<string, boolean>();
     let asked = false;
-    const featureOfRow = (ref: number): unknown => {
+    const sampleOfRow = (ref: number): FeatureSample | undefined => {
       asked = true;
       const id = document.getTables().getRowId(ref);
-      return id === undefined ? undefined : document.getFeature(id);
+      const feature = id === undefined ? undefined : document.getFeature(id);
+      return feature && sampleOf(feature);
     };
     return (type, ref, k, points) => {
       const known = byType.get(type);
@@ -573,7 +575,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
       const reader = deps.fieldsReader;
       if (!reader) return fieldsOf(type, points.idOf(k)).uniform;
       asked = false;
-      const uniform = reader(type, featureOfRow, ref).uniform;
+      const uniform = reader(type, sampleOfRow, ref).uniform;
       if (!asked) byType.set(type, uniform);
       return uniform;
     };
