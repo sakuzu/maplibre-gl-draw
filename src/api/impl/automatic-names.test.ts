@@ -116,6 +116,48 @@ describe('the numbers of the automatic names', () => {
     ]);
   });
 
+  it('are never those of a feature further in the file, over the parts of a load', async () => {
+    const { draw, next } = numbered(40);
+    next();
+    const line = (_: unknown, i: number) => ({
+      type: 'Feature' as const,
+      geometry: {
+        type: 'LineString' as const,
+        coordinates: [
+          [0, 0],
+          [1, 1],
+        ],
+      },
+      properties: { name: `road ${i}` },
+    });
+    const file = {
+      type: 'FeatureCollection' as const,
+      features: [
+        ...Array.from({ length: 1500 }, line),
+        ...collection(undefined, 'Point 1').features,
+      ],
+    };
+    let parts = 0;
+    draw.on('document.changed', () => {
+      parts++;
+    });
+    await draw.document.load(file as never, { mode: 'replace' });
+    expect(parts).toBeGreaterThan(1);
+    expect(namesOf(draw).filter((name) => String(name).startsWith('Point'))).toEqual([
+      'Point 1',
+      'Point 2',
+    ]);
+  });
+
+  it('are not moved on by a load whose features are never written', async () => {
+    const { draw } = instanceOf();
+    await draw.document.loadMany([
+      { source: collection('Point 100') as never, options: { mode: 'replace' } },
+      { source: collection(undefined) as never, options: { mode: 'replace' } },
+    ]);
+    expect(namesOf(draw)).toEqual(['Point 1']);
+  });
+
   it('go on over a load that merges', async () => {
     const { draw, next } = numbered(40);
     expect(next()[0]).toBe('Point 41');

@@ -928,7 +928,6 @@ export async function prepareGeoJSON(
     tally,
     keeps: keepsOfDocument,
     head(document, _writes, currentLayerId) {
-      numbers.apply();
       const current = currentLayerId ?? getCurrentLayerId();
       // A layer given to the load wins over the one a feature names; one an earlier item of the
       // operation removed falls back to the current layer, as do all the features of a group
@@ -951,6 +950,8 @@ export async function prepareGeoJSON(
     writeGroups: () => 0,
     featureCount: results.length,
     writeFeatures(document, writes, from, count) {
+      // In every part: the count starts again when the first part of a replacement is told
+      numbers.apply();
       const batch: Feature[] = [];
       let leavingOut = 0;
       const groupThere = new Map<string, string | undefined>();

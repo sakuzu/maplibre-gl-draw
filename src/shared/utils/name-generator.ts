@@ -213,11 +213,12 @@ export class AutoNameGenerator {
   }
 
   /**
-   * Reads the names of features to be written in parts, so that no name generated while they are
-   * is one of theirs: a feature without a name may come before the one with the largest number
+   * Reads the names of features to be written in parts, so that no name generated for those of
+   * them without one is a name of another further on
    *
-   * @returns `add` reads the name of a feature, and `apply` takes the largest numbers in, once the
-   *   count they belong to has started (after `restart` for a load that replaces the document)
+   * @returns `add` reads the name of a feature in the words of the moment, and `apply` takes the
+   *   largest numbers in. It is called before each part, since the count starts again when a change
+   *   that replaces the document is told, and may be called again: it only raises the count
    */
   collectNumbers(): { add(feature: Named): void; apply(): void } {
     const largest = new Map<string, number>();
