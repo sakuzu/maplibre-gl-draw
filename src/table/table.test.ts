@@ -66,13 +66,34 @@ describe('the checks of the shape', () => {
   });
 });
 
+describe('the dimensions', () => {
+  const points = (dimensions?: unknown): Table =>
+    ({
+      length: 2,
+      geometry: { type: 'Point', coords: Float64Array.of(1, 2, 3, 4, 5, 6), dimensions },
+    }) as Table;
+
+  it("are 'xy' when they are left out, and 'xyz' skips the third value", () => {
+    for (const dimensions of [undefined, 'xy']) {
+      expect(new TableReader(points(dimensions)).coordinatesOf(1)).toEqual([3, 4]);
+    }
+    expect(new TableReader(points('xyz')).coordinatesOf(1)).toEqual([4, 5]);
+  });
+
+  it('refuses anything else, the numbers of 2.x too', () => {
+    for (const dimensions of [2, 3, 'xym', '']) {
+      expect(() => new TableReader(points(dimensions))).toThrow(/must be 'xy' or 'xyz'/);
+    }
+  });
+});
+
 describe('the rows', () => {
   it('reads the coordinates of every type, skipping z', () => {
     const polygon = new TableReader({
       length: 1,
       geometry: {
         type: 'MultiPolygon',
-        dimensions: 3,
+        dimensions: 'xyz',
         coords: Float64Array.of(
           0,
           0,
@@ -165,7 +186,7 @@ const mixed = (): Table & { geometry: TableMixedGeometry } => ({
       { type: 'Point', coords: Float64Array.of(7, 7, 8, 8) },
       {
         type: 'LineString',
-        dimensions: 3,
+        dimensions: 'xyz',
         coords: Float64Array.of(0, 0, 9, 1, 2, 9),
         offsets: [Int32Array.of(0, 2)],
       },

@@ -542,22 +542,23 @@ describe('the order of the rows of a dataset', () => {
     });
   }
 
-  it('keeps the order around dashed lines and points that are drawn at once', {
+  it('keeps the order around dashed lines that are drawn at once', {
     timeout: browserTimeout(300_000),
   }, async () => {
-    // A point that names no shape takes `icon`, which is not batched
-    const page = await openPage(FLAT, {
-      style: { point: { point: { shape: 'icon' } } },
-    } as DrawOptions);
-    const rows = mixedRows(placeOf(FLAT)).map((row, i): DatasetRow => {
-      const type = row.geometry?.type;
-      if (type === 'Point') return i % 4 === 0 ? row : { ...row, style: { pointShape: 'square' } };
+    // The dashed lines are drawn at once on the globe
+    const { page, rows: solid } = await openSurface({
+      name: 'the globe',
+      camera: { center: [0, 20], zoom: 1.5 },
+      globe: true,
+    });
+    const rows = solid.map((row, i): DatasetRow => {
+      if (row.geometry?.type === 'Point') return row;
       return i % 5 === 0 ? { ...row, style: { lineStyle: 'dashed', strokeWidth: 8 } } : row;
     });
     const look = lookOf(rows, 0.7);
     await take(page, 'reference', oneByOne(rows, look));
     await take(page, 'rows', [{ ...look, id: 'data', rows } as DatasetOptions]);
-    const { drawn, off } = await compare(page, 'reference', 'rows');
+    const { drawn, off } = await compare(page, 'reference', 'rows', 8);
     console.log('dashed', drawn, off);
     expect(drawn).toBeGreaterThan((MAP_SIZE.width * MAP_SIZE.height) / 10);
     expect(off / drawn).toBeLessThan(0.001);

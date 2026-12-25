@@ -95,7 +95,7 @@ describe('the rows of a table', () => {
       types: Int8Array.of(0, 1, -1, 0),
       offsets: Int32Array.of(1, 0, 0, 0),
       children: [
-        { type: 'Point', coords: Float64Array.of(1, 2, 30, 3, 4, 50), dimensions: 3 },
+        { type: 'Point', coords: Float64Array.of(1, 2, 30, 3, 4, 50), dimensions: 'xyz' },
         {
           type: 'LineString',
           coords: Float64Array.of(5, 6, 7, 8, 9, 10),

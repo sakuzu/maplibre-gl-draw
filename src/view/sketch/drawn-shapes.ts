@@ -56,7 +56,7 @@
 import type { FeaturePatch, IdSet } from '../../api/model.js';
 import type { Sketch } from '../../api/sketches.js';
 import { circleBoundingBox } from '../../geometry/circle.js';
-import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
+import { sampleOf } from '../../shared/feature-sample.js';
 import { drawPropertyKey } from '../../shared/properties.js';
 import type { Fields, FieldsReader, FieldsResolver } from '../../shared/transform-fields.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
@@ -90,6 +90,7 @@ import {
   moveShape,
   type RowAt,
   type RowTools,
+  type SketchedReads,
 } from './sketch-kinds.js';
 import type { SketchShifts } from './sketch-shifts.js';
 import type { DrawnEdit, HeldTarget, Sketches, SketchMovesListener } from './sketches.js';
@@ -674,10 +675,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
   const keepsShapeOf = (reader: DrawnRows, group: RowGroup, row: number): boolean => {
     const read = deps.fieldsReader;
     if (!read) return fieldsOfRow(reader, group, row).uniform;
-    const sampleOfRow = (ref: number): FeatureSample | undefined => {
-      const feature = deps.featureOf(reader.idOf(ref) ?? '');
-      return feature && sampleOf(feature);
-    };
+    const sampleOfRow = (ref: number) => sampleOf(deps.featureOf(reader.idOf(ref) ?? ''));
     return read(reader.typeOf(group, row), sampleOfRow, reader.refOf(group, row)).uniform;
   };
 
@@ -929,21 +927,7 @@ export function createDrawnShapes(deps: DrawnShapesDeps): DrawnShapes {
       epochOf: (number) => reader.styleEpochOf(number),
     });
     let stylesAt = sketches.revision;
-    const overrides: Pick<
-      DrawnRows,
-      | 'geometryOf'
-      | 'numberOf'
-      | 'attributeOf'
-      | 'boxOf'
-      | 'indexedBox'
-      | 'styleNumberOf'
-      | 'styleOf'
-      | 'styleEpochOf'
-      | 'notDrawn'
-      | 'lockedOf'
-      | 'onRowsWritten'
-      | 'attachReceiver'
-    > = {
+    const overrides: SketchedReads = {
       geometryOf(group, row) {
         const geometry = reader.geometryOf(group, row);
         const edit = geometry ? editOfRow(reader, group, row) : null;

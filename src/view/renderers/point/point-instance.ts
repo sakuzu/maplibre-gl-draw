@@ -50,7 +50,7 @@ export type PointShape = SdfPointShape;
 
 /**
  * The instanced shape a point style is drawn with, or null for a shape the instanced renderer
- * does not draw (`'icon'`, which goes through the per-point renderer)
+ * does not draw, which goes through the per-point renderer
  *
  * The retained batches (Store and datasets) and the immediate batches all decide
  * with this function, so the three paths agree on which points are instanced.

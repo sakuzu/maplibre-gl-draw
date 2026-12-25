@@ -29,7 +29,7 @@ import type { TopologyConfig } from '../../shared/config/topology.js';
 import { DEFAULT_TOPOLOGY_CONFIG, mergeTopologyConfig } from '../../shared/config/topology.js';
 import type { TraceConfig, TraceOptions } from '../../shared/config/trace.js';
 import { DEFAULT_TRACE_CONFIG, mergeTraceConfig } from '../../shared/config/trace.js';
-import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
+import { sampleOf } from '../../shared/feature-sample.js';
 import type { AnchorProjector } from '../../shared/math/index.js';
 import { createFieldsReader, type FieldsResolver } from '../../shared/transform-fields.js';
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
@@ -356,10 +356,7 @@ export function createContext(
     typeOf ??= registeredTypeOf(featureTypes());
     return typeOf(type);
   });
-  const sampleOfId = (id: string): FeatureSample | undefined => {
-    const feature = store.getFeature(id);
-    return feature && sampleOf(feature);
-  };
+  const sampleOfId = (id: string) => sampleOf(store.getFeature(id));
   const fieldsOf: FieldsResolver = (type, id) => fieldsReader(type, sampleOfId, id);
   const drawn = createDrawnShapes({
     sketches,

@@ -566,8 +566,7 @@ export function createDrawnIndex(deps: DrawnIndexDeps): DrawnIndex {
     const sampleOfRow = (ref: number): FeatureSample | undefined => {
       asked = true;
       const id = document.getTables().getRowId(ref);
-      const feature = id === undefined ? undefined : document.getFeature(id);
-      return feature && sampleOf(feature);
+      return id === undefined ? undefined : sampleOf(document.getFeature(id));
     };
     return (type, ref, k, points) => {
       const known = byType.get(type);

@@ -137,16 +137,6 @@ const STROKE = record({
   lineStyle: LINE_STYLE,
   dashArray: numbers,
 });
-const POINT = record({
-  shape: oneOf('circle', 'square', 'triangle', 'star', 'icon'),
-  size: nonNegative,
-  fillColor: color,
-  fillOpacity: opacity,
-  strokeColor: color,
-  strokeWidth: nonNegative,
-  strokeOpacity: opacity,
-  iconId: string,
-});
 const MARK = record({
   shape: oneOf('circle', 'square', 'triangle', 'star'),
   size: nonNegative,
@@ -159,12 +149,12 @@ const MARK = record({
 
 const SELECTION_STYLE_CHECKS = deepFreeze({
   boundingBox: record({ stroke: STROKE, margin: nonNegative }),
-  resizeHandle: record({ point: POINT }),
-  rotateHandle: record({ point: POINT, distance: nonNegative, connector: STROKE }),
-  vertexHandle: record({ point: POINT, selected: POINT, followed: POINT }),
-  midpointHandle: record({ point: POINT }),
-  radiusHandle: record({ point: POINT }),
-  centerMarker: record({ point: POINT }),
+  resizeHandle: record({ point: MARK }),
+  rotateHandle: record({ point: MARK, distance: nonNegative, connector: STROKE }),
+  vertexHandle: record({ point: MARK, selected: MARK, followed: MARK }),
+  midpointHandle: record({ point: MARK }),
+  radiusHandle: record({ point: MARK }),
+  centerMarker: record({ point: MARK }),
   radiusLine: record({ stroke: STROKE }),
   boxSelection: record({
     fillColor: color,
@@ -537,7 +527,7 @@ export function toAppliedDefaults(
     lineStyle,
     pointColor: point.pointColor ?? defaultCss(marker.fillColor),
     pointRadius: point.pointRadius ?? marker.size / 2,
-    pointShape: point.pointShape ?? (marker.shape === 'icon' ? 'circle' : marker.shape),
+    pointShape: point.pointShape ?? marker.shape,
     pointOpacity: point.pointOpacity ?? 1,
     pointStrokeColor: point.pointStrokeColor ?? defaultCss(marker.strokeColor),
     pointStrokeWidth: point.pointStrokeWidth ?? marker.strokeWidth,

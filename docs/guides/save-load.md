@@ -706,10 +706,10 @@ they were applied. They are written in full on
 [`StoreView`](../api/maplibre-gl-draw/store/interfaces/StoreView.md).
 
 The automatic names ("Point 3", "Layer 2") are numbered from the names
-the store lists, and a number is never used twice. A store that holds
-only part of the document can also implement the optional
-`getMaxNameNumber` and `recordNameNumber`, so that the numbers used in the
-part it does not hold are not used again.
+the store lists, and a number is never used twice while the document is
+open. Another document in its place (`load` with `mode: 'replace'`, or
+`store.clear()` and what is written after it) starts the numbers again,
+after the largest one its names hold.
 
 The document it holds is the one `document.toJSON()` writes; its shape is
 in [the data format reference](../reference/data-format.md).

@@ -693,9 +693,9 @@ const draw = createDraw(map, { store });
 書いてあります。
 
 自動の名前 ("Point 3"、"Layer 2") の番号は、ストアが返す名前から数え、
-同じ番号を 2 度使いません。文書の一部だけを持つストアは、省略できる
-`getMaxNameNumber` と `recordNameNumber` も実装できます。持っていない
-部分で使われた番号を、使い直さないためです。
+文書を開いている間は同じ番号を 2 度使いません。文書を別の物に
+置き換えると (`mode: 'replace'` の `load` か、`store.clear()` とその後の
+書き込み)、新しい文書の名前にある最大の番号の次から数え直します。
 
 ストアが持つ文書は、`document.toJSON()` が書き出すものと同じです。形は
 [データ形式のリファレンス](../reference/data-format.md) にあります。

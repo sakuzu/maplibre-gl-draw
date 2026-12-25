@@ -25,9 +25,6 @@
     "89": {
       "main:doc:RenderContext.terrain": "e498e4d1428c5164730eb260c2d36162f32c4f80f49b6ba4afe845d085f7d354"
     },
-    "91": {
-      "main:sig:FeatureTypeDefinition.appliesTo": "c41cbb00276f90b9d43ff4b9fc614e3898f026f0381f70b28bfe1eb584bc2308"
-    },
     "95": {
       "main:doc:ExtensionContext.drawing": "c03660d39649ddeba03d010593d07340fcc961f260379d05070f20559c7e15d8"
     },
@@ -44,9 +41,6 @@
     },
     "151": {
       "geometry:doc:(entry)": "e42eb927943dc75ea11870c70074a18bec6b289c51f6626cf0524746ec9cfdf7"
-    },
-    "162": {
-      "main:doc:NameGenerator": "37ab835d682a911f1bd3ef1e10883ba4cc05056de63ef090975410bfc6629557"
     }
   }
 }

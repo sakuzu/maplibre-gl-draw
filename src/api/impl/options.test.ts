@@ -350,6 +350,19 @@ describe('options.update', () => {
     expect(names.generateName('Point')).toBeUndefined();
   });
 
+  it('refuses the shape `icon` and `iconId`, which 2.x took', () => {
+    for (const point of [{ shape: 'icon' }, { iconId: 'pin' }]) {
+      for (const patch of [
+        { selectionStyle: { resizeHandle: { point } } },
+        { selectionStyle: { vertexHandle: { selected: point } } },
+      ]) {
+        expect(() => options.update(patch as never)).toThrowError(
+          expect.objectContaining({ code: 'invalidInput' }),
+        );
+      }
+    }
+  });
+
   it('throws invalidInput and changes nothing for a wrong patch', () => {
     const before = options.get();
     for (const bad of [

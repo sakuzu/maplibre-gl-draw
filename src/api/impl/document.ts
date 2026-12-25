@@ -115,7 +115,7 @@ export function createDocument(
       slot.abandon();
       throw error;
     }
-    const written = loadWork(store, prepared, edits, deps);
+    const written = loadWork(store, prepared, edits, deps, deps.autoNameGenerator);
     const counts = await slot.begin(written.work, LOAD_SOURCE);
     if (!counts) return null;
     const results = prepared.map((item) => resultOf(store, item, counts));
@@ -326,12 +326,14 @@ interface Segment {
  *
  * @param current - The current layer of the instance, read by the checks, and set by the head
  *   of an item to the layer that stands for it once it is gone
+ * @param names - The automatic names, whose count starts again once the document is cleared
  */
 function loadWork(
   document: DocumentAccess & Parameters<PreparedLoad['head']>[0],
   prepared: readonly PreparedItem[],
   clock: Pick<BulkEdits, 'now' | 'budgetMs'>,
   current: Pick<ResourceDeps, 'getActiveLayerId' | 'setActiveLayerId'>,
+  names: Pick<ResourceDeps['autoNameGenerator'], 'restart'>,
 ): { work: BulkItemWork } {
   let firstReplace = -1;
   let lastReplace = -1;
@@ -388,6 +390,8 @@ function loadWork(
     if (keeper) {
       const kept = keeper.keeps(document);
       if (!writes.note(document.clear())) return;
+      // The names of the features written before the change is told are numbered in the new document
+      names.restart();
       for (const layer of kept.layers) {
         if (!writes.note(document.createLayer(layer))) return;
       }

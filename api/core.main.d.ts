@@ -228,7 +228,7 @@ export interface SelectionStyleOptions {
         /** The handle */
         point: {
             /** The shape */
-            shape: 'circle' | 'square' | 'triangle' | 'star' | 'icon';
+            shape: 'circle' | 'square' | 'triangle' | 'star';
             /** The size in CSS pixels */
             size: number;
             /** The fill color (a CSS color) */
@@ -241,8 +241,6 @@ export interface SelectionStyleOptions {
             strokeWidth: number;
             /** The opacity of the outline, from 0 to 1 */
             strokeOpacity: number;
-            /** The icon, for the `icon` shape */
-            iconId?: string;
         };
     };
     /** The rotate handle above the box */
@@ -250,7 +248,7 @@ export interface SelectionStyleOptions {
         /** The handle */
         point: {
             /** The shape */
-            shape: 'circle' | 'square' | 'triangle' | 'star' | 'icon';
+            shape: 'circle' | 'square' | 'triangle' | 'star';
             /** The size in CSS pixels */
             size: number;
             /** The fill color (a CSS color) */
@@ -263,8 +261,6 @@ export interface SelectionStyleOptions {
             strokeWidth: number;
             /** The opacity of the outline, from 0 to 1 */
             strokeOpacity: number;
-            /** The icon, for the `icon` shape */
-            iconId?: string;
         };
         /** The distance between the handle and the box, in CSS pixels */
         distance: number;
@@ -287,7 +283,7 @@ export interface SelectionStyleOptions {
         /** A vertex handle */
         point: {
             /** The shape */
-            shape: 'circle' | 'square' | 'triangle' | 'star' | 'icon';
+            shape: 'circle' | 'square' | 'triangle' | 'star';
             /** The size in CSS pixels */
             size: number;
             /** The fill color (a CSS color) */
@@ -300,13 +296,11 @@ export interface SelectionStyleOptions {
             strokeWidth: number;
             /** The opacity of the outline, from 0 to 1 */
             strokeOpacity: number;
-            /** The icon, for the `icon` shape */
-            iconId?: string;
         };
         /** A selected vertex */
         selected: {
             /** The shape */
-            shape: 'circle' | 'square' | 'triangle' | 'star' | 'icon';
+            shape: 'circle' | 'square' | 'triangle' | 'star';
             /** The size in CSS pixels */
             size: number;
             /** The fill color (a CSS color) */
@@ -319,13 +313,11 @@ export interface SelectionStyleOptions {
             strokeWidth: number;
             /** The opacity of the outline, from 0 to 1 */
             strokeOpacity: number;
-            /** The icon, for the `icon` shape */
-            iconId?: string;
         };
         /** A vertex of another feature that moves along with a shared vertex */
         followed: {
             /** The shape */
-            shape: 'circle' | 'square' | 'triangle' | 'star' | 'icon';
+            shape: 'circle' | 'square' | 'triangle' | 'star';
             /** The size in CSS pixels */
             size: number;
             /** The fill color (a CSS color) */
@@ -338,8 +330,6 @@ export interface SelectionStyleOptions {
             strokeWidth: number;
             /** The opacity of the outline, from 0 to 1 */
             strokeOpacity: number;
-            /** The icon, for the `icon` shape */
-            iconId?: string;
         };
     };
     /** The midpoint handles, which add a vertex when dragged */
@@ -347,7 +337,7 @@ export interface SelectionStyleOptions {
         /** The handle */
         point: {
             /** The shape */
-            shape: 'circle' | 'square' | 'triangle' | 'star' | 'icon';
+            shape: 'circle' | 'square' | 'triangle' | 'star';
             /** The size in CSS pixels */
             size: number;
             /** The fill color (a CSS color) */
@@ -360,8 +350,6 @@ export interface SelectionStyleOptions {
             strokeWidth: number;
             /** The opacity of the outline, from 0 to 1 */
             strokeOpacity: number;
-            /** The icon, for the `icon` shape */
-            iconId?: string;
         };
     };
     /** The radius handle of a circle */
@@ -369,7 +357,7 @@ export interface SelectionStyleOptions {
         /** The handle */
         point: {
             /** The shape */
-            shape: 'circle' | 'square' | 'triangle' | 'star' | 'icon';
+            shape: 'circle' | 'square' | 'triangle' | 'star';
             /** The size in CSS pixels */
             size: number;
             /** The fill color (a CSS color) */
@@ -382,8 +370,6 @@ export interface SelectionStyleOptions {
             strokeWidth: number;
             /** The opacity of the outline, from 0 to 1 */
             strokeOpacity: number;
-            /** The icon, for the `icon` shape */
-            iconId?: string;
         };
     };
     /** The center marker of a circle */
@@ -391,7 +377,7 @@ export interface SelectionStyleOptions {
         /** The marker */
         point: {
             /** The shape */
-            shape: 'circle' | 'square' | 'triangle' | 'star' | 'icon';
+            shape: 'circle' | 'square' | 'triangle' | 'star';
             /** The size in CSS pixels */
             size: number;
             /** The fill color (a CSS color) */
@@ -404,8 +390,6 @@ export interface SelectionStyleOptions {
             strokeWidth: number;
             /** The opacity of the outline, from 0 to 1 */
             strokeOpacity: number;
-            /** The icon, for the `icon` shape */
-            iconId?: string;
         };
     };
     /** The rectangle of a box selection (Shift and a drag) */
@@ -6482,14 +6466,14 @@ interface TableGeometry {
     type: GeometryType;
     /**
      * The coordinates in degrees, interleaved: `[lng0, lat0, lng1, lat1, ...]`, or
-     * `[lng0, lat0, z0, ...]` with `dimensions: 3`
+     * `[lng0, lat0, z0, ...]` with `dimensions: 'xyz'`
      */
     coords: Float64Array;
     /**
-     * The number of values per coordinate: 2 (`xy`, the default) or 3 (`xyz`; the third value is
-     * skipped)
+     * The values of each coordinate: `'xy'` (the default), or `'xyz'` for coordinates that hold a
+     * height too, which is skipped
      */
-    dimensions?: 2 | 3;
+    dimensions?: 'xy' | 'xyz';
     /** The offset arrays, outermost first (see the table above). Omitted or empty for Point */
     offsets?: Int32Array[];
 }

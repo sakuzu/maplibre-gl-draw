@@ -290,10 +290,7 @@ describe('whether a row of a set keeps its shape', () => {
       featureOf,
       fieldsOf: createFieldsResolver({
         typeOf,
-        sampleOf: (id) => {
-          const feature = featureOf(id);
-          return feature && sampleOf(feature);
-        },
+        sampleOf: (id) => sampleOf(featureOf(id)),
       }),
     };
     const byIds = createDrawnShapes(deps).placed(reader);

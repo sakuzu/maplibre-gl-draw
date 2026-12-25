@@ -263,118 +263,49 @@ describe('the incremental following of AutoNameGenerator', () => {
   });
 });
 
-describe('a Store that knows numbers beyond what it lists', () => {
-  /**
-   * A view of the store that holds only part of the document: it lists what the store holds,
-   * and knows the largest number used for each type in `known`, kept up to date with the
-   * numbers it is told.
-   */
-  function partialSource(known: Record<string, number>) {
-    const recorded: Array<[string, number]> = [];
-    const source = {
-      listFeatureNames: (type: FeatureType) => store.listFeatureNames(type),
-      listLayers: () => store.listLayers(),
-      listGroups: () => store.listGroups(),
-      subscribe: (listener: Parameters<InstanceDocument['subscribe']>[0]) =>
-        store.subscribe(listener),
-      getMaxNameNumber: (type: string): number | undefined => known[type],
-      recordNameNumber: (type: string, number: number) => {
-        recorded.push([type, number]);
-        known[type] = Math.max(known[type] ?? 0, number);
-      },
-    };
-    return { source, recorded };
-  }
+describe('another document in place of this one', () => {
+  const layer = (id: string, name: string) => ({
+    id,
+    name,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    styleRule: undefined,
+    metadata: undefined,
+  });
 
-  it('numbers from the next after the number the Store knows, when it is larger', () => {
-    createFeature('Point', 'Point 2');
-    const { source } = partialSource({ Point: 12, Layer: 4, Group: 9 });
-    const generator = new AutoNameGenerator(source);
+  it('starts the count again from the names it holds, of the features, the layers and the groups', () => {
+    const generator = new AutoNameGenerator(store);
+    createFeature('Point', 'Point 40');
+    store.createLayer(layer('l2', 'Layer 41'));
+    store.createGroup({ id: 'g1', layerId: 'l1', name: 'Group 42' } as never);
+    expect(generator.generateName('Point')).toBe('Point 41');
+    expect(generator.generateLayerName()).toBe('Layer 42');
+    expect(generator.generateGroupName()).toBe('Group 43');
 
-    expect(generator.generateName('Point')).toBe('Point 13');
-    expect(generator.generateName('Point')).toBe('Point 14');
-    expect(generator.generateLayerName()).toBe('Layer 5');
-    expect(generator.generateGroupName()).toBe('Group 10');
-    // A type the Store knows nothing of is numbered from the contents alone
+    store.transact(() => {
+      store.clear();
+      store.createLayer(layer('l1', 'Layer 3'));
+      store.createGroup({ id: 'g2', layerId: 'l1', name: 'Group 5' } as never);
+      createFeature('Point', 'Point 2');
+    }, 'remote');
+    // Written in a later part of the same opening
+    createFeature('Point', 'Point 7');
+
+    expect(generator.generateName('Point')).toBe('Point 8');
     expect(generator.generateName('LineString')).toBe('LineString 1');
+    expect(generator.generateLayerName()).toBe('Layer 4');
+    expect(generator.generateGroupName()).toBe('Group 6');
   });
 
-  it('numbers from the contents when they hold a larger number than the Store knows', () => {
-    createFeature('Point', 'Point 30');
-    const { source } = partialSource({ Point: 12 });
-    const generator = new AutoNameGenerator(source);
-
-    expect(generator.generateName('Point')).toBe('Point 31');
-  });
-
-  it('reads the number the Store knows on every generation', () => {
-    const known: Record<string, number> = { Point: 1 };
-    const { source } = partialSource(known);
-    const generator = new AutoNameGenerator(source);
-    expect(generator.generateName('Point')).toBe('Point 2');
-
-    // The Store comes to know a larger number (from a part it does not hold)
-    known.Point = 50;
-
-    expect(generator.generateName('Point')).toBe('Point 51');
-  });
-
-  it('tells the Store each number it generates', () => {
-    const { source, recorded } = partialSource({ Point: 7 });
-    const generator = new AutoNameGenerator(source);
-
-    generator.generateName('Point');
-    generator.generateLayerName();
-    generator.generateGroupName();
-    generator.generateName('Point');
-
-    expect(recorded).toEqual([
-      ['Point', 8],
-      ['Layer', 1],
-      ['Group', 1],
-      ['Point', 9],
-    ]);
-  });
-
-  it('a second generator over the same Store does not use the numbers the first took', () => {
-    const { source } = partialSource({});
-    const first = new AutoNameGenerator(source);
-    expect(first.generateName('Point')).toBe('Point 1');
-    expect(first.generateName('Point')).toBe('Point 2');
-
-    const second = new AutoNameGenerator(source);
-
-    expect(second.generateName('Point')).toBe('Point 3');
-  });
-
-  it('ignores a number the Store gives that is not an integer', () => {
-    const { source } = partialSource({ Point: Number.NaN, Layer: 2.5 });
-    const generator = new AutoNameGenerator(source);
-
+  it('is noticed while naming is turned off', () => {
+    const generator = new AutoNameGenerator(store);
+    createFeature('Point', 'Point 40');
+    expect(generator.generateName('Point')).toBe('Point 41');
+    generator.configure(false);
+    store.clear();
+    generator.configure(true);
     expect(generator.generateName('Point')).toBe('Point 1');
-    expect(generator.generateLayerName()).toBe('Layer 1');
-  });
-
-  it('neither reads nor tells the Store when naming is disabled', () => {
-    const getMaxNameNumber = vi.fn(() => 5);
-    const recordNameNumber = vi.fn();
-    const generator = new AutoNameGenerator(
-      {
-        listFeatureNames: (type) => store.listFeatureNames(type),
-        listLayers: () => store.listLayers(),
-        listGroups: () => store.listGroups(),
-        subscribe: (listener) => store.subscribe(listener),
-        getMaxNameNumber,
-        recordNameNumber,
-      },
-      false,
-    );
-
-    expect(generator.generateName('Point')).toBeUndefined();
-    expect(generator.generateLayerName()).toBe('Layer');
-    expect(generator.generateGroupName()).toBe('Group');
-    expect(getMaxNameNumber).not.toHaveBeenCalled();
-    expect(recordNameNumber).not.toHaveBeenCalled();
   });
 });
 

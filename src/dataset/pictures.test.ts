@@ -381,8 +381,8 @@ describe('the pictures of the points of a dataset', () => {
     expect(frame([dataset])[0].pictures).toBeNull();
   });
 
-  it('are drawn for the points of the shape of an extension too, in the order of the rows', () => {
-    const { add, frame, order } = scene({ shape: 'icon' });
+  it('are drawn for the points of a shape the rows do not draw too, in the order of the rows', () => {
+    const { add, frame, order } = scene({ shape: 'other' as PointShape });
     const { given } = picturesIn({});
     const dataset = add({
       rows: [line('a'), point('b', 'star'), point('c'), line('d')],

@@ -239,9 +239,9 @@ describe('shapes of PointShapeRenderer', () => {
     expect(stroke[0][1]).toBeCloseTo(1.2, 6);
   });
 
-  it('keeps drawing the icon shape as a circle', () => {
-    const [iconFill] = uploadedVertices('icon');
+  it('draws a shape it does not know as a circle', () => {
+    const [otherFill] = uploadedVertices('other' as PointShape);
     const [circleFill] = uploadedVertices('circle');
-    expect(iconFill).toEqual(circleFill);
+    expect(otherFill).toEqual(circleFill);
   });
 });

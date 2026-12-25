@@ -144,10 +144,7 @@ function fieldsOfScene(keepsShape: boolean, store: () => InstanceDocument): Fiel
             overrides: true,
           }
         : undefined,
-    sampleOf: (id) => {
-      const feature = store().getFeature(id);
-      return feature && sampleOf(feature);
-    },
+    sampleOf: (id) => sampleOf(store().getFeature(id)),
   });
 }
 

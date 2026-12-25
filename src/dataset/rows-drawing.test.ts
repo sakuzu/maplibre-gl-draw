@@ -259,8 +259,8 @@ describe('the order of the rows', () => {
   });
 
   it('holds around a point drawn one at a time, which gets the factors of the frame', () => {
-    // The points of the shape of an extension are drawn one at a time
-    const { add, frame, ones } = scene({ shape: 'icon' });
+    // The points of a shape the rows do not draw are drawn one at a time
+    const { add, frame, ones } = scene({ shape: 'other' as PointShape });
     const { drawing } = add([ring(0), point(0, { id: 'odd' }), line(0)]);
     const factors = { scale: 2, opacity: 0.5 };
     expect(frame([drawing], { factors })).toEqual([

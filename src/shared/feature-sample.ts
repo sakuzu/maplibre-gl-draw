@@ -22,12 +22,18 @@ export interface FeatureSample {
   getProperty(key: string): unknown;
 }
 
+/** What the sample of a feature is read from */
+type Sampled = Pick<Feature, 'type' | 'style' | 'properties'>;
+
 /**
- * The sample of a feature that is already made
+ * The sample of a feature that is already made (undefined for none)
  *
  * @internal
  */
-export function sampleOf(feature: Pick<Feature, 'type' | 'style' | 'properties'>): FeatureSample {
+export function sampleOf(feature: Sampled): FeatureSample;
+export function sampleOf(feature: Sampled | undefined): FeatureSample | undefined;
+export function sampleOf(feature: Sampled | undefined): FeatureSample | undefined {
+  if (!feature) return undefined;
   const { type, style, properties } = feature;
   return { type, style, getProperty: (key) => properties[key] };
 }

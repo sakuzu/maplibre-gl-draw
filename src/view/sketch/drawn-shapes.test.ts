@@ -606,10 +606,7 @@ function fieldedDocument() {
   if (!reader) throw new Error('the document has no rows');
   const fieldsOf = createFieldsResolver({
     typeOf: registeredTypeOf(FEATURE_TYPES),
-    sampleOf: (id) => {
-      const feature = store.getFeature(id);
-      return feature && sampleOf(feature);
-    },
+    sampleOf: (id) => sampleOf(store.getFeature(id)),
   });
   const bulk = {
     edits,

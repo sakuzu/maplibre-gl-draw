@@ -299,7 +299,7 @@ describe('an extension that asks for everything to be drawn again', () => {
 });
 
 describe('the automatic names', () => {
-  it('go on from the numbers of the names in the document, type by type, also once it is replaced', async () => {
+  it('go on from the numbers of the names in the document, type by type, and start again once it is replaced', async () => {
     const instance = instanceOf();
     const { draw } = instance;
     const named = (type: string, name: string) => ({
@@ -339,7 +339,7 @@ describe('the automatic names', () => {
     expect(autoNameGenerator.generateName('Point')).toBe('Point 33');
     expect(names).toHaveBeenCalledTimes(2);
 
-    // The document replaced: the names of the new one, and no number used again
+    // The document replaced: the names of the new one alone
     const other = createCountedInstance();
     instances.push(other);
     other.draw.features.createMany([
@@ -349,7 +349,7 @@ describe('the automatic names', () => {
     const data = other.draw.document.toJSON();
     await draw.document.load(data as never);
     expect(autoNameGenerator.generateName('Point')).toBe('Point 51');
-    expect(autoNameGenerator.generateName('LineString')).toBe('LineString 14');
+    expect(autoNameGenerator.generateName('LineString')).toBe('LineString 1');
     expect(autoNameGenerator.generateName('Circle')).toBe('Circle 1');
   });
 });

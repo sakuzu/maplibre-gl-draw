@@ -116,10 +116,11 @@ export class GeometryColumnReader {
     if (!(geometry.coords instanceof Float64Array)) {
       throw new Error(`Table: ${path}.coords must be a Float64Array`);
     }
-    const dimensions = geometry.dimensions ?? 2;
-    if (dimensions !== 2 && dimensions !== 3) {
-      throw new Error(`Table: ${at}dimensions must be 2 or 3 (got ${dimensions})`);
+    const named = geometry.dimensions ?? 'xy';
+    if (named !== 'xy' && named !== 'xyz') {
+      throw new Error(`Table: ${at}dimensions must be 'xy' or 'xyz' (got ${named})`);
     }
+    const dimensions = named.length;
     const offsets = geometry.offsets ?? [];
     const levels = OFFSET_LEVELS[geometry.type];
     if (offsets.length !== levels) {

@@ -1610,6 +1610,21 @@
       "path": "src/dataset/selection.test.ts",
       "change": "isExternalPoint is taken out; its test is one of a point drawn again with its picture",
       "unit": "the points of a dataset drawn with pictures"
+    },
+    {
+      "path": "src/table/table.test.ts",
+      "change": "`dimensions` is 'xy' or 'xyz' in place of 2 or 3, and the numbers are refused",
+      "unit": "the finish of the public API of 3.0.0"
+    },
+    {
+      "path": "src/view/renderers/point/point-shape.test.ts",
+      "change": "the shape `icon` is taken out; the test draws a shape the renderer does not know",
+      "unit": "the finish of the public API of 3.0.0"
+    },
+    {
+      "path": "src/shared/utils/name-generator.test.ts",
+      "change": "the optional numbers of the Store (`getMaxNameNumber`, `recordNameNumber`), which the Store of 3.0.0 does not have, are taken out with their tests",
+      "unit": "the finish of the public API of 3.0.0"
     }
   ]
 }

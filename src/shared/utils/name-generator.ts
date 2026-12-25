@@ -16,16 +16,8 @@ import type { Feature, FeatureType, Group, Layer, StoreChange } from '../types/m
 import { deepFreeze } from './deep-freeze.js';
 
 /**
- * What the generator reads from the Store: the current contents and the change notifications,
- * and, optionally, the numbers the Store knows beyond what it lists. The Store satisfies it;
- * declaring only this keeps shared/ below store/. The constructor spells the same shape out,
- * because AutoNameGenerator is public and this name is not.
- *
- * A Store that holds only part of the document lists only that part, so the numbers of the
- * names it does not hold cannot be read from its contents. Such a Store gives them with
- * `getMaxNameNumber` (the largest number it knows to be used for a type, or undefined) and
- * is told each number generated with `recordNameNumber`. A Store without them is numbered
- * from its contents alone.
+ * What the generator reads from the Store: the current contents and the change notifications.
+ * The layer over the Store satisfies it; declaring only this keeps shared/ below store/.
  */
 interface NameSource {
   /** The names of the features of a type, read without the features being made */
@@ -33,8 +25,6 @@ interface NameSource {
   listLayers(): Layer[];
   listGroups(): Group[];
   subscribe(listener: (changes: StoreChange) => void): () => void;
-  getMaxNameNumber?(type: AutoNameType): number | undefined;
-  recordNameNumber?(type: AutoNameType, number: number): void;
 }
 
 /**
@@ -47,9 +37,10 @@ export type AutoNameType = FeatureType | 'Layer' | 'Group';
  *
  * The engine reads it from the `autoName` option of `createDraw` (left out, it is on with
  * these defaults, and `false` turns it off). Each type counts on its own, and a
- * number is never reused: after "Point 1" and "Point 2" are created and "Point 2" is deleted,
- * the next point is "Point 3". Existing names of the form "<word> <number>" move the count on
- * as well, however they arrived (a load, an import).
+ * number is never reused while the document is open: after "Point 1" and "Point 2" are created
+ * and "Point 2" is deleted, the next point is "Point 3". Existing names of the form
+ * "<word> <number>" move the count on as well, however they arrived (a load that merges, an
+ * import). A document opened in place of this one starts after the largest number it holds.
  *
  * This is the one place the words of generated names come from, and the words are the host's
  * to translate: the defaults are English, so a host that shows another language passes a
@@ -161,10 +152,8 @@ export function normalizeAutoNameConfig(
  * deletion). This is an extension of the "a number used once is not reused" policy, and it can
  * only work in the direction of increasing the gaps.
  *
- * A Store that holds only part of the document can give, per type, the largest number it
- * knows to be used (`getMaxNameNumber`): each generation then takes the number after the
- * larger of that and the count above, and tells the Store the number it took
- * (`recordNameNumber`). With a Store that has neither, the numbering is the count above alone.
+ * Another document in place of this one (a change with `reset`, or `restart` before that change
+ * is told) starts the count again: its names are read by the next generation of each type.
  */
 export class AutoNameGenerator {
   private readonly store: NameSource;
@@ -176,17 +165,7 @@ export class AutoNameGenerator {
   /** Unsubscribe function of the Store subscription (null when not subscribed) */
   private unsubscribe: (() => void) | null = null;
 
-  constructor(
-    store: {
-      listFeatureNames(type: FeatureType): Iterable<string>;
-      listLayers(): Layer[];
-      listGroups(): Group[];
-      subscribe(listener: (changes: StoreChange) => void): () => void;
-      getMaxNameNumber?(type: AutoNameType): number | undefined;
-      recordNameNumber?(type: AutoNameType, number: number): void;
-    },
-    config: AutoNameConfig | boolean = true,
-  ) {
+  constructor(store: NameSource, config: AutoNameConfig | boolean = true) {
     this.store = store;
     this.config = normalizeAutoNameConfig(config);
 
@@ -217,9 +196,17 @@ export class AutoNameGenerator {
       this.unsubscribe = this.store.subscribe((changes) => {
         this.observeChanges(changes);
       });
-    } else if (!this.config.enabled) {
-      this.dispose();
     }
+    // Turned off, it stays subscribed: the numbers given are forgotten when the document is replaced
+  }
+
+  /**
+   * Starts the count again from the names of the document: called where the document is cleared
+   * for another one, for the names generated before the change is told
+   */
+  restart(): void {
+    this.counters.clear();
+    this.scannedTypes.clear();
   }
 
   /**
@@ -274,19 +261,11 @@ export class AutoNameGenerator {
   }
 
   /**
-   * Takes the next number of a counter key: the one after the larger of the counter and the
-   * largest number the Store knows (when it gives one), and tells the Store the number taken
+   * Takes the next number of a counter key: the one after the counter
    */
   private takeNextNumber(counterKey: AutoNameType): number {
-    const known = this.store.getMaxNameNumber?.(counterKey);
-    if (known !== undefined && Number.isSafeInteger(known)) {
-      this.recordNumber(counterKey, known);
-    }
-
     const nextNumber = (this.counters.get(counterKey) ?? 0) + 1;
     this.counters.set(counterKey, nextNumber);
-    this.store.recordNameNumber?.(counterKey, nextNumber);
-
     return nextNumber;
   }
 
@@ -316,9 +295,15 @@ export class AutoNameGenerator {
    *
    * The path that keeps the cost proportional to the number of changes and avoids scanning
    * everything on every generation.
-   * Deletions are ignored (because a number used once is not reused).
+   * Deletions are ignored (because a number used once is not reused). A change that replaces the
+   * whole document starts the count again, and the next generation reads what it brought.
    */
   private observeChanges(changes: StoreChange): void {
+    if (changes.reset) {
+      this.restart();
+      return;
+    }
+    if (!this.config.enabled) return;
     for (const feature of changes.features?.created ?? []) {
       this.observeFeatureName(feature);
     }

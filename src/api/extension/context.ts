@@ -45,7 +45,14 @@ export interface TerrainAnchors {
   generation(): number;
 }
 
-/** The automatic names of new features, layers and groups. */
+/**
+ * The automatic names of new features, layers and groups.
+ *
+ * The number of a name is never used twice while the document is open: the numbers this
+ * instance gave are kept, so that a name deleted ("Point 7") is not given again. When a document
+ * is opened (loaded, or read into the Store), the numbers start after the largest number of the
+ * automatic names it holds.
+ */
 export interface NameGenerator {
   /**
    * The next name for a type.

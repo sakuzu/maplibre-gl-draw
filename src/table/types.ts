@@ -63,14 +63,14 @@ export interface TableGeometry {
   type: GeometryType;
   /**
    * The coordinates in degrees, interleaved: `[lng0, lat0, lng1, lat1, ...]`, or
-   * `[lng0, lat0, z0, ...]` with `dimensions: 3`
+   * `[lng0, lat0, z0, ...]` with `dimensions: 'xyz'`
    */
   coords: Float64Array;
   /**
-   * The number of values per coordinate: 2 (`xy`, the default) or 3 (`xyz`; the third value is
-   * skipped)
+   * The values of each coordinate: `'xy'` (the default), or `'xyz'` for coordinates that hold a
+   * height too, which is skipped
    */
-  dimensions?: 2 | 3;
+  dimensions?: 'xy' | 'xyz';
   /** The offset arrays, outermost first (see the table above). Omitted or empty for Point */
   offsets?: Int32Array[];
 }

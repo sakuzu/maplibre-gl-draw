@@ -764,6 +764,9 @@ describe('BatchManager the set of renderers for retained mode', () => {
   });
 });
 
+/** A shape the instanced renderer does not draw, as a style that was not checked may hold */
+const NOT_INSTANCED = 'other' as PointStyle['shape'];
+
 describe('BatchManager the instanced point shapes', () => {
   it('draws triangles and stars instanced, one batch per shape', () => {
     const drawer = createDrawer();
@@ -778,12 +781,12 @@ describe('BatchManager the instanced point shapes', () => {
     manager.processFeature(makePoint('a', [0, 0]), false);
     current = 'star';
     manager.processFeature(makePoint('b', [0, 0]), false);
-    current = 'icon';
+    current = NOT_INSTANCED;
     manager.processFeature(makePoint('c', [0, 0]), false);
     manager.endFrame();
 
     expect(calls.map((c) => c.shape)).toEqual(['triangle', 'star']);
-    // 'icon' is not an instanced shape: it goes through the per-point renderer
+    // It goes through the per-point renderer
     expect(drawPointShape).toHaveBeenCalledTimes(1);
   });
 });
@@ -887,7 +890,7 @@ describe('BatchManager the opacity of the layer', () => {
     const drawPointShape = vi.spyOn(drawer, 'drawPointShape').mockImplementation(() => {});
     vi.spyOn(drawer, 'getPointStyle').mockImplementation(() => ({
       ...DEFAULT_FEATURE_STYLE_CONFIG.point.point,
-      shape: 'icon',
+      shape: NOT_INSTANCED,
     }));
     const h = createOpacityManager(drawer);
     h.manager.beginFrame({} as ProjectionData, 14, LAYER_AT_HALF);
@@ -952,7 +955,7 @@ describe('BatchManager the opacity of the layer', () => {
     const drawPointShape = vi.spyOn(drawer, 'drawPointShape').mockImplementation(() => {});
     vi.spyOn(drawer, 'getPointStyle').mockImplementation(() => ({
       ...DEFAULT_FEATURE_STYLE_CONFIG.point.point,
-      shape: 'icon',
+      shape: NOT_INSTANCED,
     }));
     const h = createOpacityManager(drawer);
     h.manager.beginFrame({} as ProjectionData, 14, undefined, { scale: 0.25, opacity: 0.5 });

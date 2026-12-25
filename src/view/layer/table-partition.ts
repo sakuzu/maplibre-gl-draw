@@ -21,8 +21,8 @@ import type { FeatureTypeRenderer } from '../../extension/renderers.js';
 import { circleBoundingBox } from '../../geometry/circle.js';
 import type { BBox } from '../../geometry/types.js';
 import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
-import type { RowGroup } from '../../store/built-in/drawn-rows.js';
-import type { Feature, Layer } from '../../store/types.js';
+import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { Feature, FeatureStyle, Layer } from '../../store/types.js';
 import { CHUNK_TARGET_VERTICES } from '../../table/partition.js';
 import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-companion.js';
 import type { RowsToDraw } from './rows-to-draw.js';
@@ -41,6 +41,22 @@ const CIRCLE_VERTICES = 65;
  * @internal
  */
 export type TableRunKind = 'rows' | 'polygon' | 'line' | `point-${string}` | 'immediate' | 'draped';
+
+/** The style of a row whose number names none */
+const NO_STYLE: FeatureStyle = Object.freeze({});
+
+/**
+ * The sample of the feature of a row as it is drawn, read from the row without the feature
+ *
+ * @internal
+ */
+export function sampleOfDrawnRow(rows: DrawnRows, group: RowGroup, row: number): FeatureSample {
+  return {
+    type: rows.typeOf(group, row),
+    style: rows.styleOf(rows.styleNumberOf(group, row)) ?? NO_STYLE,
+    getProperty: (key) => rows.attributeOf(group, row, key),
+  };
+}
 
 /**
  * What the classification of a row reads besides the row

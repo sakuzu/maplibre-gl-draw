@@ -706,6 +706,27 @@ export function drawnRowGeometry(
 }
 
 /**
+ * The reads of the rows a sketch changes: what the reader of the rows as drawn makes its own
+ *
+ * @internal
+ */
+export type SketchedReads = Pick<
+  DrawnRows,
+  | 'geometryOf'
+  | 'numberOf'
+  | 'attributeOf'
+  | 'boxOf'
+  | 'indexedBox'
+  | 'styleNumberOf'
+  | 'styleOf'
+  | 'styleEpochOf'
+  | 'notDrawn'
+  | 'lockedOf'
+  | 'onRowsWritten'
+  | 'attachReceiver'
+>;
+
+/**
  * The number a key of a row drawn with the kinds applied to it holds
  *
  * @internal
