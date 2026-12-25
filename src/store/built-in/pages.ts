@@ -45,6 +45,7 @@ import {
   isSamePosition,
   valuesOfAxes,
 } from '../../shared/utils/position-axes.js';
+import { coordinateSystemOf } from './coordinate-system.js';
 import { ROW_COLUMNS, ROW_DIMENSIONS } from './row-columns.js';
 import type {
   RowInput,
@@ -301,7 +302,7 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
       groups: entries,
       rowDimensions: ROW_DIMENSIONS,
       ...(spatialIndexing !== undefined && {
-        coordinateSystem: spatialIndexing as unknown as RowSpatialIndexing,
+        coordinateSystem: coordinateSystemOf(spatialIndexing as unknown as RowSpatialIndexing),
       }),
     }),
   );
@@ -405,18 +406,18 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
           sourceKey,
         },
       };
-      tables(() => builder.add(input));
+      tables(() => builder.addRow(input));
     },
     finishReady(): RowPage[] {
       checkGroups('RowPageBuilder.finishReady');
-      return pagesOf(tables(() => builder.buildReady()));
+      return pagesOf(tables(() => builder.finishReady()));
     },
     listHeldRowIds(): string[] {
       return builder.listHeldRowIds();
     },
     finish(): RowPage[] {
       checkGroups('RowPageBuilder.finish');
-      return pagesOf(tables(() => builder.build()));
+      return pagesOf(tables(() => builder.finish()));
     },
   };
 }
@@ -457,8 +458,7 @@ export function isPageShape(value: unknown): value is Page {
     isByteColumn(value.keys, length) &&
     value.flags instanceof Uint8Array &&
     value.flags.length === length &&
-    value.rowBounds instanceof Float64Array &&
-    Array.isArray(value.caches)
+    value.rowBounds instanceof Float64Array
   );
 }
 
@@ -529,7 +529,7 @@ export function mergeRowPages(merge: RowPageMergeTask): RowPage[] {
   if (
     !isObject(task) ||
     !Array.isArray(task.sources) ||
-    !(task.rows instanceof Int32Array) ||
+    !(task.sourceRows instanceof Int32Array) ||
     !isObject(task.columns)
   ) {
     invalid('mergeRowPages: the value is not a merge the Store handed out');

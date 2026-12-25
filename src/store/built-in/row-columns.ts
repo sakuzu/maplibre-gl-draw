@@ -43,7 +43,7 @@ export const ROW_COLUMNS: TableColumns = Object.freeze({
  */
 export const ROW_DIMENSIONS: RowDimensions = Object.freeze({
   column: 'axes',
-  read: (axes: unknown) => {
+  getDimensions: (axes: unknown) => {
     switch (valuesOfAxes(axes as PositionAxes | undefined)) {
       case 2:
         return 'xy';

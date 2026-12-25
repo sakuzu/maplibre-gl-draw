@@ -40,8 +40,9 @@ import { createTables, type TableColumns } from '@sakuzu/kasane';
 import type { FileData, Layer, Metadata } from '../../api/model.js';
 import { createWorkCounts } from '../../shared/work-counts.js';
 import { createChanges } from './changes.js';
+import { coordinateSystemOf } from './coordinate-system.js';
 import { tablesWorkerOf } from './pages.js';
-import { createRowBoxesSlot, rowBoxesOfSlot } from './row-boxes.js';
+import { createRowBoxesSlot, rowBBoxesOfSlot } from './row-boxes.js';
 import { ROW_COLUMNS, ROW_DIMENSIONS } from './row-columns.js';
 import type { RowPageWorker, RowSpatialIndexing, StoreGroup } from './types.js';
 
@@ -76,17 +77,17 @@ export function openDocument(spatialIndexing?: RowSpatialIndexing, worker?: RowP
     rowDimensions: ROW_DIMENSIONS,
     groupColumns: GROUP_COLUMNS,
     valueStates: Object.freeze({
-      rowFlags: Object.freeze([Object.freeze({ column: 'hidden', states: STATE_HIDDEN })]),
-      groupFlags: Object.freeze([Object.freeze({ column: 'hidden', states: STATE_GROUP_HIDDEN })]),
+      rowFlags: Object.freeze([Object.freeze({ column: 'hidden', mask: STATE_HIDDEN })]),
+      groupFlags: Object.freeze([Object.freeze({ column: 'hidden', mask: STATE_GROUP_HIDDEN })]),
     }),
     hiddenMask: STATE_HIDDEN | STATE_GROUP_HIDDEN,
     // The order as a viewer reads it (`TableReads.listed`) leaves out the same rows and groups
     unlistedMask: STATE_HIDDEN | STATE_GROUP_HIDDEN,
-    ...(spatialIndexing && { coordinateSystem: spatialIndexing }),
+    ...(spatialIndexing && { coordinateSystem: coordinateSystemOf(spatialIndexing) }),
     ...(worker && { worker: tablesWorkerOf(worker) }),
-    rowBoxes: rowBoxesOfSlot(rowBoxes),
+    rowBBoxes: rowBBoxesOfSlot(rowBoxes),
   });
-  rowBoxes.refresh = () => rowWrites.refreshBoxes();
+  rowBoxes.refresh = () => rowWrites.refreshBBoxes();
   const counts = createWorkCounts();
   return {
     /** The reading side of the tables of the rows */

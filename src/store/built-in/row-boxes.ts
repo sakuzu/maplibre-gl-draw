@@ -5,7 +5,7 @@
  * The boxes of the rows of the types whose box comes from more than their positions (an Image, a
  * Circle, a type that works out its own extent), as the instance gives them to the built-in Store
  *
- * The tables of a built-in Store are made with boxes given (`rowBoxes` of `@sakuzu/kasane`) that
+ * The tables of a built-in Store are made with boxes given (`rowBBoxes` of `@sakuzu/kasane`) that
  * ask what is set here: while nothing is set, no type gives its box, and every row has the box
  * of its positions (a Store no instance uses). The instance sets how the boxes are worked out
  * (`setRowBoxes`, an internal hook, not on any entry of the package) through the tables of its
@@ -19,7 +19,7 @@
  * @internal
  */
 
-import type { RowBoxes } from '@sakuzu/kasane';
+import type { RowBBoxes } from '@sakuzu/kasane';
 import { DrawError } from '../../shared/errors.js';
 import type { RowRef } from './types.js';
 
@@ -66,10 +66,11 @@ export function createRowBoxesSlot(): RowBoxesSlot {
  *
  * @internal
  */
-export function rowBoxesOfSlot(slot: RowBoxesSlot): RowBoxes {
+export function rowBBoxesOfSlot(slot: RowBoxesSlot): RowBBoxes {
   return {
-    gives: (type) => slot.given?.gives(type) === true,
-    boxOf: (row, out) => slot.given?.boxOf(row.row, out) === true,
+    column: 'type',
+    hasBBox: (type) => slot.given?.gives(typeof type === 'string' ? type : '') === true,
+    writeBBox: (row, out) => slot.given?.boxOf(row.row, out) === true,
   };
 }
 

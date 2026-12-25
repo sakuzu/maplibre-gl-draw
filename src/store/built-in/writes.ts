@@ -374,7 +374,7 @@ export function storeWritesOf(
    * for, so a group takes its id)
    */
   const isRowInUse = (id: string): boolean => {
-    const found = tables(() => rowWrites.lookup(id));
+    const found = tables(() => rowWrites.getRowRefWithDeleted(id));
     return (
       found !== undefined &&
       (!found.deleted || isKeptByChangeTold(kept, found.row, tablesTokenOf(changes)))
@@ -577,7 +577,7 @@ export function storeWritesOf(
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
         if (seen.has(id) || document.groups.has(id)) return false;
-        const row = tables(() => rowWrites.lookup(id));
+        const row = tables(() => rowWrites.getRowRefWithDeleted(id));
         // A row kept by a change told is in use; one the transaction open deleted comes back
         if (row && (!row.deleted || isKeptByChangeTold(kept, row.row, tablesTokenOf(changes)))) {
           return false;

@@ -135,7 +135,7 @@ function addRows(document: TestDocument, layerId: string, rows: readonly TestRow
   });
   for (const row of rows) {
     const geometry = row.geometry === undefined ? point(0, 0) : row.geometry;
-    builder.add({
+    builder.addRow({
       id: row.id,
       key: row.orderKey,
       ...(row.groupId !== undefined && { group: document.groupRefs.get(row.groupId) }),
@@ -150,7 +150,7 @@ function addRows(document: TestDocument, layerId: string, rows: readonly TestRow
       },
     });
   }
-  document.rowWrites.addPages(layerId, builder.build());
+  document.rowWrites.addPages(layerId, builder.finish());
   listPages(document.rows).addQueuedPages();
 }
 

@@ -98,7 +98,7 @@ describe('the values of the pages of the built-in Store', () => {
   });
 
   it('are merged in a Worker with the columns of the tables, and not without them', () => {
-    const task = { columns: ROW_COLUMNS, sources: [], rows: new Int32Array(0) };
+    const task = { columns: ROW_COLUMNS, sources: [], sourceRows: new Int32Array(0) };
     expect(mergeRowPages(structuredClone(task) as unknown as RowPageMergeTask)).toEqual([]);
     const { columns: _, ...without } = task;
     expect(() => mergeRowPages(without as unknown as RowPageMergeTask)).toThrow(DrawError);

@@ -19,7 +19,7 @@
  * `structuredClone`, with the transfer it would post with: what crosses is what a Worker gets.
  */
 
-import { PAGE_TARGET_ROWS } from '@sakuzu/kasane';
+import { DEFAULT_TARGET_ROWS } from '@sakuzu/kasane';
 import { listPages, type TableWorkBudget } from '@sakuzu/kasane/render';
 import type { Geometry } from 'geojson';
 import { describe, expect, it } from 'vitest';
@@ -605,7 +605,7 @@ describe('the Worker of the Store', () => {
  * The rows a page built holds at most: 1.25 times the target rows, as the cuts of the pages of the
  * tables allow (the tables export the target, but not that share)
  */
-const PAGE_MAX_ROWS = PAGE_TARGET_ROWS * 1.25;
+const PAGE_MAX_ROWS = DEFAULT_TARGET_ROWS * 1.25;
 
 describe('taking pages in', () => {
   it('makes no more objects of the Store for the rows of more pages', () => {

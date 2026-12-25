@@ -422,7 +422,7 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
         read(() =>
           document.layers.get(layerId)?.visible === false
             ? new Int32Array(0)
-            : touched(view.listVisibleRows(bbox)),
+            : touched(view.listVisibleRowRefs(bbox)),
         ),
       getDrawnRowsRevision: () =>
         read(() => view.getVisibleRowsVersion() + document.layerVisibilityRevision),
@@ -567,7 +567,7 @@ export function featureTablesOf(document: StoreDocument): FeatureTables {
     // A deleted row is found while something keeps it
     findRow: (id) =>
       read(() => {
-        const row = rowWrites.lookup(id);
+        const row = rowWrites.getRowRefWithDeleted(id);
         countWork(counts, 'rowsTouched');
         if (!row || (row.deleted && !isKept(kept, row.row))) return undefined;
         return { ref: row.row, deleted: row.deleted };
