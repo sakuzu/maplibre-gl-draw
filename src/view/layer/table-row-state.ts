@@ -14,7 +14,8 @@
  *
  * The next versions of the row groups wait until their chunks in view are built and the textures
  * of their state are written (`versionUploaded`), and then take the places of the groups they
- * replace (`versionSwapped`).
+ * replace (`versionSwapped`). Those of a layer that draws nothing (not drawn in the last frame, or
+ * hidden) wait for nothing: their chunks are built once the layer is drawn.
  *
  * It reads and writes what the drawing keeps of its layers and groups through its host.
  */
@@ -89,6 +90,18 @@ export interface TableRowStateHost {
    * with the set each waits with (`TableWrittenRows`), which every write of their bytes keeps
    */
   motion(): Pick<TableMotion, 'written' | 'waitingIn'>;
+}
+
+/**
+ * Whether a layer draws none of its rows: it is hidden, in the document or on this client alone
+ *
+ * @internal
+ */
+export function drawsNoRows(
+  { layerId, layer }: Pick<LayerCache, 'layerId' | 'layer'>,
+  client: Pick<ClientState, 'hiddenLayers'>,
+): boolean {
+  return layer?.visible === false || client.hiddenLayers.has(layerId);
 }
 
 /**
@@ -454,12 +467,13 @@ export class TableRowState {
   // === The next versions of the row groups ===
 
   /**
-   * Whether the chunks of a next version are built in view (a layer not drawn in the last frame
-   * waits for nothing)
+   * Whether the chunks of a next version are built in view (a layer not drawn in the last frame, or
+   * hidden, waits for nothing: no chunk of it is built until it is drawn)
    */
   versionUploaded(version: GroupVersion): boolean {
     const cache = this.host.layers.get(version.table.tableId);
     if (!cache || cache.drawnFrame < this.host.frame() - 1) return true;
+    if (drawsNoRows(cache, this.host.client())) return true;
     const caches = this.host.pendingCaches.get(version);
     const groups = version.groups ?? [];
     if (!caches || caches.length !== groups.length) return false;

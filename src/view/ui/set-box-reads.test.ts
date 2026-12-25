@@ -43,12 +43,9 @@ function settle(instance: Instance): void {
   throw new Error('the drawing still has work after 30 frames');
 }
 
-/**
- * Draws frames until the drawing has no work left, or 30 frames: a feature moved to a hidden
- * layer leaves work that never ends (as before the boxes were kept from rows read alone)
- */
+/** Draws frames until the drawing has no work left, and one more */
 function drawFrames(instance: Instance): void {
-  for (let frame = 0; frame < 30 && instance.draw.hasPendingWork(); frame++) instance.map.render();
+  settle(instance);
   instance.map.render();
 }
 

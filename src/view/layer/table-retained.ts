@@ -133,7 +133,7 @@ import {
   drawnRowBox,
   type TableRunKind,
 } from './table-partition.js';
-import { TableRowState } from './table-row-state.js';
+import { drawsNoRows, TableRowState } from './table-row-state.js';
 import type { TableTurns } from './table-turns.js';
 
 export type { TableLayerSurface } from './row-chunk-cuts.js';
@@ -781,7 +781,7 @@ export class TableLayerRenderer {
   forEachDrawnGroup(fn: (group: DrawnRowGroup) => void, before = 0): void {
     for (const [layerId, cache] of this.layers) {
       if (cache.drawnFrame !== this.frameCount - before) continue;
-      if (cache.layer?.visible === false || this.client.hiddenLayers.has(layerId)) continue;
+      if (drawsNoRows(cache, this.client)) continue;
       for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
         fn({
           layerId,
@@ -911,7 +911,7 @@ export class TableLayerRenderer {
     if (this.deltaStale.has(layerId)) this.packDelta(layerId, cache);
     if (!table) return true;
     // A layer hidden, or hidden on this client, draws nothing
-    if (layer.visible === false || this.client.hiddenLayers.has(layerId)) return true;
+    if (drawsNoRows(cache, this.client)) return true;
 
     // The rows of the parts of the delta, by the place of the group they come before
     const inserts = new Map<number, DeltaInsert[]>();
