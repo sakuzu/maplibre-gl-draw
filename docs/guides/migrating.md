@@ -731,11 +731,18 @@ are ([Heights and measures](../reference/data-format.md#heights-and-measures)).
 ### Names
 
 Methods that read a value, and the functions an extension gives, begin
-with a verb, and one thing has one name. The names of 2.x are gone,
-without an alias:
+with a verb, one thing has one name, and the values that are words are in
+camelCase. These names of 2.x are gone, without an alias:
 
 | 2.x | 3.0 |
 | --- | --- |
+| `draw.setMode('draw_point')` and the other `draw_` modes | `'drawPoint'` |
+| `DrawErrorCode` `'not-found'` and the others with a hyphen | `'notFound'` |
+| `DatasetOrder` `'below-store'` | `'belowLayers'` |
+| `DatasetOrder` `'above-store'` | `'aboveLayers'` |
+| `DatasetOrder` `'layer-order'` | `'layerOrder'` |
+| `RuntimeOptions.clickTolerance` | `clickTolerancePx` |
+| `RuntimeOptions.dragThreshold` | `dragThresholdPx` |
 | `draw.selection.features()` | `listFeatures()` |
 | `draw.hidden.get(id)` | `has(id)` |
 | `Dataset.getRowBounds(index)` | `getRowBBox(index)` |

@@ -741,10 +741,18 @@ for (const id of result?.featureIds.iterate() ?? []) console.log(id);
 ### 名前
 
 値を読むメソッドと、拡張が渡す関数は、動詞で始まる名前になりました。同じ物の
-名前は 1 つにそろえました。2.x の名前は、別名も残していません。
+名前は 1 つにそろえ、決まった文字列の値は camelCase にしました。次の 2.x の
+名前は、別名も残していません。
 
 | 2.x | 3.0 |
 | --- | --- |
+| `draw.setMode('draw_point')` など、`draw_` のモード | `'drawPoint'` |
+| `DrawErrorCode` `'not-found'` など、ハイフンの値 | `'notFound'` |
+| `DatasetOrder` `'below-store'` | `'belowLayers'` |
+| `DatasetOrder` `'above-store'` | `'aboveLayers'` |
+| `DatasetOrder` `'layer-order'` | `'layerOrder'` |
+| `RuntimeOptions.clickTolerance` | `clickTolerancePx` |
+| `RuntimeOptions.dragThreshold` | `dragThresholdPx` |
 | `draw.selection.features()` | `listFeatures()` |
 | `draw.hidden.get(id)` | `has(id)` |
 | `Dataset.getRowBounds(index)` | `getRowBBox(index)` |

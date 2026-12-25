@@ -119,7 +119,7 @@ function addSigns(instance: Instance): void {
   instance.draw.extensions.featureTypes.add({
     type: 'Sign',
     geometry: 'Point',
-    bbox(feature: { geometry: unknown; properties: Record<string, unknown> }) {
+    getBBox(feature: { geometry: unknown; properties: Record<string, unknown> }) {
       const [x, y] = (feature.geometry as { coordinates: [number, number] }).coordinates;
       if (feature.properties.bare === true) return [Number.NaN, Number.NaN, Number.NaN, Number.NaN];
       return [x - SIGN.half, y - SIGN.half, x + SIGN.half, y + SIGN.half];

@@ -168,14 +168,15 @@ features, groups, files and layers without writing it.
 - Members of the public API have new names, without an alias: methods
   that read a value, and the functions an extension gives, begin with a
   verb, and one thing has one name. The
-  [migration guide](docs/guides/migrating.md#names) lists each of them.
+  [migration guide](docs/guides/migrating.md#names) lists the old names
+  and the new.
   An extension that gives a function by its old name is refused with
   `invalidInput`.
 - `TableGeometry.dimensions` is `'xy'` or `'xyz'` instead of `2` or `3`.
 - `appliesTo` of a built-in type overridden is given a `FeatureCandidate`
-  (`type`, `style` and `getProperty`) instead of the feature. No feature
-  is made any more for the rows it is asked about, and it is asked again
-  when an attribute changes.
+  (`type`, `style` and `getProperty`) instead of the feature. The
+  drawing makes no feature any more for the rows it asks about, and asks
+  again when an attribute changes.
 - The numbers of the automatic names start again from the largest of the
   document when a load, or a write to the Store, replaces it. They went on
   from the document before.

@@ -78,7 +78,10 @@ describe('loadGeoJSON', () => {
     let counter = 0;
     deps = {
       store,
-      autoNameGenerator: { generateName: () => undefined } as unknown as AutoNameGenerator,
+      autoNameGenerator: {
+        generateName: () => undefined,
+        collectNumbers: () => ({ add() {}, apply() {} }),
+      } as unknown as AutoNameGenerator,
       generateFeatureId: () => `feature-${++counter}`,
       getCurrentLayerId: () => 'default-layer',
     };

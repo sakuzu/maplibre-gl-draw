@@ -98,6 +98,24 @@ describe('the numbers of the automatic names', () => {
     expect(next()[0]).toBe('Point 3');
   });
 
+  it('are never those of a feature further in the file', async () => {
+    const { draw, next } = numbered(40);
+    next();
+    const file = collection(undefined, 'Point 1', 'Point 6', undefined);
+    await draw.document.load(file as never, { mode: 'replace' });
+    expect(namesOf(draw)).toEqual(['Point 1', 'Point 6', 'Point 7', 'Point 8']);
+    const merged = collection(undefined, 'Point 9');
+    await draw.document.load(merged as never, { mode: 'merge' });
+    expect(namesOf(draw)).toEqual([
+      'Point 1',
+      'Point 10',
+      'Point 6',
+      'Point 7',
+      'Point 8',
+      'Point 9',
+    ]);
+  });
+
   it('go on over a load that merges', async () => {
     const { draw, next } = numbered(40);
     expect(next()[0]).toBe('Point 41');

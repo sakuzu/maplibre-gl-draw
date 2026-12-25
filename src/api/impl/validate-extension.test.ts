@@ -103,6 +103,18 @@ describe('the names of 2.x', () => {
     );
   });
 
+  it('hold what an extension keeps for itself, which is not a function', () => {
+    const keeper = {
+      name: 'h',
+      handles: new Map(),
+      listHandles: noop,
+      onDrag: noop,
+    };
+    expect(() => validateExtension('handle provider', keeper)).not.toThrow();
+    const plugin = { name: 'p', onAdd: noop, interaction: { container: {} } };
+    expect(() => validateExtension('plugin', plugin)).not.toThrow();
+  });
+
   it('of the interaction of a plugin are refused, and a name never used is let be', () => {
     const withHook = (hook: string) => ({ name: 'p', onAdd: noop, interaction: { [hook]: noop } });
     expect(() => validateExtension('plugin', withHook('getContainer'))).not.toThrow();

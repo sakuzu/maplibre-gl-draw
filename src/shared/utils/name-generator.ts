@@ -27,6 +27,9 @@ interface NameSource {
   subscribe(listener: (changes: StoreChange) => void): () => void;
 }
 
+/** What the number of the name of a feature is read from */
+type Named = Pick<Feature, 'type' | 'properties'>;
+
 /**
  * What automatic naming names: a feature type, a layer or a group
  */
@@ -207,6 +210,27 @@ export class AutoNameGenerator {
   restart(): void {
     this.counters.clear();
     this.scannedTypes.clear();
+  }
+
+  /**
+   * Reads the names of features to be written in parts, so that no name generated while they are
+   * is one of theirs: a feature without a name may come before the one with the largest number
+   *
+   * @returns `add` reads the name of a feature, and `apply` takes the largest numbers in, once the
+   *   count they belong to has started (after `restart` for a load that replaces the document)
+   */
+  collectNumbers(): { add(feature: Named): void; apply(): void } {
+    const largest = new Map<string, number>();
+    return {
+      add: ({ type, properties }) => {
+        if (!this.config.enabled || typeof properties?.name !== 'string') return;
+        const number = extractNumberFromName(properties.name, this.getTypeName(type));
+        if (number !== null && number > (largest.get(type) ?? 0)) largest.set(type, number);
+      },
+      apply: () => {
+        for (const [type, number] of largest) this.recordNumber(type, number);
+      },
+    };
   }
 
   /**

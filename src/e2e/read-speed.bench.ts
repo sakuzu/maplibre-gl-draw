@@ -124,7 +124,7 @@ describe('the reads of many rows', () => {
     once,
   );
   bench(
-    'highlights.set of a set of IDs, then getBox',
+    'highlights.set of a set of IDs, then getBBox',
     timed(
       'highlights ids',
       () => {
@@ -146,7 +146,7 @@ describe('the reads of many rows', () => {
     once,
   );
   bench(
-    'highlights.set of the layer, then getBox',
+    'highlights.set of the layer, then getBBox',
     timed(
       'highlights layer',
       () => {

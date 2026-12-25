@@ -14,7 +14,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createCountedInstance, gridPoints } from '../../test-utils.js';
+import { countsOf, createCountedInstance, gridPoints, workDuring } from '../../test-utils.js';
 import type { FeatureCandidate } from '../extension/feature-type.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -153,7 +153,8 @@ describe('when appliesTo is asked', () => {
       pointsIn(instance, size, 2);
       // It refuses every one, so that no row is drawn at once
       const { asked } = overridePoints(instance, (feature) => feature.getProperty('kind') === 0);
-      settle(instance);
+      const work = workDuring(countsOf(instance.draw.getStore()), () => settle(instance));
+      expect(work.objectsCreated).toBe(0);
       expect(asked.mock.calls.length).toBeGreaterThanOrEqual(size);
       expect(rowsRendererOf(instance).stats.featuresMade).toBe(0);
     }

@@ -178,7 +178,7 @@ describe('the box of a set whose features all move by one set of motion', () => 
     operation: { kind: 'rotate', center: [0, 0], counterclockwiseDegrees: degrees },
   });
 
-  it('is drawn as the quad of the corners of its box moved, and getBox gives the box around it', () => {
+  it('is drawn as the quad of the corners of its box moved, and getBBox gives the box around it', () => {
     const { instance, ids } = scene(20);
     const { draw, engine } = instance;
     const members = ids.slice(0, 12);

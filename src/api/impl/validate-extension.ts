@@ -137,7 +137,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Refuses a value that has a member under the name it had before 3.0.0 */
+/**
+ * Refuses a value that gives a function under the name it had before 3.0.0, which nothing would
+ * call; what an extension keeps for itself under such a name is not looked at
+ */
 function refuseRenamed(
   kind: ExtensionKind,
   value: Record<string, unknown>,
@@ -145,7 +148,7 @@ function refuseRenamed(
   prefix = '',
 ): void {
   for (const [was, now] of Object.entries(renamed ?? {})) {
-    if (value[was] === undefined) continue;
+    if (typeof value[was] !== 'function') continue;
     throw wrongShape(
       kind,
       `has ${prefix}${was}, which is ${prefix}${now} since 3.0.0`,

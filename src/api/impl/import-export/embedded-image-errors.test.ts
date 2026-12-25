@@ -100,7 +100,10 @@ beforeEach(() => {
 
 const importDeps = () => ({
   store,
-  autoNameGenerator: { generateName: () => undefined } as unknown as AutoNameGenerator,
+  autoNameGenerator: {
+    generateName: () => undefined,
+    collectNumbers: () => ({ add() {}, apply() {} }),
+  } as unknown as AutoNameGenerator,
   generateFeatureId: () => 'new',
   getCurrentLayerId: () => 'default-layer',
 });

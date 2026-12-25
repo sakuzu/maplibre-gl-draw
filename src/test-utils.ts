@@ -3514,7 +3514,7 @@ export function createDragScene(
           screen: {
             project: ([lng, lat]: number[]) => [lng * 10, -lat * 10],
             unproject: ([x, y]: number[]) => [x / 10, -y / 10],
-            bounds: () => null,
+            getBounds: () => null,
           } as never,
         }),
       );

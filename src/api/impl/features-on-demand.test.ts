@@ -236,7 +236,7 @@ describe('an extension that asks for everything to be drawn again', () => {
     draw.extensions.featureTypes.add({
       type: 'Sign',
       geometry: 'Point',
-      bbox(feature: { id: string; geometry: unknown }) {
+      getBBox(feature: { id: string; geometry: unknown }) {
         asked.push(feature.id);
         const [x, y] = (feature.geometry as { coordinates: [number, number] }).coordinates;
         return [x - extent.half, y - extent.half, x + extent.half, y + extent.half];

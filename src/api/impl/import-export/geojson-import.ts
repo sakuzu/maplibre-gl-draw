@@ -863,7 +863,9 @@ export async function prepareGeoJSON(
     valuesLeftOutCount: 0,
   };
   // A value the Store does not hold refuses the whole load, as the Store would refuse a part
+  const numbers = autoNameGenerator.collectNumbers();
   await slices.each(results, ({ feature }) => {
+    numbers.add(feature);
     const problem = describeValuesProblem(
       feature.properties,
       feature.style as Record<string, unknown>,
@@ -926,6 +928,7 @@ export async function prepareGeoJSON(
     tally,
     keeps: keepsOfDocument,
     head(document, _writes, currentLayerId) {
+      numbers.apply();
       const current = currentLayerId ?? getCurrentLayerId();
       // A layer given to the load wins over the one a feature names; one an earlier item of the
       // operation removed falls back to the current layer, as do all the features of a group
