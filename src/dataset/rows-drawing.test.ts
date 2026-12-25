@@ -198,7 +198,6 @@ function scene({ oneDraw = true, shape = 'circle' as PointShape } = {}) {
       datasetId: id,
       styler,
       drawnRows: () => state.drawn,
-      externalPointFilter: () => undefined,
       drapedFills: () => state.draped,
       requestRepaint: () => {},
       onPixelRatioChange: () => {},
@@ -278,22 +277,6 @@ describe('the order of the rows', () => {
     const { add, frame } = scene({ oneDraw: false });
     const { drawing } = add([ring(0), point(0), point(1), ring(1), line(0)]);
     expect(frame([drawing])).toEqual(['polygon 1', 'point 2', 'polygon 1', 'line 1']);
-  });
-
-  it('leaves out the points an external renderer draws, asked with their style', () => {
-    const { add, frame, chunks } = scene();
-    const asked: unknown[] = [];
-    const { drawing } = add([point(0), ring(0, 5), point(1)], {
-      externalPointFilter: () => (feature) => {
-        asked.push(feature.id);
-        return true;
-      },
-    });
-    expect(frame([drawing])).toEqual(['rows 0-3']);
-    const { rowFirst } = chunks[0].data;
-    expect([rowFirst[1] - rowFirst[0], rowFirst[3] - rowFirst[2]]).toEqual([0, 0]);
-    // Once for a row
-    expect(asked).toHaveLength(2);
   });
 });
 
@@ -408,7 +391,7 @@ describe('the builds', () => {
     frame([drawing]);
     const [first] = chunks;
     styler.setBase({ fill: { fillColor: '#ff0000' } });
-    drawing.restyle(true);
+    drawing.restyle();
     expect(frame([drawing], { settled: false })).toEqual(['rows 0-2']);
     expect(chunks[0]).toBe(first);
     frame([drawing]);
@@ -468,13 +451,10 @@ describe('the builds', () => {
     expect(terrain.tessellationCoarsening).toBe(1);
   });
 
-  it('of new contents, or of other points drawn elsewhere, leave nothing drawn before', () => {
+  it('of new contents leave nothing drawn before', () => {
     const { add, frame } = scene();
     const { drawing, replace } = add([point(0), ring(0)]);
     frame([drawing]);
-    drawing.restyle(false);
-    expect(frame([drawing], { settled: false })).toEqual([]);
-    expect(frame([drawing])).toEqual(['rows 0-2']);
     replace([point(3)]);
     expect(drawing.hasPendingBuild).toBe(true);
     expect(frame([drawing], { settled: false })).toEqual([]);

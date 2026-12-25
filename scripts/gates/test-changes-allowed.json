@@ -1605,6 +1605,11 @@
       "path": "src/api/impl/import-export/geometry-validation.test.ts",
       "change": "the values of a position are those the axes of the feature name (the design of the dimensions of each row, 6.3): a height given without axes has a problem of its own that says how to give it",
       "unit": "the dimensions of each row"
+    },
+    {
+      "path": "src/dataset/selection.test.ts",
+      "change": "isExternalPoint is taken out; its test is one of a point drawn again with its picture",
+      "unit": "the points of a dataset drawn with pictures"
     }
   ]
 }

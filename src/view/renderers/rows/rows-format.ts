@@ -8,8 +8,8 @@
  * fill is one instance of 32 bytes, drawn as a strip of 4 vertices by one program. An instance
  * holds no style and no position: it holds its kind, the number of its row in its row group and
  * the turn its part of the row is packed on (one unsigned integer, its tag, read by the shader as
- * an integer attribute) and the numbers of its coordinates, and the vertex shader reads the rest
- * from textures:
+ * an integer attribute), the numbers of its coordinates and, for a point drawn with a picture, the
+ * number of the picture (`rows-pictures.ts`), and the vertex shader reads the rest from textures:
  *
  * - the coordinates of the chunk (`RG32F`, offsets from the origin of the chunk), by number
  * - the style of each row of the chunk (`RGBA32F`, one texel per row): the number of its
@@ -28,6 +28,7 @@
  */
 
 import type { PackedExtent } from '../../shaders/retained-origin.js';
+import type { RowsChunkPictures } from './rows-pictures.js';
 import { texelLine, widthShift } from './rows-writes.js';
 
 /** The floats of an instance */
@@ -148,7 +149,7 @@ export const ROWS_STYLE_WIDTH = 1_024;
  * @param extra The length of the line before a dashed segment, in CSS px at zoom 0; for a point
  *   packed for the terrain, the elevation of the ground under it in meters (0 otherwise)
  * @param t0 For a segment of a line packed for the terrain or the globe, the longest segment of
- *   its line in meters (0 otherwise)
+ *   its line in meters; for a point, the number of its picture (from 1); 0 otherwise
  * @param t1 For such a segment, the longest segment of its line on the Mercator plane (1 otherwise)
  */
 export function writeRowsInstance(
@@ -172,7 +173,7 @@ export function writeRowsInstance(
   target[base + 3] = i2;
   target[base + 4] = i3;
   // For a segment of a line packed for the surface, the longest segment of its line, which the
-  // stations it is drawn in are decided from
+  // stations it is drawn in are decided from; for a point, the number of its picture
   target[base + 5] = t0;
   target[base + 6] = t1;
   target[base + 7] = extra;
@@ -489,6 +490,8 @@ export interface RowsChunkLayout extends PackedExtent {
    * style of a row alone keeps it
    */
   centers?: Float32Array | null;
+  /** The pictures its points are drawn with (null, or left out, for a chunk without any) */
+  readonly pictures?: RowsChunkPictures | null;
 }
 
 /**

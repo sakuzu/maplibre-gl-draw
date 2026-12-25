@@ -187,18 +187,51 @@ export interface DatasetOptions {
    */
   collisionThinning?: DatasetCollisionThinning;
   /**
-   * Predicate that picks out the points drawn by an external renderer (core draws every point
-   * when omitted)
-   *
-   * core does not draw a `Point` feature for which it returns true (the contract is that an
-   * external renderer draws it). It is only not drawn; it stays a target of the collision
-   * thinning, the hit testing and the selection. The test applies only to the Point channel;
-   * `MultiPoint` is out of scope.
-   *
-   * What the predicate does inside (what it looks at to return true) is none of core's business;
-   * core only reads whether the result is true.
+   * The pictures the `Point` rows are drawn with, in the order of the rows (every point is drawn in
+   * its shape when omitted)
    */
-  externalPointRender?: (feature: Feature) => boolean;
+  pointPictures?: DatasetPointPictures;
+}
+
+/**
+ * What the pictures of the points of a dataset come from
+ *
+ * `pictureOf` is asked once for a row, when it is packed, with its style resolved.
+ */
+export interface DatasetPointPictures {
+  /** The name of the picture of a `Point` (null for a point drawn in its shape) */
+  pictureOf(feature: Feature): string | null;
+  /** What holds the pictures */
+  readonly source: PointPictureSource;
+}
+
+/** Holds pictures in one texture, and tells where they are in it */
+export interface PointPictureSource {
+  /** Gives the places of the pictures about to be drawn (null while there is no texture) */
+  resolve(request: PointPictureRequest): PointPictureResult | null;
+}
+
+/** The pictures about to be drawn */
+export interface PointPictureRequest {
+  readonly gl: WebGL2RenderingContext;
+  readonly pixelRatio: number;
+  /** Whether the camera is still */
+  readonly settled: boolean;
+  /** The names of the pictures, each once */
+  readonly pictures: readonly string[];
+  /** The largest height each is drawn at (CSS px), before the perspective of a tilted map */
+  readonly heights: Float32Array;
+}
+
+/** Where pictures are in a texture */
+export interface PointPictureResult {
+  /** RGBA, the colors multiplied by the alpha */
+  readonly texture: WebGLTexture;
+  /**
+   * Five values a picture: u0, v0, u1, v1 (v0 is its upper edge), then its width by its height (0
+   * for a picture that cannot be drawn yet)
+   */
+  readonly places: Float32Array;
 }
 
 // The payload of draw.dataset.click is defined in shared/ with the other event payloads
@@ -347,15 +380,13 @@ export interface Dataset {
   /** Replaces the base style (undefined clears it) */
   setBaseStyle(style: DatasetBaseStyle | undefined): void;
   /**
-   * Replaces the predicate that picks out the points drawn by an external renderer (undefined
-   * clears it)
+   * Replaces the pictures the points are drawn with (undefined clears them)
    *
-   * It has the same meaning as the `externalPointRender` option at creation. The test is baked
-   * into the retained batches, so replacing it rebuilds them (without a rebuild, a circle that
-   * should have stopped being drawn would remain, and one that should be drawn again would not
-   * appear).
+   * Every row is asked for its picture again, the same value given again too. What was drawn is
+   * drawn until the chunks are built with the answers; the points of it lose their pictures at once
+   * when the source is another one, or none.
    */
-  setExternalPointRender(predicate: ((feature: Feature) => boolean) | undefined): void;
+  setPointPictures(pictures: DatasetPointPictures | undefined): void;
   /**
    * The base style in effect (undefined when not set)
    *
@@ -392,8 +423,8 @@ export interface Dataset {
    * It is the counterpart of `collectVisible` narrowed to the drawn rows, by row number: a row
    * is kept when its bbox intersects the range, it has a geometry, it is not hidden
    * (`visible: false`) and it survived the collision thinning (every row survives while the
-   * thinning is off). A point handed to `externalPointRender` counts as drawn. The visibility
-   * of the dataset itself is not looked at (as in `collectVisible`).
+   * thinning is off). The visibility of the dataset itself is not looked at (as in
+   * `collectVisible`).
    *
    * "Drawn now" means the rows of the zoom band of the most recent frame: a frame decides the
    * band before anything of it is drawn, and draws exactly these rows (see

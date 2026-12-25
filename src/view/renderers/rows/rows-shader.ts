@@ -9,6 +9,8 @@
  * the same projection (the prelude maplibre gives a custom layer and `OFFSET_MODE_GLSL`):
  *
  * - a point: the instanced points (`point-instance.ts`), the fill and the stroke in one quad
+ * - a point with a picture: the picture from the atlas, upright, in place of the shape of the point
+ *   (`rows-pictures.ts`); the shape while the picture is not there
  * - a segment of a line: the SDF lines (`line-shader.ts`), its miter falling back to a bevel, its
  *   round ends and its color multiplied into every component
  * - an edge of the outline of a polygon: the outline of the SDF polygons (`sdf-polygon.ts`), its
@@ -83,6 +85,11 @@ import {
   ROWS_STYLE_WIDTH,
 } from './rows-format.js';
 import { TERRAIN_OCCLUSION_GLSL } from './rows-occlusion.js';
+import {
+  ROWS_PICTURE_SHAPE_GLSL,
+  ROWS_PICTURES_FRAGMENT_GLSL,
+  ROWS_PICTURES_VERTEX_GLSL,
+} from './rows-pictures.js';
 import { ROWS_TURNS_FRAGMENT_GLSL, ROWS_TURNS_VERTEX_GLSL } from './rows-turns.js';
 import { texelPlaceGlsl, widthShift } from './rows-writes.js';
 
@@ -128,7 +135,8 @@ layout(location = 1) in uint a_tag;
 layout(location = 2) in vec3 a_head;
 // x: coordinate 3, w: the length of the line before a dashed segment (CSS px at zoom 0), or the
 // elevation of a point packed for the surface (meters); for a segment packed for the surface, y
-// and z: the longest segment of its line in meters and on the Mercator plane
+// and z: the longest segment of its line in meters and on the Mercator plane; for a point, y: the
+// number of its picture (from 1; 0 for none)
 layout(location = 3) in vec4 a_tail;
 
 // The coordinates of the chunk (offsets from its origin), and the mask and the shift of its width
@@ -174,7 +182,8 @@ flat out int v_kind;
 flat out vec4 v_color;
 // The stroke of a point
 flat out vec4 v_color2;
-// A point: radius, outer radius, ink, shape. A segment: half width, length on screen. An edge
+// A point: radius, outer radius, ink, shape (PICTURE_SHAPE for one drawn with its picture, which
+// reads the ink only). A segment: half width, length on screen. An edge
 // of an outline: half width
 flat out vec4 v_params;
 #ifdef ROWS_DASHED
@@ -200,8 +209,8 @@ flat out vec2 v_dash_w;
 flat out vec3 v_dash_miter0;
 flat out vec3 v_dash_miter1;
 #endif
-// A point: the offset in device pixels. A segment: the signed distance from its center line, the
-// position along it, and for a dashed one its position on the line (CSS px). An edge of an
+// A point: the offset in device pixels, or the place in the atlas of its picture. A segment: the
+// signed distance from its center line, the position along it, and for a dashed one its position on the line (CSS px). An edge of an
 // outline: the signed distance. w: its longitude from the antimeridian in view (of its position
 // before it is widened on the screen)
 invariant out vec4 v_geom;
@@ -265,7 +274,7 @@ vec2 quadCorner() {
 }
 
 ${ROWS_DASH_VERTEX_GLSL}
-
+${ROWS_PICTURE_SHAPE_GLSL}${ROWS_PICTURES_VERTEX_GLSL}
 void drawPoint(int style) {
     vec2 offset = rowsCoord(a_head.x);
     rowMotionEmitShade(offset);
@@ -277,6 +286,7 @@ void drawPoint(int style) {
     vec4 centerClip = rowsProject(offset);
     vec4 size = rowsStyle(style, 2);
     float radius = max(size.x, 0.0) * u_size_scale;
+    float pictureRadius = radius;
     float outer = radius + max(size.y, 0.0) * u_size_scale;
     float ink = 1.0;
     if (outer > 0.0 && outer < ${glslFloat(POINT_MIN_OUTER_PX)}) {
@@ -295,15 +305,20 @@ void drawPoint(int style) {
     v_color2 = rowsStyle(style, 1);
     // Hidden by the terrain on a frame the drape paints: faint, its fill and its stroke (the
     // vertices past the fourth repeat it, and draw nothing)
+    float seen = 1.0;
     if (u_ghost_on > 0.5 && u_surface > 0.5 && g_vertex < 4) {
         vec2 offset = rowMotionFromOrigin(offset);
         float ghost = terrain_occlusion_opacity(offset, a_tail.w);
         v_color.a *= ghost;
         v_color2.a *= ghost;
+        seen = ghost;
     }
     v_params = vec4(radius, outer, ink, size.z);
     v_geom = vec4(offsetPx, 0.0, 0.0);
     v_geom.w = rowsFromLine(offset.x);
+    if (a_tail.y > 0.5 && a_tail.y < u_picture_count + 0.5) {
+        drawPicture(int(a_tail.y + 0.5), pictureRadius, centerClip, depth, seen);
+    }
 }
 
 // The miter at an end of a segment where the line goes on: its normal and the factor of its
@@ -850,7 +865,9 @@ vec4 dashedColor(float w) {
 }
 #endif
 
+${ROWS_PICTURE_SHAPE_GLSL}${ROWS_PICTURES_FRAGMENT_GLSL}
 vec4 shadePoint() {
+    if (v_params.w == PICTURE_SHAPE) return shadePicture();
     if (v_params.y <= 0.0) discard;
     float d = pointShapeSdf(v_geom.xy, v_params.y, v_params.w);
     float coverage = 1.0 - smoothstep(-AA, AA, d);

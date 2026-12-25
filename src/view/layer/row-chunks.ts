@@ -49,6 +49,7 @@ import type { RetainedDrawFactors } from '../renderers/draw-factors.js';
 import type { PolygonTriangulator } from '../renderers/polygon/triangulator.js';
 import type { RetainedRendererSet } from '../renderers/retained.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
+import type { DrawnPictures } from '../renderers/rows/rows-pictures.js';
 import {
   DRAPED_ROWS_PART,
   type RowsChunk,
@@ -293,6 +294,8 @@ export interface RowChunksHost<G extends object, S extends RowSet<G>> {
   inView(set: S, row: number): boolean;
   /** The texture of the state of the rows of a set, as they are to be drawn (null without one) */
   textureOf(set: S): RowStateTexture | null;
+  /** What the pictures of the points of a set are drawn from (every point without one when none) */
+  picturesOf?(set: S): DrawnPictures | null;
   turnsOf(set: S, chunk: RowChunk, frame: TableTurnFrame): readonly number[];
   /** The motions a chunk is drawn with (none when undefined) */
   motionOf(set: S, chunk: RowsChunkState): RowsMotion | undefined;
@@ -360,6 +363,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
       rows: () => this.rows,
       turnsOf: (set, chunk, frame) => host.turnsOf(set, chunk, frame),
       motionOf: (set, chunk) => host.motionOf(set, chunk),
+      picturesOf: (set) => host.picturesOf?.(set) ?? null,
       record: (set, kind, from, to) => host.record?.(set, kind, from, to),
     });
     this.drapedRows = withoutDrapedRows(host.rows);
@@ -450,6 +454,16 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
   /** The chunks a set draws now, in the order of its rows (those of the cut before until then) */
   drawnChunks(set: S): readonly RowChunk[] {
     return set.retiring ?? set.chunks ?? [];
+  }
+
+  /** The chunks a set draws in one draw now that are built and in the view of the pass */
+  chunksInView(set: S): RowsChunk[] {
+    const inView: RowsChunk[] = [];
+    for (const chunk of this.drawnChunks(set)) {
+      if (chunk.type !== 'rows' || !chunk.batches || chunk.batches.refused > 0) continue;
+      if (this.host.turnsOf(set, chunk, this.schedule).length > 0) inView.push(chunk.batches);
+    }
+    return inView;
   }
 
   /** Cuts a set not drawn yet, and builds its chunks in view, within the budget */
@@ -1122,6 +1136,7 @@ function withoutDrapedRows<G extends object>(rows: RowsToDraw<G>): RowsToDraw<G>
     styleNumberOf: (group, row) => rows.styleNumberOf(group, row),
     styleOf: (number) => rows.styleOf(number),
     styleEpochOf: (number) => rows.styleEpochOf(number),
+    pictureNumberOf: (group, row) => rows.pictureNumberOf(group, row),
     featureIdOf: (group, row) => rows.featureIdOf(group, row),
   };
 }

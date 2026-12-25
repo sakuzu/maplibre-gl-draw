@@ -10,6 +10,7 @@
 import { RENDERING_DEFAULTS } from '../../../shared/math/index.js';
 import { globeGridOf } from '../../globe-subdivision.js';
 import { getRenderFrame } from '../../shaders/frame.js';
+import type { OffsetUniforms } from '../../shaders/helpers.js';
 import type { TerrainContext } from '../../terrain/context.js';
 import type { RetainedDrawFactors } from '../draw-factors.js';
 import { lineStationsOnMercatorPlane } from '../line/line-geometry.js';
@@ -18,6 +19,7 @@ import {
   MOTION_SHAPES_SHIFT,
   type MotionUniformValues,
 } from '../row-motion.js';
+import { UNIT_PICTURE_ATLAS, UNIT_PICTURES } from './rows-pictures.js';
 import type { RowsChunk } from './rows-renderer.js';
 import type { RowsPass } from './rows-turns.js';
 
@@ -25,7 +27,8 @@ import type { RowsPass } from './rows-turns.js';
 type RowsChunkTexture = NonNullable<RowsChunk['coords']>;
 
 /**
- * The texture units of the program (the state of the rows is on its own unit, 1)
+ * The texture units of the program (the state of the rows is on its own unit, 1, and the pictures
+ * of the points are on 4 and 5, `rows-pictures.ts`)
  *
  * @internal
  */
@@ -69,6 +72,10 @@ export interface RowsUniformLocations {
   readonly originShifts: WebGLUniformLocation | null;
   readonly turnPass: WebGLUniformLocation | null;
   readonly turnSide: WebGLUniformLocation | null;
+  readonly pictures: WebGLUniformLocation | null;
+  readonly pictureAtlas: WebGLUniformLocation | null;
+  readonly pictureCount: WebGLUniformLocation | null;
+  readonly cameraToCenterW: WebGLUniformLocation | null;
 }
 
 /**
@@ -92,6 +99,8 @@ export interface RowsUniformMemo {
   surfacesFlat: number;
   pointsOnly: number;
   fillCull: number;
+  pictureCount: number;
+  cameraToCenterW: number;
   motionSets: number;
   /** The values of the motions last written, and their revision then */
   motionValues: MotionUniformValues | null;
@@ -131,6 +140,9 @@ export const NO_ROWS_MOTION: RowsMotion = Object.freeze({
  * the others when changed, from the values the variant last had)
  *
  * @param origin The origin the draw takes the chunk from (the one it is packed from when omitted)
+ * @param pictureCount The pictures the table of the draw has room for (0 for a draw without any)
+ * @param camera The offset uniforms about the center of the camera of the draw (null when it is not
+ *   known: the pictures then do not get smaller with the distance)
  * @internal
  */
 export function writeRowsUniforms(
@@ -144,6 +156,8 @@ export function writeRowsUniforms(
   pointsOnly: boolean,
   motion: RowsMotion = NO_ROWS_MOTION,
   origin: readonly [number, number] = chunk.data.origin,
+  pictureCount = 0,
+  camera: OffsetUniforms | null = null,
 ): void {
   const locations = program.locations;
   const memo = program.memo;
@@ -154,6 +168,8 @@ export function writeRowsUniforms(
     if (locations.coords) gl.uniform1i(locations.coords, UNIT_COORDS);
     if (locations.rowStyles) gl.uniform1i(locations.rowStyles, UNIT_ROW_STYLES);
     if (locations.styles) gl.uniform1i(locations.styles, UNIT_STYLES);
+    if (locations.pictures) gl.uniform1i(locations.pictures, UNIT_PICTURES);
+    if (locations.pictureAtlas) gl.uniform1i(locations.pictureAtlas, UNIT_PICTURE_ATLAS);
     if (locations.viewport) {
       gl.uniform2f(locations.viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
     }
@@ -217,12 +233,23 @@ export function writeRowsUniforms(
     ],
     [locations.fillCull, 'fillCull', terrain.renderState.active ? 1 : 0],
     [locations.pointsOnly, 'pointsOnly', pointsOnly ? 1 : 0],
+    [locations.pictureCount, 'pictureCount', pictureCount],
   ];
   for (const [location, key, value] of values) {
     if (location && (stale || memo[key] !== value)) {
       gl.uniform1f(location, value);
       memo[key] = value;
     }
+  }
+  // The distance of the center of the screen, read by the pictures only
+  const centerW = camera?.projectionCenter[3] ?? 0;
+  if (
+    pictureCount > 0 &&
+    locations.cameraToCenterW &&
+    (stale || memo.cameraToCenterW !== centerW)
+  ) {
+    gl.uniform1f(locations.cameraToCenterW, centerW);
+    memo.cameraToCenterW = centerW;
   }
   writeRowsMotion(gl, program, origin, motion, stale);
 }
@@ -306,6 +333,8 @@ export function emptyMemo(): RowsUniformMemo {
     surfacesFlat: Number.NaN,
     pointsOnly: Number.NaN,
     fillCull: Number.NaN,
+    pictureCount: Number.NaN,
+    cameraToCenterW: Number.NaN,
     motionSets: Number.NaN,
     motionValues: null,
     motionRevision: Number.NaN,
@@ -353,5 +382,9 @@ export function locationsOf(
     originShifts: at('u_origin_shifts'),
     turnPass: at('u_turn_pass'),
     turnSide: at('u_turn_side'),
+    pictures: at('u_pictures'),
+    pictureAtlas: at('u_picture_atlas'),
+    pictureCount: at('u_picture_count'),
+    cameraToCenterW: at('u_camera_to_center_w'),
   };
 }

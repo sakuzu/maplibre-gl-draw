@@ -42,6 +42,9 @@
  * share of the parts that give way (`fits`), and is refused otherwise (`refused`), drawing nothing;
  * the side that draws the rows draws them another way then.
  *
+ * The points of a chunk that have a picture are drawn with it from the pictures given to the draw
+ * (`rows-pictures.ts`).
+ *
  * On a frame the drape paints, the points of a chunk packed for the surface take the test of the
  * terrain hiding them from the camera (`rows-occlusion.ts`; `drawRange` with `ghosts`).
  */
@@ -77,6 +80,7 @@ import {
   writeCollapsedInstance,
 } from './rows-format.js';
 import { TerrainOcclusionUniforms } from './rows-occlusion.js';
+import { type DrawnPictures, PictureUnits } from './rows-pictures.js';
 import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
 import { ORIGIN_SHIFT_FLOATS, type RowsPass, writeOriginShifts } from './rows-turns.js';
 import {
@@ -218,6 +222,7 @@ export class RowsRenderer {
   private readonly patched = new Set<RowsChunk>();
   /** The palettes of the chunks alive */
   private readonly palettes = new Set<RowsPalette>();
+  private readonly pictureUnits: PictureUnits;
   private readonly originShift: [number, number] = [0, 0];
   /** The shift of the origin of each turn, for the chunk drawn */
   private readonly originShifts = new Float32Array(ORIGIN_SHIFT_FLOATS);
@@ -247,6 +252,7 @@ export class RowsRenderer {
     this.gl = gl;
     this.terrain = terrain;
     this.ledger = ledger;
+    this.pictureUnits = new PictureUnits(gl, ledger, ROWS_PART);
     this.cornerBuffer = gl.createBuffer();
     if (this.cornerBuffer) {
       ledger.record(this.cornerBuffer, ROWS_PART, 'buffer');
@@ -626,6 +632,8 @@ export class RowsRenderer {
    *   chunk is projected from the base camera of the pass then, on the terrain of that camera, and
    *   not from the camera of the copy of the world being drawn (when omitted, from that one, where
    *   it is packed)
+   * @param pictures What the pictures of its points are drawn from (null, or omitted: every point
+   *   is drawn without one)
    * The chunk is drawn with the variant of the program that cuts the dashes when it is marked
    * dashed, with the one without them otherwise
    *
@@ -643,6 +651,7 @@ export class RowsRenderer {
     pointsOnly = false,
     motion: RowsMotion = NO_ROWS_MOTION,
     pass?: RowsPass,
+    pictures?: DrawnPictures | null,
   ): boolean {
     const program = chunk.dashed ? this.dashedProgram : this.program;
     if (!chunk.uploaded || !program) return false;
@@ -680,6 +689,7 @@ export class RowsRenderer {
     }
     writeRowsTurns(gl, program.locations, this.originShifts, pass);
     const stations = this.stationsOf(chunk);
+    const drawnPictures = data.pictures && pictures ? pictures : null;
     writeRowsUniforms(
       gl,
       this.terrain,
@@ -691,10 +701,13 @@ export class RowsRenderer {
       pointsOnly,
       motion,
       pass?.origin,
+      drawnPictures?.count,
+      camera,
     );
     program.ghosts.write(ghosts && data.lines.surface, this.terrain, center);
     program.rowState.bind(rowState);
     this.bindTextures(chunk);
+    this.pictureUnits.bind(drawnPictures);
     // The faces of the fills are told apart by their winding on the screen (counterclockwise is
     // in front, as the fills cut on the terrain are wound)
     if (this.terrain.renderState.active) gl.frontFace(gl.CCW);
@@ -735,6 +748,7 @@ export class RowsRenderer {
     const gl = this.gl;
     for (const chunk of [...this.queued]) this.disposeChunk(chunk);
     this.releaseProgram();
+    this.pictureUnits.dispose();
     for (const palette of this.palettes) this.deletePaletteTexture(palette);
     this.palettes.clear();
     if (this.cornerBuffer) {
@@ -1035,6 +1049,7 @@ function layoutOf(data: RowsChunkData): RowsChunkLayout {
     palette: data.palette,
     lines: { ...data.lines },
     centers: centersOf(data),
+    pictures: data.pictures,
   };
 }
 

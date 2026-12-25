@@ -62,13 +62,15 @@ lines.
 
 Rows drawn as datasets, given as a table, on a map with a background layer
 only, in a fixed 1280 x 800 map. The rows are read from a GeoJSON file or
-are points made in the page.
+are points made in the page (with small polygons in turn for `mixed`).
 
 | Parameter | Meaning | Default |
 | --- | --- | --- |
-| `data` | Address of a GeoJSON file, or `points` | `points` |
+| `data` | Address of a GeoJSON file, `points` or `mixed` | `points` |
 | `n` | Number of points made in the page | `10000` |
 | `order` | `file`, `hilbert` or `shuffled` | `file` |
+| `pictures` | Number of pictures the points are drawn with | `0` |
+| `there` | `0` leaves every picture out of its texture | `1` |
 | `split` | Number of datasets the rows are dealt to | `1` |
 | `thinning` | `1` thins the points that overlap | `0` |
 | `terrain` | `1` puts hills made in the page under the rows | `0` |

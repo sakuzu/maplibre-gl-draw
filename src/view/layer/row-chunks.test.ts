@@ -4,8 +4,8 @@
 /**
  * How the chunks of a set of rows are cut, looked at, built and drawn (`RowChunks`), over rows held
  * in a list: the ranges given whose rows are not looked at yet, the camera moving, the budget, a set
- * of one side and a set of two sides going from one drawing to another, and the order of the drawing
- * by kind
+ * of one side and a set of two sides going from one drawing to another, the pictures of the points,
+ * and the order of the drawing by kind
  */
 
 import { describe, expect, it } from 'vitest';
@@ -15,6 +15,7 @@ import { GpuLedger } from '../gpu-ledger.js';
 import { NEUTRAL_DRAW_FACTORS } from '../renderers/draw-factors.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
 import { type RowsChunkData, RowsPalette } from '../renderers/rows/rows-format.js';
+import type { DrawnPictures } from '../renderers/rows/rows-pictures.js';
 import { DRAPED_ROWS_PART, type RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { createChunkBuildBudget } from '../retained/chunk-scheduler.js';
 import {
@@ -37,6 +38,8 @@ interface Row {
   readonly type: string;
   readonly at: readonly [number, number];
   readonly kind: TableRunKind;
+  /** The number of its picture (none when omitted) */
+  readonly picture?: number;
 }
 
 interface Group {
@@ -80,6 +83,7 @@ const ROWS: RowsToDraw<Group> = {
   styleNumberOf: () => 0,
   styleOf: () => undefined,
   styleEpochOf: () => 0,
+  pictureNumberOf: (group, row) => group.rows[row].picture ?? 0,
   featureIdOf: (_group, row) => String(row),
 };
 
@@ -104,10 +108,12 @@ function scene(
   rows: readonly Row[],
   ranges: PreparedRanges | null = null,
   sides: Pick<RowChunksEnv, 'bothSides' | 'wholeFirst'> = { bothSides: false, wholeFirst: false },
+  pictures?: DrawnPictures,
 ) {
   const drawn: string[] = [];
   const looked: number[] = [];
   const live = new Set<RowsChunk>();
+  const picturesGiven: unknown[] = [];
   const queued = new Set<RowsChunk>();
   const renderer = {
     createChunk: (data: RowsChunkData, part = 'rows') => {
@@ -124,8 +130,10 @@ function scene(
       gpu.disposed = true;
       live.delete(gpu);
     },
-    drawRange: ({ data }: RowsChunk, from: number, to: number) => {
+    drawRange: ({ data }: RowsChunk, from: number, to: number, ...rest: unknown[]) => {
       drawn.push(`rows ${data.rowBase + from}-${data.rowBase + to}`);
+      // (the pictures are the last of the parameters)
+      picturesGiven.push(rest[8]);
     },
   } as unknown as RowChunksPass['rows'];
   const renderers = {
@@ -142,12 +150,14 @@ function scene(
   } as unknown as RowChunksPass['renderers'];
   const styles = {
     slots: {
+      point: () => ({ shape: 'circle', packed: new Float64Array(10).fill(5) }),
       ruleColorOf: () => null,
       // Nothing of a polygon is seen: it is packed without instances
       polygon: () => ({ hasStroke: false, fillColor: [0, 0, 0, 0] }),
     },
     palette: new RowsPalette(),
     point: () => null,
+    marker: () => -1,
   } as unknown as RowsStyles<Group>;
   const set: TestSet = {
     ...newRowSetSide(),
@@ -186,17 +196,22 @@ function scene(
       built: () => true,
       drawOne: (_set, row) => drawn.push(`one ${row}`),
       endOnes: () => {},
+      ...(pictures && { picturesOf: () => pictures }),
     },
     { ledger: new GpuLedger(), stats, ...sides },
   );
   /** Draws a frame, and gives what it drew */
-  const frame = ({ settled = true, ms = Number.POSITIVE_INFINITY } = {}): string[] => {
+  const frame = ({
+    settled = true,
+    ms = Number.POSITIVE_INFINITY,
+    bounds = VIEW,
+  } = {}): string[] => {
     drawn.length = 0;
     chunks.beginFrame();
     chunks.beginPass({
       projectionData: {} as RowChunksPass['projectionData'],
       zoom: 4,
-      bounds: VIEW,
+      bounds,
       factors: NEUTRAL_DRAW_FACTORS,
       budget: createChunkBuildBudget(ms),
       settled,
@@ -209,7 +224,7 @@ function scene(
     }
     return [...drawn];
   };
-  return { chunks, set, frame, looked, live, stats };
+  return { chunks, set, frame, looked, live, stats, picturesGiven };
 }
 
 /** The rows of each chunk of a set, and whether they were looked at */
@@ -432,6 +447,62 @@ describe('a set that goes from one drawing to another', () => {
     expect([...live].map(({ part }) => part)).toEqual(['rows']);
     chunks.release(set);
     expect(live.size).toBe(0);
+  });
+});
+
+describe('the pictures of the points', () => {
+  const rows: Row[] = [
+    { ...point(1), picture: 3 },
+    { ...point(2), type: 'Polygon' },
+    { ...point(3), picture: 1 },
+    { ...point(100), picture: 2 },
+  ];
+  const one = { bothSides: false, wholeFirst: false };
+
+  it('are given to the draws of the chunks, by the host that has any', () => {
+    const pictures = {} as DrawnPictures;
+    const pictured = scene(rows, null, one, pictures);
+    pictured.frame();
+    expect(pictured.picturesGiven).toHaveLength(1);
+    expect(pictured.picturesGiven[0]).toBe(pictures);
+    const plain = scene(rows);
+    plain.frame();
+    expect(plain.picturesGiven).toEqual([null]);
+  });
+
+  it('are listed by the chunks, those of the frames the drape paints too', () => {
+    const { frame, set, live } = scene(rows, null, one, {} as DrawnPictures);
+    const listed = () => [...live].map(({ data }) => [...(data.pictures?.numbers ?? [])]);
+    frame();
+    expect(listed()).toEqual([[3, 1, 2]]);
+    set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 1 };
+    frame();
+    expect(listed()).toEqual([[3, 1, 2]]);
+  });
+
+  it('are asked for by the chunks built in the view of the pass', () => {
+    const ranges = rangesOf(
+      [0, 2, 3, 4],
+      [
+        [1, 2],
+        [3, 3],
+        [100, 100],
+      ],
+    );
+    const { frame, set, chunks, live } = scene(rows, ranges);
+    frame({ settled: false });
+    expect(chunks.chunksInView(set)).toEqual([]);
+    frame();
+    expect(chunks.chunksInView(set)).toEqual([...live]);
+    expect(chunks.chunksInView(set).map(({ data }) => [...(data.pictures?.numbers ?? [])])).toEqual(
+      [[3], [1]],
+    );
+    // Built, and out of the view of another pass
+    frame({ bounds: [2.5, -10, 10, 10] });
+    expect(chunks.chunksInView(set).map(({ data }) => [...(data.pictures?.numbers ?? [])])).toEqual(
+      [[1]],
+    );
+    expect(live.size).toBe(2);
   });
 });
 

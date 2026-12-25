@@ -111,7 +111,6 @@ function highlightInput(
     datasetId: 'c',
     drapedFills: false,
     prepare: (f) => f,
-    isExternalPoint: () => false,
     ...overrides,
   };
 }
@@ -146,12 +145,27 @@ describe('drawSelectionHighlight', () => {
     expect(drawn.map((f) => f.style?.pointColor)).toEqual([SELECTION_HIGHLIGHT_COLOR, undefined]);
   });
 
-  it('a point drawn by an external renderer keeps only the halo underneath', () => {
+  it('a point with a picture is drawn with it after the highlight of all, not in its shape', () => {
     const { target, drawn } = createTarget();
+    const order: string[] = [];
+    vi.mocked(target.endFrame).mockImplementation(() => order.push('end'));
+    const plain = { ...POINT, id: 'plain' };
     drawSelectionHighlight(
-      highlightInput(target, { selected: [POINT], isExternalPoint: () => true }),
+      highlightInput(target, {
+        selected: [POINT, plain],
+        pictures: {
+          rows: [4, 7],
+          has: (row) => row === 4,
+          redraw: (row) => order.push(`row ${row}`),
+        },
+      }),
     );
-    expect(drawn).toHaveLength(1);
+    expect(drawn.map((f) => [f.id, f.style?.pointColor])).toEqual([
+      [POINT.id, SELECTION_HIGHLIGHT_COLOR],
+      ['plain', SELECTION_HIGHLIGHT_COLOR],
+      ['plain', undefined],
+    ]);
+    expect(order).toEqual(['end', 'row 4']);
   });
 
   it('a hidden feature or one out of view is not highlighted', () => {

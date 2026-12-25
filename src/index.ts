@@ -180,11 +180,15 @@ export type {
   DatasetOptions,
   DatasetOrder,
   DatasetPlacement,
+  DatasetPointPictures,
   DatasetProvider,
   DatasetRow,
   DatasetsCollection,
   DatasetThinningStats,
   DatasetZoomScale,
+  PointPictureRequest,
+  PointPictureResult,
+  PointPictureSource,
 } from './api/datasets.js';
 
 // Store

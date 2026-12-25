@@ -186,7 +186,6 @@ in a few places only, and this is accepted:
 
 - On a frame the terrain drape paints, the points are drawn after every
   polygon and line
-- The points an external renderer draws are in front of the rows
 - The selected rows are highlighted in front of the others
 - Near the seam of the antimeridian, in rare cases such as rows stored
   outside -180 to 180 degrees

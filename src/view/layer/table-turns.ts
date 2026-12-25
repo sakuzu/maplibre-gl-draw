@@ -14,6 +14,7 @@
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
 import { widenPacked } from '../renderers/rows/rows-format.js';
+import type { DrawnPictures } from '../renderers/rows/rows-pictures.js';
 import type { RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import type { RowsPass } from '../renderers/rows/rows-turns.js';
 import type { RowsMotion } from '../renderers/rows/rows-uniforms.js';
@@ -38,6 +39,8 @@ export interface TableTurnsHost<S> {
   turnsOf(set: S, chunk: RowsChunkState, frame: TableTurnFrame): readonly number[];
   /** The motions a chunk is drawn with (none when undefined) */
   motionOf(set: S, chunk: RowsChunkState): RowsMotion | undefined;
+  /** What the pictures of the points of a set are drawn from (null for none) */
+  picturesOf(set: S): DrawnPictures | null;
   /** Records a range drawn, for the tests */
   record(set: S, kind: TableRunKind, from: number, to: number): void;
 }
@@ -79,6 +82,7 @@ export class TableTurns<S = GroupCache> {
           false,
           host.motionOf(set, chunk),
           turn,
+          host.picturesOf(set),
         );
       host.record(set, chunk.range.kind, from, to);
     });
@@ -113,6 +117,7 @@ export class TableTurns<S = GroupCache> {
           true,
           undefined,
           turn,
+          host.picturesOf(set),
         );
       host.record(set, 'rows', from, to);
     });

@@ -60,6 +60,7 @@ import type {
   DatasetOptions,
   DatasetOrder,
   DatasetPass,
+  DatasetPointPictures,
   DatasetRow,
   DatasetZoomScale,
   DisplayHitTestFn,
@@ -140,6 +141,8 @@ export class DatasetImpl implements Dataset {
 
   /** The features of the selected rows (in draw order; only the ids that exist are held) */
   private selected: Feature[] = [];
+  /** The rows of them, in the same order */
+  private selectedRows: number[] = [];
 
   private removed = false;
   /** Whether the 'change' of a band followed by a frame is waiting to be sent */
@@ -147,21 +150,6 @@ export class DatasetImpl implements Dataset {
   /** Cancels the waiting picking of the winners of the nearby bands (null = nothing waits) */
   private cancelPrefetch: (() => void) | null = null;
   private readonly deps: DatasetDeps;
-
-  /** Predicate that picks out the points drawn by an external renderer (null when not injected) */
-  private externalPointRender: ((feature: Feature) => boolean) | null;
-
-  /**
-   * Whether it is a point drawn by an external renderer (core does not draw it)
-   *
-   * The three paths (retained, immediate, selection) look only at this one. Scattering the test
-   * across each path would produce a disagreement such as "the circle comes back only when it is
-   * selected" the moment one of them is forgotten. The line that puts `MultiPoint` out of scope
-   * is also closed in here (when one feature has several points far apart, the unit to delegate
-   * to the external renderer is undefined; it is the same line as the collision thinning).
-   */
-  private readonly isExternallyRenderedPoint = (feature: Feature): boolean =>
-    feature.type === 'Point' && this.externalPointRender?.(feature) === true;
 
   constructor(options: DatasetOptions, deps: DatasetDeps) {
     const given = [options.rows, options.table, options.provider].filter(
@@ -176,16 +164,12 @@ export class DatasetImpl implements Dataset {
     this.interactive = options.interactive ?? false;
     this.styler = new DisplayFeatureStyler(options.styleRule, options.baseStyle);
     this.zoomScale = options.zoomScale ?? null;
-    this.externalPointRender = options.externalPointRender ?? null;
     this.deps = deps;
 
     this.drawing = new DatasetRowsDrawing({
       datasetId: this.id,
       styler: this.styler,
       drawnRows: () => this.thinning.mask,
-      // Not passed when it is not injected (no feature is made to ask)
-      externalPointFilter: () =>
-        this.externalPointRender ? this.isExternallyRenderedPoint : undefined,
       drapedFills: () => this.drapedFills,
       requestRepaint: () => this.deps.requestRepaint(),
       onPixelRatioChange: () => {
@@ -194,6 +178,7 @@ export class DatasetImpl implements Dataset {
       pixelRatio: deps.pixelRatio,
       triangulationScheduler: deps.triangulationScheduler,
     });
+    if (options.pointPictures) this.drawing.setPointPictures(options.pointPictures);
     this.thinning = new CollisionThinningState(
       {
         rows: () => this.source,
@@ -278,20 +263,20 @@ export class DatasetImpl implements Dataset {
 
   setStyleRule(rule: StyleRule | undefined): void {
     this.styler.setRule(rule);
-    this.restyle(true);
+    this.restyle();
   }
 
   setBaseStyle(style: DatasetBaseStyle | undefined): void {
     this.styler.setBase(style);
-    this.restyle(true);
+    this.restyle();
   }
 
-  setExternalPointRender(predicate: ((feature: Feature) => boolean) | undefined): void {
-    this.externalPointRender = predicate ?? null;
-    // The chunks go at once, and are not drawn until the new ones are built: the pictures of the
-    // external renderer would be laid over the points they hold
-    this.styler.clear();
-    this.restyle(false);
+  setPointPictures(pictures: DatasetPointPictures | undefined): void {
+    if (!pictures && !this.drawing.pictured) return;
+    // Neither the footprint of the thinning nor what the drape draws comes from the pictures
+    this.drawing.setPointPictures(pictures ?? null);
+    this.emit('change', { reason: 'style' });
+    this.deps.requestRepaint();
   }
 
   setZoomScale(zoomScale: DatasetZoomScale | null): void {
@@ -328,6 +313,7 @@ export class DatasetImpl implements Dataset {
     if (sameFeatureIds(this.selected, next)) return;
 
     this.selected = next;
+    this.selectedRows = rows;
     this.emit('change', { reason: 'selection' });
     this.deps.requestRepaint();
   }
@@ -610,7 +596,13 @@ export class DatasetImpl implements Dataset {
       datasetId: this.id,
       drapedFills: this.drapedFills,
       prepare: (feature) => this.styler.prepareIfStyled(feature),
-      isExternalPoint: this.isExternallyRenderedPoint,
+      pictures: this.drawing.pictured
+        ? {
+            rows: this.selectedRows,
+            has: (row) => this.drawing.redrawsRow(row),
+            redraw: (row) => this.drawing.redrawRow(row),
+          }
+        : undefined,
     });
   }
 
@@ -682,6 +674,7 @@ export class DatasetImpl implements Dataset {
     this.drawing.dispose();
     this.source = new FeatureArraySource([]);
     this.selected = [];
+    this.selectedRows = [];
     this.thinning.clear();
     this.styler.clear();
     this.listeners.clear();
@@ -721,12 +714,7 @@ export class DatasetImpl implements Dataset {
     factors: RetainedDrawFactors,
   ): void {
     const rows = this.source.index.search(bounds).filter((row) => this.thinning.isDrawnRow(row));
-    let visible = this.styler.prepareAll(this.featuresOf(rows));
-    // A point drawn by an external renderer is not drawn by core (without a predicate it passes
-    // straight through)
-    if (this.externalPointRender) {
-      visible = visible.filter((feature) => !this.isExternallyRenderedPoint(feature));
-    }
+    const visible = this.styler.prepareAll(this.featuresOf(rows));
     if (visible.length === 0) return;
 
     target.beginFrame(projectionData, zoom, undefined, factors);
@@ -748,7 +736,8 @@ export class DatasetImpl implements Dataset {
     // remained points at the row of the new contents)
     if (this.selected.length > 0) {
       const selectedIds = new Set(this.selected.map((feature) => feature.id));
-      this.selected = source.rowsOfIds(selectedIds).map((row) => source.featureAt(row));
+      this.selectedRows = source.rowsOfIds(selectedIds);
+      this.selected = this.selectedRows.map((row) => source.featureAt(row));
     }
 
     this.contentsGeneration++;
@@ -777,17 +766,16 @@ export class DatasetImpl implements Dataset {
   }
 
   /**
-   * The appearance changed: pick the winners again, build every chunk again and tell the listeners
-   *
-   * @param keepDrawing Whether the chunks before are drawn until the new ones are built
+   * The appearance changed: pick the winners again, build every chunk again (those before are drawn
+   * until then) and tell the listeners
    */
-  private restyle(keepDrawing: boolean): void {
+  private restyle(): void {
     this.styleRevision++;
     // The chunks are rebuilt anyway; the change of the drawn rows is part of this change
     if (this.syncDrawnRows()) this.drawnRowsRevision++;
     this.schedulePrefetch();
     this.contentRevision++;
-    this.drawing.restyle(keepDrawing);
+    this.drawing.restyle();
     this.emit('change', { reason: 'style' });
     this.deps.requestRepaint();
   }

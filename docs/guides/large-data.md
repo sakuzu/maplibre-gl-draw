@@ -204,7 +204,7 @@ for one:
   `listDrawnRows(bbox)` builds none (see
   [reading by row](#reading-by-row)). Snapping to datasets builds the
   rows too
-- `externalPointRender` is called with each point row
+- `pointPictures.pictureOf` is called with each point row
 - On a map with terrain, the lines and polygons draped over it, with a
   solid or a dashed outline alike, are built as features
 
@@ -685,22 +685,75 @@ draw.on('dataset.removed', ({ datasetId }) => {
 A dataset removed and added again under the same ID is a new object, so
 it arrives as a remove and then an add.
 
-## Drawing points yourself
+## Drawing points with pictures
 
-`externalPointRender` picks point rows: for a `Point` for which it
-returns true, the library draws nothing, and your own renderer draws it.
-The point still takes part in thinning, hit testing and selection, so the
-behavior stays the same. `setExternalPointRender` replaces it later.
+`pointPictures` draws `Point` rows with pictures, such as emoji or map
+symbols, in the order of the rows: a polygon after a point covers its
+picture, and one before it lies under it. A picture is as high as the
+point is wide, its outline left out. Thinning, hit testing and selection
+work as they do for a circle.
+
+`pictureOf` gives the name of the picture of a row, or null for a point
+drawn in its shape. It is asked once for a row, and again after
+`setPointPictures`, `setBaseStyle` and `setStyleRule`. `source` holds the
+pictures in one texture, and its `resolve` is asked where they are on
+every drawing. A picture that is not ready has the last of its five
+values at 0; its points are drawn in their shape until the source has it
+and asks the map for a repaint.
+
+This source has two square pictures side by side in one image:
 
 <!-- docs-check: with datasets -->
 
 ```ts
+import type { PointPictureSource } from '@sakuzu/maplibre-gl-draw';
+
+const names = ['station', 'port'];
+let texture: WebGLTexture | null = null;
+
+function makeTexture(
+  gl: WebGL2RenderingContext,
+  sheet: ImageBitmap,
+): WebGLTexture {
+  const made = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, made);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  return made;
+}
+
+function sourceOf(sheet: ImageBitmap): PointPictureSource {
+  return {
+    resolve({ gl, pictures }) {
+      texture ??= makeTexture(gl, sheet);
+      // u0, v0, u1, v1, then the width by the height
+      const places = pictures.flatMap((name) => {
+        const at = names.indexOf(name);
+        return at < 0 ? [0, 0, 0, 0, 0] : [at / 2, 0, (at + 1) / 2, 1, 1];
+      });
+      return { texture, places: new Float32Array(places) };
+    },
+  };
+}
+
+const image = await fetch('/symbols.png');
 draw.datasets.add({
-  id: 'stations',
+  id: 'places',
   rows,
-  externalPointRender: (row) => row.properties?.kind === 'station',
+  pointPictures: {
+    pictureOf: (row) => row.properties?.kind ?? null,
+    source: sourceOf(await createImageBitmap(await image.blob())),
+  },
 });
 ```
+
+The colors of the texture are multiplied by their alpha. `resolve` runs
+in the middle of drawing: beside the `TEXTURE_2D` binding of the active
+texture unit, put back any state of WebGL you change. Until the program
+that draws the rows in one draw is ready, and where it cannot be made,
+the points are drawn in their shape.
 
 ## Taking a picture
 

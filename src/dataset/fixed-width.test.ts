@@ -42,7 +42,7 @@ function widthOf(input: TestRowInput, at: number) {
     featureStyle: DEFAULT_FEATURE_STYLE_CONFIG,
   });
   const source = new FeatureArraySource(toRows([input]).map(normalizeDisplayFeature));
-  const rows = new DatasetRows(source, 'data', () => false);
+  const rows = new DatasetRows(source, 'data');
   const styler = new DisplayFeatureStyler(undefined, undefined);
   const slots = new RowStyleSlots(resolver, rows, undefined, (own, color, channel) =>
     styler.effectiveStyle(own, color, channel),

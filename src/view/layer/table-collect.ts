@@ -40,6 +40,7 @@ import {
   segmentMetersXY,
   WORLD_TILE_SIZE,
 } from '../renderers/line/line-geometry.js';
+import type { PointShape } from '../renderers/point/point-instance.js';
 import { POINT_SHAPE_CODE } from '../renderers/point/point-sdf.js';
 import { buildEarcutInput } from '../renderers/polygon/earcut-input.js';
 import type { PolygonTriangulator } from '../renderers/polygon/triangulator.js';
@@ -106,7 +107,7 @@ export const ROWS_LAYOUT = {
 } as const;
 
 /** What a resolved style draws */
-type ResolvedKind = 'point' | 'line' | 'polygon';
+type ResolvedKind = 'point' | 'marker' | 'line' | 'polygon';
 
 /** The numbers of the styles resolved from one number of style */
 interface ResolvedNumbers extends Readonly<Record<ResolvedKind, ByTypeAndColor<number>>> {
@@ -191,10 +192,30 @@ export class RowsStyles<G extends object = RowGroup> {
   point(style: number, type: string, ruleColor: string | null): number | null {
     const known = this.known(style, 'point', type, ruleColor);
     if (known !== undefined) return known;
+    const { shape } = this.slots.point(style, type, ruleColor);
+    return shape ? this.addPoint(style, 'point', type, ruleColor, shape) : null;
+  }
+
+  /**
+   * The number of the style of a point drawn with a picture, which it shows while the picture is not
+   * there: that of the point, or a circle for a shape that is not instanced
+   */
+  marker(style: number, type: string, ruleColor: string | null): number {
+    const point = this.point(style, type, ruleColor);
+    if (point !== null) return point;
+    const known = this.known(style, 'marker', type, ruleColor);
+    return known ?? this.addPoint(style, 'marker', type, ruleColor, 'circle');
+  }
+
+  private addPoint(
+    style: number,
+    kind: 'point' | 'marker',
+    type: string,
+    ruleColor: string | null,
+    shape: PointShape,
+  ): number {
     const slot = this.slots.point(style, type, ruleColor);
-    if (!slot.shape) return null;
-    const shape = slot.shape;
-    return this.add(style, 'point', type, ruleColor, ROWS_LAYOUT.point, () => {
+    return this.add(style, kind, type, ruleColor, ROWS_LAYOUT.point, () => {
       const v = this.values;
       const packed = slot.packed;
       for (let i = 0; i < 8; i++) v[i] = packed[i];
@@ -294,6 +315,7 @@ export class RowsStyles<G extends object = RowGroup> {
       held = {
         epoch,
         point: new ByTypeAndColor(),
+        marker: new ByTypeAndColor(),
         line: new ByTypeAndColor(),
         polygon: new ByTypeAndColor(),
       };
@@ -314,7 +336,9 @@ export class RowsStyles<G extends object = RowGroup> {
     const { kind, type, ruleColor } = entry;
     if (held[kind].get(type, ruleColor) !== number) return;
     held[kind].delete(type, ruleColor);
-    if (held.point.empty && held.line.empty && held.polygon.empty) this.byStyle.delete(entry.style);
+    if (held.point.empty && held.marker.empty && held.line.empty && held.polygon.empty) {
+      this.byStyle.delete(entry.style);
+    }
   }
 }
 
@@ -574,7 +598,9 @@ export function resolveRowStyle<G extends object>(
     }
     case 'Point':
     case 'MultiPoint':
-      return context.rowsStyles.point(style, type, ruleColor) ?? -1;
+      return rows.pictureNumberOf(group, row) > 0
+        ? context.rowsStyles.marker(style, type, ruleColor)
+        : (context.rowsStyles.point(style, type, ruleColor) ?? -1);
     default:
       return -1;
   }
@@ -584,7 +610,7 @@ export function resolveRowStyle<G extends object>(
  * Packs a row into a chunk drawn in one draw: its style, then its instances in the order they
  * are drawn, and its coordinates
  *
- * - a point: one instance per point
+ * - a point: one instance per point, with the number of its picture (0 for none)
  * - a line: one instance per segment of each part, the parts in order; a dashed line carries the
  *   length of its part before each segment
  * - a polygon: for each polygon of the row in order, the triangles of its fill (when its fill is
@@ -655,14 +681,19 @@ function collectPointRow<G extends object>(
     return;
   }
   const { reader, at } = geometry;
-  const style = context.rowsStyles.point(
-    context.rows.styleNumberOf(group, row),
-    type,
-    context.slots.ruleColorOf(group, row),
-  );
+  const styleNumber = context.rows.styleNumberOf(group, row);
+  const ruleColor = context.slots.ruleColorOf(group, row);
+  const picture = context.rows.pictureNumberOf(group, row);
+  const style =
+    picture > 0
+      ? context.rowsStyles.marker(styleNumber, type, ruleColor)
+      : context.rowsStyles.point(styleNumber, type, ruleColor);
   // A shape that is not instanced is drawn at once; it is not packed
   if (style === null) return;
   writeRowStyle(draft, styleAt, style, undefined);
+  if (picture > 0) {
+    draft.picture(picture, context.slots.point(styleNumber, type, ruleColor).packed[8] as number);
+  }
   const coords = reader.coords;
   const stride = reader.stride;
   const first = reader.vertexStart(at);
@@ -675,7 +706,7 @@ function collectPointRow<G extends object>(
     const index = draft.coord(x - from[0], y - from[1], v - first);
     // On the surface, the elevation of the ground the hit testing projects the point with
     const elevation = terrain ? anchorElevationMeters(terrain, x, y) : 0;
-    draft.instance(ROWS_KIND.point, row, index, -1, -1, -1, elevation);
+    draft.instance(ROWS_KIND.point, row, index, -1, -1, -1, elevation, picture);
   }
 }
 

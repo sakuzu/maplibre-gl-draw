@@ -35,7 +35,8 @@ features, groups, files and layers without writing it.
 - `normalizeImage(image)` makes an image ready to be kept as
   `document.load` does with an image file: at most 4,096 pixels on its
   longer side, encoded as WebP (JPEG or PNG in a browser that cannot
-  encode WebP). It takes and gives a `Blob`, and works in a Worker.
+  encode WebP). It takes and gives a `Blob`, and works in a Worker, where
+  Safari does not hold the page while it encodes.
 - `document.stringify` takes `getFile`, which gives the content of an
   image the document does not hold, so that it is written into the file.
 - `draw.extensions.fileProviders` takes providers of the images the
@@ -111,6 +112,11 @@ features, groups, files and layers without writing it.
   features are all hidden stays an item, with no feature. The built-in
   Store keeps that order beside the whole one, so a range is read without
   the items before it.
+- `DatasetOptions.pointPictures` and `Dataset.setPointPictures` draw the
+  `Point` rows of a dataset with pictures (emoji, map symbols) in the
+  order of the rows, in the same draw as the other rows. `pictureOf`
+  names the picture of a row, and a `PointPictureSource` tells where the
+  pictures are in the texture that holds them.
 
 - A feature keeps the heights and the measures of its positions, whatever
   the other features of its layer have. `Feature.axes`, which
@@ -142,10 +148,8 @@ features, groups, files and layers without writing it.
   row covers every row before it. Rows close together used to be drawn as
   polygons, then lines, then points, and the order between rows further
   apart was kept only roughly. When a dataset relied on that to show its
-  points above its polygons, put the points after the polygons. What
-  an extension draws for `externalPointRender` still lies above every
-  row, and with the terrain on the points can lie above the lines and
-  the polygons.
+  points above its polygons, put the points after the polygons. With
+  the terrain on the points can lie above the lines and the polygons.
 - The pieces a dataset is drawn in follow the order of its rows, not their
   place. Rows sorted by place draw fastest when a small area is in view.
   The points that thinning hides are held on the GPU too.
@@ -159,6 +163,19 @@ features, groups, files and layers without writing it.
   maplibre-gl v6 already ships ES2022 (static blocks in its classes), so
   the browsers it supports with WebGL2 are the same.
 
+### Removed in 3.0.0
+
+- `DatasetOptions.externalPointRender` and
+  `Dataset.setExternalPointRender`. What an extension drew for them lay
+  above every row. Give the pictures with `pointPictures` instead: they are
+  drawn in the order of the rows. Where the predicate returned true,
+  `pictureOf` returns the name of the picture, and null where it returned
+  false; `source.resolve` gives the texture that holds the pictures (see
+  "Drawing points with pictures" in the
+  [large data guide](docs/guides/large-data.md#drawing-points-with-pictures)).
+  Nothing replaces them for drawing what is not a picture, such as a 3D
+  model: `pointPictures` draws only rectangles of one 2D texture.
+
 ### Fixed in 2.3.0
 
 - Several large images on the screen are all drawn. An image took the GPU
@@ -166,8 +183,15 @@ features, groups, files and layers without writing it.
   very coarse, or not at all. Now an image takes the memory of the size it
   is drawn at, and when the images on the screen do not fit together, all
   of them are drawn a little coarser.
+- Safari no longer holds the page for a tenth of a second and more for
+  each large image it draws: the images are decoded in a Worker, made from
+  a `blob:` URL when there are images to decode. Where the
+  Content-Security-Policy of the page does not allow it
+  (`worker-src blob:`), they are decoded on the thread of the page, as
+  before.
 - `document.load`, `parseNative` and `parseGeoJSON` convert an image
-  without holding the thread while the browser encodes it, and an
+  without holding the thread while the browser encodes it (Safari still
+  holds it), and an
   embedded image over 4,096 pixels read in a Worker is scaled down and
   kept. It was left out with its feature.
 - A write of a few features (`update`, `updateMany` and the others) made

@@ -225,6 +225,40 @@ describe('the images, decoded by the browser', () => {
     }
   });
 
+  it.each([
+    ['in a Worker', null, 0],
+    [
+      'on the thread of the page, where its policy allows no Worker of a blob: URL',
+      "worker-src 'none'",
+      1,
+    ],
+  ] as const)('are decoded %s', async (_name, policy, decodedHere) => {
+    const page = await openMapPage(browser, bundle, CAMERA);
+    const colorsOf = { left: '#FF0000', right: '#0000FF', type: 'image/webp' };
+    const dataURL = await twoColors(page, { width: 1600, height: 1200, ...colorsOf });
+    await page.evaluate((content) => {
+      const decode = window.createImageBitmap;
+      const counted = window as unknown as { decoded: number };
+      counted.decoded = 0;
+      window.createImageBitmap = ((...args: Parameters<typeof decode>) => {
+        counted.decoded++;
+        return decode(...args);
+      }) as typeof decode;
+      if (content === null) return;
+      const meta = document.createElement('meta');
+      meta.httpEquiv = 'Content-Security-Policy';
+      meta.content = content;
+      document.head.append(meta);
+    }, policy);
+    const place = { x: 0, y: 0, width: 160, height: 120 };
+    const { failed, colors } = await drawImages(page, [{ id: 'image', dataURL, ...place }]);
+    const decoded = await page.evaluate(() => (window as unknown as { decoded: number }).decoded);
+    await page.close();
+    expect(failed).toEqual([]);
+    expect(near(colors.image.left, [255, 0, 0]), `${colors.image.left}`).toBe(true);
+    expect(decoded).toBe(decodedHere);
+  });
+
   it('come from a file provider when the document does not hold them', async () => {
     const page = await openMapPage(browser, bundle, CAMERA);
     const colorsOf = { left: '#FF0000', right: '#0000FF', type: 'image/webp' };

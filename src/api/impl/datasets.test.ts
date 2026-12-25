@@ -323,20 +323,38 @@ describe('a dataset', () => {
     expect(() => dataset.setCollisionThinning({ marginPx: 'wide' } as never)).toThrow(DrawError);
   });
 
-  it('asks the predicate of the external renderer with rows', () => {
-    const seen: DatasetRow[] = [];
-    const dataset = datasets.add({
-      id: 'd',
-      rows: ROWS,
-      externalPointRender: (row) => {
-        seen.push(row);
-        return false;
-      },
-    });
-    dataset.listVisibleRows([-1, -1, 1, 1]);
-    dataset.setExternalPointRender((row) => row.id === 'a');
-    expect(() => dataset.setExternalPointRender('a' as never)).toThrow(DrawError);
-    for (const row of seen) expect(row.type).toBe('Feature');
+  it('takes the pictures of the points, and refuses what cannot give them', () => {
+    const source = { resolve: () => null };
+    const pictures = { pictureOf: () => 'star', source };
+    const dataset = datasets.add({ id: 'd', rows: ROWS, pointPictures: pictures });
+    const changes: unknown[] = [];
+    dataset.on('changed', (change) => changes.push(change));
+    dataset.setPointPictures(pictures);
+    dataset.setPointPictures(undefined);
+    dataset.setPointPictures(undefined);
+    expect(changes).toEqual([{ reason: 'style' }, { reason: 'style' }]);
+    // An instance of a class, with its methods on the prototype
+    class Atlas {
+      resolve() {
+        return null;
+      }
+    }
+    dataset.setPointPictures({ pictureOf: () => null, source: new Atlas() });
+    const wrong = [
+      null,
+      'star',
+      {},
+      { pictureOf: () => null },
+      { source },
+      { ...pictures, source: {} },
+    ];
+    for (const value of wrong) {
+      expect(() => dataset.setPointPictures(value as never)).toThrow(DrawError);
+      expect(() => datasets.add({ id: 'e', rows: [], pointPictures: value as never })).toThrow(
+        DrawError,
+      );
+    }
+    expect(datasets.has('e')).toBe(false);
   });
 
   it('asks its provider with a BBox and fetches again after refresh', async () => {

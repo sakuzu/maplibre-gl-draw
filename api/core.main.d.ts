@@ -3718,7 +3718,8 @@ export interface NormalizedImage {
  * Makes an image ready to be kept, as `document.load` does with an image file: one larger than
  * 4,096 pixels on its longer side is scaled down to it, and the image is encoded as WebP. A
  * browser that cannot encode WebP gives JPEG for an image without a transparent pixel, and PNG
- * for the others. It works in a Worker too, where an SVG cannot be decoded.
+ * for the others. Safari holds the thread that calls it for some tenths of a second for a large
+ * image: call it in a Worker to avoid that. An SVG cannot be decoded in a Worker.
  *
  * @param image - The image, in any format the browser decodes
  * @returns The image and its size in pixels
@@ -4390,8 +4391,11 @@ export interface Dataset {
     getZoomScale(): DatasetZoomScale | null;
     /** Replaces the default look; `undefined` removes it. */
     setBaseStyle(style: DatasetBaseStyle | undefined): void;
-    /** Replaces the function that picks the point rows another renderer draws. */
-    setExternalPointRender(predicate: ((row: DatasetRow) => boolean) | undefined): void;
+    /**
+     * Replaces the pictures the point rows are drawn with, and asks every row for its picture
+     * again; `undefined` removes them.
+     */
+    setPointPictures(pictures: DatasetPointPictures | undefined): void;
     /** The default look, or `undefined` when none is set. */
     getBaseStyle(): DatasetBaseStyle | undefined;
     /** Every row, in drawing order, without the rule colors and the default look. */
@@ -4455,8 +4459,8 @@ export type DatasetOptions = {
     zoomScale?: DatasetZoomScale;
     /** The thinning of overlapping points */
     collisionThinning?: DatasetCollisionThinning;
-    /** Picks the point rows that another renderer draws; they are not drawn by the dataset */
-    externalPointRender?: (row: DatasetRow) => boolean;
+    /** The pictures the point rows are drawn with, in the order of the rows */
+    pointPictures?: DatasetPointPictures;
 } & ({
     /** The rows as GeoJSON features */
     rows: readonly DatasetRow[];
@@ -4497,6 +4501,72 @@ export type DatasetRow = GeoJSONFeature<Geometry | null> & {
     /** The look of the row; it wins over the style rule and the base style of the dataset */
     style?: FeatureStyle;
 };
+
+/**
+ * The pictures the point rows of a dataset are drawn with, such as emoji or map symbols. Each
+ * is as high as the point is wide, its stroke left out, and is drawn at the place of its row in
+ * the order of the rows.
+ */
+export interface DatasetPointPictures {
+    /**
+     * Returns the name of the picture of a point row, or `null` for a point drawn in its shape. A
+     * row whose geometry is a `MultiPoint` is not asked for.
+     *
+     * A row is asked for once, and again when its dataset is given pictures, a base style or a
+     * style rule. When it throws, the point is drawn in its shape.
+     */
+    pictureOf(row: DatasetRow): string | null;
+    /** What holds the pictures */
+    readonly source: PointPictureSource;
+}
+
+/**
+ * Holds pictures in one texture and tells where each of them is. Datasets can share one.
+ */
+export interface PointPictureSource {
+    /**
+     * Returns where the pictures about to be drawn are, or `null` while there is no texture. The
+     * points are drawn without a picture then, and also when it throws.
+     *
+     * It is called in the middle of drawing, for every drawing of a dataset with a picture in view.
+     * It may change the `TEXTURE_2D` binding of the active texture unit; it puts any other state of
+     * WebGL it changes back. The places it returns are used until it is called again. When a
+     * picture arrives later, the source asks the map for a repaint.
+     */
+    resolve(request: PointPictureRequest): PointPictureResult | null;
+}
+
+/** The pictures a dataset is about to draw. */
+export interface PointPictureRequest {
+    /** The WebGL context of the map */
+    readonly gl: WebGL2RenderingContext;
+    /** The device pixels of a CSS pixel */
+    readonly pixelRatio: number;
+    /** Whether the camera is still */
+    readonly settled: boolean;
+    /** The names of the pictures in view, each once */
+    readonly pictures: readonly string[];
+    /**
+     * The largest height each of them is drawn at, in CSS pixels, before the perspective of a tilted
+     * map, which draws those near the camera larger
+     */
+    readonly heights: Float32Array;
+}
+
+/** Where pictures are in a texture. */
+export interface PointPictureResult {
+    /**
+     * The texture: RGBA, its colors multiplied by their alpha, read with `LINEAR` and without
+     * mipmaps
+     */
+    readonly texture: WebGLTexture;
+    /**
+     * Five values for each picture, in the order of the request: `u0`, `v0`, `u1` and `v1` from 0
+     * to 1, `v0` being its upper edge, then its width divided by its height. The last is 0 for a
+     * picture that cannot be drawn yet; its points are drawn in their shape.
+     */
+    readonly places: Float32Array;
+}
 
 /** The events of one dataset, by name, with their payloads. */
 export interface DatasetEvents {
