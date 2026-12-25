@@ -163,6 +163,23 @@ features, groups, files and layers without writing it.
   maplibre-gl v6 already ships ES2022 (static blocks in its classes), so
   the browsers it supports with WebGL2 are the same.
 
+### Fixed in 3.0.0
+
+- The rotate handle of the selection stands off the frame by
+  `selectionStyle.rotateHandle.distance` CSS pixels on a map seen from
+  above, as the option says. It stood about twice as far at the equator,
+  and farther at higher latitudes (25 pixels for the default of 10 at the
+  latitude of Tokyo). To keep the handle about where it was, give a larger
+  `distance`.
+- The map no longer draws frames without end, with
+  `draw.hasPendingWork()` left true, after features are moved to a layer
+  that was drawn before and is hidden.
+- A `clear` written to the Store directly, inside a transaction of an
+  instance that wrote before it, no longer has the features, layers and
+  groups it took out told as created. Inside such a transaction the
+  features it takes out are always told as deleted, and an ID it took out
+  can be created again.
+
 ### Removed in 3.0.0
 
 - `DatasetOptions.externalPointRender` and
