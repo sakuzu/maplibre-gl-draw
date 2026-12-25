@@ -367,7 +367,7 @@ describe('the outline of a custom feature type', () => {
         renderer,
         getOutline: [] as never,
       }),
-    ).toThrow(/outline/);
+    ).toThrow(/getOutline/);
     engine.destroy();
   });
 });
@@ -428,7 +428,7 @@ describe('the extent of a custom feature type', () => {
         renderer: { onAdd: vi.fn(), draw: vi.fn(), onRemove: vi.fn() },
         getBBox: [0, 0, 1, 1] as never,
       }),
-    ).toThrow(/bbox/);
+    ).toThrow(/getBBox/);
     engine.destroy();
   });
 });

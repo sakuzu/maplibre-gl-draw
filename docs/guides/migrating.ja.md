@@ -746,13 +746,13 @@ for (const id of result?.featureIds.iterate() ?? []) console.log(id);
 
 | 2.x | 3.0 |
 | --- | --- |
-| `draw.setMode('draw_point')` など、`draw_` のモード | `'drawPoint'` |
-| `DrawErrorCode` `'not-found'` など、ハイフンの値 | `'notFound'` |
-| `DatasetOrder` `'below-store'` | `'belowLayers'` |
-| `DatasetOrder` `'above-store'` | `'aboveLayers'` |
-| `DatasetOrder` `'layer-order'` | `'layerOrder'` |
-| `RuntimeOptions.clickTolerance` | `clickTolerancePx` |
-| `RuntimeOptions.dragThreshold` | `dragThresholdPx` |
+| `draw_` と形の名前のモード | `drawPoint`、`drawLine` など |
+| `DrawErrorCode` の、ハイフンのある値 | `notFound`、`invalidInput` など |
+| `DatasetOrder` の `below-store` | `belowLayers` |
+| `DatasetOrder` の `above-store` | `aboveLayers` |
+| `DatasetOrder` の `layer-order` | `layerOrder` |
+| `RuntimeOptions` の `clickTolerance` | `clickTolerancePx` |
+| `RuntimeOptions` の `dragThreshold` | `dragThresholdPx` |
 | `draw.selection.features()` | `listFeatures()` |
 | `draw.hidden.get(id)` | `has(id)` |
 | `Dataset.getRowBounds(index)` | `getRowBBox(index)` |

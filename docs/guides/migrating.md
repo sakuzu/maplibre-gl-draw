@@ -736,13 +736,13 @@ camelCase. These names of 2.x are gone, without an alias:
 
 | 2.x | 3.0 |
 | --- | --- |
-| `draw.setMode('draw_point')` and the other `draw_` modes | `'drawPoint'` |
-| `DrawErrorCode` `'not-found'` and the others with a hyphen | `'notFound'` |
-| `DatasetOrder` `'below-store'` | `'belowLayers'` |
-| `DatasetOrder` `'above-store'` | `'aboveLayers'` |
-| `DatasetOrder` `'layer-order'` | `'layerOrder'` |
-| `RuntimeOptions.clickTolerance` | `clickTolerancePx` |
-| `RuntimeOptions.dragThreshold` | `dragThresholdPx` |
+| the modes `draw_` and a shape | `drawPoint`, `drawLine` and so on |
+| `DrawErrorCode` with a hyphen | `notFound`, `invalidInput` and so on |
+| `below-store` of `DatasetOrder` | `belowLayers` |
+| `above-store` of `DatasetOrder` | `aboveLayers` |
+| `layer-order` of `DatasetOrder` | `layerOrder` |
+| `clickTolerance` of `RuntimeOptions` | `clickTolerancePx` |
+| `dragThreshold` of `RuntimeOptions` | `dragThresholdPx` |
 | `draw.selection.features()` | `listFeatures()` |
 | `draw.hidden.get(id)` | `has(id)` |
 | `Dataset.getRowBounds(index)` | `getRowBBox(index)` |
