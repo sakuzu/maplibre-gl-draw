@@ -11,6 +11,7 @@ import type { ProjectionData } from 'maplibre-gl';
 import { destinationPoint } from '../../geometry/distance.js';
 import type { HandleType } from '../../shared/config/constants.js';
 import type { SelectionUIConfig } from '../../shared/config/selection.js';
+import { pixelsToDegreesLat } from '../../shared/math/distance.js';
 import { mercatorMidpoint } from '../../shared/math/globe-subdivision.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
 import { applyMarginToBoundingBox, clampLatitude } from '../../shared/math/index.js';
@@ -88,7 +89,9 @@ export function computeResizeHandles(
  * Computes the position of the rotate handle
  *
  * Supports an OBB (rotated bounding box).
- * Offsets in the direction perpendicular to the top edge.
+ * Offsets in the direction perpendicular to the top edge, by CSS pixels of the map seen from above
+ * at the latitude of the middle of that edge (a pixel off at most on a map of the whole world, as
+ * the scale of the map changes over the distance).
  *
  * @internal
  */
@@ -100,9 +103,8 @@ export function computeRotateHandle(
   // Midpoint of the top edge, on the edge as drawn (a plain average on a parallel)
   const topCenter = mercatorMidpoint(bbox.topLeft, bbox.topRight);
 
-  // Convert the pixel distance to degrees (approximation)
-  const pixelsPerDegree = (256 * 2 ** zoom) / 360;
-  const degreesOffset = distancePixels / pixelsPerDegree;
+  // The distance in degrees of latitude
+  const degreesOffset = pixelsToDegreesLat(distancePixels, topCenter[1], zoom);
 
   // Edge vector of the top edge (topLeft -> topRight)
   const edgeDx = bbox.topRight[0] - bbox.topLeft[0];
@@ -535,9 +537,8 @@ export class SelectionHandlesRenderer {
     if (moving) {
       const { box, segmentLength } = moving;
       const sizes = boxSizesOf(zoom, this.config.boundingBox.margin, distance);
-      // As long on the map plane as a degree of longitude is at the latitude of the box
-      const latitude = Math.min(85, Math.abs(bbox.center[1]));
-      const longest = sizes.handleDegrees / 360 / Math.cos((latitude * Math.PI) / 180);
+      // The distance is the same on the map plane at every latitude
+      const longest = sizes.handleDegrees / 360;
       const stem = { path: 'stem', sizes, segmentLength, longest } as const;
       const projection = this.projectionData ?? undefined;
       if (

@@ -911,14 +911,10 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
         'selected, timed until the writes are done',
       prepare,
       async run(ctx) {
-        const { map } = ctx;
         const [west, north, east, south] = screenBox(ctx);
         const middle = [(west + east) / 2, (north + south) / 2];
-        // The handle: above the middle of the top of the box with its margin, by its distance in
-        // the degrees of a tile of 256 px (as the select mode places it)
-        const top = map.unproject([middle[0], north - BOX_MARGIN]);
-        const lat = top.lat + (ROTATE_HANDLE_DISTANCE * 360) / (256 * 2 ** map.getZoom());
-        const radius = middle[1] - map.project([top.lng, lat]).y;
+        // The handle: above the middle of the top of the box with its margin, by its distance
+        const radius = middle[1] - (north - BOX_MARGIN - ROTATE_HANDLE_DISTANCE);
         const at = (step: number): [number, number] => {
           const angle = (step * TURN_STEP_DEG * Math.PI) / 180;
           return [middle[0] + radius * Math.sin(angle), middle[1] - radius * Math.cos(angle)];

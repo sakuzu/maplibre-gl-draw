@@ -144,7 +144,7 @@ uniform vec4 u_box_beside;
 // C - K, then the turns from C to A (degrees)
 uniform vec3 u_box_shift;
 // The degrees of longitude of a CSS px, the margin (CSS px), and how far the rotate handle stands
-// off the top side (degrees of latitude)
+// off the top side (degrees of latitude at the equator)
 uniform vec3 u_box_sizes;
 
 vec2 g_box[4];
@@ -207,7 +207,7 @@ vec2 aggregateBoxHandle(int handle) {
     vec2 side = (g_box[1] - g_box[0]) * vec2(shrink, 1.0);
     float size = length(side);
     vec2 away = size > 0.0 ? vec2(-side.y / shrink, side.x) / size : vec2(0.0, 1.0);
-    vec2 at = top + away * u_box_sizes.z;
+    vec2 at = top + away * (u_box_sizes.z * shrink);
     if (abs(at.y + u_center_lnglat.y) > 89.9) {
         at.y = sign(at.y + u_center_lnglat.y) * 89.9 - u_center_lnglat.y;
     }
@@ -297,7 +297,7 @@ export interface AggregateBoxSizes {
   readonly degreesPerPx: number;
   /** The margin of the box (CSS px) */
   readonly margin: number;
-  /** How far the rotate handle stands off the top side (degrees of latitude) */
+  /** How far the rotate handle stands off the top side (degrees of latitude at the equator) */
   readonly handleDegrees: number;
 }
 
@@ -323,15 +323,15 @@ export interface BoxPath {
  * The sizes a box is drawn with
  *
  * @param margin The margin of the box (CSS px)
- * @param handleDistance How far the rotate handle stands off its top side (CSS px at the equator of
- *   a world 256 px wide at zoom 0, as `computeRotateHandle` takes it)
+ * @param handleDistance How far the rotate handle stands off its top side (CSS px, as
+ *   `computeRotateHandle` takes it)
  * @internal
  */
 export function boxSizesOf(zoom: number, margin: number, handleDistance = 0): AggregateBoxSizes {
   return {
     degreesPerPx: pixelsToDegreesLng(1, 0, zoom),
     margin,
-    handleDegrees: handleDistance / ((256 * 2 ** zoom) / 360),
+    handleDegrees: pixelsToDegreesLng(handleDistance, 0, zoom),
   };
 }
 
