@@ -87,11 +87,11 @@ describe('a custom feature type', () => {
       const distancePx = Math.hypot(x - ctx.point[0], y - ctx.point[1]);
       return distancePx <= 30 ? { kind: 'feature' as const, id: feature.id, distancePx } : null;
     }),
-    handles: vi.fn(() => [handle]),
+    listHandles: vi.fn(() => [handle]),
     onHandleDrag: vi.fn((_feature: Feature, _handle: Handle, event) => ({
       properties: { size: event.lngLat[0] },
     })),
-    snapCandidates: vi.fn(() => [{ position: [1.001, 1.001], kind: 'anchor', source: 'pin' }]),
+    listSnapCandidates: vi.fn(() => [{ position: [1.001, 1.001], kind: 'anchor', source: 'pin' }]),
   } satisfies FeatureTypeDefinition;
 
   beforeEach(() => {
@@ -281,8 +281,8 @@ describe('the outline of a custom feature type', () => {
       type: 'turned',
       geometry: 'Polygon',
       renderer,
-      bounds: () => ({ min: [0, 0], max: [10, 10] }),
-      outline: (feature, ctx) => (turned ? diamond(feature, ctx) : []),
+      getBounds: () => ({ min: [0, 0], max: [10, 10] }),
+      getOutline: (feature, ctx) => (turned ? diamond(feature, ctx) : []),
     });
     const calculator = engine.context.selectionScope.extensions.getBoundingBoxCalculator('turned');
     const feature = {
@@ -327,7 +327,7 @@ describe('the outline of a custom feature type', () => {
       type: 'turned-pin',
       geometry: 'Point',
       renderer,
-      outline: (feature, ctx) => diamond(feature, ctx),
+      getOutline: (feature, ctx) => diamond(feature, ctx),
     });
     const { extensions } = engine.context.selectionScope;
     const feature = {
@@ -365,7 +365,7 @@ describe('the outline of a custom feature type', () => {
         type: 'wrong',
         geometry: 'Point',
         renderer,
-        outline: [] as never,
+        getOutline: [] as never,
       }),
     ).toThrow(/outline/);
     engine.destroy();
@@ -384,7 +384,7 @@ describe('the extent of a custom feature type', () => {
       geometry: 'Point',
       renderer,
       // A disc of `reach` degrees drawn around the point
-      bbox(feature) {
+      getBBox(feature) {
         const [x, y] = (feature.geometry as GeoJSON.Point).coordinates;
         return [x - reach, y - reach, x + reach, y + reach];
       },
@@ -426,7 +426,7 @@ describe('the extent of a custom feature type', () => {
         type: 'wrong',
         geometry: 'Point',
         renderer: { onAdd: vi.fn(), draw: vi.fn(), onRemove: vi.fn() },
-        bbox: [0, 0, 1, 1] as never,
+        getBBox: [0, 0, 1, 1] as never,
       }),
     ).toThrow(/bbox/);
     engine.destroy();
@@ -461,7 +461,7 @@ describe('the start and the end of a handle drag', () => {
     let accept = false;
     engine.extensions.collections.handleProviders.add({
       name: 'grips',
-      handles: () => [handle],
+      listHandles: () => [handle],
       onDrag: (feature, _handle, event) => {
         calls.push(`drag ${feature?.id} ${event.lngLat[0]}`);
         return { properties: { at: event.lngLat[0] } };
@@ -493,14 +493,14 @@ describe('the start and the end of a handle drag', () => {
     engine.destroy();
   });
 
-  it('gives a handle of globalHandles a null feature', () => {
+  it('gives a handle of listGlobalHandles a null feature', () => {
     const engine = setUp();
     const onDragStart = vi.fn(() => true);
     const onDragEnd = vi.fn();
     engine.extensions.collections.handleProviders.add({
       name: 'free',
-      handles: () => [],
-      globalHandles: () => [handle],
+      listHandles: () => [],
+      listGlobalHandles: () => [handle],
       onDrag: () => null,
       onDragStart,
       onDragEnd,
@@ -525,7 +525,7 @@ describe('the start and the end of a handle drag', () => {
       type: 'grip',
       geometry: 'Point',
       renderer,
-      handles: () => [handle],
+      listHandles: () => [handle],
       onHandleDrag: () => ({ properties: { moved: true } }),
       onHandleDragStart,
       onHandleDragEnd,
@@ -572,11 +572,13 @@ describe('the providers of snapping candidates', () => {
     engine.extensions.collections.snapProviders.addMany([
       {
         name: 'low',
-        candidates: () => [{ position: [1.001, 1], kind: 'guide', priority: 1, source: 'low' }],
+        listCandidates: () => [{ position: [1.001, 1], kind: 'guide', priority: 1, source: 'low' }],
       },
       {
         name: 'high',
-        candidates: () => [{ position: [1.001, 1], kind: 'guide', priority: 5, source: 'high' }],
+        listCandidates: () => [
+          { position: [1.001, 1], kind: 'guide', priority: 5, source: 'high' },
+        ],
       },
     ]);
     const result = engine.context.snapService.resolve(
@@ -723,7 +725,7 @@ describe('the outline of any feature on the screen', () => {
       },
     });
     // (0, 0) is (400, 300) on the screen of the stub, where 1 degree is 100 px
-    expect(screen.outline(area)).toEqual([
+    expect(screen.getOutline(area)).toEqual([
       [400, 200],
       [500, 200],
       [500, 300],
@@ -734,7 +736,7 @@ describe('the outline of any feature on the screen', () => {
       geometry: { type: 'Point', coordinates: [1, 1] },
     });
     // The frame of a point spans its marker: a radius of 6 px and an outline of 2 px
-    expect(screen.outline(point)).toEqual([
+    expect(screen.getOutline(point)).toEqual([
       [492, 192],
       [508, 192],
       [508, 208],
@@ -755,11 +757,11 @@ describe('the outline of any feature on the screen', () => {
           'maplibre-gl-draw:rotation': rotation,
         },
       });
-    const [topLeft, topRight, bottomRight] = screen.outline(image(0));
+    const [topLeft, topRight, bottomRight] = screen.getOutline(image(0));
     expect(topLeft[1]).toBeCloseTo(topRight[1]);
     expect(topRight[0]).toBeCloseTo(bottomRight[0]);
     expect(topRight[0] - topLeft[0]).toBeGreaterThan(bottomRight[1] - topRight[1]);
-    const turned = screen.outline(image(90));
+    const turned = screen.getOutline(image(90));
     expect(turned).toHaveLength(4);
     // Turned a quarter, the top edge stands upright
     expect(turned[0][0]).toBeCloseTo(turned[1][0]);
@@ -773,7 +775,7 @@ describe('the outline of any feature on the screen', () => {
       type: 'diamond',
       geometry: 'Polygon',
       renderer,
-      outline: (feature, ctx) => {
+      getOutline: (feature, ctx) => {
         const [x, y] = ctx.project((feature.geometry as GeoJSON.Polygon).coordinates[0][0]);
         return [
           [x, y - 20],
@@ -787,7 +789,7 @@ describe('the outline of any feature on the screen', () => {
       type: 'badge',
       geometry: 'Point',
       renderer,
-      bounds: (feature, ctx) => {
+      getBounds: (feature, ctx) => {
         const [x, y] = ctx.project((feature.geometry as GeoJSON.Point).coordinates);
         return { min: [x - 10, y - 5], max: [x + 10, y + 5] };
       },
@@ -802,7 +804,7 @@ describe('the outline of any feature on the screen', () => {
       type: 'diamond',
       geometry: { type: 'Polygon', coordinates: [ring] },
     });
-    const corners = screen.outline(diamond);
+    const corners = screen.getOutline(diamond);
     const expected = [
       [500, 180],
       [520, 200],
@@ -817,7 +819,7 @@ describe('the outline of any feature on the screen', () => {
       type: 'badge',
       geometry: { type: 'Point', coordinates: [1, 1] },
     });
-    expect(screen.outline(badge)).toEqual([
+    expect(screen.getOutline(badge)).toEqual([
       [490, 195],
       [510, 195],
       [510, 205],

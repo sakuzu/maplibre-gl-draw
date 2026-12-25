@@ -124,8 +124,8 @@ function checkFunction(value: unknown, what: string): void {
 function checkPointPictures(value: unknown): void {
   if (value === undefined) return;
   if (!isRecord(value)) throw invalidInput('pointPictures must be an object');
-  if (typeof value.pictureOf !== 'function') {
-    throw invalidInput('pointPictures.pictureOf must be a function');
+  if (typeof value.getPicture !== 'function') {
+    throw invalidInput('pointPictures.getPicture must be a function');
   }
   if (!isRecord(value.source) || typeof value.source.resolve !== 'function') {
     throw invalidInput('pointPictures.source must have the function resolve');
@@ -192,7 +192,7 @@ function onFeaturePictures(
 ): EngineDatasetPointPictures | undefined {
   if (!pictures) return undefined;
   return {
-    pictureOf: (feature) => pictures.pictureOf(toDatasetRow(feature)),
+    getPicture: (feature) => pictures.getPicture(toDatasetRow(feature)),
     source: pictures.source,
   };
 }
@@ -352,8 +352,8 @@ export function wrapDataset(dataset: EngineDataset): Dataset {
     },
     getRowId: (index) => dataset.getRowId(index),
     getRowType: (index) => dataset.getRowType(index),
-    getRowBounds(index) {
-      const bounds = dataset.getRowBounds(index);
+    getRowBBox(index) {
+      const bounds = dataset.getRowBBox(index);
       return bounds ? toBBox(bounds) : null;
     },
     getRowPoint(index) {

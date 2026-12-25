@@ -130,7 +130,7 @@ async function thicknesses(page: Page, by: LngLat): Promise<Thicknesses> {
           );
         }
       }
-      return { widths, steepest, both: draw.selection.features().length === 2 };
+      return { widths, steepest, both: draw.selection.listFeatures().length === 2 };
     },
     { bounds: [...BOX], area: AREA, by, points: POINTS },
   );
@@ -228,7 +228,7 @@ describe('the box of a selection on a slope of the terrain', () => {
         id: 'moved',
         edit: {
           kind: 'transform',
-          target: draw.selection.features().map((f) => f.id),
+          target: draw.selection.listFeatures().map((f) => f.id),
           operation: { kind: 'translate', from: [lng, lat], to: [lng + by[0], lat + by[1]] },
         },
       });

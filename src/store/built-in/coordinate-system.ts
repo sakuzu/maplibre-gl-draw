@@ -16,9 +16,9 @@ import type { RowSpatialIndexing } from './types.js';
 export function coordinateSystemOf(indexing: RowSpatialIndexing): CoordinateSystem {
   return {
     writeBBox: (coords, stride, from, to, out, at) =>
-      indexing.rowBox(coords, stride, from, to, out, at),
-    ...(indexing.sortKey && {
-      getSortKey: (x: number, y: number) => indexing.sortKey?.(x, y) as number,
+      indexing.writeRowBBox(coords, stride, from, to, out, at),
+    ...(indexing.getSortKey && {
+      getSortKey: (x: number, y: number) => indexing.getSortKey?.(x, y) as number,
     }),
   };
 }

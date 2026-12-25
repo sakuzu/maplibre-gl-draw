@@ -626,7 +626,7 @@ describe('the spatial indexing given', () => {
   it('makes the boxes of the rows written', () => {
     // The boxes of the plane moved 1,000 degrees east
     const spatialIndexing: RowSpatialIndexing = {
-      rowBox(coordinates, valuesPerPosition, from, to, out, at) {
+      writeRowBBox(coordinates, valuesPerPosition, from, to, out, at) {
         let minX = Number.POSITIVE_INFINITY;
         let minY = Number.POSITIVE_INFINITY;
         let maxX = Number.NEGATIVE_INFINITY;

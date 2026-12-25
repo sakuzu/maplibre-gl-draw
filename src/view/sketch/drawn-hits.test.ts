@@ -18,7 +18,7 @@
  * document holds it, and a feature the patch of a sketch hides is hit nowhere. A box selection
  * takes no locked feature, and a snap of this client leaves out the features the move of its own
  * drag draws. The extension's tests of a type that overrides a built-in one (its `hitTest`,
- * `boxSelect` and `snapCandidates`) and of a companion are given the feature as it is drawn, and
+ * `boxSelect` and `listSnapCandidates`) and of a companion are given the feature as it is drawn, and
  * test it as the table does. Every combination is run, also those where the sketch cannot draw
  * the feature elsewhere (a radius on a point), which then is hit where the document holds it.
  *
@@ -316,7 +316,7 @@ function overriding(type: ReturnType<typeof typeOf>): FeatureTypeDefinition {
       const [x1, y0] = lngLatOf(box.max);
       return contains(feature, [(x0 + x1) / 2, (y0 + y1) / 2]);
     },
-    snapCandidates: (feature) =>
+    listSnapCandidates: (feature) =>
       positionsOf(feature).map((position) => ({ position, kind: 'vertex' as const })),
   };
 }
@@ -429,7 +429,7 @@ function sceneOf({ kind, shape, adder, state }: Case, withType: boolean) {
   const operations: number[] = [];
   const put = (edit: SketchEdit, name: string): void => {
     const id = `${adder === 'drag' ? 'maplibre-gl-draw:' : ''}${name}`;
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     ids.push(id);
     operations.push(operationId);
     if (adder === 'drag') engine.sketches.put({ id, edit, drag: { operationId, rows: null } });
@@ -476,8 +476,8 @@ function sceneOf({ kind, shape, adder, state }: Case, withType: boolean) {
       plugin = given;
       given.extensions.handleProviders.add({
         name: 'grip',
-        handles: () => [],
-        globalHandles: () => [{ id: 'g', position: GRIP, kind: 'grip' }],
+        listHandles: () => [],
+        listGlobalHandles: () => [{ id: 'g', position: GRIP, kind: 'grip' }],
         onDrag: () => {
           onDrag?.(given);
           return null;
@@ -782,7 +782,7 @@ describe('a box selection does not take a row wholly in the box where the docume
           engine.sketches.put({
             id: 'maplibre-gl-draw:round',
             edit,
-            drag: { operationId: store.newOperationId(), rows: null },
+            drag: { operationId: store.createOperationId(), rows: null },
           });
         } else draw.sketches.add({ id: 'round', edit });
         boxDrag(instance, [HELD[0] - 0.15, HELD[1] - 0.15], [HELD[0] + 0.15, HELD[1] + 0.15]);

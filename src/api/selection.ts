@@ -63,7 +63,7 @@ export interface SelectionResource {
    *   the list is never cut short. `features.iterate` with the `layerId` or `groupId` filter,
    *   or `get().ids.iterate()`, reads any number of them
    */
-  features(): Feature[];
+  listFeatures(): Feature[];
   /**
    * The box of the features selected, each over the extent it is drawn
    * over, read without the features being made; null when nothing is

@@ -149,7 +149,7 @@ function runChange(
       write(own, () => document.updateFeature('f', { geometry: line(0.5) }));
       return;
     case 'another operation writes the geometry of f':
-      write(store.newOperationId(), () => document.updateFeature('f', { geometry: line(0.5) }));
+      write(store.createOperationId(), () => document.updateFeature('f', { geometry: line(0.5) }));
       return;
     case 'its operation writes a field of f not of the shape':
       write(own, () => document.updateFeature('f', { properties: { name: 'x' } }));
@@ -172,7 +172,7 @@ function runChange(
     case 'f is deleted and made again': {
       const feature = document.getFeature('f');
       write(own, () => document.deleteFeature('f'));
-      if (feature) write(store.newOperationId(), () => document.createFeature(feature));
+      if (feature) write(store.createOperationId(), () => document.createFeature(feature));
       return;
     }
     case 'the document is replaced': {
@@ -198,7 +198,7 @@ describe('the features a sketch marked as being written draws as the document ho
             const built = scene();
             const { draw, engine, store } = built;
             try {
-              const own = store.newOperationId();
+              const own = store.createOperationId();
               const edit = EDITS[editName]();
               const input = (isBeingWritten: boolean): SketchInput => ({
                 id: adder === 'drag' ? 'maplibre-gl-draw:drag' : 'outside',

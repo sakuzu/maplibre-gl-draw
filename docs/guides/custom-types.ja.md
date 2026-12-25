@@ -217,7 +217,7 @@ const hitRoute: FeatureTypeDefinition = {
   `hitPaddingPx` に書きます。そうすると、`hitTest` に届く前にその型の
   地物が外されません
 - 点の周りに決まった半径の円を描くように、地面の上の距離で図形より
-  広く描く型は、その範囲を `bbox(feature)` から
+  広く描く型は、その範囲を `getBBox(feature)` から
   `[west, south, east, north]` (度) で返します。空間の索引は、図形の
   範囲の代わりにこれを使います。当たり判定と矩形の選択の候補、
   `features.list({ bbox })`、描くほど画面に近い地物の見極めに
@@ -234,36 +234,36 @@ const hitRoute: FeatureTypeDefinition = {
 
 | メンバー | 無いとき |
 | --- | --- |
-| `bounds` | 枠は図形の範囲に従います |
-| `outline` | 枠は `bounds` の箱です |
-| `handles` | その型に自分のハンドルはありません |
+| `getBounds` | 枠は図形の範囲に従います |
+| `getOutline` | 枠は `getBounds` の箱です |
+| `listHandles` | その型に自分のハンドルはありません |
 | `onHandleDrag` | ハンドルをドラッグしても何も変わりません |
-| `snapCandidates` | 図形の頂点と辺が候補です |
+| `listSnapCandidates` | 図形の頂点と辺が候補です |
 
-`bounds` は、画面の上の枠を `{ min, max }` (ピクセル) で返します。
+`getBounds` は、画面の上の枠を `{ min, max }` (ピクセル) で返します。
 描くものが無い地物には `null` を返します。`Point` の図形を持つ型では、
 点の周りの枠の大きさを決めます。
 
-`outline` は、斜めに描く箱のように、形が回る型のためのものです。枠の
+`getOutline` は、斜めに描く箱のように、形が回る型のためのものです。枠の
 4 つの角を、画面の上のピクセルで返します。順は、回す前の形の左上、
-右上、右下、左下です。枠は `bounds` の箱の代わりにこの角に沿って
+右上、右下、左下です。枠は `getBounds` の箱の代わりにこの角に沿って
 描かれます。`Point` 以外の図形では、大きさを変えるハンドルと回す
 ハンドルもこの角と辺に付きます。`Point` の型の枠には、それらの
 ハンドルは付きません。その枠は画面の上のままです。点の印と同じように
 点の周りに描くので、傾けた地図でも大きさが変わらず、地球儀の裏では
-印と一緒に隠れます。`outline` が 4 つの角以外を返したときは、枠は
-`bounds` から決まります。`ctx.screen.outline` は、組み込みの型も
+印と一緒に隠れます。`getOutline` が 4 つの角以外を返したときは、枠は
+`getBounds` から決まります。`ctx.screen.getOutline` は、組み込みの型も
 含めて、どの地物の枠の角も読めるので、地物の周りに描くものを枠に
-合わせられます。型は、自分の `outline` や `bounds` の中から自分の
+合わせられます。型は、自分の `getOutline` や `getBounds` の中から自分の
 地物についてこれを呼びません。
 
-`outline`、`bounds`、`ctx.screen.outline` は、どれも枠の余白
+`getOutline`、`getBounds`、`ctx.screen.getOutline` は、どれも枠の余白
 (`selectionStyle.boundingBox.margin`。既定は 10 ピクセル) を含みません。
 余白は、エンジンが枠を描くときに足します。点も含めてどの型でも、枠の
 各辺は角から余白の分だけ外に立ち、大きさを変えるハンドルと回す
 ハンドルはその枠に付きます。
 
-`handles` は、選ばれている地物のハンドルを返します。それぞれ ID、位置、
+`listHandles` は、選ばれている地物のハンドルを返します。それぞれ ID、位置、
 カーソルを持ちます。ハンドルをドラッグすると、ポインターが動くたびに
 `onHandleDrag` が、描かれている形の地物で呼ばれ、ドラッグの終わりにも
 もう一度呼ばれます。動いている間に返した `FeaturePatch` は地物に重ねて
@@ -282,7 +282,7 @@ const reshapeRoute: FeatureTypeDefinition = {
   geometry: 'LineString',
   renderer: routeRenderer,
   // 頂点ごとに、その頂点を動かすハンドルを置く
-  handles(feature) {
+  listHandles(feature) {
     return verticesOf(feature).map((position, index) => ({
       id: String(index),
       position,
@@ -313,7 +313,7 @@ const reshapeRoute: FeatureTypeDefinition = {
 始まりに測った値のように、ドラッグの始めから終わりまで持つものに
 使います。
 
-`snapCandidates` は、その型の地物の近くでポインターが吸着する位置を
+`listSnapCandidates` は、その型の地物の近くでポインターが吸着する位置を
 返します。図形の頂点と辺の代わりになります。
 
 ## 組み込みの型の差し替え
@@ -323,9 +323,9 @@ const reshapeRoute: FeatureTypeDefinition = {
 `LineString`、`Polygon`、`Circle`、`Freehand`、`Image` です。定義は、
 組み込みの型が持つ `geometry` を持ちます。円と画像は `Point`、
 手書きの線は `LineString` です。その型の地物は、以後その描画器で
-描かれます。定義の `hitTest`、`boxSelect`、`bounds`、`outline`、
-`bbox`、`snapCandidates` は、あれば組み込みの型のものに代わります。
-定義が省いたメンバーは、組み込みの型のものが残ります。`handles` は、
+描かれます。定義の `hitTest`、`boxSelect`、`getBounds`、`getOutline`、
+`getBBox`、`listSnapCandidates` は、あれば組み込みの型のものに代わります。
+定義が省いたメンバーは、組み込みの型のものが残ります。`listHandles` は、
 組み込みの型のハンドルと一緒に出ます。
 
 <!-- docs-check:
@@ -378,13 +378,13 @@ draw.extensions.featureTypes.override({
 地形があるとき、共有の描画器は描くものを自分で地面に載せます。自分の
 印のためには、`ctx.terrain` が高さを渡します。
 
-- `elevation(lngLat)` は地面の高さ (メートル) で、地形が無ければ 0 です。
+- `getElevationMeters(lngLat)` は地面の高さ (メートル) で、地形が無ければ 0 です。
   点の描画器に `elevationMeters` として渡すと、印が地面に載ります
 - `project(lngLat)` は、地面まで持ち上げた位置の画面の点です。地形が
   無ければ `null` です
-- `ghostOpacity(lngLat)` は、地形がカメラからその位置を隠すところで
+- `getOpacity(lngLat)` は、地形がカメラからその位置を隠すところで
   低くなります。印の不透明度に掛けてください
-- `generation()` は、高さが変わったかもしれないときに変わります。高さを
+- `getRevision()` は、高さが変わったかもしれないときに変わります。高さを
   覚えておく描画器は、これで読み直す時を知ります
 
 描画の外では、プラグインが窓口の `ctx.terrain` で同じ地形を読みます。
@@ -410,7 +410,7 @@ const routeHandleMarks: OverlayRenderer = {
   name: 'route-handles',
   onAdd() {},
   draw(ctx) {
-    for (const feature of draw.selection.features()) {
+    for (const feature of draw.selection.listFeatures()) {
       if (feature.type !== 'Route') continue;
       for (const position of verticesOf(feature)) {
         ctx.point.draw(position, {
@@ -460,7 +460,7 @@ import type { SnapProvider } from '@sakuzu/maplibre-gl-draw';
 
 const grid: SnapProvider = {
   name: 'grid',
-  candidates(ctx) {
+  listCandidates(ctx) {
     const step = 0.001;
     const [lng, lat] = ctx.lngLat;
     return [
@@ -477,7 +477,7 @@ draw.extensions.snapProviders.add(grid);
 ```
 
 窓口は、画面と地図の上のポインター、ピクセルでの許容量、`screen`、
-`excludeIds` を渡します。`excludeIds` は、描いている途中の地物のように
+`exceptIds` を渡します。`exceptIds` は、描いている途中の地物のように
 吸着させてはいけない地物です。`priority` は、同じ距離の候補の間の
 順を決めます。大きい方が勝ちます。自分で決めた `kind` は頂点として
 順位を決め、吸着の結果 (`target.kind`) にそのまま届きます。
@@ -485,9 +485,9 @@ draw.extensions.snapProviders.add(grid);
 ### ハンドル
 
 `HandleProvider` は、選ばれている地物に自分のハンドルを出します。
-`handles(feature, screen)` がハンドルを返し、
+`listHandles(feature, screen)` がハンドルを返し、
 `onDrag(feature, handle, event)` がドラッグで変わる差分を返します。
-定義の `onHandleDrag` と同じです。`globalHandles(screen)` は、どの
+定義の `onHandleDrag` と同じです。`listGlobalHandles(screen)` は、どの
 地物にも属さず、何を選んでいても出るハンドルを返します。そのドラッグ
 では `feature` が `null` で届き、変わるものは提供者が自分で書き込み
 ます。`onDragStart` と `onDragEnd` は、定義の `onHandleDragStart` と

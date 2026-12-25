@@ -12,7 +12,7 @@ import { bbox, destination } from '@sakuzu/maplibre-gl-draw/geometry';
 /**
  * The center of the box of the features selected, or null when none is: read one at a time from
  * the set of the selection, for a selection of any size (the features of a group or a layer
- * selected are read from `selection.features`)
+ * selected are read from `selection.listFeatures`)
  */
 export function selectionCenter(draw: Draw): Position | null {
   let west = Number.POSITIVE_INFINITY;
@@ -28,7 +28,7 @@ export function selectionCenter(draw: Draw): Position | null {
             if (feature) yield feature;
           }
         })()
-      : draw.selection.features();
+      : draw.selection.listFeatures();
   for (const feature of features) {
     const [w, s, e, n] = bbox(feature);
     west = Math.min(west, w);

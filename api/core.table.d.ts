@@ -141,7 +141,7 @@ export declare function tableFromFeatures(features: readonly Feature<Geometry | 
  *   length: 3,
  *   geometry: {
  *     type: 'Point',
- *     coords: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66]),
+ *     coordinates: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66]),
  *   },
  *   columns: {
  *     name: ['Shinjuku', 'Yoyogi', 'Shibuya'],
@@ -243,7 +243,7 @@ export interface PreparedTable {
      * The extent of the rows with a geometry, as `[west, south, east, north]` in degrees, or
      * `null` when no row has a geometry
      */
-    readonly bounds: BBox | null;
+    readonly bbox: BBox | null;
 }
 
 // =============================================================================
@@ -314,7 +314,7 @@ export type GeometryType = 'Point' | 'LineString' | 'Polygon' | 'MultiPoint' | '
  * ```ts
  * const geometry: TableGeometry = {
  *   type: 'LineString',
- *   coords: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66, 139.73, 35.67]),
+ *   coordinates: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66, 139.73, 35.67]),
  *   offsets: [new Int32Array([0, 2, 4])],
  * };
  * ```
@@ -326,7 +326,7 @@ export interface TableGeometry {
      * The coordinates in degrees, interleaved: `[lng0, lat0, lng1, lat1, ...]`, or
      * `[lng0, lat0, z0, ...]` with `dimensions: 'xyz'`
      */
-    coords: Float64Array;
+    coordinates: Float64Array;
     /**
      * The values of each coordinate: `'xy'` (the default), or `'xyz'` for coordinates that hold a
      * height too, which is skipped
@@ -357,15 +357,15 @@ export interface TableGeometry {
  *   types: new Int8Array([2, 0, 1]),
  *   offsets: new Int32Array([0, 0, 0]),
  *   children: [
- *     { type: 'Point', coords: new Float64Array([139.70, 35.68]) },
+ *     { type: 'Point', coordinates: new Float64Array([139.70, 35.68]) },
  *     {
  *       type: 'LineString',
- *       coords: new Float64Array([139.71, 35.69, 139.72, 35.70]),
+ *       coordinates: new Float64Array([139.71, 35.69, 139.72, 35.70]),
  *       offsets: [new Int32Array([0, 2])],
  *     },
  *     {
  *       type: 'Polygon',
- *       coords: new Float64Array([139.73, 35.66, 139.75, 35.66, 139.75, 35.68, 139.73, 35.66]),
+ *       coordinates: new Float64Array([139.73, 35.66, 139.75, 35.66, 139.75, 35.68, 139.73, 35.66]),
  *       offsets: [new Int32Array([0, 1]), new Int32Array([0, 4])],
  *     },
  *   ],

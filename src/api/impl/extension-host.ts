@@ -442,7 +442,7 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       let container: HTMLElement | null = null;
       eachPlugin('container', (plugin) => {
         if (plugin.interaction?.isBusy?.() !== true) return false;
-        container = plugin.interaction.container?.() ?? null;
+        container = plugin.interaction.getContainer?.() ?? null;
         return container !== null;
       });
       return container;

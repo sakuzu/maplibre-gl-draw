@@ -283,7 +283,7 @@ function twoDragsWritten() {
     [1, FIRST],
     [2, SECOND],
   ] as const) {
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     operations.push(operationId);
     sketches.put({
       id: DRAG(n),
@@ -325,7 +325,7 @@ function smallUnderExt() {
   const { instance, ids, at } = scene;
   const { sketches, context } = instance.engine;
   const { store } = instance;
-  const operationId = store.newOperationId();
+  const operationId = store.createOperationId();
   const small = ids.slice(0, 10);
   sketches.put({
     id: 'small',
@@ -507,7 +507,7 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
     const { sketches } = instance.engine;
     // Half of the features grabbed and moved again while both writes arrive
     const target = ids.slice(500, 1_000);
-    const drag = { operationId: instance.store.newOperationId(), rows: null };
+    const drag = { operationId: instance.store.createOperationId(), rows: null };
     sketches.put({
       id: DRAG(3),
       edit: { kind: 'transform', target, operation: move([0, 0.01]) },
@@ -532,7 +532,7 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
     const { instance, ids, mirrors, writeFirst } = twoDragsWritten();
     const { sketches } = instance.engine;
     const target = ids.slice(500, 1_000);
-    const drag = { operationId: instance.store.newOperationId(), rows: null };
+    const drag = { operationId: instance.store.createOperationId(), rows: null };
     sketches.put({
       id: DRAG(3),
       edit: { kind: 'transform', target, operation: move([0, 0.01]) },
@@ -600,7 +600,7 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
     const { instance, ids, mirrors, writeFirstNow } = twoDragsWritten();
     const { sketches } = instance.engine;
     const target = ids.slice(0, 500);
-    const drag = { operationId: instance.store.newOperationId(), rows: null };
+    const drag = { operationId: instance.store.createOperationId(), rows: null };
     const put = (y: number) =>
       sketches.put({
         id: DRAG(3),
@@ -640,7 +640,7 @@ describe(`${WORK_SCENES.dragFrame}: a later sketch stacked on two earlier sketch
     const { instance, ids, mirrors, writeFirstNow } = twoDragsWritten();
     const { sketches } = instance.engine;
     const target = ids.slice(0, 500);
-    const drag = { operationId: instance.store.newOperationId(), rows: null };
+    const drag = { operationId: instance.store.createOperationId(), rows: null };
     const put = (y: number) =>
       sketches.put({
         id: DRAG(3),

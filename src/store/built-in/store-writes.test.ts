@@ -876,7 +876,7 @@ describe.each(STORES)('%s', (_name, make) => {
         expect.objectContaining({ hasMoreParts: false, stopped: false, reset: false }),
       );
       // A number given is never given again
-      const ids = new Set([...changes.map((c) => c.operationId), store.newOperationId()]);
+      const ids = new Set([...changes.map((c) => c.operationId), store.createOperationId()]);
       expect(ids.size).toBe(3);
     });
 
@@ -897,8 +897,8 @@ describe.each(STORES)('%s', (_name, make) => {
 
     it('fold a transaction inside another given options into it, the options of the outermost winning but for hasMoreParts: true', () => {
       const store = make();
-      const outer = store.newOperationId();
-      const inner = store.newOperationId();
+      const outer = store.createOperationId();
+      const inner = store.createOperationId();
       const changes = record(store);
       store.transact(
         () => {
@@ -995,7 +995,7 @@ describe.each(STORES)('%s', (_name, make) => {
       const store = make();
       store.createLayer(layer('a'));
       const changes = record(store);
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       store.transact(() => store.createRows(newRows(pointRows(2, 'a', 'x'))), 'remote', {
         operationId,
         hasMoreParts: true,
@@ -1009,7 +1009,7 @@ describe.each(STORES)('%s', (_name, make) => {
       ]);
       expect(changes[1].rows).toBeUndefined();
       // An operation that stopped
-      const stopped = store.newOperationId();
+      const stopped = store.createOperationId();
       store.transact(() => {}, 'remote', { operationId: stopped, stopped: true });
       expect(changes[2]).toEqual(
         expect.objectContaining({ operationId: stopped, hasMoreParts: false, stopped: true }),

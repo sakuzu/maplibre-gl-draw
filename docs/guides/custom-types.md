@@ -226,7 +226,7 @@ const hitRoute: FeatureTypeDefinition = {
   out before `hitTest` sees them
 - A type that draws beyond its geometry by a distance on the ground,
   such as a disc of a given radius around a point, returns that extent
-  from `bbox(feature)` as `[west, south, east, north]` in degrees. The
+  from `getBBox(feature)` as `[west, south, east, north]` in degrees. The
   spatial index takes it in place of the extent of the geometry, for
   the candidates of a hit test and of a box selection, for
   `features.list({ bbox })`, and to decide which features are near
@@ -244,38 +244,38 @@ The other members of a definition are optional:
 
 | Member | Without it |
 | --- | --- |
-| `bounds` | The frame follows the extent of the geometry |
-| `outline` | The frame is the box of `bounds` |
-| `handles` | The type has no handles of its own |
+| `getBounds` | The frame follows the extent of the geometry |
+| `getOutline` | The frame is the box of `getBounds` |
+| `listHandles` | The type has no handles of its own |
 | `onHandleDrag` | A drag of its handles changes nothing |
-| `snapCandidates` | The vertices and edges of the geometry |
+| `listSnapCandidates` | The vertices and edges of the geometry |
 
-`bounds` returns the frame on the screen, `{ min, max }` in pixels, or
+`getBounds` returns the frame on the screen, `{ min, max }` in pixels, or
 `null` when the feature has nothing to draw. For a type with a `Point`
 geometry, it sizes the frame around the point.
 
-`outline` is for a type whose shape turns, such as a box drawn at an
+`getOutline` is for a type whose shape turns, such as a box drawn at an
 angle. It returns the four corners of the frame on the screen, in
 pixels, in the order top left, top right, bottom right, bottom left of
 the shape as it stands unturned. The frame is drawn along them in place
-of the box of `bounds`, and for a geometry other than `Point` the
+of the box of `getBounds`, and for a geometry other than `Point` the
 resize and rotate handles sit on its corners and edges. A `Point` type
 keeps a frame without those handles. That frame stays on the screen:
 it is drawn around the point the way its marker is, so it keeps its
 size on a pitched view and is hidden with the marker behind the globe.
-When `outline` returns anything
-but four corners, the frame comes from `bounds`. `ctx.screen.outline`
+When `getOutline` returns anything
+but four corners, the frame comes from `getBounds`. `ctx.screen.getOutline`
 reads the corners of the frame of any feature, of the built-in types
 too, so that something drawn around a feature can follow its frame; a
-type does not call it for its own features from `outline` or `bounds`.
+type does not call it for its own features from `getOutline` or `getBounds`.
 
-Neither `outline`, `bounds` nor `ctx.screen.outline` includes the
+Neither `getOutline`, `getBounds` nor `ctx.screen.getOutline` includes the
 margin of the frame (`selectionStyle.boundingBox.margin`, 10 pixels by
 default). The engine adds it when it draws: every edge of the frame
 stands the margin outside the corners, for every type, points
 included, and the resize and rotate handles sit on the frame.
 
-`handles` returns the handles of a selected feature, each with an ID,
+`listHandles` returns the handles of a selected feature, each with an ID,
 a position and a cursor. A drag of one calls `onHandleDrag` for every
 move of the pointer and once more when the drag ends, with the feature
 as it is drawn. The `FeaturePatch` of a move is drawn over the feature
@@ -294,7 +294,7 @@ const reshapeRoute: FeatureTypeDefinition = {
   geometry: 'LineString',
   renderer: routeRenderer,
   // A handle on each vertex, which moves that vertex
-  handles(feature) {
+  listHandles(feature) {
     return verticesOf(feature).map((position, index) => ({
       id: String(index),
       position,
@@ -326,7 +326,7 @@ then (or `null` when it is gone), also when the drag is cut short. Use
 them for what a drag holds from its start to its end, such as a value
 measured when it starts.
 
-`snapCandidates` returns the positions a pointer snaps to near a
+`listSnapCandidates` returns the positions a pointer snaps to near a
 feature of the type, in place of the vertices and edges of its
 geometry.
 
@@ -338,9 +338,9 @@ in the place of a built-in type of the same name: `Point`,
 definition has the `geometry` the built-in type holds (`Point` for a
 circle and an image, `LineString` for a freehand line). The features
 of the type are then drawn by its renderer. Its `hitTest`, `boxSelect`,
-`bounds`, `outline`, `bbox` and `snapCandidates` replace those of the
+`getBounds`, `getOutline`, `getBBox` and `listSnapCandidates` replace those of the
 built-in type when it has them; for the members it leaves out, the
-built-in type keeps its own. Its `handles` are shown with the handles
+built-in type keeps its own. Its `listHandles` are shown with the handles
 of the built-in type:
 
 <!-- docs-check:
@@ -396,14 +396,14 @@ draw.extensions.featureTypes.override({
 With terrain on, the shared renderers lay what they draw on the ground
 by themselves. For a mark of your own, `ctx.terrain` gives the heights:
 
-- `elevation(lngLat)` is the height of the ground in meters, 0 without
+- `getElevationMeters(lngLat)` is the height of the ground in meters, 0 without
   terrain. Pass it to the point renderer as `elevationMeters` to place
   a marker on the ground
 - `project(lngLat)` is the point on the screen of a position lifted to
   the ground, or `null` without terrain
-- `ghostOpacity(lngLat)` is lower where the terrain hides the position
+- `getOpacity(lngLat)` is lower where the terrain hides the position
   from the camera; multiply it into the opacity of the mark
-- `generation()` changes whenever the heights may have changed, so a
+- `getRevision()` changes whenever the heights may have changed, so a
   renderer that keeps heights knows when to read them again
 
 Outside the drawing, a plugin reads the same terrain through
@@ -430,7 +430,7 @@ const routeHandleMarks: OverlayRenderer = {
   name: 'route-handles',
   onAdd() {},
   draw(ctx) {
-    for (const feature of draw.selection.features()) {
+    for (const feature of draw.selection.listFeatures()) {
       if (feature.type !== 'Route') continue;
       for (const position of verticesOf(feature)) {
         ctx.point.draw(position, {
@@ -483,7 +483,7 @@ import type { SnapProvider } from '@sakuzu/maplibre-gl-draw';
 
 const grid: SnapProvider = {
   name: 'grid',
-  candidates(ctx) {
+  listCandidates(ctx) {
     const step = 0.001;
     const [lng, lat] = ctx.lngLat;
     return [
@@ -500,7 +500,7 @@ draw.extensions.snapProviders.add(grid);
 ```
 
 The context gives the pointer on the screen and on the map, the
-tolerance in pixels, `screen`, and `excludeIds`, the features that must
+tolerance in pixels, `screen`, and `exceptIds`, the features that must
 not be snapped to, such as the one being drawn. `priority` breaks ties
 between candidates at the same distance; the higher one wins. A `kind`
 of your own is ranked as a vertex and reaches the snapping result
@@ -509,9 +509,9 @@ of your own is ranked as a vertex and reaches the snapping result
 ### Handles
 
 A `HandleProvider` shows handles of its own on the selected features:
-`handles(feature, screen)` returns them, and `onDrag(feature, handle,
+`listHandles(feature, screen)` returns them, and `onDrag(feature, handle,
 event)` returns the patch a drag makes, as `onHandleDrag` of a
-definition does. `globalHandles(screen)` returns handles that belong to
+definition does. `listGlobalHandles(screen)` returns handles that belong to
 no feature and are shown whatever is selected; their drag arrives with
 `feature` as `null`, and the provider writes what the drag changes
 itself. `onDragStart` and `onDragEnd` surround a drag as

@@ -120,7 +120,7 @@ describe('draw.destroy()', () => {
       () => draw.options.update({ rendering: { renderScale: 2 } }),
       () => draw.on('feature.created', () => {}),
       () => draw.extensions.plugins.add({ name: 'late', onAdd: lateInstall }),
-      () => draw.extensions.snapProviders.add({ name: 'late', candidates: () => [] }),
+      () => draw.extensions.snapProviders.add({ name: 'late', listCandidates: () => [] }),
       () => draw.extensions.fileProviders.add({ name: 'late', getFile: async () => undefined }),
     ];
     for (const call of calls) {

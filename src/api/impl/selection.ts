@@ -231,7 +231,7 @@ export function createSelection(
       return box;
     },
 
-    features() {
+    listFeatures() {
       const { type, ids } = client.getSelection();
       if (type === null) return [];
       // The features are counted before they are made: a list is never cut short

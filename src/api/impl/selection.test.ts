@@ -122,11 +122,11 @@ describe('draw.selection', () => {
 
   it('lists the selected features, and the features of a selected group or layer', () => {
     selection.set('group', ['g']);
-    expect(selection.features().map((f) => f.id)).toEqual(['b']);
+    expect(selection.listFeatures().map((f) => f.id)).toEqual(['b']);
     selection.set('layer', ['l1']);
-    expect(selection.features().map((f) => f.id)).toEqual(['a', 'b', 'line', 'hidden']);
+    expect(selection.listFeatures().map((f) => f.id)).toEqual(['a', 'b', 'line', 'hidden']);
     selection.set('feature', ['line']);
-    expect(selection.features().map((f) => f.id)).toEqual(['line']);
+    expect(selection.listFeatures().map((f) => f.id)).toEqual(['line']);
   });
 
   it('deletes what is selected, and refuses read-only, the interaction lock and nothing', async () => {

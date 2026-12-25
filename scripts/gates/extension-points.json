@@ -1,5 +1,5 @@
 {
-  "description": "The extension points of the published version: the members of the public declarations that a plugin or an application implements and gives to the library, or that the library gives to them (250 points; the list they were counted from had 249 rows, with ModeFactory twice). A point is the name of a declaration or of a member, as the records of scripts/gates/lib/declarations.mjs name it. The gate fails when a point is missing from the build or from the fixed declarations of api/. The 31 points with `removed` were taken out by the change given, and are not in api/: while `pending` is true they are still in the build, and the gate fails once the build has lost one of them, so that the work that removed it clears its `pending`; after that the gate fails if one comes back.",
+  "description": "The extension points of the published version: the members of the public declarations that a plugin or an application implements and gives to the library, or that the library gives to them (250 points; the list they were counted from had 249 rows, with ModeFactory twice). A point is the name of a declaration or of a member, as the records of scripts/gates/lib/declarations.mjs name it. The gate fails when a point is missing from the build or from the fixed declarations of api/. The 47 points with `removed` were taken out by the change given (a number of the list of the changes of 3.0, or a name of the `decisions` of src/parity/marks.json); the points a change named are listed after those it took out, and are not in api/: while `pending` is true they are still in the build, and the gate fails once the build has lost one of them, so that the work that removed it clears its `pending`; after that the gate fails if one comes back.",
   "points": [
     {
       "key": "Plugin.name"
@@ -41,7 +41,14 @@
       "key": "Plugin.interaction.cancel"
     },
     {
-      "key": "Plugin.interaction.container"
+      "key": "Plugin.interaction.container",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getContainer"
+      }
+    },
+    {
+      "key": "Plugin.interaction.getContainer"
     },
     {
       "key": "ModeFactory"
@@ -119,7 +126,14 @@
       "key": "FeatureTypeDefinition.appliesTo"
     },
     {
-      "key": "FeatureTypeDefinition.bbox"
+      "key": "FeatureTypeDefinition.bbox",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getBBox"
+      }
+    },
+    {
+      "key": "FeatureTypeDefinition.getBBox"
     },
     {
       "key": "FeatureTypeDefinition.hitTest"
@@ -128,13 +142,34 @@
       "key": "FeatureTypeDefinition.boxSelect"
     },
     {
-      "key": "FeatureTypeDefinition.bounds"
+      "key": "FeatureTypeDefinition.bounds",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getBounds"
+      }
     },
     {
-      "key": "FeatureTypeDefinition.outline"
+      "key": "FeatureTypeDefinition.getBounds"
     },
     {
-      "key": "FeatureTypeDefinition.handles"
+      "key": "FeatureTypeDefinition.outline",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getOutline"
+      }
+    },
+    {
+      "key": "FeatureTypeDefinition.getOutline"
+    },
+    {
+      "key": "FeatureTypeDefinition.handles",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: listHandles"
+      }
+    },
+    {
+      "key": "FeatureTypeDefinition.listHandles"
     },
     {
       "key": "FeatureTypeDefinition.onHandleDrag"
@@ -146,7 +181,14 @@
       "key": "FeatureTypeDefinition.onHandleDragEnd"
     },
     {
-      "key": "FeatureTypeDefinition.snapCandidates"
+      "key": "FeatureTypeDefinition.snapCandidates",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: listSnapCandidates"
+      }
+    },
+    {
+      "key": "FeatureTypeDefinition.listSnapCandidates"
     },
     {
       "key": "FeatureRenderer.onAdd"
@@ -185,16 +227,37 @@
       "key": "SnapProvider.name"
     },
     {
-      "key": "SnapProvider.candidates"
+      "key": "SnapProvider.candidates",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: listCandidates"
+      }
+    },
+    {
+      "key": "SnapProvider.listCandidates"
     },
     {
       "key": "HandleProvider.name"
     },
     {
-      "key": "HandleProvider.handles"
+      "key": "HandleProvider.handles",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: listHandles"
+      }
     },
     {
-      "key": "HandleProvider.globalHandles"
+      "key": "HandleProvider.listHandles"
+    },
+    {
+      "key": "HandleProvider.globalHandles",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: listGlobalHandles"
+      }
+    },
+    {
+      "key": "HandleProvider.listGlobalHandles"
     },
     {
       "key": "HandleProvider.onDrag"
@@ -625,7 +688,14 @@
       "key": "ModeContext.selectionStyle"
     },
     {
-      "key": "ModeContext.writableLayer"
+      "key": "ModeContext.writableLayer",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getWritableLayer"
+      }
+    },
+    {
+      "key": "ModeContext.getWritableLayer"
     },
     {
       "key": "ModeContext.listTraceRows"
@@ -655,7 +725,14 @@
       "key": "SnapContext.screen"
     },
     {
-      "key": "SnapContext.excludeIds"
+      "key": "SnapContext.excludeIds",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: exceptIds"
+      }
+    },
+    {
+      "key": "SnapContext.exceptIds"
     },
     {
       "key": "ScreenContext.project"
@@ -664,10 +741,24 @@
       "key": "ScreenContext.unproject"
     },
     {
-      "key": "ScreenContext.bounds"
+      "key": "ScreenContext.bounds",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getBounds"
+      }
     },
     {
-      "key": "ScreenContext.outline"
+      "key": "ScreenContext.getBounds"
+    },
+    {
+      "key": "ScreenContext.outline",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getOutline"
+      }
+    },
+    {
+      "key": "ScreenContext.getOutline"
     },
     {
       "key": "ScreenContext.zoom"
@@ -712,13 +803,34 @@
       "key": "TerrainAnchors.project"
     },
     {
-      "key": "TerrainAnchors.elevation"
+      "key": "TerrainAnchors.elevation",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getElevationMeters"
+      }
     },
     {
-      "key": "TerrainAnchors.ghostOpacity"
+      "key": "TerrainAnchors.getElevationMeters"
     },
     {
-      "key": "TerrainAnchors.generation"
+      "key": "TerrainAnchors.ghostOpacity",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getOpacity"
+      }
+    },
+    {
+      "key": "TerrainAnchors.getOpacity"
+    },
+    {
+      "key": "TerrainAnchors.generation",
+      "removed": {
+        "change": "names-of-the-naming-rule",
+        "why": "renamed: getRevision"
+      }
+    },
+    {
+      "key": "TerrainAnchors.getRevision"
     },
     {
       "key": "NameGenerator.next"

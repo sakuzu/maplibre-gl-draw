@@ -283,11 +283,11 @@ available there. Offer your own control and call `draw.selection.set` and
 ```ts
 draw.selection.set('feature', [featureId]);
 draw.selection.add([feature.id]);
-const selected = draw.selection.features();
+const selected = draw.selection.listFeatures();
 ```
 
 The selection holds one type at a time, and it can be a group or a layer
-too (`draw.selection.set('group', [groupId])`). `selection.features()`
+too (`draw.selection.set('group', [groupId])`). `selection.listFeatures()`
 returns the selected features, or the features inside the selected groups
 or layers. `selection.delete()` deletes whatever is selected, and
 `selection.changed` reports every change with the selection before it.

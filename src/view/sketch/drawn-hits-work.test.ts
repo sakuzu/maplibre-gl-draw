@@ -479,7 +479,7 @@ describe('the features with companions of a hit', () => {
           }
         },
         'remote',
-        { operationId: store.newOperationId() },
+        { operationId: store.createOperationId() },
       );
     }
     draw.sketches.add({

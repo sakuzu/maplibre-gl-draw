@@ -50,7 +50,7 @@ export function prepareTable(table: Table): PreparedTable {
   return {
     table,
     length: reader.length,
-    bounds: extentOf(rowBounds),
+    bbox: extentOf(rowBounds),
     rowBounds,
     chunkOffsets: chunks.offsets,
     chunkBounds: chunks.bounds,
@@ -115,7 +115,7 @@ export function transferList(table: Table | PreparedTable): ArrayBuffer[] {
     else if (ArrayBuffer.isView(column)) add(column);
   };
   const addGeometry = (geometry: TableGeometry): void => {
-    add(geometry.coords);
+    add(geometry.coordinates);
     for (const offsets of geometry.offsets ?? []) add(offsets);
   };
 

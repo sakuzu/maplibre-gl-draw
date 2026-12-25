@@ -9,7 +9,7 @@
  *   `onDrag` of a handle it added, while the handle is dragged, give one answer for one point
  * - The context of a plugin removed, and that of a mode left and removed, hit nothing and snap to
  *   nothing (the point as it is), and do not throw
- * - A hit leaves out the features `excludeIds` names and their companions, and hits what lies
+ * - A hit leaves out the features `exceptIds` names and their companions, and hits what lies
  *   under them; with `datasets: false` it hits no row of a dataset but the feature under it
  * - A snap asked through a context changes neither the mark of the snap nor `snap.changed`
  */
@@ -71,8 +71,8 @@ function instanceWithContexts() {
       plugin = ctx;
       ctx.extensions.handleProviders.add({
         name: 'grip',
-        handles: () => [],
-        globalHandles: () => [{ id: 'g', position: GRIP, kind: 'grip' }],
+        listHandles: () => [],
+        listGlobalHandles: () => [{ id: 'g', position: GRIP, kind: 'grip' }],
         onDrag: () => {
           if (onDrag) onDrag(ctx);
           return null;
@@ -332,15 +332,15 @@ describe('a hit of a context leaves out the features named and their companions'
         for (const ctx of [contexts.mode(), contexts.plugin()]) {
           const at = pointOf([0, 0]);
           expect(nameOf(ctx.hitTest(at))).toBe('feature:over');
-          expect(nameOf(ctx.hitTest(at, { excludeIds: new Set(['over']) }))).toBe('feature:under');
-          expect(ctx.hitTest(at, { excludeIds: new Set(['over', 'under']) })).toBeNull();
+          expect(nameOf(ctx.hitTest(at, { exceptIds: new Set(['over']) }))).toBe('feature:under');
+          expect(ctx.hitTest(at, { exceptIds: new Set(['over', 'under']) })).toBeNull();
           // An empty set leaves out nothing
-          expect(nameOf(ctx.hitTest(at, { excludeIds: new Set() }))).toBe('feature:over');
+          expect(nameOf(ctx.hitTest(at, { exceptIds: new Set() }))).toBe('feature:over');
           const onCompanion = pointOf([0, 0.2]);
           expect(nameOf(ctx.hitTest(onCompanion))).toBe(
             withCompanion ? 'companion:over' : 'feature:under',
           );
-          expect(nameOf(ctx.hitTest(onCompanion, { excludeIds: new Set(['over']) }))).toBe(
+          expect(nameOf(ctx.hitTest(onCompanion, { exceptIds: new Set(['over']) }))).toBe(
             'feature:under',
           );
         }
@@ -361,11 +361,11 @@ describe('a hit of a context leaves out the features named and their companions'
     });
     const ctx = contexts.plugin();
     expect(nameOf(ctx.hitTest(pointOf([1, 0])))).toBe('feature:over');
-    expect(nameOf(ctx.hitTest(pointOf([1, 0]), { excludeIds: new Set(['over']) }))).toBe(
+    expect(nameOf(ctx.hitTest(pointOf([1, 0]), { exceptIds: new Set(['over']) }))).toBe(
       'feature:under',
     );
     expect(nameOf(ctx.hitTest(pointOf([1, 0.2])))).toBe('companion:over');
-    expect(nameOf(ctx.hitTest(pointOf([1, 0.2]), { excludeIds: new Set(['over']) }))).toBe(
+    expect(nameOf(ctx.hitTest(pointOf([1, 0.2]), { exceptIds: new Set(['over']) }))).toBe(
       'feature:under',
     );
   });

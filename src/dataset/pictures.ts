@@ -76,9 +76,9 @@ export class DatasetPictures {
   /** The name of the picture of a row (null for a point drawn without one) */
   nameOf(row: Feature): string | null {
     try {
-      return this.given?.pictureOf(row) ?? null;
+      return this.given?.getPicture(row) ?? null;
     } catch (error) {
-      this.tell('pictureOf', error);
+      this.tell('getPicture', error);
       return null;
     }
   }

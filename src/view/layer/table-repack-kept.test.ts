@@ -303,7 +303,7 @@ function globeLines(surface: (typeof SURFACES)[number] = 'globe') {
     (f) => f.id,
   );
   settle(instance, render);
-  const operationId = instance.store.newOperationId();
+  const operationId = instance.store.createOperationId();
   engine.sketches.put({
     id: SKETCH,
     edit: { kind: 'transform', target: ids, operation: MOVE },

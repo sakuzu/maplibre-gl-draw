@@ -394,7 +394,7 @@ features, but it takes time over many (about a third of a second for
 stops at the first feature that differs; when all of them have the same
 value, it reads them all. A section that needs whole features reads one
 with `draw.features.get`, or all of them with
-`draw.selection.features()`, which throws `tooManyItems` over 10,000.
+`draw.selection.listFeatures()`, which throws `tooManyItems` over 10,000.
 
 The functions of a section are called again when the selection, the
 document or the options of the draw instance change; while a bulk edit

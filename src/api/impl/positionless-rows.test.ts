@@ -171,7 +171,7 @@ function expectPinBoxesOfQAlone(pinBoxOf: ReturnType<typeof instanceOf>['pinBoxO
 /** The ids of the features selected */
 function selected(instance: Instance): string[] {
   return instance.draw.selection
-    .features()
+    .listFeatures()
     .map((feature) => feature.id)
     .sort();
 }
@@ -310,10 +310,10 @@ describe('rows without a geometry created with createRows', () => {
     // alone (p and q, the Pin drawn at its position)
     draw.highlights.set({ id: 'h', target: { layerIds: ['a'] }, color: '#ff0000' });
     settle(instance);
-    expect(draw.highlights.getBox('h')).toEqual([0, 0, 0.5, 0.5]);
+    expect(draw.highlights.getBBox('h')).toEqual([0, 0, 0.5, 0.5]);
     draw.highlights.set({ id: 'h', target: ['n', 'c', 'x'], color: '#ff0000' });
     settle(instance);
-    expect(draw.highlights.getBox('h')).toBeNull();
+    expect(draw.highlights.getBBox('h')).toBeNull();
     draw.highlights.remove('h');
     // Moved together, the rows with a geometry move and the others stay without one
     draw.selection.set('feature', { layerIds: ['a', 't'] });

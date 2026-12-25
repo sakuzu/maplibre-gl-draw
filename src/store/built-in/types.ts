@@ -248,7 +248,7 @@ export interface Store extends StoreView {
    * caller closes the operation in a `finally`, so that it ends also when the writing fails:
    *
    * ```ts
-   * const operationId = store.newOperationId();
+   * const operationId = store.createOperationId();
    * let ended = false;
    * try {
    *   for (let i = 0; i < parts.length; i += 1) {
@@ -264,7 +264,7 @@ export interface Store extends StoreView {
    * }
    * ```
    */
-  newOperationId(): number;
+  createOperationId(): number;
 }
 
 /**
@@ -386,7 +386,7 @@ export interface StoreView {
 /** The options of {@link StoreView.transact}. */
 export interface StoreTransactOptions {
   /**
-   * The operation the transaction is a part of ({@link Store.newOperationId}): the transactions
+   * The operation the transaction is a part of ({@link Store.createOperationId}): the transactions
    * that give the same number are told as the parts of one change, with that `operationId`. A new
    * number is taken when it is left out
    */
@@ -394,7 +394,7 @@ export interface StoreTransactOptions {
   /**
    * True for every part of an operation but the last: its change has `hasMoreParts: true`. The
    * caller always ends an operation with a transaction without it, also when it stops early
-   * (`stopped`), and in a `finally` (see {@link Store.newOperationId}): that transaction is told
+   * (`stopped`), and in a `finally` (see {@link Store.createOperationId}): that transaction is told
    * even when it writes nothing. False when it is left out
    */
   readonly hasMoreParts?: boolean;
@@ -682,7 +682,7 @@ export interface LayerTableView {
    * in the order of the layer (a hidden row is not drawn): what is drawn with the rows in view (a
    * label of each) reads, without a feature per row. The box as drawn is the box of the positions
    * of the row in the document, or for a type whose extent is worked out from its feature (an
-   * Image, a Circle, a type that gives its `bbox`), the box it covers. The Store holds the
+   * Image, a Circle, a type that gives its `getBBox`), the box it covers. The Store holds the
    * document: the sketches of an instance, which change no row, are not applied here
    * (`draw.rendered` reads a feature as it is drawn)
    */
@@ -951,7 +951,7 @@ export interface RowSpatialIndexing {
    *
    * @param coordinates - The positions, `valuesPerPosition` values each
    */
-  rowBox(
+  writeRowBBox(
     coordinates: Float64Array,
     valuesPerPosition: number,
     from: number,
@@ -964,7 +964,7 @@ export interface RowSpatialIndexing {
    * `orderKey` of the stacking order), from the center of a box (the
    * Hilbert curve over the plane when it is left out)
    */
-  sortKey?(centerX: number, centerY: number): number;
+  getSortKey?(centerX: number, centerY: number): number;
 }
 
 declare const rowPageBrand: unique symbol;

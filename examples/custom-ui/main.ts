@@ -90,7 +90,7 @@ function colorKey(feature: Feature): 'pointColor' | 'fillColor' | 'strokeColor' 
 
 /** The feature the panel shows: the one selected, if exactly one is */
 function selected(): Feature | undefined {
-  const features = draw.selection.features();
+  const features = draw.selection.listFeatures();
   return features.length === 1 ? features[0] : undefined;
 }
 

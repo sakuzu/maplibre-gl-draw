@@ -1625,6 +1625,16 @@
       "path": "src/shared/utils/name-generator.test.ts",
       "change": "the optional numbers of the Store (`getMaxNameNumber`, `recordNameNumber`), which the Store of 3.0.0 does not have, are taken out with their tests",
       "unit": "the finish of the public API of 3.0.0"
+    },
+    {
+      "path": "src/e2e/terrain.e2e.test.ts",
+      "change": "the names of `TerrainAnchors` replaced by the new ones only",
+      "unit": "the finish of the public API of 3.0.0"
+    },
+    {
+      "path": "src/table/builder.test.ts",
+      "change": "`coords` of a geometry of a table replaced by `coordinates` only",
+      "unit": "the finish of the public API of 3.0.0"
     }
   ]
 }

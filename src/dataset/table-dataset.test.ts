@@ -234,7 +234,7 @@ function toTable(type: GeometryType, rows: Row[]): SingleTypeInput {
     length: rows.length,
     geometry: {
       type,
-      coords: Float64Array.from(coords),
+      coordinates: Float64Array.from(coords),
       offsets: offsets.map((o) => Int32Array.from(o)),
     },
     validity,
@@ -610,14 +610,14 @@ function mixedRows(count = 36, typeOf = (i: number) => TYPES[i % TYPES.length]):
 
 /** A geometry column with a z value after every coordinate */
 function withZ(geometry: TableGeometry): TableGeometry {
-  const xy = geometry.coords;
+  const xy = geometry.coordinates;
   const xyz = new Float64Array((xy.length / 2) * 3);
   for (let v = 0; v < xy.length / 2; v++) {
     xyz[v * 3] = xy[v * 2];
     xyz[v * 3 + 1] = xy[v * 2 + 1];
     xyz[v * 3 + 2] = 99;
   }
-  return { ...geometry, coords: xyz, dimensions: 'xyz' };
+  return { ...geometry, coordinates: xyz, dimensions: 'xyz' };
 }
 
 /**
@@ -882,7 +882,7 @@ describe('reading by row matches the features', () => {
           const feature = dataset.getRow(row) as Feature;
           expect(dataset.getRowId(row)).toBe(feature.id);
           expect(dataset.getRowType(row)).toBe(feature.type);
-          expect(dataset.getRowBounds(row)).toEqual(bboxOf(feature));
+          expect(dataset.getRowBBox(row)).toEqual(bboxOf(feature));
           expect(dataset.getRowPoint(row)).toEqual(
             feature.type === 'Point' ? coordinatesOf(feature) : null,
           );
@@ -924,7 +924,7 @@ describe('reading by row matches the features', () => {
     // Row 3 names no child; row 10 is hidden by validity
     for (const row of [3, 10]) {
       expect(dataset.getRowType(row)).toBeNull();
-      expect(dataset.getRowBounds(row)).toBeNull();
+      expect(dataset.getRowBBox(row)).toBeNull();
       expect(dataset.getRowPoint(row)).toBeNull();
       expect(dataset.getRowId(row)).toBe(`r${row}`);
     }
@@ -933,7 +933,7 @@ describe('reading by row matches the features', () => {
       expect(dataset.getRow(row)).toBeUndefined();
       expect(dataset.getRowId(row)).toBeNull();
       expect(dataset.getRowType(row)).toBeNull();
-      expect(dataset.getRowBounds(row)).toBeNull();
+      expect(dataset.getRowBBox(row)).toBeNull();
       expect(dataset.getRowPoint(row)).toBeNull();
     }
   });

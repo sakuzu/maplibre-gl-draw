@@ -41,7 +41,6 @@ export function createHidden(deps: Pick<ResourceDeps, 'store'>): HiddenCollectio
   };
 
   return {
-    get: (id) => client.isHidden(id),
     list: () => makeIdSet(client.listHidden()),
     count: () => client.listHidden().size,
     has: (id) => client.isHidden(id),

@@ -339,7 +339,7 @@ describe('the frames of features of several types turned', () => {
       type: 'note',
       geometry: 'Polygon',
       renderer,
-      outline: (feature, ctx) =>
+      getOutline: (feature, ctx) =>
         (feature.geometry as GeoJSON.Polygon).coordinates[0]
           .slice(0, 4)
           .map((p) => ctx.project([p[0], p[1]])),

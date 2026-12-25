@@ -147,7 +147,7 @@ const OPERATIONS = {
     ] as Position[]) {
       const point = ctx.screen.project(at);
       ctx.hitTest(point);
-      ctx.hitTest(point, { excludeIds: new Set([id]), datasets: false, tolerancePx: 8 });
+      ctx.hitTest(point, { exceptIds: new Set([id]), datasets: false, tolerancePx: 8 });
     }
   },
   // Snapping is on for the asking alone, so that the snap providers read the features as drawn
@@ -483,9 +483,9 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
     });
     const provider: HandleProvider = {
       name: 'grips',
-      handles: (feature: Feature) =>
+      listHandles: (feature: Feature) =>
         feature.id === 'ln' ? [{ id: 'h', position: [1, 0.5], kind: 'grip' }] : [],
-      globalHandles: () => [{ id: 'g', position: [3, 2], kind: 'grip' }],
+      listGlobalHandles: () => [{ id: 'g', position: [3, 2], kind: 'grip' }],
       onDragStart: () => {
         accepted += 1;
         call('onDragStart');
@@ -516,7 +516,7 @@ async function run(kind: Kind, point: Point | null, operation: Operation | null)
           ? { kind: 'feature', id: feature.id, distancePx }
           : null;
       },
-      handles: (feature) => {
+      listHandles: (feature) => {
         const [x, y] = (feature.geometry as GeoJSON.Point).coordinates;
         return [{ id: 't', position: [x, y + 0.5], kind: 'grip' }];
       },

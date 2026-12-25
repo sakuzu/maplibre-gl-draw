@@ -129,15 +129,15 @@ function tableOf(rows: readonly DatasetRow[]): Table {
       types,
       offsets,
       children: [
-        { type: 'Point', coords: Float64Array.from(points), offsets: [] },
+        { type: 'Point', coordinates: Float64Array.from(points), offsets: [] },
         {
           type: 'LineString',
-          coords: Float64Array.from(lines),
+          coordinates: Float64Array.from(lines),
           offsets: [Int32Array.from(lineEnds)],
         },
         {
           type: 'Polygon',
-          coords: Float64Array.from(areas),
+          coordinates: Float64Array.from(areas),
           offsets: [Int32Array.from(areaEnds), Int32Array.from(ringEnds)],
         },
       ],
@@ -304,7 +304,7 @@ async function take(page: Page, name: string, datasets: readonly PageOptions[]):
           return {
             ...options,
             pointPictures: {
-              pictureOf: (row) => {
+              getPicture: (row) => {
                 const number = String(row.properties?.row);
                 if (pictured === 'half' && Number(number) % 2 === 1) return null;
                 return `${colors[number]}${opacity}`;

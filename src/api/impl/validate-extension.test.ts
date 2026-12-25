@@ -23,8 +23,8 @@ const VALID: Record<ExtensionKind, unknown> = {
   mode: () => ({}),
   'feature type': { type: 't', geometry: 'Point', renderer, hitPaddingPx: 4 },
   overlay: { name: 'o', onAdd: noop, draw: noop, onRemove: noop, order: -1 },
-  'snap provider': { name: 's', candidates: () => [] },
-  'handle provider': { name: 'h', handles: () => [], onDrag: () => null },
+  'snap provider': { name: 's', listCandidates: () => [] },
+  'handle provider': { name: 'h', listHandles: () => [], onDrag: () => null },
   'companion provider': { name: 'c', has: () => false, draw: noop, hitTest: () => null },
   'file provider': { name: 'f', getFile: async () => undefined },
 };
@@ -44,16 +44,16 @@ const INVALID: Array<[ExtensionKind, unknown, string | undefined]> = [
   ['feature type', { type: 't', geometry: 'Point' }, 'renderer'],
   ['feature type', { type: 't', geometry: 'Point', renderer: { draw: noop } }, 'renderer.onAdd'],
   ['feature type', { ...(VALID['feature type'] as object), hitPaddingPx: -1 }, 'hitPaddingPx'],
-  ['feature type', { ...(VALID['feature type'] as object), handles: [] }, 'handles'],
+  ['feature type', { ...(VALID['feature type'] as object), listHandles: [] }, 'listHandles'],
   ['overlay', { name: 'o', draw: noop }, 'onAdd'],
   ['overlay', { ...(VALID.overlay as object), order: Number.NaN }, 'order'],
   ['overlay', { ...(VALID.overlay as object), drawVertices: true }, 'drawVertices'],
-  ['snap provider', { name: 's' }, 'candidates'],
-  ['handle provider', { name: 'h', handles: noop }, 'onDrag'],
+  ['snap provider', { name: 's' }, 'listCandidates'],
+  ['handle provider', { name: 'h', listHandles: noop }, 'onDrag'],
   [
     'handle provider',
-    { ...(VALID['handle provider'] as object), globalHandles: 1 },
-    'globalHandles',
+    { ...(VALID['handle provider'] as object), listGlobalHandles: 1 },
+    'listGlobalHandles',
   ],
   ['companion provider', { name: 'c', has: noop, hitTest: noop }, 'draw'],
   ['companion provider', { ...(VALID['companion provider'] as object), onClick: 1 }, 'onClick'],
@@ -82,6 +82,40 @@ describe('validateExtension', () => {
   });
 });
 
+describe('the names of 2.x', () => {
+  const RENAMED: Array<[ExtensionKind, string, string]> = [
+    ['feature type', 'bbox', 'getBBox'],
+    ['feature type', 'bounds', 'getBounds'],
+    ['feature type', 'outline', 'getOutline'],
+    ['feature type', 'handles', 'listHandles'],
+    ['feature type', 'snapCandidates', 'listSnapCandidates'],
+    ['snap provider', 'candidates', 'listCandidates'],
+    ['handle provider', 'handles', 'listHandles'],
+    ['handle provider', 'globalHandles', 'listGlobalHandles'],
+  ];
+
+  it.each(RENAMED)('of a %s are refused: %s is %s', (kind, was, now) => {
+    expect(() =>
+      validateExtension(kind, { ...(VALID[kind] as object), [now]: noop }),
+    ).not.toThrow();
+    expect(() => validateExtension(kind, { ...(VALID[kind] as object), [was]: noop })).toThrow(
+      expect.objectContaining({ code: 'invalidInput', details: { kind, member: was } }),
+    );
+  });
+
+  it('of the interaction of a plugin are refused, and a name never used is let be', () => {
+    const withHook = (hook: string) => ({ name: 'p', onAdd: noop, interaction: { [hook]: noop } });
+    expect(() => validateExtension('plugin', withHook('getContainer'))).not.toThrow();
+    expect(() => validateExtension('plugin', withHook('own'))).not.toThrow();
+    expect(() => validateExtension('plugin', withHook('container'))).toThrow(
+      expect.objectContaining({
+        code: 'invalidInput',
+        details: { kind: 'plugin', member: 'interaction.container' },
+      }),
+    );
+  });
+});
+
 describe('draw.extensions refuses a wrong shape', () => {
   let draw: Draw;
 
@@ -99,7 +133,7 @@ describe('draw.extensions refuses a wrong shape', () => {
       () => extensions.featureTypes.add({ type: 't', geometry: 'Point' } as never),
       () => extensions.overlays.add({ name: 'o', draw: noop } as never),
       () => extensions.snapProviders.add({ name: 's' } as never),
-      () => extensions.handleProviders.add({ name: 'h', handles: noop } as never),
+      () => extensions.handleProviders.add({ name: 'h', listHandles: noop } as never),
       () => extensions.companionProviders.add({ name: 'c', has: noop } as never),
     ];
     for (const attempt of attempts) {

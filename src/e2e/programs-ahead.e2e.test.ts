@@ -175,7 +175,7 @@ const move = (page: Page): Promise<void> =>
       id: 'moved',
       edit: {
         kind: 'transform',
-        target: draw.selection.features().map((f) => f.id),
+        target: draw.selection.listFeatures().map((f) => f.id),
         operation: { kind: 'translate', from: [139.7, 35.68], to: [139.705, 35.683] },
       },
     });

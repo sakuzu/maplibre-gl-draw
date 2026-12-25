@@ -21,7 +21,7 @@ parts. It needs a core that has `features.summarize`, and kata ^1.11.0.
   `IdSet`) and what `draw.features.summarize(ids)` gives of them. A
   section reads the rest from the draw instance: an attribute with
   `features.getProperty`, a feature with `features.get`, all of them
-  with `selection.features()` (up to 10,000). For example:
+  with `selection.listFeatures()` (up to 10,000). For example:
 
   ```ts
   // before

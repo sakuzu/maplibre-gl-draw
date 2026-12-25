@@ -145,7 +145,7 @@ import type { SnapProvider } from '@sakuzu/maplibre-gl-draw';
 
 const roads: SnapProvider = {
   name: 'road-vertices',
-  candidates: ({ lngLat }) =>
+  listCandidates: ({ lngLat }) =>
     queryRoadVertices(lngLat).map((position) => ({
       kind: 'vertex',
       position,
@@ -156,9 +156,9 @@ const roads: SnapProvider = {
 const removeRoads = draw.extensions.snapProviders.add(roads);
 ```
 
-- `candidates` receives the pointer (`point` on the screen, `lngLat` on
+- `listCandidates` receives the pointer (`point` on the screen, `lngLat` on
   the map), the tolerance in pixels, the conversion between the map and
-  the screen (`screen`) and the IDs to leave out (`excludeIds`).
+  the screen (`screen`) and the IDs to leave out (`exceptIds`).
   Returning candidates farther than the tolerance is harmless; the
   library keeps the near ones and decides which wins
 - A candidate is a point. To snap along a segment of your own data,
@@ -170,7 +170,7 @@ const removeRoads = draw.extensions.snapProviders.add(roads);
 - The function that `add` returns removes the provider, and so does
   `draw.extensions.snapProviders.remove('road-vertices')`
 
-A custom feature type offers its own candidates with `snapCandidates` in
+A custom feature type offers its own candidates with `listSnapCandidates` in
 its definition ([custom feature types](custom-types.md)). A mode of your
 own receives the snapped position of each input in `event.snapped`. A
 mode or a plugin of your own can snap any point on the screen with

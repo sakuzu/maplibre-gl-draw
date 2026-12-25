@@ -267,7 +267,7 @@ describe('a set framed in a color of the rows of a set the layer made', () => {
       settle(instance);
       const number = instance.engine.highlights.list()[0].number;
       results.set(id, {
-        box: draw.highlights.getBox('s'),
+        box: draw.highlights.getBBox('s'),
         // A row of the set, the first and the last, a row out of it and a row deleted
         numbers: ['a-50', 'a-2549', 'b-50', 'b-2549', 'b-0', 'a-0', 'a-2999'].map((each) =>
           numberOf(instance, each) === number ? 'set' : numberOf(instance, each),
@@ -287,21 +287,21 @@ describe('a set framed in a color of the rows of a set the layer made', () => {
     draw.highlights.set({ id: 's', target: { layerIds: ['b'] }, color: '#00ff00' });
     settle(instance);
     const number = engine.highlights.list()[0].number;
-    const box = draw.highlights.getBox('s');
+    const box = draw.highlights.getBBox('s');
     const changes: DocumentChange[] = [];
     draw.document.subscribe((change) => changes.push(change), { previousValues: true });
     draw.features.update('b-61', { geometry: { type: 'Point', coordinates: [9, 9] } } as never);
     draw.features.delete('b-61');
     settle(instance);
     expect(numberOf(instance, 'b-61')).toBe(0);
-    expect(draw.highlights.getBox('s')).toEqual(box);
+    expect(draw.highlights.getBBox('s')).toEqual(box);
     // Restored with the values the deletion kept
     const removal = changes[changes.length - 1]?.previousValues;
     if (!removal) throw new Error('no values of the deletion');
     await draw.features.restore([removal]);
     settle(instance);
     expect(numberOf(instance, 'b-61')).toBe(number);
-    expect(draw.highlights.getBox('s')?.[2]).toBe(9);
+    expect(draw.highlights.getBBox('s')?.[2]).toBe(9);
     // Changes that touch no row of the set do not read it again
     const readings = engine.customLayer.getSetBoxes()?.readings.get('s') ?? 0;
     for (let i = 0; i < 3; i++) {

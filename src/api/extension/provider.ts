@@ -47,7 +47,7 @@ export interface SnapProvider {
   /** The name it is registered under */
   readonly name: string;
   /** The candidates near the point of the context. */
-  candidates(ctx: SnapContext): SnapCandidate[];
+  listCandidates(ctx: SnapContext): SnapCandidate[];
 }
 
 /** An extension that shows handles of its own on the selected features and receives their drags. */
@@ -58,12 +58,12 @@ export interface HandleProvider {
    * The handles of a selected feature. The engine draws them with the look of the vertex
    * handles, hit tests them at the same size, and gives their drags to `onDrag`.
    */
-  handles(feature: Feature, ctx: ScreenContext): Handle[];
+  listHandles(feature: Feature, ctx: ScreenContext): Handle[];
   /**
    * The handles that belong to no feature, shown whatever is selected; they are hit and
    * dragged like the others, and their drag arrives with `feature` as `null`.
    */
-  globalHandles?(ctx: ScreenContext): Handle[];
+  listGlobalHandles?(ctx: ScreenContext): Handle[];
   /**
    * The change a drag of one of its handles makes. It is called for every move of the drag,
    * and the feature is drawn with its patch, which is not written, as
@@ -71,7 +71,7 @@ export interface HandleProvider {
    * `drag.changed`); it is called once more when the drag ends, and that patch is the one
    * written.
    *
-   * @param feature - The feature the handle is on; `null` for a handle of `globalHandles`
+   * @param feature - The feature the handle is on; `null` for a handle of `listGlobalHandles`
    * @returns The patch to apply to the feature, or `null` to leave the feature drawn with the
    *   patch it gave before (a drag it never gave a patch for writes nothing)
    */
@@ -79,7 +79,7 @@ export interface HandleProvider {
   /**
    * A drag of one of its handles is about to start, before the first `onDrag`.
    *
-   * @param feature - The feature the handle is on; `null` for a handle of `globalHandles`
+   * @param feature - The feature the handle is on; `null` for a handle of `listGlobalHandles`
    * @returns False to refuse the drag: the pointer then does what it would do without the
    *   handle, and no `onDrag` nor `onDragEnd` follows
    */
@@ -89,7 +89,7 @@ export interface HandleProvider {
    * once for every drag that started, also when the drag is cut short.
    *
    * @param feature - The feature the handle is on as it is now; `null` for a handle of
-   *   `globalHandles`, or when the feature is gone
+   *   `listGlobalHandles`, or when the feature is gone
    */
   onDragEnd?(feature: Feature | null, handle: Handle, event: DrawPointerEvent): void;
 }

@@ -922,7 +922,7 @@ export function createBulkEdits(
     const operationId =
       (open ? layer.currentOperationId() : undefined) ??
       startOptions.operationId ??
-      store.newOperationId();
+      store.createOperationId();
     const work =
       typeof makeWork === 'function'
         ? makeWork(
@@ -986,7 +986,7 @@ export function createBulkEdits(
   ): Promise<EditCounts | null> => {
     if (layer.isReadOnly()) return Promise.resolve(null);
     const { edit, promise } = newEdit({
-      operationId: startOptions.operationId ?? store.newOperationId(),
+      operationId: startOptions.operationId ?? store.createOperationId(),
       source,
       ignoreLocks: false,
       work,
@@ -1177,7 +1177,7 @@ export function createBulkEdits(
     follow();
   };
 
-  const takeOperationId = (): number => store.newOperationId();
+  const takeOperationId = (): number => store.createOperationId();
 
   return {
     layer,

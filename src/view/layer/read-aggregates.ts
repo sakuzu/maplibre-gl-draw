@@ -4,7 +4,7 @@
 /**
  * The boxes of the aggregates as the CPU reads them while a sketch moves rows of them (6.10): all of
  * the selection, its features with an area, or a set framed in a color. The handles are hit on them,
- * a drag and the arrow keys start from them, and `draw.highlights.getBox` gives them.
+ * a drag and the arrow keys start from them, and `draw.highlights.getBBox` gives them.
  *
  * Such a box is the one the foreground draws (`frame-aggregates.ts`) from the same parts: the line of
  * the target, here the values read back (`motion-extents/extent-readback.ts`), and the boxes of what

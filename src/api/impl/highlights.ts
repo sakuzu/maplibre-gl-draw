@@ -109,7 +109,7 @@ export function createHighlights(
       if (typeof id !== 'string') return false;
       return sets.remove(id);
     },
-    getBox(id) {
+    getBBox(id) {
       if (typeof id !== 'string' || !sets.has(id)) return null;
       return boxOf(id);
     },

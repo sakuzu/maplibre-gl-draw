@@ -96,7 +96,7 @@ describe('the frames and the boxes of a set', () => {
               engine.sketches.put({
                 id: `maplibre-gl-draw:${id}`,
                 edit,
-                drag: { operationId: store.newOperationId(), rows: null },
+                drag: { operationId: store.createOperationId(), rows: null },
               });
             } else draw.sketches.add({ id, edit });
           }

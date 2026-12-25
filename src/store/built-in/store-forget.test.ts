@@ -526,7 +526,7 @@ describe.each(STORES)('%s', (_name, make) => {
       const p = refOf(store, 'p');
       const q = refOf(store, 'q');
       const r = refOf(store, 'r');
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       store.transact(
         () => {
           store.clear();
@@ -555,7 +555,7 @@ describe.each(STORES)('%s', (_name, make) => {
     it('are free once an operation that stopped ends', () => {
       const store = withRows(make);
       const gone = [refOf(store, 'p'), refOf(store, 'q'), refOf(store, 'r')];
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       store.transact(
         () => {
           store.clear();

@@ -95,12 +95,12 @@ describe('the rows a clear takes out, when an operation left open is ended by a 
     const store = storeWith(['a', 'b', 'c']);
     const before = { a: refOf(store, 'a'), b: refOf(store, 'b'), c: refOf(store, 'c') };
     // L clears and writes `a` and `b` back, and is left open
-    const left = store.newOperationId();
+    const left = store.createOperationId();
     part(store, left, true, () => clearAgain(store));
     part(store, left, true, () => store.createRows(newRows(['a', 'b'])));
     expect([refOf(store, 'a'), refOf(store, 'b')]).toEqual([before.a, before.b]);
     // N clears (which ends L) and writes `a` and `b` back in later parts
-    const next = store.newOperationId();
+    const next = store.createOperationId();
     part(store, next, true, () => clearAgain(store));
     part(store, next, true, () => store.createRows(newRows(['b'])));
     part(store, next, false, () => store.createRows(newRows(['a'])));
@@ -115,10 +115,10 @@ describe('the rows a clear takes out, when an operation left open is ended by a 
   it('lets go of the references the later operation keeps once it ends', () => {
     const store = storeWith(['a', 'b']);
     const before = [refOf(store, 'a'), refOf(store, 'b')];
-    const left = store.newOperationId();
+    const left = store.createOperationId();
     part(store, left, true, () => clearAgain(store));
     part(store, left, true, () => store.createRows(newRows(['a', 'b'])));
-    const next = store.newOperationId();
+    const next = store.createOperationId();
     part(store, next, true, () => clearAgain(store));
     part(store, next, false);
     // Neither came back: their references are free once the later operation has ended
@@ -129,7 +129,7 @@ describe('the rows a clear takes out, when an operation left open is ended by a 
   it('keeps them in a replacement in one transaction after the operation left open too', () => {
     const store = storeWith(['a', 'b', 'c']);
     const a = refOf(store, 'a');
-    const left = store.newOperationId();
+    const left = store.createOperationId();
     part(store, left, true, () => clearAgain(store));
     part(store, left, true, () => store.createRows(newRows(['a'])));
     store.transact(() => {
@@ -146,11 +146,11 @@ describe('the rows a clear takes out, when an operation left open is ended by a 
       const count = size * 10;
       const ids = Array.from({ length: count }, (_, i) => `f${i}`);
       const store = storeWith(ids);
-      const left = store.newOperationId();
+      const left = store.createOperationId();
       part(store, left, true, () => clearAgain(store));
       part(store, left, true, () => store.createRows(newRows(ids)));
       const work = workDuring(countsOf(store), () => {
-        const next = store.newOperationId();
+        const next = store.createOperationId();
         part(store, next, true, () => clearAgain(store));
         for (let at = 0; at < count; at += 1_000) {
           const more = at + 1_000 < count;

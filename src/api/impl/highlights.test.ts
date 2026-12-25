@@ -122,7 +122,7 @@ describe('draw.highlights', () => {
     const { instance, ids } = instanceOf();
     const { highlights } = instance.draw;
     highlights.set({ id: 'a', target: [ids[0], ids[9]], color: '#ff0000' });
-    const box = highlights.getBox('a');
+    const box = highlights.getBBox('a');
     const first = instance.draw.features.get(ids[0])?.geometry as GeoJSON.Point;
     const last = instance.draw.features.get(ids[9])?.geometry as GeoJSON.Point;
     expect(box).toEqual([
@@ -135,14 +135,14 @@ describe('draw.highlights', () => {
     highlights.set({ id: 'one', target: [ids[3]], color: '#ff0000' });
     const point = instance.draw.features.get(ids[3])?.geometry as GeoJSON.Point;
     const [x, y] = point.coordinates;
-    expect(highlights.getBox('one')).toEqual([x, y, x, y]);
+    expect(highlights.getBBox('one')).toEqual([x, y, x, y]);
     // None drawn yet
     highlights.set({ id: 'later', target: ['not-yet'], color: '#ff0000' });
-    expect(highlights.getBox('later')).toBeNull();
-    expect(highlights.getBox('none')).toBeNull();
-    expect(highlights.getBox(3 as unknown as string)).toBeNull();
+    expect(highlights.getBBox('later')).toBeNull();
+    expect(highlights.getBBox('none')).toBeNull();
+    expect(highlights.getBBox(3 as unknown as string)).toBeNull();
     highlights.remove('a');
-    expect(highlights.getBox('a')).toBeNull();
+    expect(highlights.getBBox('a')).toBeNull();
   });
 
   it('refuses the selection as a target', () => {
@@ -239,7 +239,7 @@ describe('draw.highlights', () => {
     );
     expect(codeOf(() => highlights.list())).toBe('invalidState');
     expect(codeOf(() => highlights.remove('a'))).toBe('invalidState');
-    expect(codeOf(() => highlights.getBox('a'))).toBe('invalidState');
+    expect(codeOf(() => highlights.getBBox('a'))).toBe('invalidState');
     // The capacity is a value, read as it was
     expect(highlights.capacity).toBe(255);
   });

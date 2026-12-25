@@ -352,8 +352,8 @@ export function installFeatureType(
       );
     }
 
-    const bounds = definition.bounds?.bind(definition);
-    const outline = definition.outline?.bind(definition);
+    const bounds = definition.getBounds?.bind(definition);
+    const outline = definition.getOutline?.bind(definition);
     /** The four corners of the outline of a feature, or null when it gives none */
     const cornersOf = (feature: StoredFeature): ScreenPoint[] | null => {
       if (!applies(feature)) return null;
@@ -421,7 +421,7 @@ export function installFeatureType(
       );
     }
 
-    const handles = definition.handles?.bind(definition);
+    const handles = definition.listHandles?.bind(definition);
     if (handles) {
       const onHandleDrag = definition.onHandleDrag?.bind(definition);
       const onHandleDragStart = definition.onHandleDragStart?.bind(definition);
@@ -431,7 +431,7 @@ export function installFeatureType(
           adaptHandleProvider(
             {
               name: `\u0000type:${type}`,
-              handles: (feature, screen) =>
+              listHandles: (feature, screen) =>
                 feature.type === type && applies(feature as unknown as StoredFeature)
                   ? handles(feature, screen)
                   : [],
@@ -451,7 +451,7 @@ export function installFeatureType(
       );
     }
 
-    const snapCandidates = definition.snapCandidates?.bind(definition);
+    const snapCandidates = definition.listSnapCandidates?.bind(definition);
     if (snapCandidates) {
       add(
         deps.snapTargets.register(
@@ -465,7 +465,7 @@ export function installFeatureType(
       );
     }
 
-    const bbox = definition.bbox?.bind(definition);
+    const bbox = definition.getBBox?.bind(definition);
     if (bbox) {
       // The spatial index measures the features of the type by the extent it gives
       add(
@@ -518,7 +518,7 @@ function toSnapContext(ctx: SnapProviderContext, screen: ScreenContext): SnapCon
     lngLat: toPosition(ctx.lngLat),
     tolerancePx: ctx.tolerancePx,
     screen,
-    excludeIds: excludedOf(ctx),
+    exceptIds: excludedOf(ctx),
   };
 }
 
@@ -566,7 +566,7 @@ export function adaptSnapProvider(
     name: provider.name,
     candidates: (_bbox, ctx) =>
       provider
-        .candidates(toSnapContext(ctx, screen))
+        .listCandidates(toSnapContext(ctx, screen))
         .map((candidate) => toEngineCandidate(candidate)),
   };
 }
@@ -587,15 +587,16 @@ export function adaptHandleProvider(
   deps: Pick<AdapterDeps, 'store' | 'screen'>,
 ): AuxiliaryHandleProvider {
   const handlesOf = (featureId: string, global: boolean | undefined): Handle[] => {
-    if (global) return provider.globalHandles?.(deps.screen) ?? [];
+    if (global) return provider.listGlobalHandles?.(deps.screen) ?? [];
     const feature = deps.store.getFeature(featureId);
-    return feature ? provider.handles(feature as Feature, deps.screen) : [];
+    return feature ? provider.listHandles(feature as Feature, deps.screen) : [];
   };
   return {
     id: provider.name,
-    getHandles: (feature) => provider.handles(feature as Feature, deps.screen).map(toEngineHandle),
-    ...(provider.globalHandles && {
-      getGlobalHandles: () => provider.globalHandles?.(deps.screen).map(toEngineHandle) ?? [],
+    getHandles: (feature) =>
+      provider.listHandles(feature as Feature, deps.screen).map(toEngineHandle),
+    ...(provider.listGlobalHandles && {
+      getGlobalHandles: () => provider.listGlobalHandles?.(deps.screen).map(toEngineHandle) ?? [],
     }),
     onHandleDragStart(hit, event) {
       const handle = handlesOf(hit.featureId, hit.global).find((h) => h.id === hit.handleId);

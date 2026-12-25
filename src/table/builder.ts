@@ -193,7 +193,7 @@ class GeometryColumnBuilder {
 
   /** The column as collected: one row per row added */
   finish(): TableGeometry {
-    const geometry: TableGeometry = { type: this.type, coords: this.coords.finish() };
+    const geometry: TableGeometry = { type: this.type, coordinates: this.coords.finish() };
     if (this.offsets.length > 0) geometry.offsets = this.offsets.map((o) => o.finish());
     return geometry;
   }
@@ -220,7 +220,7 @@ class GeometryColumnBuilder {
           k++;
         }
       }
-      return { type: 'Point', coords };
+      return { type: 'Point', coordinates: coords };
     }
     const outer = this.offsets[0];
     const first = new Int32Array(length + 1);
@@ -231,7 +231,7 @@ class GeometryColumnBuilder {
     }
     return {
       type: this.type,
-      coords: this.coords.finish(),
+      coordinates: this.coords.finish(),
       offsets: [first, ...this.offsets.slice(1).map((o) => o.finish())],
     };
   }
@@ -394,12 +394,12 @@ export function createTableBuilder(options?: {
 /** A geometry column of one type whose rows all have no geometry */
 function emptyGeometry(type: GeometryType, length: number): TableGeometry {
   if (type === 'Point') {
-    return { type, coords: new Float64Array(length * 2).fill(Number.NaN) };
+    return { type, coordinates: new Float64Array(length * 2).fill(Number.NaN) };
   }
   const levels = OFFSET_LEVELS[type];
   const offsets = [new Int32Array(length + 1)];
   for (let level = 1; level < levels; level++) offsets.push(new Int32Array(1));
-  return { type, coords: new Float64Array(0), offsets };
+  return { type, coordinates: new Float64Array(0), offsets };
 }
 
 /**

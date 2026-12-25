@@ -67,7 +67,7 @@ async function load(db: IDBDatabase, store: Store): Promise<void> {
     ...layers.map((layer) => [layer.id, layer.id] as const),
     ...groups.map((group) => [group.id, group.layerId] as const),
   ]);
-  const operationId = store.newOperationId();
+  const operationId = store.createOperationId();
   let ended = false;
   try {
     store.transact(() => {

@@ -34,15 +34,15 @@ export interface TerrainAnchors {
    *
    * @returns The height in meters; 0 when the terrain is off
    */
-  elevation(lngLat: Position): number;
+  getElevationMeters(lngLat: Position): number;
   /**
    * The opacity for a mark at a position: lower when the terrain hides it from the camera.
    *
    * @returns A value from 0 to 1; 1 when the terrain is off
    */
-  ghostOpacity(lngLat: Position): number;
-  /** A number that changes whenever the heights `elevation` returns may have changed. */
-  generation(): number;
+  getOpacity(lngLat: Position): number;
+  /** A number that changes whenever the heights `getElevationMeters` returns may have changed. */
+  getRevision(): number;
 }
 
 /**
@@ -75,7 +75,7 @@ export interface ScreenContext {
    *
    * @returns The corners of the extent, or `null` when the feature has nothing to draw
    */
-  bounds(feature: Feature): { min: ScreenPoint; max: ScreenPoint } | null;
+  getBounds(feature: Feature): { min: ScreenPoint; max: ScreenPoint } | null;
   /**
    * The outline of the selection frame of the feature given on the screen, in pixels, as it is
    * given (see {@link SketchesCollection}), without the
@@ -83,17 +83,17 @@ export interface ScreenContext {
    * the order top left, top right, bottom right, bottom left of the shape as it stands
    * unturned. It answers for every type: an image and any other turned shape give the turned
    * corners, a line or an area the corners of its extent, a point the square its marker
-   * spans (its radius and its outline), and a custom type the corners of its `outline`, or of
-   * its `bounds` when it has none. A feature
+   * spans (its radius and its outline), and a custom type the corners of its `getOutline`, or of
+   * its `getBounds` when it has none. A feature
    * off the screen still has one. The engine draws the frame with every edge moved the margin
    * outward from these corners.
    *
-   * A custom type must not call it for its own features from its `outline` or `bounds`, which
+   * A custom type must not call it for its own features from its `getOutline` or `getBounds`, which
    * it calls.
    *
    * @returns The four corners, or an empty array when the feature has nothing to draw
    */
-  outline(feature: Feature): ScreenPoint[];
+  getOutline(feature: Feature): ScreenPoint[];
   /** The zoom of the map */
   readonly zoom: number;
   /** The pixel ratio the drawing uses */
@@ -159,7 +159,7 @@ export interface ExtensionContext {
    * drawn (with the sketches, see {@link SketchesCollection}).
    *
    * @param options - `tolerancePx` is how far from the point a hit may be, in pixels;
-   *   `excludeIds` are the IDs of the features not to hit, whose companions are not hit
+   *   `exceptIds` are the IDs of the features not to hit, whose companions are not hit
    *   either, so that what lies under them is hit (a feature being dragged that must not hit
    *   itself); `datasets` false hits no row of a dataset but the feature under it (the rows
    *   are hit when it is left out)
@@ -167,7 +167,7 @@ export interface ExtensionContext {
    */
   hitTest(
     point: ScreenPoint,
-    options?: { tolerancePx?: number; excludeIds?: ReadonlySet<string>; datasets?: boolean },
+    options?: { tolerancePx?: number; exceptIds?: ReadonlySet<string>; datasets?: boolean },
   ): Hit | null;
   /**
    * Where a point on the screen snaps to, the features as they are drawn (see
@@ -240,7 +240,7 @@ export interface ModeContext extends ExtensionContext {
    *
    * @returns The layer, or `null` when no layer can be written
    */
-  writableLayer(): Layer | null;
+  getWritableLayer(): Layer | null;
   /**
    * The rows of the datasets that a shape can trace along, within an extent. Empty when
    * snapping to the datasets is off.
@@ -275,5 +275,5 @@ export interface SnapContext {
   /** The conversion between the map and the screen */
   screen: ScreenContext;
   /** The IDs of the features that must not be snapped to, such as the one being drawn */
-  excludeIds: ReadonlySet<string>;
+  exceptIds: ReadonlySet<string>;
 }

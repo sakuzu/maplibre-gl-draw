@@ -155,7 +155,7 @@ for (const event of [
 
 // 7. The selection still changes: a click on a feature shows it in the inspector
 draw.on('selection.changed', () => {
-  const [feature] = draw.selection.features();
+  const [feature] = draw.selection.listFeatures();
   if (feature) console.log(feature.properties);
 });
 

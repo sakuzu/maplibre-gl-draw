@@ -187,7 +187,7 @@ export interface FeaturesCollection {
    *   when the filter leaves it out (a hidden feature, a feature of a hidden group)
    * @throws `DrawError` with the code `invalidInput` when the filter has the wrong shape
    */
-  positionOf(id: string, filter?: ItemFilter): ContainerPosition | null;
+  getPosition(id: string, filter?: ItemFilter): ContainerPosition | null;
   /**
    * Whether the feature can be edited now: the document is not read-only, and neither the
    * feature nor its group nor its layer is locked. A refused edit returns `null` or `false`

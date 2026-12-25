@@ -25,7 +25,7 @@ function points(count = 2_000): {
   return {
     input: {
       length: count,
-      geometry: { type: 'Point', coords: Float64Array.from(coords.flat()) },
+      geometry: { type: 'Point', coordinates: Float64Array.from(coords.flat()) },
       columns: { value: Float64Array.from(coords, (_, i) => i) },
     },
     coords,
@@ -75,12 +75,18 @@ describe('prepareTable', () => {
   it('tells the extent of the rows with a geometry, or null when none has one', () => {
     const table: Table = {
       length: 3,
-      geometry: { type: 'Point', coords: Float64Array.of(1, 5, -2, 3, Number.NaN, Number.NaN) },
+      geometry: {
+        type: 'Point',
+        coordinates: Float64Array.of(1, 5, -2, 3, Number.NaN, Number.NaN),
+      },
       validity: Uint8Array.of(0b011),
     };
-    expect(prepareTable(table).bounds).toEqual([-2, 3, 1, 5]);
-    const empty: Table = { length: 0, geometry: { type: 'Point', coords: new Float64Array(0) } };
-    expect(prepareTable(empty).bounds).toBeNull();
+    expect(prepareTable(table).bbox).toEqual([-2, 3, 1, 5]);
+    const empty: Table = {
+      length: 0,
+      geometry: { type: 'Point', coordinates: new Float64Array(0) },
+    };
+    expect(prepareTable(empty).bbox).toBeNull();
   });
 
   it('lists every buffer once for the transfer', () => {
@@ -98,7 +104,7 @@ describe('prepareTable', () => {
     const prepared = prepareTable(table);
     const buffers = transferList(prepared);
     expect(new Set(buffers).size).toBe(buffers.length);
-    expect(buffers).toContain(table.geometry.coords.buffer);
+    expect(buffers).toContain(table.geometry.coordinates.buffer);
     expect(buffers).toContain(shared.buffer);
     expect(buffers).toContain(prepared.indexBoxes.buffer);
     // coords, the shared column buffer, the codes of the ids, and 6 prepared arrays
@@ -118,14 +124,14 @@ describe('prepareTable', () => {
         types,
         offsets,
         children: [
-          { type: 'Point', coords: point },
-          { type: 'LineString', coords: line, offsets: [lineOffsets] },
+          { type: 'Point', coordinates: point },
+          { type: 'LineString', coordinates: line, offsets: [lineOffsets] },
         ],
       },
     };
     const prepared = prepareTable(table);
     expect(Array.from(prepared.rowBounds)).toEqual([1, 1, 1, 1, 0, 0, 2, 2]);
-    expect(prepared.bounds).toEqual([0, 0, 2, 2]);
+    expect(prepared.bbox).toEqual([0, 0, 2, 2]);
     const buffers = transferList(table);
     expect(buffers).toEqual(
       [types, offsets, point, line, lineOffsets].map((array) => array.buffer),

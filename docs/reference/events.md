@@ -296,7 +296,7 @@ The sketch of the drag is gone by then.
   mode, read-only, nothing left in the drag). Nothing is written then,
   and no `drag.written` follows
 
-A drag of a handle that belongs to no feature (`globalHandles`) fires none
+A drag of a handle that belongs to no feature (`listGlobalHandles`) fires none
 of these.
 
 ## Details per event

@@ -172,7 +172,7 @@ export interface SelectionStyleOptions {
     };
     /**
      * The gap between the features and the box, in CSS pixels: every edge of the box stands
-     * this far outside the outline of the selection (`ScreenContext.outline`), and the resize
+     * this far outside the outline of the selection (`ScreenContext.getOutline`), and the resize
      * and rotate handles sit on the box
      */
     margin: number;

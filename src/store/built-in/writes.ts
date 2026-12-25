@@ -1068,7 +1068,7 @@ export function storeWritesOf(
     deleteFile,
     setMetadata,
     releaseDeletedRows: (token) => releaseToken(kept, token, releaseTablesToken),
-    newOperationId: () => newOperationId(changes),
+    createOperationId: () => newOperationId(changes),
     subscribe: (listener, options) => subscribe(changes, listener, options),
     transact: (fn, source, options) => transact(changes, fn, source, options),
   };

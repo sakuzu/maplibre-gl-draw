@@ -433,7 +433,7 @@ describe('a move, a rotation and a scaling, as bulk edits', () => {
       geometry: 'Point',
       renderer,
       transformFields: { rotationDegreesKey: 'angle' },
-      handles: (feature) => [
+      listHandles: (feature) => [
         {
           id: 'grip',
           position: (feature.geometry as { coordinates: Position }).coordinates,
@@ -474,7 +474,7 @@ describe('a move, a rotation and a scaling, as bulk edits', () => {
       type: 'pin',
       geometry: 'Point',
       renderer,
-      handles: (feature) => [
+      listHandles: (feature) => [
         {
           id: 'grip',
           position: (feature.geometry as { coordinates: Position }).coordinates,

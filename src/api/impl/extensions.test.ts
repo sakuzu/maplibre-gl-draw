@@ -53,10 +53,10 @@ function overlay(name: string): OverlayRenderer {
   return { name, onAdd() {}, draw() {}, onRemove() {} };
 }
 function snapProvider(name: string): SnapProvider {
-  return { name, candidates: () => [] };
+  return { name, listCandidates: () => [] };
 }
 function handleProvider(name: string): HandleProvider {
-  return { name, handles: () => [], onDrag: () => null };
+  return { name, listHandles: () => [], onDrag: () => null };
 }
 function companionProvider(name: string): CompanionProvider {
   return { name, has: () => false, draw() {}, hitTest: () => null };
@@ -313,13 +313,13 @@ describe('extensions.featureTypes.override', () => {
       type: 'Point',
       geometry: 'Point',
       renderer,
-      bounds,
+      getBounds: bounds,
     });
     instance.extensions.featureTypes.override({
       type: 'Image',
       geometry: 'Point',
       renderer,
-      bounds,
+      getBounds: bounds,
     });
     expect(extensions.getPointFrameExtentProvider('Point')).toBeDefined();
     expect(extensions.getBoundingBoxCalculator('Point')).toBeUndefined();
@@ -345,10 +345,10 @@ describe('extensions.featureTypes.override', () => {
       renderer,
       appliesTo: (feature) => feature.getProperty('kind') === 'special',
       hitTest,
-      bounds: () => ({ min: [0, 0], max: [10, 10] }),
-      bbox: () => [-50, -50, 50, 50],
-      handles,
-      snapCandidates,
+      getBounds: () => ({ min: [0, 0], max: [10, 10] }),
+      getBBox: () => [-50, -50, 50, 50],
+      listHandles: handles,
+      listSnapCandidates: snapCandidates,
     });
     const plain = engine.context.store.listFeatures()[0];
     const special = instance.features.create({
@@ -799,7 +799,7 @@ describe('the providers and the cursor of a mode', () => {
   it('keeps the kind of its own that a snap provider gives its candidate', () => {
     engine.extensions.collections.snapProviders.add({
       name: 'grid',
-      candidates: () => [{ position: [1, 1], kind: 'grid-node', source: 'grid' }],
+      listCandidates: () => [{ position: [1, 1], kind: 'grid-node', source: 'grid' }],
     });
     const changes: Array<string | undefined> = [];
     engine.events.on('snap.changed', ({ result }) => changes.push(result?.target?.kind));
@@ -1043,9 +1043,9 @@ describe('what a drawing mode reads and shows', () => {
 
   it('gives the writable layer, or null when none can be written', () => {
     const layer = draw.layers.list()[0];
-    expect(ctx.writableLayer()?.id).toBe(layer.id);
+    expect(ctx.getWritableLayer()?.id).toBe(layer.id);
     draw.layers.update(layer.id, { locked: true });
-    expect(ctx.writableLayer()).toBeNull();
+    expect(ctx.getWritableLayer()).toBeNull();
   });
 
   it('gives the rows of the datasets to trace along, with their dataset and index', () => {
@@ -1114,11 +1114,11 @@ describe('the extensions of two draw instances', () => {
     type: 'Card',
     geometry: 'Polygon',
     renderer: { onAdd() {}, draw() {}, onRemove() {} },
-    bounds: () => ({ min: [0, 0], max: [10, 10] }),
+    getBounds: () => ({ min: [0, 0], max: [10, 10] }),
   };
   const handles = (name: string): HandleProvider => ({
     name,
-    handles: () => [],
+    listHandles: () => [],
     onDrag: () => null,
   });
 

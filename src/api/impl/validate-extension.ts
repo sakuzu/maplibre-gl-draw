@@ -68,7 +68,7 @@ const INTERACTION_HOOKS = [
   'isBusy',
   'finish',
   'cancel',
-  'container',
+  'getContainer',
 ] as const;
 
 /** What each kind requires and allows, besides its name */
@@ -82,28 +82,46 @@ const SHAPES: Readonly<
       'appliesTo',
       'hitTest',
       'boxSelect',
-      'bounds',
-      'outline',
-      'bbox',
-      'handles',
+      'getBounds',
+      'getOutline',
+      'getBBox',
+      'listHandles',
       'onHandleDrag',
       'onHandleDragStart',
       'onHandleDragEnd',
-      'snapCandidates',
+      'listSnapCandidates',
     ],
   },
   overlay: {
     required: ['onAdd', 'draw', 'onRemove'],
     optional: ['drawForLayer', 'drawVertices', 'hasPendingWork'],
   },
-  'snap provider': { required: ['candidates'], optional: [] },
+  'snap provider': { required: ['listCandidates'], optional: [] },
   'handle provider': {
-    required: ['handles', 'onDrag'],
-    optional: ['globalHandles', 'onDragStart', 'onDragEnd'],
+    required: ['listHandles', 'onDrag'],
+    optional: ['listGlobalHandles', 'onDragStart', 'onDragEnd'],
   },
   'companion provider': { required: ['has', 'draw', 'hitTest'], optional: ['onClick'] },
   'file provider': { required: ['getFile'], optional: [] },
 });
+
+/**
+ * The members renamed in 3.0.0, by the kind (`interaction` is that of a plugin): a value that
+ * still has one is refused, as it would be added and never called
+ */
+const RENAMED: Readonly<Partial<Record<ExtensionKind, Readonly<Record<string, string>>>>> =
+  deepFreeze({
+    'feature type': {
+      bbox: 'getBBox',
+      bounds: 'getBounds',
+      outline: 'getOutline',
+      handles: 'listHandles',
+      snapCandidates: 'listSnapCandidates',
+    },
+    'snap provider': { candidates: 'listCandidates' },
+    'handle provider': { handles: 'listHandles', globalHandles: 'listGlobalHandles' },
+  });
+const RENAMED_HOOKS: Readonly<Record<string, string>> = deepFreeze({ container: 'getContainer' });
 
 /** The error for a value of the wrong shape */
 function wrongShape(kind: CheckedKind, message: string, member?: string): DrawError {
@@ -117,6 +135,23 @@ function wrongShape(kind: CheckedKind, message: string, member?: string): DrawEr
 /** Whether the value is an object that is not an array */
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Refuses a value that has a member under the name it had before 3.0.0 */
+function refuseRenamed(
+  kind: ExtensionKind,
+  value: Record<string, unknown>,
+  renamed: Readonly<Record<string, string>> | undefined,
+  prefix = '',
+): void {
+  for (const [was, now] of Object.entries(renamed ?? {})) {
+    if (value[was] === undefined) continue;
+    throw wrongShape(
+      kind,
+      `has ${prefix}${was}, which is ${prefix}${now} since 3.0.0`,
+      `${prefix}${was}`,
+    );
+  }
 }
 
 /** Checks that the members named are functions: required ones must be there */
@@ -218,6 +253,7 @@ export function validateExtension(kind: ExtensionKind, value: unknown): void {
     return;
   }
   if (!isObject(value)) throw wrongShape(kind, 'must be an object');
+  refuseRenamed(kind, value, RENAMED[kind]);
   const shape = SHAPES[kind];
   requireFunctions(kind, value, shape.required, shape.optional);
 
@@ -225,6 +261,9 @@ export function validateExtension(kind: ExtensionKind, value: unknown): void {
     case 'plugin':
       optionalGroup(kind, value, 'input', INPUT_HANDLERS);
       optionalGroup(kind, value, 'interaction', INTERACTION_HOOKS);
+      if (isObject(value.interaction)) {
+        refuseRenamed(kind, value.interaction, RENAMED_HOOKS, 'interaction.');
+      }
       return;
     case 'feature type': {
       if (typeof value.geometry !== 'string' || !GEOMETRY_TYPES.has(value.geometry)) {

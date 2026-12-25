@@ -275,9 +275,9 @@ export function createRowPageBuilder(options: RowPageBuilderOptions = {}): RowPa
   if (!Array.isArray(groups)) invalid(`${what}: the groups are not an array`);
   if (
     spatialIndexing !== undefined &&
-    (!isObject(spatialIndexing) || typeof spatialIndexing.rowBox !== 'function')
+    (!isObject(spatialIndexing) || typeof spatialIndexing.writeRowBBox !== 'function')
   ) {
-    invalid(`${what}: the spatial indexing has no rowBox`);
+    invalid(`${what}: the spatial indexing has no writeRowBBox`);
   }
   /** The number each group is named by in the rows, by its id */
   const numbers = new Map<string, number>();

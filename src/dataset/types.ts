@@ -196,11 +196,11 @@ export interface DatasetOptions {
 /**
  * What the pictures of the points of a dataset come from
  *
- * `pictureOf` is asked once for a row, when it is packed, with its style resolved.
+ * `getPicture` is asked once for a row, when it is packed, with its style resolved.
  */
 export interface DatasetPointPictures {
   /** The name of the picture of a `Point` (null for a point drawn in its shape) */
-  pictureOf(feature: Feature): string | null;
+  getPicture(feature: Feature): string | null;
   /** What holds the pictures */
   readonly source: PointPictureSource;
 }
@@ -473,7 +473,7 @@ export interface Dataset {
    *
    * @returns null for a row without a geometry, or out of range
    */
-  getRowBounds(row: number): BoundingBox | null;
+  getRowBBox(row: number): BoundingBox | null;
   /**
    * The `[lng, lat]` of a row whose geometry is a `Point`, without building its feature
    *

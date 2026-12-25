@@ -61,5 +61,5 @@ export interface HighlightsCollection {
    * sketch (see {@link SketchesCollection}). Null when no feature of the set
    * is drawn, or there is no set of this ID
    */
-  getBox(id: string): BBox | null;
+  getBBox(id: string): BBox | null;
 }

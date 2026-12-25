@@ -1,9 +1,7 @@
 {
   "description": "What the build does not match yet. `declarations`: the differences between the declarations the build emits and the fixed files of api/, by the number of the change that explains them; a key is <entry>:<kind>:<declaration>, the kind being removed (the build has it, the fixed file does not), added (the fixed file has it, the build does not), sig (the type differs), doc (only the TSDoc differs) or export, and its value is the digest of what the build has there now (scripts/gates/api.mjs prints it), so that a waiting declaration keeps the form it has until its change gives it the fixed form. `samples`: the samples of api/samples/ that do not type-check against the build yet, with the number of their type errors, which may not grow. `entries`: the entries of package.json that are not there yet. The list only gets shorter: the work that makes the build match removes its rows.",
   "entries": [],
-  "samples": {
-    "sample-main-usage.ts": 3
-  },
+  "samples": {},
   "declarations": {
     "1": {
       "main:doc:(entry)": "24f49486094a6840bc5e7b26cd72c46c0b292889286f62f5955c6eea86b49b27"
@@ -11,16 +9,6 @@
     "6": {
       "main:doc:DrawProperties{0}.maplibre-gl-draw:rotation": "dd91426b461df5b79b54903796238dee9051fb791295389239d64f7315d99388",
       "main:doc:DrawProperties{0}.maplibre-gl-draw:scale": "3e20fa66ad593d19a1df83fb23b018d4479f67cebb712747772ac25f744e1251"
-    },
-    "85": {
-      "main:added:ModesCollection.override": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
-    },
-    "86": {
-      "main:doc:ModesCollection.count": "f4835781996b95449608cec9bc7045ed217c04ae4b7829bc2d94fde61003e1d3",
-      "main:doc:ModesCollection.get": "4bff4095651d2d3cec75843a95914b6b300179f719fd952ac7052018e8e26231",
-      "main:doc:ModesCollection.has": "ed4ef94c0e3c8dafc2a2abdae025047c0f9adcf46649c791d8a9f3cd4cf9eb87",
-      "main:doc:ModesCollection.list": "4725b2bbf2195216f840d28266fd4c8ca3d4c2367a5745bf4b24a1339c816384",
-      "main:doc:ModesCollection.remove": "9e34dfa15a14e58e9d40aefcd1c2f6c3e0bfc6877224ab981a1fc89033a9cdee"
     },
     "89": {
       "main:doc:RenderContext.terrain": "e498e4d1428c5164730eb260c2d36162f32c4f80f49b6ba4afe845d085f7d354"
@@ -37,7 +25,7 @@
     },
     "102": {
       "main:doc:PreparedTable": "d2798c43bf0a67feaf8ec56facb29890bad9dc7e6c47723a1a430c4ffe62bc9f",
-      "main:doc:Table": "625bf817f234ee6926316d82932aaf9a10a28e1d8700db7fda8ae0d1a5dc7ced"
+      "main:doc:Table": "deca23190985fbd7dd5b95b2ea24c7da86d952ff4a2aed40e35ee854224b3531"
     },
     "151": {
       "geometry:doc:(entry)": "e42eb927943dc75ea11870c70074a18bec6b289c51f6626cf0524746ec9cfdf7"

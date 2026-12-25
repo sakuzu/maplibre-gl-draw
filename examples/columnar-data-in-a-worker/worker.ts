@@ -146,7 +146,11 @@ function multiPolygonsFromWkb(rows: unknown[]): Table['geometry'] {
     }
     rowOffsets[i + 1] = polygon;
   });
-  return { type: 'MultiPolygon', coords: xy, offsets: [rowOffsets, polygonOffsets, ringOffsets] };
+  return {
+    type: 'MultiPolygon',
+    coordinates: xy,
+    offsets: [rowOffsets, polygonOffsets, ringOffsets],
+  };
 }
 
 /** A column of numbers, NaN where the file has no value */

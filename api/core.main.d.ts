@@ -218,7 +218,7 @@ export interface SelectionStyleOptions {
         };
         /**
          * The gap between the features and the box, in CSS pixels: every edge of the box stands
-         * this far outside the outline of the selection (`ScreenContext.outline`), and the resize
+         * this far outside the outline of the selection (`ScreenContext.getOutline`), and the resize
          * and rotate handles sit on the box
          */
         margin: number;
@@ -1220,7 +1220,7 @@ export interface FeaturesCollection {
      *   when the filter leaves it out (a hidden feature, a feature of a hidden group)
      * @throws `DrawError` with the code `invalidInput` when the filter has the wrong shape
      */
-    positionOf(id: string, filter?: ItemFilter): ContainerPosition | null;
+    getPosition(id: string, filter?: ItemFilter): ContainerPosition | null;
     /**
      * Whether the feature can be edited now: the document is not read-only, and neither the
      * feature nor its group nor its layer is locked. A refused edit returns `null` or `false`
@@ -1887,7 +1887,7 @@ export interface GroupsCollection {
      *   out
      * @throws `DrawError` with the code `invalidInput` when the filter has the wrong shape
      */
-    positionOf(id: string, filter?: ItemFilter): ContainerPosition | null;
+    getPosition(id: string, filter?: ItemFilter): ContainerPosition | null;
     /**
      * Creates a group of features and returns it as it was stored.
      *
@@ -1965,13 +1965,11 @@ export interface GroupsCollection {
  * client draws; the document and its `visible` flags stay as they are.
  */
 export interface HiddenCollection {
-    /** Whether this client hides the item with this ID. */
-    get(id: string): boolean;
     /** The IDs this client hides, as they are now. */
     list(): IdSet;
     /** Counts the IDs this client hides. */
     count(): number;
-    /** Whether this client hides the item with this ID; the same as {@link HiddenCollection.get}. */
+    /** Whether this client hides the item with this ID. */
     has(id: string): boolean;
     /**
      * Hides a feature, a group or a layer in this client only; the document does not change.
@@ -2750,7 +2748,7 @@ export interface SelectionResource {
      *   the list is never cut short. `features.iterate` with the `layerId` or `groupId` filter,
      *   or `get().ids.iterate()`, reads any number of them
      */
-    features(): Feature[];
+    listFeatures(): Feature[];
     /**
      * The box of the features selected, each over the extent it is drawn
      * over, read without the features being made; null when nothing is
@@ -2914,7 +2912,7 @@ export interface VertexRef {
  *
  * - What is drawn uses the features as the sketches draw them: the built-in drawing, the renderers
  *   of the feature types (`FeatureRenderer.draw`), the companions (`CompanionProvider.draw`), the
- *   handles of the selection (`FeatureTypeDefinition.handles`), and the frame of the selection of a
+ *   handles of the selection (`FeatureTypeDefinition.listHandles`), and the frame of the selection of a
  *   feature no `transform` sketch moves.
  * - The frame of the selection of a feature a `transform` sketch moves is the level box around its
  *   positions where they are drawn, which is its box once the move is written. When the move turns
@@ -2922,16 +2920,16 @@ export interface VertexRef {
  *   up to the last scaling (where the document holds them, for a move without a scaling), its
  *   corners moved by the rest of the move: a quad that leans as the feature turns. The frame of an
  *   image, or of a feature of a type of a `Point` geometry that gives its box
- *   (`FeatureTypeDefinition.bounds`), is the box of the feature as it is drawn. The box of all the
+ *   (`FeatureTypeDefinition.getBounds`), is the box of the feature as it is drawn. The box of all the
  *   features selected, which the handles of the selection sit on, leans with them only when one and
  *   the same move turns every one of them, and is the level box around their frames otherwise;
  *   while it leans, only its rotate handle is shown. Once the move is written, the frames are those
  *   of the features written.
- *   `ScreenContext.bounds` and `outline` answer for the feature they are given.
+ *   `ScreenContext.getBounds` and `getOutline` answer for the feature they are given.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
  *   (`FeatureTypeDefinition.boxSelect`) and snapping (`ExtensionContext.snap`,
- *   `FeatureTypeDefinition.snapCandidates`), so that a click on a feature drawn moved hits it
+ *   `FeatureTypeDefinition.listSnapCandidates`), so that a click on a feature drawn moved hits it
  *   where it is drawn.
  * - What writes, and `draw.features`, use the document. `draw.rendered` reads the features as
  *   they are drawn.
@@ -2950,7 +2948,7 @@ export interface VertexRef {
  *   is a feature that another sketch draws in another shape (`update`, `placeVertices`) while a
  *   move turns it. Images and the features of custom types are no part of this: they are framed as
  *   told above. What is read of the boxes without drawing them (the hits of the handles, the box a
- *   drag starts from, {@link HighlightsCollection.getBox}) comes back from the GPU: while the
+ *   drag starts from, {@link HighlightsCollection.getBBox}) comes back from the GPU: while the
  *   features move, it is the newest box read back, which can be some frames behind the one drawn,
  *   and from the time a sketch is added until its first box comes back, it is the box from before
  *   the sketch. After that, under a move that only turns, it is not behind.
@@ -3286,7 +3284,7 @@ export interface HighlightsCollection {
      * sketch (see {@link SketchesCollection}). Null when no feature of the
      * set is drawn, or there is no set of this ID
      */
-    getBox(id: string): BBox | null;
+    getBBox(id: string): BBox | null;
 }
 
 // =============================================================================
@@ -4395,7 +4393,7 @@ export interface Dataset {
     /** The type of the geometry of a row, or `null` when there is no such row. */
     getRowType(index: number): FeatureType | null;
     /** The extent of a row, or `null` when there is no such row or it has no geometry. */
-    getRowBounds(index: number): BBox | null;
+    getRowBBox(index: number): BBox | null;
     /** The position of a point row, or `null` when the row is not a point. */
     getRowPoint(index: number): Position | null;
     /** The index of the row with this ID, or `null` when there is none. */
@@ -4499,7 +4497,7 @@ export interface DatasetPointPictures {
      * A row is asked for once, and again when its dataset is given pictures, a base style or a
      * style rule. When it throws, the point is drawn in its shape.
      */
-    pictureOf(row: DatasetRow): string | null;
+    getPicture(row: DatasetRow): string | null;
     /** What holds the pictures */
     readonly source: PointPictureSource;
 }
@@ -4788,7 +4786,7 @@ export interface Plugin<Api = unknown> {
         /** Cancels the exclusive interaction */
         cancel?(): void;
         /** The element of the exclusive interaction; clicks inside it are left to the plugin */
-        container?(): HTMLElement | null;
+        getContainer?(): HTMLElement | null;
     };
 }
 
@@ -4862,7 +4860,7 @@ export interface ExtensionContext {
      * drawn (with the sketches, see {@link SketchesCollection}).
      *
      * @param options - `tolerancePx` is how far from the point a hit may be, in pixels;
-     *   `excludeIds` are the IDs of the features not to hit, whose companions are not hit
+     *   `exceptIds` are the IDs of the features not to hit, whose companions are not hit
      *   either, so that what lies under them is hit (a feature being dragged that must not hit
      *   itself); `datasets` false hits no row of a dataset but the feature under it (the rows
      *   are hit when it is left out)
@@ -4870,7 +4868,7 @@ export interface ExtensionContext {
      */
     hitTest(point: ScreenPoint, options?: {
         tolerancePx?: number;
-        excludeIds?: ReadonlySet<string>;
+        exceptIds?: ReadonlySet<string>;
         datasets?: boolean;
     }): Hit | null;
     /**
@@ -4910,7 +4908,7 @@ export interface ScreenContext {
      *
      * @returns The corners of the extent, or `null` when the feature has nothing to draw
      */
-    bounds(feature: Feature): {
+    getBounds(feature: Feature): {
         min: ScreenPoint;
         max: ScreenPoint;
     } | null;
@@ -4921,17 +4919,17 @@ export interface ScreenContext {
      * the order top left, top right, bottom right, bottom left of the shape as it stands
      * unturned. It answers for every type: an image and any other turned shape give the turned
      * corners, a line or an area the corners of its extent, a point the square its marker
-     * spans (its radius and its outline), and a custom type the corners of its `outline`, or of
-     * its `bounds` when it has none. A feature
+     * spans (its radius and its outline), and a custom type the corners of its `getOutline`, or of
+     * its `getBounds` when it has none. A feature
      * off the screen still has one. The engine draws the frame with every edge moved the margin
      * outward from these corners.
      *
-     * A custom type must not call it for its own features from its `outline` or `bounds`, which
+     * A custom type must not call it for its own features from its `getOutline` or `getBounds`, which
      * it calls.
      *
      * @returns The four corners, or an empty array when the feature has nothing to draw
      */
-    outline(feature: Feature): ScreenPoint[];
+    getOutline(feature: Feature): ScreenPoint[];
     /** The zoom of the map */
     readonly zoom: number;
     /** The pixel ratio the drawing uses */
@@ -4951,15 +4949,15 @@ export interface TerrainAnchors {
      *
      * @returns The height in meters; 0 when the terrain is off
      */
-    elevation(lngLat: Position): number;
+    getElevationMeters(lngLat: Position): number;
     /**
      * The opacity for a mark at a position: lower when the terrain hides it from the camera.
      *
      * @returns A value from 0 to 1; 1 when the terrain is off
      */
-    ghostOpacity(lngLat: Position): number;
-    /** A number that changes whenever the heights `elevation` returns may have changed. */
-    generation(): number;
+    getOpacity(lngLat: Position): number;
+    /** A number that changes whenever the heights `getElevationMeters` returns may have changed. */
+    getRevision(): number;
 }
 
 // --- mode ---
@@ -4967,17 +4965,16 @@ export interface TerrainAnchors {
 /** The modes that were added, by name. */
 export interface ModesCollection {
     /**
-     * Gets the factory of a mode by name; for a built-in mode that is overridden, the factory
-     * that overrides it.
+     * Gets the factory of a mode by name.
      *
      * @returns The factory, or `undefined` when there is no mode with this name
      */
     get(name: string): ModeFactory | undefined;
-    /** Lists the names of the modes, those of the overridden built-in modes included. */
+    /** Lists the names of the modes. */
     list(): string[];
-    /** Counts the modes, as `list` lists them. */
+    /** Counts the modes. */
     count(): number;
-    /** Whether a mode with this name was added, or is a built-in mode that is overridden. */
+    /** Whether a mode with this name was added. */
     has(name: string): boolean;
     /**
      * Adds a mode under a name.
@@ -5000,25 +4997,7 @@ export interface ModesCollection {
         factory: ModeFactory;
     }[]): () => void;
     /**
-     * Overrides a built-in mode (one of {@link MODES}, `select` included) with a factory of the
-     * same name: `draw.setMode(name)`, and every built-in way into the mode, enter the factory
-     * given from then on.
-     *
-     * The built-in mode comes back with the function it returns, with `remove(name)`, and, for a
-     * plugin that overrode it through its context, when the plugin is removed. `add` keeps
-     * refusing the names of the built-in modes. When the mode overridden, or put back, is the
-     * current mode, the instance enters `select` again, as it does when the current mode is
-     * removed.
-     *
-     * @returns The function that puts the built-in mode back
-     * @throws `DrawError` with the code `invalidInput` when the name is not one of the built-in
-     *   modes or the value does not have the shape of the contract, and `alreadyExists` when the
-     *   mode is already overridden
-     */
-    override(name: string, factory: ModeFactory): () => void;
-    /**
-     * Removes a mode, or the factory that overrides a built-in mode (the built-in mode comes
-     * back).
+     * Removes a mode.
      *
      * @returns True when it was removed
      * @throws `DrawError` with the code `notFound` when there is no mode with this name
@@ -5130,7 +5109,7 @@ export interface ModeContext extends ExtensionContext {
      *
      * @returns The layer, or `null` when no layer can be written
      */
-    writableLayer(): Layer | null;
+    getWritableLayer(): Layer | null;
     /**
      * The rows of the datasets that a shape can trace along, within an extent. Empty when
      * snapping to the datasets is off.
@@ -5277,9 +5256,9 @@ export interface FeatureTypesCollection {
      * `Freehand` or `Image`) with a definition of the same `type` and the same kind of
      * `geometry` as the built-in one (`Point` for a circle and an image, `LineString` for a
      * freehand line). The features of the type are drawn by its renderer from then on. Its
-     * `hitTest`, `boxSelect`, `bounds`, `outline`, `bbox` and `snapCandidates` replace those of
+     * `hitTest`, `boxSelect`, `getBounds`, `getOutline`, `getBBox` and `listSnapCandidates` replace those of
      * the built-in type when it has them, and the built-in ones stay for the members it leaves
-     * out. Its `handles` are shown with those of the built-in type. With `appliesTo`, it takes
+     * out. Its `listHandles` are shown with those of the built-in type. With `appliesTo`, it takes
      * only the features for which that returns true, and the others keep the built-in type
      * entirely. Its `transformFields`, when it has them, apply to the features it takes in
      * place of all those of the built-in type; when it has none, those of the built-in type
@@ -5372,7 +5351,7 @@ export interface FeatureTypeDefinition {
      * It is measured when a feature changes; call `invalidate({ type })` when it depends on
      * something outside the document. A reach in pixels belongs in `hitPaddingPx`.
      */
-    bbox?(feature: Feature): BBox;
+    getBBox?(feature: Feature): BBox;
     /**
      * Hit tests a feature of this type, given as it is drawn (see {@link SketchesCollection});
      * the geometry is hit tested when it is left out.
@@ -5398,32 +5377,32 @@ export interface FeatureTypeDefinition {
      *
      * @returns The corners of the extent, or `null` when the feature has nothing to draw
      */
-    bounds?(feature: Feature, ctx: ScreenContext): {
+    getBounds?(feature: Feature, ctx: ScreenContext): {
         min: ScreenPoint;
         max: ScreenPoint;
     } | null;
     /**
      * The outline of the selection frame of a feature on the screen, in pixels, given as it is
-     * drawn (see {@link SketchesCollection}; given as the document holds it, as `bounds` is, for a
+     * drawn (see {@link SketchesCollection}; given as the document holds it, as `getBounds` is, for a
      * feature a `transform` sketch moves, of a type whose geometry is not `Point`), for a type whose
      * shape turns: its four corners in
      * the order top left, top right, bottom right, bottom left
      * of the shape as it stands unturned, without the margin of the frame
      * (`selectionStyle.boundingBox.margin`). The engine draws the selection frame along it when
-     * it is given, and from `bounds` otherwise, with every edge moved the margin outward. For a
+     * it is given, and from `getBounds` otherwise, with every edge moved the margin outward. For a
      * type of any geometry but `Point`, the resize and rotate handles sit on the corners of that
      * frame too; a `Point` type keeps a frame with no such handles.
      *
-     * @returns The four corners; anything else (or an empty array) gives the frame of `bounds`
+     * @returns The four corners; anything else (or an empty array) gives the frame of `getBounds`
      */
-    outline?(feature: Feature, ctx: ScreenContext): ScreenPoint[];
+    getOutline?(feature: Feature, ctx: ScreenContext): ScreenPoint[];
     /**
      * The handles that resize or reshape a selected feature, given as it is drawn (see
      * {@link SketchesCollection}). The engine draws them with the
      * look of the vertex handles, hit tests them at the same size, and gives their drags to
      * `onHandleDrag`.
      */
-    handles?(feature: Feature, ctx: ScreenContext): Handle[];
+    listHandles?(feature: Feature, ctx: ScreenContext): Handle[];
     /**
      * The change a drag of one of its handles makes. It is called for every move of the drag,
      * and the feature is drawn with its patch by a sketch of the select mode (`update`), which
@@ -5454,7 +5433,7 @@ export interface FeatureTypeDefinition {
      * The snapping candidates a feature of this type offers, given as it is drawn (see
      * {@link SketchesCollection}).
      */
-    snapCandidates?(feature: Feature, ctx: SnapContext): SnapCandidate[];
+    listSnapCandidates?(feature: Feature, ctx: SnapContext): SnapCandidate[];
 }
 
 /**
@@ -5809,7 +5788,7 @@ export interface SnapProvider {
     /** The name it is registered under */
     readonly name: string;
     /** The candidates near the point of the context. */
-    candidates(ctx: SnapContext): SnapCandidate[];
+    listCandidates(ctx: SnapContext): SnapCandidate[];
 }
 
 /** One snapping candidate. */
@@ -5835,7 +5814,7 @@ export interface SnapContext {
     /** The conversion between the map and the screen */
     screen: ScreenContext;
     /** The IDs of the features that must not be snapped to, such as the one being drawn */
-    excludeIds: ReadonlySet<string>;
+    exceptIds: ReadonlySet<string>;
 }
 
 /**
@@ -5898,12 +5877,12 @@ export interface HandleProvider {
      * The handles of a selected feature. The engine draws them with the look of the vertex
      * handles, hit tests them at the same size, and gives their drags to `onDrag`.
      */
-    handles(feature: Feature, ctx: ScreenContext): Handle[];
+    listHandles(feature: Feature, ctx: ScreenContext): Handle[];
     /**
      * The handles that belong to no feature, shown whatever is selected; they are hit and
      * dragged like the others, and their drag arrives with `feature` as `null`.
      */
-    globalHandles?(ctx: ScreenContext): Handle[];
+    listGlobalHandles?(ctx: ScreenContext): Handle[];
     /**
      * The change a drag of one of its handles makes. It is called for every move of the drag,
      * and the feature is drawn with its patch, which is not written, as
@@ -5911,7 +5890,7 @@ export interface HandleProvider {
      * `drag.changed`); it is called once more when the drag ends, and that patch is the one
      * written.
      *
-     * @param feature - The feature the handle is on; `null` for a handle of `globalHandles`
+     * @param feature - The feature the handle is on; `null` for a handle of `listGlobalHandles`
      * @returns The patch to apply to the feature, or `null` to leave the feature drawn with the
      *   patch it gave before (a drag it never gave a patch for writes nothing)
      */
@@ -5919,7 +5898,7 @@ export interface HandleProvider {
     /**
      * A drag of one of its handles is about to start, before the first `onDrag`.
      *
-     * @param feature - The feature the handle is on; `null` for a handle of `globalHandles`
+     * @param feature - The feature the handle is on; `null` for a handle of `listGlobalHandles`
      * @returns False to refuse the drag: the pointer then does what it would do without the
      *   handle, and no `onDrag` nor `onDragEnd` follows
      */
@@ -5929,7 +5908,7 @@ export interface HandleProvider {
      * once for every drag that started, also when the drag is cut short.
      *
      * @param feature - The feature the handle is on as it is now; `null` for a handle of
-     *   `globalHandles`, or when the feature is gone
+     *   `listGlobalHandles`, or when the feature is gone
      */
     onDragEnd?(feature: Feature | null, handle: Handle, event: DrawPointerEvent): void;
 }
@@ -6373,7 +6352,7 @@ type BBox = [number, number, number, number];
  *   length: 3,
  *   geometry: {
  *     type: 'Point',
- *     coords: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66]),
+ *     coordinates: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66]),
  *   },
  *   columns: {
  *     name: ['Shinjuku', 'Yoyogi', 'Shibuya'],
@@ -6426,7 +6405,7 @@ interface PreparedTable {
      * The extent of the rows with a geometry, as `[west, south, east, north]` in degrees, or
      * `null` when no row has a geometry
      */
-    readonly bounds: BBox | null;
+    readonly bbox: BBox | null;
 }
 
 /**
@@ -6456,7 +6435,7 @@ interface PreparedTable {
  * ```ts
  * const geometry: TableGeometry = {
  *   type: 'LineString',
- *   coords: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66, 139.73, 35.67]),
+ *   coordinates: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66, 139.73, 35.67]),
  *   offsets: [new Int32Array([0, 2, 4])],
  * };
  * ```
@@ -6468,7 +6447,7 @@ interface TableGeometry {
      * The coordinates in degrees, interleaved: `[lng0, lat0, lng1, lat1, ...]`, or
      * `[lng0, lat0, z0, ...]` with `dimensions: 'xyz'`
      */
-    coords: Float64Array;
+    coordinates: Float64Array;
     /**
      * The values of each coordinate: `'xy'` (the default), or `'xyz'` for coordinates that hold a
      * height too, which is skipped
@@ -6499,15 +6478,15 @@ interface TableGeometry {
  *   types: new Int8Array([2, 0, 1]),
  *   offsets: new Int32Array([0, 0, 0]),
  *   children: [
- *     { type: 'Point', coords: new Float64Array([139.70, 35.68]) },
+ *     { type: 'Point', coordinates: new Float64Array([139.70, 35.68]) },
  *     {
  *       type: 'LineString',
- *       coords: new Float64Array([139.71, 35.69, 139.72, 35.70]),
+ *       coordinates: new Float64Array([139.71, 35.69, 139.72, 35.70]),
  *       offsets: [new Int32Array([0, 2])],
  *     },
  *     {
  *       type: 'Polygon',
- *       coords: new Float64Array([139.73, 35.66, 139.75, 35.66, 139.75, 35.68, 139.73, 35.66]),
+ *       coordinates: new Float64Array([139.73, 35.66, 139.75, 35.66, 139.75, 35.68, 139.73, 35.66]),
  *       offsets: [new Int32Array([0, 1]), new Int32Array([0, 4])],
  *     },
  *   ],

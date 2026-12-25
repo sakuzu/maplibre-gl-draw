@@ -288,7 +288,7 @@ Each item has the same five parts.
   in a pitched view). The WGS84 circumference made every elevation
   0.1 % too small (1 px at the top of a 6,700 m exaggerated peak).
 - Check when upgrading — `src/e2e/terrain.e2e.test.ts` compares
-  `ExtensionContext.terrain.elevation` with `map.queryTerrainElevation`
+  `ExtensionContext.terrain.getElevationMeters` with `map.queryTerrainElevation`
   (within 1e-6 m) and `ExtensionContext.terrain.project` with `map.project`
   (within 0.01 px) over a pitched view of a known DEM.
   `src/view/terrain/ground.test.ts` covers the coverage keys and the

@@ -103,7 +103,7 @@ function replace(store: Store, bare = false): void {
     }, 'remote');
     return;
   }
-  const operationId = store.newOperationId();
+  const operationId = store.createOperationId();
   store.transact(() => store.clear(), 'remote', { operationId, hasMoreParts: true });
   store.transact(() => writeDocument(store), 'remote', { operationId });
 }

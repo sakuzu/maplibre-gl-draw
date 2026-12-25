@@ -251,7 +251,7 @@ const STORE_METHODS = [
   'createFile',
   'deleteFile',
   'setMetadata',
-  'newOperationId',
+  'createOperationId',
 ] as const satisfies ReadonlyArray<keyof Store>;
 
 /**

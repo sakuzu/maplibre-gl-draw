@@ -152,7 +152,7 @@ const places = draw.datasets.add({
     length: 3,
     geometry: {
       type: 'Point',
-      coords: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66]),
+      coordinates: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66]),
     },
     columns: {
       kind: { codes: new Uint8Array([0, 1, 0]), dictionary: ['shop', 'school'] },
@@ -204,7 +204,7 @@ for one:
   `listDrawnRows(bbox)` builds none (see
   [reading by row](#reading-by-row)). Snapping to datasets builds the
   rows too
-- `pointPictures.pictureOf` is called with each point row
+- `pointPictures.getPicture` is called with each point row
 - On a map with terrain, the lines and polygons draped over it, with a
   solid or a dashed outline alike, are built as features
 
@@ -252,10 +252,10 @@ draw.datasets.add({
       types: new Int8Array([1, 0, -1]),
       offsets: new Int32Array([0, 0, 0]),
       children: [
-        { type: 'Point', coords: new Float64Array([139.70, 35.68]) },
+        { type: 'Point', coordinates: new Float64Array([139.70, 35.68]) },
         {
           type: 'LineString',
-          coords: new Float64Array([139.71, 35.69, 139.72, 35.66]),
+          coordinates: new Float64Array([139.71, 35.69, 139.72, 35.66]),
           offsets: [new Int32Array([0, 2])],
         },
       ],
@@ -318,7 +318,7 @@ computes the same arrays itself. `draw.datasets.add` takes either as
 the `table` option.
 
 A prepared table also tells its number of rows (`length`) and its
-extent (`bounds`, `[west, south, east, north]`, or `null` when no row has
+extent (`bbox`, `[west, south, east, north]`, or `null` when no row has
 a geometry), for example to fit the map to what was read:
 
 <!-- docs-check:
@@ -326,7 +326,7 @@ declare const prepared: import('@sakuzu/maplibre-gl-draw/table').PreparedTable;
 -->
 
 ```ts
-if (prepared.bounds) map.fitBounds(prepared.bounds, { padding: 20 });
+if (prepared.bbox) map.fitBounds(prepared.bbox, { padding: 20 });
 console.log(`${prepared.length} rows`);
 ```
 
@@ -620,7 +620,7 @@ The reads of one row do not build its feature either, except `getRow`.
 | --- | --- |
 | `getRowId(index)` | The ID |
 | `getRowType(index)` | The geometry type |
-| `getRowBounds(index)` | The extent, as `[west, south, east, north]` |
+| `getRowBBox(index)` | The extent, as `[west, south, east, north]` |
 | `getRowPoint(index)` | The position of a `Point` |
 | `getRow(index)` | The row as a GeoJSON feature |
 | `findRow(id)` | The index of an ID, or `null` |
@@ -693,7 +693,7 @@ picture, and one before it lies under it. A picture is as high as the
 point is wide, its outline left out. Thinning, hit testing and selection
 work as they do for a circle.
 
-`pictureOf` gives the name of the picture of a row, or null for a point
+`getPicture` gives the name of the picture of a row, or null for a point
 drawn in its shape. It is asked once for a row, and again after
 `setPointPictures`, `setBaseStyle` and `setStyleRule`. `source` holds the
 pictures in one texture, and its `resolve` is asked where they are on
@@ -743,7 +743,7 @@ draw.datasets.add({
   id: 'places',
   rows,
   pointPictures: {
-    pictureOf: (row) => row.properties?.kind ?? null,
+    getPicture: (row) => row.properties?.kind ?? null,
     source: sourceOf(await createImageBitmap(await image.blob())),
   },
 });

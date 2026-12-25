@@ -153,7 +153,7 @@ const places = draw.datasets.add({
     length: 3,
     geometry: {
       type: 'Point',
-      coords: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66]),
+      coordinates: new Float64Array([139.70, 35.68, 139.71, 35.69, 139.72, 35.66]),
     },
     columns: {
       kind: { codes: new Uint8Array([0, 1, 0]), dictionary: ['shop', 'school'] },
@@ -204,7 +204,7 @@ const places = draw.datasets.add({
   `listDrawnRows(bbox)` は何も作りません
   ([行の番号で読む](#行の番号で読む) を参照)。データセットへの吸着も
   行を作ります
-- `pointPictures.pictureOf` は、点の行ごとに呼ばれます
+- `pointPictures.getPicture` は、点の行ごとに呼ばれます
 - 地形のある地図では、地形に沿わせる線と多角形 (縁が実線でも破線でも)
   を地物として作ります
 
@@ -251,10 +251,10 @@ draw.datasets.add({
       types: new Int8Array([1, 0, -1]),
       offsets: new Int32Array([0, 0, 0]),
       children: [
-        { type: 'Point', coords: new Float64Array([139.70, 35.68]) },
+        { type: 'Point', coordinates: new Float64Array([139.70, 35.68]) },
         {
           type: 'LineString',
-          coords: new Float64Array([139.71, 35.69, 139.72, 35.66]),
+          coordinates: new Float64Array([139.71, 35.69, 139.72, 35.66]),
           offsets: [new Int32Array([0, 2])],
         },
       ],
@@ -315,7 +315,7 @@ worker.postMessage(file);
 `setTable` が同じ配列を自分で計算します。`draw.datasets.add` の
 `table` オプションは、どちらも受け取ります。
 
-下ごしらえ済みの表は、行の数 (`length`) と範囲 (`bounds`。
+下ごしらえ済みの表は、行の数 (`length`) と範囲 (`bbox`。
 `[west, south, east, north]` で、幾何を持つ行が無ければ `null`) も
 持ちます。たとえば、読んだものに地図を合わせるのに使えます。
 
@@ -324,7 +324,7 @@ declare const prepared: import('@sakuzu/maplibre-gl-draw/table').PreparedTable;
 -->
 
 ```ts
-if (prepared.bounds) map.fitBounds(prepared.bounds, { padding: 20 });
+if (prepared.bbox) map.fitBounds(prepared.bbox, { padding: 20 });
 console.log(`${prepared.length} 行`);
 ```
 
@@ -613,7 +613,7 @@ function placeText(): void {
 | --- | --- |
 | `getRowId(index)` | ID |
 | `getRowType(index)` | 幾何の型 |
-| `getRowBounds(index)` | 範囲 (`[west, south, east, north]`) |
+| `getRowBBox(index)` | 範囲 (`[west, south, east, north]`) |
 | `getRowPoint(index)` | `Point` の位置 |
 | `getRow(index)` | GeoJSON の地物としての行 |
 | `findRow(id)` | ID の行の番号。無ければ `null` |
@@ -686,7 +686,7 @@ draw.on('dataset.removed', ({ datasetId }) => {
 絵の高さは、縁を除いた点の直径と同じです。間引き、クリックの判定、
 選択は、丸の点と同じように働きます。
 
-`pictureOf` は、行の絵の名前か、点の形で描く行なら null を返します。1 つの
+`getPicture` は、行の絵の名前か、点の形で描く行なら null を返します。1 つの
 行に 1 度だけ聞き、`setPointPictures`、`setBaseStyle`、`setStyleRule` の後に
 聞き直します。`source` は絵を 1 つの texture に持ち、描くたびに、`resolve` で
 絵の場所を聞かれます。まだ用意できていない絵は、5 つの値の最後を 0 に
@@ -735,7 +735,7 @@ draw.datasets.add({
   id: 'places',
   rows,
   pointPictures: {
-    pictureOf: (row) => row.properties?.kind ?? null,
+    getPicture: (row) => row.properties?.kind ?? null,
     source: sourceOf(await createImageBitmap(await image.blob())),
   },
 });

@@ -150,7 +150,7 @@ describe('the origins of the rows created from pages', () => {
 
   it('are listed by each part of an operation for the calls of its own transaction', () => {
     const { store, changes } = newStore();
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     store.transact(() => store.createRowsFromPages('a', pagesOf('p1'), { origin: 'one' }), 'load', {
       operationId,
       hasMoreParts: true,
@@ -308,7 +308,7 @@ describe('the origins of the rows created from pages', () => {
 
   it('are kept by a part when a later part of the operation writes their rows', () => {
     const { store, changes } = newStore();
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     store.transact(
       () => store.createRowsFromPages('a', pagesOf('p1', 'p2'), { origin: 'one' }),
       'load',

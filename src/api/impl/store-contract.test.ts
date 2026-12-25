@@ -47,7 +47,7 @@ const CONTRACT: ReadonlySet<string> = new Set<keyof Store>([
   'createFile',
   'deleteFile',
   'setMetadata',
-  'newOperationId',
+  'createOperationId',
 ]);
 
 /**

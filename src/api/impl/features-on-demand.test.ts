@@ -191,7 +191,7 @@ describe('the stacking order of what is moved and of what is selected', () => {
           const expected = listed(store).filter((feature) =>
             inside.has((type === 'group' ? feature.groupId : feature.layerId) as string),
           );
-          expect(draw.selection.features()).toEqual(expected);
+          expect(draw.selection.listFeatures()).toEqual(expected);
         }
       }
       // What is moved: into a layer and into a group, kept in the order it had

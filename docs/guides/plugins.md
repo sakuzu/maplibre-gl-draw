@@ -122,8 +122,8 @@ instance:
   gives the next name the way the `autoName` option says
   ([automatic names](drawing.md#automatic-names))
 - `screen`, the conversion between positions and points on the screen,
-  the zoom and the pixel ratio, and the extent (`bounds`) and the four
-  corners of the selection frame (`outline`) of any feature on the
+  the zoom and the pixel ratio, and the extent (`getBounds`) and the four
+  corners of the selection frame (`getOutline`) of any feature on the
   screen, turned as the shape is, without the margin the frame is drawn
   with
 - `terrain`, the positions and heights on the terrain of this instance
@@ -144,7 +144,7 @@ instance:
   the pointer does, leaves out what this user is dragging: the features
   a drag of the selection moves, and the vertex a drag of a vertex
   holds (the other vertices of its feature stay candidates). The options
-  of `hitTest` leave features out with `excludeIds`, their companions
+  of `hitTest` leave features out with `exceptIds`, their companions
   too, so that what lies under them is hit, and the rows of the
   datasets with `datasets: false`. `snap` only asks: it changes neither
   the snap symbol on the map nor `snap.changed`. Once the plugin is
@@ -275,7 +275,7 @@ its color around them, as wide as the frame of the selection and 2
 pixels outside the frames of the set. The frames and the box follow the
 features where they are drawn, during a drag too. With `frames: false`,
 a set gets its box only, for one feature drawn too, and a feature in it
-keeps the frame of another set. `getBox` gives the box of a set as it
+keeps the frame of another set. `getBBox` gives the box of a set as it
 is drawn now, `[west, south, east, north]` in degrees, also when no box
 is drawn for it, and null when none of its features is drawn:
 
@@ -291,7 +291,7 @@ ctx.draw.highlights.set({
   color: '#0088ff',
   frames: false,
 });
-const box = ctx.draw.highlights.getBox('my-plugin:area');
+const box = ctx.draw.highlights.getBBox('my-plugin:area');
 ```
 
 Some things to know:
@@ -551,7 +551,7 @@ form it shows over the map. While `isBusy()` returns true, the select
 mode stays still: it does not drag or select, and it ignores the keys
 but Escape.
 
-- A press inside the element that `container()` returns is left to the
+- A press inside the element that `getContainer()` returns is left to the
   plugin, and the map does not pan
 - A click outside that element calls `finish()`, and then goes on as
   an ordinary click: it selects the feature under it, or clears the
@@ -668,7 +668,7 @@ A `ModeContext` has everything of the context of a plugin but
 - `cursor.set(cursor)` and `cursor.reset()` change the cursor of the
   map; `reset` goes back to the cursor the mode set in `onEnter`, and
   the cursor the mode set is taken back when it is left
-- `writableLayer()` returns the layer a new feature goes into, or
+- `getWritableLayer()` returns the layer a new feature goes into, or
   `null` when no layer can take one
 - `listTraceRows(bbox)` returns the rows of datasets that a shape can
   trace along

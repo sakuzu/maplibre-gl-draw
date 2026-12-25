@@ -622,7 +622,7 @@ describe('taking pages in', () => {
     const count = 1_000_000;
     const { store, changes } = newStore();
     const pages = pointPages(count);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     const perPart = 8;
     for (let from = 0; from < pages.length; from += perPart) {
       const hasMoreParts = from + perPart < pages.length;

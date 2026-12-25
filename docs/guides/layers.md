@@ -189,7 +189,7 @@ draw.layers.update(layerId, { locked: true });
 
 - The lock is inherited: a feature is locked when it, its group or its
   layer is locked
-- A locked feature can be selected, and `selection.features()` includes it
+- A locked feature can be selected, and `selection.listFeatures()` includes it
 - It cannot be moved, resized, rotated, vertex-edited or deleted, it shows
   no handles, and box selection skips it
 - `update` returns `null` for a locked item when the patch changes anything

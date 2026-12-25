@@ -6,7 +6,7 @@
 // 'remote' なので、送り返さない。1 つの操作 (operationId) の通知は、最後の通知
 // (hasMoreParts が false) が来てからまとめて送る。
 //
-// 届いた 1 つの変更は、1 つの操作として部分に分けて書く (Store.newOperationId)。10 万行の変更でも
+// 届いた 1 つの変更は、1 つの操作として部分に分けて書く (Store.createOperationId)。10 万行の変更でも
 // 1 回の書き込みは 5,000 行で、部分の間に地図が描かれる。最後の部分は finally で必ず書き、途中で
 // 失敗しても操作を閉じる。届いた変更は、前の変更を書き終えてから書く。
 //
@@ -107,7 +107,7 @@ export function remoteChangesPlugin(url: string, onError: (error: unknown) => vo
 async function writeChange(store: Store, messages: Message[]): Promise<void> {
   const parts = [...partsOf(messages)];
   if (parts.length === 0) parts.push([]);
-  const operationId = store.newOperationId();
+  const operationId = store.createOperationId();
   let ended = false;
   try {
     for (let i = 0; i < parts.length; i += 1) {

@@ -113,8 +113,8 @@ export class GeometryColumnReader {
     if (!geometry || !(geometry.type in OFFSET_LEVELS)) {
       throw new Error(`Table: ${at}unknown geometry type "${geometry?.type}"`);
     }
-    if (!(geometry.coords instanceof Float64Array)) {
-      throw new Error(`Table: ${path}.coords must be a Float64Array`);
+    if (!(geometry.coordinates instanceof Float64Array)) {
+      throw new Error(`Table: ${path}.coordinates must be a Float64Array`);
     }
     const named = geometry.dimensions ?? 'xy';
     if (named !== 'xy' && named !== 'xyz') {
@@ -128,7 +128,7 @@ export class GeometryColumnReader {
         `Table: ${at}a ${geometry.type} ${rows === undefined ? 'column' : 'table'} has ${levels} offset arrays (got ${offsets.length})`,
       );
     }
-    const vertexCount = Math.floor(geometry.coords.length / dimensions);
+    const vertexCount = Math.floor(geometry.coordinates.length / dimensions);
     let length = rows;
     if (length === undefined) {
       const first = offsets[0];
@@ -157,7 +157,7 @@ export class GeometryColumnReader {
     }
 
     this.type = geometry.type;
-    this.coords = geometry.coords;
+    this.coords = geometry.coordinates;
     this.dimensions = dimensions;
     this.offsets = offsets;
     this.depth = levels;

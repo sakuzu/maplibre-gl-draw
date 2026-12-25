@@ -122,7 +122,7 @@ export interface FeatureTypeDefinition {
    * It is measured when a feature changes; call `invalidate({ type })` when it depends on
    * something outside the document. A reach in pixels belongs in `hitPaddingPx`.
    */
-  bbox?(feature: Feature): BBox;
+  getBBox?(feature: Feature): BBox;
   /**
    * Hit tests a feature of this type, given as it is drawn (see {@link SketchesCollection});
    * the geometry is hit tested when it is left out.
@@ -149,29 +149,29 @@ export interface FeatureTypeDefinition {
    *
    * @returns The corners of the extent, or `null` when the feature has nothing to draw
    */
-  bounds?(feature: Feature, ctx: ScreenContext): { min: ScreenPoint; max: ScreenPoint } | null;
+  getBounds?(feature: Feature, ctx: ScreenContext): { min: ScreenPoint; max: ScreenPoint } | null;
   /**
    * The outline of the selection frame of a feature on the screen, in pixels, given as it is drawn
-   * (see {@link SketchesCollection}; given as the document holds it, as `bounds` is, for a feature
+   * (see {@link SketchesCollection}; given as the document holds it, as `getBounds` is, for a feature
    * a `transform` sketch moves, of a type whose geometry is not `Point`), for a type whose shape
    * turns: its four corners in
    * the order top left, top right, bottom right, bottom left
    * of the shape as it stands unturned, without the margin of the frame
    * (`selectionStyle.boundingBox.margin`). The engine draws the selection frame along it when
-   * it is given, and from `bounds` otherwise, with every edge moved the margin outward. For a
+   * it is given, and from `getBounds` otherwise, with every edge moved the margin outward. For a
    * type of any geometry but `Point`, the resize and rotate handles sit on the corners of that
    * frame too; a `Point` type keeps a frame with no such handles.
    *
-   * @returns The four corners; anything else (or an empty array) gives the frame of `bounds`
+   * @returns The four corners; anything else (or an empty array) gives the frame of `getBounds`
    */
-  outline?(feature: Feature, ctx: ScreenContext): ScreenPoint[];
+  getOutline?(feature: Feature, ctx: ScreenContext): ScreenPoint[];
   /**
    * The handles that resize or reshape a selected feature, given as it is drawn (see
    * {@link SketchesCollection}). The engine draws them with the
    * look of the vertex handles, hit tests them at the same size, and gives their drags to
    * `onHandleDrag`.
    */
-  handles?(feature: Feature, ctx: ScreenContext): Handle[];
+  listHandles?(feature: Feature, ctx: ScreenContext): Handle[];
   /**
    * The change a drag of one of its handles makes. It is called for every move of the drag,
    * and the feature is drawn with its patch by a sketch of the select mode (`update`), which
@@ -202,7 +202,7 @@ export interface FeatureTypeDefinition {
    * The snapping candidates a feature of this type offers, given as it is drawn (see
    * {@link SketchesCollection}).
    */
-  snapCandidates?(feature: Feature, ctx: SnapContext): SnapCandidate[];
+  listSnapCandidates?(feature: Feature, ctx: SnapContext): SnapCandidate[];
 }
 
 /**

@@ -57,7 +57,7 @@ function instanceOf(store: Store | undefined): { draw: Draw; map: ParityMap; sto
     type: 'wide',
     geometry: 'Point',
     renderer: { onAdd: vi.fn(), draw: vi.fn(), onRemove: vi.fn() },
-    bbox(feature) {
+    getBBox(feature) {
       const [x, y] = (feature.geometry as GeoJSON.Point).coordinates;
       return [x - 0.5, y - 0.5, x + 0.5, y + 0.5];
     },
@@ -66,7 +66,7 @@ function instanceOf(store: Store | undefined): { draw: Draw; map: ParityMap; sto
       const distancePx = Math.hypot(x - ctx.point[0], y - ctx.point[1]);
       return distancePx <= 50 ? { kind: 'feature', id: feature.id, distancePx } : null;
     },
-    snapCandidates: () => [{ position: [0.4, 2.4], kind: 'anchor', source: 'wide' }],
+    listSnapCandidates: () => [{ position: [0.4, 2.4], kind: 'anchor', source: 'wide' }],
   });
   const create = (input: FeatureInput) => {
     if (!draw.features.create(input)) throw new Error(`${input.id} not created`);

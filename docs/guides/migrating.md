@@ -728,6 +728,59 @@ are ([Heights and measures](../reference/data-format.md#heights-and-measures)).
 - An application that searched the file for heights before a load, to ask
   the user, no longer needs to
 
+### Names
+
+Methods that read a value, and the functions an extension gives, begin
+with a verb, and one thing has one name. The names of 2.x are gone,
+without an alias:
+
+| 2.x | 3.0 |
+| --- | --- |
+| `draw.selection.features()` | `listFeatures()` |
+| `draw.hidden.get(id)` | `has(id)` |
+| `Dataset.getRowBounds(index)` | `getRowBBox(index)` |
+| `PreparedTable.bounds` | `bbox` |
+| `TableGeometry.coords` | `coordinates` |
+| `ModeContext.writableLayer()` | `getWritableLayer()` |
+| `ScreenContext.bounds(feature)` | `getBounds(feature)` |
+| `ScreenContext.outline(feature)` | `getOutline(feature)` |
+| `SnapContext.excludeIds` | `exceptIds` |
+| `TerrainAnchors.elevation(lngLat)` | `getElevationMeters(lngLat)` |
+| `TerrainAnchors.ghostOpacity(lngLat)` | `getOpacity(lngLat)` |
+| `TerrainAnchors.generation()` | `getRevision()` |
+| `FeatureTypeDefinition.bbox` | `getBBox` |
+| `FeatureTypeDefinition.bounds` | `getBounds` |
+| `FeatureTypeDefinition.outline` | `getOutline` |
+| `FeatureTypeDefinition.handles` | `listHandles` |
+| `FeatureTypeDefinition.snapCandidates` | `listSnapCandidates` |
+| `SnapProvider.candidates` | `listCandidates` |
+| `HandleProvider.handles` | `listHandles` |
+| `HandleProvider.globalHandles` | `listGlobalHandles` |
+| `Plugin.interaction.container` | `getContainer` |
+
+An extension that still gives a function by its name of 2.x
+(`FeatureTypeDefinition`, `SnapProvider`, `HandleProvider` and
+`Plugin.interaction`) is refused with a `DrawError` (`invalidInput`)
+that tells the new name. Left as it was, it would only have stopped
+working without a word.
+
+### Values and definitions
+
+- The shape `'icon'` of the handles and the markers, and `iconId`, are
+  gone. The built-in renderers drew a circle for it: give `'circle'`.
+  Either is refused with `invalidInput`
+- `TableGeometry.dimensions` is `'xy'` or `'xyz'` instead of `2` or `3`,
+  which are refused. Without it the coordinates are still read as `'xy'`
+- `appliesTo` of a built-in type overridden is not given the feature, but
+  a `FeatureCandidate`: its `type`, its `style` and `getProperty(key)`.
+  Read `feature.getProperty('icon')` instead of `feature.properties.icon`.
+  There is no `id` and no `geometry`
+- The automatic names (`LineString 14`) start again from the largest
+  number of the document when a load replaces it, where 2.x went on from
+  the document before. Deleting a feature still does not free its number
+- `Store.getMaxNameNumber` and `Store.recordNameNumber` are gone, and
+  nothing calls them
+
 ## From mapbox-gl-draw or terra-draw
 
 The concepts carry over: modes, a store of features, events and custom

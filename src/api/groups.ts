@@ -100,7 +100,7 @@ export interface GroupsCollection {
    *   out
    * @throws `DrawError` with the code `invalidInput` when the filter has the wrong shape
    */
-  positionOf(id: string, filter?: ItemFilter): ContainerPosition | null;
+  getPosition(id: string, filter?: ItemFilter): ContainerPosition | null;
   /**
    * Creates a group of features and returns it as it was stored.
    *

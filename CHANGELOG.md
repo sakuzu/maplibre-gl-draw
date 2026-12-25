@@ -50,7 +50,7 @@ features, groups, files and layers without writing it.
   changing the document or the selection. A set of two features drawn or
   more is also drawn in a dashed box of its color, and `frames: false`
   draws a set in its box only. The frames and the box follow the features
-  during a drag. `getBox` gives the box of a set as it is drawn now. As
+  during a drag. `getBBox` gives the box of a set as it is drawn now. As
   many sets as its `capacity` (255) are drawn at once; one more throws a
   `DrawError` with the code `tooManyItems`.
 - `features.summarize(target)` gives what a set of features has in
@@ -84,7 +84,7 @@ features, groups, files and layers without writing it.
 - `hitTest` and `snap` belong to every context of an extension
   (`ExtensionContext`), not only to that of a mode, so a plugin and the
   handles it registers ask what is under a point and where it snaps.
-  `hitTest` takes `excludeIds`, features not to hit with their
+  `hitTest` takes `exceptIds`, features not to hit with their
   companions, and `datasets: false`, which hits the feature under a row
   of a dataset. `snap` only asks: it changes neither the snap symbol on
   the map nor `snap.changed`. Once the plugin is removed or the mode is
@@ -98,14 +98,14 @@ features, groups, files and layers without writing it.
   there. When they are all the drag changes, the drag ends as when it is
   let go of: written as its operation, `drag.ended` not cancelled, then
   `drag.written`.
-- `features.positionOf(id)` and `groups.positionOf(id)` tell where an
+- `features.getPosition(id)` and `groups.getPosition(id)` tell where an
   item is, as a `ContainerPosition`: the layer or the group it is in, and
   its position there as `layers.listItemIds` and `groups.listFeatureIds`
   count it, from the back. They find it by its place in the order,
   without reading the other items, and give `null` for an item that is
   not there and for a group with no feature.
 - `layers.countItems`, `layers.listItemIds`, `groups.countFeatures`,
-  `groups.listFeatureIds` and `positionOf` take an `ItemFilter`.
+  `groups.listFeatureIds` and `getPosition` take an `ItemFilter`.
   `{ visible: true }` reads them as a viewer sees them: the hidden
   features and groups are left out, with the features of a hidden group,
   and the positions are counted among what is kept. A group whose
@@ -114,7 +114,7 @@ features, groups, files and layers without writing it.
   the items before it.
 - `DatasetOptions.pointPictures` and `Dataset.setPointPictures` draw the
   `Point` rows of a dataset with pictures (emoji, map symbols) in the
-  order of the rows, in the same draw as the other rows. `pictureOf`
+  order of the rows, in the same draw as the other rows. `getPicture`
   names the picture of a row, and a `PointPictureSource` tells where the
   pictures are in the texture that holds them.
 
@@ -163,6 +163,23 @@ features, groups, files and layers without writing it.
   maplibre-gl v6 already ships ES2022 (static blocks in its classes), so
   the browsers it supports with WebGL2 are the same.
 
+### Changed in 3.0.0
+
+- Members of the public API have new names, without an alias: methods
+  that read a value, and the functions an extension gives, begin with a
+  verb, and one thing has one name. The
+  [migration guide](docs/guides/migrating.md#names) lists each of them.
+  An extension that gives a function by its old name is refused with
+  `invalidInput`.
+- `TableGeometry.dimensions` is `'xy'` or `'xyz'` instead of `2` or `3`.
+- `appliesTo` of a built-in type overridden is given a `FeatureCandidate`
+  (`type`, `style` and `getProperty`) instead of the feature. No feature
+  is made any more for the rows it is asked about, and it is asked again
+  when an attribute changes.
+- The numbers of the automatic names start again from the largest of the
+  document when a load, or a write to the Store, replaces it. They went on
+  from the document before.
+
 ### Fixed in 3.0.0
 
 - The rotate handle of the selection stands off the frame by
@@ -186,12 +203,17 @@ features, groups, files and layers without writing it.
   `Dataset.setExternalPointRender`. What an extension drew for them lay
   above every row. Give the pictures with `pointPictures` instead: they are
   drawn in the order of the rows. Where the predicate returned true,
-  `pictureOf` returns the name of the picture, and null where it returned
+  `getPicture` returns the name of the picture, and null where it returned
   false; `source.resolve` gives the texture that holds the pictures (see
   "Drawing points with pictures" in the
   [large data guide](docs/guides/large-data.md#drawing-points-with-pictures)).
   Nothing replaces them for drawing what is not a picture, such as a 3D
   model: `pointPictures` draws only rectangles of one 2D texture.
+- The shape `'icon'` and `iconId` of the handles and the markers. The
+  built-in renderers drew a circle for them.
+- `draw.hidden.get`. `draw.hidden.has` gives the same.
+- `Store.getMaxNameNumber` and `Store.recordNameNumber`, which nothing
+  calls any more.
 
 ### Fixed in 2.3.0
 
@@ -294,7 +316,7 @@ features, groups, files and layers without writing it.
   instead of `invalid-input`
   ([#35](https://github.com/sakuzu/maplibre-gl-draw/issues/35)).
 - After a group moved, `layers.listItemIds` gave the order before, and
-  `groups.positionOf` could give `null`, until the drawing had taken in
+  `groups.getPosition` could give `null`, until the drawing had taken in
   the features of the group, a frame or more after the events of the
   move. A group moved meanwhile could end at another position than the
   one given. Both read the new order from the events of the move on.

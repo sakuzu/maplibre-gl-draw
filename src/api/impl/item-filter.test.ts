@@ -3,7 +3,7 @@
 
 /**
  * The reads of the items of a layer and of the features of a group as a viewer sees them
- * (`ItemFilter`), and where an item is (`features.positionOf`, `groups.positionOf`)
+ * (`ItemFilter`), and where an item is (`features.getPosition`, `groups.getPosition`)
  *
  * - The position of an item is its index in `layers.listItemIds` or `groups.listFeatureIds`: at
  *   the back, at the front and in the middle, after a write, and null for an ID of another kind,
@@ -148,7 +148,7 @@ function checkLayers(draw: Draw, layerIds: readonly string[]): void {
     items.forEach((id, index) => {
       const isGroup = draw.groups.has(id);
       const positionOf = (filter?: ItemFilter): ContainerPosition | null =>
-        isGroup ? draw.groups.positionOf(id, filter) : draw.features.positionOf(id, filter);
+        isGroup ? draw.groups.getPosition(id, filter) : draw.features.getPosition(id, filter);
       expect(positionOf()).toEqual({ containerId: layerId, index });
       const at = keptAt.get(id);
       expect(positionOf(VISIBLE)).toEqual(
@@ -162,9 +162,9 @@ function checkLayers(draw: Draw, layerIds: readonly string[]): void {
       expect(allMembers(draw, id, VISIBLE)).toEqual(keptMembers);
       const memberAt = new Map(keptMembers.map((m, index) => [m, index]));
       members.forEach((member, index) => {
-        expect(draw.features.positionOf(member)).toEqual({ containerId: id, index });
+        expect(draw.features.getPosition(member)).toEqual({ containerId: id, index });
         const kept = memberAt.get(member);
-        expect(draw.features.positionOf(member, VISIBLE)).toEqual(
+        expect(draw.features.getPosition(member, VISIBLE)).toEqual(
           kept === undefined ? null : { containerId: id, index: kept },
         );
       });
@@ -179,13 +179,13 @@ describe('where an item is', () => {
     const ids = points(draw, 'l', 'f', 9);
     draw.groups.create({ id: 'g', name: 'g', featureIds: ids.slice(3, 6) });
     // The items: f-0, f-1, f-2, g (f-3, f-4, f-5), f-6, f-7, f-8
-    expect(draw.features.positionOf('f-0')).toEqual({ containerId: 'l', index: 0 });
-    expect(draw.features.positionOf('f-8')).toEqual({ containerId: 'l', index: 6 });
-    expect(draw.groups.positionOf('g')).toEqual({ containerId: 'l', index: 3 });
-    expect(draw.features.positionOf('f-3')).toEqual({ containerId: 'g', index: 0 });
-    expect(draw.features.positionOf('f-4')).toEqual({ containerId: 'g', index: 1 });
-    expect(draw.features.positionOf('f-5')).toEqual({ containerId: 'g', index: 2 });
-    expect(Object.isFrozen(draw.features.positionOf('f-0'))).toBe(true);
+    expect(draw.features.getPosition('f-0')).toEqual({ containerId: 'l', index: 0 });
+    expect(draw.features.getPosition('f-8')).toEqual({ containerId: 'l', index: 6 });
+    expect(draw.groups.getPosition('g')).toEqual({ containerId: 'l', index: 3 });
+    expect(draw.features.getPosition('f-3')).toEqual({ containerId: 'g', index: 0 });
+    expect(draw.features.getPosition('f-4')).toEqual({ containerId: 'g', index: 1 });
+    expect(draw.features.getPosition('f-5')).toEqual({ containerId: 'g', index: 2 });
+    expect(Object.isFrozen(draw.features.getPosition('f-0'))).toBe(true);
     checkLayers(draw, ['l']);
   });
 
@@ -194,11 +194,11 @@ describe('where an item is', () => {
     draw.layers.create({ id: 'l', name: 'l' });
     const ids = points(draw, 'l', 'f', 4);
     draw.groups.create({ id: 'g', name: 'g', featureIds: ids.slice(0, 2) });
-    expect(draw.features.positionOf('g')).toBeNull();
-    expect(draw.groups.positionOf('f-0')).toBeNull();
-    expect(draw.features.positionOf('nothing')).toBeNull();
-    expect(draw.groups.positionOf('nothing')).toBeNull();
-    expect(draw.features.positionOf('l')).toBeNull();
+    expect(draw.features.getPosition('g')).toBeNull();
+    expect(draw.groups.getPosition('f-0')).toBeNull();
+    expect(draw.features.getPosition('nothing')).toBeNull();
+    expect(draw.groups.getPosition('nothing')).toBeNull();
+    expect(draw.features.getPosition('l')).toBeNull();
     // A group written with no feature (as a change of the document may bring one) is no item of
     // its layer
     engine.context.store.createGroup({
@@ -209,8 +209,8 @@ describe('where an item is', () => {
       locked: false,
     });
     expect(draw.groups.has('empty')).toBe(true);
-    expect(draw.groups.positionOf('empty')).toBeNull();
-    expect(draw.groups.positionOf('empty', VISIBLE)).toBeNull();
+    expect(draw.groups.getPosition('empty')).toBeNull();
+    expect(draw.groups.getPosition('empty', VISIBLE)).toBeNull();
     expect(draw.groups.countFeatures('empty', VISIBLE)).toBe(0);
     checkLayers(draw, ['l']);
   });
@@ -221,20 +221,20 @@ describe('where an item is', () => {
     draw.layers.create({ id: 'm', name: 'm' });
     const ids = points(draw, 'l', 'f', 6);
     draw.features.move('f-5', { layerId: 'l', index: 0 });
-    expect(draw.features.positionOf('f-5')).toEqual({ containerId: 'l', index: 0 });
-    expect(draw.features.positionOf('f-0')).toEqual({ containerId: 'l', index: 1 });
+    expect(draw.features.getPosition('f-5')).toEqual({ containerId: 'l', index: 0 });
+    expect(draw.features.getPosition('f-0')).toEqual({ containerId: 'l', index: 1 });
     draw.features.move('f-0', { layerId: 'm' });
-    expect(draw.features.positionOf('f-0')).toEqual({ containerId: 'm', index: 0 });
+    expect(draw.features.getPosition('f-0')).toEqual({ containerId: 'm', index: 0 });
     draw.features.create({
       id: 'new',
       type: 'Point',
       geometry: { type: 'Point', coordinates: [0, 0] },
       layerId: 'l',
     });
-    expect(draw.features.positionOf('new')).toEqual({ containerId: 'l', index: 5 });
+    expect(draw.features.getPosition('new')).toEqual({ containerId: 'l', index: 5 });
     await draw.features.deleteMany([ids[1]]);
-    expect(draw.features.positionOf(ids[1])).toBeNull();
-    expect(draw.features.positionOf('new')).toEqual({ containerId: 'l', index: 4 });
+    expect(draw.features.getPosition(ids[1])).toBeNull();
+    expect(draw.features.getPosition('new')).toEqual({ containerId: 'l', index: 4 });
     checkLayers(draw, ['l', 'm']);
   });
 });
@@ -253,15 +253,15 @@ describe('the reads as a viewer sees them', () => {
       draw.features.update('f-4', { visible: false });
       draw.groups.update('h', { visible: false });
       expect(allItems(draw, 'l', VISIBLE)).toEqual(['f-0', 'f-2', 'g', 'f-9', 'f-10', 'f-11']);
-      expect(draw.features.positionOf('f-9', VISIBLE)).toEqual({ containerId: 'l', index: 3 });
-      expect(draw.features.positionOf('f-1', VISIBLE)).toBeNull();
-      expect(draw.groups.positionOf('h', VISIBLE)).toBeNull();
-      expect(draw.groups.positionOf('h')).toEqual({ containerId: 'l', index: 4 });
+      expect(draw.features.getPosition('f-9', VISIBLE)).toEqual({ containerId: 'l', index: 3 });
+      expect(draw.features.getPosition('f-1', VISIBLE)).toBeNull();
+      expect(draw.groups.getPosition('h', VISIBLE)).toBeNull();
+      expect(draw.groups.getPosition('h')).toEqual({ containerId: 'l', index: 4 });
       expect(allMembers(draw, 'g', VISIBLE)).toEqual(['f-3', 'f-5']);
-      expect(draw.features.positionOf('f-5', VISIBLE)).toEqual({ containerId: 'g', index: 1 });
+      expect(draw.features.getPosition('f-5', VISIBLE)).toEqual({ containerId: 'g', index: 1 });
       // A feature of a hidden group is left out, though it is visible itself
       expect(draw.features.get('f-7')?.visible).toBe(true);
-      expect(draw.features.positionOf('f-7', VISIBLE)).toBeNull();
+      expect(draw.features.getPosition('f-7', VISIBLE)).toBeNull();
       expect(draw.groups.countFeatures('h', VISIBLE)).toBe(0);
       expect(allMembers(draw, 'h', VISIBLE)).toEqual([]);
       checkLayers(draw, ['l']);
@@ -269,7 +269,7 @@ describe('the reads as a viewer sees them', () => {
       // A group whose features are all hidden stays an item, with no feature
       draw.features.updateMany(ids.slice(3, 6).map((id) => ({ id, patch: { visible: false } })));
       expect(allItems(draw, 'l', VISIBLE)).toEqual(['f-0', 'f-2', 'g', 'f-9', 'f-10', 'f-11']);
-      expect(draw.groups.positionOf('g', VISIBLE)).toEqual({ containerId: 'l', index: 2 });
+      expect(draw.groups.getPosition('g', VISIBLE)).toEqual({ containerId: 'l', index: 2 });
       expect(draw.groups.countFeatures('g', VISIBLE)).toBe(0);
       expect(allMembers(draw, 'g', VISIBLE)).toEqual([]);
       checkLayers(draw, ['l']);
@@ -364,7 +364,7 @@ describe('the reads as a viewer sees them', () => {
       reads.push({
         items: allItems(draw, 'l', VISIBLE),
         members: draw.groups.list().map((group) => allMembers(draw, group.id, VISIBLE)),
-        places: ids.map((id) => draw.features.positionOf(id, VISIBLE)),
+        places: ids.map((id) => draw.features.getPosition(id, VISIBLE)),
       });
     }
     expect(reads[0].items.length).toBeGreaterThan(100);
@@ -394,9 +394,9 @@ describe('the reads as a viewer sees them', () => {
     expect(draw.layers.countItems('l')).toBe(1_000);
     expect(draw.layers.countItems('l', VISIBLE)).toBe(666);
     // g1 is the first group kept, with no visible feature
-    expect(draw.groups.positionOf('g1', VISIBLE)).toEqual({ containerId: 'l', index: 0 });
+    expect(draw.groups.getPosition('g1', VISIBLE)).toEqual({ containerId: 'l', index: 0 });
     expect(draw.groups.countFeatures('g1', VISIBLE)).toBe(0);
-    expect(draw.groups.positionOf('g998', VISIBLE)).toEqual({ containerId: 'l', index: 665 });
+    expect(draw.groups.getPosition('g998', VISIBLE)).toEqual({ containerId: 'l', index: 665 });
     expect(draw.layers.listItemIds('l', { start: 600, end: 604 }, VISIBLE)).toEqual([
       'g901',
       'g902',
@@ -423,14 +423,14 @@ describe('the reads as a viewer sees them', () => {
       kept.slice(6_000, 6_050),
     );
     for (const at of [0, 1, 3_001, kept.length - 1]) {
-      expect(draw.features.positionOf(kept[at], VISIBLE)).toEqual({ containerId: 'g', index: at });
+      expect(draw.features.getPosition(kept[at], VISIBLE)).toEqual({ containerId: 'g', index: at });
     }
     const items = allItems(draw, 'l');
     const keptItems = items.filter((id) => id === 'g' || featureVisible(draw, id));
     expect(draw.layers.listItemIds('l', { start: 700, end: 760 }, VISIBLE)).toEqual(
       keptItems.slice(700, 760),
     );
-    expect(draw.groups.positionOf('g', VISIBLE)).toEqual({
+    expect(draw.groups.getPosition('g', VISIBLE)).toEqual({
       containerId: 'l',
       index: keptItems.indexOf('g'),
     });
@@ -454,12 +454,12 @@ describe('the reads as a viewer sees them', () => {
       expect(codeOf(() => draw.layers.listItemIds('l', range, given))).toBe('invalidInput');
       expect(codeOf(() => draw.groups.countFeatures('g', given))).toBe('invalidInput');
       expect(codeOf(() => draw.groups.listFeatureIds('g', range, given))).toBe('invalidInput');
-      expect(codeOf(() => draw.groups.positionOf('g', given))).toBe('invalidInput');
-      expect(codeOf(() => draw.features.positionOf('f-1', given))).toBe('invalidInput');
+      expect(codeOf(() => draw.groups.getPosition('g', given))).toBe('invalidInput');
+      expect(codeOf(() => draw.features.getPosition('f-1', given))).toBe('invalidInput');
       // An ID of the other kind, or none, does not let the filter through
-      expect(codeOf(() => draw.groups.positionOf('f-1', given))).toBe('invalidInput');
-      expect(codeOf(() => draw.features.positionOf('g', given))).toBe('invalidInput');
-      expect(codeOf(() => draw.features.positionOf('nothing', given))).toBe('invalidInput');
+      expect(codeOf(() => draw.groups.getPosition('f-1', given))).toBe('invalidInput');
+      expect(codeOf(() => draw.features.getPosition('g', given))).toBe('invalidInput');
+      expect(codeOf(() => draw.features.getPosition('nothing', given))).toBe('invalidInput');
     }
     expect(codeOf(() => draw.layers.countItems('nothing', VISIBLE))).toBe('notFound');
     expect(codeOf(() => draw.groups.countFeatures('nothing', VISIBLE))).toBe('notFound');
@@ -492,9 +492,9 @@ describe('the work of the reads', () => {
           const { draw, counts, ids, layerId } = counted(size);
           return workDuring(counts, () => {
             // A feature in no group, and kept: every third one from the first is hidden
-            expect(draw.features.positionOf(ids[size / 2 - 1], filter)).not.toBeNull();
-            draw.features.positionOf(ids[size - 2], filter);
-            draw.groups.positionOf('g', filter);
+            expect(draw.features.getPosition(ids[size / 2 - 1], filter)).not.toBeNull();
+            draw.features.getPosition(ids[size - 2], filter);
+            draw.groups.getPosition('g', filter);
             const deep = Math.floor(draw.layers.countItems(layerId, filter) * 0.4);
             draw.layers.listItemIds(layerId, { start: deep, end: deep + 100 }, filter);
             draw.groups.listFeatureIds('g', { start: size / 4, end: size / 4 + 100 }, filter);
@@ -525,7 +525,7 @@ describe('the work of the reads', () => {
       time(() => (readKept = allItems(draw, 'l', VISIBLE))),
     ];
     const positions = time(() => {
-      for (let i = 0; i < 100; i++) draw.features.positionOf(ids[i * 997 + 1], VISIBLE);
+      for (let i = 0; i < 100; i++) draw.features.getPosition(ids[i * 997 + 1], VISIBLE);
     });
     expect(read.length).toBe(100_000);
     expect(readKept.length).toBe(90_000);

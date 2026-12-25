@@ -591,7 +591,7 @@ describe('the rows moved by a set', () => {
     sketches.put({
       id: first,
       edit: { kind: 'transform', target: ids, operation: eastBy(3) },
-      drag: { operationId: instance.store.newOperationId(), rows: null },
+      drag: { operationId: instance.store.createOperationId(), rows: null },
     });
     settle(instance);
     sketches.markBeingWritten(first);

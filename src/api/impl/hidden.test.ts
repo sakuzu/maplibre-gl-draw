@@ -60,9 +60,7 @@ describe('draw.hidden', () => {
   it('hides a feature or a layer, and reads it back', () => {
     hidden.add('a');
     hidden.add('l1');
-    expect(hidden.get('a')).toBe(true);
     expect(hidden.has('l1')).toBe(true);
-    expect(hidden.get('b')).toBe(false);
     expect(hidden.list().toArray().sort()).toEqual(['a', 'l1']);
     expect(hidden.count()).toBe(2);
     expect(store.getFeature('a')?.visible).toBe(true);

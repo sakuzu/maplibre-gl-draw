@@ -5,11 +5,11 @@
  * The boxes of the sets framed in a color while a sketch that holds a set of motion moves their
  * rows: the box of a set is the box of its rows as they are drawn, those that move and those that do
  * not (change 202). A set whose rows all turn by one set of motion is drawn as the quad
- * of the corners of its box moved; `HighlightsCollection.getBox` gives the box around it. A change
+ * of the corners of its box moved; `HighlightsCollection.getBBox` gives the box around it. A change
  * of the operation alone reads no box of a set again.
  *
  * While rows of a set move, its box is drawn on the GPU from the extents of its rows, so it is read
- * here as the CPU reads it (`getBox`), with the motion the drawing is given to lean it by (the part
+ * here as the CPU reads it (`getBBox`), with the motion the drawing is given to lean it by (the part
  * after of the stack of its set); what is drawn is compared end to end (`motion-boxes.e2e.test.ts`).
  */
 
@@ -85,7 +85,7 @@ function expectBox(actual: readonly number[] | null | undefined, expected: reado
 
 /**
  * The boxes of the only set framed in a color that the next frame draws: the box the CPU reads
- * (`getBox`), and for a box that leans, the corners of the box of its rows in the document (`held`)
+ * (`getBBox`), and for a box that leans, the corners of the box of its rows in the document (`held`)
  * moved by the motion the drawing is given to lean it by (null for a level box)
  */
 function boxesDrawn(instance: Instance, held: Box) {
@@ -101,7 +101,7 @@ function boxesDrawn(instance: Instance, held: Box) {
     );
     for (const operation of after) corners = movedPositions(operation, corners, false);
     return {
-      box: instance.draw.highlights.getBox('a'),
+      box: instance.draw.highlights.getBBox('a'),
       corners: tilt === 0 ? null : Array.from(corners),
       moving: moving != null,
     };
@@ -151,7 +151,7 @@ describe('the box of a set while a drag of the select mode moves some of its fea
         );
         const others = boxOfPoints(staying.map((id) => heldAt(instance, id)));
         const expected = boxOfPoints([...drawnAt, [others[0], others[1]], [others[2], others[3]]]);
-        expectBox(draw.highlights.getBox('a'), expected);
+        expectBox(draw.highlights.getBBox('a'), expected);
         expect(drawn).toHaveLength(1);
         expect(drawn[0].moving).toBe(true);
         expectBox(drawn[0].box, expected);
@@ -165,7 +165,7 @@ describe('the box of a set while a drag of the select mode moves some of its fea
       await draw.waitForWrites();
       await new Promise((resolve) => setTimeout(resolve, 0));
       settle(instance);
-      expectBox(draw.highlights.getBox('a'), boxOfPoints(ids.map((id) => heldAt(instance, id))));
+      expectBox(draw.highlights.getBBox('a'), boxOfPoints(ids.map((id) => heldAt(instance, id))));
     });
   }
 });
@@ -199,7 +199,7 @@ describe('the box of a set whose features all move by one set of motion', () => 
       for (let i = 0; i < 8; i++) expect(given[i]).toBeCloseTo(corners[i], 9);
       // Tilted: no side of the quad lies along a parallel
       expect(Math.abs(quad[0][1] - quad[1][1])).toBeGreaterThan(1e-3);
-      expectBox(draw.highlights.getBox('a'), boxOfPoints(quad));
+      expectBox(draw.highlights.getBBox('a'), boxOfPoints(quad));
       expectBox(drawn[0].box, boxOfPoints(quad));
     }
     engine.sketches.remove(sketch);
@@ -207,7 +207,7 @@ describe('the box of a set whose features all move by one set of motion', () => 
     const drawn = boxesDrawn(instance, held);
     expect(drawn[0].moving).toBe(false);
     expect(drawn[0].corners).toBeNull();
-    expectBox(draw.highlights.getBox('a'), held);
+    expectBox(draw.highlights.getBBox('a'), held);
   });
 
   it('reads no box of a set again at a change of the operation alone', () => {
@@ -235,7 +235,7 @@ describe('the box of a set whose features all move by one set of motion', () => 
       ] as const) {
         const at = members.map((each) => heldAt(instance, each));
         const moved = pointsMoved(operationOfSet(instance, 3), at);
-        expectBox(draw.highlights.getBox(id), boxOfPoints(moved));
+        expectBox(draw.highlights.getBBox(id), boxOfPoints(moved));
       }
     }
     expect([readingsOf(instance, 'a'), readingsOf(instance, 'b')]).toEqual(readings);

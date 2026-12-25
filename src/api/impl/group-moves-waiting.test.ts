@@ -7,7 +7,7 @@
  * The rows of the features of a group that moved are drawn where they were until the drawing is
  * ready with them in their new order, a frame or more later, and no event tells it.
  *
- * - `layers.listItemIds` and `groups.positionOf` give the new order from the event of the move on,
+ * - `layers.listItemIds` and `groups.getPosition` give the new order from the event of the move on,
  *   for the whole order and as a viewer sees it (`ItemFilter`)
  * - A group moved after another, before the drawing is ready, goes to the position given in the
  *   order the reads give
@@ -97,7 +97,7 @@ describe('the order read while the drawing has not taken in groups that moved', 
     expect(told.at(-1)).toEqual(want);
     expect(draw.layers.listItemIds(layerId, ALL)).toEqual(want);
     expect(draw.layers.listItemIds(layerId, ALL, VISIBLE)).toEqual(want);
-    expect(want.map((id) => draw.groups.positionOf(id)?.index)).toEqual(want.map((_, i) => i));
+    expect(want.map((id) => draw.groups.getPosition(id)?.index)).toEqual(want.map((_, i) => i));
     ready();
     expect(waits()).toBe(false);
     expect(draw.layers.listItemIds(layerId, ALL)).toEqual(want);
@@ -117,7 +117,7 @@ describe('the order read while the drawing has not taken in groups that moved', 
       want = want.filter((other) => other !== id);
       want.splice(index, 0, id);
       expect(draw.layers.listItemIds(layerId, ALL)).toEqual(want);
-      expect(draw.groups.positionOf(id)).toMatchObject({ index });
+      expect(draw.groups.getPosition(id)).toMatchObject({ index });
     }
     ready();
     expect(draw.layers.listItemIds(layerId, ALL)).toEqual(want);

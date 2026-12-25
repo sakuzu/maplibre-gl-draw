@@ -146,7 +146,7 @@ import type { SnapProvider } from '@sakuzu/maplibre-gl-draw';
 
 const roads: SnapProvider = {
   name: 'road-vertices',
-  candidates: ({ lngLat }) =>
+  listCandidates: ({ lngLat }) =>
     queryRoadVertices(lngLat).map((position) => ({
       kind: 'vertex',
       position,
@@ -157,9 +157,9 @@ const roads: SnapProvider = {
 const removeRoads = draw.extensions.snapProviders.add(roads);
 ```
 
-- `candidates` は、ポインターの位置 (画面の `point` と地図の
+- `listCandidates` は、ポインターの位置 (画面の `point` と地図の
   `lngLat`)、画素での許容距離、地図と画面の変換 (`screen`)、
-  除外する ID (`excludeIds`) を受け取ります。許容距離より遠い
+  除外する ID (`exceptIds`) を受け取ります。許容距離より遠い
   候補を返しても問題ありません。近いものだけを残し、どれを
   選ぶかはライブラリーが決めます
 - 候補は点です。自前のデータの線分に沿って吸着させたいときは、
@@ -172,7 +172,7 @@ const removeRoads = draw.extensions.snapProviders.add(roads);
   `draw.extensions.snapProviders.remove('road-vertices')` でも
   外せます
 
-独自の地物の型は、定義の `snapCandidates` で自分の候補を出します
+独自の地物の型は、定義の `listSnapCandidates` で自分の候補を出します
 ([独自の地物の型](custom-types.ja.md))。自分で足したモードは、
 入力ごとに吸着した位置を `event.snapped` で受け取ります。自分で
 足したモードとプラグインは、画面上の任意の点をコンテキストの

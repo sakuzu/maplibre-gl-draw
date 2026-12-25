@@ -101,7 +101,7 @@ export function requireItemFilter(filter: unknown): ItemFilter | undefined {
 }
 
 /**
- * Where an item is, as `features.positionOf` and `groups.positionOf` give it (null when it is not
+ * Where an item is, as `features.getPosition` and `groups.getPosition` give it (null when it is not
  * there or the filter leaves it out)
  *
  * @internal

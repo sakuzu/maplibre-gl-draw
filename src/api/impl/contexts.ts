@@ -236,9 +236,9 @@ export function createTerrainAnchors(terrain: TerrainContext): TerrainAnchors {
       const point = projectAnchor(terrain, lngLat[0], lngLat[1]);
       return point ? [point.x, point.y] : null;
     },
-    elevation: (lngLat) => anchorElevationMeters(terrain, lngLat[0], lngLat[1]),
-    ghostOpacity: (lngLat) => anchorGhostOpacity(terrain, lngLat[0], lngLat[1]),
-    generation: () => getAnchorElevationGeneration(terrain),
+    getElevationMeters: (lngLat) => anchorElevationMeters(terrain, lngLat[0], lngLat[1]),
+    getOpacity: (lngLat) => anchorGhostOpacity(terrain, lngLat[0], lngLat[1]),
+    getRevision: () => getAnchorElevationGeneration(terrain),
   };
   // The building blocks of the second entry find the state behind the anchors
   bindTerrainState(anchors, terrain);
@@ -275,7 +275,7 @@ export function createScreenContext(
   return {
     project,
     unproject: (point) => toPosition(map.unproject(point)),
-    bounds(feature) {
+    getBounds(feature) {
       const own = boundsOf?.(feature);
       if (own !== undefined) return own;
       const box = computeBoundingBox(feature as StoredFeature, services.selectionExtensions);
@@ -286,7 +286,7 @@ export function createScreenContext(
         max: [Math.max(...corners.map((c) => c[0])), Math.max(...corners.map((c) => c[1]))],
       };
     },
-    outline(feature) {
+    getOutline(feature) {
       const extensions = services.selectionExtensions;
       const box = computeBoundingBox(feature as StoredFeature, extensions);
       if (!box) return [];
@@ -654,7 +654,7 @@ export function createModeContext(
           rowIndex,
           row: toDatasetRow(feature),
         })),
-    writableLayer() {
+    getWritableLayer() {
       const id = services.getWritableLayerId();
       return id === '' ? null : ((store.getLayer(id) as Layer | undefined) ?? null);
     },

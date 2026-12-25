@@ -129,10 +129,11 @@ export function createMillion(count: number): Table {
   }
   return {
     length: count,
-    geometry: { type: 'Point', coords },
+    geometry: { type: 'Point', coordinates: coords },
     columns: { kind: { codes: kinds, dictionary: KINDS }, minutes },
   };
 }
 
 /** The positions of every point */
-export const everyPoint = () => (createMillion(MILLION.count).geometry as TableGeometry).coords;
+export const everyPoint = () =>
+  (createMillion(MILLION.count).geometry as TableGeometry).coordinates;

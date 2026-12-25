@@ -80,7 +80,7 @@ export interface DatasetPointPictures {
    * A row is asked for once, and again when its dataset is given pictures, a base style or a
    * style rule. When it throws, the point is drawn in its shape.
    */
-  pictureOf(row: DatasetRow): string | null;
+  getPicture(row: DatasetRow): string | null;
   /** What holds the pictures */
   readonly source: PointPictureSource;
 }
@@ -266,7 +266,7 @@ export interface Dataset {
   /** The type of the geometry of a row, or `null` when there is no such row. */
   getRowType(index: number): FeatureType | null;
   /** The extent of a row, or `null` when there is no such row or it has no geometry. */
-  getRowBounds(index: number): BBox | null;
+  getRowBBox(index: number): BBox | null;
   /** The position of a point row, or `null` when the row is not a point. */
   getRowPoint(index: number): Position | null;
   /** The index of the row with this ID, or `null` when there is none. */

@@ -185,7 +185,7 @@ describe('a dataset', () => {
     expect(dataset.getRowId(1)).toBe('b');
     expect(dataset.getRowType(2)).toBe('LineString');
     expect(dataset.getRowType(9)).toBeNull();
-    expect(dataset.getRowBounds(2)).toEqual([0, 0, 0.5, 0.25]);
+    expect(dataset.getRowBBox(2)).toEqual([0, 0, 0.5, 0.25]);
     expect(dataset.getRowPoint(0)).toEqual([0.1, 0.1]);
     expect(dataset.getRowPoint(2)).toBeNull();
     expect(dataset.findRow('l')).toBe(2);
@@ -325,7 +325,7 @@ describe('a dataset', () => {
 
   it('takes the pictures of the points, and refuses what cannot give them', () => {
     const source = { resolve: () => null };
-    const pictures = { pictureOf: () => 'star', source };
+    const pictures = { getPicture: () => 'star', source };
     const dataset = datasets.add({ id: 'd', rows: ROWS, pointPictures: pictures });
     const changes: unknown[] = [];
     dataset.on('changed', (change) => changes.push(change));
@@ -339,12 +339,12 @@ describe('a dataset', () => {
         return null;
       }
     }
-    dataset.setPointPictures({ pictureOf: () => null, source: new Atlas() });
+    dataset.setPointPictures({ getPicture: () => null, source: new Atlas() });
     const wrong = [
       null,
       'star',
       {},
-      { pictureOf: () => null },
+      { getPicture: () => null },
       { source },
       { ...pictures, source: {} },
     ];

@@ -97,7 +97,7 @@ render();
 
 const boxes = engine.customLayer.getSetBoxes();
 const readBoxes = (): void => {
-  for (let s = 0; s < SETS; s++) draw.highlights.getBox(`s${s}`);
+  for (let s = 0; s < SETS; s++) draw.highlights.getBBox(`s${s}`);
 };
 /** The boxes read whole and kept from rows read alone, over every set */
 const counted = (): { whole: number; part: number } => {

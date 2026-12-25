@@ -3,7 +3,7 @@
 
 /**
  * Change 202: where the CPU reads the boxes a sketch moves (`read-aggregates.ts`): the handles of a
- * few and of many features under the pointer, and `draw.highlights.getBox`, over the readback of the
+ * few and of many features under the pointer, and `draw.highlights.getBBox`, over the readback of the
  * tests (`CountedReadback` of `test-utils.ts`)
  *
  * - A sketch of an extension that moves an image alone, on a map that draws its layers from their
@@ -168,13 +168,13 @@ describe('a sketch that moves an image alone', () => {
       instance.draw.highlights.set({ id: 'set', target: [image], color: '#e11d48' });
       settle(instance);
       const rest = selectionBox(instance) as BoundingBoxCoords;
-      const set = instance.draw.highlights.getBox('set') as number[];
+      const set = instance.draw.highlights.getBBox('set') as number[];
       expect(cursorAtRotateHandle(instance, rest)).toBe('grab');
       move(instance, [image], by(0.4), 'remote');
       settle(instance);
       const box = selectionBox(instance) as BoundingBoxCoords;
       expectNear(sidesOf(box), east(sidesOf(rest), 0.4));
-      expectNear(instance.draw.highlights.getBox('set'), east(set, 0.4));
+      expectNear(instance.draw.highlights.getBBox('set'), east(set, 0.4));
       expect(cursorAtRotateHandle(instance, box)).toBe('grab');
       expect(cursorAtRotateHandle(instance, rest)).not.toBe('grab');
       const { customLayer } = instance.engine;
@@ -203,14 +203,14 @@ for (const [label, count] of [
       instance.draw.highlights.set({ id: 'set', target: ids, color: '#e11d48' });
       settle(instance);
       const rest = sidesOf(selectionBox(instance));
-      expectNear(instance.draw.highlights.getBox('set'), rest);
+      expectNear(instance.draw.highlights.getBBox('set'), rest);
       return { instance, ids, other, rest };
     }
 
     /** Expects both boxes where they were, so many degrees farther east */
     function expectEast(instance: Instance, rest: readonly number[], x: number): void {
       expectNear(sidesOf(selectionBox(instance)), east(rest, x));
-      expectNear(instance.draw.highlights.getBox('set'), east(rest, x));
+      expectNear(instance.draw.highlights.getBBox('set'), east(rest, x));
     }
 
     it('are those from before the sketch until the first values come', () => {

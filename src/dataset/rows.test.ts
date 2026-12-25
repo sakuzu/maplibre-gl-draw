@@ -95,10 +95,10 @@ describe('the rows of a table', () => {
       types: Int8Array.of(0, 1, -1, 0),
       offsets: Int32Array.of(1, 0, 0, 0),
       children: [
-        { type: 'Point', coords: Float64Array.of(1, 2, 30, 3, 4, 50), dimensions: 'xyz' },
+        { type: 'Point', coordinates: Float64Array.of(1, 2, 30, 3, 4, 50), dimensions: 'xyz' },
         {
           type: 'LineString',
-          coords: Float64Array.of(5, 6, 7, 8, 9, 10),
+          coordinates: Float64Array.of(5, 6, 7, 8, 9, 10),
           offsets: [Int32Array.of(0, 3)],
         },
       ],
@@ -124,7 +124,7 @@ describe('the rows of a table', () => {
   it('read the arrays of the table, copying none', () => {
     const reader = rows.geometryOf(segment, 1)?.reader;
     expect(reader?.coords).toBe(
-      (table.geometry as { children: { coords: unknown }[] }).children[1].coords,
+      (table.geometry as { children: { coordinates: unknown }[] }).children[1].coordinates,
     );
   });
 
@@ -250,10 +250,10 @@ describe('the pictures of the points', () => {
         types: Int8Array.of(0, 1, 0, 1),
         offsets: Int32Array.of(0, 0, 1, 1),
         children: [
-          { type: 'Point', coords: Float64Array.of(0, 0, 1, 1) },
+          { type: 'Point', coordinates: Float64Array.of(0, 0, 1, 1) },
           {
             type: 'MultiPoint',
-            coords: Float64Array.of(3, 3, 4, 4, 5, 5, 6, 6),
+            coordinates: Float64Array.of(3, 3, 4, 4, 5, 5, 6, 6),
             offsets: [Int32Array.of(0, 2, 4)],
           },
         ],
@@ -279,7 +279,7 @@ describe('the segments', () => {
     const coords = new Float64Array(length * 2);
     coords.set([7, 8], (DATASET_SEGMENT_ROWS + 1) * 2);
     const rows = new DatasetRows(
-      new TableSource({ length, geometry: { type: 'Point', coords } }),
+      new TableSource({ length, geometry: { type: 'Point', coordinates: coords } }),
       'data',
     );
     expect(rows.segments).toEqual([

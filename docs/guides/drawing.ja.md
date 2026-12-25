@@ -278,11 +278,11 @@ const removed = draw.vertexSelection.delete();
 ```ts
 draw.selection.set('feature', [featureId]);
 draw.selection.add([feature.id]);
-const selected = draw.selection.features();
+const selected = draw.selection.listFeatures();
 ```
 
 選択は一度に 1 種類のものを持ち、グループやレイヤーも選べます
-(`draw.selection.set('group', [groupId])`)。`selection.features()` は、
+(`draw.selection.set('group', [groupId])`)。`selection.listFeatures()` は、
 選んだ地物か、選んだグループやレイヤーの中の地物を返します。
 `selection.delete()` は選んでいるものを削除します。選択が変わるたびに、
 前の選択と合わせて `selection.changed` が届きます。

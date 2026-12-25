@@ -65,7 +65,7 @@ function scene() {
   draw.highlights.set({ id: 'all', target: ids, color: '#ff0000' });
   draw.highlights.set({ id: 'other', target: [far.id], color: '#0000ff' });
   settle(instance);
-  draw.highlights.getBox('all');
+  draw.highlights.getBBox('all');
   engine.sketches.put({
     id: SKETCH,
     edit: {
@@ -102,7 +102,7 @@ describe('the box of a set framed in a color during the write of the sketch of i
     const { instance, ids, at, boxes } = scene();
     const { draw, engine } = instance;
     const moved = boxOf([...at.values()].map(([x, y]) => [x + DX, y] as [number, number]));
-    expectBox(draw.highlights.getBox('all'), moved);
+    expectBox(draw.highlights.getBBox('all'), moved);
     const readings = boxes.readings.get('all') ?? 0;
     const parts = boxes.partReadings.get('all') ?? 0;
     engine.sketches.markBeingWritten(SKETCH);
@@ -119,14 +119,14 @@ describe('the box of a set framed in a color during the write of the sketch of i
       );
       settle(instance);
       // Where the rows are drawn: written, or moved by the set
-      expectBox(draw.highlights.getBox('all'), moved);
+      expectBox(draw.highlights.getBBox('all'), moved);
       expect(boxes.readings.get('all') ?? 0, `the set read whole at part ${part}`).toBe(readings);
     }
     expect(boxes.partReadings.get('all') ?? 0).toBeGreaterThan(parts);
     // The sketch goes: the rows not written are drawn where the document holds them
     engine.sketches.remove(SKETCH);
     settle(instance);
-    expectBox(draw.highlights.getBox('all'), boxOf(at.values()));
+    expectBox(draw.highlights.getBBox('all'), boxOf(at.values()));
     expect(boxes.readings.get('all') ?? 0).toBe(readings + 1);
   });
 });
@@ -140,7 +140,7 @@ describe('the box of a set framed in a color whose features change while a sketc
     draw.highlights.set({ id: 'all', target: [...ids, far], color: '#ff0000' });
     settle(instance);
     const moved = [...at.values()].map(([x, y]) => [x + DX, y] as [number, number]);
-    expectBox(draw.highlights.getBox('all'), boxOf([...moved, [5, 5]]));
+    expectBox(draw.highlights.getBBox('all'), boxOf([...moved, [5, 5]]));
     expect(boxes.readings.get('all')).toBe(1);
     expect(boxes.readings.get('other') ?? 0).toBe(other);
     // The operation alone changes: no set is read again
@@ -154,7 +154,7 @@ describe('the box of a set framed in a color whose features change while a sketc
     });
     settle(instance);
     const twice = [...at.values()].map(([x, y]) => [x + 2 * DX, y] as [number, number]);
-    expectBox(draw.highlights.getBox('all'), boxOf([...twice, [5, 5]]));
+    expectBox(draw.highlights.getBBox('all'), boxOf([...twice, [5, 5]]));
     expect(boxes.readings.get('all')).toBe(1);
   });
 });

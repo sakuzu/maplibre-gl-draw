@@ -115,7 +115,7 @@ export function createGroups(deps: ResourceDeps): GroupsCollection {
       return store.listGroupFeatureIds(group.id, start, end, requireItemFilter(filter));
     },
     // A feature's ID names no group here
-    positionOf(id, filter) {
+    getPosition(id, filter) {
       const kept = requireItemFilter(filter);
       return store.getGroup(id) === undefined ? null : containerPositionOf(store, id, kept);
     },

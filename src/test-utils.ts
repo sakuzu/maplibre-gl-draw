@@ -2900,7 +2900,8 @@ export function readParity(target: unknown, view: ParityView, ...args: unknown[]
     case 'groups.has':
       return read(() => draw.groups.has(a as string));
     case 'hidden.get':
-      return read(() => draw.hidden.get(a as string));
+      // `hidden.get` of 2.x, which `hidden.has` answers
+      return read(() => draw.hidden.has(a as string));
     case 'hidden.list':
       return read(() => draw.hidden.list().toArray());
     case 'hidden.count':
@@ -2910,9 +2911,9 @@ export function readParity(target: unknown, view: ParityView, ...args: unknown[]
     case 'selection.get':
       return read(() => readSelection(draw.selection.get()));
     case 'selection.features':
-      return read(() => draw.selection.features().map(readFeature));
+      return read(() => draw.selection.listFeatures().map(readFeature));
     case 'selection.featuresSize':
-      return read(() => sizeOf(draw.selection.features()));
+      return read(() => sizeOf(draw.selection.listFeatures()));
     case 'vertexSelection.get':
       return read(() => draw.vertexSelection.get());
     case 'metadata.get':

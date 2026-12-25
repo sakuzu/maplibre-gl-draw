@@ -333,7 +333,7 @@ describe('features.summarize', () => {
       type: 'pin',
       geometry: 'Point',
       renderer: { onAdd: () => {}, onRemove: () => {}, draw: () => {} },
-      bounds: () => ({ min: [0, 0], max: [1, 1] }),
+      getBounds: () => ({ min: [0, 0], max: [1, 1] }),
     });
     draw.features.create(point('a'));
     draw.features.create(point('b', { type: 'pin' as Feature['type'] }));

@@ -93,7 +93,7 @@ export const routeType: FeatureTypeDefinition = {
     });
   },
   // The frame of the selection
-  bounds(feature, ctx) {
+  getBounds(feature, ctx) {
     const points = verticesOf(feature).map((v) => ctx.project(v));
     const xs = points.map((p) => p[0]);
     const ys = points.map((p) => p[1]);
@@ -103,7 +103,7 @@ export const routeType: FeatureTypeDefinition = {
     };
   },
   // A handle on each vertex, which moves that vertex
-  handles(feature) {
+  listHandles(feature) {
     return verticesOf(feature).map((position, index) => ({
       id: String(index),
       position,

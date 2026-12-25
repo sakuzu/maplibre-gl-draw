@@ -24,7 +24,7 @@ draw.setInteractionLocked(true);
 draw.setReadOnly(true);
 
 draw.on('selection.changed', () => {
-  showInfoPanel(draw.selection.features());
+  showInfoPanel(draw.selection.listFeatures());
 });
 
 // この利用者にだけレイヤーを隠す

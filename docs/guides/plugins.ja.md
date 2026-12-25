@@ -122,8 +122,8 @@ console.log(counter?.count());
   オプション `autoName` のとおりに次の名前を返します
   ([自動の名前](drawing.ja.md#自動の名前))
 - `screen` は、地図の位置と画面の点の変換、ズーム、ピクセル比と、
-  どの地物についても画面の上の広がり (`bounds`) と、形に合わせて
-  回した選択の枠の 4 つの角 (`outline`。枠を描くときの余白は含みません)
+  どの地物についても画面の上の広がり (`getBounds`) と、形に合わせて
+  回した選択の枠の 4 つの角 (`getOutline`。枠を描くときの余白は含みません)
   です
 - `terrain` は、このインスタンスの地形の上の位置と高さです
   ([地形](terrain.ja.md))
@@ -143,7 +143,7 @@ console.log(counter?.count());
   同じく、この利用者がドラッグしているものを外します。選択のドラッグが
   動かす地物と、頂点のドラッグが掴んでいる頂点です (その地物のほかの
   頂点は候補に残ります)。`hitTest` のオプションの
-  `excludeIds` は地物をその付き物ごと外し、その下にあるものを当てます。
+  `exceptIds` は地物をその付き物ごと外し、その下にあるものを当てます。
   `datasets: false` はデータセットの行を外します。`snap` は尋ねるだけで、
   地図の吸着の記号も `snap.changed` も変えません。プラグインを外した後は、
   `hitTest` は `null` を返し、`snap` はその点そのものの位置を返します
@@ -269,7 +269,7 @@ ctx.draw.highlights.remove('my-plugin:found');
 描かれます。箱の線は選択の枠と同じ幅で、組の枠の 2 ピクセル外側に
 描かれます。枠と箱は、ドラッグの間も、地物が描かれている所について
 行きます。`frames: false` の組は箱だけを描き、描かれている地物が 1 件
-でも箱を描きます。その組の地物は、ほかの組の枠を保ちます。`getBox` は、
+でも箱を描きます。その組の地物は、ほかの組の枠を保ちます。`getBBox` は、
 組の今の箱を、度の `[west, south, east, north]` で返します。箱を描か
 ない組でも返し、組の地物が 1 件も描かれていない時は null を返します。
 
@@ -285,7 +285,7 @@ ctx.draw.highlights.set({
   color: '#0088ff',
   frames: false,
 });
-const box = ctx.draw.highlights.getBox('my-plugin:area');
+const box = ctx.draw.highlights.getBBox('my-plugin:area');
 ```
 
 注意することがあります。
@@ -537,7 +537,7 @@ function createBackgroundFilter(): Plugin {
 持てます。`isBusy()` が true を返す間、選択モードは動きません。
 ドラッグも選択もせず、Escape 以外のキーを無視します。
 
-- `container()` が返す要素の中の押し下げはプラグインに任され、地図は
+- `getContainer()` が返す要素の中の押し下げはプラグインに任され、地図は
   パンしません
 - その要素の外をクリックすると `finish()` が呼ばれ、続けて通常の
   クリックとして扱われます。地物の上なら、その地物を選択し、何もない
@@ -653,7 +653,7 @@ draw.setMode('draw_rectangle');
 - `cursor.set(cursor)` と `cursor.reset()` は地図のカーソルを変えます。
   `reset` はモードが `onEnter` で決めたカーソルに戻し、モードが決めた
   カーソルはモードを出るときに外れます
-- `writableLayer()` は新しい地物が入るレイヤーを返します。受けられる
+- `getWritableLayer()` は新しい地物が入るレイヤーを返します。受けられる
   レイヤーが無ければ `null` です
 - `listTraceRows(bbox)` は、形がなぞれるデータセットの行を返します
 - `setMode(mode)` はモードを変え、`selectionStyle` は選択の見た目を

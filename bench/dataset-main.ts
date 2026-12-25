@@ -301,7 +301,7 @@ function tableOf(geometries: readonly Geometry[]): Table {
   });
   const children = columns.map((column) => ({
     type: column.type,
-    coords: Float64Array.from(column.coords),
+    coordinates: Float64Array.from(column.coords),
     offsets: column.offsets.map((level) => Int32Array.from(level)),
   }));
   return {
@@ -396,7 +396,7 @@ function add(): void {
           ? {
               baseStyle: { point: { pointRadius: 12 } },
               pointPictures: {
-                pictureOf: (row) => String(Number(String(row.id).slice(1)) % pictures),
+                getPicture: (row) => String(Number(String(row.id).slice(1)) % pictures),
                 source,
               },
             }

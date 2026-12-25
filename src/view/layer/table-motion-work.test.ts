@@ -178,7 +178,7 @@ function frameWork(size: number): FrameWork {
   put(0.2);
   instance.map.render();
   // The box of the set is read where it is drawn and asked for
-  draw.highlights.getBox('all');
+  draw.highlights.getBBox('all');
   const result = {
     instancesBuilt: (renderer?.instancesBuilt ?? 0) - built,
     readings: (boxes.readings.get('all') ?? 0) - readings,

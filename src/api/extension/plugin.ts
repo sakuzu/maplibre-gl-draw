@@ -55,6 +55,6 @@ export interface Plugin<Api = unknown> {
     /** Cancels the exclusive interaction */
     cancel?(): void;
     /** The element of the exclusive interaction; clicks inside it are left to the plugin */
-    container?(): HTMLElement | null;
+    getContainer?(): HTMLElement | null;
   };
 }

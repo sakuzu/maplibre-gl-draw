@@ -594,7 +594,7 @@ describe('the examples', () => {
     await expect.poll(() => featureCount(page), { timeout: browserTimeout(5_000) }).toBe(4);
     const made = await page.evaluate(() => {
       const { draw } = window as unknown as E2EWindow;
-      const [feature] = draw.selection.features();
+      const [feature] = draw.selection.listFeatures();
       return feature?.type;
     });
     expect(made).toBe('Polygon');
@@ -1671,7 +1671,9 @@ describe('the examples', () => {
     expect(has(before.west, shared.upper) && has(before.east, shared.upper)).toBe(true);
     expect(
       await page.evaluate(() =>
-        (window as unknown as E2EWindow).draw.selection.features().map((f) => f.properties.name),
+        (window as unknown as E2EWindow).draw.selection
+          .listFeatures()
+          .map((f) => f.properties.name),
       ),
     ).toEqual(['West parcel']);
 

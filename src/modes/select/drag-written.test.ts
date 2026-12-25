@@ -82,7 +82,7 @@ function provideGrip(
 ): void {
   const provider: HandleProvider = {
     name: 'grips',
-    handles: (feature: Feature) =>
+    listHandles: (feature: Feature) =>
       feature.id === 'ln' ? [{ id: 'h', position: [20, 0], kind: 'grip' }] : [],
     onDragStart: () => true,
     onDrag: (_feature, _handle, event) => patchOf([event.lngLat[0], event.lngLat[1]] as Coordinate),

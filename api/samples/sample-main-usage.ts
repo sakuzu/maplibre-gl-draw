@@ -71,7 +71,7 @@ export async function examples(): Promise<void> {
 
   // 4. 選択。id は配列でなく id の集まり (IdSet) で読む。いくつもの layer の地物を配列なしで選べる
   draw.selection.set('feature', [idA, idB]);
-  const selected = draw.selection.features();
+  const selected = draw.selection.listFeatures();
   const { ids } = draw.selection.get();
   console.log(selected.length, ids.count(), ids.has(idA));
   draw.selection.set('feature', { layerIds: [layerId, otherLayerId] });
@@ -88,7 +88,7 @@ export async function examples(): Promise<void> {
   draw.setInteractionLocked(true);
   draw.setReadOnly(true);
   draw.on('selection.changed', ({ selection }) => {
-    if (selection.ids.count() <= 10_000) showInfoPanel(draw.selection.features());
+    if (selection.ids.count() <= 10_000) showInfoPanel(draw.selection.listFeatures());
   });
   draw.hidden.add(layerId);
   console.log(draw.hidden.list().count());
@@ -147,25 +147,6 @@ export async function examples(): Promise<void> {
   };
   draw.extensions.modes.add('drawRectangle', drawRectangle);
   draw.setMode('drawRectangle');
-
-  // 7. 組み込みの mode を置き換える。plugin を外すと組み込みの drawPoint に戻る
-  const namedPoints: Plugin = {
-    name: 'namedPoints',
-    onAdd(ctx) {
-      ctx.extensions.modes.override('drawPoint', (modeCtx) => ({
-        writes: true,
-        onClick(event) {
-          modeCtx.commitFeature({
-            type: 'Point',
-            geometry: { type: 'Point', coordinates: event.snapped.lngLat },
-          });
-          return true;
-        },
-      }));
-    },
-  };
-  const removeNamedPoints = draw.extensions.plugins.add(namedPoints);
-  removeNamedPoints();
 
   // 7. 型を足す。回転の角を持つ看板の型は、回る欄と大きさの欄を宣言する
   const zoneRenderer: FeatureRenderer = {

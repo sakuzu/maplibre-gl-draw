@@ -33,7 +33,7 @@ describe('a nested transaction that gives hasMoreParts: true', () => {
   it('makes the change a part that more follow when the outer call gave no options', () => {
     const store = createStore();
     const changes = record(store);
-    const ignored = store.newOperationId();
+    const ignored = store.createOperationId();
     store.transact(() => {
       store.createLayer(layer('a'));
       store.transact(() => store.createLayer(layer('b')), 'local', {
@@ -53,7 +53,7 @@ describe('a nested transaction that gives hasMoreParts: true', () => {
   it('makes it so over the hasMoreParts: false of the outer call, and a later part ends it', () => {
     const store = createStore();
     const changes = record(store);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     store.transact(
       () => {
         store.createLayer(layer('a'));
@@ -72,7 +72,7 @@ describe('a nested transaction that gives hasMoreParts: true', () => {
   it('leaves the change as it is for a nested call that gives hasMoreParts: false', () => {
     const store = createStore();
     const changes = record(store);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     store.transact(
       () => {
         store.createLayer(layer('a'));

@@ -166,8 +166,8 @@ function register(target: Draw, extras: readonly Extras[]): void {
   if (extras.includes('handles')) {
     target.extensions.handleProviders.add({
       name: 'grips',
-      handles: () => [],
-      globalHandles: () => [],
+      listHandles: () => [],
+      listGlobalHandles: () => [],
       onDrag: () => null,
     });
   }

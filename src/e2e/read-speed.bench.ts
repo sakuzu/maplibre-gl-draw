@@ -129,7 +129,7 @@ describe('the reads of many rows', () => {
       'highlights ids',
       () => {
         draw.highlights.set({ id: 'ids', target: given, color: '#ff0000' });
-        draw.highlights.getBox('ids');
+        draw.highlights.getBBox('ids');
       },
       () => {
         draw.highlights.remove('ids');
@@ -151,7 +151,7 @@ describe('the reads of many rows', () => {
       'highlights layer',
       () => {
         draw.highlights.set({ id: 'layer', target: { layerIds: [layerId] }, color: '#00ff00' });
-        draw.highlights.getBox('layer');
+        draw.highlights.getBBox('layer');
       },
       () => {
         draw.highlights.remove('layer');

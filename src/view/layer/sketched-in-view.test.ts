@@ -110,7 +110,7 @@ describe('the features drawn one at a time', () => {
             engine.sketches.put({
               id: `maplibre-gl-draw:${id}`,
               edit,
-              drag: { operationId: store.newOperationId(), rows: null },
+              drag: { operationId: store.createOperationId(), rows: null },
             });
           } else draw.sketches.add({ id, edit });
         }

@@ -327,7 +327,7 @@ describe('a replacement of the whole document written in parts to the Store', ()
       hold(draw, ['a', 'b', 'c']);
       const told = vi.fn();
       draw.on('selection.changed', told);
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       part(store, operationId, true, () => store.clear());
       expect(held(draw)).toEqual(['a', 'b', 'c']);
       part(store, operationId, true, () => writeItems(store, items, ['a']));
@@ -354,7 +354,7 @@ describe('a replacement of the whole document written in parts to the Store', ()
     it('lets go of what an operation in parts written to the Store directly deletes at its end', () => {
       const { store, draw } = instanceOf(items);
       hold(draw, ['a', 'b', 'c']);
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       part(store, operationId, true, () => deleteItem(store, items, 'b'));
       expect(held(draw)).toEqual(['a', 'b', 'c']);
       part(store, operationId, true, () => deleteItem(store, items, 'c'));
@@ -366,7 +366,7 @@ describe('a replacement of the whole document written in parts to the Store', ()
     it('ends an operation left open at a replacement of another operation in one transaction', () => {
       const { store, draw } = instanceOf(items);
       hold(draw, ['a', 'b', 'c']);
-      const left = store.newOperationId();
+      const left = store.createOperationId();
       part(store, left, true, () => store.clear());
       expect(held(draw)).toEqual(['a', 'b', 'c']);
       store.transact(() => {
@@ -379,9 +379,9 @@ describe('a replacement of the whole document written in parts to the Store', ()
     it('ends an operation left open at a replacement in parts, which lets go at its end', () => {
       const { store, draw } = instanceOf(items);
       hold(draw, ['a', 'b', 'c']);
-      const left = store.newOperationId();
+      const left = store.createOperationId();
       part(store, left, true, () => store.clear());
-      const next = store.newOperationId();
+      const next = store.createOperationId();
       part(store, next, true, () => store.clear());
       expect(held(draw)).toEqual(['a', 'b', 'c']);
       part(store, next, false, () => writeItems(store, items, ['a', 'b']));
@@ -394,10 +394,10 @@ describe('a replacement of the whole document written in parts to the Store', ()
         const { store, draw } = instanceOf(items);
         if (listening) draw.on('feature.deleted', () => {});
         hold(draw, ['a', 'b', 'c']);
-        const left = store.newOperationId();
+        const left = store.createOperationId();
         part(store, left, true, () => store.clear());
         part(store, left, true, () => writeItems(store, items, ['a', 'b']));
-        const next = store.newOperationId();
+        const next = store.createOperationId();
         part(store, next, true, () => store.clear());
         expect(held(draw)).toEqual(['a', 'b', 'c']);
         part(store, next, true, () => writeItems(store, items, ['b']));
@@ -412,7 +412,7 @@ describe('a replacement of the whole document written in parts to the Store', ()
     draw.selection.set('feature', ['ln']);
     draw.vertexSelection.set('ln', [{ ring: 0, index: 1 }]);
     expect(draw.vertexSelection.get()).not.toBeNull();
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => {
       store.clear();
       writeAgain(store, [line('ln')]);
@@ -429,7 +429,7 @@ describe('a replacement of the whole document written in parts to the Store', ()
       hold(draw, ['a', 'b', 'c']);
       const changes = vi.fn();
       draw.on('selection.changed', changes);
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       const ownPart = (more: boolean, fn: () => void) =>
         document.transact(fn, 'local', { operationId, hasMoreParts: more });
       ownPart(true, () => document.clear());
@@ -446,7 +446,7 @@ describe('a replacement of the whole document written in parts to the Store', ()
   it('keeps the selection when the instance writes in the first and the last part of a transaction opened on the Store directly', () => {
     const { store, draw } = instance(['a', 'b', 'c'].map((id) => point(id)));
     draw.selection.set('feature', ['a', 'b', 'c']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => {
       store.clear();
       store.createLayer(layer('L'));
@@ -462,7 +462,7 @@ describe('a replacement of the whole document written in parts to the Store', ()
   it('gives the IDs not written yet to the application, which cannot select them again', () => {
     const { store, draw } = instance(['a', 'b', 'c'].map((id) => point(id)));
     draw.selection.set('feature', ['a', 'b', 'c']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => store.clear());
     const { ids } = draw.selection.get();
     expect(ids.toArray()).toEqual(['a', 'b', 'c']);
@@ -476,7 +476,7 @@ describe('what a part writes again that cannot be seen', () => {
   it('leaves the selection in that part, and is not deleted with it', async () => {
     const { store, draw } = instance(['a', 'b', 'c'].map((id) => point(id)));
     draw.selection.set('feature', ['a', 'b', 'c']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => store.clear());
     part(store, operationId, true, () =>
       writeAgain(store, [point('a', { visible: false }), point('b')]),
@@ -493,7 +493,7 @@ describe('what a part writes again that cannot be seen', () => {
   it('leaves the selection when its layer is hidden between the parts', () => {
     const { store, draw } = instance(['a', 'b', 'c'].map((id) => point(id)));
     draw.selection.set('feature', ['a', 'b', 'c']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => store.clear());
     part(store, operationId, true, () => {
       store.createLayer(layer('M'));
@@ -508,7 +508,7 @@ describe('what a part writes again that cannot be seen', () => {
   it('leaves the selection of groups when a part moves a group selected into a hidden layer', () => {
     const { store, draw } = instanceOf('group', ['a', 'b']);
     draw.selection.set('group', ['a', 'b']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => store.clear());
     part(store, operationId, true, () => {
       writeItems(store, 'group', ['a', 'b']);
@@ -524,7 +524,7 @@ describe('a feature selected deleted and created again', () => {
   it('in a later part of a replacement: has, add, the rows drawn and the rows Delete deletes agree', async () => {
     const { store, draw, document } = instance(['a', 'b', 'c'].map((id) => point(id)));
     draw.selection.set('feature', ['a', 'b', 'c']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => store.clear());
     part(store, operationId, true, () => writeAgain(store, [point('a'), point('b')]));
     // Deleted in a part, then created again after another row
@@ -553,7 +553,7 @@ describe('a feature selected deleted and created again', () => {
   it('stays selected when an operation in parts without reset deletes it and creates it again', () => {
     const { store, draw, document } = instance(['a', 'b'].map((id) => point(id)));
     draw.selection.set('feature', ['a', 'b']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => rowWrites(store).deleteFeature('a'));
     expect(drawnOf(draw, document)).toEqual(['b']);
     part(store, operationId, true, () => writeAgain(store, [point('z')]));
@@ -568,9 +568,9 @@ describe('a feature selected deleted and created again', () => {
     const before = ['a', 'b', 'c'].map((id) => document.getTables().getRowRef(id));
     // An operation left open takes them out; a replacement after it ends it, and the references
     // of the rows taken out are given again
-    const left = store.newOperationId();
+    const left = store.createOperationId();
     part(store, left, true, () => store.clear());
-    const next = store.newOperationId();
+    const next = store.createOperationId();
     part(store, next, true, () => store.clear());
     part(store, next, true, () => writeAgain(store, [point('z'), point('a')]));
     const tables = document.getTables();
@@ -598,9 +598,9 @@ describe('a feature selected deleted and created again', () => {
     const given = draw.selection.get().ids;
     draw.selection.clear();
     const before = ['a', 'b', 'c'].map((id) => document.getTables().getRowRef(id));
-    const left = store.newOperationId();
+    const left = store.createOperationId();
     part(store, left, true, () => store.clear());
-    const next = store.newOperationId();
+    const next = store.createOperationId();
     part(store, next, true, () => store.clear());
     part(store, next, false, () => writeAgain(store, [point('z'), point('a')]));
     const tables = document.getTables();
@@ -622,9 +622,9 @@ describe('a feature selected deleted and created again', () => {
       const ends = [KINDS[0], KINDS[3]].map(({ hold, held }) => {
         const { store, draw, document } = instance(['a', 'b', 'c'].map((id) => point(id)));
         hold(draw, ['a', 'b', 'c']);
-        const left = store.newOperationId();
+        const left = store.createOperationId();
         part(store, left, true, () => store.clear());
-        const next = store.newOperationId();
+        const next = store.createOperationId();
         part(store, next, true, () => store.clear());
         part(store, next, true, () =>
           writeAgain(
@@ -670,7 +670,7 @@ describe('another write between the parts of a replacement', () => {
     {
       name: 'a deletion written to the Store directly in an operation in parts of its own',
       between: (_draw: Draw, store: Store, kind: ItemKind) => {
-        const other = store.newOperationId();
+        const other = store.createOperationId();
         part(store, other, true, () => deleteItem(store, kind, 'c'));
         part(store, other, false);
       },
@@ -685,7 +685,7 @@ describe('another write between the parts of a replacement', () => {
         hold(draw, ['a', 'b', 'c']);
         const changes = vi.fn();
         draw.on('selection.changed', changes);
-        const operationId = store.newOperationId();
+        const operationId = store.createOperationId();
         part(store, operationId, true, () => {
           store.clear();
           writeItems(store, items, ['c']);
@@ -722,7 +722,7 @@ describe('another write between the parts of a replacement', () => {
         hold(draw, ['a', 'b', 'c']);
         const changes = vi.fn();
         draw.on('selection.changed', changes);
-        const operationId = store.newOperationId();
+        const operationId = store.createOperationId();
         part(store, operationId, true, () => {
           store.clear();
           writeItems(store, items, ['c']);
@@ -753,7 +753,7 @@ describe('another write between the parts of a replacement', () => {
     draw.selection.set('feature', ['a', 'b', 'c']);
     const changes = vi.fn();
     draw.on('selection.changed', changes);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => {
       store.clear();
       writeAgain(store, [point('c'), point('d')]);
@@ -768,7 +768,7 @@ describe('another write between the parts of a replacement', () => {
   it('leaves the selection with an item hidden, the rows a part took out and the others kept in their order', () => {
     const { store, draw } = instance(['a', 'b', 'c', 'd'].map((id) => point(id)));
     draw.selection.set('feature', ['a', 'b', 'c', 'd']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => {
       store.clear();
       writeAgain(store, [point('c'), point('d')]);
@@ -785,7 +785,7 @@ describe('a selection made with the pointer between the parts of a replacement',
   function betweenParts() {
     const made = instance([point('a'), point('b'), pointAt('c', [1.5, 1.5])]);
     made.draw.selection.set('feature', ['a', 'b']);
-    const operationId = made.store.newOperationId();
+    const operationId = made.store.createOperationId();
     part(made.store, operationId, true, () => {
       made.store.clear();
       writeAgain(made.store, [pointAt('c', [1.5, 1.5])]);
@@ -901,7 +901,7 @@ describe('a box selection when a part of a replacement comes', () => {
     shiftDrag(engine, 'dragstart', [2, 2], [2, 2]);
     shiftDrag(engine, 'dragmove', [2, 2], [1, 1]);
     expect(draw.selection.get().ids.toArray()).toEqual(['c']);
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => store.clear());
     expect(document.getBoxSelection()).toBeNull();
     expect(draw.selection.get().ids.toArray()).toEqual(['a', 'b']);
@@ -918,7 +918,7 @@ describe('a box selection when a part of a replacement comes', () => {
     shiftDrag(engine, 'dragstart', [2, 2], [2, 2]);
     shiftDrag(engine, 'dragmove', [2, 2], [1, 1]);
     expect(draw.selection.get().type).toBe('feature');
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => store.clear());
     expect(draw.selection.get()).toMatchObject({ type: 'group' });
     expect(draw.selection.get().ids.toArray()).toEqual(['g']);
@@ -943,7 +943,7 @@ describe('an operation that does not end', () => {
       const { store, draw, document } = instanceOf(items);
       hold(draw, ['a', 'b', 'c']);
       // A part of an operation of the instance deletes `a`: it is held until the end
-      const own = store.newOperationId();
+      const own = store.createOperationId();
       document.transact(() => deleteItemIn(document, items, 'a'), 'local', {
         operationId: own,
         hasMoreParts: true,
@@ -952,7 +952,7 @@ describe('an operation that does not end', () => {
       // Another operation replaces the whole document in parts: the operation of the instance
       // ends, and `a`, which it deleted, is let go of; `b` and `c` are kept to the end of the
       // replacement, which writes back `b`
-      const next = store.newOperationId();
+      const next = store.createOperationId();
       part(store, next, true, () => store.clear());
       expect(held(draw)).toEqual(['b', 'c']);
       part(store, next, false, () => writeItems(store, items, ['b']));
@@ -1013,7 +1013,7 @@ describe('an operation that does not end', () => {
     document.subscribe((change) => {
       if (change.selection) told.push(change);
     });
-    const left = store.newOperationId();
+    const left = store.createOperationId();
     part(store, left, true, () => store.clear());
     part(store, left, true, () => writeAgain(store, [point('a')]));
     document.releaseOpenOperations();
@@ -1051,7 +1051,7 @@ describe('a feature deleted in an operation in parts and written back with its r
       // A listener that keeps the rows deleted, so that they can be written back
       store.subscribe(() => {}, { keepDeletedRows: true });
       hold(draw, ['a', 'b']);
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       part(store, operationId, true, () => rowWrites(store).deleteFeature('a'));
       expect(held(draw)).toEqual(['a', 'b']);
       back(store, operationId);
@@ -1067,7 +1067,7 @@ describe('a feature deleted in an operation in parts and written back with its r
       const { store, draw, document } = instance();
       store.subscribe(() => {}, { keepDeletedRows: true });
       draw.selection.set('feature', ['a', 'b']);
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       part(store, operationId, true, () => rowWrites(store).deleteFeature('a'));
       back(store, operationId);
       const agrees = () => {
@@ -1120,7 +1120,7 @@ describe('the rows of the selection read while a replacement in parts goes on', 
       const rows = document.rowsOfFeatureSet(draw.selection.get().ids);
       return { rows: rows.length, lookups: lookups() - before };
     };
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     part(store, operationId, true, () => {
       store.clear();
       store.createLayer(layer('L'));
@@ -1155,7 +1155,7 @@ describe('the work of a replacement in parts of a document whose features are al
       });
       draw.selection.set('feature', { layerIds: ['L'] });
       const work = workDuring(countsOf(store), () => {
-        const operationId = store.newOperationId();
+        const operationId = store.createOperationId();
         part(store, operationId, true, () => {
           store.clear();
           store.createLayer(layer('L'));

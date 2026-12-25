@@ -290,7 +290,7 @@ describe('a line of a set on the terrain, its group drawn on the frames of the d
     settle(instance);
     off = true;
     settle(instance);
-    const operationId = instance.store.newOperationId();
+    const operationId = instance.store.createOperationId();
     engine.sketches.put({
       id: SKETCH,
       edit: { kind: 'transform', target: ids, operation: MOVE },

@@ -77,7 +77,7 @@ function newStore() {
  */
 function writeInParts(store: Store, changes: StoreChange[], total: number, size: number) {
   const counts = countsOf(store);
-  const operationId = store.newOperationId();
+  const operationId = store.createOperationId();
   const parts: Array<{ rowsWritten: number; toldBeforeReturn: number }> = [];
   for (let from = 0; from < total; from += size) {
     const hasMoreParts = from + size < total;
@@ -217,14 +217,14 @@ describe('the promises inside the library', () => {
   it('take an operation left open as ended at the next clear, and close one by its last part', () => {
     const { document, store } = newStore();
     const open = document.changes.openOperations;
-    const left = store.newOperationId();
+    const left = store.createOperationId();
     store.transact(() => store.createRows(pointRows(2)), 'remote', {
       operationId: left,
       hasMoreParts: true,
     });
     expect([...open]).toEqual([left]);
     // A replacement in parts: the clear in its first part does not end it
-    const replacement = store.newOperationId();
+    const replacement = store.createOperationId();
     store.transact(() => store.clear(), 'load', { operationId: replacement, hasMoreParts: true });
     expect([...open]).toEqual([replacement]);
     store.transact(() => {}, 'load', { operationId: replacement });

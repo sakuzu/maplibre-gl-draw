@@ -76,12 +76,12 @@ export type TopHit =
 /**
  * What a frontmost hit leaves out (`ExtensionContext.hitTest`)
  *
- * - `excludeIds`: the features not hit, nor their companions; what lies under them is hit
+ * - `exceptIds`: the features not hit, nor their companions; what lies under them is hit
  * - `datasets`: false hits no dataset, and the features of the Store under it instead; the
  *   datasets are hit when it is left out
  */
 export interface TopmostHitOptions {
-  readonly excludeIds?: ReadonlySet<string>;
+  readonly exceptIds?: ReadonlySet<string>;
   readonly datasets?: boolean;
 }
 
@@ -269,7 +269,7 @@ export function createTopmostHitTester(deps: TopmostHitTestDeps): HitTestTopmost
   };
 
   return (point, options) => {
-    const excluded = options?.excludeIds?.size ? options.excludeIds : null;
+    const excluded = options?.exceptIds?.size ? options.exceptIds : null;
     const companion = companionContext(point);
     // The features of the document that have companions (the providers are asked of a feature
     // when it changes, not here), only when a companion can be hit, as they are drawn, those

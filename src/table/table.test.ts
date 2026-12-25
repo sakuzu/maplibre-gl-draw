@@ -13,7 +13,7 @@ const lines = (): Table & { geometry: TableGeometry } => ({
   length: 2,
   geometry: {
     type: 'LineString',
-    coords: Float64Array.of(0, 0, 1, 1, 2, 2, 3, 3, 4, 4),
+    coordinates: Float64Array.of(0, 0, 1, 1, 2, 2, 3, 3, 4, 4),
     offsets: [Int32Array.of(0, 2, 5)],
   },
 });
@@ -47,7 +47,7 @@ describe('the checks of the shape', () => {
       () =>
         new TableReader({
           ...input,
-          geometry: { ...input.geometry, coords: [0, 0] as unknown as Float64Array },
+          geometry: { ...input.geometry, coordinates: [0, 0] as unknown as Float64Array },
         }),
     ).toThrow(/Float64Array/);
     expect(
@@ -70,7 +70,7 @@ describe('the dimensions', () => {
   const points = (dimensions?: unknown): Table =>
     ({
       length: 2,
-      geometry: { type: 'Point', coords: Float64Array.of(1, 2, 3, 4, 5, 6), dimensions },
+      geometry: { type: 'Point', coordinates: Float64Array.of(1, 2, 3, 4, 5, 6), dimensions },
     }) as Table;
 
   it("are 'xy' when they are left out, and 'xyz' skips the third value", () => {
@@ -94,7 +94,7 @@ describe('the rows', () => {
       geometry: {
         type: 'MultiPolygon',
         dimensions: 'xyz',
-        coords: Float64Array.of(
+        coordinates: Float64Array.of(
           0,
           0,
           9,
@@ -147,7 +147,7 @@ describe('the rows', () => {
   it('a row without a geometry has NaN bounds (an empty run, a NaN point, a validity bit)', () => {
     const table = new TableReader({
       length: 3,
-      geometry: { type: 'Point', coords: Float64Array.of(0, 0, Number.NaN, Number.NaN, 2, 2) },
+      geometry: { type: 'Point', coordinates: Float64Array.of(0, 0, Number.NaN, Number.NaN, 2, 2) },
       validity: Uint8Array.of(0b011),
     });
     const bounds = table.computeBounds();
@@ -183,16 +183,16 @@ const mixed = (): Table & { geometry: TableMixedGeometry } => ({
     types: Int8Array.of(2, 0, -1, 1, 0),
     offsets: Int32Array.of(0, 1, 0, 0, 0),
     children: [
-      { type: 'Point', coords: Float64Array.of(7, 7, 8, 8) },
+      { type: 'Point', coordinates: Float64Array.of(7, 7, 8, 8) },
       {
         type: 'LineString',
         dimensions: 'xyz',
-        coords: Float64Array.of(0, 0, 9, 1, 2, 9),
+        coordinates: Float64Array.of(0, 0, 9, 1, 2, 9),
         offsets: [Int32Array.of(0, 2)],
       },
       {
         type: 'Polygon',
-        coords: Float64Array.of(3, 3, 4, 3, 4, 5, 3, 3),
+        coordinates: Float64Array.of(3, 3, 4, 3, 4, 5, 3, 3),
         offsets: [Int32Array.of(0, 1), Int32Array.of(0, 4)],
       },
     ],

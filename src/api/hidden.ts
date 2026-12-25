@@ -12,13 +12,11 @@ import type { IdSet } from './model.js';
  * client draws; the document and its `visible` flags stay as they are.
  */
 export interface HiddenCollection {
-  /** Whether this client hides the item with this ID. */
-  get(id: string): boolean;
   /** The IDs this client hides, as they are now. */
   list(): IdSet;
   /** Counts the IDs this client hides. */
   count(): number;
-  /** Whether this client hides the item with this ID; the same as {@link HiddenCollection.get}. */
+  /** Whether this client hides the item with this ID. */
   has(id: string): boolean;
   /**
    * Hides a feature, a group or a layer in this client only; the document does not change.

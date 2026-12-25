@@ -271,7 +271,7 @@ function twoSketches() {
   const scene = points(3_000);
   const { instance, ids, at } = scene;
   const { sketches } = instance.engine;
-  const operationId = instance.store.newOperationId();
+  const operationId = instance.store.createOperationId();
   const small = ids.slice(0, 10);
   sketches.put({
     id: 'small',
@@ -315,7 +315,7 @@ function threeSketches() {
     [1, FIRST],
     [2, SECOND],
   ] as const) {
-    const operationId = instance.store.newOperationId();
+    const operationId = instance.store.createOperationId();
     operations.push(operationId);
     sketches.put({
       id: DRAG(n),
@@ -327,7 +327,7 @@ function threeSketches() {
     settle(instance);
   }
   const target = ids.slice(0, 500);
-  const drag = { operationId: instance.store.newOperationId(), rows: null };
+  const drag = { operationId: instance.store.createOperationId(), rows: null };
   const put = (y: number) =>
     sketches.put({
       id: DRAG(3),

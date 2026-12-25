@@ -129,7 +129,7 @@ describe('the ground of the symbols', () => {
     const pairs = await page.evaluate((list) => {
       const w = window as unknown as TerrainWindow;
       return list.map(([lng, lat]) => [
-        w.probe.terrain.elevation([lng, lat]),
+        w.probe.terrain.getElevationMeters([lng, lat]),
         w.map.queryTerrainElevation([lng, lat]),
       ]);
     }, points);

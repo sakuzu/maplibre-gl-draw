@@ -30,7 +30,7 @@ function instanceOf() {
   let names: NameGenerator | undefined;
   instance.draw.extensions.plugins.add({
     name: 'names',
-    onAdd(ctx) {
+    onAdd(ctx: { names: NameGenerator }) {
       names = ctx.names;
     },
   } as never);

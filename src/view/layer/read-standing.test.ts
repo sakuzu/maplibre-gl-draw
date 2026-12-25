@@ -131,11 +131,11 @@ describe('the boxes read while a sketch stands still', () => {
     highlights.set({ id: 'set', target: ids, color: '#ff0000' });
     moveEast(instance, ids, 0.5);
     settle(instance);
-    expectNear(highlights.getBox('set'), [0.5, 0, 1.7, 1.2]);
+    expectNear(highlights.getBBox('set'), [0.5, 0, 1.7, 1.2]);
     for (const color of ['#00ff00', '#0000ff']) {
       highlights.set({ id: 'set', target: ids, color });
       settle(instance);
-      expectNear(highlights.getBox('set'), [0.5, 0, 1.7, 1.2]);
+      expectNear(highlights.getBBox('set'), [0.5, 0, 1.7, 1.2]);
     }
   });
 
@@ -232,7 +232,7 @@ describe('a set framed in a color put again with as many other features while a 
       /** The box and the rows are those of the features put, moved */
       const holds = ([first, last]: readonly [number, number], degrees: number) => {
         settle(instance);
-        expectNear(instance.draw.highlights.getBox('set'), [
+        expectNear(instance.draw.highlights.getBBox('set'), [
           first + degrees,
           first,
           last + 0.2 + degrees,

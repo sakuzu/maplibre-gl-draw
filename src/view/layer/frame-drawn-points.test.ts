@@ -44,7 +44,7 @@ describe('the frame of a point whose type gives its outline, moved with an area'
       type: 'pin',
       geometry: 'Point',
       renderer: { onAdd: vi.fn(), draw: vi.fn(), onRemove: vi.fn() },
-      outline: (feature, ctx) => {
+      getOutline: (feature, ctx) => {
         const at = (feature.geometry as GeoJSON.Point).coordinates;
         if (recording) given.push([at[0], at[1]]);
         const [x, y] = ctx.project([at[0], at[1]]);

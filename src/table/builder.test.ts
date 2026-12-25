@@ -52,10 +52,10 @@ describe('createTableBuilder: the geometry', () => {
     expect(table.length).toBe(2);
     const geometry = table.geometry as TableGeometry;
     expect(geometry.type).toBe('LineString');
-    expect(Array.from(geometry.coords)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
+    expect(Array.from(geometry.coordinates)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
     expect(geometry.offsets?.map((o) => Array.from(o))).toEqual([[0, 2, 5]]);
     // The arrays hold exactly the rows (no spare capacity to transfer)
-    expect(geometry.coords.buffer.byteLength).toBe(10 * 8);
+    expect(geometry.coordinates.buffer.byteLength).toBe(10 * 8);
   });
 
   it('polygons and multipolygons keep their rings and parts', () => {
@@ -131,7 +131,7 @@ describe('createTableBuilder: the geometry', () => {
     builder.add(point(3, 4));
     const geometry = builder.finish().geometry as TableGeometry;
     expect(geometry.type).toBe('Point');
-    expect(Array.from(geometry.coords)).toEqual([1, 2, Number.NaN, Number.NaN, 3, 4]);
+    expect(Array.from(geometry.coordinates)).toEqual([1, 2, Number.NaN, Number.NaN, 3, 4]);
   });
 
   it('a row without a geometry has a negative type in a mixed column', () => {
@@ -171,7 +171,7 @@ describe('createTableBuilder: the geometry', () => {
   it('keeps only the first two values of a position', () => {
     const builder = createTableBuilder();
     builder.add({ type: 'Point', coordinates: [1, 2, 30] });
-    expect(Array.from((builder.finish().geometry as TableGeometry).coords)).toEqual([1, 2]);
+    expect(Array.from((builder.finish().geometry as TableGeometry).coordinates)).toEqual([1, 2]);
   });
 
   it('grows past its capacity', () => {
@@ -302,7 +302,7 @@ describe('tableFromFeatures', () => {
     expect(new Set(buffers).size).toBe(buffers.length);
     const mixed = table.geometry as TableMixedGeometry;
     expect(buffers).toContain(mixed.types.buffer);
-    expect(buffers).toContain(mixed.children[1].coords.buffer);
+    expect(buffers).toContain(mixed.children[1].coordinates.buffer);
     expect(buffers).toContain((table.columns!.size as Float64Array).buffer);
     expect(buffers).toContain(prepared.rowBounds.buffer);
   });

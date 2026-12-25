@@ -282,7 +282,7 @@ function sketched(
   const fewer = state === 'a patch gives fewer vertices';
   const operations = new Map<Kind, number>();
   const inputOf_ = (kind: Kind, early: boolean): SketchInput => {
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     if (!early) operations.set(kind, operationId);
     const by = adderOf(adder, kind, kinds);
     // The select mode gives the set of the rows of its features
@@ -395,7 +395,7 @@ describe('the looks of sketches of several kinds on one feature', () => {
                   : edit,
               style: LOOKS[kind],
               ...(by === 'drag' && {
-                drag: { operationId: store.newOperationId(), rows: null },
+                drag: { operationId: store.createOperationId(), rows: null },
               }),
             });
           }
@@ -425,7 +425,7 @@ describe('the looks of sketches of several kinds on one feature', () => {
                 : again,
             style: { ...LOOKS[first] },
             ...(firstBy === 'drag' && {
-              drag: { operationId: store.newOperationId(), rows: null },
+              drag: { operationId: store.createOperationId(), rows: null },
             }),
           });
           const after = reader.styleNumberOf(place.group, place.row);

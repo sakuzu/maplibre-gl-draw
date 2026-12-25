@@ -73,7 +73,7 @@ describe('the end of the drag of a handle taken out from a listener', () => {
       const order: string[] = [];
       const provider: HandleProvider = {
         name: 'grips',
-        handles: (feature) =>
+        listHandles: (feature) =>
           feature.id === 'ln' ? [{ id: 'h', position: [1, 0.5], kind: 'grip' }] : [],
         onDragStart: () => true,
         onDrag: (_feature, _handle, event) => ({

@@ -1031,7 +1031,7 @@ async function openDragPage(map: DragMapName): Promise<Page> {
           },
           onRemove() {},
         },
-        handles(feature) {
+        listHandles(feature) {
           const [lng, lat] = (feature.geometry as { coordinates: number[] }).coordinates;
           const reach = (feature.properties as Record<string, number>)[grip.fields.reach];
           return [{ id: 'grip', position: [lng + reach, lat], kind: 'grip' }];

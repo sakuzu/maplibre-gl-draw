@@ -3,7 +3,7 @@
 
 /**
  * The selection as a set of IDs read without an array of them: the features of layers selected
- * with `{ layerIds }`, the limit of `selection.features`, the sets of `selection.changed`, the
+ * with `{ layerIds }`, the limit of `selection.listFeatures`, the sets of `selection.changed`, the
  * box selection and the hook that narrows it, and the sets handed out, which stay as they were
  */
 
@@ -135,14 +135,14 @@ describe('selection.features', () => {
     const layerId = draw.layers.getActive()?.id as string;
     points(draw, 'p', 10_001, layerId);
     draw.selection.set('feature', { layerIds: [layerId] });
-    expect(codeOf(() => draw.selection.features())).toBe('tooManyItems');
+    expect(codeOf(() => draw.selection.listFeatures())).toBe('tooManyItems');
     // The same for the layer selected as a layer
     draw.selection.set('layer', [layerId]);
-    expect(codeOf(() => draw.selection.features())).toBe('tooManyItems');
+    expect(codeOf(() => draw.selection.listFeatures())).toBe('tooManyItems');
     // 10,000 are listed
     draw.features.delete('p0');
     draw.selection.set('feature', { layerIds: [layerId] });
-    expect(draw.selection.features()).toHaveLength(10_000);
+    expect(draw.selection.listFeatures()).toHaveLength(10_000);
   });
 });
 

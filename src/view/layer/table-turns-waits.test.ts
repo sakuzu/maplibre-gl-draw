@@ -144,7 +144,7 @@ function stack(instance: Instance, ids: string[], first: number, second: number)
       target: ids,
       operation: { kind: 'translate', from: [0, 0], to: [first, 0] },
     },
-    drag: { operationId: instance.store.newOperationId(), rows: null },
+    drag: { operationId: instance.store.createOperationId(), rows: null },
   });
   settle(instance);
   sketches.markBeingWritten(id);

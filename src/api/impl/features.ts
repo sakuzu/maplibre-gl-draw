@@ -402,7 +402,7 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     getBBox: (filter) => store.boxOfFeatures(matchOf(filter)),
     has: (id) => store.hasFeature(id),
     // A group's ID names no feature here
-    positionOf(id, filter) {
+    getPosition(id, filter) {
       const kept = requireItemFilter(filter);
       return store.getGroup(id) !== undefined ? null : containerPositionOf(store, id, kept);
     },

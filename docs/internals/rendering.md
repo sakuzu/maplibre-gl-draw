@@ -1082,7 +1082,7 @@ draw every off-screen feature of the chunk. The rows of the chunk are walked
 in any case, so each is compared with the ranges of the frame by its box
 (`rowInRanges`), before its id is read or its feature is made. The box is
 the one the spatial index has of the row: the box of its positions, or for
-a type that gives its box (an image, a circle, a custom type with `bbox`)
+a type that gives its box (an image, a circle, a custom type with `getBBox`)
 the box given, which is read once and kept until the row is written
 (`DrawnRows.indexedBox`).
 
@@ -1344,7 +1344,7 @@ compacting pass is small, and is built when it is first needed.
 #### What the CPU reads
 
 The hits of the handles, the box a drag and the arrow keys start from, and
-`HighlightsCollection.getBox` read the values that came back last
+`HighlightsCollection.getBBox` read the values that came back last
 (`layer/read-aggregates.ts`). Nothing waits for the GPU: one reading is under
 way at a time, a frame is asked for while it is, and the values are taken in
 the first frame that finds the fence passed. So a box read can be some
@@ -1463,7 +1463,7 @@ layers are packed through too.
   arrays on the main thread
 - A table builds a feature for a row only when one is asked for: a hit,
   the selection, `getFeatures`, `collectVisible`, `getRow`, the
-  `pictureOf` of `pointPictures` (for the point rows), a row drawn in
+  `getPicture` of `pointPictures` (for the point rows), a row drawn in
   immediate mode (a point shape without instancing; on the terrain or the
   globe, a dashed line or outline too), the lines and polygons handed
   to the terrain drape, and every row of a chunk drawn by kind.
@@ -1957,7 +1957,7 @@ of the rows like a circle. The side that makes the pictures (an extension)
 holds them in one texture, the atlas. The core knows a picture by its name
 only.
 
-- `pictureOf` gives the name of the picture of a row. It is asked once for a
+- `getPicture` gives the name of the picture of a row. It is asked once for a
   row, when the row is packed, and again after a change of the look or of
   the pictures. `DatasetRows` numbers the names, and an instance of a point
   holds the number (`rows-format.ts`)
@@ -1976,7 +1976,7 @@ only.
   the points with a picture again from their chunks (`redrawRow`), so the
   picture lies on the highlight. A point that thinning leaves out has its
   shape there instead
-- What `pictureOf` or `resolve` throws is told once on the console, and the
+- What `getPicture` or `resolve` throws is told once on the console, and the
   points are drawn in their shape
 
 ## Globe and Mercator

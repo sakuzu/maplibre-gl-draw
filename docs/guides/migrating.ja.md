@@ -738,6 +738,60 @@ for (const id of result?.featureIds.iterate() ?? []) console.log(id);
 - 読み込む前にファイルの高さを探し、利用者に聞いていたアプリでは、その
   処理は要らなくなりました
 
+### 名前
+
+値を読むメソッドと、拡張が渡す関数は、動詞で始まる名前になりました。同じ物の
+名前は 1 つにそろえました。2.x の名前は、別名も残していません。
+
+| 2.x | 3.0 |
+| --- | --- |
+| `draw.selection.features()` | `listFeatures()` |
+| `draw.hidden.get(id)` | `has(id)` |
+| `Dataset.getRowBounds(index)` | `getRowBBox(index)` |
+| `PreparedTable.bounds` | `bbox` |
+| `TableGeometry.coords` | `coordinates` |
+| `ModeContext.writableLayer()` | `getWritableLayer()` |
+| `ScreenContext.bounds(feature)` | `getBounds(feature)` |
+| `ScreenContext.outline(feature)` | `getOutline(feature)` |
+| `SnapContext.excludeIds` | `exceptIds` |
+| `TerrainAnchors.elevation(lngLat)` | `getElevationMeters(lngLat)` |
+| `TerrainAnchors.ghostOpacity(lngLat)` | `getOpacity(lngLat)` |
+| `TerrainAnchors.generation()` | `getRevision()` |
+| `FeatureTypeDefinition.bbox` | `getBBox` |
+| `FeatureTypeDefinition.bounds` | `getBounds` |
+| `FeatureTypeDefinition.outline` | `getOutline` |
+| `FeatureTypeDefinition.handles` | `listHandles` |
+| `FeatureTypeDefinition.snapCandidates` | `listSnapCandidates` |
+| `SnapProvider.candidates` | `listCandidates` |
+| `HandleProvider.handles` | `listHandles` |
+| `HandleProvider.globalHandles` | `listGlobalHandles` |
+| `Plugin.interaction.container` | `getContainer` |
+
+`FeatureTypeDefinition`、`SnapProvider`、`HandleProvider`、
+`Plugin.interaction` に 2.x の名前の関数を渡すと、新しい名前を知らせる
+`DrawError` (`invalidInput`) で断ります。黙って無視すると、拡張が誤りも
+出さずに働かなくなるためです。
+
+### 値と定義
+
+- ハンドルと目印の形の `'icon'` と、`iconId` は無くなりました。組み込みの
+  レンダラーは円を描いていたので、`'circle'` を渡してください。どちらを
+  渡しても `invalidInput` で断ります
+- `TableGeometry.dimensions` は、`2` と `3` でなく `'xy'` と `'xyz'` に
+  なりました。数は受け付けません。省いたときは、今までどおり `'xy'` と
+  して読みます
+- 組み込みの型を差し替える定義の `appliesTo` には、地物でなく
+  `FeatureCandidate` を渡します。持つのは `type`、`style`、
+  `getProperty(key)` だけです。`feature.properties.icon` は
+  `feature.getProperty('icon')` と書いてください。`id` と `geometry` は
+  ありません
+- 自動の名前 (`LineString 14`) の番号は、読み込みが文書を置き換えると、
+  その文書の中の最大の番号の次から始まります。2.x は、前の文書の番号から
+  続けていました。地物を削除しても、その番号を使い回さないのは今までと
+  同じです
+- `Store.getMaxNameNumber` と `Store.recordNameNumber` は無くなりました。
+  呼ばれることもありません
+
 ## mapbox-gl-draw や terra-draw から
 
 モード、地物の store、イベント、独自のモードといった考え方は、

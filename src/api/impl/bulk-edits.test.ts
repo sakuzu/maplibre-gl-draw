@@ -1444,18 +1444,18 @@ describe('the empty changes the layer tells', () => {
   it('tells the empty last part of an operation written to the Store directly, once a part was told', () => {
     const layerId = draw.layers.getActive()?.id as string;
     const changes = documentChanges();
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     store.transact(() => store.updateLayer(layerId, { name: 'A' }), 'remote', {
       operationId,
       hasMoreParts: true,
     });
     store.transact(() => {}, 'remote', { operationId });
     // An operation no part of which was told: its empty last part is not told
-    const unseen = store.newOperationId();
+    const unseen = store.createOperationId();
     store.transact(() => {}, 'remote', { operationId: unseen, hasMoreParts: true });
     store.transact(() => {}, 'remote', { operationId: unseen });
     // A stopped one is told
-    const stopped = store.newOperationId();
+    const stopped = store.createOperationId();
     store.transact(() => {}, 'remote', { operationId: stopped, stopped: true });
     expect(
       changes.map((change) => [change.operationId, change.hasMoreParts, change.stopped]),
@@ -1472,7 +1472,7 @@ describe('the empty changes the layer tells', () => {
     const other = createDraw(createMapStub().map, { store });
     const seen: DocumentChange[] = [];
     other.on('document.changed', (change) => seen.push(change));
-    const operationId = store.newOperationId();
+    const operationId = store.createOperationId();
     store.transact(() => store.updateLayer(layerId, { name: 'A' }), 'remote', {
       operationId,
       hasMoreParts: true,

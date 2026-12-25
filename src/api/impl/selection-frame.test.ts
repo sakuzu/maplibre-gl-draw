@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Tests for the selection frame the engine draws: the outline of `ScreenContext.outline`,
+ * Tests for the selection frame the engine draws: the outline of `ScreenContext.getOutline`,
  * which has no margin, with `selectionStyle.boundingBox.margin` added on every side
  */
 
@@ -147,7 +147,7 @@ describe('the selection frame', () => {
   it.each(FEATURES.map((f) => [f.type, f] as const))(
     'of a %s stands the margin outside every edge of its outline',
     (_type, target) => {
-      const outline = screen.outline(target);
+      const outline = screen.getOutline(target);
       expect(outline).toHaveLength(4);
       const frame = drawnFrame(target);
       const middle: ScreenPoint = [
@@ -175,7 +175,7 @@ describe('the selection frame', () => {
     const [x, y] = screen.project((point.geometry as GeoJSON.Point).coordinates);
     // Without a draw instance to give the extent of the marker, the frame of a point is a
     // 12 px square around it, with no margin
-    expect(screen.outline(point)).toEqual([
+    expect(screen.getOutline(point)).toEqual([
       [x - 6, y - 6],
       [x + 6, y - 6],
       [x + 6, y + 6],
@@ -209,7 +209,7 @@ describe('the selection frame of a built-in point of a draw instance', () => {
       renderer.setTransform(createCoordinateTransform(engineMap, null));
       renderer.draw([stored], ZOOM);
       const right = frames[0][1][0];
-      return { outline: engineScreen.outline(stored)[1][0] - x, frame: right - x };
+      return { outline: engineScreen.getOutline(stored)[1][0] - x, frame: right - x };
     } finally {
       engine.destroy();
     }

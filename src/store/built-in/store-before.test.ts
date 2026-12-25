@@ -225,7 +225,7 @@ describe.each(STORES)('%s', (_name, make) => {
       const p = refOf(store, 'p');
       const q = refOf(store, 'q');
       const asked: Array<{ source: string; operationId: number }> = [];
-      const mine = store.newOperationId();
+      const mine = store.createOperationId();
       const changes = record(store, {
         previousValues: (change) => {
           asked.push({ ...change });
@@ -242,7 +242,7 @@ describe.each(STORES)('%s', (_name, make) => {
       expect(asked[0].operationId).toBe(changes[0].operationId);
       expect(changes[0].previousValues?.get('a')).toBeDefined();
       // An operation of three parts: asked once per part, with its number
-      const other = store.newOperationId();
+      const other = store.createOperationId();
       for (const [i, hasMoreParts] of [true, true, false].entries()) {
         store.transact(
           () => store.writeRows(valuesOf([p], [['properties:name', [`part${i}`]]])),

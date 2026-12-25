@@ -744,15 +744,15 @@ interface TerrainAnchors {
      *
      * @returns The height in meters; 0 when the terrain is off
      */
-    elevation(lngLat: Position): number;
+    getElevationMeters(lngLat: Position): number;
     /**
      * The opacity for a mark at a position: lower when the terrain hides it from the camera.
      *
      * @returns A value from 0 to 1; 1 when the terrain is off
      */
-    ghostOpacity(lngLat: Position): number;
-    /** A number that changes whenever the heights `elevation` returns may have changed. */
-    generation(): number;
+    getOpacity(lngLat: Position): number;
+    /** A number that changes whenever the heights `getElevationMeters` returns may have changed. */
+    getRevision(): number;
 }
 
 /**

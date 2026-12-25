@@ -428,7 +428,7 @@ updates a derived structure by hand.
      cancelled), and no drag.written
 ```
 
-A drag of a handle that belongs to no feature (`globalHandles`) announces
+A drag of a handle that belongs to no feature (`listGlobalHandles`) announces
 none of these: core writes nothing for it, and gives its moves and its end
 to the provider.
 
@@ -667,7 +667,7 @@ kinds above.
   vertices, edges and intersections, the guide lines and the
   datasets, plus those an extension adds through
   `draw.extensions.snapProviders` and those a feature type returns from
-  `snapCandidates`.
+  `listSnapCandidates`.
 - SnapService, not the providers, chooses. It discards disabled kinds
   (`snapping.kinds` of the options) and candidates
   outside the pixel tolerance, ranks vertex over intersection over edge over
@@ -886,7 +886,7 @@ exists, is not locked, is visible in the document and is not locally hidden
 (`isWritableLayer`). `resolveWritableLayerId` returns the active layer when
 it is writable, otherwise the first writable layer, otherwise an empty
 string; it never changes the active layer.
-`EngineModeContext.getCurrentLayerId` and `ModeContext.writableLayer()`
+`EngineModeContext.getCurrentLayerId` and `ModeContext.getWritableLayer()`
 expose it. This is a rule for user drawing, not a write gate: the Store's
 write methods and the public API still accept any existing layer.
 
@@ -905,7 +905,7 @@ an `api`, which others reach with `draw.extensions.plugins.getApi(name)`;
 returning `true`; and `interaction` hooks through which select mode
 delegates clicks and in-place editing to it (`filterSelection`,
 `onFeatureClick`, `onFeatureDoubleClick`, `onDrawCommit`, `isBusy`,
-`finish`, `cancel` and `container`). The host answers select mode through
+`finish`, `cancel` and `getContainer`). The host answers select mode through
 `PluginInteractions` (`src/modes/handler.ts`), calling the plugins in the
 order they were added and reporting and skipping one that throws.
 
@@ -950,7 +950,7 @@ Two of them have their core side here:
 
 - Auxiliary handles (`view/ui/auxiliary-handles.ts`). A handle provider
   returns handles for the single selected feature, or handles tied to no
-  feature (`globalHandles`). Core only hit tests them and delegates the
+  feature (`listGlobalHandles`). Core only hit tests them and delegates the
   drag: the provider must accept the start before core stops the map's pan
   and sends the move and end to the same provider. Read-only, the
   interaction lock and (for a handle tied to a feature) the effective lock

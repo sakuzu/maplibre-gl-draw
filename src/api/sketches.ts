@@ -50,7 +50,7 @@ export interface VertexPlacement {
  *
  * - What is drawn uses the features as the sketches draw them: the built-in drawing, the renderers
  *   of the feature types (`FeatureRenderer.draw`), the companions (`CompanionProvider.draw`), the
- *   handles of the selection (`FeatureTypeDefinition.handles`), and the frame of the selection of a
+ *   handles of the selection (`FeatureTypeDefinition.listHandles`), and the frame of the selection of a
  *   feature no `transform` sketch moves.
  * - The frame of the selection of a feature a `transform` sketch moves is the level box around its
  *   positions where they are drawn, which is its box once the move is written. When the move turns
@@ -58,16 +58,16 @@ export interface VertexPlacement {
  *   up to the last scaling (where the document holds them, for a move without a scaling), its
  *   corners moved by the rest of the move: a quad that leans as the feature turns. The frame of an
  *   image, or of a feature of a type of a `Point` geometry that gives its box
- *   (`FeatureTypeDefinition.bounds`), is the box of the feature as it is drawn. The box of all the
+ *   (`FeatureTypeDefinition.getBounds`), is the box of the feature as it is drawn. The box of all the
  *   features selected, which the handles of the selection sit on, leans with them only when one and
  *   the same move turns every one of them, and is the level box around their frames otherwise;
  *   while it leans, only its rotate handle is shown. Once the move is written, the frames are those
  *   of the features written.
- *   `ScreenContext.bounds` and `outline` answer for the feature they are given.
+ *   `ScreenContext.getBounds` and `getOutline` answer for the feature they are given.
  * - What hits uses them too: the hit test (`ExtensionContext.hitTest`,
  *   `FeatureTypeDefinition.hitTest`, `CompanionProvider.hitTest`), the box selection
  *   (`FeatureTypeDefinition.boxSelect`) and snapping (`ExtensionContext.snap`,
- *   `FeatureTypeDefinition.snapCandidates`), so that a click on a feature drawn moved hits it
+ *   `FeatureTypeDefinition.listSnapCandidates`), so that a click on a feature drawn moved hits it
  *   where it is drawn.
  * - What writes, and `draw.features`, use the document. `draw.rendered` reads the features as
  *   they are drawn.
@@ -86,7 +86,7 @@ export interface VertexPlacement {
  *   is a feature that another sketch draws in another shape (`update`, `placeVertices`) while a
  *   move turns it. Images and the features of custom types are no part of this: they are framed as
  *   told above. What is read of the boxes without drawing them (the hits of the handles, the box a
- *   drag starts from, {@link HighlightsCollection.getBox}) comes back from the GPU: while the
+ *   drag starts from, {@link HighlightsCollection.getBBox}) comes back from the GPU: while the
  *   features move, it is the newest box read back, which can be some frames behind the one drawn,
  *   and from the time a sketch is added until its first box comes back, it is the box from before
  *   the sketch. After that, under a move that only turns, it is not behind.

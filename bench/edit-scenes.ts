@@ -1587,7 +1587,7 @@ export const SCENES: readonly Scene[] = [
       return { store, parts, changes };
     },
     async run(ctx, { store, parts, changes }) {
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       let ended = false;
       try {
         for (let i = 0; i < parts.length; i++) {
@@ -1664,7 +1664,7 @@ export const SCENES: readonly Scene[] = [
       return { store, rows, parts, before };
     },
     async run(ctx, { store, rows, parts, before }) {
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       let ended = false;
       try {
         for (let i = 0; i < parts.length; i++) {
@@ -1733,7 +1733,7 @@ export const SCENES: readonly Scene[] = [
       return { store, pages, buildMs, changes, pageWorker };
     },
     async run(ctx, { store, pages, buildMs, changes, pageWorker }) {
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       let ended = false;
       try {
         for (let from = 0; from < pages.length; from += STORE_PAGES_PER_PART) {
@@ -1772,7 +1772,7 @@ export const SCENES: readonly Scene[] = [
       return storeOfGrid(ctx.n);
     },
     async run(ctx, { store, rows }) {
-      const operationId = store.newOperationId();
+      const operationId = store.createOperationId();
       let ended = false;
       let parts = 0;
       try {

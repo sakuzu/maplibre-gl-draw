@@ -21,6 +21,10 @@
       "doc": "docs/reference/events.md#drags",
       "summary": "A drag of the select mode that rotates or resizes the selection is told with kind feature, as a move is, instead of handle: they move the features by an operation alike, and handle names the handles that give a patch."
     },
+    "names-of-the-naming-rule": {
+      "doc": "docs/guides/migrating.md#names",
+      "summary": "The names that did not follow the naming rule are renamed, without aliases: what reads starts with get or list, what an extension gives starts with a verb, and one thing has one word."
+    },
     "heights-and-measures": {
       "doc": "docs/reference/data-format.md#heights-and-measures-in-geojson",
       "summary": "A load keeps the heights and the measures of the positions it reads, and its result has valuesLeftOutCount, the number of features of the input something of their positions was left out of."
@@ -2220,8 +2224,12 @@
         "after": "51: document.load writes in parts, as one operation: options.layer and options.group are made in the first part, a replacement carries reset in its first notification, and the events come part by part; the document after it is as recorded."
       },
       "datasets.add of rows | returned": {
-        "decisions": ["dataset-point-pictures", "dataset-external-point-render-removed"],
-        "after": "dataset-point-pictures: The dataset has setPointPictures. dataset-external-point-render-removed: The dataset has no setExternalPointRender."
+        "decisions": [
+          "dataset-point-pictures",
+          "dataset-external-point-render-removed",
+          "names-of-the-naming-rule"
+        ],
+        "after": "dataset-point-pictures: The dataset has setPointPictures. dataset-external-point-render-removed: The dataset has no setExternalPointRender. names-of-the-naming-rule: getRowBounds is getRowBBox."
       },
       "document.load a GeoJSON collection into a layer, flattened | changes": {
         "changes": [30, 36, 51, 54, 63, 64],

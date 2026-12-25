@@ -194,7 +194,7 @@ function picturesIn(atlas: WebGLTexture, u0 = 0.25) {
     return { texture: atlas, places: Float32Array.from(places) };
   };
   const given: DatasetPointPictures = {
-    pictureOf: (row) => {
+    getPicture: (row) => {
       asked.push(row.id);
       return (row.properties?.picture as string | undefined) ?? null;
     },
@@ -303,7 +303,7 @@ describe('the pictures of the points of a dataset', () => {
       rows: [point('a', 'star')],
       baseStyle: { point: { pointRadius: 9 } },
       pointPictures: {
-        pictureOf: (row) => {
+        getPicture: (row) => {
           seen.push(row.style?.pointRadius);
           return null;
         },
@@ -398,7 +398,7 @@ describe('the pictures of the points of a dataset', () => {
     const { given } = picturesIn({});
     const failing = {
       ...given,
-      pictureOf: (row: Feature) => {
+      getPicture: (row: Feature) => {
         if (row.id !== 'c') throw new Error('no name');
         return 'star';
       },
