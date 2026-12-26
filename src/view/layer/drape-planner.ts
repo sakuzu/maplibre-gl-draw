@@ -684,7 +684,12 @@ export class DrapePlanner {
       contentDpr,
       marginZoom(zoom),
       store.getLayerOrder().join('/'),
-      datasets.map((c) => `${c.id}:${c.drapeRevision}:${c.visible ? 1 : 0}:${c.order}`).join(','),
+      datasets
+        .map(
+          (c) =>
+            `${c.id}:${c.contentsGeneration}:${c.drapeRevision}:${c.visible ? 1 : 0}:${c.order}`,
+        )
+        .join(','),
       bakedLayerOpacityKey(store, datasets.length),
     ].join('|');
 

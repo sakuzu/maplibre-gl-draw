@@ -21,6 +21,7 @@ import {
   DRAPE_STALE_PLAN_MAX_FRAMES,
   DRAPE_WIDE_EDGE_BUDGET,
   DrapePlanner,
+  type DrapePlannerDataset,
   type DrapePlannerDatasets,
   type MapTerrain,
   TERRAIN_ANALYTIC_MIN_ZOOM,
@@ -130,12 +131,12 @@ function tile(x: number): RenderableTerrainTile {
 const NONE_HIDDEN = new Set<string>();
 const NONE_FILTERED = new Map();
 
-function createPlanner(options: { timeSlicing?: boolean } = {}) {
+function createPlanner(options: { timeSlicing?: boolean; list?: DrapePlannerDataset[] } = {}) {
   const terrain = new TerrainContext();
   const layer = { id: 'layer-1', opacity: 1 };
   const setDrapedDatasets = vi.fn();
   const datasets: DrapePlannerDatasets = {
-    listInternal: () => [],
+    listInternal: () => options.list ?? [],
     setDrapedDatasets,
   };
   const map = { triggerRepaint: vi.fn() };
@@ -350,5 +351,31 @@ describe('DrapePlanner layer opacity', () => {
     // The size of the source is not touched
     expect(planner.sourceFactors[3]).toBe(1);
     expect(fake.collects).toBe(collects);
+  });
+});
+
+describe('DrapePlanner collection of the datasets', () => {
+  /** A dataset as the planner reads it */
+  const dataset = (contentsGeneration: number): DrapePlannerDataset => ({
+    id: 'c1',
+    order: 'belowLayers',
+    visible: true,
+    drapeRevision: 1,
+    contentsGeneration,
+    drapeFeatures: () => [],
+    getSelectedIds: () => [],
+    drapeFactors: () => ({ scale: 1, opacity: 1 }),
+  });
+
+  it('collects again for another dataset added with the same id', () => {
+    const list = [dataset(1)];
+    const { frame } = createPlanner({ list });
+    frame();
+    frame();
+    expect(fake.collects).toBe(1);
+
+    list[0] = dataset(2);
+    frame();
+    expect(fake.collects).toBe(2);
   });
 });

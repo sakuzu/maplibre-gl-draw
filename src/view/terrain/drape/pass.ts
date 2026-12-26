@@ -142,6 +142,11 @@ export interface DrapeDatasetSource {
   /** The version of the contents, the style and the thinning (when it changes, the index is
    * rebuilt) */
   readonly drapeRevision: number;
+  /**
+   * The number of the contents. `drapeRevision` counts within one dataset, so it does not tell a
+   * dataset from another one added with the same id; this number is never given twice
+   */
+  readonly contentsGeneration: number;
   /** The features to put on the drape (with the thinning and the rule colors already
    * applied, in draw order) */
   drapeFeatures(): Feature[];

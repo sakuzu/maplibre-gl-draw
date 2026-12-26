@@ -104,6 +104,7 @@ function fakeDataset(
     order,
     visible: true,
     drapeRevision: 1,
+    contentsGeneration: 1,
     drapeFeatures: () => features,
     getSelectedIds: () => selectedIds,
   };

@@ -128,8 +128,18 @@ export class DatasetImpl implements Dataset {
    */
   private styleRevision = 0;
 
-  /** Advances on every replacement of the contents (the thinning keeps what it picked by it) */
-  private contentsGeneration = 0;
+  /**
+   * The next number of the contents of a dataset, shared on purpose by every dataset on the page:
+   * the numbers only have to differ from one contents to the next, and a number running through all
+   * of them tells a dataset from another one added with the same id
+   */
+  private static nextContents = 1;
+
+  /**
+   * The number of the contents, another one after every replacement (the thinning keeps what it
+   * picked by it, and the drape what it collected)
+   */
+  private contents = DatasetImpl.nextContents++;
   /** The drawing of the rows */
   private readonly drawing: DatasetRowsDrawing;
   /** The collision thinning */
@@ -182,7 +192,7 @@ export class DatasetImpl implements Dataset {
     this.thinning = new CollisionThinningState(
       {
         rows: () => this.source,
-        featuresGeneration: () => this.contentsGeneration,
+        featuresGeneration: () => this.contents,
         styleRevision: () => this.styleRevision,
         footprintPx: (band, marginPx) => {
           const defaults = this.pointDefaults();
@@ -427,6 +437,11 @@ export class DatasetImpl implements Dataset {
    */
   get drapeRevision(): number {
     return this.contentRevision;
+  }
+
+  /** The number of the contents (no other contents have it, in this dataset or in another) */
+  get contentsGeneration(): number {
+    return this.contents;
   }
 
   /**
@@ -740,7 +755,7 @@ export class DatasetImpl implements Dataset {
       this.selected = this.selectedRows.map((row) => source.featureAt(row));
     }
 
-    this.contentsGeneration++;
+    this.contents = DatasetImpl.nextContents++;
     this.contentRevision++;
     this.drawing.replace(source, source.ranges);
 
