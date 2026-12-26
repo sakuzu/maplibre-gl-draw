@@ -31,7 +31,7 @@ import {
   gridPoints,
 } from '../../test-utils.js';
 import type { GpuMemorySnapshot } from '../gpu-ledger.js';
-import type { DrawnRowGroup } from '../layer/table-retained.js';
+import type { DrawnRowGroup } from '../layer/table-group-cache.js';
 import { TerrainContext } from '../terrain/context.js';
 import {
   type BulkFrameRows,

@@ -84,7 +84,8 @@ import { sizeOf, widthOf } from '../sketch/drawn-bend.js';
 import { variantsOf } from '../sketch/drawn-hits.js';
 import { type InverseRegion, inverseRegion } from '../sketch/drawn-inverse.js';
 import type { PlacedRows, SetMotion } from '../sketch/drawn-shapes.js';
-import type { GroupCache, LayerCache, TableChunk, TableLayerSurface } from './table-retained.js';
+import type { GroupCache, LayerCache, TableChunk } from './table-group-cache.js';
+import type { TableLayerSurface } from './table-retained.js';
 import type { TableRowState } from './table-row-state.js';
 import {
   boxesMeet,

@@ -22,8 +22,8 @@ import { copyShares } from '../viewport.js';
 import type { RowChunksPass, RowsChunkState } from './row-chunks.js';
 import { RowCoordsDraft } from './rows-draft.js';
 import { collectRow, type RowsPackContext } from './table-collect.js';
+import type { GroupCache } from './table-group-cache.js';
 import type { TableRunKind } from './table-partition.js';
-import type { GroupCache } from './table-retained.js';
 import type { TableTurnFrame } from './table-view-turns.js';
 
 /**

@@ -5437,8 +5437,10 @@ export interface FeatureTypeDefinition {
 }
 
 /**
- * What a definition that overrides a built-in type reads of a feature to say whether it takes it
- * (`FeatureTypeDefinition.appliesTo`), without the feature being made.
+ * What an extension reads of a feature to answer about it without the feature being made: a
+ * definition that overrides a built-in type, whether it takes the feature
+ * (`FeatureTypeDefinition.appliesTo`), and a provider of companions, whether the feature has any
+ * (`CompanionProvider.has`).
  */
 export interface FeatureCandidate {
     /** The type of the feature */
@@ -5921,13 +5923,14 @@ export interface CompanionProvider {
     /** The name it is registered under */
     readonly name: string;
     /**
-     * Whether a feature has a companion. It answers from the feature alone (its type and its
-     * values), and at once: the instance keeps the answer of a feature, and asks again when a
-     * change of the feature is told (`document.changed`) or when a provider is registered or
-     * taken away, not on every frame. Inside a transaction that wrote the feature, a hit test
-     * still has the answer from before.
+     * Whether a feature has a companion. It answers from the type, the style and the attributes of
+     * the feature, given without its ID and its geometry, and at once: the instance keeps the
+     * answer of a feature, and asks again when a change of the feature is told
+     * (`document.changed`) or when a provider is registered or taken away, not on every frame.
+     * Inside a transaction that wrote the feature, a hit test still has the answer from before.
+     * What it is given is not to be kept after it answers.
      */
-    has(feature: Feature): boolean;
+    has(feature: FeatureCandidate): boolean;
     /** Draws the companion of a feature, given as it is drawn (see {@link SketchesCollection}). */
     draw(feature: Feature, ctx: RenderContext): void;
     /**

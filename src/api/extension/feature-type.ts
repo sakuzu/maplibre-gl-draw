@@ -206,8 +206,10 @@ export interface FeatureTypeDefinition {
 }
 
 /**
- * What a definition that overrides a built-in type reads of a feature to say whether it takes it
- * (`FeatureTypeDefinition.appliesTo`), without the feature being made.
+ * What an extension reads of a feature to answer about it without the feature being made: a
+ * definition that overrides a built-in type, whether it takes the feature
+ * (`FeatureTypeDefinition.appliesTo`), and a provider of companions, whether the feature has any
+ * (`CompanionProvider.has`).
  */
 export interface FeatureCandidate {
   /** The type of the feature */

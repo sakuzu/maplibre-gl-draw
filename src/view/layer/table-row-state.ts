@@ -38,8 +38,9 @@ import {
 } from '../renderers/row-state.js';
 import type { PlacedRows } from '../sketch/drawn-shapes.js';
 import { type ClientState, type RowHighlights, rowByte } from './row-highlights.js';
+import type { GroupCache, LayerCache, TableChunk } from './table-group-cache.js';
 import type { TableMotion } from './table-motion.js';
-import type { GroupCache, LayerCache, TableChunk, TableWorkStats } from './table-retained.js';
+import type { TableWorkStats } from './table-retained.js';
 import type { TableTurnFrame } from './table-view-turns.js';
 
 /**

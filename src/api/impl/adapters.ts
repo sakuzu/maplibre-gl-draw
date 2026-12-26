@@ -637,7 +637,7 @@ export function adaptCompanionProvider(
   const draw = provider.draw.bind(provider);
   return {
     id: provider.name,
-    has: (feature) => provider.has(feature as Feature),
+    has: (sample) => provider.has(sample),
     draw(feature, projectionData, zoom, context) {
       drawCompanion(draw, feature, projectionData, zoom, context);
     },

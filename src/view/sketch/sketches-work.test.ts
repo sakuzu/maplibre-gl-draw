@@ -53,9 +53,13 @@ function workOfAdds(size: number, target: 'a set' | 'layers'): { first: Work; ag
       const sets = ['featureSetOfRows', 'featureSetOf', 'shownFeatureSetOf'].map((name) =>
         vi.spyOn(store as unknown as Record<string, () => unknown>, name),
       );
-      const features = ['getFeature', 'listFeatures', 'listFeaturesInOrder', 'iterateFeatures'].map(
-        (name) => vi.spyOn(store as unknown as Record<string, () => unknown>, name),
-      );
+      const features = [
+        'getFeature',
+        'listFeatures',
+        'listFeaturesInOrder',
+        'iterateFeatures',
+        'featuresMatchingSample',
+      ].map((name) => vi.spyOn(store as unknown as Record<string, () => unknown>, name));
       const count = (name: string) => storeWork.calls.get(name) ?? 0;
       const before = { ids: count('getRowId'), rows: count('getRowType') };
       fn();

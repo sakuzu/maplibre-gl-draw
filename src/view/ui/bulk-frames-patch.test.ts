@@ -24,7 +24,7 @@ import {
   type RowGroupHandle,
 } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';
-import type { DrawnRowGroup } from '../layer/table-retained.js';
+import type { DrawnRowGroup } from '../layer/table-group-cache.js';
 import type { WaitingRows } from '../layer/table-written-rows.js';
 import { BulkFramesRenderer, type GroupFrames, patchedFrames } from './bulk-frames.js';
 import {

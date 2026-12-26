@@ -762,6 +762,7 @@ function withCompanioned(document: DrawDocument, n: number): DrawDocument {
         type: 'Polygon',
         layerId: LAYER_ID,
         geometry: { type: 'Polygon', coordinates: [ring] },
+        properties: { [COMPANION_KEY]: true },
         style: {},
       },
     ],
@@ -1038,7 +1039,7 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
         if (companionProviders.has(COMPANION_NAME)) companionProviders.remove(COMPANION_NAME);
         companionProviders.add({
           name: COMPANION_NAME,
-          has: (feature) => feature.id === COMPANIONED_ID,
+          has: (feature) => feature.getProperty(COMPANION_KEY) === true,
           // Nothing of the companion itself is drawn: the time is that of the feature
           draw: () => {},
           hitTest: () => null,
@@ -1223,7 +1224,7 @@ export const SCENES: readonly Scene[] = [
       if (companionProviders.has(COMPANION_NAME)) companionProviders.remove(COMPANION_NAME);
       companionProviders.add({
         name: COMPANION_NAME,
-        has: (feature) => feature.properties[COMPANION_KEY] === true,
+        has: (feature) => feature.getProperty(COMPANION_KEY) === true,
         // Nothing of the companions themselves is drawn: the time is that of the features
         draw: () => {},
         hitTest: () => null,

@@ -57,7 +57,13 @@ function madeDuring(store: InstanceDocument, work: StoreWork, fn: () => void, si
     'featureSetWithoutRows',
     'shownFeatureSetOf',
   ]);
-  const features = spies(['getFeature', 'listFeatures', 'listFeaturesInOrder', 'iterateFeatures']);
+  const features = spies([
+    'getFeature',
+    'listFeatures',
+    'listFeaturesInOrder',
+    'iterateFeatures',
+    'featuresMatchingSample',
+  ]);
   const ids = spies(['listGroupFeatureIds', 'findFeatureIdsInBox']);
   const rowIds = () => work.calls.get('getRowId') ?? 0;
   const rowIdsBefore = rowIds();

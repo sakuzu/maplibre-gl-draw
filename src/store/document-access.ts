@@ -16,6 +16,7 @@
  */
 
 import type { IdSet, ItemFilter } from '../api/model.js';
+import type { FeatureSample } from '../shared/feature-sample.js';
 import type {
   FeatureRowField,
   FeatureTables,
@@ -524,6 +525,12 @@ export interface DocumentPlaces {
    * iterator reaches it; a feature deleted meanwhile is skipped
    */
   iterateFeatures(match?: FeatureMatch): IterableIterator<Feature>;
+  /**
+   * The features whose sample `matches` answers true of, in stacking order from the back: every
+   * feature of the document, hidden or not, is asked of, read from the columns of its row, and
+   * only those it is true of are made. A sample is not to be kept after the answer
+   */
+  featuresMatchingSample(matches: (sample: FeatureSample) => boolean): Feature[];
   /**
    * Where an item (a feature or a group) was before the change being told, while it is told:
    * the layer or the group it was in, and its position there, from the back, counted as the

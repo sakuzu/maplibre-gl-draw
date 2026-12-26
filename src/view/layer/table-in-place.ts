@@ -27,7 +27,7 @@ import {
   type RowsStyles,
   rowCreatedZoom,
 } from './table-collect.js';
-import type { LayerCache } from './table-retained.js';
+import type { LayerCache } from './table-group-cache.js';
 
 /**
  * The rows written in place while a chunk of rows is re-packed that are kept, to be written again

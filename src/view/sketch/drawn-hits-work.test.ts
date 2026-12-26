@@ -154,7 +154,13 @@ function sceneOf(
       features++;
       return getFeature(id);
     });
-    for (const name of ['listFeatures', 'listFeaturesInOrder', 'iterateFeatures'] as const) {
+    const whole = [
+      'listFeatures',
+      'listFeaturesInOrder',
+      'iterateFeatures',
+      'featuresMatchingSample',
+    ] as const;
+    for (const name of whole) {
       vi.spyOn(document, name).mockImplementation(() => {
         throw new Error(`${name} reads every feature`);
       });

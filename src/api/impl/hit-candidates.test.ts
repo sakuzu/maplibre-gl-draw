@@ -119,7 +119,7 @@ function leadCompanions(radiusPx: number): FeatureCompanionRegistry {
   const companions = createFeatureCompanionRegistry();
   companions.register({
     id: 'lead',
-    has: (feature) => feature.properties.lead === true && feature.geometry.type === 'Point',
+    has: (feature) => feature.getProperty('lead') === true && feature.type === 'Point',
     draw() {},
     hitTest(feature, point) {
       const p = screenOf((feature.geometry as Point).coordinates as [number, number]);
@@ -527,7 +527,7 @@ describe('the companions of the features', () => {
   const addLead = (clicks: string[]) =>
     draw.extensions.companionProviders.add({
       name: 'lead',
-      has: (feature) => feature.properties.lead === true,
+      has: (feature) => feature.getProperty('lead') === true,
       draw() {},
       hitTest(feature, ctx) {
         const [x, y] = ctx.screen.project((feature.geometry as Point).coordinates);

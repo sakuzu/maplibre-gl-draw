@@ -16,7 +16,7 @@ import type { SketchEdit, TransformOperation } from '../../index.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
-import type { DrawnRowGroup } from '../layer/table-retained.js';
+import type { DrawnRowGroup } from '../layer/table-group-cache.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';

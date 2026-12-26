@@ -58,6 +58,7 @@ import {
   type TableWorkBudget,
 } from '@sakuzu/kasane/render';
 import type { Geometry } from 'geojson';
+import type { FeatureSample } from '../../shared/feature-sample.js';
 import type { FeatureStyle, PositionAxes } from '../../shared/types/model.js';
 import { putAddedVertex, type VertexPlace } from '../../shared/utils/vertex-placements.js';
 import { getVertexPart } from '../../shared/utils/vertex-ref.js';
@@ -742,6 +743,23 @@ export function holdDrawnRows(tables: object, document: StoreDocument): void {
 export function drawnRowsOf(tables: unknown): DrawnRows | undefined {
   if (typeof tables !== 'object' || tables === null) return undefined;
   return (tables as { [DRAWN_ROWS]?: DrawnRows })[DRAWN_ROWS];
+}
+
+/** The style of a row whose number names none */
+const NO_STYLE: FeatureStyle = Object.freeze({});
+
+/**
+ * The sample of the feature of a row (what an extension is asked about it with), read from its
+ * columns without the feature
+ *
+ * @internal
+ */
+export function sampleOfDrawnRow(rows: DrawnRows, group: RowGroup, row: number): FeatureSample {
+  return {
+    type: rows.typeOf(group, row),
+    style: rows.styleOf(rows.styleNumberOf(group, row)) ?? NO_STYLE,
+    getProperty: (key) => rows.attributeOf(group, row, key),
+  };
 }
 
 /**

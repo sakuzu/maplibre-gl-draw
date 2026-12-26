@@ -111,7 +111,7 @@ function makeFeatures(layerId: string): Inputs {
 function addExtensions(draw: Draw): void {
   draw.extensions.companionProviders.add({
     name: 'bench-companion',
-    has: (feature) => feature.properties.companion === true,
+    has: (feature) => feature.getProperty('companion') === true,
     draw: () => {},
     hitTest: () => null,
   });

@@ -100,7 +100,7 @@ interface SegmentSet extends RowSet<DatasetSegment> {
 
 /** The document of the companions of the features: the features of a dataset have none */
 const NO_DOCUMENT: CompanionDocument = Object.freeze({
-  iterateFeatures: () => [],
+  featuresMatchingSample: () => [],
   subscribe: () => () => {},
 });
 

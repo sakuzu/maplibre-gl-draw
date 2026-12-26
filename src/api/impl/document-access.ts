@@ -317,6 +317,7 @@ export function createDocumentAccess(
     boxOfFeatures: (match?: FeatureMatch) => matching.boxOfMatching(match),
     boxOfFeatureSet: (ids: IdSet) => matching.boxOfRows(sets.rowsOfFeatureSet(ids)),
     iterateFeatures: (match?: FeatureMatch) => matching.iterateMatching(match),
+    featuresMatchingSample: (matches) => matching.listMatchingSample(matches),
     getItemPositionBefore: (id: string) => notify.getItemPositionBefore(id),
 
     // The reads by box

@@ -483,12 +483,13 @@ describe('a point with a companion under the real pointer', () => {
       const feature = draw.features.create({
         type: 'Point',
         geometry: { type: 'Point', coordinates },
+        properties: { companion: true },
       });
       if (!feature) throw new Error('no feature');
       // Hit within 60 px of the point, as the padding of a leader line starting there
       draw.extensions.companionProviders.add({
         name: 'e2e-lead',
-        has: (f) => f.id === feature.id,
+        has: (f) => f.getProperty('companion') === true,
         draw() {},
         hitTest(f, ctx) {
           const [x, y] = ctx.screen.project((f.geometry as { coordinates: number[] }).coordinates);

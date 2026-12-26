@@ -16,7 +16,7 @@
  */
 
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
-import type { GroupCache, TableChunk } from '../layer/table-retained.js';
+import type { GroupCache, TableChunk } from '../layer/table-group-cache.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';

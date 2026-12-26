@@ -19,6 +19,7 @@ import {
   gridPoints,
   workDuring,
 } from '../../test-utils.js';
+import type { FeatureCandidate } from '../extension/feature-type.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -369,7 +370,7 @@ describe('a provider of companions', () => {
     settle(instance);
     draw.extensions.companionProviders.add({
       name: 'lead',
-      has: (feature: { properties: Record<string, unknown> }) => feature.properties.lead === true,
+      has: (feature: FeatureCandidate) => feature.getProperty('lead') === true,
       draw() {},
       hitTest: () => null,
     } as never);

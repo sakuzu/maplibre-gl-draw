@@ -7,6 +7,8 @@
  * meanwhile)
  */
 
+import { type FeatureSample, sampleOf } from '../../../shared/feature-sample.js';
+import { drawnRowsOf, sampleOfDrawnRow } from '../../../store/built-in/drawn-rows.js';
 import { tableReadsOf } from '../../../store/built-in/feature-tables.js';
 import type {
   FeatureRowField,
@@ -305,6 +307,29 @@ export function createMatchingRows(
     }
   }
 
+  /**
+   * The features whose sample passes, in stacking order (see `DocumentPlaces`): the sample is read
+   * from the columns of the row, and from the feature where the row cannot be read so (a Store that
+   * is not a built-in one)
+   */
+  function listMatchingSample(matches: (sample: FeatureSample) => boolean): Feature[] {
+    const reader = drawnRowsOf(tables);
+    const out: Feature[] = [];
+    for (const layerId of layerIdsInOrder(true)) {
+      const refs = rowsOfLayer(layerId);
+      for (let i = 0; i < refs.length; i++) {
+        const ref = refs[i];
+        const place = reader?.placeOf(ref);
+        if (reader && place && !matches(sampleOfDrawnRow(reader, place.group, place.row))) continue;
+        const id = tables.getRowId(ref);
+        if (id === undefined) continue;
+        const feature = featureOfRow(ref, id);
+        if (place || matches(sampleOf(feature))) out.push(feature);
+      }
+    }
+    return out;
+  }
+
   return {
     getFeatures,
     rowsLeaveIterators,
@@ -314,6 +339,7 @@ export function createMatchingRows(
     boxOfMatching,
     boxOfRows,
     iterateMatching,
+    listMatchingSample,
   };
 }
 

@@ -832,7 +832,7 @@ describe('the providers and the cursor of a mode', () => {
       geometry: { type: 'Point', coordinates: [3, 3] },
       layerId,
       groupId: undefined,
-      properties: {},
+      properties: { companion: true },
       style: {},
       visible: true,
       locked: false,
@@ -841,7 +841,7 @@ describe('the providers and the cursor of a mode', () => {
     const clicked: string[] = [];
     engine.extensions.collections.companionProviders.add({
       name: 'halo',
-      has: (feature) => feature.id === 'far',
+      has: (feature) => feature.getProperty('companion') === true,
       draw() {},
       hitTest: (feature) => ({
         kind: 'companion',

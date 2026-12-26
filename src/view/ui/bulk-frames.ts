@@ -70,7 +70,7 @@ import { resolvePixelRatio } from '../../shared/utils/pixel-ratio.js';
 import type { RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.js';
 import { GpuLedger } from '../gpu-ledger.js';
 import { releaseAttributes } from '../layer/gl-state.js';
-import type { DrawnRowGroup } from '../layer/table-retained.js';
+import type { DrawnRowGroup } from '../layer/table-group-cache.js';
 import {
   EXTENT_FRAME_GLSL,
   type FrameExtentSource,

@@ -389,7 +389,7 @@ function sceneOf({ kind, shape, adder, state }: Case, withType: boolean) {
   if (withType) draw.extensions.featureTypes.override(overriding(type));
   draw.extensions.companionProviders.add({
     name: 'lifted',
-    has: (feature) => feature.id === 'f',
+    has: (feature) => feature.getProperty('companion') === true,
     draw() {},
     hitTest: (feature, ctx) => {
       const [x, y] = ctx.lngLat as [number, number];
@@ -409,7 +409,7 @@ function sceneOf({ kind, shape, adder, state }: Case, withType: boolean) {
       id: 'f',
       type,
       geometry: geometryOf(type),
-      properties: type === 'Circle' ? { [RADIUS]: 5_000 } : {},
+      properties: type === 'Circle' ? { [RADIUS]: 5_000, companion: true } : { companion: true },
     });
   };
   if (state !== 'created later') create();

@@ -137,13 +137,18 @@ describe('the contexts of a mode, a plugin and a plugin removed', () => {
         type: 'Polygon',
         geometry: { type: 'Polygon', coordinates: [square([-0.5, 0], 0.1)] },
       },
-      { id: 'b', type: 'Point', geometry: { type: 'Point', coordinates: [0.3, 0.3] } },
+      {
+        id: 'b',
+        type: 'Point',
+        geometry: { type: 'Point', coordinates: [0.3, 0.3] },
+        properties: { companion: true },
+      },
       { id: 'm', type: 'Polygon', geometry: { type: 'Polygon', coordinates: [square(HELD, 0.1)] } },
     ]);
     // The companion of b, half a degree above it
     draw.extensions.companionProviders.add({
       name: 'tag',
-      has: (feature) => feature.id === 'b',
+      has: (feature) => feature.getProperty('companion') === true,
       draw() {},
       hitTest: (feature, ctx) => {
         if (feature.geometry.type !== 'Point') return null;
@@ -284,12 +289,13 @@ describe('a hit of a context leaves out the features named and their companions'
         id: 'over',
         type: 'Polygon',
         geometry: { type: 'Polygon', coordinates: [square([0, 0], 0.1)] },
+        properties: { companion: true },
       },
     ]);
     if (withCompanion) {
       draw.extensions.companionProviders.add({
         name: 'tag',
-        has: (feature) => feature.id === 'over',
+        has: (feature) => feature.getProperty('companion') === true,
         draw() {},
         hitTest: (feature, ctx) => {
           // Two tenths of a degree above the middle of the feature as it is given

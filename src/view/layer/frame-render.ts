@@ -76,8 +76,9 @@ import {
 import { fewFrames, manySelectionNow, type ReadAggregates, setBoxNow } from './read-aggregates.js';
 import { renderLayers } from './render.js';
 import type { Renderers } from './renderers.js';
+import type { DrawnRowGroup } from './table-group-cache.js';
 import { drawnRowBox } from './table-partition.js';
-import type { DrawnRowGroup, TableLayerRenderer } from './table-retained.js';
+import type { TableLayerRenderer } from './table-retained.js';
 
 /**
  * The datasets as the per-layer rendering takes them (the type is owned by

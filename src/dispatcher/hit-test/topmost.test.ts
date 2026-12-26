@@ -56,7 +56,7 @@ function polygon(id: string, layerId: string): Feature {
       ],
     },
     layerId,
-    properties: {},
+    properties: { name: id },
     locked: false,
     visible: true,
     style: {},
@@ -298,7 +298,7 @@ describe('the z order and the consumption of the companions (feature companion)'
         ],
       },
       layerId,
-      properties: {},
+      properties: { name: id },
       locked: false,
       visible: true,
       style: {},
@@ -309,7 +309,7 @@ describe('the z order and the consumption of the companions (feature companion)'
   function registerCompanion(ownerIds: string[], id = 'p1'): FeatureCompanionProvider {
     const provider: FeatureCompanionProvider = {
       id,
-      has: (feature) => ownerIds.includes(feature.id),
+      has: (sample) => ownerIds.includes(String(sample.getProperty('name'))),
       draw: () => {},
       hitTest: () => ({ id: `companion-of-${id}` }),
       onCompanionClick: () => {},

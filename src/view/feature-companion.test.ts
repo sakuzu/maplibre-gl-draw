@@ -18,6 +18,7 @@
 import type { ProjectionData } from 'maplibre-gl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FrameDrawContext } from '../extension/index.js';
+import { sampleOf } from '../shared/feature-sample.js';
 import type { Coordinate, Feature, Layer } from '../store/types.js';
 import type {
   CompanionBatchFrame,
@@ -52,7 +53,7 @@ function point(id: string, lng = 0, lat = 0): Feature {
     geometry: { type: 'Point', coordinates: [lng, lat] as Coordinate },
     layerId: 'l1',
     groupId: undefined,
-    properties: {},
+    properties: { name: id },
     locked: false,
     visible: true,
     style: {},
@@ -75,7 +76,7 @@ function stubProvider(
 ): FeatureCompanionProvider {
   return {
     id,
-    has: (feature) => ownerIds.includes(feature.id),
+    has: (sample) => ownerIds.includes(String(sample.getProperty('name'))),
     draw: () => {},
     hitTest: () => null,
     onCompanionClick: () => {},
@@ -157,7 +158,7 @@ describe('the registry of companion rendering', () => {
 
     // It does not advance on enumeration or testing
     registry.list();
-    registry.has(point('f1'));
+    registry.has(sampleOf(point('f1')));
     expect(registry.generation()).toBe(afterRegister);
 
     unregister();
@@ -169,8 +170,8 @@ describe('narrowing down with has', () => {
   it('only a feature with a provider whose has is true is true', () => {
     registry.register(stubProvider('p1', ['f1']));
 
-    expect(registry.has(point('f1'))).toBe(true);
-    expect(registry.has(point('f2'))).toBe(false);
+    expect(registry.has(sampleOf(point('f1')))).toBe(true);
+    expect(registry.has(sampleOf(point('f2')))).toBe(false);
   });
 
   it('has is not even called when no provider is registered', () => {
@@ -178,7 +179,7 @@ describe('narrowing down with has', () => {
     const unregister = registry.register(stubProvider('p1', [], { has }));
     unregister();
 
-    expect(registry.has(point('f1'))).toBe(false);
+    expect(registry.has(sampleOf(point('f1')))).toBe(false);
     expect(has).not.toHaveBeenCalled();
   });
 });

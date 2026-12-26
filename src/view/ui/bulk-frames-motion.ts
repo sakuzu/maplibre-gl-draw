@@ -58,7 +58,7 @@ import {
   type RowGroup,
   type RowGroupHandle,
 } from '../../store/built-in/drawn-rows.js';
-import type { DrawnRowGroup } from '../layer/table-retained.js';
+import type { DrawnRowGroup } from '../layer/table-group-cache.js';
 import type { WaitingOf, WaitingRows } from '../layer/table-written-rows.js';
 import { AfterMotionValues } from '../motion-extents/after-motion.js';
 import { EXTENT_MARGIN_GLSL } from '../motion-extents/extent-glsl.js';

@@ -42,7 +42,7 @@
 import { ROW_WRITE_STATE } from '../../store/built-in/drawn-rows.js';
 import { MOTION_SETS } from '../renderers/row-motion.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
-import type { GroupCache, LayerCache, TableChunk } from './table-retained.js';
+import type { GroupCache, LayerCache, TableChunk } from './table-group-cache.js';
 import type { TableRowState } from './table-row-state.js';
 import type { TableTurnFrame } from './table-view-turns.js';
 

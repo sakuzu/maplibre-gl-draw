@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FEATURES_KEPT } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
 import { createCountedInstance } from '../../test-utils.js';
-import type { DrawnRowGroup } from '../layer/table-retained.js';
+import type { DrawnRowGroup } from '../layer/table-group-cache.js';
 import { type BulkFrameRows, BulkFramesRenderer, buildFrameInstances } from './bulk-frames.js';
 import { computeBoundingBox, hasZeroArea } from './selection-ui/bounding-box.js';
 

@@ -121,9 +121,10 @@ function point(lngLat: [number, number], style: Feature['style'] = {}): Feature 
  */
 function companionOf(ids: string[], radiusPx: number, consume = true): string[] {
   const clicked: string[] = [];
+  for (const id of ids) draw.features.update(id, { properties: { companion: true } });
   draw.extensions.companionProviders.add({
     name: 'lead',
-    has: (feature) => ids.includes(feature.id),
+    has: (feature) => feature.getProperty('companion') === true,
     draw() {},
     hitTest(feature, ctx) {
       const [x, y] = ctx.screen.project((feature.geometry as Point).coordinates);

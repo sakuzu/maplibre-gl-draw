@@ -20,10 +20,12 @@
  *   - Hits: in the front-to-back scan of a click, immediately after the test of the feature
  *     itself misses and before moving on to the next (one step further back) feature
  *
- * `has` is called for every feature inside the per-frame z scan and the hit scan, so it
- * must be O(1) (an index, or an O(1) derivation from the feature). As long as it returns
- * false, no batch flush, no draw and no hitTest happen at all, and the conventional
- * rendering efficiency and hit testing path are kept as they were.
+ * `has` is given a sample of a feature (its type, its style and its attributes read by key), so
+ * that the features are not made to be asked of. It is asked of every feature when a provider
+ * comes or goes and when the whole document is replaced, and of a feature alone when it is
+ * created or changes (`FeatureCompanionRegistry.holdersIn`); the features it is true of are asked
+ * of again where they are drawn and hit tested, to know which provider has the companion. A
+ * feature it is false of costs the rendering and the hit testing nothing.
  *
  * Unlike the extension points of auxiliary handles and the selection UI, there is one
  * registry per draw instance (createFeatureCompanionRegistry). When several instances
@@ -36,6 +38,7 @@
 import type { ProjectionData } from 'maplibre-gl';
 import type { MouseNormalizedEvent } from '../dispatcher/types.js';
 import type { FrameDrawContext } from '../extension/index.js';
+import { type FeatureSample, sampleOf } from '../shared/feature-sample.js';
 import type { LngLat, ScreenPoint } from '../shared/math/index.js';
 import type { Coordinate, Feature, Layer, StoreChange } from '../store/types.js';
 
@@ -87,10 +90,10 @@ export interface FeatureCompanionProvider {
   /**
    * Whether this feature has companions.
    *
-   * It is called for every feature in the per-frame z scan and the hit scan, so it must
-   * be O(1).
+   * It answers from the sample alone, at once: it is asked of every feature of the document when
+   * a provider comes or goes.
    */
-  has(feature: Feature): boolean;
+  has(sample: FeatureSample): boolean;
   /**
    * Called immediately before the feature itself (= one z step lower).
    *
@@ -185,8 +188,8 @@ export interface FeatureCompanionRegistry {
   generation(): number;
   /** Cancels all registrations */
   clear(): void;
-  /** Whether there is a provider that has companions for this feature */
-  has(feature: Feature): boolean;
+  /** Whether there is a provider that has companions for the feature of a sample */
+  has(sample: FeatureSample): boolean;
   /**
    * The features of a document that have companions (those `has` is true of), by their IDs:
    * the providers are asked of every feature when the features are first asked for, when a
@@ -204,8 +207,8 @@ export interface FeatureCompanionRegistry {
  * (`FeatureCompanionRegistry.holdersIn`)
  */
 export interface CompanionDocument {
-  /** Every feature, each made as the iterator reaches it */
-  iterateFeatures(): Iterable<Feature>;
+  /** The features whose sample `matches` answers true of, the only ones made */
+  featuresMatchingSample(matches: (sample: FeatureSample) => boolean): Iterable<Feature>;
   /**
    * Calls the listener with each change of the document: the features created, changed and
    * deleted, and whether the whole document was replaced
@@ -228,10 +231,10 @@ export function createFeatureCompanionRegistry(): FeatureCompanionRegistry {
   const providers = new Map<string, FeatureCompanionProvider>();
   let generation = 0;
 
-  const has = (feature: Feature): boolean => {
+  const has = (sample: FeatureSample): boolean => {
     if (providers.size === 0) return false;
     for (const provider of providers.values()) {
-      if (provider.has(feature)) return true;
+      if (provider.has(sample)) return true;
     }
     return false;
   };
@@ -264,11 +267,11 @@ export function createFeatureCompanionRegistry(): FeatureCompanionRegistry {
     if (!features) return;
     for (const feature of features.deleted ?? []) now.holders.delete(feature.id);
     for (const feature of features.created ?? []) {
-      if (has(feature)) now.holders.set(feature.id, feature);
+      if (has(sampleOf(feature))) now.holders.set(feature.id, feature);
       else now.holders.delete(feature.id);
     }
     for (const { id, feature } of features.updated ?? []) {
-      if (has(feature)) now.holders.set(id, feature);
+      if (has(sampleOf(feature))) now.holders.set(id, feature);
       else now.holders.delete(id);
     }
   };
@@ -314,8 +317,8 @@ export function createFeatureCompanionRegistry(): FeatureCompanionRegistry {
       const now = followed;
       if (now.askedAt !== generation) {
         now.holders.clear();
-        for (const feature of document.iterateFeatures()) {
-          if (has(feature)) now.holders.set(feature.id, feature);
+        for (const feature of document.featuresMatchingSample(has)) {
+          now.holders.set(feature.id, feature);
         }
         now.askedAt = generation;
       }
@@ -364,8 +367,9 @@ export function drawFeatureCompanionsInFrame(
   if (!registry.any()) return false;
 
   let drawn = false;
+  const sample = sampleOf(feature);
   for (const provider of registry.list()) {
-    if (!provider.has(feature)) continue;
+    if (!provider.has(sample)) continue;
     if (!drawn) {
       batch.endFrame();
       drawn = true;
@@ -393,8 +397,9 @@ export function hitTestFeatureCompanions(
 ): FeatureCompanionHitResult | null {
   if (!registry.any()) return null;
 
+  const sample = sampleOf(feature);
   for (const provider of registry.list()) {
-    if (!provider.has(feature)) continue;
+    if (!provider.has(sample)) continue;
     const hit = provider.hitTest(feature, context.point, context);
     if (hit) return { providerId: provider.id, featureId: feature.id, hit };
   }
