@@ -602,6 +602,24 @@ await draw.document.load(imageFile, {
 ファイルを求めます。このモードについては [描画と編集](drawing.ja.md) を
 参照してください。
 
+`normalizeImage` は、同じ変換だけを行い、文書には何も加えません。画像を
+自分のサーバーに保存するアプリケーションのための関数で、Worker の中でも
+呼べます。
+
+<!-- docs-check:
+import { normalizeImage } from '@sakuzu/maplibre-gl-draw';
+declare const imageFile: File;
+declare function upload(image: Blob): Promise<void>;
+-->
+
+```ts
+const { blob, width, height } = await normalizeImage(imageFile);
+await upload(blob);
+```
+
+`width` と `height` は、変換した画像の大きさ (ピクセル) です。読み取れない
+画像を渡すと、コードが `unsupportedFormat` の `DrawError` を投げます。
+
 ## 変更のたびに保存する
 
 `document.changed` は、文書を変えたトランザクション 1 つごとに、その中で

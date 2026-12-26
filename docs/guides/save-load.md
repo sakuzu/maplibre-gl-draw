@@ -614,6 +614,24 @@ Embedded images in a loaded file are accepted only as
 declared type. See [Drawing and editing](drawing.md) for the `drawImage`
 mode, which asks the application for a file with `image.requested`.
 
+`normalizeImage` converts an image in the same way without adding it to
+the document, for an application that stores the images on a server of its
+own. It can be called in a Worker:
+
+<!-- docs-check:
+import { normalizeImage } from '@sakuzu/maplibre-gl-draw';
+declare const imageFile: File;
+declare function upload(image: Blob): Promise<void>;
+-->
+
+```ts
+const { blob, width, height } = await normalizeImage(imageFile);
+await upload(blob);
+```
+
+`width` and `height` are the size of the result in pixels. An image that
+cannot be decoded throws a `DrawError` with the code `unsupportedFormat`.
+
 ## Saving as you go
 
 `document.changed` arrives once per transaction that changed the
