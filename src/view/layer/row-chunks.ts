@@ -76,6 +76,7 @@ import {
   DRAPED_TYPES,
   DrawnFrames,
   isDraped,
+  isRefused,
   type KindChunkState,
   newRowSetSide,
   type RowChunk,
@@ -398,12 +399,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 
   /** Whether the chunks of a set in the view of a frame are built */
   builtInView(set: S, chunks: readonly RowChunk[], frame: TableTurnFrame): boolean {
-    return chunks.every(
-      (chunk) =>
-        chunk.type === 'immediate' ||
-        (chunk.batches && !chunk.stale) ||
-        this.host.turnsOf(set, chunk, frame).length === 0,
-    );
+    return this.eachInView(set, chunks, frame, ({ batches, stale }) => batches !== null && !stale);
   }
 
   // === Letting go ===
@@ -557,11 +553,20 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    */
   private drawable(set: S, view: TableTurnFrame): boolean {
     if (!set.chunks || set.drawing !== this.wanted(set).drawing) return false;
-    return this.drawnChunks(set).every(
-      (chunk) =>
-        chunk.type === 'immediate' ||
-        (chunk.batches && !isRefused(chunk)) ||
-        this.host.turnsOf(set, chunk, view).length === 0,
+    const chunks = this.drawnChunks(set);
+    return this.eachInView(set, chunks, view, (each) => each.batches !== null && !isRefused(each));
+  }
+
+  /** Whether every chunk of a set built that is in a view passes a test */
+  private eachInView(
+    set: S,
+    chunks: readonly RowChunk[],
+    view: TableTurnFrame,
+    test: (chunk: Exclude<RowChunk, { type: 'immediate' }>) => boolean,
+  ): boolean {
+    return chunks.every(
+      (each) =>
+        each.type === 'immediate' || test(each) || this.host.turnsOf(set, each, view).length === 0,
     );
   }
 
@@ -578,11 +583,13 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     return false;
   }
 
-  /** Records that this frame drew rows of a set, on the side it draws */
-  private drew(set: S): void {
-    if (this.env.bothSides) {
-      set.drawnIn.drew(this.frame, isDraped(this.host.cutOf(set).drawing));
-    }
+  /** Records that this frame drew rows of a set on the side it draws, from a chunk of rows or not */
+  private drew(set: S, chunk?: RowsChunkState): void {
+    if (!this.env.bothSides) return;
+    set.drawnIn.drew(this.frame, isDraped(this.host.cutOf(set).drawing));
+    if (!chunk?.draped) return;
+    chunk.drawnIn ??= new DrawnFrames();
+    chunk.drawnIn.mark(this.frame);
   }
 
   /** Cuts a set into chunks for its drawing */
@@ -907,11 +914,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     if (chunk.type === 'rows') {
       this.cuts.reportCoarsening(chunk.batches);
       this.turns.drawRows(set, chunk, from, to, pass, texture);
-      this.drew(set);
-      if (chunk.draped && this.env.bothSides) {
-        chunk.drawnIn ??= new DrawnFrames();
-        chunk.drawnIn.mark(this.frame);
-      }
+      this.drew(set, chunk);
       return;
     }
     this.drew(set);
@@ -1092,11 +1095,6 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     this.rows?.disposeChunk(gpu);
     this.host.makeRoom?.();
   }
-}
-
-/** Whether the batches of a chunk were refused for the share of the parts that give way */
-function isRefused(chunk: RowChunk): boolean {
-  return chunk.type === 'rows' && chunk.batches !== null && chunk.batches.refused > 0;
 }
 
 /** A chunk for a range of rows (none for a range of a chunk without a box) */

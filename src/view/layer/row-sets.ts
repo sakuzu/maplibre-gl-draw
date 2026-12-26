@@ -74,6 +74,15 @@ interface AtOnceChunk {
 export type RowChunk = RowsChunkState | KindChunkState | AtOnceChunk;
 
 /**
+ * Whether the batches of a chunk were refused for the share of the parts that give way
+ *
+ * @internal
+ */
+export function isRefused(chunk: RowChunk): boolean {
+  return chunk.type === 'rows' && chunk.batches !== null && chunk.batches.refused > 0;
+}
+
+/**
  * The ways the rows are drawn: in one draw, by kind, or draped (on the terrain, in the band of the
  * analytic drape: the polygons, the lines and the images are on the drape, the points drawn in one
  * draw, the other rows at once; `draped-at-once` where the program of the drawing in one draw

@@ -257,7 +257,10 @@ describe('the drawing of the rows of a layer', () => {
         geometry: { type: 'Point', coordinates: [-0.5 + i * 0.001, -0.5] },
       })) as never,
     );
+    // (the work takes no time: the budget of a frame ends none of it)
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now());
     const frames = settle(instance);
+    clock.mockRestore();
     // They make a row group after the last one of the table, which is cut again with it at once:
     // two frames more than the row group alone
     expect(frames).toBeLessThanOrEqual(6);
