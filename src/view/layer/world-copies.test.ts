@@ -17,7 +17,9 @@
 import type { CustomRenderMethodInput, Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
 import { LngLatBounds } from 'maplibre-gl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TerrainAnchors } from '../../api/extension/index.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
+import { createRenderContext } from '../../api/impl/render-context.js';
 import type { HitTestStrategy } from '../../dispatcher/hit-test/strategies/base.js';
 import type { FeatureTypeHandler, FrameDrawContext } from '../../extension/index.js';
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../../shared/config/feature-style.js';
@@ -29,6 +31,7 @@ import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { Feature } from '../../store/types.js';
 import { testDrawnShapes } from '../../test-utils.js';
 import { createFeatureCompanionRegistry } from '../feature-companion.js';
+import type { OffsetUniforms } from '../shaders/helpers.js';
 import { createSelectionScope } from '../ui/selection-scope.js';
 import { createCustomLayer } from './custom-layer.js';
 
@@ -159,13 +162,13 @@ function createMapStub(center: number, halfWidth: number): MapLibreMap {
 }
 
 /** A render input with identity matrices (enough to run one frame of an empty Store) */
-function renderInput(): CustomRenderMethodInput {
+function renderInput(projectionTransition = 0): CustomRenderMethodInput {
   const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const projectionData = {
     mainMatrix: identity,
     tileMercatorCoords: [0, 0, 1, 1],
     clippingPlane: [0, 0, 0, 0],
-    projectionTransition: 0,
+    projectionTransition,
     fallbackMatrix: identity,
   };
   return {
@@ -189,6 +192,10 @@ interface ProbeDraw {
   id: string;
   centerLng: number;
   matrixX: number;
+  /** The x translation of the flat map a globe is mixed with */
+  flatX: number;
+  /** The offsets an extension is given */
+  offset: OffsetUniforms;
 }
 
 function probe(id: string, lng: number): Feature {
@@ -230,13 +237,16 @@ function setup(center: number, halfWidth: number, lngs: Record<string, number>) 
       draw: (
         feature: { id: string },
         projectionData: ProjectionData,
-        _zoom: number,
+        zoom: number,
         context: FrameDrawContext,
       ) => {
         draws.push({
           id: feature.id,
           centerLng: context.centerLngLat[0],
           matrixX: (projectionData.mainMatrix as ArrayLike<number>)[12],
+          flatX: (projectionData.fallbackMatrix as ArrayLike<number>)[12],
+          offset: createRenderContext(gl, context, projectionData, zoom, {} as TerrainAnchors)
+            .offset,
         });
       },
     },
@@ -290,6 +300,32 @@ describe('drawing the copies of the world across the antimeridian', () => {
     // The offsets the CPU computes against each center put both next to the camera
     expect(179.9 - (east?.centerLng ?? 0)).toBeCloseTo(-0.05);
     expect(-179.9 - (west?.centerLng ?? 0)).toBeCloseTo(0.15);
+  });
+
+  it('moves the flat map alone, not the sphere, while a globe turns into it', () => {
+    const { gl, layer, draws } = setup(179.95, 0.1, { east: 179.9, west: -179.9 });
+    layer.render(gl, renderInput(0.5));
+
+    expect(draws.map((d) => d.id).sort()).toEqual(['east', 'west']);
+    const east = draws.find((d) => d.id === 'east');
+    const west = draws.find((d) => d.id === 'west');
+    expect(east).toMatchObject({ matrixX: 0, flatX: 0 });
+    expect(west?.matrixX).toBe(0);
+    expect(west?.flatX).toBeCloseTo(1);
+    expect(west?.centerLng).toBeCloseTo(179.95 - 360);
+    // Each copy has the offsets of its own center
+    expect(east?.offset.centerLngLat64[0]).toBeCloseTo(179.95);
+    expect(west?.offset.centerLngLat64[0]).toBeCloseTo(179.95 - 360);
+  });
+
+  it('gives the offsets of the flat map on a globe', () => {
+    const { gl, layer, draws } = setup(139.7, 0.1, { a: 139.65 });
+    const input = renderInput(0.5);
+    const flat = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1200]);
+    Object.assign(input.defaultProjectionData, { fallbackMatrix: flat });
+    layer.render(gl, input);
+    // The distance of the center, which the pictures and the labels are scaled by
+    expect(draws[0].offset.projectionCenter[3]).toBe(1200);
   });
 
   it('draws one copy when the view does not cross the antimeridian', () => {

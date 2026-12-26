@@ -117,7 +117,7 @@ describe('anchor position computation', () => {
         zoom: 5,
         elevationScale: 1e-6,
         mainMatrix: globeMatrix,
-        globe: { transition, fallbackMatrix: flatMatrix },
+        globe: { transition, fallbackMatrix: flatMatrix, clippingPlane: [0, 0, 1, 0] },
         offsetUniforms: OFFSET,
         width: 800,
         height: 600,
@@ -134,6 +134,35 @@ describe('anchor position computation', () => {
     const w = (1 - 0.2 * radius + 1) / 2;
     const y = (100 * 5000 * 1e-6) / 2 / w;
     expect(project(0.5, 5000, 0, 0)?.y).toBeCloseTo((1 - (y * 0.5 + 0.5)) * 600, 6);
+  });
+
+  it('tells what the plane of the horizon clips, a mountain seen over it aside', () => {
+    const frameOf = (meters: number, isGlobe: boolean) =>
+      setAnchorFrame(context, {
+        terrain: createTerrain(meters),
+        zoom: 2,
+        elevationScale: 1e-6,
+        mainMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        // Seen from above [0, 0], the horizon a little nearer than 90 degrees away
+        globe: isGlobe
+          ? { transition: 1, fallbackMatrix: [], clippingPlane: [0, 0, 1, -0.001] }
+          : null,
+        offsetUniforms: OFFSET,
+        width: 800,
+        height: 600,
+      });
+    const { isBeyondHorizon } = createAnchorProjector(context);
+    clearAnchorFrame(context);
+    expect(isBeyondHorizon?.(170, 10)).toBeNull();
+    frameOf(0, true);
+    expect(isBeyondHorizon?.(80, 0)).toBe(false);
+    expect(isBeyondHorizon?.(89.94273, 0)).toBe(true);
+    expect(isBeyondHorizon?.(170, 10)).toBe(true);
+    expect(isBeyondHorizon?.(-190, 10)).toBe(true);
+    frameOf(8000, true);
+    expect(isBeyondHorizon?.(89.94273, 0)).toBe(false);
+    frameOf(0, false);
+    expect(isBeyondHorizon?.(170, 10)).toBe(false);
   });
 
   it('lets the elevation affect the projection (height changes the screen position)', () => {

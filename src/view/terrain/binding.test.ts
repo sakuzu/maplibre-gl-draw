@@ -66,7 +66,7 @@ function renderContextOver(terrain: TerrainContext): RenderContext {
   const base = {
     terrain,
     shaderData: {},
-    mainMatrixArray: new Float64Array(16),
+    flatMatrixArray: new Float64Array(16),
     centerLngLat: [0, 0],
     pixelRatio: 1,
     opacity: 1,

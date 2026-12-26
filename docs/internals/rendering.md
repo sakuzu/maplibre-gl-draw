@@ -291,15 +291,17 @@ error.
 `buildFrameState` plans the copies of the world in view (`planCopies`,
 `frame-state.ts`). Away from the antimeridian, on the globe, and when the
 view is 360 degrees wide or more, there is one copy: the base copy. A view
-across the antimeridian gives two, and each carries what drawing on it
-needs:
+across the antimeridian gives two, also while a globe turns into the flat
+map (between zoom 11 and 12), and each carries what drawing on it needs:
 
 - `view`: the part of the view seen from the copy, in stored longitudes,
   and the ids inside it. `renderLayers` thins retained chunks, immediate
   chunks and datasets with it
 - `projectionData` and `offsetUniforms`: a virtual camera, with the center
-  moved by `-lngShift` and the matrix by `+lngShift`
-  (`translateMatrixByLongitude`). `ShaderInitializer.applyOffsetUniforms`
+  moved by `-lngShift` and the matrix of the flat map by `+lngShift`
+  (`translateMatrixByLongitude`). That is `mainMatrix`, or
+  `fallbackMatrix` while a globe turns into the flat map: its `mainMatrix`
+  is of the sphere, which needs no copy. `ShaderInitializer.applyOffsetUniforms`
   hands them to every renderer
 - `customRendererContext`: the same center and matrix, for custom feature
   renderers and extension overlays
@@ -336,8 +338,7 @@ that the two passes put a vertex on the same place, bit for bit:
 When the whole world is in view and on the globe, a chunk is drawn once
 (`ViewRange.mode` is `once`). Its parts may be packed on different turns, and
 the shader takes the turn of each back, so that every row is drawn at its
-stored longitudes. While the globe turns into the flat map (between zoom 11
-and 12), it is drawn in copies as the flat map is.
+stored longitudes.
 
 ## renderLayers
 

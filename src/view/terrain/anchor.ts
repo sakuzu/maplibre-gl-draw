@@ -142,12 +142,12 @@ export function setAnchorFrame(
 
 /** What the frame of a globe is projected with besides its matrix, or null of a flat map */
 export function anchorGlobeOf(
-  projectionData: Pick<ProjectionData, 'projectionTransition' | 'fallbackMatrix'>,
+  projectionData: Pick<ProjectionData, 'projectionTransition' | 'fallbackMatrix' | 'clippingPlane'>,
 ): AnchorGlobe | null {
   const transition = projectionData.projectionTransition ?? 0;
   if (transition <= 0) return null;
   const fallbackMatrix = Array.from(projectionData.fallbackMatrix as Iterable<number>);
-  return { transition, fallbackMatrix };
+  return { transition, fallbackMatrix, clippingPlane: projectionData.clippingPlane };
 }
 
 /**
@@ -250,6 +250,42 @@ export function projectAnchor(
 }
 
 /**
+ * A position on the unit sphere of MapLibre's globe, raised by its elevation (`projectToSphere` and
+ * `interpolateProjection` of its vertex prelude)
+ */
+function positionOnSphere(
+  lng: number,
+  lat: number,
+  elevationMeters: number,
+): [number, number, number] {
+  const lngRad = (lng * Math.PI) / 180;
+  const latRad = (lat * Math.PI) / 180;
+  const radius = 1 + elevationMeters / UPSTREAM_EARTH_RADIUS_METERS;
+  const parallel = Math.cos(latRad) * radius;
+  return [Math.sin(lngRad) * parallel, Math.sin(latRad) * radius, Math.cos(lngRad) * parallel];
+}
+
+/**
+ * Whether an anchor is behind the horizon of the globe, where the shader clips it
+ * (`globeComputeClippingZ` of MapLibre's vertex prelude)
+ *
+ * @returns null when the terrain is disabled or the frame state has not been established
+ * @internal
+ */
+export function isAnchorBeyondHorizon(
+  context: TerrainContext,
+  lng: number,
+  lat: number,
+): boolean | null {
+  const { mainMatrix, terrain, globe } = context.anchorFrame;
+  if (!mainMatrix || !terrain) return null;
+  if (!globe) return false;
+  const [a, b, c, d] = globe.clippingPlane;
+  const [x, y, z] = positionOnSphere(lng, lat, anchorElevationMeters(context, lng, lat));
+  return a * x + b * y + c * z + d < 0;
+}
+
+/**
  * Maps a position at a given elevation to screen coordinates, with the projection of
  * {@link projectAnchor}
  *
@@ -284,12 +320,7 @@ export function projectAnchorAt(
     // A globe: the place on the unit sphere, raised, mixed with the flat map during the transition
     // (the formula of interpolateProjection of MapLibre)
     const { transition, fallbackMatrix: f } = frame.globe;
-    const lngRad = (drawnLng * Math.PI) / 180;
-    const latRad = (lat * Math.PI) / 180;
-    const radius = 1 + elevationMeters / UPSTREAM_EARTH_RADIUS_METERS;
-    const sx = Math.sin(lngRad) * Math.cos(latRad) * radius;
-    const sy = Math.sin(latRad) * radius;
-    const sz = Math.cos(lngRad) * Math.cos(latRad) * radius;
+    const [sx, sy, sz] = positionOnSphere(drawnLng, lat, elevationMeters);
     clipX = m[0] * sx + m[4] * sy + m[8] * sz + m[12];
     clipY = m[1] * sx + m[5] * sy + m[9] * sz + m[13];
     clipW = m[3] * sx + m[7] * sy + m[11] * sz + m[15];
@@ -352,6 +383,7 @@ export function projectAnchorAt(
 export function createAnchorProjector(context: TerrainContext): AnchorProjector {
   return {
     project: (lng, lat) => projectAnchor(context, lng, lat),
+    isBeyondHorizon: (lng, lat) => isAnchorBeyondHorizon(context, lng, lat),
   };
 }
 

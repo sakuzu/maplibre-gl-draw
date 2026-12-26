@@ -358,7 +358,9 @@ virtual camera:
   units, `translateMatrixByLongitude` in `src/view/shaders/helpers.ts`), so
   the two cancel for the camera: `calculateOffsetUniforms` gives the same
   projection center, and the absolute path of the shader (low zoom) moves
-  by the same amount
+  by the same amount. While a globe turns into the flat map the matrix
+  moved is `fallbackMatrix`, of the flat map mixed in; the sphere has no
+  copies
 - The DEM atlas is handed to the shader in the frame of that camera
 
 The CPU and the GPU use the same formula, and the shift is a whole number

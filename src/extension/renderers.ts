@@ -35,8 +35,11 @@ export interface FrameDrawContext {
   };
   /** Viewport center coordinate [lng, lat] */
   centerLngLat: [number, number];
-  /** The mainMatrix converted into an array */
-  mainMatrixArray: number[];
+  /**
+   * The matrix of the flat map, converted into an array: `mainMatrix`, or `fallbackMatrix` while the
+   * map is a globe (its `mainMatrix` is of the sphere)
+   */
+  flatMatrixArray: number[];
   /**
    * The resolved rendering scale factor (the conversion factor from CSS pixels to device pixels)
    *

@@ -63,8 +63,6 @@ export interface AnchorScreenProjector {
   /**
    * Whether a coordinate lies on the far side of the globe, where nothing of it is drawn although
    * `project` puts it on the disc (absent: no coordinate does)
-   *
-   * It costs far more than `project`, so it is asked only of what is within reach of the click.
    */
   isBeyondHorizon?(coord: Coordinate): boolean;
 }

@@ -210,6 +210,17 @@ describe('isBeyondHorizon of createCoordinateTransform', () => {
     expect(transform.isBeyondHorizon?.([171, 10])).toBe(false);
   });
 
+  it('is what the anchor projection tells, when it can tell', () => {
+    const { transform, unproject } = mapSeeing('globe', [10, 10]);
+    expect(transform.isBeyondHorizon?.([170, 10])).toBe(true);
+    unproject.mockClear();
+    const map = { getProjection: () => ({ type: 'globe' }), unproject };
+    const anchors = { project: () => ({ x: 0, y: 0 }), isBeyondHorizon: () => false };
+    const told = createCoordinateTransform(map as unknown as MapLibreMap, anchors);
+    expect(told.isBeyondHorizon?.([170, 10])).toBe(false);
+    expect(unproject).not.toHaveBeenCalled();
+  });
+
   it('is true for a pole with no place on the screen (a globe zoomed in until it is flat)', () => {
     const unproject = vi.fn(() => {
       throw new Error('Invalid LngLat object: (NaN, NaN)');

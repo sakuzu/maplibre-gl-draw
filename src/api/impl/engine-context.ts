@@ -332,6 +332,7 @@ export function createContext(
   let attachedAnchorProjector: AnchorProjector | null = null;
   const anchorProjector: AnchorProjector = {
     project: (lng, lat) => attachedAnchorProjector?.project(lng, lat) ?? null,
+    isBeyondHorizon: (lng, lat) => attachedAnchorProjector?.isBeyondHorizon?.(lng, lat) ?? null,
   };
   const attachAnchorProjector = (projector: AnchorProjector | null): void => {
     attachedAnchorProjector = projector;

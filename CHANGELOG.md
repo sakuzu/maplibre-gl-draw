@@ -314,6 +314,8 @@ application and an extension of 2.x change.
 - On a globe between zoom 11 and 12, where the globe turns into the flat
   map, the features on the other side of the antimeridian are drawn. They
   were missing.
+- The picture of a point keeps its size while a globe turns into the flat
+  map. It grew up to four times as large on the way from zoom 11 to 12.
 - Over terrain, with many points selected, moving the pointer no longer
   holds the page (about 80 milliseconds a move with 1,024 points).
 - Of several features selected, what is grabbed is the frame drawn around

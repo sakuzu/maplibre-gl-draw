@@ -183,6 +183,11 @@ export interface AnchorGlobe {
   transition: number;
   /** The matrix that takes Mercator coordinates to the clip space of the flat map */
   fallbackMatrix: number[];
+  /**
+   * `u_projection_clipping_plane`: the plane of the horizon, in the units of the sphere. What is
+   * behind it is clipped
+   */
+  clippingPlane: readonly number[];
 }
 
 /**

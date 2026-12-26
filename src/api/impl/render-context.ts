@@ -64,14 +64,14 @@ export function terrainAnchorsOf(
 // The render context
 // ============================================================================
 
-/** The offsets of each projection matrix of a frame */
+/** The offsets of each copy of the world in a frame, by the matrix of its flat map */
 const offsetsByMatrix = new WeakMap<object, OffsetUniforms>();
 
 function offsetOf(base: FrameDrawContext): OffsetUniforms {
-  let offset = offsetsByMatrix.get(base.mainMatrixArray);
+  let offset = offsetsByMatrix.get(base.flatMatrixArray);
   if (!offset) {
-    offset = calculateOffsetUniforms(base.centerLngLat, base.mainMatrixArray);
-    offsetsByMatrix.set(base.mainMatrixArray, offset);
+    offset = calculateOffsetUniforms(base.centerLngLat, base.flatMatrixArray);
+    offsetsByMatrix.set(base.flatMatrixArray, offset);
   }
   return offset;
 }

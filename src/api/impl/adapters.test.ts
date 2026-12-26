@@ -50,7 +50,7 @@ function baseContext(): FrameDrawContext {
   return {
     shaderData: { vertexShaderPrelude: 'prelude', define: '#define X', variantName: 'mercator' },
     centerLngLat: [139.7, 35.6],
-    mainMatrixArray: Array.from({ length: 16 }, (_, i) => (i % 5 === 0 ? 1 : 0)),
+    flatMatrixArray: Array.from({ length: 16 }, (_, i) => (i % 5 === 0 ? 1 : 0)),
     pixelRatio: 2,
     terrain: {} as TerrainContext,
     opacity: 0.5,
@@ -142,7 +142,7 @@ describe('a custom feature type', () => {
     expect(ctx.pixelRatio).toBe(2);
     expect(ctx.opacity).toBe(0.5);
     expect(ctx.shader.variantName).toBe('mercator');
-    expect(ctx.offset).toEqual(calculateOffsetUniforms(base.centerLngLat, base.mainMatrixArray));
+    expect(ctx.offset).toEqual(calculateOffsetUniforms(base.centerLngLat, base.flatMatrixArray));
 
     ctx.line.draw(
       [

@@ -85,7 +85,9 @@ import type { TableLayerSurface } from './table-retained.js';
  * Away from the antimeridian a frame draws one copy, the stored one (lngShift 0). A view
  * across the antimeridian draws a second copy: the features stored on the other side of the
  * line, moved by 360 degrees, through a virtual camera (the center moved by -lngShift and the
- * matrix by +lngShift; `translateMatrixByLongitude` in shaders/helpers.ts). Everything that
+ * matrix of the flat map by +lngShift; `translateMatrixByLongitude` in shaders/helpers.ts).
+ * While a globe turns into the flat map, that matrix is the `fallbackMatrix` of the copy, and its
+ * `mainMatrix`, which is of the sphere, stays as it is. Everything that
  * is not pinned per terrain tile goes through it: the layers, the datasets, the
  * selection UI and the overlays. The analytic drape is drawn per terrain tile with the matrix
  * maplibre gives each tile (the tiles carry their wrap), so it is drawn once.
@@ -125,7 +127,6 @@ export interface FrameState {
   readonly terrainState: TerrainRenderState;
   readonly mapTerrain: MapTerrain;
   readonly centerLngLat: [number, number];
-  readonly mainMatrixArray: number[];
   readonly drapeUsable: boolean;
   readonly wideFallback: boolean;
   /**
@@ -348,12 +349,19 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   r.shaderInitializer.ensureShaders(shaderData);
   r.shaderInitializer.setProjectionData(defaultProjectionData);
   const mainMatrixArray = Array.from(defaultProjectionData.mainMatrix as Iterable<number>);
-  const baseOffsetUniforms = calculateOffsetUniforms(centerLngLat, mainMatrixArray);
+  const transition = defaultProjectionData.projectionTransition ?? 0;
+  // The offsets are of the flat map, on a globe too: the matrix of the sphere takes no Mercator
+  // coordinates, and the distance of the center (its w) is read while a globe turns flat
+  const flatMatrixArray =
+    transition > 0
+      ? Array.from(defaultProjectionData.fallbackMatrix as Iterable<number>)
+      : mainMatrixArray;
+  const baseOffsetUniforms = calculateOffsetUniforms(centerLngLat, flatMatrixArray);
   r.shaderInitializer.applyOffsetUniforms(baseOffsetUniforms);
 
   // Shader initialization of the BoxSelectionRenderer
   r.boxSelectionRenderer.ensureShader(shaderData);
-  const boxOffsetUniforms = calculateOffsetUniforms(centerLngLat, mainMatrixArray);
+  const boxOffsetUniforms = calculateOffsetUniforms(centerLngLat, flatMatrixArray);
   r.boxSelectionRenderer.setOffsetUniforms(boxOffsetUniforms);
 
   // Establish the anchor projection (the single source shared by the positions of the points
@@ -506,7 +514,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   const customRendererContext: FrameDrawContext = {
     shaderData,
     centerLngLat,
-    mainMatrixArray,
+    flatMatrixArray,
     pixelRatio: dpr,
     terrain: terrainContext,
     // An overlay does not belong to a layer. The layer loop passes each layer its own opacity
@@ -538,7 +546,6 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   });
 
   // The copies of the world in view, and what all of them show together
-  const transition = defaultProjectionData.projectionTransition ?? 0;
   const filter = narrowingFilterOf(r);
   const range = frameRangeOf(
     filter?.getRange() ?? null,
@@ -561,7 +568,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     renderers: r,
     displayList: input.displayList,
     center: centerLngLat,
-    mainMatrixArray,
+    flatMatrixArray,
     // The features selected one by one are framed where they are drawn
     rows: useRows ? drawnRowsIn(store, input.drawn) : undefined,
     excluded,
@@ -582,7 +589,6 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     terrainState,
     mapTerrain,
     centerLngLat,
-    mainMatrixArray,
     drapeUsable,
     wideFallback,
     useRows,
@@ -771,6 +777,11 @@ function narrowingFilterOf(renderers: Renderers | null): ViewportFilter | undefi
  * (center and matrix moved by the copy's shift, computed in 64 bits) and the DEM atlas in the
  * frame of that camera. The globe has no seam, so it keeps one copy; while it turns into the
  * flat map, the flat map mixed in is moved for each copy, and the globe stays as it is.
+ *
+ * What is drawn whole on each copy (the frames of sets, the overlays of extensions) is a turn away
+ * from the view on the wrong copy, or `1 - transition` of a turn while the globe is mixed in. With
+ * the projection `globe` of maplibre that is off the screen but for the first thousandths of a zoom
+ * level.
  */
 export function planCopies(
   baseCopy: CopyPass,
@@ -778,7 +789,8 @@ export function planCopies(
     renderers: Renderers | null;
     displayList: DisplayListCache;
     center: [number, number];
-    mainMatrixArray: number[];
+    /** The matrix of the flat map (`FrameDrawContext.flatMatrixArray`) */
+    flatMatrixArray: number[];
     /** The rows the layers are drawn from (undefined when they are drawn from their features) */
     rows: DrawnRows | undefined;
     excluded: Set<string> | null;
@@ -824,21 +836,16 @@ export function planCopies(
     }
 
     // The virtual camera of this copy
-    const isMixed = options.transition > 0;
-    const moved = isMixed
-      ? Array.from(baseCopy.projectionData.fallbackMatrix)
-      : options.mainMatrixArray;
-    const flatMatrix = translateMatrixByLongitude(moved, shift);
-    const matrix = isMixed ? options.mainMatrixArray : flatMatrix;
+    const matrix = translateMatrixByLongitude(options.flatMatrixArray, shift);
     const center: [number, number] = [options.center[0] - shift, options.center[1]];
     // The same array type as the matrix maplibre hands over (it is uploaded as it is)
-    const name = isMixed ? 'fallbackMatrix' : 'mainMatrix';
+    const name = options.transition > 0 ? 'fallbackMatrix' : 'mainMatrix';
     const baseMatrix = baseCopy.projectionData[name] as unknown;
     const projectionData = {
       ...baseCopy.projectionData,
       [name]: (baseMatrix instanceof Float32Array
-        ? new Float32Array(flatMatrix)
-        : new Float64Array(flatMatrix)) as unknown as CopyPass['projectionData']['mainMatrix'],
+        ? new Float32Array(matrix)
+        : new Float64Array(matrix)) as unknown as CopyPass['projectionData']['mainMatrix'],
     };
     const base = baseCopy.terrainState;
     const terrainState: TerrainRenderState = base.active
@@ -860,7 +867,7 @@ export function planCopies(
       customRendererContext: {
         ...baseCopy.customRendererContext,
         centerLngLat: center,
-        mainMatrixArray: matrix,
+        flatMatrixArray: matrix,
       },
       features,
       selectedFeatures: selected,

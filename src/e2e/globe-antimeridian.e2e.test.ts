@@ -57,8 +57,15 @@ afterAll(async () => {
   await browser?.close();
 });
 
-/** Draws a shape, and tells how far (CSS pixels) its middle is from where the map has it */
-async function offsetOf(page: Page, geometry: Geometry, selected: boolean): Promise<number> {
+/**
+ * Draws a shape, and tells how many pixels it changes and how far (CSS pixels) their middle is from
+ * where the map has it
+ */
+async function drawnOf(
+  page: Page,
+  geometry: Geometry,
+  selected: boolean,
+): Promise<{ count: number; off: number }> {
   return page.evaluate(
     async ([shape, select]) => {
       const { map, draw } = window as unknown as E2EWindow;
@@ -91,7 +98,7 @@ async function offsetOf(page: Page, geometry: Geometry, selected: boolean): Prom
         sumX += ((i / 4) % canvas.width) + 0.5;
       }
       const ratio = canvas.width / canvas.clientWidth;
-      return Math.abs(sumX / count / ratio - map.project([-179.99, 0]).x);
+      return { count, off: Math.abs(sumX / count / ratio - map.project([-179.99, 0]).x) };
     },
     [geometry, selected] as const,
   );
@@ -108,12 +115,13 @@ describe('across the antimeridian of a globe', () => {
       });
       await settle(page);
       for (const shape of SHAPES) {
-        for (const selected of [false, true]) {
-          // (NaN, which is not less, when nothing is drawn)
-          expect(await offsetOf(page, shape, selected), `${shape.type} ${selected}`).toBeLessThan(
-            3,
-          );
-        }
+        const alone = await drawnOf(page, shape, false);
+        const selected = await drawnOf(page, shape, true);
+        expect(alone.count, shape.type).toBeGreaterThan(0);
+        expect(alone.off, shape.type).toBeLessThan(3);
+        // The frame and the handles around it
+        expect(selected.count, shape.type).toBeGreaterThan(alone.count + 100);
+        expect(selected.off, shape.type).toBeLessThan(3);
       }
       await page.close();
     });

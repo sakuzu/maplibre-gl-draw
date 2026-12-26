@@ -169,8 +169,8 @@ export interface ViewRange extends ViewSpan {
   readonly center: number;
   /**
    * How the frame draws the world: `copies` on the flat map with a view less than 360 degrees
-   * wide, one pass for each copy in view (one or two); `once` when the whole world is in view and
-   * on the globe, one pass
+   * wide and while a globe turns into the flat map, one pass for each copy in view (one or two);
+   * `once` when the whole world is in view and on the globe, one pass
    */
   readonly mode: 'copies' | 'once';
   /**
