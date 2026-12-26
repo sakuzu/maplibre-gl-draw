@@ -959,8 +959,9 @@ describe('the examples', () => {
         (shown) => (window as unknown as E2EWindow).draw.datasets.get('cells')?.setVisible(shown),
         visible,
       );
-    await framesDrawn(page);
     await showCells(false);
+    // Waited for once they are hidden: a frame with them may still be asked for until then
+    await framesDrawn(page);
     await expect
       .poll(async () => (await stats('points'))?.total ?? 0, { timeout: browserTimeout(10_000) })
       .toBeGreaterThan(0);
