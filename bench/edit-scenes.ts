@@ -1030,7 +1030,7 @@ function layerScenes(): { drags: Scene[]; camera: Scene[] } {
       name: 'dragCompanioned',
       label:
         `Drag one area of ${COMPANIONED_VERTICES.toLocaleString('en')} vertices with a ` +
-        'companion, drawn and framed one at a time, a move per frame',
+        'companion, a move per frame',
       async prepare(ctx) {
         const { companionProviders } = ctx.draw.extensions;
         // Not the document the other scenes open

@@ -213,10 +213,9 @@ the first draws the whole grid before it zooms in by 4, and the second
 moves 1,025 features spread over the 100,000 rows.
 
 `dragCompanioned` adds to the document an area of 10,000 vertices that has
-a companion (a shape an extension draws beside a feature). Such a feature
-is drawn one at a time, and the box of its frame is worked out from its
-positions on the CPU in every frame: compare its frames with those of
-`drag`.
+a companion (a shape an extension draws beside a feature): compare its
+frames with those of `drag`. The last long frame of either is that of the
+write, after the button is let go of.
 
 `open` and `import` start from a document with the layer and no
 features. The box and the drag are made with the events of the mouse sent
