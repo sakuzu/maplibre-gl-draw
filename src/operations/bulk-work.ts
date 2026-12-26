@@ -279,9 +279,10 @@ export interface BulkStartOptions {
    */
   readonly operationId?: number;
   /**
-   * True when the edit is written before `start` returns, instead of in a later task: for an edit a
+   * True when the first part of the edit is written before `start` returns, instead of in a later
+   * task (the whole of it, unless its rows take more than the time of a part): for an edit a
    * key or the window ends, which a page closed or a long frame right after it would lose. It is
-   * written in later tasks all the same when its target has more rows than the first part writes
+   * written in later tasks all the same when its target has more rows than a first part may write
    * (a page closed would keep a part of it), while another edit is under way, or in a
    * transaction. Not to be given from a listener of the Store, which cannot write it
    */

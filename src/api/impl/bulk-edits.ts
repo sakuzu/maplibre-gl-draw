@@ -16,9 +16,9 @@
  *   included: the time the rows of a part took, with the listeners, gives the number of rows of
  *   the next part, and a part also ends once its writes alone have taken the budget. The first
  *   part, written before the work of the listeners is known, writes `BULK_BATCH_MAX` rows at most.
- *   A part writes one row at least, however long it takes. An edit started with
- *   `BulkStartOptions.atOnce` is written before `start` returns, when it fits in the first part
- *   and nothing else is being written.
+ *   A part writes one row at least, however long it takes. The first part
+ *   of an edit started with `BulkStartOptions.atOnce` is written before `start` returns, when the
+ *   target has `BULK_BATCH_MAX` rows at most and nothing else is being written.
  * - An edit that writes several features at a time is given them in batches, the locked ones and
  *   the ones deleted meanwhile left out, and the clock is read after each batch. The first batch
  *   is small (`BULK_FIRST_BATCH`); each next one is as many rows as the time a row of the batch
@@ -803,7 +803,7 @@ export function createBulkEdits(
     next();
   };
 
-  /** Whether an edit just started may be written now, in no task of its own, and in one part */
+  /** Whether an edit just started may be written now, in no task of its own */
   const writesNow = (edit: Edit): boolean =>
     edit.size <= BULK_BATCH_MAX &&
     head() === edit &&
