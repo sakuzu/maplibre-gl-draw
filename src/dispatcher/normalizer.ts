@@ -85,9 +85,6 @@ const LONG_PRESS_TIME = 500;
 const DOUBLE_TAP_TIME = 300;
 /** Two taps closer than this in distance form a dblclick (pixels) */
 const DOUBLE_TAP_DISTANCE = 20;
-/** How late the timer of a long press runs for the page to have been busy (ms) */
-const LONG_PRESS_LATE = 50;
-
 /**
  * After a touch, the browser emits compatibility mouse events (mousemove, mousedown,
  * mouseup, click) for the same tap. They are ignored for this long after the last
@@ -356,9 +353,9 @@ export function createInputNormalizer(
       const fire = (): void => {
         current.longPressTimer = null;
         if (press !== current || current.dragging) return;
-        // Overdue: the page was busy, and the release or the move of the finger may wait behind
-        // this task. They are handled first, once
-        if (!asked && performance.now() - due > LONG_PRESS_LATE) {
+        // Overdue: the page may have been busy, and the release or the move of the finger wait
+        // behind this task. They are handled first, once
+        if (!asked && performance.now() > due) {
           asked = true;
           current.longPressTimer = setTimeout(fire, 0);
           return;

@@ -392,7 +392,7 @@ describe('InputNormalizer', () => {
       const start = performance.now();
       const clock = vi.spyOn(performance, 'now').mockReturnValue(start);
       touch('touchstart', [{ x: 100, y: 100 }], { timeStamp: start });
-      clock.mockReturnValue(start + 800);
+      clock.mockReturnValue(start + 530);
       vi.advanceTimersToNextTimer();
       return { start, clock };
     };

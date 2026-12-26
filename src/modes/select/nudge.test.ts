@@ -194,6 +194,31 @@ describe('a hold of the arrow keys', () => {
     expect(shown()).toBeNull();
   });
 
+  it('writes no part of a move of more features than one part writes, before the release returns', async () => {
+    const ids = Array.from({ length: 1025 }, (_, i) => `many${i}`);
+    for (const id of ids) store.createFeature(square(id, 0, 0));
+    store.setSelection('feature', ids);
+    const nudges = new Nudges();
+    nudges.press(context, 'ArrowRight', NO_MODIFIERS);
+    nudges.release('ArrowRight');
+    expect(writes).toEqual([]);
+    await written();
+    expect(writes.flat()).toHaveLength(1025);
+  });
+
+  it('writes a move a blur ends while the Store tells a change, once it is told', async () => {
+    const canvas = new EventTarget();
+    Object.assign(context.map, { getCanvas: () => canvas });
+    const nudges = new Nudges();
+    nudges.press(context, 'ArrowRight', NO_MODIFIERS);
+    const stop = rows.subscribe(() => canvas.dispatchEvent(new Event('blur')));
+    store.updateLayer('l1', { name: 'renamed' });
+    stop();
+    expect(writes).toEqual([]);
+    await written();
+    expect(writes).toEqual([['f1', 'f2']]);
+  });
+
   it('writes it after the edit under way, each in its turn', async () => {
     const nudges = new Nudges();
     const work = { writeFeature: (id: string) => void store.updateFeature(id, { visible: false }) };

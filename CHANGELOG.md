@@ -336,8 +336,9 @@ application and an extension of 2.x change.
   without `sourceCapabilities`, or a quick tap become a long press. A press
   is timed by when the input happened (`timeStamp`) and not by when the
   page handled it.
-- A move of the selection with the arrow keys is written as the key is let
-  go of, and is no longer lost when the page is closed right after.
+- A move of up to 1,024 selected features with the arrow keys is written as
+  the key is let go of, and is no longer lost when the page is closed right
+  after.
 - The rotate handle of the selection stands off the frame by
   `selectionStyle.rotateHandle.distance` CSS pixels on a map seen from
   above, as the option says. It stood about twice as far at the equator,

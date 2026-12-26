@@ -14,8 +14,8 @@
  * last is let go of, when the map or the window loses the focus or the window is hidden, when the
  * selection changes, and when the select mode writes it (a
  * mouse press, a drag started, the mode left): a hold is one operation of the document, written
- * back as one. For a key let go of and a window left, the first part of the write is written in the
- * same task: a page closed right after keeps the move. Nothing is written while a key is down: the wait of the system before its first
+ * back as one. For a key let go of and a window hidden, it is written in the same task, so that a
+ * page closed right after keeps the move (up to the rows one part writes). Nothing is written while a key is down: the wait of the system before its first
  * repeat (about 500 ms on Windows) writes nothing. Only once a repeat has come, a hold without a
  * press for {@link NUDGE_IDLE_MS} is written too, for a key let go of whose release was lost. A
  * whole document replaced (a change of the store with `reset`) drops the hold without a write. Its sketch
@@ -202,7 +202,7 @@ export class Nudges {
    * arrived, at once when it writes nothing
    *
    * @param atOnce - Whether it is written before this returns (`BulkStartOptions.atOnce`), for a
-   *   key let go of and a window left: a page closed right after, or a long frame before the next
+   *   key let go of and a window hidden: a page closed right after, or a long frame before the next
    *   task, does not lose the move. Not from a listener of the Store
    */
   flush(atOnce = false): void {
@@ -291,7 +291,8 @@ export class Nudges {
     const hidden = (): void => {
       if (document?.visibilityState === 'hidden') write(true);
     };
-    const blurred = (): void => write(true);
+    // A script may take the focus away in a listener of the Store, which cannot write it
+    const blurred = (): void => write(false);
     canvas?.addEventListener?.('blur', blurred);
     view?.addEventListener('blur', blurred);
     document?.addEventListener('visibilitychange', hidden);

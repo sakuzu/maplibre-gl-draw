@@ -97,7 +97,7 @@ export interface TransformStartOptions {
   readonly edit?: EditOptions;
   /** The number of the operation of the edit, taken before it starts (a new one when left out) */
   readonly operationId?: number;
-  /** Whether the first part is written before `start` returns ({@link BulkStartOptions.atOnce}) */
+  /** Whether it is written before `start` returns ({@link BulkStartOptions.atOnce}) */
   readonly atOnce?: boolean;
   /** How the center a rotation turns about is decided (a move and a scaling do not read it) */
   readonly rotationCenter: RotationCenterRule;

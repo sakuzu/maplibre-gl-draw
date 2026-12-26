@@ -201,6 +201,8 @@ describe('one write per hold of an arrow key (user decision 13)', () => {
         document.dispatchEvent(new Event('visibilitychange'));
       }
       expect(marked(), `written at the ${how}`).toBe(true);
+      // At once when the window is hidden (a tab closed); a script may blur in a listener
+      expect(operations).toHaveLength(how === 'hidden' ? 1 : 0);
       await arrive();
       expect(operations).toHaveLength(1);
     }
