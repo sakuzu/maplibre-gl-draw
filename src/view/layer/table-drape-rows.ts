@@ -63,25 +63,29 @@ export function drapeRowsOf(
         }
         list.push(insert);
       }
+      const tellHidden = (group: RowGroup, row: number): void => {
+        if (!hiddenRow) return;
+        const type = reader.typeOf(group, row);
+        if (!isCollectedForDrape(type) && reader.hasGeometry(group, row)) hiddenRow(type);
+      };
       const visitRow = (group: RowGroup, row: number): void => {
         if (reader.notDrawn(group, row)) return;
         const ref = reader.refOf(group, row);
+        // Before anything of the row is decoded: a filter may hide most of a large layer
+        if (hasRowBit(filtered, ref)) {
+          tellHidden(group, row);
+          return;
+        }
         const id = reader.idOf(ref);
         if (id === undefined) return;
-        const type = reader.typeOf(group, row);
         const groupId = reader.groupIdOf(group, row);
-        if (
-          hasRowBit(filtered, ref) ||
-          hidden.has(id) ||
-          (groupId !== undefined && hidden.has(groupId))
-        ) {
-          if (hiddenRow && !isCollectedForDrape(type) && reader.hasGeometry(group, row)) {
-            hiddenRow(type);
-          }
+        if (hidden.has(id) || (groupId !== undefined && hidden.has(groupId))) {
+          tellHidden(group, row);
           return;
         }
         const geometry = rowGeometryOf(rows, group, row);
         if (!geometry) return;
+        const type = reader.typeOf(group, row);
         const style = reader.styleNumberOf(group, row);
         const ruleColor = (): string | null => slots.ruleColorOf(group, row);
         const coordinates = geometry.reader.coordinatesOf(geometry.at);

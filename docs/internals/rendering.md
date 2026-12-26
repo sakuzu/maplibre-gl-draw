@@ -1980,8 +1980,8 @@ selection sliced this way gives the same winners as one run in one go.
 
 A change of the drawn rows builds no chunk and does not advance the
 revision of the drape (the drape draws polygons and lines, which the
-thinning never removes; `drapeFeatures` ignores the drawn rows). The chunks
-hold the points of every band, and a texture holds the state of each row
+thinning never removes; `drapeRows` ignores the drawn rows, and tells the
+places of the points left out as well, `cuts.ts`). The chunks hold the points of every band, and a texture holds the state of each row
 (`RowStateTexture`, `view/renderers/row-state.ts`):
 
 - `DatasetRowsDrawing` compares the mask of the drawn rows with the one the
