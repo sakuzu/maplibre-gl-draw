@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
+import { wrapLongitude } from '../../shared/math/longitude.js';
 import type { Feature } from '../../store/types.js';
 import {
   computeCombinedGeoBoundingBox,
@@ -90,33 +91,6 @@ describe('computeFeatureGeoBoundingBox the zero-area path', () => {
   });
 });
 
-describe('a point on the far side of the globe', () => {
-  const farOf100: CoordinateTransform = {
-    ...transform,
-    isBeyondHorizon: (lngLat) => lngLat[0] > 100,
-  };
-  const pointAt = (lng: number, lat: number) =>
-    makeFeature({ type: 'Point', geometry: { type: 'Point', coordinates: [lng, lat] } });
-
-  it('has no box', () => {
-    const box = (lng: number) =>
-      computeFeatureGeoBoundingBox(pointAt(lng, 10), farOf100, DEFAULT_SELECTION_CONFIG, PLACE);
-    expect(box(170)).toBeNull();
-    expectFiniteBbox(box(90));
-  });
-
-  it('is held by its coordinate in the box of several features', () => {
-    const box = computeCombinedGeoBoundingBox(
-      [pointAt(90, 0), pointAt(170, 10)],
-      farOf100,
-      DEFAULT_SELECTION_CONFIG,
-      PLACE,
-    );
-    expect(box?.topRight).toEqual([170, 10]);
-    expect(box?.topLeft[0]).toBeLessThan(90);
-  });
-});
-
 describe('computeCombinedGeoBoundingBox', () => {
   it('returns a finite bbox for a multi-selection including a single-point MultiPoint', () => {
     const multiPoint = makeFeature({
@@ -143,39 +117,90 @@ describe('computeCombinedGeoBoundingBox', () => {
   });
 });
 
-describe('the box of an area on the far side of the globe', () => {
-  const area = makeFeature({
-    type: 'Polygon',
-    geometry: {
-      type: 'Polygon',
-      coordinates: [
-        [
-          [160, 0],
-          [180, 0],
-          [180, 20],
-          [160, 20],
-          [160, 0],
-        ],
-      ],
+describe('on a globe', () => {
+  /**
+   * A globe that puts everything on its near side around [0, 20], where the pointer is, and what is
+   * within 90 degrees of it where it is; `map.project` throws beyond the poles
+   */
+  const globe: CoordinateTransform = {
+    project: ([lng, lat]) => {
+      if (Math.abs(lat) > 90) throw new Error('Invalid LngLat latitude value');
+      return { x: lng * 100, y: -lat * 100 };
     },
-  });
-  /** A globe that puts everything on its near side, as it does the far side */
-  const nearSide: CoordinateTransform = {
-    project: () => ({ x: 0, y: 0 }),
-    unproject: () => ({ lng: 0, lat: 20 }),
-    isBeyondHorizon: () => true,
+    unproject: ({ x, y }) => ({ lng: wrapLongitude(x / 100), lat: -y / 100 }),
+    isBeyondHorizon: ([lng]) => Math.abs(wrapLongitude(lng)) > 90,
+    isGlobe: () => true,
+  };
+  const pointAt = (lng: number, lat: number) =>
+    makeFeature({ type: 'Point', geometry: { type: 'Point', coordinates: [lng, lat] } });
+  const areaOf = (west: number, south: number, east: number, north: number) =>
+    makeFeature({
+      type: 'Polygon',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [west, south],
+            [east, south],
+            [east, north],
+            [west, north],
+            [west, south],
+          ],
+        ],
+      },
+    });
+  /** Whether a press at a place is inside the frame of features */
+  const takes = (features: Feature[], lng: number, lat: number): boolean => {
+    const place = { zoom: 2, pointerLng: lng };
+    const box = computeCombinedGeoBoundingBox(features, globe, DEFAULT_SELECTION_CONFIG, place);
+    return box !== null && isPointInGeoBoundingBox([lng, lat], box);
   };
 
-  it('stays around the area, wherever the map projects it', () => {
-    const place = { zoom: 7, pointerLng: 170 };
-    const box = computeFeatureGeoBoundingBox(area, nearSide, DEFAULT_SELECTION_CONFIG, place);
-    expect(box && isPointInGeoBoundingBox([170, 10], box)).toBe(true);
-    expect(box && isPointInGeoBoundingBox([0, 20], box)).toBe(false);
+  it('a point of the far side has no box, and one of the near side has', () => {
+    expect(takes([pointAt(170, 10)], 170, 10)).toBe(false);
+    expect(takes([pointAt(80, 10)], 80, 10)).toBe(true);
   });
 
-  it('is on the copy of the world the pointer is on', () => {
-    const place = { zoom: 7, pointerLng: -190 };
-    const box = computeFeatureGeoBoundingBox(area, nearSide, DEFAULT_SELECTION_CONFIG, place);
-    expect(box && isPointInGeoBoundingBox([-190, 10], box)).toBe(true);
+  it('a point at the antimeridian is taken from both sides of it', () => {
+    const near: CoordinateTransform = { ...globe, isBeyondHorizon: () => false };
+    for (const pointerLng of [179.999, -179.999]) {
+      const place = { zoom: 2, pointerLng };
+      const box = computeFeatureGeoBoundingBox(
+        pointAt(180, 0),
+        near,
+        DEFAULT_SELECTION_CONFIG,
+        place,
+      );
+      expect(box && isPointInGeoBoundingBox([pointerLng, 0], box)).toBe(true);
+      expect(box && isPointInGeoBoundingBox([0, 0], box)).toBe(false);
+    }
+  });
+
+  it('the box of an area stays around it, on the copy of the world of the pointer', () => {
+    const area = areaOf(160, 0, 200, 20);
+    expect(takes([area], 0, 10)).toBe(false);
+    expect(takes([area], 170, 10)).toBe(true);
+    expect(takes([area], -170, 10)).toBe(true);
+  });
+
+  it('the box of several features does not go round the world', () => {
+    // The longitude opposite the pointer is between the two
+    const areas = [areaOf(-25, 0, -15, 20), areaOf(20, 0, 30, 20)];
+    expect(takes(areas, 175, 10)).toBe(false);
+    expect(takes(areas, 0, 10)).toBe(true);
+    const points = [pointAt(-20, 0), pointAt(30, 20)];
+    expect(takes(points, 175, 10)).toBe(false);
+    expect(takes(points, 0, 10)).toBe(true);
+    // One near and one far
+    expect(takes([areaOf(95, 0, 105, 20), areaOf(5, 0, 15, 20)], -175, 10)).toBe(false);
+  });
+
+  it('the box of an area that reaches a pole can be projected', () => {
+    const place = { zoom: 2, pointerLng: 0 };
+    const area = areaOf(-180, -90, 180, -63);
+    const box = computeFeatureGeoBoundingBox(area, globe, DEFAULT_SELECTION_CONFIG, place);
+    expect(
+      box && [box.bottomLeft, box.bottomRight].map((corner) => globe.project(corner)),
+    ).toHaveLength(2);
   });
 });

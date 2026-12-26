@@ -142,3 +142,34 @@ describe('an area on the far side of the globe, selected', () => {
     expect(await dragCorner(170)).toBe(true);
   });
 });
+
+describe('two areas on the far side of the globe, selected', () => {
+  it('are not changed by a drag of the near side between their longitudes', {
+    timeout: browserTimeout(60_000),
+  }, async () => {
+    const page = await openMapPage(browser, bundle, { center: [175, 10], zoom: 1.2 });
+    await page.evaluate(() => {
+      const { map, draw } = window as unknown as E2EWindow;
+      map.setProjection({ type: 'globe' });
+      const ids = [-25, 20].map((west) => {
+        const ring = [
+          [west, 0],
+          [west + 10, 0],
+          [west + 10, 20],
+          [west, 20],
+          [west, 0],
+        ] as [number, number][];
+        const geometry = { type: 'Polygon' as const, coordinates: [ring] };
+        return draw.features.create({ type: 'Polygon', geometry })?.id ?? '';
+      });
+      draw.selection.set('feature', ids);
+    });
+    await settle(page);
+    const before = JSON.stringify(await features(page));
+    const from = await pageOf(page, [175, 10]);
+    await drag(page, from, { x: from.x + 40, y: from.y });
+    await settle(page);
+    expect(JSON.stringify(await features(page))).toBe(before);
+    await page.close();
+  });
+});

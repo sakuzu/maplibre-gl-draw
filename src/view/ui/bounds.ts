@@ -15,12 +15,13 @@
 
 import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
-import { applyMarginToBoundingBox } from '../../shared/math/index.js';
+import { applyMarginToBoundingBox, clampCoordinate } from '../../shared/math/index.js';
 import { nearestLongitude } from '../../shared/math/longitude.js';
 import type { Coordinate, Feature } from '../../store/types.js';
 import {
   type BoundingBoxCoords,
   computeBoundingBox,
+  computeCombinedBoundingBox,
   hasZeroArea,
   resolvePointFrameCornersWith,
   type SelectionExtensionRegistry,
@@ -36,10 +37,10 @@ export interface GeoBoxPlace {
 /**
  * Widens a box by the margin of the frame, for the test of a point against it and its handles
  *
- * The margin is taken on the screen and brought back to the map. The screen gives back the near
- * side of the globe for a corner of the far side, so a box with such a corner is widened on the map
- * plane, as its frame is drawn, and stays where it is. It is given on the copy of the world nearest
- * to the pointer, on which the transform puts the others.
+ * On a flat map the margin is taken on the screen and brought back, which leaves the box on the
+ * copy of the world the transform projects it on. A globe does not give back what it projects
+ * (`CoordinateTransform.isGlobe`), so there the box is widened on the map plane, as its frame is
+ * drawn, and moved as a whole to the copy of the world nearest to the pointer.
  */
 export function widenBox(
   bbox: BoundingBoxCoords,
@@ -47,14 +48,14 @@ export function widenBox(
   transform: CoordinateTransform,
   place: GeoBoxPlace,
 ): BoundingBoxCoords {
-  const corners = [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft];
-  if (!corners.some((corner) => transform.isBeyondHorizon?.(corner))) {
+  if (!transform.isGlobe?.()) {
     return { ...applyMarginToBoundingBox(bbox, margin, transform), center: bbox.center };
   }
   const wide = applyMarginToBoundingBox(bbox, margin, transform, place.zoom);
   const middle = (wide.topLeft[0] + wide.bottomRight[0]) / 2;
   const shift = nearestLongitude(middle, place.pointerLng) - middle;
-  const at = (coord: Coordinate): Coordinate => [coord[0] + shift, coord[1]];
+  // The margin can pass a pole, and the map projects no latitude beyond it
+  const at = ([lng, lat]: Coordinate): Coordinate => clampCoordinate([lng + shift, lat]);
   return {
     topLeft: at(wide.topLeft),
     topRight: at(wide.topRight),
@@ -101,6 +102,7 @@ export function computeFeatureGeoBoundingBox(
       selectionBbox.center,
       transform,
       margin,
+      place,
       extensions,
     );
   }
@@ -135,6 +137,13 @@ export function computeCombinedGeoBoundingBox(
     return computeFeatureGeoBoundingBox(features[0], transform, config, place, extensions);
   }
 
+  // On a globe, the box of their coordinates, widened as a whole: it is what the frame is drawn
+  // from, and holds the points of the far side too
+  if (transform.isGlobe?.()) {
+    const bbox = computeCombinedBoundingBox(features, extensions);
+    return bbox && widenBox(bbox, config.boundingBox.margin, transform, place);
+  }
+
   // For several features, an AABB containing all the vertices is computed
   let minLng = Number.POSITIVE_INFINITY;
   let maxLng = Number.NEGATIVE_INFINITY;
@@ -143,20 +152,10 @@ export function computeCombinedGeoBoundingBox(
 
   for (const feature of features) {
     const bbox = computeFeatureGeoBoundingBox(feature, transform, config, place, extensions);
-    // A point on the far side of the globe counts by its coordinate alone: the frame of several
-    // features is a box on the map, and holds that point as well
-    const center = bbox ? null : computeBoundingBox(feature, extensions)?.center;
-    if (!bbox && !center) continue;
+    if (!bbox) continue;
 
     // Update the min/max of the 4 corners
-    const corners = bbox
-      ? [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]
-      : [
-          [
-            nearestLongitude((center as Coordinate)[0], place.pointerLng),
-            (center as Coordinate)[1],
-          ],
-        ];
+    const corners = [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft];
     for (const corner of corners) {
       minLng = Math.min(minLng, corner[0]);
       maxLng = Math.max(maxLng, corner[0]);
@@ -191,6 +190,7 @@ function computeSingleCoordGeoBoundingBox(
   coord: Coordinate,
   transform: CoordinateTransform,
   margin: number,
+  place: GeoBoxPlace,
   extensions: SelectionExtensionRegistry | undefined,
 ): BoundingBoxCoords {
   const center = transform.project(coord);
@@ -200,18 +200,15 @@ function computeSingleCoordGeoBoundingBox(
     ? extensions.resolvePointFrameCorners(feature, center, margin)
     : resolvePointFrameCornersWith(undefined, undefined, feature, center, margin);
 
-  // Convert the 4 corners in screen coordinates into geographic coordinates
-  const [topLeft, topRight, bottomRight, bottomLeft] = corners.map((corner) =>
-    transform.unproject(corner),
-  );
+  // Convert the 4 corners in screen coordinates into geographic coordinates, on the copy of the
+  // world nearest to the pointer: a globe gives the corners across the antimeridian on another one
+  const lng = nearestLongitude(coord[0], place.pointerLng);
+  const [topLeft, topRight, bottomRight, bottomLeft] = corners.map((corner): Coordinate => {
+    const at = transform.unproject(corner);
+    return [nearestLongitude(at.lng, lng), at.lat];
+  });
 
-  return {
-    topLeft: [topLeft.lng, topLeft.lat],
-    topRight: [topRight.lng, topRight.lat],
-    bottomRight: [bottomRight.lng, bottomRight.lat],
-    bottomLeft: [bottomLeft.lng, bottomLeft.lat],
-    center: coord,
-  };
+  return { topLeft, topRight, bottomRight, bottomLeft, center: coord };
 }
 
 /**

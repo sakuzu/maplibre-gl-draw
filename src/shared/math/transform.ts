@@ -106,6 +106,12 @@ export interface CoordinateTransform {
    * `project` puts it on the disc (absent: no coordinate does, as on a flat map)
    */
   isBeyondHorizon?(lngLat: Coordinate): boolean;
+
+  /**
+   * Whether the map is a globe: `unproject` then gives longitudes in [-180, 180] and no place of
+   * the far side, so that `project` and `unproject` are not the inverse of each other (absent: no)
+   */
+  isGlobe?(): boolean;
 }
 
 /**
@@ -170,6 +176,7 @@ export function createCoordinateTransform(
   return {
     project,
     unproject,
+    isGlobe: () => isGlobeProjection(map),
     isBeyondHorizon: (coord) => {
       if (!isGlobeProjection(map)) return false;
       // What is seen where the coordinate is projected is the near side
