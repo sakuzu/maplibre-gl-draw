@@ -276,12 +276,14 @@ window.orderReady = (async (): Promise<void> => {
   });
 
   // Draw until every tile is in, the drape has settled on its index and nothing is left to do
-  for (let i = 0; i < 400; i++) {
+  let settled = false;
+  for (let i = 0; i < 400 && !settled; i++) {
     await drawFrame();
-    const settled = map.areTilesLoaded() && draw.debug.terrain().drape.used;
-    if (i > 30 && settled && !draw.hasPendingWork()) break;
+    settled =
+      i > 30 && map.areTilesLoaded() && draw.debug.terrain().drape.used && !draw.hasPendingWork();
   }
   const { used, reason, edgeCount } = draw.debug.terrain().drape;
+  if (!settled) throw new Error(`the drawing did not settle (drape: ${String(reason)})`);
   setStatus(
     `cuts=${cuts} entries=${entries} as=${asDatasets ? 'dataset' : 'layer'}\n` +
       `drape used=${used} (${String(reason)}) edges=${edgeCount}`,
