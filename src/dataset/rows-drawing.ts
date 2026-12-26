@@ -246,6 +246,7 @@ export class DatasetRowsDrawing {
     this.frame = null;
     this.budget = null;
     this.pass = null;
+    this.miscut = false;
   }
 
   /** Releases everything, and waits for no triangulation any more */
@@ -258,7 +259,6 @@ export class DatasetRowsDrawing {
     this.rows = null;
     this.sets = [];
     this.replaced = false;
-    this.miscut = false;
   }
 
   /** Releases the chunks and the textures of the sets, and the styles */

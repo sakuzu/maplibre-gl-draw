@@ -323,6 +323,18 @@ describe('the painting of the drape among the rows', () => {
     expect(requestRepaint).not.toHaveBeenCalled();
     expect(drawing.hasPendingBuild).toBe(false);
   });
+
+  it('has nothing to cut again once it is off the GPU', () => {
+    const { add, frame } = scene();
+    const { drawing, state } = add([point(0), ring(0)]);
+    frame([drawing]);
+    state.draped = true;
+    frame([drawing], { settled: false, surface: DRAPED });
+    frame([drawing], { surface: DRAPED });
+    expect(drawing.hasPendingBuild).toBe(true);
+    drawing.releaseRetained();
+    expect(drawing.hasPendingBuild).toBe(false);
+  });
 });
 
 describe('a dataset across the antimeridian', () => {
