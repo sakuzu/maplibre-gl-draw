@@ -68,12 +68,12 @@ function roughElevation(x: number, y: number): number {
 /**
  * The elevation of the stepped terrain in meters
  *
- * Flat ground in terraces about 90 m wide, with banks of 4 m between them that rise and fall in
+ * Flat ground in terraces about 70 m wide, with banks of 8 m between them that rise and fall in
  * turn, each a pixel of the deepest tiles wide.
  */
 function steppedElevation(x: number, y: number): number {
   const terrace = Math.floor((x + 2 * y) / 80);
-  return 500 + 4 * (((terrace % 2) + 2) % 2);
+  return 500 + 8 * (((terrace % 2) + 2) % 2);
 }
 
 /** The surfaces the elevation tiles are of */

@@ -196,20 +196,17 @@ export const DRAPE_LIFT_RATIO = 1 / 2_500;
 /**
  * How far from a vertex the slope of the ground is taken, to each side (in cells of the mesh)
  *
- * The width of a line is measured on the screen, so it follows the slope of the ground. Taken
- * from the triangle under the pixel, the slope jumps from triangle to triangle, and on a ground
- * with fine relief the edges of a line come out torn. Over a few cells the fine relief evens out,
- * and a slope wider than that is still followed.
+ * The slope tells which place of a line is closest to a pixel on the screen. That of the triangle
+ * under the pixel jumps from triangle to triangle on a ground with fine relief; over a few cells
+ * the fine relief evens out.
  */
 const DRAPE_SLOPE_CELLS = 4;
 
 /**
- * How large the slope around a pixel makes the ground on the screen, relative to the triangle under
- * the pixel, where that slope is given up for the one of the triangle: wholly at the first, not at
- * all from the second on, and in part between them
+ * How near a line is measured where it is drawn, in widths of the line (by the slope of the ground
+ * around the pixel). Farther away nothing of it is painted, and the elevations are not read
  */
-const DRAPE_SLOPE_LOST = 0.3;
-const DRAPE_SLOPE_KEPT = 0.7;
+const DRAPE_MEASURED_WIDTHS = 4;
 
 const VERTEX_SOURCE = (prelude: string, define: string): string => `#version 300 es
 ${prelude}
@@ -221,20 +218,30 @@ uniform float u_drape_lift_m;
 // How far to each side the slope of the ground is taken (in tile coordinates)
 uniform float u_slope_reach;
 out vec2 v_tile;
-// How the clip coordinates (x, y, w) change along the two axes of the tile, per side of the tile
+// The elevation of the ground drawn
+out float v_ele;
+// How the elevation changes along the two axes of the tile, around here (per side of the tile)
+out vec2 v_slope;
+// How the clip coordinates (x, y, w) change along the two axes of the tile at one elevation (per
+// side of the tile), and with the elevation
 out vec3 v_clip_du;
 out vec3 v_clip_dv;
+out vec3 v_clip_de;
 ${TERRAIN_SAMPLE_GLSL}
 ${EDGE_CONSTRAIN_GLSL}
 
-// The change of the clip coordinates (x, y, w) along an axis of the tile, over the ground around
-// the vertex (kept inside the tile, whose DEM ends there)
-vec3 clipSlope(vec2 along) {
+// The change of the elevation along an axis of the tile, over the ground around the vertex (kept
+// inside the tile, whose DEM ends there)
+float slopeAlong(vec2 along) {
     vec2 a = max(a_pos - along * u_slope_reach, vec2(0.0));
     vec2 b = min(a_pos + along * u_slope_reach, vec2(${TILE_EXTENT}.0));
-    vec4 ca = projectTileWithElevation(a, drape_get_elevation(a));
-    vec4 cb = projectTileWithElevation(b, drape_get_elevation(b));
-    return (cb - ca).xyw * (${TILE_EXTENT}.0 / dot(b - a, along));
+    return (drape_get_elevation(b) - drape_get_elevation(a)) *
+        (${TILE_EXTENT}.0 / dot(b - a, along));
+}
+
+// The clip coordinates (x, y, w) of a place, from those of the vertex
+vec3 clipChange(vec2 pos, float ele) {
+    return (projectTileWithElevation(pos, ele + u_drape_lift_m) - gl_Position).xyw;
 }
 
 void main() {
@@ -246,8 +253,14 @@ void main() {
     // closed only in the form where adjacent tiles share the same polyline.
     gl_Position = projectTileWithElevation(a_pos, ele + u_drape_lift_m);
     v_tile = a_pos / ${TILE_EXTENT}.0;
-    v_clip_du = clipSlope(vec2(1.0, 0.0));
-    v_clip_dv = clipSlope(vec2(0.0, 1.0));
+    v_ele = ele;
+    v_slope = vec2(slopeAlong(vec2(1.0, 0.0)), slopeAlong(vec2(0.0, 1.0)));
+    // (over a cell of the mesh and over 10 m, both far above the rounding of the numbers)
+    float cell = u_slope_reach / ${DRAPE_SLOPE_CELLS}.0;
+    float perSide = ${TILE_EXTENT}.0 / cell;
+    v_clip_du = clipChange(a_pos + vec2(cell, 0.0), ele) * perSide;
+    v_clip_dv = clipChange(a_pos + vec2(0.0, cell), ele) * perSide;
+    v_clip_de = clipChange(a_pos, ele + 10.0) / 10.0;
 }`;
 
 /**
@@ -260,9 +273,14 @@ precision highp int;
 precision highp sampler2D;
 
 in vec2 v_tile;
+in float v_ele;
+in vec2 v_slope;
 in vec3 v_clip_du;
 in vec3 v_clip_dv;
+in vec3 v_clip_de;
 
+// The number of cells of the terrain mesh (per side)
+uniform float u_mesh_cells;
 // The size of the drawing buffer (pixels)
 uniform vec2 u_viewport;
 uniform sampler2D u_edge_tex;
@@ -331,15 +349,46 @@ bool crosses(vec2 p, vec2 q, vec2 a, vec2 b) {
     return (d1 * d2 < 0.0) && (d3 * d4 < 0.0);
 }
 
-// The shortest vector from the origin to a segment
-vec2 closestVector(vec2 a, vec2 b) {
+// Where a segment is closest to the origin (0 at a, 1 at b)
+float closestAt(vec2 a, vec2 b) {
     vec2 ab = b - a;
     float len2 = dot(ab, ab);
-    float t = len2 > 0.0 ? clamp(-dot(a, ab) / len2, 0.0, 1.0) : 0.0;
-    return a + ab * t;
+    return len2 > 0.0 ? clamp(-dot(a, ab) / len2, 0.0, 1.0) : 0.0;
 }
 
-// The screen distance from the pixel to the dashes of a pattern on one edge
+// The elevation of the ground as it is drawn, at a place of the tile: the plane of the triangle of
+// the mesh it is in (mesh.ts; a cell is cut from its first corner to the opposite one)
+float groundElevation(vec2 at) {
+    vec2 place = clamp(at, vec2(0.0), vec2(1.0)) * u_mesh_cells;
+    vec2 cell = min(floor(place), vec2(u_mesh_cells - 1.0));
+    vec2 f = place - cell;
+    float size = ${TILE_EXTENT}.0 / u_mesh_cells;
+    float near = drape_get_elevation(cell * size);
+    float far = drape_get_elevation((cell + 1.0) * size);
+    bool right = f.x > f.y;
+    float corner = drape_get_elevation((cell + (right ? vec2(1.0, 0.0) : vec2(0.0, 1.0))) * size);
+    return right
+        ? near + f.x * (corner - near) + f.y * (far - corner)
+        : near + f.y * (corner - near) + f.x * (far - corner);
+}
+
+// The distance on the screen from the pixel to a place of the ground (pixels)
+//
+// The place is projected with its own elevation, from the pixel on: the projection is linear in
+// the clip coordinates, so this is where it is drawn, whatever the ground does between the two
+float screenDistance(vec2 at, vec2 ndc) {
+    vec2 along = at - v_tile;
+    vec3 change = v_clip_du * along.x + v_clip_dv * along.y
+        + v_clip_de * (groundElevation(at) - v_ele);
+    float w = 1.0 / gl_FragCoord.w;
+    float wThere = w + change.z;
+    // (behind the camera)
+    if (wThere <= 0.0) return 1.0e9;
+    return length(((ndc * w + change.xy) / wThere - ndc) * 0.5 * u_viewport);
+}
+
+// The screen distance from the pixel to the dashes of a pattern on one edge, and where on the edge
+// the closest place is (0 at a, 1 at b)
 //
 // sa and sb are the ends of the edge on the screen, around the pixel. start and len are
 // where the edge starts along its path and how long it is, and dash and period those of
@@ -350,13 +399,12 @@ vec2 closestVector(vec2 a, vec2 b) {
 // on the next edge, which draws its own part, and the two parts meet in a round joint
 // as a solid line does. Each part is a segment with round caps, so a dash gets the
 // round caps of the subdividing path at its ends.
-float dashDistance(vec2 sa, vec2 sb, float start, float len, float dash, float period) {
-    if (len <= 0.0) return 1.0e9;
+vec2 dashDistance(vec2 sa, vec2 sb, float start, float len, float dash, float period) {
+    vec2 best = vec2(1.0e9, 0.0);
+    if (len <= 0.0) return best;
     vec2 ab = sb - sa;
-    float len2 = dot(ab, ab);
-    float u = len2 > 0.0 ? clamp(-dot(sa, ab) / len2, 0.0, 1.0) : 0.0;
+    float u = closestAt(sa, sb);
     float k = floor((start + u * len) / period);
-    float best = 1.0e9;
     for (int i = 0; i < 2; i++) {
         float from = (k + float(i)) * period;
         float u0 = (from - start) / len;
@@ -364,7 +412,9 @@ float dashDistance(vec2 sa, vec2 sb, float start, float len, float dash, float p
         if (u1 <= 0.0 || u0 >= 1.0) continue;
         u0 = clamp(u0, 0.0, 1.0);
         u1 = clamp(u1, 0.0, 1.0);
-        best = min(best, length(closestVector(sa + ab * u0, sa + ab * u1)));
+        float at = mix(u0, u1, closestAt(sa + ab * u0, sa + ab * u1));
+        float dist = length(sa + ab * at);
+        if (dist < best.x) best = vec2(dist, at);
     }
     return best;
 }
@@ -387,28 +437,17 @@ void main() {
     vec2 p = v_tile;
 
     // The Jacobian, mapping a displacement in tile-local coordinates to a displacement in
-    // screen pixels. It comes from the slope of the ground around the pixel (interpolated from
-    // the vertices), not from the derivatives of v_tile: those are of one triangle of the mesh
-    // and jump at its edges, where the width of a line would jump with them
+    // screen pixels, on the slope of the ground around the pixel. It only picks the place of a
+    // line that is closest to the pixel: the width of a line is measured to that place where it is
+    // drawn (screenDistance). A slope fits the ground nowhere exactly, and that of the triangle
+    // under the pixel jumps at every edge of the mesh
     vec2 ndc = gl_FragCoord.xy / u_viewport * 2.0 - 1.0;
     vec2 pixelsPerClip = 0.5 * u_viewport * gl_FragCoord.w;
+    vec3 alongU = v_clip_du + v_clip_de * v_slope.x;
+    vec3 alongV = v_clip_dv + v_clip_de * v_slope.y;
     mat2 jacobian = mat2(
-        (v_clip_du.xy - ndc * v_clip_du.z) * pixelsPerClip,
-        (v_clip_dv.xy - ndc * v_clip_dv.z) * pixelsPerClip);
-
-    // At a step of the ground (a bank, a terrace) the slope around the pixel is not that of the
-    // ground under it, and may be close to edge on where the ground is plainly seen: everything on
-    // the ground would then be near the line. Where the ground seen is much larger than that
-    // slope makes it, the triangle under the pixel is taken instead
-    vec2 dpdx = dFdx(p);
-    vec2 dpdy = dFdy(p);
-    float det = dpdx.x * dpdy.y - dpdy.x * dpdx.y;
-    if (abs(det) > 1e-24) {
-        float shrunk = abs(det * (jacobian[0].x * jacobian[1].y - jacobian[1].x * jacobian[0].y));
-        float own = 1.0 - smoothstep(${DRAPE_SLOPE_LOST}, ${DRAPE_SLOPE_KEPT}, shrunk);
-        mat2 inverse = mat2(dpdy.y, -dpdx.y, -dpdy.x, dpdx.x) / det;
-        jacobian = jacobian * (1.0 - own) + inverse * own;
-    }
+        (alongU.xy - ndc * alongU.z) * pixelsPerClip,
+        (alongV.xy - ndc * alongV.z) * pixelsPerClip);
 
     ivec2 cell = ivec2(clamp(floor(p * u_cells), vec2(0.0), vec2(u_cells - 1.0)));
     int cellIndex = u_cell_base + cell.y * int(u_cells) + cell.x;
@@ -494,27 +533,46 @@ void main() {
 
         float minDist = 1.0e9;
         float dashDist = 1.0e9;
+        vec2 closest = vec2(0.0);
+        vec2 closestDash = vec2(0.0);
         for (int e = 0; e < edgeCount; e++) {
             vec4 seg = fetchData(u_edge_tex, edgeStart + e);
             vec2 a = seg.xy;
             vec2 b = seg.zw;
             if (crosses(origin, p, a, b)) inside = !inside;
-            // The distance is taken on the screen: the segment is mapped to screen pixels
-            // around the pixel first. The closest point found on the ground and mapped
-            // afterwards is not the closest one on the screen where the ground is seen
-            // at a slant, and the line came out thinner between its vertices than at them
+            // The closest place is picked on the screen: the segment is mapped to screen
+            // pixels around the pixel first. The closest place on the ground is not the closest
+            // one on the screen where the ground is seen at a slant, and the line came out
+            // thinner between its vertices than at them
             vec2 sa = jacobian * (a - p);
             vec2 sb = jacobian * (b - p);
-            if (wantsEdges) minDist = min(minDist, length(closestVector(sa, sb)));
+            if (wantsEdges) {
+                float at = closestAt(sa, sb);
+                float dist = length(sa + (sb - sa) * at);
+                if (dist < minDist) {
+                    minDist = dist;
+                    closest = mix(a, b, at);
+                }
+            }
             if (wantsDashes) {
                 int at = edgeStart + e;
                 float start = texelFetch(
                     u_edge_start_tex, ivec2(at % u_data_width, at / u_data_width), 0
                 ).r * u_dash_world_px;
                 float len = length(b - a) * u_dash_tile_px;
-                dashDist = min(dashDist, dashDistance(sa, sb, start, len, dashLength, dashPeriod));
+                vec2 dash = dashDistance(sa, sb, start, len, dashLength, dashPeriod);
+                if (dash.x < dashDist) {
+                    dashDist = dash.x;
+                    closestDash = mix(a, b, dash.y);
+                }
             }
         }
+        // Measured where it is drawn. A place far off is far off by either measure, and stays with
+        // the one it has
+        float reach = ${DRAPE_MEASURED_WIDTHS}.0
+            * (2.0 * halfWidth + u_selection_stroke_extra + 2.0);
+        if (minDist < reach) minDist = screenDistance(closest, ndc);
+        if (dashDist < reach) dashDist = screenDistance(closestDash, ndc);
         // The outline is drawn where its dashes are (the whole of it when it is solid)
         float strokeDist = dashed ? dashDist : minDist;
 
@@ -695,6 +753,7 @@ export class DrapeRenderer {
       'u_tile_meters',
       'u_drape_lift_m',
       'u_slope_reach',
+      'u_mesh_cells',
       'u_viewport',
       'u_selection_color',
       'u_selection_stroke_extra',
@@ -856,6 +915,7 @@ export class DrapeRenderer {
     if (set.u_slope_reach) {
       gl.uniform1f(set.u_slope_reach, (TILE_EXTENT / mesh.meshSize) * DRAPE_SLOPE_CELLS);
     }
+    if (set.u_mesh_cells) gl.uniform1f(set.u_mesh_cells, mesh.meshSize);
     if (set.u_viewport) {
       gl.uniform2f(set.u_viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
     }

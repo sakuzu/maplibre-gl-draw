@@ -2191,15 +2191,16 @@ pixel is inside a polygon or how far it is from a line.
 - Our own triangulation and maplibre's mesh disagree on slopes, which
   shows as tears, streaks and holes. Drawing the ground surface itself
   leaves nothing to disagree
-- Lines map tile-space distances to screen distances through a Jacobian, so
-  they keep a constant pixel width and need no re-tessellation while
-  editing. Anti-aliasing follows the distance. The Jacobian comes from the
-  slope of the ground over a few cells of the mesh around each vertex
-  (`DRAPE_SLOPE_CELLS`), interpolated between the vertices. The derivatives
-  of the tile coordinates are those of one triangle, and on a ground with
-  fine relief they tore the edges of a line. They are taken only where the
-  slope around the pixel makes the ground much smaller on the screen than it
-  is seen (beside a bank or the edge of a terrace)
+- The width of a line is a distance on the screen, so it stays constant in
+  pixels and needs no re-tessellation while editing. Anti-aliasing follows
+  the distance. A pixel takes it in two steps. A Jacobian on the slope of the
+  ground around it (`DRAPE_SLOPE_CELLS`) picks the place of the line closest
+  to it, over all the edges of the cell. That one place is then projected
+  with the elevation of the mesh there, and the distance is measured to where
+  it is drawn (`screenDistance`). The Jacobian alone is not enough for the
+  width: that of one triangle jumps at every edge of the mesh and tears the
+  line on fine relief, and that of a wider slope spreads the line beside a
+  bank
 - Edges are binned into cells within each tile on the CPU and passed as a
   float texture (`drape/binning.ts`). A tile over
   `DRAPE_MAX_EDGES_PER_TILE` (120,000) edges is degraded without being
