@@ -76,8 +76,56 @@ function steppedElevation(x: number, y: number): number {
   return 500 + 8 * (((terrace % 2) + 2) % 2);
 }
 
+/** The rows after which the banked and the ridged terrains repeat (whole elevation tiles) */
+export const BANKED_PERIOD = 5 * DEM_TILE_SIZE;
+
+/** A row of the banked terrain beside a bank, at a tile border and away from any */
+export const BANKED_ROWS = { atBorder: 0, awayFromBorders: 740 } as const;
+
+/**
+ * The elevation of the banked terrain in meters
+ *
+ * Flat ground with banks of 8 m along the rows of the deepest tiles. The ground is raised from 4
+ * rows before each of `BANKED_ROWS` on, so the same ground lies across a tile border and away
+ * from any.
+ */
+function bankedElevation(_x: number, y: number): number {
+  const row = Math.floor(y) % BANKED_PERIOD;
+  const raised = Object.values(BANKED_ROWS).some(
+    (from) => (row - (from - 4) + BANKED_PERIOD) % BANKED_PERIOD < 300,
+  );
+  return raised ? 508 : 500;
+}
+
+/** The row of the crest of a round ridge of the ridged terrain */
+export const RIDGED_CREST = 45;
+
+/**
+ * The elevation of the ridged terrain in meters
+ *
+ * Round ridges along the rows, 30 rows apart, on ground that rises to the south.
+ */
+function ridgedElevation(_x: number, y: number): number {
+  const row = ((y + BANKED_PERIOD / 2) % BANKED_PERIOD) - BANKED_PERIOD / 2;
+  const rise = 0.45 * Math.max(-80, Math.min(80, row - 50));
+  return 500 + rise + 6.6 * Math.cos(((row - RIDGED_CREST) * 2 * Math.PI) / 30);
+}
+
+/** The terrains as fine as real ones get, by their name */
+const FINE_SURFACES = {
+  rough: roughElevation,
+  stepped: steppedElevation,
+  banked: bankedElevation,
+  ridged: ridgedElevation,
+} as const;
+
 /** The surfaces the elevation tiles are of */
-type Surface = 'peak' | 'flat' | 'rough' | 'stepped';
+type Surface = 'peak' | 'flat' | keyof typeof FINE_SURFACES;
+
+/** Whether a surface is one of the fine terrains */
+function isFine(surface: Surface): surface is keyof typeof FINE_SURFACES {
+  return surface in FINE_SURFACES;
+}
 
 /** The longitude and latitude of a point of a tile (fractions of the tile) */
 function tilePointToLngLat(z: number, x: number, y: number, fx: number, fy: number): number[] {
@@ -91,16 +139,15 @@ function tilePointToLngLat(z: number, x: number, y: number, fx: number, fy: numb
 /**
  * One elevation tile as a terrarium PNG
  *
- * @param surface The peak, the flat terrain (0 m everywhere), the rough one or the stepped one
+ * @param surface The peak, the flat terrain (0 m everywhere) or one of the fine ones
  */
 async function renderTile(z: number, x: number, y: number, surface: Surface): Promise<ArrayBuffer> {
   const size = DEM_TILE_SIZE;
   const elevationAt = (i: number, j: number): number => {
     if (surface === 'flat') return 0;
-    if (surface === 'rough' || surface === 'stepped') {
+    if (isFine(surface)) {
       const scale = 2 ** (ROUGH_DEM_MAX_ZOOM - z);
-      const heightOf = surface === 'rough' ? roughElevation : steppedElevation;
-      return heightOf((x * size + i + 0.5) * scale, (y * size + j + 0.5) * scale);
+      return FINE_SURFACES[surface]((x * size + i + 0.5) * scale, (y * size + j + 0.5) * scale);
     }
     const [lng, lat] = tilePointToLngLat(z, x, y, (i + 0.5) / size, (j + 0.5) / size);
     return testElevation(lng, lat);
@@ -128,7 +175,9 @@ async function renderTile(z: number, x: number, y: number, surface: Surface): Pr
 /** Registers the protocol of the elevation tiles (once per page) */
 export function installTestDem(maplibregl: typeof MapLibre): void {
   maplibregl.addProtocol(PROTOCOL, async (params) => {
-    const match = /^e2e-dem:\/\/(?:(flat|rough|stepped)\/)?(\d+)\/(\d+)\/(\d+)$/.exec(params.url);
+    const match = /^e2e-dem:\/\/(?:(flat|rough|stepped|banked|ridged)\/)?(\d+)\/(\d+)\/(\d+)$/.exec(
+      params.url,
+    );
     if (!match) throw new Error(`unexpected elevation tile ${params.url}`);
     const [z, x, y] = match.slice(2).map(Number);
     return { data: await renderTile(z, x, y, (match[1] as Surface | undefined) ?? 'peak') };
@@ -149,6 +198,10 @@ export interface TestTerrainOptions {
   rough?: boolean;
   /** Flat terraces with banks between them, read from tiles as deep as zoom 16 */
   stepped?: boolean;
+  /** Flat ground with banks along the rows, read from tiles as deep as zoom 16 (`BANKED_ROWS`) */
+  banked?: boolean;
+  /** Round ridges along the rows, read from tiles as deep as zoom 16 (`RIDGED_CREST`) */
+  ridged?: boolean;
 }
 
 /**
@@ -161,18 +214,13 @@ export async function addTestTerrain(
   exaggeration: number,
   options: TestTerrainOptions = {},
 ): Promise<void> {
-  const surface = options.flat
-    ? 'flat/'
-    : options.rough
-      ? 'rough/'
-      : options.stepped
-        ? 'stepped/'
-        : '';
+  const names = ['flat', 'rough', 'stepped', 'banked', 'ridged'] as const;
+  const surface: Surface = names.find((name) => options[name]) ?? 'peak';
   map.addSource(TEST_DEM_SOURCE, {
     type: 'raster-dem',
-    tiles: [`${PROTOCOL}://${surface}{z}/{x}/{y}`],
+    tiles: [`${PROTOCOL}://${surface === 'peak' ? '' : `${surface}/`}{z}/{x}/{y}`],
     tileSize: DEM_TILE_SIZE,
-    maxzoom: options.rough || options.stepped ? ROUGH_DEM_MAX_ZOOM : DEM_MAX_ZOOM,
+    maxzoom: isFine(surface) ? ROUGH_DEM_MAX_ZOOM : DEM_MAX_ZOOM,
     encoding: 'terrarium',
   });
   map.setTerrain({ source: TEST_DEM_SOURCE, exaggeration });

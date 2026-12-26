@@ -2204,9 +2204,14 @@ pixel is inside a polygon or how far it is from a line.
 - The projection of one place does not tell whether the ground hides it. A line
   right behind a bank would show through the bank. The way to the place over the
   ground, by way of its halfway point, turns back on the screen there, so what
-  it is longer than the straight way counts as distance too, past
-  `DRAPE_DETOUR_PX`. One row of pixels of a wide line can stay along the edge of
-  the bank
+  it is longer than the straight way counts as distance too (twice), past
+  `DRAPE_DETOUR_PX`. Only that point is looked at, so this is not a test of
+  what is hidden. Of a line hidden by less than about its own width, one or two
+  rows of pixels can stay along the edge of a bank, and a wide line right behind
+  a long gentle slope can still show for a part of its width
+- The elevation tile of the ground beyond a tile border is not at hand. The
+  ground there goes on as it comes to the border, mirrored through it
+  (`groundElevation`)
 - Edges are binned into cells within each tile on the CPU and passed as a
   float texture (`drape/binning.ts`). A tile over
   `DRAPE_MAX_EDGES_PER_TILE` (120,000) edges is degraded without being

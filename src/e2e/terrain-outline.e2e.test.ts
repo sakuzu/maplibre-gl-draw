@@ -19,7 +19,12 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { browserTimeout } from '../test-utils.js';
-import type { TestTerrainOptions } from './dem-fixture.js';
+import {
+  BANKED_PERIOD,
+  BANKED_ROWS,
+  RIDGED_CREST,
+  type TestTerrainOptions,
+} from './dem-fixture.js';
 import {
   type Bundle,
   bundlePage,
@@ -202,7 +207,7 @@ describe('the outline of a polygon on a ground with fine relief', () => {
   it.each([
     { pitch: 60, tornMost: 0, spreadMost: 0.8 },
     { pitch: 70, tornMost: 30, spreadMost: 1.4 },
-    { pitch: 75, tornMost: 60, spreadMost: 2.4 },
+    { pitch: 75, tornMost: 80, spreadMost: 2.4 },
   ])('is one band as wide as its style says, at a pitch of $pitch', async (scene) => {
     const { pitch, tornMost, spreadMost } = scene;
     await open({ rough: true }, { ...CAMERA, pitch });
@@ -235,74 +240,126 @@ describe('the outline of a polygon on terraces with banks between them', () => {
   );
 });
 
-describe('a line hidden behind a bank', () => {
-  /** The side of the world in pixels of the deepest elevation tiles, which place the banks */
-  const WORLD = 256 * 2 ** 16;
+/** The side of the world in pixels of the deepest elevation tiles, which place the banks */
+const WORLD = 256 * 2 ** 16;
 
-  /** The place of a pixel of the deepest elevation tiles */
-  const toLngLat = (x: number, y: number): [number, number] => [
+/** The place of a pixel of the deepest elevation tiles */
+function toLngLat(x: number, y: number): [number, number] {
+  return [
     (x / WORLD) * 360 - 180,
     (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / WORLD))) * 180) / Math.PI,
   ];
+}
 
+/** The center in pixels of the deepest elevation tiles */
+const CENTER_X = Math.floor(((CENTER[0] + 180) / 360) * WORLD);
+const CENTER_Y = Math.floor(
+  ((1 - Math.asinh(Math.tan((CENTER[1] * Math.PI) / 180)) / Math.PI) / 2) * WORLD,
+);
+
+/** A line and the place the map is centered on */
+interface LineScene {
+  center: [number, number];
+  line: [number, number][];
+}
+
+/** The line along a row of the banked or the ridged terrain, with the map centered on another */
+function lineAlongRow(row: number, centerRow: number): LineScene {
+  const top = Math.floor(CENTER_Y / BANKED_PERIOD) * BANKED_PERIOD;
+  return {
+    center: toLngLat(CENTER_X, top + centerRow),
+    line: [toLngLat(CENTER_X - 60, top + row), toLngLat(CENTER_X + 60, top + row)],
+  };
+}
+
+/** Draws a line on a terrain and counts its pixels, seen from the south and from the north */
+async function paintedOfLine(
+  terrain: TestTerrainOptions,
+  { center, line }: LineScene,
+  width: number,
+): Promise<{ used: boolean; fromSouth: number; fromNorth: number }> {
+  page = await openMapPage(browser, bundle, { center, zoom: 17, pitch: 60, bearing: 0 });
+  return page.evaluate(
+    async ({ line, width, terrain }) => {
+      const { map, draw, e2e } = window as unknown as TestWindow;
+      map.addLayer(
+        { id: 'ground', type: 'background', paint: { 'background-color': '#ffffff' } },
+        map.getLayersOrder()[0],
+      );
+      await e2e.terrain.addTestTerrain(map, 1, terrain);
+      draw.features.create({
+        type: 'LineString',
+        geometry: { type: 'LineString', coordinates: line },
+        style: { strokeColor: '#FF0000', strokeWidth: width, lineStyle: 'solid' },
+      });
+      const count = () =>
+        new Promise<number>((resolve) => {
+          map.once('render', () => {
+            const gl = map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
+            const [w, h] = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+            const data = new Uint8Array(w * h * 4);
+            gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+            let pixels = 0;
+            for (let i = 1; i < data.length; i += 4) if (data[i] < 128) pixels++;
+            resolve(pixels);
+          });
+          map.triggerRepaint();
+        });
+      await map.once('idle');
+      const fromSouth = await count();
+      map.jumpTo({ bearing: 180 });
+      await map.once('idle');
+      return { used: draw.debug.terrain().drape.used, fromSouth, fromNorth: await count() };
+    },
+    { line, width, terrain },
+  );
+}
+
+describe('a line hidden behind a rise of the ground', () => {
   /**
    * The line in the lower terrace, just north of a bank that rises towards the camera
    *
    * The bank is where `x + 2 * y` is an odd multiple of 80.
    */
-  const lineBehindBank = (): { center: [number, number]; line: [number, number][] } => {
-    const x = Math.floor(((CENTER[0] + 180) / 360) * WORLD);
-    const north = Math.asinh(Math.tan((CENTER[1] * Math.PI) / 180)) / Math.PI;
-    const bank = Math.floor((x + (1 - north) * WORLD) / 160) * 160 + 80;
+  const lineBehindBank = (): LineScene => {
+    const bank = Math.floor((CENTER_X + 2 * CENTER_Y) / 160) * 160 + 80;
     const at = (along: number, behind: number) =>
-      toLngLat(x + along, (bank - behind - x - along) / 2);
+      toLngLat(CENTER_X + along, (bank - behind - CENTER_X - along) / 2);
     return { center: at(0, 0), line: [at(-80, 6), at(80, 6)] };
   };
 
-  // (of a wide line, one row of pixels along the edge of the bank is let pass)
+  // (of a wide line, some rows of pixels along the top of the rise are let pass)
   it.each([
-    { width: 1, showsMost: 10 },
-    { width: 3, showsMost: 150 },
-  ])('does not show through the bank with a width of $width', async ({ width, showsMost }) => {
-    const { center, line } = lineBehindBank();
-    page = await openMapPage(browser, bundle, { center, zoom: 17, pitch: 60, bearing: 0 });
-    const painted = await page.evaluate(
-      async ({ line, width }) => {
-        const { map, draw, e2e } = window as unknown as TestWindow;
-        map.addLayer(
-          { id: 'ground', type: 'background', paint: { 'background-color': '#ffffff' } },
-          map.getLayersOrder()[0],
-        );
-        await e2e.terrain.addTestTerrain(map, 1, { stepped: true });
-        draw.features.create({
-          type: 'LineString',
-          geometry: { type: 'LineString', coordinates: line },
-          style: { strokeColor: '#FF0000', strokeWidth: width, lineStyle: 'solid' },
-        });
-        const count = () =>
-          new Promise<number>((resolve) => {
-            map.once('render', () => {
-              const gl = map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
-              const [w, h] = [gl.drawingBufferWidth, gl.drawingBufferHeight];
-              const data = new Uint8Array(w * h * 4);
-              gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
-              let pixels = 0;
-              for (let i = 1; i < data.length; i += 4) if (data[i] < 128) pixels++;
-              resolve(pixels);
-            });
-            map.triggerRepaint();
-          });
-        await map.once('idle');
-        const hidden = await count();
-        // (from the other side the line stands in front of the bank)
-        map.jumpTo({ bearing: 180 });
-        await map.once('idle');
-        return { used: draw.debug.terrain().drape.used, hidden, inView: await count() };
-      },
-      { line, width },
-    );
-    expect(painted.used).toBe(true);
-    expect(painted.inView).toBeGreaterThan(200);
-    expect(painted.hidden, `${painted.hidden} pixels`).toBeLessThanOrEqual(showsMost);
+    { rise: 'bank', width: 1, showsMost: 10 },
+    { rise: 'bank', width: 3, showsMost: 150 },
+    { rise: 'round ridge', width: 10, showsMost: 700 },
+  ])('does not show through a $rise with a width of $width', async (scene) => {
+    const { rise, width, showsMost } = scene;
+    const { used, fromSouth, fromNorth } = await (rise === 'bank'
+      ? paintedOfLine({ stepped: true }, lineBehindBank(), width)
+      : paintedOfLine({ ridged: true }, lineAlongRow(RIDGED_CREST - 15, 50), width));
+    expect(used).toBe(true);
+    // (from the north the line stands in front of the rise)
+    expect(fromNorth).toBeGreaterThan(200);
+    expect(fromSouth, `${fromSouth} pixels`).toBeLessThanOrEqual(showsMost);
+  });
+});
+
+describe('a line beside a bank at the border of a tile', () => {
+  it.each([3, 8])('is as wide as away from the border, with a width of %d', async (width) => {
+    const painted: number[] = [];
+    for (const row of [BANKED_ROWS.atBorder, BANKED_ROWS.awayFromBorders]) {
+      if (painted.length > 0) await page.close();
+      const { used, fromSouth } = await paintedOfLine(
+        { banked: true },
+        lineAlongRow(row + 2, row),
+        width,
+      );
+      expect(used).toBe(true);
+      painted.push(fromSouth);
+    }
+    const [atBorder, away] = painted;
+    expect(away).toBeGreaterThan(200);
+    expect(Math.abs(atBorder / away - 1), `${atBorder} and ${away} pixels`).toBeLessThan(0.05);
   });
 });

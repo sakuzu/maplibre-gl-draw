@@ -363,10 +363,7 @@ float closestAt(vec2 a, vec2 b) {
 
 // The elevation of the ground as it is drawn, at a place of the tile: the plane of the triangle of
 // the mesh it is in (mesh.ts; a cell is cut from its first corner to the opposite one)
-float groundElevation(vec2 at) {
-    // (beyond the tile, whose DEM ends there, the ground goes on with the slope around the pixel)
-    vec2 inTile = clamp(at, vec2(0.0), vec2(1.0));
-    float beyond = dot(at - inTile, v_slope);
+float meshElevation(vec2 inTile) {
     vec2 place = inTile * u_mesh_cells;
     vec2 cell = min(floor(place), vec2(u_mesh_cells - 1.0));
     vec2 f = place - cell;
@@ -375,9 +372,18 @@ float groundElevation(vec2 at) {
     float far = drape_get_elevation((cell + 1.0) * size);
     bool right = f.x > f.y;
     float corner = drape_get_elevation((cell + (right ? vec2(1.0, 0.0) : vec2(0.0, 1.0))) * size);
-    return beyond + (right
+    return right
         ? near + f.x * (corner - near) + f.y * (far - corner)
-        : near + f.y * (corner - near) + f.x * (far - corner));
+        : near + f.y * (corner - near) + f.x * (far - corner);
+}
+
+// The elevation of the ground at a place that may be beyond the tile, whose DEM ends at its
+// border: there the ground goes on as it comes to the border, mirrored through it
+float groundElevation(vec2 at) {
+    vec2 inTile = clamp(at, vec2(0.0), vec2(1.0));
+    float ele = meshElevation(inTile);
+    if (at == inTile) return ele;
+    return 2.0 * ele - meshElevation(clamp(2.0 * inTile - at, vec2(0.0), vec2(1.0)));
 }
 
 // Where a place of the ground is drawn on the screen, from the pixel (pixels)
@@ -399,13 +405,14 @@ vec2 screenOffset(vec2 at, vec2 ndc) {
 //
 // A place hidden behind a rise of the ground may be drawn right at the pixel. The way to it over
 // the ground then goes up to the rise and back down on the screen, so what that way is longer than
-// the straight one counts too. A little of it is let pass, for the bumps of a ground in view
+// the straight one counts too, twice, as the way is known by its halfway point alone. A little of
+// it is let pass, for the bumps of a ground in view
 float screenDistance(vec2 at, vec2 ndc) {
     vec2 there = screenOffset(at, ndc);
     vec2 halfway = screenOffset(mix(v_tile, at, 0.5), ndc);
     float straight = length(there);
     float detour = length(halfway) + length(there - halfway) - straight;
-    return max(straight, detour - ${DRAPE_DETOUR_PX}.0);
+    return straight + 2.0 * max(0.0, detour - ${DRAPE_DETOUR_PX}.0);
 }
 
 // The screen distance from the pixel to the dashes of a pattern on one edge, and where on the edge
