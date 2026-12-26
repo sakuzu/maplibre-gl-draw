@@ -73,6 +73,7 @@ import type { TessellationStep } from '../terrain/tessellation.js';
 import type { ViewPassFields } from '../viewport.js';
 import { RowChunkCuts, type TableLayerSurface } from './row-chunk-cuts.js';
 import {
+  centerOf,
   DRAPED_TYPES,
   DrawnFrames,
   isDraped,
@@ -1120,11 +1121,6 @@ function chunksOfRanges({ offsets, bounds }: PreparedRanges, draped: boolean): R
     chunks.push(...makeChunk(range as OrderedChunkRange, draped, false));
   }
   return chunks;
-}
-
-/** The origin of a chunk built at once: the center of its extent */
-function centerOf(bounds: BBox): [number, number] {
-  return [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
 }
 
 /**

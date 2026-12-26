@@ -6,6 +6,7 @@
  * two (`row-chunks.ts`), what they were cut for, and the frames that drew them
  */
 
+import type { BBox } from '../../geometry/types.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import type { RetainedChunkState } from '../retained/chunk-scheduler.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
@@ -221,4 +222,13 @@ export function newRowSetSide(): RowSetSide {
  */
 export function sideOf({ chunks, drawing, surfaceKind, generation, retiring, shown }: RowSetSide) {
   return { chunks, drawing, surfaceKind, generation, retiring, shown };
+}
+
+/**
+ * The origin of a chunk built at once: the center of its extent
+ *
+ * @internal
+ */
+export function centerOf(bounds: BBox): [number, number] {
+  return [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
 }
