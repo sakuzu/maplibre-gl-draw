@@ -67,7 +67,7 @@ vi.mock('../terrain/drape/pass.js', () => ({
       layerSources: new Map([['layer-1', 1]]),
       elements: Array.from({ length: fake.elements }, () => ({})),
       excluded: new Set<string>(['point-1']),
-      quadBreaks: [],
+      breaks: [],
       entryStarts: new Map<string, number>(),
       aboveStoreStart: fake.elements,
       edgeCount: fake.edgeCount,
@@ -101,7 +101,7 @@ vi.mock('../terrain/drape/bin-store.js', () => ({
     get pack() {
       return fake.packId === null ? null : { id: fake.packId, markedCount: 0 };
     }
-    get quadBreaks() {
+    get breaks() {
       return [];
     }
     get elementCount() {
@@ -362,7 +362,7 @@ describe('DrapePlanner collection of the datasets', () => {
     visible: true,
     drapeRevision: 1,
     contentsGeneration,
-    drapeFeatures: () => [],
+    drapeRows: () => ({ features: [], rows: [], drawnBefore: [0] }),
     getSelectedIds: () => [],
     drapeFactors: () => ({ scale: 1, opacity: 1 }),
   });

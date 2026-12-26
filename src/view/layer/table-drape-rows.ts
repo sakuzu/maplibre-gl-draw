@@ -9,9 +9,11 @@
  * of the parts of its delta at their places among them (`DrawnRows.deltaInserts`). The rows left
  * out are those its features would not be shown for (`getDisplayFeatures`): a row not drawn
  * (hidden by its own flag or by its group, deleted, read elsewhere), a row this client hides, itself
- * or by the filter of its layer, or whose group it hides; a layer hidden, or hidden on this client, gives no row. The styles are
- * resolved once per number of style, type and color of the style rule (`RowStyleSlots`), as the
- * drawing of the rows resolves them.
+ * or by the filter of its layer, or whose group it hides; a layer hidden, or hidden on this client,
+ * gives no row. Of a row this client hides, the caller is told when the drape does not paint its
+ * type: showing it again does not collect (`DrapePlanner`), and its place among the others counts.
+ * The styles are resolved once per number of style, type and color of the style rule
+ * (`RowStyleSlots`), as the drawing of the rows resolves them.
  */
 
 import type { DeltaInsert, DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
@@ -19,7 +21,11 @@ import type { DocumentAccess } from '../../store/document-access.js';
 import { hasRowBit } from '../../store/memory/row-filters.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
 import { applyRuleColor } from '../style-rule.js';
-import type { DrapeStoreRow, DrapeStoreRows } from '../terrain/drape/pass.js';
+import {
+  type DrapeStoreRow,
+  type DrapeStoreRows,
+  isCollectedForDrape,
+} from '../terrain/drape/pass.js';
 import { rowsToDrawOf } from './rows-to-draw.js';
 import { RowStyleSlots, rowCreatedZoom, rowGeometryOf } from './table-collect.js';
 
@@ -41,7 +47,7 @@ export function drapeRowsOf(
   const filteredRows = store.listFilteredRows();
   const rows = rowsToDrawOf(reader);
   return {
-    forEachRow(layerId, visit) {
+    forEachRow(layerId, visit, hiddenRow) {
       const layer = store.getLayer(layerId);
       if (!layer || layer.visible === false || hidden.has(layerId)) return;
       const table = reader.table(layerId);
@@ -60,14 +66,22 @@ export function drapeRowsOf(
       const visitRow = (group: RowGroup, row: number): void => {
         if (reader.notDrawn(group, row)) return;
         const ref = reader.refOf(group, row);
-        if (hasRowBit(filtered, ref)) return;
         const id = reader.idOf(ref);
-        if (id === undefined || hidden.has(id)) return;
+        if (id === undefined) return;
+        const type = reader.typeOf(group, row);
         const groupId = reader.groupIdOf(group, row);
-        if (groupId !== undefined && hidden.has(groupId)) return;
+        if (
+          hasRowBit(filtered, ref) ||
+          hidden.has(id) ||
+          (groupId !== undefined && hidden.has(groupId))
+        ) {
+          if (hiddenRow && !isCollectedForDrape(type) && reader.hasGeometry(group, row)) {
+            hiddenRow(type);
+          }
+          return;
+        }
         const geometry = rowGeometryOf(rows, group, row);
         if (!geometry) return;
-        const type = reader.typeOf(group, row);
         const style = reader.styleNumberOf(group, row);
         const ruleColor = (): string | null => slots.ruleColorOf(group, row);
         const coordinates = geometry.reader.coordinatesOf(geometry.at);

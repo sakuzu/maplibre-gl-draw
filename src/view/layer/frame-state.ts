@@ -426,9 +426,10 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   const excluded = drapeUsable ? drape.excluded : null;
   // An image interleaved into the stacking order is drawn between the sections of the drape,
   // so it is excluded from the later layer rendering (drawing it in both would double it)
-  const drawnQuadBreaks = drapeUsable ? drape.quadBreaks : [];
   const interleavedQuadIds = new Set<string>();
-  for (const brk of drawnQuadBreaks) interleavedQuadIds.add(brk.featureId);
+  for (const brk of drapeUsable ? drape.breaks : []) {
+    if (brk.kind === 'image') interleavedQuadIds.add(brk.featureId);
+  }
   // The features in view come from the spatial index and are put in draw order by the kept
   // display list (display-list.ts), so the cost follows what is on screen
   const features = useRows

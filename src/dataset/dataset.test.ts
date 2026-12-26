@@ -251,6 +251,44 @@ describe('adding, removing and replacing a Dataset', () => {
   });
 });
 
+describe('the rows of a Dataset for the drape', () => {
+  const rowsOf = (rows: DatasetRow[]) => {
+    const { manager } = createManager();
+    add(manager, { id: 'c1', rows });
+    const drape = manager.getInternal('c1')?.drapeRows();
+    if (!drape) throw new Error('no dataset');
+    return {
+      ids: drape.features.map(({ id }) => id),
+      rows: [...Array.from(drape.rows)],
+      drawnBefore: [...Array.from(drape.drawnBefore)],
+    };
+  };
+
+  it('gives the number of each row to paint and whether a point is drawn before it', () => {
+    expect(
+      rowsOf([
+        polygon('a', 0),
+        point('p1', [0, 0]),
+        point('p2', [0, 0]),
+        polygon('b', 2),
+        polygon('c', 4),
+        point('p3', [0, 0]),
+      ]),
+    ).toEqual({ ids: ['a', 'b', 'c'], rows: [0, 3, 4], drawnBefore: [0, 1, 0, 1] });
+  });
+
+  it('does not count a point that is not shown', () => {
+    expect(
+      rowsOf([polygon('a', 0), point('p', [0, 0], { visible: false }), polygon('b', 2)]),
+    ).toEqual({ ids: ['a', 'b'], rows: [0, 2], drawnBefore: [0, 0, 0] });
+  });
+
+  it('paints nothing of a dataset of points, and has rows drawn', () => {
+    expect(rowsOf([point('p', [0, 0])])).toEqual({ ids: [], rows: [], drawnBefore: [1] });
+    expect(rowsOf([])).toEqual({ ids: [], rows: [], drawnBefore: [0] });
+  });
+});
+
 describe('the viewport culling of a Dataset', () => {
   it('a feature outside the bbox does not go onto the batch', () => {
     const { manager } = createManager({ minX: -1, minY: -1, maxX: 1, maxY: 1 });

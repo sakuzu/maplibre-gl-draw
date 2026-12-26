@@ -250,27 +250,6 @@ export interface DrapeElement {
 }
 
 /**
- * The break of the stacking order (the position of an image)
- *
- * An image (Image) is not carried by the analytic evaluation (a texture cannot be brought into
- * the per-pixel compositing loop), but it can be pasted onto the ground surface by the quad
- * drape. To preserve the stacking order it is enough to split the element list at the position
- * of an image and draw each section by range, slipping the image in between. The position of
- * that break is remembered at the time of dataset.
- *
- * The position is an index within the ordering of the elements, so it must always be handled
- * together with the element list of the same version (drawing an old index with a new break
- * while the version of the index is being swapped would paint a different element, or paint
- * nothing at all). That is why `bin-store.ts` holds it together with the element list.
- */
-export interface DrapeQuadBreak {
-  /** The feature ID of the image */
-  readonly featureId: string;
-  /** The number of elements stacked below this image (= the position of the break) */
-  readonly afterElements: number;
-}
-
-/**
  * Builds the key of the selection highlight
  *
  * So that IDs colliding across datasets are never mistaken for one another, the dataset

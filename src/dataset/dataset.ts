@@ -30,10 +30,12 @@
 import { DEFAULT_FEATURE_STYLE_CONFIG } from '../shared/config/feature-style.js';
 import type { BoundingBox, Coordinate, Feature, StyleRule } from '../shared/types/model.js';
 import type { PreparedTable, Table } from '../table/types.js';
+import { DRAPED_TYPES } from '../view/layer/row-sets.js';
 import { type RetainedDrawFactors, sanitizeDrawFactors } from '../view/renderers/draw-factors.js';
 import type { PointStyle } from '../view/renderers/point/point-shape.js';
 import type { ChunkBuildBudget } from '../view/retained/chunk-scheduler.js';
 import { TerrainContext } from '../view/terrain/context.js';
+import type { DrapeDatasetRows } from '../view/terrain/drape/pass.js';
 import { DisplayProviderLoader } from './provider.js';
 import { DatasetRowsDrawing } from './rows-drawing.js';
 import {
@@ -445,27 +447,42 @@ export class DatasetImpl implements Dataset {
   }
 
   /**
-   * The features handed to the analytic drape (with the rule colors applied, in draw order)
+   * The rows handed to the analytic drape (with the rule colors applied, in draw order), and where
+   * the rows it does not paint are among them
    *
    * The drape draws polygons and lines, and the thinning removes only points, so the drawn rows
    * play no part here (a change of the zoom band does not rebuild the index of the drape). They
    * are not narrowed by the view either. Narrowing them would change the order of the elements
    * whenever the view moves and force the tile index to be rebuilt (the narrowing is done with
-   * the bounding box of each tile; `view/terrain/drape/binning.ts`).
+   * the bounding box of each tile; `view/terrain/drape/binning.ts`). The points the thinning
+   * leaves out now are told as well, since it picks others without the drape collecting again.
    */
-  drapeFeatures(): Feature[] {
-    if (!this.isVisible) return [];
+  drapeRows(): DrapeDatasetRows {
     const source = this.source;
+    const drawnBefore: number[] = [];
     // A table of points has nothing for it (and its rows are not built into features for
     // nothing)
-    if (source instanceof TableSource && source.table.onlyPoints) return [];
+    if (!this.isVisible || (source instanceof TableSource && source.table.onlyPoints)) {
+      const drawn = this.isVisible && source.length > 0;
+      return { features: [], rows: [], drawnBefore: [drawn ? 1 : 0] };
+    }
     const features: Feature[] = [];
+    const rows: number[] = [];
+    let drawn = 0;
     for (let row = 0; row < source.length; row++) {
       const type = source.typeOf(row);
-      if (type === null || type === 'Point' || type === 'MultiPoint') continue;
+      if (type === null) continue;
+      if (!DRAPED_TYPES.has(type)) {
+        if (drawn === 0 && source.thinningRole(row) !== 'skip') drawn = 1;
+        continue;
+      }
       features.push(source.featureAt(row));
+      rows.push(row);
+      drawnBefore.push(drawn);
+      drawn = 0;
     }
-    return this.styler.prepareAll(features);
+    drawnBefore.push(drawn);
+    return { features: this.styler.prepareAll(features), rows, drawnBefore };
   }
 
   /**

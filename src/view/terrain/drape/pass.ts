@@ -30,13 +30,11 @@ import {
   type DrapeColor,
   type DrapeDash,
   type DrapeElement,
-  type DrapeQuadBreak,
   drapeSelectionKey,
 } from './binning.js';
+import { DRAPE_ENTRY_CUTS, type DrapeBreak, DrapeBreaks } from './cuts.js';
 import { drapeBoundsOf, drapeGeometryOf } from './geometry.js';
 import { DRAPE_MAX_SOURCES } from './renderer.js';
-
-export type { DrapeQuadBreak };
 
 /** The feature types the drape can handle */
 const DRAPEABLE_TYPES: ReadonlySet<string> = new Set([
@@ -84,9 +82,9 @@ export interface DrapeCollectResult {
   /** The IDs of the Store features that cannot be put on the drape (points, images and so
    * on) */
   readonly excluded: Set<string>;
-  /** The breaks in the stacking order (the positions of the images; dataset order =
-   * ascending afterElements) */
-  readonly quadBreaks: DrapeQuadBreak[];
+  /** The breaks in the stacking order (the starts of the entries, the images and the places
+   * inside the entries, in the drawing order; `cuts.ts`) */
+  readonly breaks: readonly DrapeBreak[];
   /**
    * The starting position of each entry of the stack (an index into the element list)
    *
@@ -129,6 +127,19 @@ export function drapeLayerSource(layerIndex: number, datasetCount: number): numb
   return source < DRAPE_MAX_SOURCES ? source : 0;
 }
 
+/** The rows of a dataset for the drape */
+export interface DrapeDatasetRows {
+  /** The features to paint (with the rule colors already applied), in the order of their rows */
+  readonly features: readonly Feature[];
+  /** The number of the row of each feature */
+  readonly rows: ArrayLike<number>;
+  /**
+   * For each feature, 1 when a row the drape does not paint comes between it and the feature
+   * before it. One more item than the features: the last is about the rows after the last feature
+   */
+  readonly drawnBefore: ArrayLike<number>;
+}
+
 /**
  * The view of a dataset restricted to the part the drape needs
  *
@@ -147,9 +158,8 @@ export interface DrapeDatasetSource {
    * dataset from another one added with the same id; this number is never given twice
    */
   readonly contentsGeneration: number;
-  /** The features to put on the drape (with the thinning and the rule colors already
-   * applied, in draw order) */
-  drapeFeatures(): Feature[];
+  /** The rows to put on the drape, and where the others are among them */
+  drapeRows(): DrapeDatasetRows;
   /** The IDs of the selected features (needed so that the drape can draw the selection
    * highlight) */
   getSelectedIds(): string[];
@@ -183,8 +193,17 @@ export interface DrapeStoreRow {
  * @internal
  */
 export interface DrapeStoreRows {
-  /** Visits the rows of a layer shown, in their order */
-  forEachRow(layerId: string, visit: (row: DrapeStoreRow) => void): void;
+  /**
+   * Visits the rows of a layer shown, in their order
+   *
+   * @param hidden Told of a row the drape does not paint that is left out only because this client
+   *   hides it. Showing it again collects nothing, so its place among the others is told now
+   */
+  forEachRow(
+    layerId: string,
+    visit: (row: DrapeStoreRow) => void,
+    hidden?: (type: string) => void,
+  ): void;
 }
 
 /**
@@ -230,7 +249,7 @@ export function collectDrapeElements(
   const context: CollectContext = {
     elements: [],
     excluded: new Set<string>(),
-    quadBreaks: [],
+    breaks: new DrapeBreaks(),
     entryStarts: new Map<string, number>(),
     edgeCount: 0,
     vertexCount: 0,
@@ -258,6 +277,7 @@ export function collectDrapeElements(
   let layerIndex = 0;
   for (const layerId of store.getLayerOrder()) {
     context.entryStarts.set(layerId, context.elements.length);
+    const { breaks } = context;
     const layer = store.getLayer(layerId);
     if (!layer) {
       const dataset = byId.get(layerId);
@@ -270,13 +290,21 @@ export function collectDrapeElements(
     if (layerSource > 0) context.layerSources.set(layerId, layerSource);
     // A layer without a source of its own has its opacity baked into its colors
     const bakedOpacity = layerSource > 0 ? 1 : layerDrawFactors(layer).opacity;
+    // Without the rows, the layer is drawn from its features, which the painting does not stop
+    // among
+    breaks.beginEntry(layerId, context.elements.length, null, rows ? DRAPE_ENTRY_CUTS : 0);
     if (rows) {
-      rows.forEachRow(layerId, (row) => collectStoreRow(context, row, layerSource, bakedOpacity));
-      continue;
+      rows.forEachRow(
+        layerId,
+        (row) => collectStoreRow(context, row, layerSource, bakedOpacity),
+        () => breaks.drawn(),
+      );
+    } else {
+      for (const feature of byLayer.get(layerId) ?? []) {
+        collectStoreFeature(context, feature, layer, layerSource, bakedOpacity);
+      }
     }
-    for (const feature of byLayer.get(layerId) ?? []) {
-      collectStoreFeature(context, feature, layer, layerSource, bakedOpacity);
-    }
+    breaks.endEntry();
   }
 
   const aboveStoreStart = context.elements.length;
@@ -288,7 +316,7 @@ export function collectDrapeElements(
   return {
     elements: context.elements,
     excluded: context.excluded,
-    quadBreaks: context.quadBreaks,
+    breaks: context.breaks.list,
     entryStarts: context.entryStarts,
     aboveStoreStart,
     edgeCount: context.edgeCount,
@@ -302,7 +330,7 @@ export function collectDrapeElements(
 interface CollectContext {
   elements: DrapeElement[];
   excluded: Set<string>;
-  quadBreaks: DrapeQuadBreak[];
+  breaks: DrapeBreaks;
   entryStarts: Map<string, number>;
   edgeCount: number;
   vertexCount: number;
@@ -361,7 +389,9 @@ function collectStoreRow(
     // An image is remembered as a break in the stacking order. It is drawn by the quad drape,
     // but "which elements it is above and which it is below" is decided at this position
     if (feature.type === 'Image') {
-      context.quadBreaks.push({ featureId: feature.id, afterElements: context.elements.length });
+      context.breaks.image(feature.id, context.elements.length);
+    } else {
+      context.breaks.drawn();
     }
     return;
   }
@@ -374,7 +404,7 @@ function collectStoreRow(
     if (fillColor[3] <= 0 && !hasStroke) return;
 
     const polygonWidth = widthOf(feature.createdZoom, strokeStyle.width, context);
-    pushElement(context, feature.key, 0, rings, {
+    pushElement(context, feature.id, feature.key, 0, rings, {
       fill: [fillColor[0], fillColor[1], fillColor[2], fillColor[3] * bakedOpacity],
       stroke: [
         strokeStyle.color[0],
@@ -399,7 +429,7 @@ function collectStoreRow(
   if (paths.length === 0) return;
 
   const lineWidth = widthOf(feature.createdZoom, strokeStyle.width, context);
-  pushElement(context, feature.key, 1, paths, {
+  pushElement(context, feature.id, feature.key, 1, paths, {
     fill: [0, 0, 0, 0],
     stroke: [
       strokeStyle.color[0],
@@ -431,7 +461,18 @@ function collectDataset(
   if (!dataset.visible) return;
   context.drapedDatasets.add(dataset.id);
 
-  for (const feature of dataset.drapeFeatures()) {
+  const { breaks } = context;
+  breaks.beginEntry(
+    dataset.id,
+    context.elements.length,
+    dataset.contentsGeneration,
+    DRAPE_ENTRY_CUTS,
+  );
+  const { features, rows, drawnBefore } = dataset.drapeRows();
+  for (let i = 0; i < features.length; i++) {
+    const feature = features[i];
+    const row = rows[i];
+    if (drawnBefore[i] === 1) breaks.drawn();
     if (!feature.visible) continue;
 
     if (feature.type === 'Polygon' || feature.type === 'MultiPolygon') {
@@ -442,7 +483,7 @@ function collectDataset(
       if (rings.length === 0) continue;
 
       const width = widthOf(getCreatedZoom(feature), strokeStyle.width, context);
-      pushElement(context, coordinatesOf(feature) as object, 0, rings, {
+      pushElement(context, row, coordinatesOf(feature) as object, 0, rings, {
         fill: fillColor,
         stroke: [
           strokeStyle.color[0],
@@ -473,7 +514,7 @@ function collectDataset(
     if (paths.length === 0) continue;
 
     const width = widthOf(getCreatedZoom(feature), strokeStyle.width, context);
-    pushElement(context, coordinatesOf(feature) as object, 1, paths, {
+    pushElement(context, row, coordinatesOf(feature) as object, 1, paths, {
       fill: [0, 0, 0, 0],
       stroke: [
         strokeStyle.color[0],
@@ -488,6 +529,8 @@ function collectDataset(
       selectionKey: drapeSelectionKey(dataset.id, feature.id),
     });
   }
+  if (drawnBefore[features.length] === 1) breaks.drawn();
+  breaks.endEntry();
 }
 
 /**
@@ -560,9 +603,14 @@ function linePathsOf(type: string, coordinates: unknown): Coordinate[][] {
   return paths.filter((path) => path.length >= 2);
 }
 
-/** Pushes an element */
+/**
+ * Pushes an element
+ *
+ * @param row The row it is of: the ID of its feature, or its number in the dataset
+ */
 function pushElement(
   context: CollectContext,
+  row: string | number,
   cacheKey: object,
   kind: 0 | 1,
   paths: Coordinate[][],
@@ -586,6 +634,7 @@ function pushElement(
   }
   if (edges === 0) return;
 
+  context.breaks.element(row, context.elements.length);
   context.elements.push({
     kind,
     bounds,

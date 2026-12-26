@@ -267,19 +267,23 @@ describe('selection highlight marks', () => {
     // partitioned draw paint another element or nothing at all (seen in the
     // field as "polygons not drawn")
     const store = new DrapeTileStore();
-    store.sync('rev-1', [element(60, 1), element(50, 2)], [{ featureId: 'img', afterElements: 1 }]);
+    store.sync(
+      'rev-1',
+      [element(60, 1), element(50, 2)],
+      [{ kind: 'image', featureId: 'img', afterElements: 1 }],
+    );
     store.prepare(tiles, 100);
-    expect(store.quadBreaks).toEqual([{ featureId: 'img', afterElements: 1 }]);
+    expect(store.breaks).toEqual([{ kind: 'image', featureId: 'img', afterElements: 1 }]);
 
     // Start a new version. The old version is still drawn, so the separators stay old
-    store.sync('rev-2', [element(60, 1)], [{ featureId: 'img', afterElements: 0 }]);
+    store.sync('rev-2', [element(60, 1)], [{ kind: 'image', featureId: 'img', afterElements: 0 }]);
     expect(store.elementCount).toBe(2);
-    expect(store.quadBreaks).toEqual([{ featureId: 'img', afterElements: 1 }]);
+    expect(store.breaks).toEqual([{ kind: 'image', featureId: 'img', afterElements: 1 }]);
 
     // Once the new version's tiles are complete, the element list and separators swap as a pair
     store.prepare(tiles, 100);
     expect(store.elementCount).toBe(1);
-    expect(store.quadBreaks).toEqual([{ featureId: 'img', afterElements: 0 }]);
+    expect(store.breaks).toEqual([{ kind: 'image', featureId: 'img', afterElements: 0 }]);
   });
 
   it('builds the key from the dataset ID and the feature ID', () => {

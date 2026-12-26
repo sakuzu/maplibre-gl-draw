@@ -21,8 +21,9 @@
  * arrays, not a rebuild).
  */
 
-import type { DrapeElement, DrapeQuadBreak, DrapeTile, TileBins } from './binning.js';
+import type { DrapeElement, DrapeTile, TileBins } from './binning.js';
 import { binTile, drapeCellWorkBudget } from './binning.js';
+import type { DrapeBreak } from './cuts.js';
 
 /** The number of style texels per element */
 export const DRAPE_STYLE_TEXELS = 5;
@@ -228,14 +229,15 @@ interface PackState {
   readonly revision: string;
   readonly elements: readonly DrapeElement[];
   /**
-   * The breaks in the stacking order (the positions of the images)
+   * The breaks in the stacking order (the entries of the stack, the images and the places inside
+   * the entries; `cuts.ts`)
    *
    * Held as a pair with the element list. A break is an index into the element order, so
    * "drawing the old index with the new breaks" while the versions are being swapped would
    * paint a different element or paint nothing. The rendering side must always use the breaks
    * of the version it draws.
    */
-  readonly quadBreaks: readonly DrapeQuadBreak[];
+  readonly breaks: readonly DrapeBreak[];
   /**
    * The starting position of each entry of the stack (an index into the element list) and the
    * index at which the datasets above the stack begin. Like the breaks, they are held as a
@@ -311,7 +313,7 @@ export class DrapeTileStore {
   sync(
     revision: string,
     elements: readonly DrapeElement[],
-    quadBreaks: readonly DrapeQuadBreak[] = [],
+    breaks: readonly DrapeBreak[] = [],
     entryStarts: ReadonlyMap<string, number> = new Map(),
     aboveStoreStart: number = elements.length,
   ): void {
@@ -320,7 +322,7 @@ export class DrapeTileStore {
       return;
     }
     if (this.pending?.revision === revision) return;
-    const state = createState(revision, elements, quadBreaks, entryStarts, aboveStoreStart);
+    const state = createState(revision, elements, breaks, entryStarts, aboveStoreStart);
     // The current selection is copied into the version that was just started too (without
     // this, the highlight drops for exactly one frame right after the element order changes)
     state.builder.setSelection(state.elements, this.selection);
@@ -482,16 +484,16 @@ export class DrapeTileStore {
   }
 
   /**
-   * The breaks in the stacking order of the version used for rendering (the positions of the
-   * images)
+   * The breaks in the stacking order of the version used for rendering (the entries of
+   * the stack, the images and the places inside the entries)
    *
    * It returns those of the version being drawn right now, not of the version that was just
    * collected. While a rebuild is in progress the old version keeps being drawn, so making
    * only the breaks new would make the indices disagree with the element list and the
    * segmented rendering would paint a different element or paint nothing.
    */
-  get quadBreaks(): readonly DrapeQuadBreak[] {
-    return this.active?.quadBreaks ?? [];
+  get breaks(): readonly DrapeBreak[] {
+    return this.active?.breaks ?? [];
   }
 
   /** The starting position of each entry of the stack, in the version being drawn */
@@ -547,7 +549,7 @@ export class DrapeTileStore {
     const replaced: PackState = {
       revision: state.revision,
       elements: state.elements,
-      quadBreaks: state.quadBreaks,
+      breaks: state.breaks,
       entryStarts: state.entryStarts,
       aboveStoreStart: state.aboveStoreStart,
       builder,
@@ -567,7 +569,7 @@ export class DrapeTileStore {
 function createState(
   revision: string,
   elements: readonly DrapeElement[],
-  quadBreaks: readonly DrapeQuadBreak[],
+  breaks: readonly DrapeBreak[],
   entryStarts: ReadonlyMap<string, number>,
   aboveStoreStart: number,
 ): PackState {
@@ -576,7 +578,7 @@ function createState(
   return {
     revision,
     elements,
-    quadBreaks,
+    breaks,
     entryStarts,
     aboveStoreStart,
     builder,

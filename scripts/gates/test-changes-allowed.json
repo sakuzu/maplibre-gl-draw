@@ -1645,6 +1645,11 @@
       "path": "src/e2e/examples.e2e.test.ts",
       "change": "the datasets example is waited for until the frames asked for are drawn, and its cells are hidden while the points and the legend are looked at (what is checked and the times given do not change)",
       "unit": "the checks that failed before the release of 3.0.0"
+    },
+    {
+      "path": "src/view/terrain/drape/bin-store.test.ts",
+      "change": "`quadBreaks` replaced by `breaks`, whose items have a `kind` (what is checked does not change)",
+      "unit": "the order of the rows on terrain"
     }
   ]
 }

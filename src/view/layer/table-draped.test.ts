@@ -290,7 +290,7 @@ describe('the rows on a frame the drape paints', () => {
         return {
           painted: getTerrainDrapeDebug(instance.engine.customLayer.getTerrainContext())
             .featureCount,
-          images: drape.quadBreaks.length,
+          images: drape.breaks.filter(({ kind }) => kind === 'image').length,
         };
       };
       const filter = (isShown: (n: number) => boolean) =>
@@ -317,6 +317,48 @@ describe('the rows on a frame the drape paints', () => {
       expect(held()).toEqual({ painted: 398, images: 0 });
       draw.rowFilters.remove(layerId);
       expect(held()).toEqual({ painted: 400, images: 1 });
+    });
+
+    it('keep the places of the points hidden among the lines and the polygons', () => {
+      const instance = instanceOf();
+      const { draw } = instance;
+      const at = (x: number) => ({
+        type: 'Polygon',
+        geometry: { type: 'Polygon', coordinates: [square(x, 0, 0.1)] },
+      });
+      const made = draw.features.createMany([
+        at(-0.4),
+        { type: 'Point', geometry: { type: 'Point', coordinates: [-0.2, 0] } },
+        at(0),
+        { type: 'Point', geometry: { type: 'Point', coordinates: [0.2, 0] } },
+        at(0.4),
+      ] as never) as Array<{ id: string }>;
+      const [, first, middle, second, last] = made.map(({ id }) => id);
+      const group = draw.groups.create({ featureIds: [second] }) as { id: string };
+      const planner = vi.spyOn(DrapePlanner.prototype, 'planFrame');
+      const cuts = () => {
+        settle(instance);
+        return (planner.mock.contexts[0] as DrapePlanner).breaks.flatMap((each) =>
+          each.kind === 'cut' ? [[each.row, each.afterElements]] : [],
+        );
+      };
+      const places = [
+        [middle, 1],
+        [last, 2],
+      ];
+      expect(cuts()).toEqual(places);
+      // Collected again with the points hidden (a polygon is hidden and shown with them)
+      draw.hidden.addMany([first, group.id, made[0].id]);
+      expect(cuts()).toEqual([
+        [middle, 0],
+        [last, 1],
+      ]);
+      draw.hidden.remove(made[0].id);
+      expect(cuts()).toEqual(places);
+      // A point whose own display is off is no row drawn
+      draw.features.update(first, { visible: false } as never);
+      draw.hidden.clear();
+      expect(cuts()).toEqual([[last, 2]]);
     });
 
     it('are collected again with draw.hidden, a group included', () => {

@@ -44,12 +44,12 @@ import {
 } from '../terrain/detect.js';
 import { DrapeTileStore } from '../terrain/drape/bin-store.js';
 import { type DrapeTile, drapeSelectionKey } from '../terrain/drape/binning.js';
+import type { DrapeBreak } from '../terrain/drape/cuts.js';
 import {
   canDrape,
   collectDrapeElements,
   type DrapeCollectResult,
   type DrapeDatasetSource,
-  type DrapeQuadBreak,
   type DrapeStoreRows,
   drapeLayerSource,
   isCollectedForDrape,
@@ -401,15 +401,16 @@ export class DrapePlanner {
   }
 
   /**
-   * The breaks of the stacking order (images) of the pack being drawn
+   * The breaks of the stacking order (the entries of the stack, the images and the places inside
+   * the entries) of the pack being drawn
    *
    * They are taken from "the pack being drawn". Taking them from the pack that was just
    * collected would make the numbers disagree with the element list while the index is being
    * rebuilt (while the old pack is still being drawn), and the sectioned drawing would paint
    * different elements or nothing at all.
    */
-  get quadBreaks(): readonly DrapeQuadBreak[] {
-    return this.tileStore.quadBreaks;
+  get breaks(): readonly DrapeBreak[] {
+    return this.tileStore.breaks;
   }
 
   /** Whether some element of the pack being drawn is selected */
@@ -531,7 +532,9 @@ export class DrapePlanner {
     const tileDraws: DrapeTileDrawEntry[] = [];
     const fallbackQuads: Feature[] = [];
     const pendingQuads: PendingQuad[] = [];
-    const drawnQuadBreaks = input.drapeUsable ? this.tileStore.quadBreaks : [];
+    const drawnQuadBreaks = (input.drapeUsable ? this.tileStore.breaks : []).filter(
+      (each) => each.kind === 'image',
+    );
     const drapeRenderer = this.drapeRenderer;
     const drapePlan = this.plan;
     if (input.drapeUsable && drapeRenderer && drapePlan) {
@@ -711,7 +714,7 @@ export class DrapePlanner {
       this.tileStore.sync(
         key,
         collected.elements,
-        collected.quadBreaks,
+        collected.breaks,
         collected.entryStarts,
         collected.aboveStoreStart,
       );

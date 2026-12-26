@@ -502,7 +502,7 @@ describe('reading the rows back', () => {
     manager.add({ id: 'f', rows: toFeatures('Polygon', rowsOf('Polygon')), styleRule: RULE });
     manager.add({ id: 'c', table: toTable('Polygon', rowsOf('Polygon')), styleRule: RULE });
     manager.add({ id: 'p', table: toTable('Point', rowsOf('Point')) });
-    const drape = (id: string) => manager.getInternal(id)?.drapeFeatures();
+    const drape = (id: string) => manager.getInternal(id)?.drapeRows().features;
     expect(drape('c')).toEqual(drape('f'));
     expect(drape('c')?.length).toBeGreaterThan(0);
     expect(drape('p')).toEqual([]);
@@ -795,7 +795,7 @@ describe('a mixed geometry column behaves as the same features', () => {
     manager.add({ id: 'f', rows: toFeatures('Point', rows), styleRule: RULE });
     manager.add({ id: 'c', table: toMixed(rows), styleRule: RULE });
     manager.add({ id: 'p', table: toMixed(points) });
-    const drape = (id: string) => manager.getInternal(id)?.drapeFeatures();
+    const drape = (id: string) => manager.getInternal(id)?.drapeRows().features;
     expect(drape('c')).toEqual(drape('f'));
     expect(drape('c')?.some((feature) => feature.type === 'MultiPolygon')).toBe(true);
     expect(drape('p')).toEqual([]);

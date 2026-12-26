@@ -98,6 +98,7 @@ function fakeDataset(
   order: DrapeDatasetSource['order'],
   features: Feature[],
   selectedIds: string[] = [],
+  drawnBefore: number[] = [...features.map(() => 0), 0],
 ): DrapeDatasetSource {
   return {
     id,
@@ -105,7 +106,11 @@ function fakeDataset(
     visible: true,
     drapeRevision: 1,
     contentsGeneration: 1,
-    drapeFeatures: () => features,
+    drapeRows: () => ({
+      features,
+      rows: features.map((_, row) => row),
+      drawnBefore,
+    }),
     getSelectedIds: () => selectedIds,
   };
 }
@@ -261,13 +266,96 @@ describe('the breaks in the stacking order (images)', () => {
     expect(result.elements).toHaveLength(2);
     expect(result.excluded.has('img-1')).toBe(true);
     // The position with one polygon piled below it (= above under, below over)
-    expect(result.quadBreaks).toEqual([{ featureId: 'img-1', afterElements: 1 }]);
+    expect(result.breaks.filter(({ kind }) => kind === 'image')).toEqual([
+      { kind: 'image', featureId: 'img-1', afterElements: 1 },
+    ]);
   });
 
   it('has no break when there is no image', () => {
     const store = fakeStore([polygon('p-1', 'layer-1')], ['layer-1'], new Set(['layer-1']));
     const result = collectDrapeElements(store, styles, 1, 1, [], (feature) => feature);
-    expect(result.quadBreaks).toEqual([]);
+    expect(result.breaks.filter(({ kind }) => kind === 'image')).toEqual([]);
+  });
+});
+
+describe('the breaks in the stacking order (entries and the places inside them)', () => {
+  const collect = (
+    store: Parameters<typeof collectDrapeElements>[0],
+    datasets: DrapeDatasetSource[] = [],
+  ) => collectDrapeElements(store, styles, 1, 1, datasets, (feature) => feature).breaks;
+
+  it('starts an entry for each layer and dataset, in the drawing order', () => {
+    const store = fakeStore(
+      [polygon('p-1', 'layer-1')],
+      ['layer-1', 'inside'],
+      new Set(['layer-1']),
+    );
+    const breaks = collect(store, [
+      fakeDataset('above', 'aboveLayers', [polygon('a', 'x')]),
+      fakeDataset('inside', 'layerOrder', [polygon('i', 'x')]),
+      fakeDataset('below', 'belowLayers', [polygon('b', 'x')]),
+    ]);
+    expect(breaks).toMatchObject([
+      { kind: 'entry', entry: 'below', afterElements: 0, contents: 1 },
+      { kind: 'entry', entry: 'layer-1', afterElements: 1, contents: null },
+      { kind: 'entry', entry: 'inside', afterElements: 2, contents: 1 },
+      { kind: 'entry', entry: 'above', afterElements: 3, contents: 1 },
+    ]);
+  });
+
+  it('cuts a dataset at the number of the row after the rows not painted', () => {
+    const store = fakeStore([], [], new Set());
+    const rows = [polygon('a', 'x'), polygon('b', 'x'), polygon('c', 'x')];
+    const dataset = fakeDataset('d', 'aboveLayers', rows, [], [0, 1, 0, 1]);
+    expect(collect(store, [dataset])).toEqual([
+      {
+        kind: 'entry',
+        entry: 'd',
+        afterElements: 0,
+        paints: true,
+        draws: true,
+        drawsLast: true,
+        contents: 1,
+      },
+      { kind: 'cut', entry: 'd', afterElements: 1, row: 1 },
+    ]);
+  });
+
+  it('does not cut before a row that paints nothing, but before the next that does', () => {
+    const store = fakeStore([], [], new Set());
+    const empty = {
+      ...polygon('empty', 'x'),
+      geometry: { type: 'Polygon', coordinates: [] },
+    } as unknown as Feature;
+    const dataset = fakeDataset(
+      'd',
+      'aboveLayers',
+      [polygon('a', 'x'), empty, polygon('c', 'x')],
+      [],
+      [0, 1, 0, 0],
+    );
+    expect(collect(store, [dataset]).filter(({ kind }) => kind === 'cut')).toEqual([
+      { kind: 'cut', entry: 'd', afterElements: 1, row: 2 },
+    ]);
+  });
+
+  it('does not cut inside a layer whose rows cannot be read', () => {
+    const store = fakeStore(
+      [polygon('a', 'layer-1'), point('p', 'layer-1'), polygon('b', 'layer-1')],
+      ['layer-1'],
+      new Set(['layer-1']),
+    );
+    expect(collect(store)).toEqual([
+      {
+        kind: 'entry',
+        entry: 'layer-1',
+        afterElements: 0,
+        paints: true,
+        draws: true,
+        drawsLast: false,
+        contents: null,
+      },
+    ]);
   });
 });
 

@@ -618,11 +618,14 @@ describe('the application to a dataset', () => {
     });
     const dataset = manager.getInternal('c1');
     const revision = dataset?.drapeRevision;
-    expect(dataset?.drapeFeatures().map((feature) => feature.id)).toEqual(['l1']);
+    expect(dataset?.drapeRows().features.map((feature) => feature.id)).toEqual(['l1']);
+
+    // The point left out is told as well: another band may draw it without the drape collecting
+    expect(dataset?.drapeRows()).toMatchObject({ rows: [2], drawnBefore: [1, 0] });
 
     expect(drawnIds(manager, 12.5)).toEqual(['a', 'b', 'l1']);
     expect(dataset?.drapeRevision).toBe(revision);
-    expect(dataset?.drapeFeatures().map((feature) => feature.id)).toEqual(['l1']);
+    expect(dataset?.drapeRows().features.map((feature) => feature.id)).toEqual(['l1']);
   });
 
   it('a hidden dataset keeps its rows until it is drawn again', () => {
