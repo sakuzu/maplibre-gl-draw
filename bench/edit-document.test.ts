@@ -47,6 +47,7 @@ describe('the scenes', () => {
       'pan',
       'zoom',
       'panWithSketch',
+      'panCompanioned',
       'panInterleaved',
       'panTerrain',
       'panAntimeridian',

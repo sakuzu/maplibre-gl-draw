@@ -23,6 +23,7 @@ export default defineConfig({
         drape: resolve(root, 'drape.html'),
         edit: resolve(root, 'edit.html'),
         dataset: resolve(root, 'dataset.html'),
+        firstDraw: resolve(root, 'first-draw.html'),
         extentMapping: resolve(root, 'extent-mapping.html'),
       },
     },

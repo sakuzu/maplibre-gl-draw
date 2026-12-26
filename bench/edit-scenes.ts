@@ -678,6 +678,9 @@ const COMPANION_NAME = 'bench-companion';
 const COMPANIONED_ID = 'bench-companioned';
 /** The vertices of the area with a companion */
 const COMPANIONED_VERTICES = 10_000;
+/** The features the pan over features with companions gives one, and the attribute that marks them */
+const COMPANIONED_COUNT = 1_000;
+const COMPANION_KEY = 'companion';
 /** The zoom the scene of the sketch seen up close adds to the view of the whole grid */
 const ZOOM_IN = 4;
 
@@ -762,6 +765,19 @@ function withCompanioned(document: DrawDocument, n: number): DrawDocument {
         style: {},
       },
     ],
+  };
+}
+
+/** The document of the page with {@link COMPANIONED_COUNT} of its features marked, spread evenly */
+function withCompanions(document: DrawDocument): DrawDocument {
+  const step = Math.max(1, Math.floor(document.features.length / COMPANIONED_COUNT));
+  return {
+    ...document,
+    features: document.features.map((feature, i) =>
+      i % step === 0 && i / step < COMPANIONED_COUNT
+        ? { ...feature, properties: { ...feature.properties, [COMPANION_KEY]: true } }
+        : feature,
+    ),
   };
 }
 
@@ -1196,6 +1212,35 @@ export const SCENES: readonly Scene[] = [
     },
   }),
   ...LAYER_SCENES.camera,
+  scene({
+    name: 'panCompanioned',
+    label: `The same, with a companion on ${COMPANIONED_COUNT.toLocaleString('en')} of the features`,
+    async prepare(ctx) {
+      const { companionProviders } = ctx.draw.extensions;
+      // Not the document the other scenes open
+      ctx.markChanged();
+      // Left by a run whose preparation did not finish
+      if (companionProviders.has(COMPANION_NAME)) companionProviders.remove(COMPANION_NAME);
+      companionProviders.add({
+        name: COMPANION_NAME,
+        has: (feature) => feature.properties[COMPANION_KEY] === true,
+        // Nothing of the companions themselves is drawn: the time is that of the features
+        draw: () => {},
+        hitTest: () => null,
+      });
+      await ctx.draw.document.load(withCompanions(ctx.makeDocument()));
+      ctx.draw.selection.clear();
+      await rest(ctx);
+    },
+    async run(ctx) {
+      try {
+        await panRightAndBack(ctx);
+        await ctx.settle();
+      } finally {
+        ctx.draw.extensions.companionProviders.remove(COMPANION_NAME);
+      }
+    },
+  }),
   scene({
     name: 'panInterleaved',
     label:

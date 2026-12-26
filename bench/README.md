@@ -90,6 +90,25 @@ frames that entered another zoom band of the thinning. With `wait=1` the
 drawing times hold the time of the GPU; read the intervals without it, as
 the wait makes frames late that are not late without it.
 
+## first-draw.html
+
+The longest the page stands still while many features are drawn for the
+first time, on a map with a background layer only, in a fixed 1280 x 800
+map. A provider of companions and a type with `appliesTo` are registered,
+as both may be asked about every feature.
+
+| Parameter | Meaning | Default |
+| --- | --- | --- |
+| `n` | Number of features | `10000` |
+| `vertices` | Vertices of a polygon | `4` |
+
+A button, or `window.runFirstDraw(name)`, runs one scene once and stops
+within 20 seconds. `filled` makes an instance on a Store that holds the
+features, and `late` creates the features in an instance drawn empty. The
+result has the time of that call, the time until every feature is drawn
+and the three longest intervals of the frames, with the call
+(`longestMs`) and after it (`longestAfterMs`).
+
 ## edit.html
 
 The scenes of an edit on a document of `n` features, run one at a time,
@@ -132,6 +151,7 @@ stopped before its first part.
 | `pan` | Pans the map 6 px a frame, 90 frames right and 90 back |
 | `zoom` | Zooms the map 0.02 a frame, 60 frames in and 60 back out |
 | `panWithSketch` | `pan` while a sketch moves the layer 100 m east |
+| `panCompanioned` | `pan` with a companion on 1,000 of the features (`n=30000`) |
 | `panInterleaved` | The same, over polygons, lines and points interleaved |
 | `panTerrain` | The same over the terrain (`terrain=1`), pitched |
 | `panAntimeridian` | `panInterleaved` across the antimeridian, at zoom 14 |
