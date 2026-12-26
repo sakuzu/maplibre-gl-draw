@@ -26,6 +26,12 @@
       "reason": "instance-key"
     },
     {
+      "file": "src/dataset/dataset.ts",
+      "name": "DatasetImpl.nextContents",
+      "kind": "static",
+      "reason": "shared"
+    },
+    {
       "file": "src/dataset/triangulation.ts",
       "name": "globalTriangulationScheduler",
       "kind": "new TriangulationScheduler",
