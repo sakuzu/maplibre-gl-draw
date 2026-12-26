@@ -37,7 +37,8 @@ export interface FrameDrawContext {
   centerLngLat: [number, number];
   /**
    * The matrix of the flat map, converted into an array: `mainMatrix`, or `fallbackMatrix` while the
-   * map is a globe (its `mainMatrix` is of the sphere)
+   * map is a globe (its `mainMatrix` is of the sphere). The projection `vertical-perspective` has
+   * no flat map: both are of the sphere
    */
   flatMatrixArray: number[];
   /**

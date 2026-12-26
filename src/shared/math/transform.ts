@@ -146,8 +146,8 @@ export interface AnchorProjector {
   project(lng: number, lat: number): ScreenPoint | null;
 
   /**
-   * Whether a position is behind the horizon of the globe, by the plane the vertex shader clips
-   * with. null when it cannot tell (as `project`); left out, it never can.
+   * Whether a position is behind the horizon of the globe, as the vertex shader
+   * clips it. null when it cannot tell (as `project`); left out, it never can.
    */
   isBeyondHorizon?(lng: number, lat: number): boolean | null;
 }
@@ -199,11 +199,11 @@ export function createCoordinateTransform(
     },
     isBeyondHorizon: (coord) => {
       if (!isGlobeProjection(map)) return false;
-      const told = projector?.isBeyondHorizon?.(coord[0], coord[1]);
-      if (typeof told === 'boolean') return told;
       const point = project(coord);
       // The pole of a globe zoomed in until it is flat: it has no place on the screen
       if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return true;
+      const told = projector?.isBeyondHorizon?.(coord[0], coord[1]);
+      if (typeof told === 'boolean') return told;
       // What is seen where the coordinate is projected is the near side
       const seen = unproject(point);
       return haversineDistanceMeters(coord, [seen.lng, seen.lat]) > BEYOND_HORIZON_METERS;

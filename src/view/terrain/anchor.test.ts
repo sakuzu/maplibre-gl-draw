@@ -165,6 +165,28 @@ describe('anchor position computation', () => {
     expect(isBeyondHorizon?.(170, 10)).toBe(false);
   });
 
+  it('keeps more behind the horizon during the transition, as the shader does', () => {
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const isBeyond = (transition: number, lng: number) => {
+      setAnchorFrame(context, {
+        terrain: createTerrain(0),
+        zoom: 11,
+        elevationScale: 1e-6,
+        mainMatrix: identity,
+        globe: { transition, fallbackMatrix: identity, clippingPlane: [0, 0, 1, 0] },
+        offsetUniforms: OFFSET,
+        width: 800,
+        height: 600,
+      });
+      return createAnchorProjector(context).isBeyondHorizon?.(lng, 0);
+    };
+    // The depth 1 - cos(lng), by (transition - 0.2) / 0.8, passes the far plane at 1
+    expect(isBeyond(1, 95)).toBe(true);
+    expect(isBeyond(0.8, 95)).toBe(false);
+    expect(isBeyond(0.8, 112)).toBe(true);
+    expect(isBeyond(0.2, 180)).toBe(false);
+  });
+
   it('lets the elevation affect the projection (height changes the screen position)', () => {
     applyFrame(createTerrain(1000));
     const high = projectAnchor(context, 0, 0);

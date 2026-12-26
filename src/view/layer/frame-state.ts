@@ -351,7 +351,8 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
   const mainMatrixArray = Array.from(defaultProjectionData.mainMatrix as Iterable<number>);
   const transition = defaultProjectionData.projectionTransition ?? 0;
   // The offsets are of the flat map, on a globe too: the matrix of the sphere takes no Mercator
-  // coordinates, and the distance of the center (its w) is read while a globe turns flat
+  // coordinates, and the distance of the center (its w) is read while a globe turns flat.
+  // (`vertical-perspective` never turns flat, and has the matrix of the sphere in both)
   const flatMatrixArray =
     transition > 0
       ? Array.from(defaultProjectionData.fallbackMatrix as Iterable<number>)

@@ -994,8 +994,8 @@ Each item has the same five parts.
   `CoordinateTransform.isBeyondHorizon` (`src/shared/math/transform.ts`)
   tells a position the near face covers: `map.unproject` gives another
   place, more than 200 km away, where `map.project` puts it. With terrain
-  the clipping plane of the frame is asked instead
-  (`isAnchorBeyondHorizon`), as the shader does. Such a point
+  the depth above is worked out on the CPU instead
+  (`isAnchorBeyondHorizon`), the transition included. Such a point
   has no frame to grab, and such a handle is not hit. The frame of a point
   is tested on the screen, and the box of an area, or of several features,
   on the map plane (`isInsideFrames` and `widenBox` in

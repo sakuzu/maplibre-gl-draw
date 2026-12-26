@@ -249,25 +249,48 @@ export function projectAnchor(
   return projectAnchorAt(context, lng, lat, anchorElevationMeters(context, lng, lat));
 }
 
+/** The transition up to which MapLibre's shader clips nothing by the horizon */
+const HORIZON_MIN_TRANSITION = 0.2;
+
 /**
- * A position on the unit sphere of MapLibre's globe, raised by its elevation (`projectToSphere` and
- * `interpolateProjection` of its vertex prelude)
+ * The clip coordinates [x, y, z, w] of a position on a globe: the place on the unit sphere, raised,
+ * mixed with the flat map during the transition, and in z how far it is behind the horizon (the
+ * formula of `interpolateProjection` in MapLibre's vertex prelude)
  */
-function positionOnSphere(
-  lng: number,
-  lat: number,
+function clipOnGlobe(
+  m: readonly number[],
+  { transition, fallbackMatrix: f, clippingPlane }: AnchorGlobe,
+  [lng, lat]: readonly [number, number],
   elevationMeters: number,
-): [number, number, number] {
+  elevationMercator: number,
+): [number, number, number, number] {
   const lngRad = (lng * Math.PI) / 180;
   const latRad = (lat * Math.PI) / 180;
   const radius = 1 + elevationMeters / UPSTREAM_EARTH_RADIUS_METERS;
   const parallel = Math.cos(latRad) * radius;
-  return [Math.sin(lngRad) * parallel, Math.sin(latRad) * radius, Math.cos(lngRad) * parallel];
+  const sx = Math.sin(lngRad) * parallel;
+  const sy = Math.sin(latRad) * radius;
+  const sz = Math.cos(lngRad) * parallel;
+  const globeX = m[0] * sx + m[4] * sy + m[8] * sz + m[12];
+  const globeY = m[1] * sx + m[5] * sy + m[9] * sz + m[13];
+  const globeW = m[3] * sx + m[7] * sy + m[11] * sz + m[15];
+  const [a, b, c, d] = clippingPlane;
+  const globeZ = (1 - (a * sx + b * sy + c * sz + d)) * globeW;
+  if (transition > ONLY_GLOBE_TRANSITION) return [globeX, globeY, globeZ, globeW];
+
+  const [x, y] = lngLatToMercator(lng, lat);
+  const mix = (flat: number, globe: number) => flat + (globe - flat) * transition;
+  const horizon = (transition - HORIZON_MIN_TRANSITION) / (1 - HORIZON_MIN_TRANSITION);
+  return [
+    mix(f[0] * x + f[4] * y + f[8] * elevationMercator + f[12], globeX),
+    mix(f[1] * x + f[5] * y + f[9] * elevationMercator + f[13], globeY),
+    globeZ * Math.max(0, horizon),
+    mix(f[3] * x + f[7] * y + f[11] * elevationMercator + f[15], globeW),
+  ];
 }
 
 /**
  * Whether an anchor is behind the horizon of the globe, where the shader clips it
- * (`globeComputeClippingZ` of MapLibre's vertex prelude)
  *
  * @returns null when the terrain is disabled or the frame state has not been established
  * @internal
@@ -277,12 +300,13 @@ export function isAnchorBeyondHorizon(
   lng: number,
   lat: number,
 ): boolean | null {
-  const { mainMatrix, terrain, globe } = context.anchorFrame;
+  const { mainMatrix, terrain, globe, elevationScale } = context.anchorFrame;
   if (!mainMatrix || !terrain) return null;
   if (!globe) return false;
-  const [a, b, c, d] = globe.clippingPlane;
-  const [x, y, z] = positionOnSphere(lng, lat, anchorElevationMeters(context, lng, lat));
-  return a * x + b * y + c * z + d < 0;
+  const meters = anchorElevationMeters(context, lng, lat);
+  const at: [number, number] = [drawnLongitude(context, lng), lat];
+  const [, , z, w] = clipOnGlobe(mainMatrix, globe, at, meters, meters * elevationScale);
+  return z > w;
 }
 
 /**
@@ -317,20 +341,8 @@ export function projectAnchorAt(
   let clipW: number;
 
   if (frame.globe) {
-    // A globe: the place on the unit sphere, raised, mixed with the flat map during the transition
-    // (the formula of interpolateProjection of MapLibre)
-    const { transition, fallbackMatrix: f } = frame.globe;
-    const [sx, sy, sz] = positionOnSphere(drawnLng, lat, elevationMeters);
-    clipX = m[0] * sx + m[4] * sy + m[8] * sz + m[12];
-    clipY = m[1] * sx + m[5] * sy + m[9] * sz + m[13];
-    clipW = m[3] * sx + m[7] * sy + m[11] * sz + m[15];
-    if (transition <= ONLY_GLOBE_TRANSITION) {
-      const [x, y] = lngLatToMercator(drawnLng, lat);
-      const mix = (flat: number, globe: number) => flat + (globe - flat) * transition;
-      clipX = mix(f[0] * x + f[4] * y + f[8] * elevationMercator + f[12], clipX);
-      clipY = mix(f[1] * x + f[5] * y + f[9] * elevationMercator + f[13], clipY);
-      clipW = mix(f[3] * x + f[7] * y + f[11] * elevationMercator + f[15], clipW);
-    }
+    const at: [number, number] = [drawnLng, lat];
+    [clipX, clipY, , clipW] = clipOnGlobe(m, frame.globe, at, elevationMeters, elevationMercator);
   } else if (frame.useOffsetMode && offsetUniforms) {
     // Offset mode: linearize relative to the center
     // (the same formula as project_offset_to_clipspace in the shader)

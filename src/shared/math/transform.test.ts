@@ -230,8 +230,12 @@ describe('isBeyondHorizon of createCoordinateTransform', () => {
       project: () => ({ x: Number.NaN, y: Number.NaN }),
       unproject,
     };
-    const transform = createCoordinateTransform(map as unknown as MapLibreMap, null);
-    expect(transform.isBeyondHorizon?.([0, -90])).toBe(true);
+    // With terrain the anchor projection has no place for it either, and tells of no horizon
+    const anchors = { project: () => null, isBeyondHorizon: () => false };
+    for (const projector of [null, anchors]) {
+      const transform = createCoordinateTransform(map as unknown as MapLibreMap, projector);
+      expect(transform.isBeyondHorizon?.([0, -90])).toBe(true);
+    }
   });
 });
 

@@ -104,8 +104,8 @@ export function isInsideFrames(
  *
  * The frame is drawn on the screen around the point projected (the outline or the extent of its
  * marker, and the margin), so it is tested there. A point on the far side of the globe is
- * projected on the near side and not drawn, which is asked of the points hit alone: it costs a way
- * back from the screen.
+ * projected on the near side and not drawn, which is asked of the points hit alone: without
+ * terrain it costs a way back from the screen.
  */
 function isInsidePointFrame(
   { screenPoint, lngLat, transform }: FramePress,

@@ -303,7 +303,7 @@ void drawPicture(int picture, float radius, vec4 centerClip, float depth, float 
     float perspective = 1.0;
     if (u_camera_to_center_w > 0.0 && centerClip.w > 0.0) {
         perspective = clamp(0.5 + 0.5 * (u_camera_to_center_w / centerClip.w), 0.0, 4.0);
-        // On the globe the w of the center is not one of its projection
+        // On the globe the pictures keep their size
         perspective = mix(perspective, 1.0, u_projection_transition);
     }
     vec2 halfPx = vec2(radius * aspect, radius) * perspective;
