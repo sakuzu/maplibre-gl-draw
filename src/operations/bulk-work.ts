@@ -278,6 +278,13 @@ export interface BulkStartOptions {
    * `draw.transact` has the number of its transaction whatever is given
    */
   readonly operationId?: number;
+  /**
+   * True when the first part is written before `start` returns, instead of in a later task: for an
+   * edit a key or the window ends, which a page closed or a long frame right after it would lose.
+   * It is written in a later task all the same while another edit is under way, or in a
+   * transaction. Not to be given from a listener of the Store, which cannot write it
+   */
+  readonly atOnce?: boolean;
 }
 
 /**

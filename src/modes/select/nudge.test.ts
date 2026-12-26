@@ -184,6 +184,39 @@ describe('a hold of the arrow keys', () => {
     expect(shown(), 'the sketch once the write arrived').toBeNull();
   });
 
+  it('writes the move before the release returns, for a page closed right after it', async () => {
+    const nudges = new Nudges();
+    nudges.press(context, 'ArrowRight', NO_MODIFIERS);
+    nudges.release('ArrowRight');
+    expect(writes).toEqual([['f1', 'f2']]);
+    await written();
+    expect(writes, 'written once').toEqual([['f1', 'f2']]);
+    expect(shown()).toBeNull();
+  });
+
+  it('writes it after the edit under way, each in its turn', async () => {
+    const nudges = new Nudges();
+    const work = { writeFeature: (id: string) => void store.updateFeature(id, { visible: false }) };
+    const first = parts.bulkEdits.start(['f1'], undefined, work as never);
+    nudges.press(context, 'ArrowRight', NO_MODIFIERS);
+    nudges.release('ArrowRight');
+    expect(writes, 'waits for the edit before it').toEqual([]);
+    await first;
+    await written();
+    expect(store.getFeature('f1')?.visible).toBe(false);
+    const moved = await publicWrite({ kind: 'translate', from: [0, 0], to: [0.1, 0] });
+    for (const id of ['f1', 'f2']) expect(store.getFeature(id)?.geometry).toEqual(moved.get(id));
+  });
+
+  it('writes the move of a selection that changes in a later task, not while it is told', async () => {
+    const nudges = new Nudges();
+    nudges.press(context, 'ArrowRight', NO_MODIFIERS);
+    store.setSelection('feature', ['f1']);
+    expect(writes).toEqual([]);
+    await written();
+    expect(writes).toEqual([['f1', 'f2']]);
+  });
+
   it(`writes the move held when no arrow key was pressed for ${NUDGE_IDLE_MS} ms after a repeat`, async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const nudges = new Nudges();

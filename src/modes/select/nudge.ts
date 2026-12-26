@@ -14,7 +14,8 @@
  * last is let go of, when the map or the window loses the focus or the window is hidden, when the
  * selection changes, and when the select mode writes it (a
  * mouse press, a drag started, the mode left): a hold is one operation of the document, written
- * back as one. Nothing is written while a key is down: the wait of the system before its first
+ * back as one. For a key let go of and a window left, the first part of the write is written in the
+ * same task: a page closed right after keeps the move. Nothing is written while a key is down: the wait of the system before its first
  * repeat (about 500 ms on Windows) writes nothing. Only once a repeat has come, a hold without a
  * press for {@link NUDGE_IDLE_MS} is written too, for a key let go of whose release was lost. A
  * whole document replaced (a change of the store with `reset`) drops the hold without a write. Its sketch
@@ -171,7 +172,7 @@ export class Nudges {
   release(key: string): void {
     if (!ARROW_DIRECTIONS[key]) return;
     this.#down.delete(key);
-    if (this.#held && (this.#down.size === 0 || key === this.#last)) this.flush();
+    if (this.#held && (this.#down.size === 0 || key === this.#last)) this.flush(true);
   }
 
   /**
@@ -199,8 +200,12 @@ export class Nudges {
    * Writes the move held now, when there is one (a key let go of, the wait over, a drag or a press
    * started, the mode left): its sketch is marked as being written, and goes once the write has
    * arrived, at once when it writes nothing
+   *
+   * @param atOnce - Whether it is written before this returns (`BulkStartOptions.atOnce`), for a
+   *   key let go of and a window left: a page closed right after, or a long frame before the next
+   *   task, does not lose the move. Not from a listener of the Store
    */
-  flush(): void {
+  flush(atOnce = false): void {
     const held = this.#end();
     if (!held) return;
     const { sketches, store, transforms } = held.context;
@@ -215,6 +220,7 @@ export class Nudges {
       writing = transforms.start(featureIds, () => operation, {
         operationId: held.operationId,
         rotationCenter: 'atWrite',
+        atOnce,
       });
     } catch {
       remove();
@@ -257,7 +263,7 @@ export class Nudges {
       timer: null,
       stop: this.#listen(
         context,
-        () => this.#held === held && this.flush(),
+        (atOnce) => this.#held === held && this.flush(atOnce),
         () => this.#held === held && this.drop(),
       ),
     };
@@ -270,24 +276,29 @@ export class Nudges {
    * window losing the focus, the window hidden (a key let go of there is not told); and to what
    * drops it: the whole document replaced through the store (before the selection it changes)
    */
-  #listen(context: EngineModeContext, write: () => void, drop: () => void): () => void {
+  #listen(
+    context: EngineModeContext,
+    write: (atOnce: boolean) => void,
+    drop: () => void,
+  ): () => void {
     const stopStore = context.store.subscribe((change) => {
       if (change.reset) drop();
-      else if (change.selection) write();
+      else if (change.selection) write(false);
     });
     const canvas = context.map.getCanvas?.();
     const document = canvas?.ownerDocument;
     const view = document?.defaultView;
     const hidden = (): void => {
-      if (document?.visibilityState === 'hidden') write();
+      if (document?.visibilityState === 'hidden') write(true);
     };
-    canvas?.addEventListener?.('blur', write);
-    view?.addEventListener('blur', write);
+    const blurred = (): void => write(true);
+    canvas?.addEventListener?.('blur', blurred);
+    view?.addEventListener('blur', blurred);
     document?.addEventListener('visibilitychange', hidden);
     return () => {
       stopStore();
-      canvas?.removeEventListener?.('blur', write);
-      view?.removeEventListener('blur', write);
+      canvas?.removeEventListener?.('blur', blurred);
+      view?.removeEventListener('blur', blurred);
       document?.removeEventListener('visibilitychange', hidden);
     };
   }

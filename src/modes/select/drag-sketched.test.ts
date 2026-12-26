@@ -825,7 +825,8 @@ describe('the arrow keys', () => {
     });
     store.setSelection('feature', ['f1', 'f2']);
     expect(key('ArrowRight')).toBe(true);
-    expect(writes).toEqual([]);
+    // Written when the key is let go of, before the release returns
+    expect(writes).toEqual([['f1', 'f2']]);
     await written();
     expect(writes).toEqual([['f1', 'f2']]);
     // One pixel of the map (1 degree is 10 pixels) from the first position of the first feature

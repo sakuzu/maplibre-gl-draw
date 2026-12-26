@@ -230,6 +230,7 @@ export function createTransformStarter(bulk: TransformStarterDeps): TransformSta
             ...(options.operationId !== undefined && {
               operationId: options.operationId,
             }),
+            ...(options.atOnce && { atOnce: true }),
           },
         );
       } catch (error) {
