@@ -793,6 +793,16 @@ for (const id of result?.featureIds.iterate() ?? []) console.log(id);
   `getProperty(key)` だけです。`feature.properties.icon` は
   `feature.getProperty('icon')` と書いてください。`id` と `geometry` は
   ありません
+- `CompanionProvider.has` にも、同じ `FeatureCandidate` を渡します。
+  `feature.properties.highlight` は `feature.getProperty('highlight')`
+  と書いてください。`id` の一覧や形状から答えていた提供者は、付き物が
+  ある事を示す属性を地物に書いて、それを読んでください。`draw`、
+  `hitTest`、`onClick` には、今までどおり地物を渡します
+- 大量の地物を初めて描くときは、1 コマで全部を描かずに、重なりの順の
+  下から、何コマかに分けて描きます。その間は `draw.hasPendingWork()` が
+  true です。画面を画像にするときは、false になるのを待ってください。
+  `rendering: { timeSlicing: false }` では、今までどおり、Store が
+  読み終えた行をそのコマで全部描きます
 - 自動の名前 (`LineString 14`) の番号は、読み込みが文書を置き換えると、
   その文書の中の最大の番号の次から始まります。2.x は、前の文書の番号から
   続けていました。地物を削除しても、その番号を使い回さないのは今までと

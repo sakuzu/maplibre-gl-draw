@@ -782,6 +782,17 @@ working without a word.
   a `FeatureCandidate`: its `type`, its `style` and `getProperty(key)`.
   Read `feature.getProperty('icon')` instead of `feature.properties.icon`.
   There is no `id` and no `geometry`
+- `CompanionProvider.has` is given the same `FeatureCandidate`. Read
+  `feature.getProperty('highlight')` instead of
+  `feature.properties.highlight`. A provider that answered from a list of
+  IDs or from the geometry writes an attribute that tells the feature has
+  a companion, and reads it. `draw`, `hitTest` and `onClick` are given the
+  feature as before
+- Many features drawn for the first time come over several frames, from
+  the bottom of the stack, and not all in one. `draw.hasPendingWork()` is
+  true meanwhile: wait for false before you take a picture of the map.
+  With `rendering: { timeSlicing: false }` the rows the Store has read are
+  all drawn in the frame, as before
 - The automatic names (`LineString 14`) start again from the largest
   number of the document when a load replaces it, where 2.x went on from
   the document before. Deleting a feature still does not free its number

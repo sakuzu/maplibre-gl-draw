@@ -532,7 +532,7 @@ import type { Point } from 'geojson';
 const halo: CompanionProvider = {
   name: 'halo',
   has: (feature) =>
-    feature.type === 'Point' && feature.properties.highlight === true,
+    feature.type === 'Point' && feature.getProperty('highlight') === true,
   draw(feature, ctx) {
     ctx.point.draw((feature.geometry as Point).coordinates, {
       shape: 'circle',
@@ -560,9 +560,12 @@ const halo: CompanionProvider = {
 draw.extensions.companionProviders.add(halo);
 ```
 
-- `has(feature)` is asked for every feature on every drawing and every
-  hit test, so it must answer at once, from the feature or from an
-  index you keep
+- `has(feature)` is not given the feature, but what `appliesTo` is given
+  of it: its `type`, its `style` and `getProperty(key)`, which reads one
+  attribute. So the features that have no companion are not made to ask.
+  It is asked for every feature when a provider is added or removed and
+  when the document is replaced, and again for a feature that changed and
+  where a companion is drawn or hit. Answer at once, from those three
 - `draw` is called just before the feature itself
 - `hitTest` is asked at the step of its feature: when the pointer missed
   the feature itself, before the feature behind it. At one point on the

@@ -508,7 +508,7 @@ import type { Point } from 'geojson';
 const halo: CompanionProvider = {
   name: 'halo',
   has: (feature) =>
-    feature.type === 'Point' && feature.properties.highlight === true,
+    feature.type === 'Point' && feature.getProperty('highlight') === true,
   draw(feature, ctx) {
     ctx.point.draw((feature.geometry as Point).coordinates, {
       shape: 'circle',
@@ -536,9 +536,12 @@ const halo: CompanionProvider = {
 draw.extensions.companionProviders.add(halo);
 ```
 
-- `has(feature)` は、描画と当たり判定のたびにすべての地物について
-  尋ねられます。地物そのものか、自分で持つ索引から、すぐに答えて
-  ください
+- `has(feature)` に渡されるのは地物そのものではなく、`appliesTo` と同じ
+  物です。`type` と `style` と、属性を 1 つずつ読む `getProperty(key)`
+  を持ちます。付き物の無い地物を、尋ねるために作らずに済みます。提供者を
+  足したときと外したとき、文書を置き換えたときに、すべての地物について
+  尋ねられます。地物が変わったときと、付き物を描くとき、当てるときにも、
+  その地物について尋ねられます。この 3 つだけから、すぐに答えてください
 - `draw` は、地物そのものの直前に呼ばれます
 - `hitTest` は、その地物の段で尋ねられます。ポインターが地物そのもの
   に当たらなかったときに、その後ろの地物より先に尋ねられます。その

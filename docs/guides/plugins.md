@@ -299,12 +299,12 @@ Some things to know:
 - At most `capacity` sets are drawn at once. A new set beyond them
   throws a `DrawError` with the code `tooManyItems`: remove a set
   first, or show those features another way
-- The features drawn one at a time (images, custom types, features
-  with companions) get frames only up to a number the instance holds,
-  over every set. Points, lines and areas get theirs whatever their
-  number when the layers are drawn from their rows (the default, with
-  `rendering.cacheGeometry` on and a Store that hands out rows);
-  otherwise every feature counts toward that number
+- The features drawn one at a time (images and custom types) get
+  frames only up to a number the instance holds, over every set. Points,
+  lines and areas get theirs whatever their number when the layers are
+  drawn from their rows (the default, with `rendering.cacheGeometry` on
+  and a Store that hands out rows); otherwise every feature counts toward
+  that number
 - A set changes neither the document nor the selection, fires no
   event, and is not saved. It lasts until it is removed or the instance
   is destroyed

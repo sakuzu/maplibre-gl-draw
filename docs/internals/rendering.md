@@ -698,14 +698,29 @@ belongs to a feature, at the same z position, and that can be grabbed at
 the same z order. The core does not know what a companion means; drawing is
 up to the provider.
 
-- The companion is drawn just before the feature, one step lower in z. As
-  for custom features, the core flushes the batch before the call and, when
-  it returns, restores the blend state and reopens the batch. Without the
-  flush the companion would be painted before features behind it in the
-  same layer
-- While `has(feature)` is false nothing is flushed or drawn, so maps and
-  features without a provider keep full batching. `has` runs for every
-  feature on every frame and must be O(1)
+- The companion is drawn just before the feature, one step lower in z.
+  Where the features are drawn one at a time, the core flushes the batch
+  before the call, as for custom features, and, when it returns, restores
+  the blend state and reopens the batch. Without the flush the companion
+  would be painted before features behind it in the same layer
+- A feature drawn from a chunk of rows stays in it. The draw of the chunk
+  stops at its row, the providers draw, and the draw goes on from the row
+  (`view/layer/table-companions.ts`), as for the rows of the delta drawn
+  among those of a group. The rows of the features with a companion are
+  found from the IDs the registry keeps (`holdersIn`), once per frame, and
+  nothing of it is kept for the next. A companion is drawn only with a row
+  the chunk draws: not for a row hidden, out of the view, or of a chunk
+  not on the GPU yet
+- Whether the row is in the view is told from where it is stored, so a
+  feature stored past ±180 can be in the view on another turn without its
+  companion
+- On a frame the analytic drape paints, only the points have their
+  companions drawn
+- `has` is given a sample of a feature (its type, its style and its
+  attributes read by key), read from the columns of its row. It is asked of
+  every feature when a provider comes or goes and when the document is
+  replaced, of a feature that changed, and of a feature that has a
+  companion where it is drawn. Only the features it is true of are made
 - The registry belongs to the draw instance (`featureCompanions` is a
   required argument of `createCustomLayer`), like every extension point
   registry. A provider encloses its own Store, and feature ids are the same
@@ -1031,7 +1046,9 @@ The `immediate` kind covers:
 - The point shape `icon` (no instancing)
 - Kinds retained mode does not handle, such as Image
 - Feature types added with `draw.extensions.featureTypes`
-- Features with a companion, which need a hook right before the feature
+- Features with a companion, where the chunks are drawn by kind: such a
+  chunk is drawn whole, and the companion comes right before the feature
+  (see [Companion drawing](#companion-drawing))
 
 An immediate chunk owns no batch and is drawn with the same procedure as
 the immediate layer loop, flushing before custom types and companions, so
@@ -1059,6 +1076,28 @@ features, which would split the batch and break z-order. A negative stroke
 width is used to express a fixed width instead (see
 [Fixed width](#fixed-width-negative-stroke-width)), for lines and polygon
 outlines alike.
+
+### The first drawing of many rows
+
+The chunks of a row group are cut and built within the time budget of the
+frames (12 ms for all the layers together), the first time it is drawn as
+any other. So many rows come over several frames, from the bottom of the
+stack, and `hasPendingWork()` is true until the last. Rows that fit the
+budget are all in the first frame.
+
+Rows the frame before drew never leave the picture for it:
+
+- The parts of the delta, where a few new or changed rows are, are packed
+  whole before the frame
+- A group made again is swapped in once its chunks in view are built, and
+  the chunks of an older cut are drawn until those of the new one are built
+- The frames the analytic drape paints and the others have chunks of their
+  own (`RowSet.other`). When the terrain comes or goes, the side that takes
+  over from one that was shown is built in the frame, whatever the budget
+  (`RowChunks.takesOver`)
+
+With `rendering.timeSlicing: false` the budget has no end, and every chunk
+in view is built in the frame.
 
 ### Viewport thinning of chunks
 
@@ -1104,7 +1143,7 @@ too much is still correct, rebuilding too little leaves a stale picture.
 | Group changes (groups, groupReorder)            | all layers         |
 | Locally hidden set                              | all layers         |
 | Overlay renderer or custom type registered      | all layers         |
-| Companion provider registered or removed        | all layers         |
+| Companion provider registered or removed        | all, drawn by kind |
 | Terrain subdivision or anchor elevation changed | all layers         |
 | Globe cells changed (`globeGeneration`)         | all layers         |
 
@@ -1118,7 +1157,8 @@ too much is still correct, rebuilding too little leaves a stale picture.
   compares its size and elements with the previous frame
 - The companion registry has a generation number that changes on every
   registration and removal. Comparing one integer per frame catches a
-  change of the "has a companion" classification
+  change of the "has a companion" classification, which only the drawing by
+  kind makes
 - The terrain generations cover the subdivision step baked into polygon
   vertices and the ground elevation baked into point instances. The globe
   generation covers the cut of the fills on the globe (see
@@ -1233,8 +1273,8 @@ that of the exceptions only (`layer/table-motion.ts`). They are:
   ground, which a row moved would keep. Whether the shader moves rows is
   decided by the surface of the map alone
 - The rows drawn by kind, the rows the drape paints, and the features
-  drawn one by one (images, custom types, features with a companion),
-  which the program of the rows does not draw
+  drawn one by one (images, custom types), which the program of the
+  rows does not draw
 
 ### Grabbed again while being written
 
@@ -1385,8 +1425,8 @@ shape. These are:
 
 #### Features drawn one at a time
 
-The features with no row in a table of the drawing (images, custom types,
-those with companions) are framed by `sketch/frame-boxes.ts`, from the shape
+The features with no row in a table of the drawing (images, custom types)
+are framed by `sketch/frame-boxes.ts`, from the shape
 made to draw them: the box of that shape, or, under a stack that turns, the box
 of the positions moved by the part before, its corners moved by the part after.
 A feature of one position whose box is made from its fields (an image, sized in

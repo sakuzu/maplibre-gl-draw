@@ -177,6 +177,14 @@ features, groups, files and layers without writing it.
   (`type`, `style` and `getProperty`) instead of the feature. The
   drawing makes no feature any more for the rows it asks about, and asks
   again when an attribute changes.
+- `CompanionProvider.has` is given a `FeatureCandidate` too. A provider
+  that read `feature.properties`, the `id` or the geometry has to change:
+  see the [migration guide](docs/guides/migrating.md).
+- Many features drawn for the first time come over several frames, from the
+  bottom of the stack, instead of stopping the map for one long frame.
+  `draw.hasPendingWork()` is true until the last.
+- A feature with a companion is drawn with the others of its layer, not
+  one at a time, so one with many vertices no longer slows every frame.
 - The numbers of the automatic names start again from the largest of the
   document when a load, or a write to the Store, replaces it. They went on
   from the document before.

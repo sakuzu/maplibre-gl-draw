@@ -115,11 +115,13 @@ here as well.
   providers' `has` of every feature when they are first needed, when a
   provider is added or removed and when the whole document is replaced,
   and of a feature alone when a change of it is told. `has` answers from
-  the feature alone, which is what makes that possible. A companion far
-  from the bounding box of its feature (a label) is still hit, since the
-  features that have companions are walked whether or not the spatial
-  index found them. Inside a transaction that wrote a feature, the hit
-  test still has the answer from before it, until the change is told
+  the type, the style and the attributes of the feature alone, which is
+  what makes that possible, and only the features it is true of are made.
+  A companion far from the bounding box of its feature (a label) is still
+  hit, since the features that have companions are walked whether or not
+  the spatial index found them. Inside a transaction that wrote a feature,
+  the hit test still has the answer from before it, until the change is
+  told
 - The companions are asked of a feature as it is drawn, the feature the
   layer draws them from. With no sketch shown, the features kept are given
   as they are, and none is read. With sketches, a feature no sketch names
