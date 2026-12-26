@@ -18,6 +18,7 @@ import { describe } from 'vitest';
 import type { DrawOptions } from '../index.js';
 import {
   createParityInstance,
+  MAP_STUB_ZOOM,
   observeParity,
   type ParityInstance,
   type ParityMap,
@@ -28,7 +29,7 @@ import {
 
 const table = parityTable('snapping');
 
-function candidates(options: DrawOptions = {}): ParityInstance {
+function candidates(options: DrawOptions & { zoom?: number } = {}): ParityInstance {
   const t = createParityInstance(options);
   parityQuiet(() => {
     const { draw } = t;
@@ -162,7 +163,8 @@ describe('snapping in the other modes', () => {
     { mode: 'drawPolygon' },
   );
   table.scene('a vertex dragged onto a vertex in the select mode', async () => {
-    const t = candidates();
+    // The zoom of the scale: the resize handle of the frame is beside the vertex, not on it
+    const t = candidates({ zoom: MAP_STUB_ZOOM });
     parityQuiet(() => t.draw.selection.set('feature', ['h']));
     return observeParity(t, () => t.map.drag([3, 1], [1.003, 1.002]));
   });

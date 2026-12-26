@@ -46,15 +46,9 @@ function featureOf(type: Feature['type'], geometry: Feature['geometry']): Featur
 
 const point = (coordinates: Coordinate) => featureOf('Point', { type: 'Point', coordinates });
 
-const hit = (features: Feature[], x: number, y: number) =>
-  hitTestHandles(
-    { x, y },
-    features,
-    transform,
-    DEFAULT_SELECTION_CONFIG,
-    ZOOM,
-    createSelectionScope(),
-  )?.type ?? null;
+const hit = (features: Feature[], x: number, y: number, on = transform) =>
+  hitTestHandles({ x, y }, features, on, DEFAULT_SELECTION_CONFIG, ZOOM, createSelectionScope())
+    ?.type ?? null;
 
 describe('hitTestHandles on a globe', () => {
   it('takes a vertex of the near side, and not the one of the far side projected there', () => {
@@ -75,5 +69,15 @@ describe('hitTestHandles on a globe', () => {
     expect(hit(points, -(margin + 3), 0)).toBe('move');
     expect(hit(points, 1000, 0)).toBe('move');
     expect(hit(points, -100, 0)).toBeNull();
+  });
+
+  it('takes nothing beside the globe, where the map gives the nearest place of its edge', () => {
+    const edged: CoordinateTransform = {
+      ...transform,
+      unproject: ({ x, y }) => ({ lng: Math.min(x / SCALE, 90), lat: -y / SCALE }),
+    };
+    const atEdge = [point([89.98, 0])];
+    expect(hit(atEdge, 8_999, 0, edged)).toBe('move');
+    expect(hit(atEdge, 9_050, 0, edged)).toBeNull();
   });
 });

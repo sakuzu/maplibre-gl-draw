@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
 import type { Coordinate, Feature } from '../../store/types.js';
+import { zoomOfPixelsPerDegree } from '../../test-utils.js';
 import { hitTestHandles } from './handle-test.js';
 import { createSelectionScope } from './selection-scope.js';
 
@@ -51,7 +52,7 @@ describe('handles across the antimeridian', () => {
       [feature],
       transform,
       DEFAULT_SELECTION_CONFIG,
-      14,
+      zoomOfPixelsPerDegree(1000),
       createSelectionScope(),
     );
 

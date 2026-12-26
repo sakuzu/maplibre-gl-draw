@@ -12,7 +12,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Feature } from '../../index.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
-import { applyMarginToBoundingBox, createCoordinateTransform } from '../../shared/math/index.js';
+import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { createCountedInstance, createSyntheticDrag } from '../../test-utils.js';
 import { computeRotateHandle } from '../../view/ui/handles.js';
 import type { BoundingBoxCoords } from '../../view/ui/selection-ui/index.js';
@@ -55,9 +55,8 @@ function placeOf(instance: Instance, point: Point): Point {
 /** Where the rotate handle on a box is drawn, on the screen */
 function rotateHandleOf(instance: Instance, box: BoundingBoxCoords): Point {
   const zoom = instance.engine.map.getZoom();
-  const transform = createCoordinateTransform(instance.engine.map, null);
   const margined = {
-    ...applyMarginToBoundingBox(box, DEFAULT_SELECTION_CONFIG.boundingBox.margin, transform, zoom),
+    ...applyMarginToBoundingBox(box, DEFAULT_SELECTION_CONFIG.boundingBox.margin, zoom),
     center: box.center,
   };
   const { position } = computeRotateHandle(
@@ -130,10 +129,9 @@ function cursorOver(instance: Instance, box: BoundingBoxCoords): string {
 }
 
 /** The corner at the south west of a box with the margin of the frame, where its handle is */
-function southWestHandle(instance: Instance, box: BoundingBoxCoords): Point {
-  const transform = createCoordinateTransform(instance.engine.map, null);
+function southWestHandle(_instance: Instance, box: BoundingBoxCoords): Point {
   const { margin } = DEFAULT_SELECTION_CONFIG.boundingBox;
-  const { bottomLeft } = applyMarginToBoundingBox(box, margin, transform, ZOOM);
+  const { bottomLeft } = applyMarginToBoundingBox(box, margin, ZOOM);
   return [bottomLeft[0], bottomLeft[1]];
 }
 

@@ -299,6 +299,10 @@ application and an extension of 2.x change.
   drag on the near side, and neither is any other selected feature there,
   nor its handles and vertices
   ([#25](https://github.com/sakuzu/maplibre-gl-draw/issues/25)).
+- On a tilted map, and over terrain, the handles and the frame of the
+  selection are grabbed where they are drawn. At a pitch of 60 degrees the
+  place they were grabbed at was off by so much that a press on the middle
+  of a handle could miss it.
 - The rotate handle of the selection stands off the frame by
   `selectionStyle.rotateHandle.distance` CSS pixels on a map seen from
   above, as the option says. It stood about twice as far at the equator,

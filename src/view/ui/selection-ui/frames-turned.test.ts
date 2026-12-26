@@ -28,7 +28,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Feature } from '../../../index.js';
 import { selectedFeaturesAsDrawn, selectionFrameBoxes } from '../../../modes/select/hit-helpers.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../../shared/config/selection.js';
-import { applyMarginToBoundingBox, createCoordinateTransform } from '../../../shared/math/index.js';
+import { applyMarginToBoundingBox } from '../../../shared/math/index.js';
 import type { TransformOperation } from '../../../shared/types/model.js';
 import { createCountedInstance, createSyntheticDrag } from '../../../test-utils.js';
 import { movedPositions } from '../../sketch/drawn-inverse.js';
@@ -199,9 +199,8 @@ function placeOf(instance: Instance, point: Point): Point {
 /** Where the rotate handle on a box is drawn, on the screen */
 function rotateHandleOf(instance: Instance, box: BoundingBoxCoords): Point {
   const zoom = instance.engine.map.getZoom();
-  const transform = createCoordinateTransform(instance.engine.map, null);
   const margined = {
-    ...applyMarginToBoundingBox(box, DEFAULT_SELECTION_CONFIG.boundingBox.margin, transform, zoom),
+    ...applyMarginToBoundingBox(box, DEFAULT_SELECTION_CONFIG.boundingBox.margin, zoom),
     center: box.center,
   };
   const { position } = computeRotateHandle(

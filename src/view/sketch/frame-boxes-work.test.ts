@@ -18,6 +18,7 @@ import {
   createCountedInstance,
   createSyntheticDrag,
   gridPoints,
+  MAP_STUB_ZOOM,
   WORK_SCENES,
   workDuring,
 } from '../../test-utils.js';
@@ -82,7 +83,7 @@ function movedByCpu({ readback }: Instance): number {
 
 /** The work of one move of a drag of every feature, selected by their IDs */
 async function moveWork(kind: 'points' | 'areas') {
-  const instance = createCountedInstance({ defaultMode: 'select' });
+  const instance = createCountedInstance({ defaultMode: 'select' }, { zoom: MAP_STUB_ZOOM });
   instances.push(instance);
   const { draw, engine } = instance;
   draw.options.update({ snapping: { enabled: false } });
@@ -127,7 +128,7 @@ async function moveWork(kind: 'points' | 'areas') {
  * operation changes
  */
 async function scaleWork(kind: 'points' | 'areas') {
-  const instance = createCountedInstance({ defaultMode: 'select' });
+  const instance = createCountedInstance({ defaultMode: 'select' }, { zoom: MAP_STUB_ZOOM });
   instances.push(instance);
   const { draw } = instance;
   const ids = (draw.features.createMany(featuresOf(kind) as never) ?? []).map(

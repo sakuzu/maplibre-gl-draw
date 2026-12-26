@@ -25,7 +25,7 @@ import { coordinatesOf } from '../../shared/utils/coordinates.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
-import { selectDragParts, testFeatureBulk } from '../../test-utils.js';
+import { selectDragParts, testFeatureBulk, zoomOfPixelsPerDegree } from '../../test-utils.js';
 import type { AuxiliaryHandleProvider } from '../../view/ui/auxiliary-handles.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import type { EngineModeContext } from '../handler.js';
@@ -72,7 +72,7 @@ function makeMap() {
   return {
     dragPan,
     getCanvas: () => ({ style: { cursor: '' } }),
-    getZoom: () => 10,
+    getZoom: () => zoomOfPixelsPerDegree(10),
     triggerRepaint: vi.fn(),
     project: (lngLat: [number, number] | { lng: number; lat: number }) => {
       const lng = Array.isArray(lngLat) ? lngLat[0] : lngLat.lng;

@@ -39,7 +39,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature, SketchInput, TransformOperation } from '../index.js';
-import { applyMarginToBoundingBox, type CoordinateTransform } from '../shared/math/transform.js';
+import { applyMarginToBoundingBox } from '../shared/math/transform.js';
 import { browserTimeout } from '../test-utils.js';
 import { type Picture, writePicture } from './compare-pictures.js';
 import {
@@ -308,7 +308,6 @@ function outlinesDocument(quads: readonly Quad[], zoom: number): DrawDocument {
       const wide = applyMarginToBoundingBox(
         { topLeft, topRight, bottomRight, bottomLeft },
         FRAME.margin,
-        null as unknown as CoordinateTransform,
         zoom,
       );
       const ring = [wide.topLeft, wide.topRight, wide.bottomRight, wide.bottomLeft, wide.topLeft];

@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Draw, IdSet, SketchEdit, SketchInput, TransformOperation } from '../../index.js';
-import { createCountedInstance, createSyntheticDrag } from '../../test-utils.js';
+import { createCountedInstance, createSyntheticDrag, MAP_STUB_ZOOM } from '../../test-utils.js';
 import { makeIdSet } from './id-set.js';
 
 type Position = [number, number];
@@ -32,7 +32,7 @@ const LINE = {
 
 /** Builds an instance with the lines `a` and `b`, the point `p` and the circle `c` in layer L */
 function scene() {
-  const instance = createCountedInstance();
+  const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
   const { draw } = instance;
   draw.options.update({ snapping: { enabled: false } });
   draw.layers.create({ id: 'L', name: 'L' });

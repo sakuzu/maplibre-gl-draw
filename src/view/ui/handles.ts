@@ -489,7 +489,7 @@ export class SelectionHandlesRenderer {
     if (this.transform) {
       const margin = this.config.boundingBox.margin;
       marginedBbox = {
-        ...applyMarginToBoundingBox(bbox, margin, this.transform, zoom),
+        ...applyMarginToBoundingBox(bbox, margin, zoom),
         center: bbox.center,
       };
     }
@@ -528,7 +528,7 @@ export class SelectionHandlesRenderer {
     if (this.transform) {
       const margin = this.config.boundingBox.margin;
       marginedBbox = {
-        ...applyMarginToBoundingBox(bbox, margin, this.transform, zoom),
+        ...applyMarginToBoundingBox(bbox, margin, zoom),
         center: bbox.center,
       };
     }

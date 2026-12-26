@@ -37,21 +37,16 @@ export interface GeoBoxPlace {
 /**
  * Widens a box by the margin of the frame, for the test of a point against it and its handles
  *
- * On a flat map the margin is taken on the screen and brought back, which leaves the box on the
- * copy of the world the transform projects it on. A globe does not give back what it projects
- * (`CoordinateTransform.isGlobe`), so there the box is widened on the map plane, as its frame is
- * drawn, and moved as a whole to the copy of the world nearest to the pointer.
+ * The box is widened on the map plane, as its frame is drawn: a tilted map, the terrain and the
+ * globe do not move the test away from what is on the screen. It is moved as a whole to the copy
+ * of the world nearest to the pointer.
  */
 export function widenBox(
   bbox: BoundingBoxCoords,
   margin: number,
-  transform: CoordinateTransform,
   place: GeoBoxPlace,
 ): BoundingBoxCoords {
-  if (!transform.isGlobe?.()) {
-    return { ...applyMarginToBoundingBox(bbox, margin, transform), center: bbox.center };
-  }
-  const wide = applyMarginToBoundingBox(bbox, margin, transform, place.zoom);
+  const wide = applyMarginToBoundingBox(bbox, margin, place.zoom);
   const middle = (wide.topLeft[0] + wide.bottomRight[0]) / 2;
   const shift = nearestLongitude(middle, place.pointerLng) - middle;
   // The margin can pass a pole, and the map projects no latitude beyond it
@@ -108,7 +103,7 @@ export function computeFeatureGeoBoundingBox(
   }
 
   // A bbox that has a size is expanded by the margin
-  return widenBox(selectionBbox, margin, transform, place);
+  return widenBox(selectionBbox, margin, place);
 }
 
 /**
@@ -141,7 +136,7 @@ export function computeCombinedGeoBoundingBox(
   // from, and holds the points of the far side too
   if (transform.isGlobe?.()) {
     const bbox = computeCombinedBoundingBox(features, extensions);
-    return bbox && widenBox(bbox, config.boundingBox.margin, transform, place);
+    return bbox && widenBox(bbox, config.boundingBox.margin, place);
   }
 
   // For several features, an AABB containing all the vertices is computed

@@ -20,7 +20,7 @@ import { createDrawOnEngine } from '../../api/impl/create-draw.js';
 import { createEngine } from '../../api/impl/engine.js';
 import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
-import { applyMarginToBoundingBox, createCoordinateTransform } from '../../shared/math/index.js';
+import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import { FEATURES_KEPT } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
@@ -272,13 +272,6 @@ describe('many features selected', () => {
   });
 
   it('frame a row as the frame of its feature: the margin on the map plane', () => {
-    const transform = createCoordinateTransform(
-      {
-        project: () => ({ x: 0, y: 0 }),
-        unproject: () => ({ lng: 0, lat: 0 }),
-      } as unknown as MapLibreMap,
-      null,
-    );
     const features: Feature[] = [
       polygonAt([139.7, 35.6], 0.01),
       polygonAt([-70, -50], 0.3),
@@ -306,7 +299,7 @@ describe('many features selected', () => {
         const bbox = computeBoundingBox(feature);
         if (!bbox) throw new Error('no box');
         const margin = DEFAULT_SELECTION_CONFIG.boundingBox.margin;
-        const expected = applyMarginToBoundingBox(bbox, margin, transform, zoom);
+        const expected = applyMarginToBoundingBox(bbox, margin, zoom);
         const corners = rowFrameCorners(
           [bbox.topLeft[0], bbox.bottomRight[1], bbox.bottomRight[0], bbox.topLeft[1]],
           margin,

@@ -188,8 +188,23 @@ interface StubLayer {
   onRemove?: (map: unknown, gl: unknown) => void;
 }
 
-/** A stub of the maplibre Map that records its listeners and layers */
-export function createMapStub(options: { boxZoomEnabled?: boolean } = {}) {
+/** The zoom at which one degree at the equator is as many CSS pixels as given, on a flat map */
+export function zoomOfPixelsPerDegree(pixels: number): number {
+  return Math.log2((pixels * 360) / 512);
+}
+
+/** The zoom of the scale the map stub projects at */
+export const MAP_STUB_ZOOM = zoomOfPixelsPerDegree(100);
+
+/**
+ * A stub of the maplibre Map that records its listeners and layers
+ *
+ * It projects one degree to one hundred pixels, and gives the zoom 10, which is not the zoom of
+ * that scale. A test that presses the handles where they are on the screen gives `zoom`
+ * {@link MAP_STUB_ZOOM}: they are drawn at a distance in pixels, which the zoom turns into
+ * degrees.
+ */
+export function createMapStub(options: { boxZoomEnabled?: boolean; zoom?: number } = {}) {
   const mapListeners = new Map<string, Set<Listener>>();
   const canvasListeners = new Map<string, Set<Listener>>();
   const layers = new Map<string, StubLayer>();
@@ -241,7 +256,7 @@ export function createMapStub(options: { boxZoomEnabled?: boolean } = {}) {
     },
     getStyle: () => ({ layers: [...layers.values()].map((l) => ({ id: l.id })) }),
     triggerRepaint: vi.fn(),
-    getZoom: () => 10,
+    getZoom: () => options.zoom ?? 10,
     getPitch: () => 0,
     getBearing: () => 0,
     getCenter: () => ({ lng: 0, lat: 0 }),
@@ -1484,8 +1499,8 @@ interface DrawnLayer {
  * A layer added to it receives `onAdd` with the GL, and `render()` draws one frame of every
  * layer, in the order they were added, as maplibre would.
  */
-export function createDrawingMapStub(gl: WebGL2RenderingContext) {
-  const stub = createMapStub();
+export function createDrawingMapStub(gl: WebGL2RenderingContext, options: { zoom?: number } = {}) {
+  const stub = createMapStub(options);
   const map = stub.map as unknown as {
     addLayer: (layer: DrawnLayer) => unknown;
     removeLayer: (id: string) => unknown;
@@ -1801,7 +1816,10 @@ export class CountedReadback implements ExtentReadback {
  * numbers of two instances never mix. The extents of the rows moved, which that GL does not write, are
  * read back from `CountedReadback`.
  */
-export function createCountedInstance(options: DrawOptions = {}): {
+export function createCountedInstance(
+  options: DrawOptions = {},
+  stub: { zoom?: number } = {},
+): {
   draw: Draw;
   engine: Engine;
   store: RowStore;
@@ -1813,7 +1831,7 @@ export function createCountedInstance(options: DrawOptions = {}): {
   readback: CountedReadback;
 } {
   const gl = createCountingGL();
-  const map = createDrawingMapStub(gl.gl);
+  const map = createDrawingMapStub(gl.gl, stub);
   const store = createStore();
   // The instance is given the counting wrapper; `store` stays the Store itself, for the writes
   // a test makes from outside the instance
@@ -2054,10 +2072,12 @@ export interface ParityMap {
  * whose layers draw a frame with `render()`.
  */
 export function createParityMap(
-  options: { center?: [number, number]; drawing?: boolean } = {},
+  options: { center?: [number, number]; drawing?: boolean; zoom?: number } = {},
 ): ParityMap {
-  const drawing = options.drawing ? createDrawingMapStub(createCountingGL().gl) : null;
-  const stub = drawing ?? createMapStub();
+  const drawing = options.drawing
+    ? createDrawingMapStub(createCountingGL().gl, { zoom: options.zoom })
+    : null;
+  const stub = drawing ?? createMapStub({ zoom: options.zoom });
   const [cx, cy] = options.center ?? [0, 0];
   const mapListeners = new Map<string, Set<Listener>>();
   const canvasListeners = new Map<string, Set<Listener>>();
@@ -2433,11 +2453,12 @@ export function createParityInstance(
   options: DrawOptions & {
     center?: [number, number];
     drawing?: boolean;
+    zoom?: number;
     app?: ApplicationStore;
   } = {},
 ): ParityInstance {
-  const { center, drawing, app, ...drawOptions } = options;
-  const map = createParityMap({ center, drawing });
+  const { center, drawing, zoom, app, ...drawOptions } = options;
+  const map = createParityMap({ center, drawing, zoom });
   let n = 0;
   const draw = createDraw(map.map, {
     generateId: () => `id${++n}`,

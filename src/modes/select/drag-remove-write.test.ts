@@ -26,7 +26,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BULK_BATCH_MAX } from '../../api/impl/bulk-edits.js';
 import type { Draw, Feature, TransformOperation } from '../../index.js';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  MAP_STUB_ZOOM,
+} from '../../test-utils.js';
 
 type Position = [number, number];
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -54,7 +59,7 @@ const LINE = {
 
 /** An instance with the lines `a` and `b` and the circle `c` in layer L */
 function scene(): Instance {
-  const instance = createCountedInstance();
+  const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
   instances.push(instance);
   const { draw } = instance;
   draw.options.update({ snapping: { enabled: false } });
@@ -85,7 +90,7 @@ function scene(): Instance {
 
 /** An instance with points `p0`, `p1`, ... in layer L, more than a part of a write writes */
 function manyScene(size: number): Instance {
-  const instance = createCountedInstance();
+  const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
   instances.push(instance);
   const { draw } = instance;
   draw.options.update({ snapping: { enabled: false } });
@@ -126,9 +131,9 @@ const DRAGS = {
     selected: ['a', 'b'],
     vertices: null,
     path: [
-      [1, 1.114],
-      [0.9, 1.12],
-      [0.8, 1.13],
+      [1, 1.2],
+      [0.9, 1.21],
+      [0.8, 1.22],
     ],
   },
   'a resize': {

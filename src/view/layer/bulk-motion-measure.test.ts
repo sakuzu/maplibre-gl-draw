@@ -40,7 +40,7 @@ import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
 import type { DrawOptions } from '../../api/options.js';
 import type { KeyNormalizedEvent } from '../../dispatcher/types.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
-import { applyMarginToBoundingBox, createCoordinateTransform } from '../../shared/math/index.js';
+import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store as RowStore } from '../../store/built-in/types.js';
 import { createCountingGL, createDrawingMapStub, createSyntheticDrag } from '../../test-utils.js';
@@ -585,9 +585,9 @@ const p95 = (values: number[]): number => {
 function frameOfSelection(instance: Instance): BoundingBoxCoords {
   const bbox = instance.engine.customLayer.getManySelection()?.bbox;
   if (!bbox) throw new Error('no reading of the selection');
-  const transform = createCoordinateTransform(instance.engine.map, null);
+  const zoom = instance.engine.map.getZoom();
   return {
-    ...applyMarginToBoundingBox(bbox, DEFAULT_SELECTION_CONFIG.boundingBox.margin, transform),
+    ...applyMarginToBoundingBox(bbox, DEFAULT_SELECTION_CONFIG.boundingBox.margin, zoom),
     center: bbox.center,
   };
 }

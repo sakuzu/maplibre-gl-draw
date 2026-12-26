@@ -34,6 +34,7 @@ import {
   createSyntheticDrag,
   dragEventAt,
   featureOf,
+  MAP_STUB_ZOOM,
 } from '../../test-utils.js';
 
 type Position = [number, number];
@@ -423,7 +424,7 @@ const renderer = { onAdd() {}, draw() {}, onRemove() {} };
  * it leaves
  */
 async function run(kind: Kind, point: Point | null, operation: Operation | null): Promise<Seen> {
-  const instance = createCountedInstance();
+  const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
   const { draw, engine } = instance;
   const store = engine.context.store;
   // What the instance catches and logs, as a snap provider that throws, counts as thrown

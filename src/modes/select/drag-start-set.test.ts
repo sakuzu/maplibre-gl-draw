@@ -24,6 +24,7 @@ import {
   type DragRowChange,
   type DragRowWrite,
   fillDragRowDocument,
+  MAP_STUB_ZOOM,
 } from '../../test-utils.js';
 
 /** The points of the document, and a square that gives the selection an area */
@@ -54,7 +55,7 @@ const DRAGS: Record<string, readonly [number, number][]> = {
     [1.3, 1.3],
   ],
   'a rotation': [
-    [-0.05, 1.014],
+    [-0.05, 1.1],
     [0.2, 1],
     [0.4, 0.9],
     [0.6, 0.8],
@@ -81,7 +82,7 @@ async function run(
   drag: string,
   time: (typeof TIMES)[number],
 ): Promise<void> {
-  const instance = createCountedInstance();
+  const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
   const { draw, engine } = instance;
   try {
     draw.options.update({ snapping: { enabled: false } });
@@ -185,7 +186,7 @@ describe('the selection a drag of the selection starts with', () => {
     for (const added of Object.keys(IDS) as Kind[]) {
       if (added === held) continue;
       it(`of the kind ${held} takes no ${added}`, () => {
-        const instance = createCountedInstance();
+        const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
         const { draw } = instance;
         try {
           fillDragRowDocument(draw, SIZE);
@@ -205,7 +206,7 @@ describe('the selection a drag of the selection starts with', () => {
   }
 
   it('of the features of layers holds features, not the layers', () => {
-    const instance = createCountedInstance();
+    const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
     const { draw } = instance;
     try {
       fillDragRowDocument(draw, SIZE);
@@ -223,7 +224,7 @@ describe('the selection a drag of the selection starts with', () => {
 describe('the write of a drag of the selection', () => {
   for (const selection of Object.keys(SELECTIONS) as (keyof typeof SELECTIONS)[]) {
     it(`of ${selection} does not move a feature made with the ID of one deleted in drag.ended`, async () => {
-      const instance = createCountedInstance();
+      const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
       const { draw, engine } = instance;
       try {
         draw.options.update({ snapping: { enabled: false } });

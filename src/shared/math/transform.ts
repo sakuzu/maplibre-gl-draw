@@ -226,77 +226,20 @@ export function expandQuad(
 }
 
 /**
- * Applies a margin in pixels to a bounding box
+ * Applies a margin in pixels to a bounding box, on the map plane
  *
- * Every edge moves outward by the margin ({@link expandQuad}).
- *
- * When zoom is passed, the expansion is done on the map plane. When it is not passed, the
- * expansion round-trips through screen coordinates. It must not round-trip when there is
- * terrain: with terrain enabled, project projects a point at the height of the ground surface
- * and unproject casts a ray from the screen onto the ground surface and comes back, so the
- * round trip is no longer the identity mapping. With a tilted view, the returned values drift
- * by kilometers, and the box appears far away from the feature, with a different shape too.
+ * Every edge moves outward by the margin ({@link expandQuad}). How many degrees one pixel amounts
+ * to is derived from the latitude of the center and the zoom. It does not go through the screen
+ * and back, which gives other places: with terrain the way back meets the ground, and the far
+ * side of the globe comes back as the near side. The frames are drawn and hit with this one.
  *
  * @param coords Coordinates of the 4 corners of the bounding box
  *   [topLeft, topRight, bottomRight, bottomLeft]
  * @param margin Margin size (pixels)
- * @param transform Coordinate transformation interface
- * @param zoom Current zoom (when passed, the expansion is done on the map plane; required when
- *   there is terrain)
+ * @param zoom Current zoom
  * @returns Coordinates of the 4 corners after the margin is applied
  */
 export function applyMarginToBoundingBox(
-  coords: {
-    topLeft: Coordinate;
-    topRight: Coordinate;
-    bottomRight: Coordinate;
-    bottomLeft: Coordinate;
-  },
-  margin: number,
-  transform: CoordinateTransform,
-  zoom?: number,
-): {
-  topLeft: Coordinate;
-  topRight: Coordinate;
-  bottomRight: Coordinate;
-  bottomLeft: Coordinate;
-} {
-  if (zoom !== undefined) return marginOnMapPlane(coords, margin, zoom);
-
-  // Convert the 4 corners into screen coordinates (clamp the latitude to prevent
-  // out-of-range errors)
-  const corners = [
-    transform.project(clampCoordinate(coords.topLeft)),
-    transform.project(clampCoordinate(coords.topRight)),
-    transform.project(clampCoordinate(coords.bottomRight)),
-    transform.project(clampCoordinate(coords.bottomLeft)),
-  ];
-
-  // Move every edge outward by the margin
-  const expandedCorners = expandQuad(corners, margin);
-
-  // Convert into geographic coordinates
-  const topLeftResult = transform.unproject(expandedCorners[0]);
-  const topRightResult = transform.unproject(expandedCorners[1]);
-  const bottomRightResult = transform.unproject(expandedCorners[2]);
-  const bottomLeftResult = transform.unproject(expandedCorners[3]);
-
-  return {
-    topLeft: [topLeftResult.lng, topLeftResult.lat],
-    topRight: [topRightResult.lng, topRightResult.lat],
-    bottomRight: [bottomRightResult.lng, bottomRightResult.lat],
-    bottomLeft: [bottomLeftResult.lng, bottomLeftResult.lat],
-  };
-}
-
-/**
- * Widens the 4 corners outward from the center on the map plane
- *
- * It does not round-trip through screen coordinates, so it is affected by neither terrain nor
- * tilt. How many degrees one pixel amounts to is derived from the latitude of the center and
- * the current zoom.
- */
-function marginOnMapPlane(
   coords: {
     topLeft: Coordinate;
     topRight: Coordinate;

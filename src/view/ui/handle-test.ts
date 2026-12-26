@@ -113,6 +113,26 @@ function alignToPointer(
 }
 
 /**
+ * How far (CSS pixels) from a point of the screen its coordinate is projected at most, where the
+ * point is on the globe
+ */
+const OFF_GLOBE_PIXELS = 2;
+
+/**
+ * Whether a point of the screen is on the map: beside the globe there is none of it, and
+ * `unproject` gives the nearest place of its edge
+ */
+function isOnMap(
+  screenPoint: { x: number; y: number },
+  transform: CoordinateTransform,
+  { lng, lat }: { lng: number; lat: number },
+): boolean {
+  if (!transform.isGlobe?.()) return true;
+  const { x, y } = transform.project([lng, lat]);
+  return Math.hypot(x - screenPoint.x, y - screenPoint.y) <= OFF_GLOBE_PIXELS;
+}
+
+/**
  * Determines, in screen coordinates, whether the point is on the handle
  *
  * Builds a rectangle from the handle's center position on the screen and its radius (size/2),
@@ -541,7 +561,7 @@ export function hitTestHandles(
 
   // The bbox after the margin is applied (for computing the handle positions)
   const margin = config.boundingBox.margin;
-  const marginedBbox = widenBox(rawBbox, margin, transform, place);
+  const marginedBbox = widenBox(rawBbox, margin, place);
 
   const params: HitTestParams = {
     screenPoint,
@@ -608,6 +628,7 @@ export function hitTestHandles(
   }
 
   // 6. Inside of the bounding box (move)
+  if (!isOnMap(screenPoint, transform, { lng, lat })) return null;
   const isInside = (box: BoundingBoxCoords | null) =>
     box !== null && isPointInGeoBoundingBox([lng, lat], box);
   if (isInside(geoBbox)) return { type: 'move' };
@@ -650,17 +671,17 @@ export function hitTestManyHandles(
   if (!bbox) return null;
   const params = { screenPoint, transform: alignToPointer(transform, screenPoint) };
   const { lng, lat } = params.transform.unproject(screenPoint);
-  const marginedBbox = widenBox(bbox, config.boundingBox.margin, params.transform, {
-    zoom,
-    pointerLng: lng,
-  });
+  const marginedBbox = widenBox(bbox, config.boundingBox.margin, { zoom, pointerLng: lng });
   if (many.hasArea) {
     const hit =
       hitTestRotateHandle(marginedBbox, config, zoom, params) ??
       (isLevelBox(bbox) ? hitTestResizeHandles(marginedBbox, config, params) : null);
     if (hit) return hit;
   }
-  return isPointInGeoBoundingBox([lng, lat], marginedBbox) ? { type: 'move' } : null;
+  const isInside =
+    isOnMap(screenPoint, params.transform, { lng, lat }) &&
+    isPointInGeoBoundingBox([lng, lat], marginedBbox);
+  return isInside ? { type: 'move' } : null;
 }
 
 /**

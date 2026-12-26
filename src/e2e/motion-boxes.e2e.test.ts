@@ -33,7 +33,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature, SketchInput, TransformOperation } from '../index.js';
-import { applyMarginToBoundingBox, type CoordinateTransform } from '../shared/math/transform.js';
+import { applyMarginToBoundingBox } from '../shared/math/transform.js';
 import type { BoundingBoxCoords } from '../shared/types/selection-box.js';
 import { browserTimeout } from '../test-utils.js';
 import { computeRotateHandle } from '../view/ui/handles.js';
@@ -454,7 +454,6 @@ function widened([topLeft, topRight, bottomRight, bottomLeft]: Quad, zoom: numbe
   return applyMarginToBoundingBox(
     { topLeft, topRight, bottomRight, bottomLeft },
     FRAME.margin,
-    null as unknown as CoordinateTransform,
     zoom,
   );
 }

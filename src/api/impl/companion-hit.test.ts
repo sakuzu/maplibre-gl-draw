@@ -15,7 +15,7 @@
 import type { LineString, Point } from 'geojson';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DragNormalizedEvent, MouseNormalizedEvent } from '../../dispatcher/types.js';
-import { createMapStub, createSyntheticInput } from '../../test-utils.js';
+import { createMapStub, createSyntheticInput, MAP_STUB_ZOOM } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { DrawEvents } from '../events.js';
 import type { Feature } from '../model.js';
@@ -27,7 +27,7 @@ let engine: Engine;
 let draw: Draw;
 
 beforeEach(() => {
-  engine = createEngine(createMapStub().map, {}, { deferDefaultMode: true });
+  engine = createEngine(createMapStub({ zoom: MAP_STUB_ZOOM }).map, {}, { deferDefaultMode: true });
   draw = createDrawOnEngine(engine);
   engine.enterDefaultMode();
 });

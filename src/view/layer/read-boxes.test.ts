@@ -18,7 +18,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { selectedFeaturesAsDrawn } from '../../modes/select/hit-helpers.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
-import { applyMarginToBoundingBox, createCoordinateTransform } from '../../shared/math/index.js';
+import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { DRAW_PROPERTY_PREFIX, drawPropertyKey } from '../../shared/properties.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';
@@ -146,9 +146,8 @@ function cursorAtRotateHandle(instance: Instance, box: BoundingBoxCoords): strin
   const { map } = instance.engine;
   const zoom = map.getZoom();
   const { margin } = DEFAULT_SELECTION_CONFIG.boundingBox;
-  const transform = createCoordinateTransform(map, null);
   const margined = {
-    ...applyMarginToBoundingBox(box, margin, transform, zoom),
+    ...applyMarginToBoundingBox(box, margin, zoom),
     center: box.center,
   };
   const { distance } = DEFAULT_SELECTION_CONFIG.rotateHandle;

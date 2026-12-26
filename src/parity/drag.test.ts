@@ -15,6 +15,7 @@ import type { Draw } from '../index.js';
 import {
   createParityInstance,
   fillParityDocument,
+  MAP_STUB_ZOOM,
   observeParity,
   type ParityInstance,
   parityQuiet,
@@ -24,8 +25,15 @@ import {
 
 const table = parityTable('drag');
 
-function filled(): ParityInstance {
-  const t = createParityInstance({ initDefaultLayer: false });
+/**
+ * A zoom at which the rotate handle is where its scene presses it: 11.4 pixels above the features.
+ * The version the records were made with took the margin of the frame on the screen and the distance
+ * of the handle from the zoom, so no zoom of the scale of the map puts it there.
+ */
+const ZOOM_OF_ROTATE_HANDLE = 7;
+
+function filled(zoom?: number): ParityInstance {
+  const t = createParityInstance({ initDefaultLayer: false, zoom });
   fillParityDocument(t);
   return t;
 }
@@ -33,6 +41,10 @@ function filled(): ParityInstance {
 /**
  * A scene of a drag: a press at `from`, moves to `to` in four steps, then the release (or
  * Escape and the release, with `cancel`). `during` is read after the moves.
+ *
+ * The records were made with the zoom 10 on a map of another scale (`createMapStub`). A scene whose
+ * press depends on the margin of the frame gives the `zoom` of the scale; the others keep 10, whose
+ * snapping reach is that of the records.
  */
 function drags(
   name: string,
@@ -43,10 +55,11 @@ function drags(
     watch: string[];
     cancel?: boolean;
     modifiers?: { shift?: boolean; alt?: boolean };
+    zoom?: number;
   },
 ): void {
   table.scene(name, async () => {
-    const t = filled();
+    const t = filled(options.zoom);
     if (options.select) parityQuiet(() => options.select?.(t.draw));
     let during: unknown;
     const seen = await observeParity(t, () => {
@@ -115,6 +128,7 @@ describe('a drag of features', () => {
     from: [2.5, -2],
     to: [2, -1.5],
     watch: ['img'],
+    zoom: MAP_STUB_ZOOM,
   });
   drags('a selected locked feature', {
     select: select('lck'),
@@ -168,6 +182,7 @@ describe('a drag of vertices and handles', () => {
     from: [-1, 2],
     to: [-0.5, 1.5],
     watch: ['ln'],
+    zoom: MAP_STUB_ZOOM,
   });
   drags('a vertex of a selected line, cancelled with Escape', {
     select: select('ln'),
@@ -175,6 +190,7 @@ describe('a drag of vertices and handles', () => {
     to: [-0.5, 1.5],
     watch: ['ln'],
     cancel: true,
+    zoom: MAP_STUB_ZOOM,
   });
   drags('the midpoint of a selected line', {
     select: select('ln'),
@@ -187,6 +203,7 @@ describe('a drag of vertices and handles', () => {
     from: [-3, 0],
     to: [-3.3, -0.3],
     watch: ['pg'],
+    zoom: MAP_STUB_ZOOM,
   });
   drags('a vertex of the hole of a selected polygon', {
     select: select('hole'),
@@ -205,12 +222,14 @@ describe('a drag of vertices and handles', () => {
     from: [-1, 2],
     to: [-1, 1.5],
     watch: ['ln'],
+    zoom: MAP_STUB_ZOOM,
   });
   drags('a corner of the frame of two selected features', {
     select: select('pt', 'pg'),
     from: [-1.9, 2.1],
     to: [-1.4, 2.6],
     watch: ['pt', 'pg'],
+    zoom: MAP_STUB_ZOOM,
   });
   drags('a corner of the frame, cancelled with Escape', {
     select: select('pt', 'pg'),
@@ -218,12 +237,14 @@ describe('a drag of vertices and handles', () => {
     to: [-1.4, 2.6],
     watch: ['pt', 'pg'],
     cancel: true,
+    zoom: MAP_STUB_ZOOM,
   });
   drags('the rotate handle above the frame of two selected features', {
     select: select('pt', 'pg'),
     from: [-2.5, 2.114],
     to: [-2, 2.114],
     watch: ['pt', 'pg'],
+    zoom: ZOOM_OF_ROTATE_HANDLE,
   });
   drags('the radius of a selected circle', {
     select: select('cir'),

@@ -377,7 +377,7 @@ export class SelectionUIRenderer {
   ): BoundingBoxCoords {
     if (!this.#transform) return bbox;
     return {
-      ...applyMarginToBoundingBox(bbox, margin, this.#transform, zoom),
+      ...applyMarginToBoundingBox(bbox, margin, zoom),
       center: bbox.center,
     };
   }

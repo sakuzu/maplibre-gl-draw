@@ -25,6 +25,7 @@ import {
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
 import type { Coordinate, Feature } from '../../store/types.js';
+import { zoomOfPixelsPerDegree } from '../../test-utils.js';
 import type {
   AuxiliaryHandle,
   AuxiliaryHandleContext,
@@ -44,7 +45,8 @@ const transform: CoordinateTransform = {
   unproject: (point: { x: number; y: number }) => ({ lng: point.x / 10, lat: -point.y / 10 }),
 };
 
-const ZOOM = 10;
+/** The zoom of the scale of the transform: 10 pixels per degree */
+const ZOOM = zoomOfPixelsPerDegree(10);
 
 /** A polygon that is a translated unit square (a closed ring) */
 function square(id: string, minX: number, minY: number, size = 10): Feature {

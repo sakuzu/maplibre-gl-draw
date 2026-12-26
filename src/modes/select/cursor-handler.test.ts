@@ -17,7 +17,7 @@ import type { MouseNormalizedEvent } from '../../dispatcher/types.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import type { Feature } from '../../store/types.js';
-import { createTestDocument, testDrawnShapes } from '../../test-utils.js';
+import { createTestDocument, testDrawnShapes, zoomOfPixelsPerDegree } from '../../test-utils.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import type { EngineModeContext } from '../handler.js';
 import { updateCursorForSelection } from './cursor-handler.js';
@@ -53,7 +53,7 @@ function polygon(id: string, layerId: string): Feature {
 function makeMap(canvas: { style: { cursor: string } }) {
   return {
     getCanvas: () => canvas,
-    getZoom: () => 10,
+    getZoom: () => zoomOfPixelsPerDegree(10),
     project: (lngLat: [number, number] | { lng: number; lat: number }) => {
       const lng = Array.isArray(lngLat) ? lngLat[0] : lngLat.lng;
       const lat = Array.isArray(lngLat) ? lngLat[1] : lngLat.lat;

@@ -16,7 +16,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SelectModeDragHandler } from '../../modes/select/drag-handler.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
-import { applyMarginToBoundingBox, createCoordinateTransform } from '../../shared/math/index.js';
+import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { FEATURES_KEPT, type InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import type { Feature } from '../../store/types.js';
@@ -25,6 +25,7 @@ import {
   createSyntheticDrag,
   expectNotProportional,
   gridPoints,
+  MAP_STUB_ZOOM,
   workDuring,
 } from '../../test-utils.js';
 import { computeResizeHandles, computeRotateHandle } from './handles.js';
@@ -45,7 +46,7 @@ afterEach(() => {
 });
 
 function instanceOf(): Instance {
-  const instance = createCountedInstance();
+  const instance = createCountedInstance({}, { zoom: MAP_STUB_ZOOM });
   instances.push(instance);
   return instance;
 }
@@ -267,9 +268,9 @@ describe('the reading of a selection of many features', () => {
 function frameOf(instance: Instance, features: Feature[]): BoundingBoxCoords {
   const bbox = computeCombinedBoundingBox(features);
   if (!bbox) throw new Error('no box');
-  const transform = createCoordinateTransform(instance.engine.map, null);
+  const zoom = instance.engine.map.getZoom();
   return {
-    ...applyMarginToBoundingBox(bbox, DEFAULT_SELECTION_CONFIG.boundingBox.margin, transform),
+    ...applyMarginToBoundingBox(bbox, DEFAULT_SELECTION_CONFIG.boundingBox.margin, zoom),
     center: bbox.center,
   };
 }
@@ -663,8 +664,8 @@ describe('a drag of a selection with a locked feature, from the pointer', () => 
     const before = ids.map((id) => JSON.stringify(instance.draw.features.get(id)?.geometry));
     const drag = createSyntheticDrag(instance.engine);
     drag.start(from);
-    drag.move([from[0] + 0.05, from[1] + 0.05]);
-    drag.end([from[0] + 0.05, from[1] + 0.05]);
+    drag.move([from[0] + 0.2, from[1] + 0.2]);
+    drag.end([from[0] + 0.2, from[1] + 0.2]);
     await instance.draw.waitForWrites();
     return ids.map(
       (id, i) => JSON.stringify(instance.draw.features.get(id)?.geometry) !== before[i],
