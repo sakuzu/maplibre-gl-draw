@@ -26,7 +26,8 @@ export interface FeatureSample {
 type Sampled = Pick<Feature, 'type' | 'style' | 'properties'>;
 
 /**
- * The sample of a feature that is already made (undefined for none)
+ * The sample of a feature that is already made (undefined for none): the attributes it holds only,
+ * as they are read of a row (nothing a key such as `constructor` finds on every object)
  *
  * @internal
  */
@@ -35,5 +36,9 @@ export function sampleOf(feature: Sampled | undefined): FeatureSample | undefine
 export function sampleOf(feature: Sampled | undefined): FeatureSample | undefined {
   if (!feature) return undefined;
   const { type, style, properties } = feature;
-  return { type, style, getProperty: (key) => properties[key] };
+  return {
+    type,
+    style,
+    getProperty: (key) => (Object.hasOwn(properties, key) ? properties[key] : undefined),
+  };
 }

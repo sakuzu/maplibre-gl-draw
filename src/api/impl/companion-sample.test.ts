@@ -14,6 +14,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import {
   countsOf,
   createCountedInstance,
@@ -23,6 +24,7 @@ import {
 } from '../../test-utils.js';
 import { createFeatureCompanionRegistry } from '../../view/feature-companion.js';
 import type { FeatureCandidate } from '../extension/feature-type.js';
+import { createDocumentAccess } from './document-access.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -180,17 +182,56 @@ describe('the features that have companions', () => {
     expect(holders()).toEqual([first, second].sort());
     draw.features.update(first, { properties: { lead: false } });
     expect(holders()).toEqual([second]);
-    const line = draw.features.create({
-      id: third.replace(/.$/, 'z'),
-      type: 'LineString',
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [0, 0],
-          [1, 1],
-        ],
-      },
+    // Below the public API, which keeps the type of a feature
+    const { store } = instance.engine.context;
+    const line = {
+      type: 'LineString' as const,
+      coordinates: [
+        [0, 0],
+        [1, 1],
+      ],
+    };
+    store.updateFeature(third, { type: 'LineString', geometry: line });
+    expect(holders()).toEqual([second, third].sort());
+    const point = { type: 'Point' as const, coordinates: [0, 0] };
+    store.updateFeature(third, { type: 'Point', geometry: point });
+    expect(holders()).toEqual([second]);
+  });
+
+  it('are found of a Store whose rows are not read by their columns', () => {
+    const instance = instanceOf();
+    const ids = pointsIn(instance, 3, 100);
+    const rows = instance.store;
+    const hide = <T extends object>(of: T, over: Partial<T> = {}): T =>
+      new Proxy({} as T, {
+        get(_, key) {
+          if (typeof key === 'symbol' && key.description === 'drawn rows') return undefined;
+          if (key in over) return over[key as keyof T];
+          const value = Reflect.get(of, key, of);
+          return typeof value === 'function' ? value.bind(of) : value;
+        },
+      });
+    const hidden = createDocumentAccess(hide(rows, { tables: hide(rows.tables) }));
+    expect(drawnRowsOf(rows.tables)).toBeDefined();
+    const given: unknown[] = [];
+    const found = hidden.featuresMatchingSample((sample) => {
+      given.push(sample.getProperty('lead'));
+      return hasLead(sample);
     });
-    expect(holders()).toEqual([second, line?.id].sort());
+    expect([...found].map(({ id }) => id)).toEqual([ids[0]]);
+    expect(given).toHaveLength(3);
+  });
+
+  it('are the same found in the document as asked of a feature changed, for any key', () => {
+    const instance = instanceOf();
+    const { draw } = instance;
+    const [first] = pointsIn(instance, 3, 100);
+    for (const key of ['constructor', 'toString', 'lead']) {
+      const { holders } = follow(instance, (feature) => feature.getProperty(key) !== undefined);
+      const found = holders();
+      expect(found).toEqual(key === 'lead' ? [first] : []);
+      draw.features.update(first, { properties: { name: `after ${key}` } });
+      expect(holders()).toEqual(found);
+    }
   });
 });
