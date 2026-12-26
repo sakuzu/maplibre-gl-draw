@@ -1583,15 +1583,17 @@ async function handleOf(
   page: Page,
   scene: Pick<TransformScene, 'name' | 'top' | 'center'> & { kind: 'rotate' | 'resize' },
 ): Promise<[number, number]> {
-  const left = await pagePointOf(page, scene.top[0]);
-  const right = await pagePointOf(page, scene.top[1]);
-  const center = await pagePointOf(page, [scene.center[0], scene.center[1]]);
-  // Outward from the center of the frame, through the middle of its top or its corner
-  const from: [number, number] =
-    scene.kind === 'rotate' ? [(left[0] + right[0]) / 2, (left[1] + right[1]) / 2] : right;
+  const [left, right] = scene.top;
+  // Outward from the center of the frame, through the middle of its top or its corner: the places
+  // are taken on the map, since the ground between them can be higher than both
+  const onFrame: [number, number] =
+    scene.kind === 'rotate' ? [(left[0] + right[0]) / 2, left[1]] : [right[0], right[1]];
+  const beyond = (axis: 0 | 1) => onFrame[axis] + (onFrame[axis] - scene.center[axis]) / 10;
+  const from = await pagePointOf(page, onFrame);
+  const outside = await pagePointOf(page, [beyond(0), beyond(1)]);
   const cursor = scene.kind === 'rotate' ? 'grab' : 'ne-resize';
-  const length = Math.hypot(from[0] - center[0], from[1] - center[1]);
-  const step: [number, number] = [(from[0] - center[0]) / length, (from[1] - center[1]) / length];
+  const length = Math.hypot(outside[0] - from[0], outside[1] - from[1]);
+  const step: [number, number] = [(outside[0] - from[0]) / length, (outside[1] - from[1]) / length];
   // Along the line, then beside it (on the terrain the line on the page bends from that of the
   // handle a little)
   const side: [number, number] = [-step[1], step[0]];

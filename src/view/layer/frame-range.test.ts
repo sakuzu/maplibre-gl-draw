@@ -84,6 +84,7 @@ function frameOf(options: { transition?: number; narrowed?: boolean } = {}): {
       shaderData: {},
       defaultProjectionData: {
         mainMatrix: identity,
+        fallbackMatrix: identity,
         projectionTransition: options.transition ?? 0,
       },
     },
