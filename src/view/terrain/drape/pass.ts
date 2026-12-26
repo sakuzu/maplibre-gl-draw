@@ -50,6 +50,14 @@ const DRAPEABLE_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Whether what is collected changes when a feature of this type is hidden or shown: those painted,
+ * and the images, whose places among them are kept
+ */
+export function isCollectedForDrape(type: string): boolean {
+  return DRAPEABLE_TYPES.has(type) || type === 'Image';
+}
+
+/**
  * The upper bound on the number of edges one tile of the view can handle
  *
  * A tile that exceeds it is degraded without being built (building it and then throwing it

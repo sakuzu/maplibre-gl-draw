@@ -216,9 +216,9 @@ features, groups, files and layers without writing it.
   groups it took out told as created. Inside such a transaction the
   features it takes out are always told as deleted, and an ID it took out
   can be created again.
-- Over terrain, `draw.hidden` takes effect at once on the polygons, lines
-  and images painted on the ground. They stayed as they were until the
-  document changed or the map was zoomed.
+- Over terrain, polygons and lines hidden with `draw.hidden` no longer
+  stay painted on the ground, and polygons, lines and images shown again no
+  longer stay missing, until the document changes or the map is zoomed.
 
 ### Removed in 3.0.0
 

@@ -24,8 +24,10 @@
  */
 
 import type { CustomRenderMethodInput, Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
+import type { DrawnRows } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import { isLocallyHidden } from '../../store/local-visibility.js';
+import { type FilteredRows, filteredRowsChanged } from '../../store/memory/row-filters.js';
 import type { Feature, Layer, StoreChange } from '../../store/types.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import { layerDrawFactors } from '../renderers/draw-factors.js';
@@ -50,6 +52,7 @@ import {
   type DrapeQuadBreak,
   type DrapeStoreRows,
   drapeLayerSource,
+  isCollectedForDrape,
 } from '../terrain/drape/pass.js';
 import { QuadDrapeRenderer } from '../terrain/drape/quad.js';
 import { DRAPE_MAX_SOURCES, DrapeRenderer, type DrapeTileDraw } from '../terrain/drape/renderer.js';
@@ -243,6 +246,8 @@ export interface DrapePlannerDeps {
    * of the styles (null, or omitted: the features shown are read)
    */
   rows?: (styles: RetainedStyleResolver) => DrapeStoreRows | null;
+  /** The rows `rows` reads, when it reads them: what a change of what is hidden is looked up in */
+  drawnRows?: () => DrawnRows | null;
   /**
    * Changes with every change of the rows of the layers drawn (rows taken into their groups,
    * parts of the deltas): the elements collected from the rows are collected again
@@ -340,7 +345,7 @@ export class DrapePlanner {
    * place, and the rows the filters hide, a map made anew on every change
    */
   private hidden: ReadonlySet<string> = new Set();
-  private filteredRows: ReturnType<DocumentAccess['listFilteredRows']> | null = null;
+  private filteredRows: FilteredRows = new Map();
   /** Key of the conditions under which the elements were collected most recently */
   private collectKey = '';
   /** The set of elements collected most recently */
@@ -707,15 +712,56 @@ export class DrapePlanner {
     return collected;
   }
 
-  /** Marks the elements stale when what this client hides changed: they hold only what is shown */
+  /**
+   * Marks the elements stale when this client hides or shows something they hold. The rows whose
+   * hiding changed are read by their type alone, so that a layer of points hidden and shown by a
+   * filter over and over does not collect the polygons again
+   */
   private followHidden(): void {
     const { store } = this.deps;
     const hidden = store.listHidden();
     const filtered = store.listFilteredRows();
-    if (filtered === this.filteredRows && sameSet(hidden, this.hidden)) return;
+    const before = this.filteredRows;
+    const sameIds = sameSet(hidden, this.hidden);
+    if (filtered === before && sameIds) return;
+    const hiddenBefore = this.hidden;
     this.filteredRows = filtered;
-    this.hidden = new Set(hidden);
-    this.invalidate();
+    if (!sameIds) this.hidden = new Set(hidden);
+    // Nothing is collected yet, or a revision already asks for it
+    if (!this.collected) return;
+    const reader = this.deps.drawnRows?.();
+    if (
+      // The features not painted are listed by their IDs when they are not drawn from rows
+      !reader ||
+      this.collectsRow(reader, filteredRowsChanged(before, filtered)) ||
+      (!sameIds && this.collectsId(reader, hiddenBefore, hidden))
+    ) {
+      this.invalidate();
+    }
+  }
+
+  /** Whether the drape collects one of some rows (a row not placed, or deleted, is taken as one) */
+  private collectsRow(reader: DrawnRows, refs: Iterable<number>): boolean {
+    for (const ref of refs) {
+      const place = reader.placeOf(ref);
+      if (!place || isCollectedForDrape(reader.typeOf(place.group, place.row))) return true;
+    }
+    return false;
+  }
+
+  /** Whether the drape collects something of an ID in one of two sets only (a group, a layer: yes) */
+  private collectsId(
+    reader: DrawnRows,
+    before: ReadonlySet<string>,
+    now: ReadonlySet<string>,
+  ): boolean {
+    const collects = (id: string): boolean => {
+      const ref = reader.refOfId(id);
+      return ref === undefined || this.collectsRow(reader, [ref]);
+    };
+    for (const id of now) if (!before.has(id) && collects(id)) return true;
+    for (const id of before) if (!now.has(id) && collects(id)) return true;
+    return false;
   }
 
   /**

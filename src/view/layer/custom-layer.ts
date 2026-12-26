@@ -427,6 +427,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
   // is released), and on a map without terrain the project of MapLibre is used as before
   const anchorProjector = createAnchorProjector(terrainContext);
   const terrainResolver = new TerrainResolver(map, terrainContext, renderScope.gpu);
+  const drapedRows = (): DrawnRows | null =>
+    renderingConfig.storeRetained === false ? null : (drawnRowsIn(store, drawn) ?? null);
   const drape = new DrapePlanner({
     map,
     store,
@@ -440,12 +442,11 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     },
     // The layers drawn from their rows put their rows on the drape, without their features
     rows: (styles) => {
-      if (renderingConfig.storeRetained === false) return null;
-      const reader = drawnRowsIn(store, drawn);
+      const reader = drapedRows();
       return reader ? drapeRowsOf(reader, store, styles) : null;
     },
-    rowsRevision: () =>
-      renderingConfig.storeRetained === false ? 0 : (drawnRowsIn(store, drawn)?.revision ?? 0),
+    drawnRows: drapedRows,
+    rowsRevision: () => drapedRows()?.revision ?? 0,
   });
   // The rows of the sets framed in a color, read once for the drawing of the rows (the bytes of
   // the state of the rows) and for the boxes of the sets, which either may read again first

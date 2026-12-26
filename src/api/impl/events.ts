@@ -272,9 +272,8 @@ export function connectStoreEvents(hub: EventHub, store: InstanceDocument): () =
     }
     const nextFiltered = store.listFilteredRows();
     if (nextFiltered !== filtered) {
-      // A layer deleted is left out, in each of the parts its deletion is written in
-      const layerIds = filteredLayersChanged(filtered, nextFiltered).filter(
-        (id) => store.getLayer(id) && !store.isLayerBeingDeleted(id),
+      const layerIds = filteredLayersChanged(filtered, nextFiltered).filter((id) =>
+        store.getLayer(id),
       );
       filtered = nextFiltered;
       if (layerIds.length > 0) hub.emit('rowFilter.changed', { layerIds: Object.freeze(layerIds) });

@@ -227,6 +227,10 @@ describe('set, get and remove', () => {
     expect([...draw.rowFilters.listShown(refs)]).toEqual([ref('c'), ref('a'), ref('b')]);
     draw.rowFilters.set('L', hidesX().filter);
     expect([...draw.rowFilters.listShown(refs)]).toEqual([ref('c'), ref('b')]);
+    // The references of rows of several layers
+    draw.features.create(point('d', 3, 'x', 'M'));
+    const both = Int32Array.of(ref('d'), ref('a'), ref('b'));
+    expect([...draw.rowFilters.listShown(both)]).toEqual([ref('d'), ref('b')]);
     const gone = ref('c');
     draw.features.delete('c');
     expect([...draw.rowFilters.listShown(Int32Array.of(gone))]).toEqual([]);
@@ -484,7 +488,7 @@ describe('the changes of the document', () => {
     expect(hiddenOf(it)).toEqual([]);
   });
 
-  it('tells no event for a layer deleted in parts', async () => {
+  it('tells the parts of the deletion of a layer while the layer is there, and not its end', async () => {
     const it = made();
     const count = 50;
     it.draw.features.createMany(
@@ -498,16 +502,37 @@ describe('the changes of the document', () => {
       clock += 100;
       return clock;
     });
-    let partsWithLayer = 0;
-    const stop = it.store.subscribe(() => {
-      if (it.store.getLayer('L')) partsWithLayer++;
-    });
+    const there: boolean[] = [];
+    it.draw.on('rowFilter.changed', () => there.push(it.draw.layers.has('L')));
     await it.draw.layers.delete('L');
-    stop();
-    expect(partsWithLayer).toBeGreaterThan(0);
     expect(it.draw.layers.has('L')).toBe(false);
     expect(it.draw.rowFilters.get('L')).toBeUndefined();
-    expect(it.events).toEqual([]);
+    expect(there.length).toBeGreaterThan(0);
+    expect(there.every(Boolean)).toBe(true);
+  });
+
+  it('has told every change of the rows hidden when the deletion of a layer stops', async () => {
+    const it = made();
+    const count = 50;
+    const ids = Array.from({ length: count }, (_, i) => `p${i}`);
+    it.draw.features.createMany(ids.map((id, i) => point(id, i / count, 'x')));
+    it.draw.rowFilters.set('L', hidesX().filter);
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += 100;
+      return clock;
+    });
+    let told = hiddenOf(it, ids).length;
+    it.draw.on('rowFilter.changed', () => {
+      told = hiddenOf(it, ids).length;
+      if (told < count / 2) it.draw.setReadOnly(true);
+    });
+    await it.draw.layers.delete('L');
+    expect(it.draw.layers.has('L')).toBe(true);
+    const left = hiddenOf(it, ids).length;
+    expect(left).toBeGreaterThan(0);
+    expect(left).toBeLessThan(count);
+    expect(told).toBe(left);
   });
 
   it('asks about the rows a restore of the instance brings back', async () => {

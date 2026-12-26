@@ -355,8 +355,10 @@ Fires when the rows the filters of `draw.rowFilters` hide change: a filter
 is set or taken away, or a change of the document creates, writes, moves
 or deletes rows. `layerIds` lists the layers whose hidden rows changed. It
 fires once per change, however many layers it lists, and not at all when
-the same rows stay hidden. A layer deleted with its rows is not listed:
-`layer.deleted` tells it.
+the same rows stay hidden. A layer that goes with the change is not
+listed: `layer.deleted` tells it. While the deletion of a large layer is
+written in parts, each part that deletes hidden rows lists the layer,
+which is still there (the deletion can stop before the layer goes).
 
 ### readOnly.changed and interactionLock.changed
 

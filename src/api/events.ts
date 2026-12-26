@@ -437,8 +437,8 @@ export interface DrawEvents {
   };
   /**
    * The features the filters of `draw.rowFilters` hide changed: `layerIds` are the layers whose
-   * hidden features changed, told once per change however many layers there are. A layer deleted
-   * is not among them
+   * hidden features changed, told once per change however many layers there are. A layer gone
+   * with the change is not among them; one whose deletion is written in parts is, until it goes
    */
   'rowFilter.changed': {
     layerIds: readonly string[];

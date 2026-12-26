@@ -263,31 +263,97 @@ describe('the rows on a frame the drape paints', () => {
     expect(draws.map((draw) => [draw.kind, draw.from, draw.to])).toEqual([['rows', 0, 600]]);
   });
 
-  it('are collected again when this client hides rows or shows them', () => {
-    const instance = instanceOf();
-    const made = instance.draw.features.createMany(shapes(600) as never) as Array<{
-      id: string;
-      layerId: string;
-    }>;
-    settle(instance);
-    const painted = (): number => {
+  describe('and what this client hides', () => {
+    /** 200 points, lines and polygons, `n` their number, and an image; and what the drape holds */
+    function hiding() {
+      const instance = instanceOf();
+      const { draw } = instance;
+      const made = draw.features.createMany([
+        ...shapes(600).map((shape, n) => ({ ...shape, properties: { n } })),
+        {
+          type: 'Image',
+          geometry: { type: 'Point', coordinates: [0.6, 0.6] },
+          properties: {
+            n: 600,
+            'maplibre-gl-draw:imageFileId': 'file',
+            'maplibre-gl-draw:imageWidth': 300,
+            'maplibre-gl-draw:imageHeight': 100,
+          },
+        },
+      ] as never) as Array<{ id: string; layerId: string }>;
+      const planner = vi.spyOn(DrapePlanner.prototype, 'planFrame');
       settle(instance);
-      expect(drapeUsed(instance)).toBe(true);
-      return getTerrainDrapeDebug(instance.engine.customLayer.getTerrainContext()).featureCount;
-    };
-    const all = painted();
-    expect(all).toBe(400);
-    const { rowFilters, hidden } = instance.draw;
-    rowFilters.set(made[0].layerId, { propertyKeys: [], isShown: () => false });
-    // The drape has nothing to paint
-    settle(instance);
-    expect(drapeUsed(instance)).toBe(false);
-    rowFilters.remove(made[0].layerId);
-    expect(painted()).toBe(all);
-    hidden.addMany([made[1].id, made[2].id]);
-    expect(painted()).toBe(all - 2);
-    hidden.clear();
-    expect(painted()).toBe(all);
+      const drape = planner.mock.contexts[0] as DrapePlanner;
+      const invalidated = vi.spyOn(drape, 'invalidate');
+      const held = () => {
+        settle(instance);
+        return {
+          painted: getTerrainDrapeDebug(instance.engine.customLayer.getTerrainContext())
+            .featureCount,
+          images: drape.quadBreaks.length,
+        };
+      };
+      const filter = (isShown: (n: number) => boolean) =>
+        draw.rowFilters.set(made[0].layerId, {
+          propertyKeys: ['n'],
+          isShown: ([n]) => isShown(n as number),
+        });
+      return {
+        instance,
+        draw,
+        ids: made.map(({ id }) => id),
+        layerId: made[0].layerId,
+        held,
+        filter,
+        invalidated,
+      };
+    }
+
+    it('are collected again when a filter hides or shows lines, polygons or images', () => {
+      const { draw, layerId, held, filter } = hiding();
+      expect(held()).toEqual({ painted: 400, images: 1 });
+      filter((n) => n !== 1 && n !== 2 && n !== 600);
+      expect(held()).toEqual({ painted: 398, images: 0 });
+      draw.rowFilters.remove(layerId);
+      expect(held()).toEqual({ painted: 400, images: 1 });
+    });
+
+    it('are collected again with draw.hidden, a group included', () => {
+      const { draw, ids, held } = hiding();
+      const group = draw.groups.create({ featureIds: [ids[4], ids[5]] }) as { id: string };
+      expect(held()).toEqual({ painted: 400, images: 1 });
+      draw.hidden.addMany([ids[1], ids[600]]);
+      expect(held()).toEqual({ painted: 399, images: 0 });
+      draw.hidden.add(group.id);
+      expect(held()).toEqual({ painted: 397, images: 0 });
+      draw.hidden.clear();
+      expect(held()).toEqual({ painted: 400, images: 1 });
+    });
+
+    it('are not collected again for points, nor for a filter that hides nothing', () => {
+      const { draw, ids, layerId, held, filter, invalidated } = hiding();
+      filter(() => true);
+      held();
+      filter((n) => n % 3 !== 0 || n === 600);
+      held();
+      draw.rowFilters.remove(layerId);
+      held();
+      draw.hidden.add(ids[0]);
+      expect(held()).toEqual({ painted: 400, images: 1 });
+      expect(invalidated).not.toHaveBeenCalled();
+    });
+
+    it('take in what was hidden while the map had no terrain', () => {
+      const { instance, held, filter } = hiding();
+      const map = instance.map.map as unknown as { terrain: unknown };
+      const terrain = map.terrain;
+      map.terrain = null;
+      settle(instance);
+      filter((n) => n !== 1);
+      settle(instance);
+      map.terrain = terrain;
+      expect(held()).toEqual({ painted: 399, images: 1 });
+    });
   });
 
   it('draw no point one at a time, and make no feature, in a frame', () => {
