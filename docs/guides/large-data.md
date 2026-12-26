@@ -431,11 +431,12 @@ dataset goes back to its own order.
 Datasets on the same side are drawn in the order they were added, the
 later one in front. Inside a dataset, the end of the array (or the last
 row of the table) is in front, whatever the types of the rows: a polygon
-after a point covers the point. (With the terrain on, points can still be
-drawn above the polygons and lines.) To keep points above polygons, put them
-after the polygons. When the order does not matter, sort the rows by place:
-the pieces are then small on the map, and a view of a small area draws fewer
-of them. `draw.datasets.list()` returns every
+after a point covers the point. (With the terrain on, this holds while the
+rows change from points to polygons or lines at most 8 times. Past that, the
+points are drawn above the polygons and lines of the same dataset.) To keep
+points above polygons, put them after the polygons. When the order does not
+matter, sort the rows by place: the pieces are then small on the map, and a
+view of a small area draws fewer of them. `draw.datasets.list()` returns every
 dataset from the back to the front, and `draw.datasets.move` changes the
 side, the position within the side, or both. Moving never rebuilds
 anything. A move that changes the order or the side fires

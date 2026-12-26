@@ -58,6 +58,11 @@ call.
   the relief stays readable under an opaque fill. Only the lightness
   changes; the colors still match a legend
 - Images are laid on the ground in their place in the draw order
+- Points keep their place in the draw order too: an area in front of a point
+  covers it. Inside one layer or dataset this holds while the features change
+  from points to areas or lines at most 8 times. Past that, the points of that
+  layer are drawn above its areas and lines, so put the points and the areas
+  in layers of their own when their order matters
 - Hit testing, snapping and editing use the same positions as the
   drawing, so a click lands on what is seen
 - Drawing, selecting, moving and vertex editing work as on a flat map

@@ -68,14 +68,16 @@ drawing until the GPU has finished it.
 
 | Parameter | Meaning | Default |
 | --- | --- | --- |
-| `cuts` | Places inside each entry where areas come after points: `0` has the areas below the points, `1` the points below the areas, more parts both into as many runs | `1` |
+| `cuts` | Times areas come after points in an entry (below) | `1` |
 | `entries` | Number of layers (or datasets) the rows are shared out to | `1` |
 | `as` | `layer` or `dataset` | `layer` |
 | `areas` | Number of areas | `2000` |
 | `points` | Number of points | `10000` |
 | `frames` | Number of frames measured | `30` |
 
-An entry with more than 8 places is not cut inside: its points are drawn
+`cuts=0` has the areas below the points, and `cuts=1` the points below the
+areas. More parts both into as many runs, laid in turns. An entry with more
+than 8 places is not cut inside: its points are drawn
 over its areas (`cuts=9`). For automation, the page exposes
 `window.orderReady`, a Promise that settles once the areas are on the
 drape, and `window.runOrderBench()`, which returns the statistics of the

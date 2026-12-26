@@ -187,8 +187,14 @@ testing judges the candidates of the dataset's spatial index from the last
 row to the first, so a hit takes the row seen in front. The two can disagree
 in a few places only, and this is accepted:
 
-- On a frame the terrain drape paints, the points are drawn after every
-  polygon and line
+- On a frame the terrain drape paints, a dataset with more than 8 places
+  where a polygon, a line or an image follows a point draws its points after
+  all of them. The same goes for the rows of one layer, and for every layer
+  with `cacheGeometry: false` (see
+  [Rows among the paint](./rendering.md#rows-among-the-paint))
+- On such a frame, after an edit and until the index of the drape is built
+  again, a point just added, shown or moved can lie above a polygon in front
+  of it
 - The selected rows are highlighted in front of the others
 - Near the seam of the antimeridian, in rare cases such as rows stored
   outside -180 to 180 degrees

@@ -57,7 +57,8 @@ render of slot 0 ─────────── beginFrame + buildFrameState 
   │                          projection, shaders, drape plan,
   │                          display list, selection, world copies
   │ renderSegment(0)         GL state, drape of the segment,
-  │                          renderLayers once per world copy
+  │                          renderLayers once per world copy (painting
+  │                          the drape among the layers where it is cut)
   ▼
 render of slot 1..n-1        renderSegment(i) with the shared frame
   │                          (maplibre native layers can sit between)
@@ -309,9 +310,12 @@ map (between zoom 11 and 12), and each carries what drawing on it needs:
   what is selected on that copy
 - `terrainState`: the DEM atlas placed in the frame of that camera
 
-Each slot draws its drape once (the drape is drawn per terrain tile with
+Each slot paints its drape once (the drape is drawn per terrain tile with
 the matrix maplibre gives each tile, and tiles carry their own wrap), then
-calls `renderLayers` once per copy. The foreground is drawn once per copy
+calls `renderLayers` once per copy. A slot whose drape is cut among its
+layers (see [Rows among the paint](#rows-among-the-paint)) paints it while
+each copy is drawn instead, on the tiles of the wrap of that copy. The
+foreground is drawn once per copy
 too, except the box selection, which is drawn on the base copy only. After
 the copies the base copy is applied again. The precision side of this is in
 [Coordinate precision](./coordinate-precision.md).
@@ -1463,9 +1467,10 @@ retained batches. Its rows are drawn by the same parts as the rows of the
 layers, from chunks of consecutive rows (`RowChunks`,
 `view/layer/row-chunks.ts`), each drawn in one draw whatever the types of its
 rows (`RowsRenderer`). So every row is drawn over the rows before it, inside a
-chunk and between chunks. The exception is a frame the terrain drape paints,
-where the points are drawn after the polygons and the lines (see
-[Analytic drape](#analytic-drape)). The data is assumed never to be edited, so
+chunk and between chunks. The exception is a dataset on a frame the terrain
+drape paints, when its points and its areas alternate more often than the
+drape is cut (see [Rows among the paint](#rows-among-the-paint)). The data is
+assumed never to be edited, so
 the ranges of rows of the chunks are decided once, when the contents are
 replaced.
 
@@ -1688,7 +1693,8 @@ which asks:
   view not cut or built yet, rows to be written to the GPU, or a row group
   being made again
 - the datasets (`DatasetManager.hasPendingWork`): a queued triangulation;
-  a chunk the most recent frame left unbuilt, for a visible dataset that
+  a chunk the most recent frame left unbuilt, or a drape cut for the chunks
+  before those the frame drew, for a visible dataset that
   frame drew (a hidden one, or one on no side of the frame, has no work);
   a provider call waiting for its debounce or its response
 - the images (`TextureCache.hasPendingWork`): one drawn in the last frame
@@ -1981,8 +1987,9 @@ selection sliced this way gives the same winners as one run in one go.
 A change of the drawn rows builds no chunk and does not advance the
 revision of the drape (the drape draws polygons and lines, which the
 thinning never removes; `drapeRows` ignores the drawn rows, and tells the
-places of the points left out as well, `cuts.ts`). The chunks hold the points of every band, and a texture holds the state of each row
-(`RowStateTexture`, `view/renderers/row-state.ts`):
+places of the points left out as well, `cuts.ts`). The chunks hold the points
+of every band, and a texture holds the state of each row (`RowStateTexture`,
+`view/renderers/row-state.ts`):
 
 - `DatasetRowsDrawing` compares the mask of the drawn rows with the one the
   state was written for, at the start of a frame and before it draws. A mask
@@ -2262,9 +2269,10 @@ slope-proportional `polygonOffset`. The step is bounded above by the ground
 size of a DEM pixel and below by a fixed length on screen, and changes with
 the zoom.
 
-In a frame that uses the drape, what it cannot paint is drawn after it by
-this path: the geometry being drawn, the features of extensions, and the
-datasets not yet handed over to the drape. It is drawn in the same depth
+In a frame that uses the drape, what it cannot paint is drawn after it, or
+between its sections, by this path: the geometry being drawn, the features of
+extensions, and the datasets not yet handed over to the drape. It is drawn in
+the same depth
 state as in a frame without the drape (`applySegmentDepthState`), so the
 terrain hides it behind a mountain in both. The end-to-end test
 `src/e2e/terrain-occlusion.e2e.test.ts` checks the pixels behind a peak and
@@ -2276,16 +2284,57 @@ below the analytic band, and the drape unusable) polygons and lines are
 drawn flat and without the depth test. Over a wide area the relief is tiny
 on screen, and without depth nothing can sink into the terrain mesh.
 
-### Images in the stacking order
+### Rows among the paint
 
-Textured quads (images, and quads drawn by extensions) cannot join the
-analytic compositing, but they are pasted onto the same terrain mesh
-(`drape/quad.ts`). To keep the stacking order, the element list is cut at
-the images, each section is drawn with a range (`u_paint_range`), and the
-images are drawn in between. A map without cut points draws everything in
-one go. The runs of a cell are in draw order, so a section stops at the end
-of its range. The selection highlight is accumulated over all sections and
-overlaid once, by the last one, so it is neither buried nor doubled.
+The drape paints polygons and lines onto the ground. Points, circles and the
+features of extensions stand on the ground or are drawn one at a time, and
+images (and quads drawn by extensions) are pasted onto the same terrain mesh
+(`drape/quad.ts`). To keep the stacking order between them, the element list
+is cut, each section is painted with a range (`u_paint_range`), and the rest
+is drawn in between.
+
+The pack carries the places as one list, `DrapeBreak[]` (`drape/cuts.ts`),
+collected with the elements and of the same version:
+
+- `image`: an image between two elements
+- `entry`: the start of a layer or a dataset, with whether it paints, whether
+  it draws rows the drape does not paint, and whether such a row comes last
+- `cut`: a place inside an entry, where an element follows a drawn row. An
+  entry with more than 8 of them has none at all, and draws its rows after
+  everything it paints. Using some of them would keep the order in one part
+  of a layer and not in another, with nothing to tell the two apart
+
+`placeDrapeCuts` chooses the cuts of a frame from the list, once per frame,
+at a cost in the entries and the cuts, not the rows. An entry is cut at its
+start only when a drawn row waits below it. The cuts inside an entry are not
+used when the chunks cannot be stopped at them: with `cacheGeometry: false`
+for a layer, while a dataset still draws its own areas
+(`DatasetImpl.drawsOwnFills`), and while the pack is of the contents a
+dataset had before.
+
+The painting has one operation, `paintThrough(stop)`
+(`view/layer/drape-sections.ts`), and only moves forward. How far it came is
+kept in the frame across the slots, for each copy of the world, so nothing is
+painted twice or left out when the order has just changed:
+
+1. A slot paints its first section, up to the first cut
+2. `renderLayers` and `DatasetManager.draw` go through the entries. They
+   paint up to the start of an entry before drawing it, and up to its last cut
+   after it
+3. Inside an entry, the drawing of its rows stops before the row of a cut
+   (`view/layer/row-stops.ts`, `view/layer/table-walk.ts`). The row is given
+   by the ID of its feature (for a dataset, its number), because the rows can
+   be packed anew between the plan and the drawing
+4. The slot paints what is left of its range
+
+A slot without a cut paints everything at once, then draws its rows. So a map
+with its points on top costs what it did before.
+
+The runs of a cell are in draw order. A section finds its first run by a
+binary search and stops at the end of its range, so the runs of the other
+sections are not read. The selection highlight is overlaid once, by the last
+section, which reads all the runs for it when something is selected. It is
+neither buried nor doubled.
 
 ### Terrain shading of fills
 
@@ -2585,15 +2634,16 @@ With terrain, maplibre bundles consecutive fill-type layers, bakes each
 bundle into a per-tile texture and pastes it on the terrain mesh; a custom
 layer splits the bundle. A slot draws the same mesh directly with the
 analytic drape, so the two stack in order at the same depth. The cost is
-the number of bundles plus slots, times the mesh rendering of the visible
-terrain tiles.
+the number of bundles plus the sections of the slots, times the mesh
+rendering of the visible terrain tiles.
 
 The drape keeps one element list and one tile index for all slots. The
-elements follow the stacking sequence, and the start of each entry
-(`entryStarts`) is recorded at dataset time, so a slot paints only the
-range of its segment with the same ranged drawing used for images. For the
-few frames after the sequence changes, while the index being drawn does not
-match the current sequence, the first slot paints every element.
+elements follow the stacking sequence, and the start of each entry is among
+the breaks of the pack, so a slot paints only the range of its segment (see
+[Rows among the paint](#rows-among-the-paint)). For the few frames after the
+sequence changes, the index being drawn does not match the current sequence.
+A slot then goes on from where the slot before it stopped, and an entry the
+pack does not have is skipped when the bounds are looked for.
 
 ## Invariants
 

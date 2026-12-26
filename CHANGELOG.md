@@ -229,8 +229,14 @@ application and an extension of 2.x change.
   row covers every row before it. Rows close together used to be drawn as
   polygons, then lines, then points, and the order between rows further
   apart was kept only roughly. When a dataset relied on that to show its
-  points above its polygons, put the points after the polygons. With
-  the terrain on the points can lie above the lines and the polygons.
+  points above its polygons, put the points after the polygons.
+- With the terrain on, points, circles and the features of extensions are
+  drawn in the stacking order, as they are without it: a polygon in front of
+  a point covers the point, and the hit test takes what is seen. They were
+  drawn above every polygon and line. The order between layers and datasets
+  always holds. Inside one layer or dataset it holds while the features
+  change from points to polygons or lines at most 8 times; past that, the
+  points of that layer are drawn above its polygons and lines.
 - The pieces a dataset is drawn in follow the order of its rows, not their
   place. Rows sorted by place draw fastest when a small area is in view.
   The points that thinning hides are held on the GPU too.
@@ -341,6 +347,9 @@ application and an extension of 2.x change.
 - Over terrain, polygons and lines hidden with `draw.hidden` no longer
   stay painted on the ground, and polygons, lines and images shown again no
   longer stay missing, until the document changes or the map is zoomed.
+- Over terrain, a dataset removed and added again under the same ID shows its
+  new contents. The polygons and lines of the one before stayed painted on
+  the ground ([#29](https://github.com/sakuzu/maplibre-gl-draw/issues/29)).
 - Several large images on the screen are all drawn. An image took the GPU
   memory of its whole size, so the second photo of 4,096 pixels was drawn
   very coarse, or not at all. Now an image takes the memory of the size it
