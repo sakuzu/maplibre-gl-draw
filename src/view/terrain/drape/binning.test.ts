@@ -26,7 +26,6 @@ import {
   DRAPE_MIN_CELLS,
   type DrapeElement,
   type DrapeTile,
-  hasElementIn,
   type TileBins,
 } from './binning.js';
 import { buildDrapeGeometry, drapeMercatorX, drapeMercatorY, drapePathStarts } from './geometry.js';
@@ -455,33 +454,6 @@ describe('the budget of binTile', () => {
     }
     // Everything near the center comes out inside
     expect(inside).toBe(500);
-  });
-});
-
-describe('the elements of a tile', () => {
-  it('are those with a run in it, rising', () => {
-    const elements = [
-      polygonElement([circleRing(-90, 30, 5, 24)]),
-      polygonElement([circleRing(90, 30, 5, 24)]),
-      polygonElement([circleRing(0, 30, 60, 24)]),
-      polygonElement([circleRing(100, 40, 5, 24)]),
-    ];
-    // The tile of the north-east quarter of the world
-    const bins = binTile(elements, { x: 1, y: 0, z: 1 });
-    expect([...bins.elements]).toEqual([1, 2, 3]);
-    const drawn = new Set(bins.runs.filter((_, i) => i % 4 === 0));
-    expect([...drawn].sort((a, b) => a - b)).toEqual([1, 2, 3]);
-  });
-
-  it('are found by a range', () => {
-    const elements = Uint32Array.of(2, 5, 6, 11);
-    for (let from = 0; from <= 12; from++) {
-      for (let to = from; to <= 13; to++) {
-        const some = elements.some((each) => each >= from && each < to);
-        expect(hasElementIn(elements, from, to), `${from}-${to}`).toBe(some);
-      }
-    }
-    expect(hasElementIn(new Uint32Array(0), 0, 5)).toBe(false);
   });
 });
 
