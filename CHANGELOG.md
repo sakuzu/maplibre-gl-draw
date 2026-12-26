@@ -296,8 +296,8 @@ application and an extension of 2.x change.
 ### Fixed in 3.0.0
 
 - A selected point on the far side of the globe is no longer moved by a
-  drag on the near side, and neither are the handles and the vertices of
-  another selected feature there
+  drag on the near side, and neither is any other selected feature there,
+  nor its handles and vertices
   ([#25](https://github.com/sakuzu/maplibre-gl-draw/issues/25)).
 - The rotate handle of the selection stands off the frame by
   `selectionStyle.rotateHandle.distance` CSS pixels on a map seen from

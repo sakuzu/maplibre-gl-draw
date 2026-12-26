@@ -14,7 +14,6 @@
 import type { HandleType } from '../../shared/config/constants.js';
 import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
-import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { nearestLongitude } from '../../shared/math/longitude.js';
 import type { Coordinate, Feature, VertexRef } from '../../store/types.js';
 import type { FrameBoxes } from '../sketch/frame-boxes.js';
@@ -23,7 +22,7 @@ import type {
   AuxiliaryHandleContext,
   AuxiliaryHandleHit,
 } from './auxiliary-handles.js';
-import { computeCombinedGeoBoundingBox, isPointInGeoBoundingBox } from './bounds.js';
+import { computeCombinedGeoBoundingBox, isPointInGeoBoundingBox, widenBox } from './bounds.js';
 import type { VisibleHandleSet } from './handle-thinning.js';
 import { resolveMidpointCoordinate, resolveVertexCoordinate } from './handle-thinning.js';
 import type { HandleInfo } from './handles.js';
@@ -513,7 +512,15 @@ export function hitTestHandles(
   transform = alignToPointer(transform, screenPoint);
 
   // Compute the bbox with the margin in geographic coordinates (for the move test)
-  const geoBbox = computeCombinedGeoBoundingBox(features, transform, config, scope.extensions);
+  const { lng, lat } = transform.unproject(screenPoint);
+  const place = { zoom, pointerLng: lng };
+  const geoBbox = computeCombinedGeoBoundingBox(
+    features,
+    transform,
+    config,
+    place,
+    scope.extensions,
+  );
   if (!geoBbox) {
     return null;
   }
@@ -528,10 +535,7 @@ export function hitTestHandles(
 
   // The bbox after the margin is applied (for computing the handle positions)
   const margin = config.boundingBox.margin;
-  const marginedBbox: BoundingBoxCoords = {
-    ...applyMarginToBoundingBox(rawBbox, margin, transform),
-    center: rawBbox.center,
-  };
+  const marginedBbox = widenBox(rawBbox, margin, transform, place);
 
   const params: HitTestParams = {
     screenPoint,
@@ -598,11 +602,7 @@ export function hitTestHandles(
   }
 
   // 6. Inside of the bounding box (move)
-  // Convert the click position to geographic coordinates and test it
-  const geoLngLat = transform.unproject(screenPoint);
-  const geoPoint: Coordinate = [geoLngLat.lng, geoLngLat.lat];
-
-  if (isPointInGeoBoundingBox(geoPoint, geoBbox)) {
+  if (isPointInGeoBoundingBox([lng, lat], geoBbox)) {
     return { type: 'move' };
   }
 
@@ -635,17 +635,17 @@ export function hitTestManyHandles(
   const { bbox } = many;
   if (!bbox) return null;
   const params = { screenPoint, transform: alignToPointer(transform, screenPoint) };
-  const marginedBbox: BoundingBoxCoords = {
-    ...applyMarginToBoundingBox(bbox, config.boundingBox.margin, params.transform),
-    center: bbox.center,
-  };
+  const { lng, lat } = params.transform.unproject(screenPoint);
+  const marginedBbox = widenBox(bbox, config.boundingBox.margin, params.transform, {
+    zoom,
+    pointerLng: lng,
+  });
   if (many.hasArea) {
     const hit =
       hitTestRotateHandle(marginedBbox, config, zoom, params) ??
       (isLevelBox(bbox) ? hitTestResizeHandles(marginedBbox, config, params) : null);
     if (hit) return hit;
   }
-  const { lng, lat } = params.transform.unproject(screenPoint);
   return isPointInGeoBoundingBox([lng, lat], marginedBbox) ? { type: 'move' } : null;
 }
 

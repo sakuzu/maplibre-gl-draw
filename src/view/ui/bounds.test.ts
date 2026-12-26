@@ -13,13 +13,20 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
 import type { Feature } from '../../store/types.js';
-import { computeCombinedGeoBoundingBox, computeFeatureGeoBoundingBox } from './bounds.js';
+import {
+  computeCombinedGeoBoundingBox,
+  computeFeatureGeoBoundingBox,
+  isPointInGeoBoundingBox,
+} from './bounds.js';
 
 /** A planar transform where 1 degree = 100px (for the tests) */
 const transform: CoordinateTransform = {
   project: (lngLat) => ({ x: lngLat[0] * 100, y: -lngLat[1] * 100 }),
   unproject: (point) => ({ lng: point.x / 100, lat: -point.y / 100 }),
 };
+
+/** The zoom of the transform, and a pointer on the copy of the world the coordinates are on */
+const PLACE = { zoom: 7, pointerLng: 100 };
 
 function makeFeature(partial: Pick<Feature, 'type' | 'geometry'>): Feature {
   return {
@@ -51,7 +58,7 @@ describe('computeFeatureGeoBoundingBox the zero-area path', () => {
       type: 'Point',
       geometry: { type: 'Point', coordinates: [139.7, 35.7] },
     });
-    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG);
+    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG, PLACE);
     expectFiniteBbox(bbox);
     expect(bbox?.center).toEqual([139.7, 35.7]);
   });
@@ -61,7 +68,7 @@ describe('computeFeatureGeoBoundingBox the zero-area path', () => {
       type: 'MultiPoint',
       geometry: { type: 'MultiPoint', coordinates: [[139.74, 35.73]] },
     });
-    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG);
+    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG, PLACE);
     expectFiniteBbox(bbox);
     expect(bbox?.center).toEqual([139.74, 35.73]);
   });
@@ -77,7 +84,7 @@ describe('computeFeatureGeoBoundingBox the zero-area path', () => {
         ],
       },
     });
-    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG);
+    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG, PLACE);
     expectFiniteBbox(bbox);
     expect(bbox?.center).toEqual([10, 20]);
   });
@@ -93,7 +100,7 @@ describe('a point on the far side of the globe', () => {
 
   it('has no box', () => {
     const box = (lng: number) =>
-      computeFeatureGeoBoundingBox(pointAt(lng, 10), farOf100, DEFAULT_SELECTION_CONFIG);
+      computeFeatureGeoBoundingBox(pointAt(lng, 10), farOf100, DEFAULT_SELECTION_CONFIG, PLACE);
     expect(box(170)).toBeNull();
     expectFiniteBbox(box(90));
   });
@@ -103,6 +110,7 @@ describe('a point on the far side of the globe', () => {
       [pointAt(90, 0), pointAt(170, 10)],
       farOf100,
       DEFAULT_SELECTION_CONFIG,
+      PLACE,
     );
     expect(box?.topRight).toEqual([170, 10]);
     expect(box?.topLeft[0]).toBeLessThan(90);
@@ -129,7 +137,45 @@ describe('computeCombinedGeoBoundingBox', () => {
       [multiPoint, line],
       transform,
       DEFAULT_SELECTION_CONFIG,
+      PLACE,
     );
     expectFiniteBbox(bbox);
+  });
+});
+
+describe('the box of an area on the far side of the globe', () => {
+  const area = makeFeature({
+    type: 'Polygon',
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [160, 0],
+          [180, 0],
+          [180, 20],
+          [160, 20],
+          [160, 0],
+        ],
+      ],
+    },
+  });
+  /** A globe that puts everything on its near side, as it does the far side */
+  const nearSide: CoordinateTransform = {
+    project: () => ({ x: 0, y: 0 }),
+    unproject: () => ({ lng: 0, lat: 20 }),
+    isBeyondHorizon: () => true,
+  };
+
+  it('stays around the area, wherever the map projects it', () => {
+    const place = { zoom: 7, pointerLng: 170 };
+    const box = computeFeatureGeoBoundingBox(area, nearSide, DEFAULT_SELECTION_CONFIG, place);
+    expect(box && isPointInGeoBoundingBox([170, 10], box)).toBe(true);
+    expect(box && isPointInGeoBoundingBox([0, 20], box)).toBe(false);
+  });
+
+  it('is on the copy of the world the pointer is on', () => {
+    const place = { zoom: 7, pointerLng: -190 };
+    const box = computeFeatureGeoBoundingBox(area, nearSide, DEFAULT_SELECTION_CONFIG, place);
+    expect(box && isPointInGeoBoundingBox([-190, 10], box)).toBe(true);
   });
 });

@@ -242,19 +242,17 @@ export class SelectMode implements EngineModeHandler {
         }
       }
 
+      const { lng, lat } = transform.unproject(event.point);
       const geoBbox = computeCombinedGeoBoundingBox(
         selectedFeatures,
         transform,
         this.#config,
+        { zoom: map.getZoom(), pointerLng: lng },
         this.#context.selectionScope.extensions,
       );
-      if (geoBbox) {
-        const geoLngLat = transform.unproject(event.point);
-        const geoPoint: Coordinate = [geoLngLat.lng, geoLngLat.lat];
-        if (isPointInGeoBoundingBox(geoPoint, geoBbox)) {
-          map.dragPan.disable();
-          return true;
-        }
+      if (geoBbox && isPointInGeoBoundingBox([lng, lat], geoBbox)) {
+        map.dragPan.disable();
+        return true;
       }
     }
 

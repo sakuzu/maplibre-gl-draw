@@ -62,6 +62,7 @@ function framePx(feature: Feature): { halfWidth: number; halfHeight: number } {
     feature,
     transform,
     DEFAULT_SELECTION_CONFIG,
+    { zoom: 10, pointerLng: 0 },
     scope.extensions,
   );
   if (!bbox) throw new Error('bbox cannot be computed');
@@ -162,6 +163,7 @@ describe('the outline of the selection box of a point', () => {
       turned(),
       transform,
       DEFAULT_SELECTION_CONFIG,
+      { zoom: 10, pointerLng: 0 },
       scope.extensions,
     );
     if (!bbox) throw new Error('bbox cannot be computed');

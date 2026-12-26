@@ -16,6 +16,7 @@
 import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
 import { applyMarginToBoundingBox } from '../../shared/math/index.js';
+import { nearestLongitude } from '../../shared/math/longitude.js';
 import type { Coordinate, Feature } from '../../store/types.js';
 import {
   type BoundingBoxCoords,
@@ -24,6 +25,44 @@ import {
   resolvePointFrameCornersWith,
   type SelectionExtensionRegistry,
 } from './selection-ui/index.js';
+
+/** Where a box is asked for: the zoom, and the longitude under the pointer it is compared with */
+export interface GeoBoxPlace {
+  readonly zoom: number;
+  /** As `unproject` gives it, on any copy of the world */
+  readonly pointerLng: number;
+}
+
+/**
+ * Widens a box by the margin of the frame, for the test of a point against it and its handles
+ *
+ * The margin is taken on the screen and brought back to the map. The screen gives back the near
+ * side of the globe for a corner of the far side, so a box with such a corner is widened on the map
+ * plane, as its frame is drawn, and stays where it is. It is given on the copy of the world nearest
+ * to the pointer, on which the transform puts the others.
+ */
+export function widenBox(
+  bbox: BoundingBoxCoords,
+  margin: number,
+  transform: CoordinateTransform,
+  place: GeoBoxPlace,
+): BoundingBoxCoords {
+  const corners = [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft];
+  if (!corners.some((corner) => transform.isBeyondHorizon?.(corner))) {
+    return { ...applyMarginToBoundingBox(bbox, margin, transform), center: bbox.center };
+  }
+  const wide = applyMarginToBoundingBox(bbox, margin, transform, place.zoom);
+  const middle = (wide.topLeft[0] + wide.bottomRight[0]) / 2;
+  const shift = nearestLongitude(middle, place.pointerLng) - middle;
+  const at = (coord: Coordinate): Coordinate => [coord[0] + shift, coord[1]];
+  return {
+    topLeft: at(wide.topLeft),
+    topRight: at(wide.topRight),
+    bottomRight: at(wide.bottomRight),
+    bottomLeft: at(wide.bottomLeft),
+    center: bbox.center,
+  };
+}
 
 /**
  * Compute the bounding box with a margin of a feature in geographic coordinates
@@ -36,6 +75,7 @@ import {
  * @param feature The target feature
  * @param transform The coordinate transform
  * @param config The selection UI configuration
+ * @param place The zoom and the pointer
  * @returns The bounding box with a margin in geographic coordinates, or null when it
  * cannot be computed, or when the feature is a point on the far side of the globe (its marker is
  * not drawn, and has no place on the screen)
@@ -44,6 +84,7 @@ export function computeFeatureGeoBoundingBox(
   feature: Feature,
   transform: CoordinateTransform,
   config: SelectionUIConfig,
+  place: GeoBoxPlace,
   extensions?: SelectionExtensionRegistry,
 ): BoundingBoxCoords | null {
   const margin = config.boundingBox.margin;
@@ -65,11 +106,7 @@ export function computeFeatureGeoBoundingBox(
   }
 
   // A bbox that has a size is expanded by the margin
-  const marginedBbox = applyMarginToBoundingBox(selectionBbox, margin, transform);
-  return {
-    ...marginedBbox,
-    center: selectionBbox.center,
-  };
+  return widenBox(selectionBbox, margin, transform, place);
 }
 
 /**
@@ -78,6 +115,7 @@ export function computeFeatureGeoBoundingBox(
  * @param features The array of target features
  * @param transform The coordinate transform
  * @param config The selection UI configuration
+ * @param place The zoom and the pointer
  * @param extensions The draw instance's extension points (custom bounding boxes and point
  *   frame extents)
  * @returns The bounding box with a margin in geographic coordinates, or null when it
@@ -87,13 +125,14 @@ export function computeCombinedGeoBoundingBox(
   features: Feature[],
   transform: CoordinateTransform,
   config: SelectionUIConfig,
+  place: GeoBoxPlace,
   extensions?: SelectionExtensionRegistry,
 ): BoundingBoxCoords | null {
   if (features.length === 0) return null;
 
   // For a single feature the OBB is returned as is
   if (features.length === 1) {
-    return computeFeatureGeoBoundingBox(features[0], transform, config, extensions);
+    return computeFeatureGeoBoundingBox(features[0], transform, config, place, extensions);
   }
 
   // For several features, an AABB containing all the vertices is computed
@@ -103,7 +142,7 @@ export function computeCombinedGeoBoundingBox(
   let maxLat = Number.NEGATIVE_INFINITY;
 
   for (const feature of features) {
-    const bbox = computeFeatureGeoBoundingBox(feature, transform, config, extensions);
+    const bbox = computeFeatureGeoBoundingBox(feature, transform, config, place, extensions);
     // A point on the far side of the globe counts by its coordinate alone: the frame of several
     // features is a box on the map, and holds that point as well
     const center = bbox ? null : computeBoundingBox(feature, extensions)?.center;
@@ -112,7 +151,12 @@ export function computeCombinedGeoBoundingBox(
     // Update the min/max of the 4 corners
     const corners = bbox
       ? [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]
-      : [center as Coordinate];
+      : [
+          [
+            nearestLongitude((center as Coordinate)[0], place.pointerLng),
+            (center as Coordinate)[1],
+          ],
+        ];
     for (const corner of corners) {
       minLng = Math.min(minLng, corner[0]);
       maxLng = Math.max(maxLng, corner[0]);
