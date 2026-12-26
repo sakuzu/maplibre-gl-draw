@@ -186,6 +186,37 @@ describe('SelectMode.onMouseDown interaction lock', () => {
   });
 });
 
+describe('SelectMode.onMouseDown across the antimeridian', () => {
+  it('leaves the pan alone outside the frame of an area and a point on the other side', () => {
+    store.createFeature({
+      ...polygon('west', 'l1'),
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-170, 0],
+            [-165, 0],
+            [-165, 20],
+            [-170, 20],
+            [-170, 0],
+          ],
+        ],
+      },
+    });
+    store.createFeature({
+      ...polygon('point', 'l1'),
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: [-160, 10] },
+    });
+    store.setSelection('feature', ['west', 'point']);
+    // Drawn at 190 to 200 there: the place pressed is on the empty map west of them
+    expect(mode.onMouseDown({ ...mouseEvent(), point: { x: 1400, y: -100 } })).toBe(false);
+    expect(map.dragPan.disable).not.toHaveBeenCalled();
+    // Between the two, inside their frame
+    expect(mode.onMouseDown({ ...mouseEvent(), point: { x: 1970, y: -100 } })).toBe(true);
+  });
+});
+
 describe('SelectMode.onDragStart interaction lock', () => {
   it('unlocked: a feature hit selects it and starts a move drag (control)', () => {
     hit = { feature: store.getFeature('f1')!, distance: 0 };

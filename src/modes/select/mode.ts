@@ -26,7 +26,6 @@ import type {
 import { DEFAULT_SELECTION_CONFIG, type SelectionUIConfig } from '../../shared/config/selection.js';
 import { createCoordinateTransform } from '../../shared/math/index.js';
 import type { BoxSelection, Coordinate, Mode, Selection } from '../../store/types.js';
-import { computeCombinedGeoBoundingBox, isPointInGeoBoundingBox } from '../../view/ui/bounds.js';
 import type { HandleHitResult } from '../../view/ui/handle-test.js';
 import {
   hitTestGlobalAuxiliaryHandles,
@@ -240,19 +239,6 @@ export class SelectMode implements EngineModeHandler {
           map.dragPan.disable();
           return true;
         }
-      }
-
-      const { lng, lat } = transform.unproject(event.point);
-      const geoBbox = computeCombinedGeoBoundingBox(
-        selectedFeatures,
-        transform,
-        this.#config,
-        { zoom: map.getZoom(), pointerLng: lng },
-        this.#context.selectionScope.extensions,
-      );
-      if (geoBbox && isPointInGeoBoundingBox([lng, lat], geoBbox)) {
-        map.dragPan.disable();
-        return true;
       }
     }
 

@@ -22,7 +22,12 @@ import type {
   AuxiliaryHandleContext,
   AuxiliaryHandleHit,
 } from './auxiliary-handles.js';
-import { computeCombinedGeoBoundingBox, isPointInGeoBoundingBox, widenBox } from './bounds.js';
+import {
+  computeCombinedGeoBoundingBox,
+  computeFeatureGeoBoundingBox,
+  isPointInGeoBoundingBox,
+  widenBox,
+} from './bounds.js';
 import type { VisibleHandleSet } from './handle-thinning.js';
 import { resolveMidpointCoordinate, resolveVertexCoordinate } from './handle-thinning.js';
 import type { HandleInfo } from './handles.js';
@@ -603,8 +608,16 @@ export function hitTestHandles(
   }
 
   // 6. Inside of the bounding box (move)
-  if (isPointInGeoBoundingBox([lng, lat], geoBbox)) {
-    return { type: 'move' };
+  const isInside = (box: BoundingBoxCoords | null) =>
+    box !== null && isPointInGeoBoundingBox([lng, lat], box);
+  if (isInside(geoBbox)) return { type: 'move' };
+  // On a globe the box of several features is that of their coordinates, and the frame drawn
+  // around the marker of an outer point sticks out of it
+  if (transform.isGlobe?.() && features.length > 1) {
+    const isInOne = features.some((feature) =>
+      isInside(computeFeatureGeoBoundingBox(feature, transform, config, place, scope.extensions)),
+    );
+    if (isInOne) return { type: 'move' };
   }
 
   return null;
