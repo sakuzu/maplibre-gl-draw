@@ -4,10 +4,10 @@
 /**
  * End-to-end test of the time limit of the editing benchmark (`bench/edit.html`): a scene of a
  * bulk edit stops when its time has run out and gives its result, though the edit writes its
- * parts in later tasks (here it is stopped before the first of them), and the page is writable again after it. The page is given no time to run
- * a scene once it is prepared (`run=0`), so every scene runs out of time whatever the speed of the
- * machine. It is given longer than its own 20 seconds to prepare one (`limit`), as the other
- * browser tests run at the same time
+ * parts in later tasks (here it is stopped before the first of them), and the page is writable
+ * again after it. The page is given no time to run a scene once it is prepared (`run=0`), so every
+ * scene runs out of time whatever the speed of the machine. It is given longer than its own 20
+ * seconds to prepare one (`limit`), as the other browser tests run at the same time
  *
  * The benchmark is built with its own vite configuration (in memory, the library from its
  * sources) and served to headless Chromium from that build; nothing goes to the network. The

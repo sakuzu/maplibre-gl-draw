@@ -293,9 +293,9 @@ function buildProject(project: string, outDir: string): void {
     const taken = readdirSync(tmp, { recursive: true, withFileTypes: true })
       .map((entry) => ({ entry, path: relative(tmp, join(entry.parentPath, entry.name)) }))
       .filter(({ entry, path }) => {
-        const there = statSync(join(outDir, path), { throwIfNoEntry: false });
+        const at = join(outDir, path);
         // A folder of both is no conflict: the files in it are looked at one by one
-        return there !== undefined && !(entry.isDirectory() && there.isDirectory());
+        return existsSync(at) && !(entry.isDirectory() && statSync(at).isDirectory());
       })
       .map(({ path }) => path);
     if (taken.length > 0) {
